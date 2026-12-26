@@ -24,6 +24,7 @@ import { indexAbove, isValidIndexKey } from "./fractional-index.js";
 import type {
   AutomationEmbedMode,
   BoardPlacementOptions,
+  BoardResourceRef,
 } from "./resources.js";
 
 // ── Frozen persisted names ───────────────────────────────────────────────────
@@ -158,7 +159,9 @@ export type PlaceableBoardResource =
       kind: "document";
       documentId: string;
       title?: string | null;
-    };
+    }
+  /** Board content with no pod object behind it: placed as asked. */
+  | Extract<BoardResourceRef, { kind: "note" | "text" | "section" | "arrow" }>;
 
 /** The cell each automation mode is shown as (synap-app AUTOMATION_CELL_BY_MODE). */
 export const AUTOMATION_CELL_BY_MODE: Record<
@@ -196,6 +199,16 @@ export const DOCUMENT_CELL_KEY = "document";
 export const DOCUMENT_CELL_GRID_SIZE = { w: 6, h: 5 } as const;
 /** A board card's size (synap-app `BOARD_CARD_SIZE`). */
 export const BOARD_CARD_SIZE = { w: 280, h: 120 } as const;
+/** A sticky's size (synap-app's sticky tool). */
+export const BOARD_STICKY_SIZE = { w: 240, h: 160 } as const;
+/** A text piece's default wrap width. */
+export const BOARD_TEXT_WIDTH = 320;
+/** An empty section's default size; one with children is fitted to them. */
+export const BOARD_SECTION_SIZE = { w: 560, h: 360 } as const;
+/** tldraw 2.4.6 `FONT_SIZES` (line height 1.35). */
+const TEXT_FONT_SIZES: Record<string, number> = { s: 18, m: 24, l: 36, xl: 44 };
+/** Prefix of every binding id the place door makes. FROZEN. */
+export const PLACED_BINDING_ID_PREFIX = "binding:synap-placed-";
 /** Longest side an image piece is drawn at by default (the board's drop rule). */
 export const BOARD_IMAGE_DISPLAY_MAX_SIDE = 640;
 /** Prefix of every asset id the place door makes. FROZEN. */
@@ -206,6 +219,11 @@ export const HTML_CELL_KEY = "html-embed";
 export const URL_CELL_KEY = "iframe-embed";
 /** Grid size of an html / url cell (synap-app `defaultSize: { w: 6, h: 4 }`). */
 export const EMBED_CELL_GRID_SIZE = { w: 6, h: 4 } as const;
+/** The cells a board shows as a preview card (synap-app `isEmbedPieceKey`). */
+const PAGE_CELL_KEYS: ReadonlySet<string> = new Set([
+  HTML_CELL_KEY,
+  URL_CELL_KEY,
+]);
 
 // ── Artboard presets (synap-app `artboards/model.ts`) ────────────────────────
 
@@ -308,7 +326,37 @@ function sizeFor(
   if (resource.kind === "document") return cellPixels(DOCUMENT_CELL_GRID_SIZE);
   if (resource.kind === "board") return BOARD_CARD_SIZE;
   if (resource.kind === "image") return imageDisplaySize(resource);
+  if (resource.kind === "note") return BOARD_STICKY_SIZE;
+  if (resource.kind === "section") return BOARD_SECTION_SIZE;
+  if (resource.kind === "text") {
+    const w = options.w ?? BOARD_TEXT_WIDTH;
+    return { w, h: textHeight(resource.text, w, resource.size) };
+  }
   return DEFAULT_CELL_SIZE;
+}
+
+/**
+ * A text shape stores no height (tldraw measures it in the browser): estimated
+ * here so layout and sections leave room for it.
+ */
+function textHeight(text: string, wrapAt: number, size: unknown): number {
+  const font = TEXT_FONT_SIZES[String(size)] ?? TEXT_FONT_SIZES.m;
+  const perLine = Math.max(1, Math.floor(wrapAt / (font * 0.55)));
+  const lines = text
+    .split("\n")
+    .reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
+  return Math.ceil(lines * font * 1.35);
+}
+
+/** The room a shape takes, from what its record holds. */
+function extentOf(type: unknown, props: unknown): { w: number; h: number } {
+  const p = isRec(props) ? props : {};
+  const w = num(p.w) ?? 0;
+  if (type === "text" && typeof p.text === "string") {
+    const wrapAt = p.autoSize === true ? Infinity : w;
+    return { w, h: textHeight(p.text, wrapAt, p.size) };
+  }
+  return { w, h: num(p.h) ?? 0 };
 }
 
 /** An image's drawn size: its own, its longest side brought to at most 640. */
@@ -422,8 +470,7 @@ export function boardPlacementContext(
   let maxArtboardPageIndex = 0;
   for (const [id, s] of shapes) {
     shapeType[id] = typeof s.type === "string" ? s.type : "";
-    const sizeProps = isRec(s.props) ? s.props : {};
-    shapeSize[id] = { w: num(sizeProps.w) ?? 0, h: num(sizeProps.h) ?? 0 };
+    shapeSize[id] = extentOf(s.type, s.props);
     const parent = typeof s.parentId === "string" ? s.parentId : null;
     if (parent) parentOf[id] = parent;
     if (parent && isValidIndexKey(s.index)) {
@@ -460,9 +507,7 @@ export function boardPlacementContext(
   let maxY = -Infinity;
   for (const [id, s] of shapes) {
     const at = resolve(id, 0);
-    const props = isRec(s.props) ? s.props : {};
-    const w = num(props.w) ?? 0;
-    const h = num(props.h) ?? 0;
+    const { w, h } = extentOf(s.type, s.props);
     minX = Math.min(minX, at.x);
     minY = Math.min(minY, at.y);
     maxX = Math.max(maxX, at.x + w);
@@ -524,12 +569,68 @@ export function placedAssetId(
 
 export class BoardBuildError extends Error {
   constructor(
-    readonly reason: "frame_not_found" | "bad_request",
+    readonly reason: "frame_not_found" | "shape_not_found" | "bad_request",
     message: string
   ) {
     super(message);
     this.name = "BoardBuildError";
   }
+}
+
+/**
+ * Refuse a call whose links do not resolve: a `ref` used twice, a `parent`
+ * that names no section of the call, an arrow end that is neither a shape the
+ * board holds nor a `ref` of the call (or is itself an arrow: tldraw binds no
+ * arrow to an arrow). `shapeType` is the board's (`boardPlacementContext`).
+ */
+export function assertBoardLinks(
+  resources: ReadonlyArray<BoardResourceRef | PlaceableBoardResource>,
+  shapeType: Record<string, string>
+): void {
+  const refs = new Map<string, string>();
+  for (const r of resources) {
+    if (!("ref" in r) || r.ref === undefined) continue;
+    if (refs.has(r.ref)) {
+      throw new BoardBuildError(
+        "bad_request",
+        `ref "${r.ref}" is used twice in this call. Nothing was placed.`
+      );
+    }
+    refs.set(r.ref, r.kind);
+  }
+  resources.forEach((r, i) => {
+    if (
+      "parent" in r &&
+      r.parent !== undefined &&
+      refs.get(r.parent.slice("ref:".length)) !== "section"
+    ) {
+      throw new BoardBuildError(
+        "bad_request",
+        `resources[${i}]: parent ${r.parent} names no section of this call. Nothing was placed.`
+      );
+    }
+    if (r.kind !== "arrow") return;
+    if (r.from === r.to) {
+      throw new BoardBuildError(
+        "bad_request",
+        `resources[${i}]: an arrow needs two different ends; from and to are both ${r.from}. Nothing was placed.`
+      );
+    }
+    for (const end of [r.from, r.to]) {
+      if (end.startsWith("ref:")) {
+        if (refs.has(end.slice("ref:".length))) continue;
+      } else if (shapeType[end] === "arrow") {
+        throw new BoardBuildError(
+          "bad_request",
+          `resources[${i}]: ${end} is an arrow; an arrow cannot point at one. Nothing was placed.`
+        );
+      } else if (shapeType[end] !== undefined) continue;
+      throw new BoardBuildError(
+        "shape_not_found",
+        `The board holds no shape ${end} and no resource of this call has that ref (read the board for its shape ids). Nothing was placed.`
+      );
+    }
+  });
 }
 
 export interface BuildPlacementInput {
@@ -589,9 +690,9 @@ function fitFrameToChildren(frame: BoardRecord, records: BoardRecord[]): void {
   let h = 0;
   for (const r of records) {
     if (r.typeName !== "shape" || r.parentId !== frame.id) continue;
-    const p = isRec(r.props) ? r.props : {};
-    w = Math.max(w, (num(r.x) ?? 0) + (num(p.w) ?? 0));
-    h = Math.max(h, (num(r.y) ?? 0) + (num(p.h) ?? 0));
+    const size = extentOf(r.type, r.props);
+    w = Math.max(w, (num(r.x) ?? 0) + size.w);
+    h = Math.max(h, (num(r.y) ?? 0) + size.h);
   }
   const props = frame.props as Rec;
   props.w = Math.max(MIN_FRAME_SIZE.w, w + FRAME_PADDING);
@@ -650,9 +751,9 @@ function grownSectionSize(
   }
   for (const r of placed) {
     if (r.typeName !== "shape" || r.parentId !== sectionId) continue;
-    const p = isRec(r.props) ? r.props : {};
-    w = Math.max(w, (num(r.x) ?? 0) + (num(p.w) ?? 0));
-    h = Math.max(h, (num(r.y) ?? 0) + (num(p.h) ?? 0));
+    const size = extentOf(r.type, r.props);
+    w = Math.max(w, (num(r.x) ?? 0) + size.w);
+    h = Math.max(h, (num(r.y) ?? 0) + size.h);
   }
   const need = { w: w + FRAME_PADDING, h: h + FRAME_PADDING };
   if (need.w <= current.w && need.h <= current.h) return null;
@@ -670,13 +771,13 @@ function centreOnOrigin(records: BoardRecord[], pageId: string): void {
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const r of top) {
-    const p = isRec(r.props) ? r.props : {};
+    const size = extentOf(r.type, r.props);
     const x = num(r.x) ?? 0;
     const y = num(r.y) ?? 0;
     minX = Math.min(minX, x);
     minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x + (num(p.w) ?? 0));
-    maxY = Math.max(maxY, y + (num(p.h) ?? 0));
+    maxX = Math.max(maxX, x + size.w);
+    maxY = Math.max(maxY, y + size.h);
   }
   const dx = (minX + maxX) / 2;
   const dy = (minY + maxY) / 2;
@@ -703,8 +804,54 @@ export function buildPlacementRecords(
 ): BuiltPlacement {
   const options = input.options ?? {};
   const ctx = input.context;
+  assertBoardLinks(input.resources, ctx.shapeType);
   const records: BoardRecord[] = [];
-  const shapeIds: string[] = [];
+  // The top-level shape(s) of each resource, by its index in the call.
+  const idsByResource: string[][] = input.resources.map(() => []);
+
+  // Which resources go into a section of this call, and which are laid out on
+  // their own (not those, and not arrows: they follow their ends).
+  const refIndex = new Map<string, number>();
+  input.resources.forEach((r, i) => {
+    if ("ref" in r && r.ref !== undefined) refIndex.set(r.ref, i);
+  });
+  const childrenOf = new Map<number, number[]>();
+  const loose: number[] = [];
+  input.resources.forEach((r, i) => {
+    if (r.kind === "arrow") return;
+    if ("parent" in r && r.parent !== undefined) {
+      const section = refIndex.get(r.parent.slice("ref:".length)) as number;
+      childrenOf.set(section, [...(childrenOf.get(section) ?? []), i]);
+    } else {
+      loose.push(i);
+    }
+  });
+  const sizes = input.resources.map((r) => sizeFor(r, options));
+  // A section's children in a two-column grid (one row for `flow`); the
+  // section takes the size that holds them.
+  const childAt: Record<number, { x: number; y: number }> = {};
+  for (const [section, kids] of childrenOf) {
+    const cols =
+      options.layout === "flow" ? kids.length : Math.min(2, kids.length);
+    const rows = Math.ceil(kids.length / cols);
+    const w = Math.max(...kids.map((k) => sizes[k].w));
+    const h = Math.max(...kids.map((k) => sizes[k].h));
+    kids.forEach((k, n) => {
+      childAt[k] = {
+        x: FRAME_PADDING + (n % cols) * (w + GRID_GAP),
+        y: FRAME_PADDING + Math.floor(n / cols) * (h + GRID_GAP),
+      };
+    });
+    const need = {
+      w: FRAME_PADDING * 2 + cols * w + (cols - 1) * GRID_GAP,
+      h: FRAME_PADDING * 2 + rows * h + (rows - 1) * GRID_GAP,
+    };
+    const asked = options.w && options.h ? sizes[section] : MIN_FRAME_SIZE;
+    sizes[section] = {
+      w: Math.max(asked.w, need.w),
+      h: Math.max(asked.h, need.h),
+    };
+  }
 
   // `options.frame` names a conversation's frame: reused when the board holds
   // it, made when it does not. `options.frameId` wins when both are given.
@@ -746,8 +893,9 @@ export function buildPlacementRecords(
     });
   }
 
-  let top: string | undefined = ctx.topIndexByParent[parentId];
-  const nextIndex = () => (top = indexAbove(top));
+  const tops: Record<string, string> = {};
+  const nextIndexIn = (parent: string) =>
+    (tops[parent] = indexAbove(tops[parent] ?? ctx.topIndexByParent[parent]));
 
   const baseMeta = (): Rec => ({
     [BOARD_PLACEMENT_META_KEYS.placedBy]: json({ ...input.placedBy }),
@@ -763,7 +911,7 @@ export function buildPlacementRecords(
     props: Rec,
     meta: Rec,
     parent: string = parentId,
-    index: string = nextIndex()
+    index: string = nextIndexIn(parent)
   ): BoardRecord => ({
     id,
     typeName: "shape",
@@ -785,8 +933,7 @@ export function buildPlacementRecords(
   // Anchor: the caller's point; else the next free spot inside the section;
   // else to the right of what the page holds; else (an empty board) the
   // origin, the group is centred on it below.
-  const first = input.resources[0];
-  const firstSize = first ? sizeFor(first, options) : DEFAULT_CELL_SIZE;
+  const firstSize = loose.length > 0 ? sizes[loose[0]] : DEFAULT_CELL_SIZE;
   const callerPoint = options.x !== undefined && options.y !== undefined;
   const centreOnEmpty = !callerPoint && !frameId && !ctx.bounds;
   let anchor: { x: number; y: number };
@@ -828,29 +975,166 @@ export function buildPlacementRecords(
         w: MIN_FRAME_SIZE.w,
         h: MIN_FRAME_SIZE.h,
         name: options.frame.title ?? "",
-        color: "black",
       },
       {
         ...baseMeta(),
         [BOARD_CONVERSATION_FRAME_META_KEYS.channelId]: options.frame.key,
         [BOARD_CONVERSATION_FRAME_META_KEYS.lastActiveAt]: input.placedAt,
       },
-      ctx.pageId,
-      indexAbove(ctx.topIndexByParent[ctx.pageId])
+      ctx.pageId
     );
     records.push(newFrame);
     parentId = newFrameId;
     origin = corner;
-    top = undefined;
   }
 
   let nextArtboardPage = ctx.maxArtboardPageIndex + 1;
 
+  // Sections would bury each other stacked 24 apart: with one in the call and
+  // no layout asked, the pieces go side by side.
+  const sideBySide =
+    options.layout === undefined &&
+    input.resources.some((r) => r.kind === "section");
+  let cursorRight = anchor.x - firstSize.w / 2;
+  let slot = 0;
+
+  const place = (index: number, at: { x: number; y: number }, into: string) => {
+    const resource = input.resources[index];
+    if (
+      resource.kind === "arrow" ||
+      resource.kind === "artboard-deck-materialized"
+    )
+      return;
+    const size = sizes[index];
+    const id = placedShapeId(input.placementKey, index);
+    idsByResource[index].push(id);
+    const add = (type: string, props: Rec, meta: Rec = baseMeta()) =>
+      records.push(shape(id, type, at.x, at.y, props, meta, into));
+
+    if (resource.kind === "note") {
+      add(BOARD_SHAPE_TYPES.sticky, {
+        w: size.w,
+        h: size.h,
+        content: resource.text,
+        color: resource.color ?? "yellow",
+      });
+    } else if (resource.kind === "text") {
+      // Every prop `textShapeProps` validates, and no other.
+      add("text", {
+        color: resource.color ?? "black",
+        size: resource.size ?? "m",
+        font: "draw",
+        textAlign: "start",
+        w: size.w,
+        text: resource.text,
+        scale: 1,
+        autoSize: false,
+      });
+    } else if (resource.kind === "section") {
+      add("frame", { w: size.w, h: size.h, name: resource.title });
+      for (const child of childrenOf.get(index) ?? []) {
+        place(child, childAt[child], id);
+      }
+    } else if (resource.kind === "entity") {
+      const fit = !(options.w && options.h);
+      add(
+        BOARD_SHAPE_TYPES.entityCard,
+        {
+          w: size.w,
+          h: size.h,
+          entityId: resource.entityId,
+          entityType: resource.entityType ?? "entity",
+          profileId: resource.profileId ?? null,
+          title: resource.title ?? "Untitled",
+          properties: resource.properties ?? {},
+          status: resource.status ?? "active",
+          progress: 0,
+          updatedAt: resource.updatedAt,
+        },
+        {
+          ...(fit ? { [BOARD_PLACEMENT_META_KEYS.fitToMedia]: true } : {}),
+          ...baseMeta(),
+        }
+      );
+    } else if (resource.kind === "image") {
+      // tldraw 2.4.6 `TLImageAsset` + `TLImageShape`, every prop its
+      // validator requires; the asset is written first so the shape never
+      // points at nothing.
+      const assetId = placedAssetId(input.placementKey, index);
+      records.push({
+        id: assetId,
+        typeName: "asset",
+        type: "image",
+        props: {
+          name: resource.name,
+          src: resource.src,
+          w: resource.w,
+          h: resource.h,
+          mimeType: resource.mimeType,
+          isAnimated: resource.mimeType === "image/gif",
+          ...(resource.fileSize > 0 ? { fileSize: resource.fileSize } : {}),
+        },
+        meta: {},
+      });
+      add("image", {
+        w: size.w,
+        h: size.h,
+        playing: true,
+        url: "",
+        assetId,
+        crop: null,
+        flipX: false,
+        flipY: false,
+      });
+    } else if (resource.kind === "board") {
+      // synap-app `BoardCardShape` props: { w, h, viewId, title? }.
+      add(BOARD_SHAPE_TYPES.boardCard, {
+        w: size.w,
+        h: size.h,
+        viewId: resource.viewId,
+        ...(resource.title ? { title: resource.title } : {}),
+      });
+    } else if (resource.kind === "document") {
+      add(BOARD_SHAPE_TYPES.cell, {
+        w: size.w,
+        h: size.h,
+        // No instance: the cell is drawn inline from its key and props.
+        cellInstanceId: "",
+        cellKey: DOCUMENT_CELL_KEY,
+        cellProps: JSON.stringify({ documentId: resource.documentId }),
+        title: resource.title ?? "",
+      });
+    } else if (resource.kind === "view") {
+      add(BOARD_SHAPE_TYPES.view, {
+        w: size.w,
+        h: size.h,
+        // The reference only: a reader's client reads the view by id.
+        referenceMode: "live",
+        viewId: resource.viewId,
+      });
+    } else {
+      add(BOARD_SHAPE_TYPES.cell, {
+        w: size.w,
+        h: size.h,
+        cellInstanceId: resource.cellInstanceId,
+        cellKey: resource.cellKey ?? "",
+        // The instance holds its own name and settings.
+        cellProps: cellReference(resource.props?.sourceDocumentId),
+        // A page's preview card reads its words off the shape.
+        ...(PAGE_CELL_KEYS.has(resource.cellKey ?? "") && resource.title
+          ? { title: resource.title }
+          : {}),
+      });
+    }
+  };
+
   input.resources.forEach((resource, index) => {
+    if (resource.kind === "arrow") return;
+    if ("parent" in resource && resource.parent !== undefined) return;
     if (resource.kind === "artboard-deck-materialized") {
       // N artboards left to right, each holding its slide's html cell
       // (same as the browser placer: the cell is the artboard's child at 0,0).
-      let cursorX = anchor.x;
+      let cursorX = sideBySide ? cursorRight : anchor.x;
       resource.slides.forEach((slide, i) => {
         const props = artboardProps({
           presetId: resource.preset,
@@ -884,164 +1168,118 @@ export function buildPlacementRecords(
               cellInstanceId: slide.cellInstanceId,
               cellKey: HTML_CELL_KEY,
               cellProps: cellReference(slide.sourceDocumentId),
+              ...(slide.title ? { title: slide.title } : {}),
             },
             baseMeta(),
             artboardId,
             "a1"
           )
         );
-        shapeIds.push(artboardId);
+        idsByResource[index].push(artboardId);
         cursorX += (props.w as number) + DECK_GAP;
       });
+      cursorRight = cursorX - DECK_GAP + GRID_GAP;
+      slot++;
       return;
     }
 
-    const size = sizeFor(resource, options);
-    const at = positionFor(index, size, anchor, options.layout ?? "stack");
-    const id = placedShapeId(input.placementKey, index);
-
-    if (resource.kind === "entity") {
-      const fit = !(options.w && options.h);
-      records.push(
-        shape(
-          id,
-          BOARD_SHAPE_TYPES.entityCard,
-          at.x,
-          at.y,
-          {
-            w: size.w,
-            h: size.h,
-            entityId: resource.entityId,
-            entityType: resource.entityType ?? "entity",
-            profileId: resource.profileId ?? null,
-            title: resource.title ?? "Untitled",
-            properties: resource.properties ?? {},
-            status: resource.status ?? "active",
-            progress: 0,
-            updatedAt: resource.updatedAt,
-          },
-          {
-            ...(fit ? { [BOARD_PLACEMENT_META_KEYS.fitToMedia]: true } : {}),
-            ...baseMeta(),
-          }
-        )
-      );
-    } else if (resource.kind === "image") {
-      // tldraw 2.4.6 `TLImageAsset` + `TLImageShape`, every prop its
-      // validator requires; the asset is written first so the shape never
-      // points at nothing.
-      const assetId = placedAssetId(input.placementKey, index);
-      records.push({
-        id: assetId,
-        typeName: "asset",
-        type: "image",
-        props: {
-          name: resource.name,
-          src: resource.src,
-          w: resource.w,
-          h: resource.h,
-          mimeType: resource.mimeType,
-          isAnimated: resource.mimeType === "image/gif",
-          ...(resource.fileSize > 0 ? { fileSize: resource.fileSize } : {}),
-        },
-        meta: {},
-      });
-      records.push(
-        shape(
-          id,
-          "image",
-          at.x,
-          at.y,
-          {
-            w: size.w,
-            h: size.h,
-            playing: true,
-            url: "",
-            assetId,
-            crop: null,
-            flipX: false,
-            flipY: false,
-          },
-          baseMeta()
-        )
-      );
-    } else if (resource.kind === "board") {
-      // synap-app `BoardCardShape` props: { w, h, viewId, title? }.
-      records.push(
-        shape(
-          id,
-          BOARD_SHAPE_TYPES.boardCard,
-          at.x,
-          at.y,
-          {
-            w: size.w,
-            h: size.h,
-            viewId: resource.viewId,
-            ...(resource.title ? { title: resource.title } : {}),
-          },
-          baseMeta()
-        )
-      );
-    } else if (resource.kind === "document") {
-      records.push(
-        shape(
-          id,
-          BOARD_SHAPE_TYPES.cell,
-          at.x,
-          at.y,
-          {
-            w: size.w,
-            h: size.h,
-            // No instance: the cell is drawn inline from its key and props.
-            cellInstanceId: "",
-            cellKey: DOCUMENT_CELL_KEY,
-            cellProps: JSON.stringify({ documentId: resource.documentId }),
-            title: resource.title ?? "",
-          },
-          baseMeta()
-        )
-      );
-    } else if (resource.kind === "view") {
-      records.push(
-        shape(
-          id,
-          BOARD_SHAPE_TYPES.view,
-          at.x,
-          at.y,
-          {
-            w: size.w,
-            h: size.h,
-            // The reference only: a reader's client reads the view by id.
-            referenceMode: "live",
-            viewId: resource.viewId,
-          },
-          baseMeta()
-        )
-      );
-    } else {
-      records.push(
-        shape(
-          id,
-          BOARD_SHAPE_TYPES.cell,
-          at.x,
-          at.y,
-          {
-            w: size.w,
-            h: size.h,
-            cellInstanceId: resource.cellInstanceId,
-            cellKey: resource.cellKey ?? "",
-            // The instance holds its own name and settings.
-            cellProps: cellReference(resource.props?.sourceDocumentId),
-          },
-          baseMeta()
-        )
-      );
-    }
-    shapeIds.push(id);
+    const size = sizes[index];
+    const at = sideBySide
+      ? { x: cursorRight, y: anchor.y - firstSize.h / 2 }
+      : positionFor(slot, size, anchor, options.layout ?? "stack");
+    cursorRight += size.w + GRID_GAP;
+    slot++;
+    place(index, at, parentId);
   });
 
   if (newFrame) fitFrameToChildren(newFrame, records);
   if (centreOnEmpty) centreOnOrigin(records, ctx.pageId);
+
+  // Arrows last: their ends are where the shapes finally landed.
+  const own = (id: string) =>
+    records.find((r) => r.typeName === "shape" && r.id === id);
+  const parentOfEnd = (id: string): string =>
+    (own(id)?.parentId as string | undefined) ?? ctx.parentOf[id] ?? ctx.pageId;
+  const pageAt = (id: string): { x: number; y: number } => {
+    const r = own(id);
+    if (!r) return ctx.pagePosition[id] ?? { x: 0, y: 0 };
+    const parent = String(r.parentId);
+    const base = parent.startsWith("page:") ? { x: 0, y: 0 } : pageAt(parent);
+    return { x: base.x + (num(r.x) ?? 0), y: base.y + (num(r.y) ?? 0) };
+  };
+  const centreOf = (id: string) => {
+    const at = pageAt(id);
+    const r = own(id);
+    const size = r
+      ? extentOf(r.type, r.props)
+      : (ctx.shapeSize[id] ?? { w: 0, h: 0 });
+    return { x: at.x + size.w / 2, y: at.y + size.h / 2 };
+  };
+  const endId = (end: string) =>
+    end.startsWith("ref:")
+      ? placedShapeId(
+          input.placementKey,
+          refIndex.get(end.slice("ref:".length)) as number
+        )
+      : end;
+  input.resources.forEach((resource, index) => {
+    if (resource.kind !== "arrow") return;
+    const id = placedShapeId(input.placementKey, index);
+    const ends = { start: endId(resource.from), end: endId(resource.to) };
+    const from = centreOf(ends.start);
+    const to = centreOf(ends.end);
+    // In the section both ends share (as tldraw reparents it), else the page.
+    const shared = parentOfEnd(ends.start);
+    const into = shared === parentOfEnd(ends.end) ? shared : ctx.pageId;
+    // `shape` itself makes page coordinates relative to `parentId`.
+    const base =
+      into === parentId || into.startsWith("page:")
+        ? { x: 0, y: 0 }
+        : pageAt(into);
+    idsByResource[index].push(id);
+    records.push(
+      shape(
+        id,
+        "arrow",
+        from.x - base.x,
+        from.y - base.y,
+        {
+          labelColor: "black",
+          color: "black",
+          fill: "none",
+          dash: "draw",
+          size: "m",
+          arrowheadStart: "none",
+          arrowheadEnd: "arrow",
+          font: "draw",
+          start: { x: 0, y: 0 },
+          end: { x: to.x - from.x, y: to.y - from.y },
+          bend: 0,
+          text: resource.label ?? "",
+          labelPosition: 0.5,
+          scale: 1,
+        },
+        baseMeta(),
+        into
+      )
+    );
+    for (const terminal of ["start", "end"] as const) {
+      records.push({
+        id: `${PLACED_BINDING_ID_PREFIX}${stableDigest(input.placementKey)}-${index}-${terminal}`,
+        typeName: "binding",
+        type: "arrow",
+        fromId: id,
+        toId: ends[terminal],
+        props: {
+          terminal,
+          normalizedAnchor: { x: 0.5, y: 0.5 },
+          isExact: false,
+          isPrecise: false,
+        },
+        meta: {},
+      });
+    }
+  });
 
   // A section the board holds grows to hold what went into it (one touch
   // per shape: a reused conversation frame's meta and size travel together).
@@ -1054,7 +1292,7 @@ export function buildPlacementRecords(
     }
   }
 
-  return { records, shapeIds, touch };
+  return { records, shapeIds: idsByResource.flat(), touch };
 }
 
 // ── Reading the marks, walking the tree ──────────────────────────────────────

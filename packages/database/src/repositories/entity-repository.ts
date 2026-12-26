@@ -434,6 +434,18 @@ export async function validateEntityCreateProperties(
   };
 }
 
+/**
+ * A write the door has decided on a live record: the governance gate granted
+ * it to this caller in `spaceId`. It admits a record another member owns only
+ * while the record is in that space, so one moved out or deleted meanwhile is
+ * not written. `null`: a pod-wide record, its owner's alone, unless the door
+ * decided it for this caller on the record of `ofOwner`.
+ */
+export interface EntityWriteDecision {
+  spaceId: string | null;
+  ofOwner?: string;
+}
+
 export class EntityRepository extends BaseRepository<
   Entity,
   CreateEntityInput,
@@ -781,18 +793,39 @@ export class EntityRepository extends BaseRepository<
   /**
    * Update an existing entity with profile-based validation
    * Emits: entity.update.completed (`echo`: see `create`)
+   *
+   * Finds only `userId`'s own records, unless the caller hands in the space
+   * it decided the write in (`decided`): who may write is the door's question,
+   * never this one's.
    */
   async update(
     id: string,
     data: UpdateEntityInput,
     userId: string,
-    echo?: EchoReceipt
+    echo?: EchoReceipt,
+    decided?: EntityWriteDecision
   ): Promise<WrittenEntity> {
+    // Its owner's record, or one still in the space the caller decided for.
+    const writable = and(
+      eq(entities.id, id),
+      decided ? isNull(entities.deletedAt) : undefined,
+      decided?.spaceId
+        ? or(
+            eq(entities.userId, userId),
+            eq(entities.workspaceId, decided.spaceId)
+          )
+        : decided?.ofOwner
+          ? and(
+              inArray(entities.userId, [userId, decided.ofOwner]),
+              isNull(entities.workspaceId)
+            )
+          : eq(entities.userId, userId)
+    );
     // Same advisory contract as create() — see WrittenEntity.
     const unmodeled: UnmodeledProperty[] = [];
     // 1. Get existing entity
     const existing = await this.db.query.entities.findFirst({
-      where: and(eq(entities.id, id), eq(entities.userId, userId)),
+      where: writable,
     });
 
     if (!existing) {
@@ -1002,7 +1035,7 @@ export class EntityRepository extends BaseRepository<
         properties: updatedProperties,
         updatedAt: new Date(),
       } as Partial<NewEntity>)
-      .where(and(eq(entities.id, id), eq(entities.userId, userId)))
+      .where(writable)
       .returning();
 
     if (!entity) {

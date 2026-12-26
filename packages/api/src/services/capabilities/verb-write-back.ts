@@ -45,6 +45,7 @@ import {
   ProfileResolutionService,
 } from "@synap/database";
 import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
+import { mayWorkOnRecord } from "../../utils/record-write-rule.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 import { declaredWriteBack } from "./capability-drift.js";
 
@@ -92,6 +93,7 @@ export async function applyVerbWriteBack(args: {
   const [target] = await db
     .select({
       id: entities.id,
+      userId: entities.userId,
       profileId: entities.profileId,
       workspaceId: entities.workspaceId,
     })
@@ -105,7 +107,11 @@ export async function applyVerbWriteBack(args: {
       )
     )
     .limit(1);
-  if (!target) {
+  // The write asks no gate: the runner must be one who may write the record.
+  if (
+    !target ||
+    !(await mayWorkOnRecord(target, args.userId, "record.write_result"))
+  ) {
     return {
       status: "failed",
       entityId,

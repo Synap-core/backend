@@ -31,9 +31,7 @@ import {
   canManageMcpServer,
   requireServerManager,
 } from "../utils/workspace-role.js";
-
-/** What a caller who cannot manage a row sees in place of each env value. */
-const MASKED_ENV_VALUE = "••••";
+import { keptEnv, mcpServerFor } from "../utils/mcp-server-view.js";
 
 /**
  * A stdio server runs a COMMAND on the Intelligence Service. Nothing may spawn
@@ -165,8 +163,8 @@ export const mcpServersRouter = router({
           : isNull(mcpServers.workspaceId),
         orderBy: asc(mcpServers.name),
       });
-      // `env` carries credentials. Every member may SEE a server (its status,
-      // its tools); only someone who may manage that row sees the values.
+      // Every member may SEE a server (its name, its state, its tools); only
+      // someone who may manage that row reads its settings.
       const userId = requireUserId(ctx.userId);
       const manages = new Map<string | null, boolean>();
       for (const s of servers) {
@@ -179,14 +177,7 @@ export const mcpServersRouter = router({
       }
       return {
         servers: servers.map((s) =>
-          manages.get(s.workspaceId)
-            ? s
-            : {
-                ...s,
-                env: Object.fromEntries(
-                  Object.keys(s.env ?? {}).map((k) => [k, MASKED_ENV_VALUE])
-                ),
-              }
+          mcpServerFor(s, manages.get(s.workspaceId) === true)
         ),
       };
     }),
@@ -244,7 +235,7 @@ export const mcpServersRouter = router({
         .returning();
 
       invalidateMcpCache(input.workspaceId ?? null);
-      return { server };
+      return { server: server && mcpServerFor(server, true) };
     }),
 
   /**
@@ -275,6 +266,8 @@ export const mcpServersRouter = router({
         });
       }
       await requireServerManager(userId, existing.workspaceId);
+      // Before the approval check below: a mask sent back is no change.
+      if (fields.env) fields.env = keptEnv(fields.env, existing.env);
       // Moving the row into another scope needs the same right THERE —
       // including INTO pod-wide (null), which makes it visible to every
       // workspace's agents.
@@ -331,7 +324,7 @@ export const mcpServersRouter = router({
 
       invalidateMcpCache(existing.workspaceId ?? null);
       invalidateMcpCache(updated.workspaceId ?? null);
-      return { server: updated };
+      return { server: updated && mcpServerFor(updated, true) };
     }),
 
   /**
@@ -379,7 +372,7 @@ export const mcpServersRouter = router({
         .returning();
 
       invalidateMcpCache(existing.workspaceId ?? null);
-      return { server: updated };
+      return { server: updated && mcpServerFor(updated, true) };
     }),
 
   /**
@@ -461,7 +454,7 @@ export const mcpServersRouter = router({
           message: refusedByHub,
         });
       }
-      return { server: updated };
+      return { server: updated && mcpServerFor(updated, true) };
     }),
 
   /**

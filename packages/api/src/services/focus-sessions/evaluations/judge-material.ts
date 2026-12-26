@@ -15,6 +15,15 @@
  * is an outcome whose ref is a link or a kind the judge does not read.
  * `buildJudgeMaterial` packs it under a byte budget.
  *
+ * `loadSubjectRecord` adds the RECORD the session worked on, as it stands now:
+ * its fields, and each role's status and fields. A run that decides a lead
+ * writes on the lead, not in a document, and the judge answered "the lead is
+ * not in the material" (25 Dec 2026). What the agent SAYS when it closes over
+ * open work is shown under its own heading, as a claim: the record counts more.
+ *
+ * Shown is only what EVERYBODY who reads the grade may open (`grade-readers.ts`):
+ * the judge's reason is stored on the session and may quote its material.
+ *
  * A produced item whose content could not be read says so in the material
  * ("[content could not be read: …]") — never an empty body the judge would
  * read as "nothing there".
@@ -59,17 +68,22 @@ import {
   db,
   documents,
   entities,
+  focusSessions,
+  links,
+  liveLinkWhere,
   messages,
   MessageAuthorType,
   and,
+  eq,
   inArray,
 } from "@synap/database";
 import { storage } from "@synap/storage";
 import { isUuid } from "@synap-core/types/property-render";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
-import type { focusSessions } from "@synap/database";
 import { listSessionOutputs } from "../session-outputs.js";
+import { readByAll } from "./grade-readers.js";
 import { hydrationScopeWhere } from "../../object-graph/graph-service.js";
+import { readThingRoles } from "../../status/status-roles.js";
 import { rankByTerms } from "../../../utils/term-match.js";
 import {
   clip,
@@ -106,6 +120,12 @@ export const EVIDENCE_DETAIL_MAX = 600;
 /** What the posted evidence keeps at most, all keys together. */
 export const EVIDENCE_MAX = 4_000;
 const EVIDENCE_HEADING = "POSTED EVIDENCE:";
+/** Steps cancelled in the person's name: by them, or by the pod for them. */
+export const CANCELLED_HEADING =
+  "CANCELLED STEPS (by the person or by the pod, not by the agent):";
+/** The reasons an agent gave: claims, never read as facts beside the facts. */
+export const AGENT_SAYS_HEADING =
+  "WHAT THE AGENT SAYS (its own claim, NOT proof: where a record below says otherwise, the record is right; a claim no record supports shows nothing):";
 /** How many of the room's latest messages the judge reads. */
 export const ROOM_MESSAGES_N = 20;
 /**
@@ -168,6 +188,9 @@ export interface ProducedMaterial {
 const NOT_READABLE = "the session owner cannot read it";
 /** A link a ref points at keeps this much of its URL in the material. */
 const REF_URL_MAX = 200;
+/** Neither its content nor its name is shown, and that is no fail. */
+const NOT_FOR_ALL =
+  'not everybody who can read this grade can open it. The work may be right: a criterion that needs it is "unmeasured", never "fail"';
 
 const TEXT_DOC_TYPES = new Set(["markdown", "text", "code"]);
 
@@ -205,6 +228,8 @@ async function documentText(row: {
 export async function loadProducedMaterial(params: {
   sessionId: string;
   userId: string;
+  /** Who else reads the grade (`otherGradeReaders`). */
+  readers: readonly string[];
 }): Promise<ProducedMaterial[]> {
   const { userId } = params;
   const joined = await listSessionOutputs({
@@ -318,6 +343,41 @@ export async function loadProducedMaterial(params: {
           )
         )
     : [];
+  const [openRecords, openDocs, openViews] = await Promise.all([
+    readByAll(
+      "entity",
+      entityRows.map((e) => e.id),
+      params.readers
+    ),
+    readByAll(
+      "document",
+      docRows.map((d) => d.id),
+      params.readers
+    ),
+    readByAll(
+      "view",
+      outputs.filter((o) => o.kind === "view").map((o) => o.refId),
+      params.readers
+    ),
+  ]);
+  const withheld = (id: string): boolean =>
+    (entityRows.some((e) => e.id === id) && !openRecords.has(id)) ||
+    (docIds.includes(id) &&
+      docRows.some((d) => d.id === id) &&
+      !openDocs.has(id)) ||
+    (outputs.some((o) => o.kind === "view" && o.refId === id) &&
+      !openViews.has(id));
+  // Named by its slot's label, the session's own words, never by its title.
+  const withheldItem = (
+    kind: string,
+    slotLabel?: string
+  ): ProducedMaterial => ({
+    kind,
+    title: slotLabel ?? "an output",
+    slotLabel,
+    text: "",
+    notShown: NOT_FOR_ALL,
+  });
   const docText = new Map<string, string>();
   await Promise.all(
     docRows.map(async (d) => docText.set(d.id, await documentText(d)))
@@ -328,7 +388,11 @@ export async function loadProducedMaterial(params: {
       e.properties && Object.keys(e.properties as object).length
         ? `PROPERTIES: ${JSON.stringify(e.properties)}`
         : "";
-    const body = e.documentId ? (docText.get(e.documentId) ?? "") : "";
+    const body = !e.documentId
+      ? ""
+      : docText.has(e.documentId) && !openDocs.has(e.documentId)
+        ? `[its text is not shown: ${NOT_FOR_ALL}]`
+        : (docText.get(e.documentId) ?? "");
     return [e.preview ?? "", props, body].filter(Boolean).join("\n");
   };
 
@@ -337,6 +401,10 @@ export async function loadProducedMaterial(params: {
   const out: ProducedMaterial[] = [];
   for (const o of outputs) {
     const slotLabel = o.expected?.label;
+    if (withheld(o.refId)) {
+      out.push(withheldItem(o.kind, slotLabel));
+      continue;
+    }
     if (o.kind === "document" || o.kind === "capture") {
       const text = docText.get(o.refId);
       out.push(
@@ -384,6 +452,10 @@ export async function loadProducedMaterial(params: {
     notShown: NOT_READABLE,
   });
   for (const r of refSlots) {
+    if (withheld(r.id)) {
+      out.push(withheldItem(r.kind, r.label));
+      continue;
+    }
     if (r.kind === "document") {
       const text = docText.get(r.id);
       if (text === undefined) {
@@ -407,6 +479,130 @@ export async function loadProducedMaterial(params: {
     }
   }
   return [...out, ...unreadRefs];
+}
+
+/**
+ * The record the session worked on, as it stands now, read as its owner; `null`
+ * when it worked on none. First among the produced items: it is the fact the
+ * agent's own words are held against. Its roles one by one: a role only some
+ * readers of the grade see is left out, and the record itself when one of them
+ * cannot open it.
+ */
+export async function loadSubjectRecord(params: {
+  subjectEntityId: string | null;
+  userId: string;
+  /** Who else reads the grade (`otherGradeReaders`). */
+  readers: readonly string[];
+}): Promise<ProducedMaterial | null> {
+  const { subjectEntityId: id, userId, readers } = params;
+  if (!id) return null;
+  const kind = "record this session worked on, as it stands now";
+  const [entity] = await db
+    .select({ title: entities.title, properties: entities.properties })
+    .from(entities)
+    .where(
+      and(
+        inArray(entities.id, [id]),
+        hydrationScopeWhere("entity", entities, userId)
+      )
+    )
+    .limit(1);
+  if (!entity) return { kind, title: id, text: "", notShown: NOT_READABLE };
+  if (!(await readByAll("entity", [id], readers)).has(id))
+    return { kind, title: "a record", text: "", notShown: NOT_FOR_ALL };
+  const [own, ...others] = await Promise.all(
+    [userId, ...readers].map(
+      async (reader) => (await readThingRoles(reader, [id])).get(id) ?? []
+    )
+  );
+  const roles = own!.filter((role) =>
+    others.every((seen) => seen.some((r) => r.facetId === role.facetId))
+  );
+  const fields = (properties: unknown) =>
+    properties && Object.keys(properties as object).length
+      ? ` ${JSON.stringify(properties)}`
+      : "";
+  return {
+    kind,
+    title: entity.title ?? id,
+    text: [
+      ...roles.map(
+        (r) =>
+          `ROLE ${r.slug}, status ${r.status ?? "none"}:${fields(r.properties)}`
+      ),
+      `PROPERTIES:${fields(entity.properties)}`,
+    ].join("\n"),
+  };
+}
+
+/** How many cancelled steps, and how much of each reason, the judge reads. */
+const CANCELLED_STEPS_N = 10;
+const CANCEL_REASON_MAX = 400;
+
+/** A step (child session) that was cancelled, with the reason given for it. */
+export interface CancelledStep {
+  title: string;
+  reason: string;
+  /** Else a person's words, or the pod's own (cancelled in their name). */
+  byAgent: boolean;
+}
+
+/** The session's cancelled steps that were given a reason. THROWS. */
+export async function loadCancelledSteps(params: {
+  sessionId: string;
+  userId: string;
+  /** Who else reads the grade: a step one of them cannot open is left out. */
+  readers: readonly string[];
+}): Promise<CancelledStep[]> {
+  // Two reads: a link's ends are text, a session's id is a uuid.
+  const steps = await db
+    .select({ id: links.fromId })
+    .from(links)
+    .where(
+      and(
+        eq(links.fromType, "session"),
+        eq(links.toType, "session"),
+        eq(links.toId, params.sessionId),
+        eq(links.linkType, "spawned_from"),
+        liveLinkWhere()
+      )
+    );
+  const stepIds = [
+    ...(await readByAll(
+      "session",
+      steps.map((s) => s.id).filter(isUuid),
+      params.readers
+    )),
+  ];
+  if (stepIds.length === 0) return [];
+  const rows = await db
+    .select({ title: focusSessions.title, metadata: focusSessions.metadata })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.userId, params.userId),
+        eq(focusSessions.status, "cancelled"),
+        inArray(focusSessions.id, stepIds)
+      )
+    )
+    .orderBy(focusSessions.createdAt, focusSessions.id);
+  return rows
+    .flatMap((r) => {
+      const run = (
+        r.metadata as { run?: { cancel?: { reason?: unknown; by?: unknown } } }
+      )?.run;
+      const reason = run?.cancel?.reason;
+      return typeof reason === "string" && reason.trim()
+        ? [
+            {
+              title: r.title ?? "a step",
+              reason: reason.trim(),
+              byAgent: run?.cancel?.by !== params.userId,
+            },
+          ]
+        : [];
+    })
+    .slice(-CANCELLED_STEPS_N);
 }
 
 /**
@@ -737,7 +933,8 @@ export function buildJudgeMaterial(
   room: RoomMaterial = { status: "ok", messages: [] },
   max: number = MATERIAL_MAX,
   judgedKeys: ReadonlySet<string> = new Set(),
-  focus?: JudgeFocus
+  focus?: JudgeFocus,
+  cancelledSteps: readonly CancelledStep[] = []
 ): string {
   const outputs = Array.isArray(session.expectedOutputs)
     ? (session.expectedOutputs as Array<{ label?: string; status?: string }>)
@@ -746,8 +943,30 @@ export function buildJudgeMaterial(
   const outputsPart = outputs.length
     ? `OUTPUTS:\n${outputs.map((o) => `- ${o.label ?? "?"} [${o.status ?? "pending"}]`).join("\n")}`
     : "";
-  const reportPart = session.verificationReport
-    ? `REPORT: ${clip(JSON.stringify(session.verificationReport), REPORT_MAX)}`
+  const { closedNotDone, ...report } = (session.verificationReport ??
+    {}) as Record<string, unknown> & { closedNotDone?: { reason?: unknown } };
+  const reason = closedNotDone?.reason;
+  // The agent's words, never read as a fact beside the facts.
+  const stepLines = (byAgent: boolean) =>
+    cancelledSteps
+      .filter((s) => s.byAgent === byAgent)
+      .map(
+        (s) =>
+          `- step "${s.title}" was cancelled: ${clip(s.reason, CANCEL_REASON_MAX)}`
+      );
+  const says = [
+    ...(typeof reason === "string" && reason.trim()
+      ? [`- closing with work open: ${reason.trim()}`]
+      : []),
+    ...stepLines(true),
+  ];
+  const others = stepLines(false);
+  const saysPart = [
+    ...(others.length ? [`${CANCELLED_HEADING}\n${others.join("\n")}`] : []),
+    ...(says.length ? [`${AGENT_SAYS_HEADING}\n${says.join("\n")}`] : []),
+  ].join("\n\n");
+  const reportPart = Object.keys(report).length
+    ? `REPORT: ${clip(JSON.stringify(report), REPORT_MAX)}`
     : "";
   // Posted evidence is CONTENT, budgeted like the rest (finding d294ec18: an
   // unbudgeted evidence head pushed the produced documents and the room out).
@@ -809,11 +1028,11 @@ export function buildJudgeMaterial(
   // The head's own facts. They are kept whole while they and the content fit;
   // only then are they cut, to their fair share of HEAD_SHARE of the budget,
   // so a long goal can no longer push the produced work and the room out.
-  const headParts = [goalPart, outputsPart, reportPart, earlier];
+  const headParts = [goalPart, outputsPart, saysPart, reportPart, earlier];
   // Everything but the head's facts and the content's text: headings, item
   // headers, line breaks, and the "\n\n" between the body's parts (`assemble`
   // joins BODY_PARTS of them).
-  const BODY_PARTS = 7;
+  const BODY_PARTS = 8;
   const overhead =
     (produced.length ? producedHeading.length : 0) +
     headers.reduce((n, h) => n + h.length + 1, 0) +
@@ -837,7 +1056,7 @@ export function buildJudgeMaterial(
             headParts.map((p) => p.length),
             headRoom
           );
-    const [goal, outputsLine, report, prior] = headParts.map((p, i) =>
+    const [goal, outputsLine, claims, reported, prior] = headParts.map((p, i) =>
       clip(p, headShares[i]!)
     );
     const headCut = headWant > headRoom;
@@ -883,7 +1102,8 @@ export function buildJudgeMaterial(
         goal,
         outputsLine,
         evidencePart,
-        report,
+        claims,
+        reported,
         producedPart,
         roomPart,
         prior,

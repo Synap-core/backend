@@ -7,8 +7,10 @@
  *
  * Added AFTER the reply cap ran, as `yourTools` is: the rules are never cut by
  * the cap. When the block does not fit beside the reply, it is the block that
- * gives way first, never the reply's own content: it shrinks to
- * `{status: 'deferred'}`, which points at `synap_standing`, and no stamp is
+ * gives way first, never the reply's own content: first the personality's
+ * words (`withoutPersonalityWords`, the rules still sent), then the whole
+ * block, which shrinks to
+ * `{status: 'deferred'}`, pointing at `synap_standing`, and no stamp is
  * written (nothing was sent). It carries no version: an agent that passed it
  * back as `standingVersion` would be told `unchanged` and never get the words.
  */
@@ -18,6 +20,7 @@ import type { AgentStandingChannel } from "@synap/database/schema";
 import {
   stampStandingServed,
   standingBlockFor,
+  withoutPersonalityWords,
   type StandingSpace,
 } from "../../services/knowhow/standing-delivery.js";
 import { REPLY_CAP_CHARS } from "./reply-cap-budget.js";
@@ -65,14 +68,16 @@ export async function withStanding(
     (r.content[0] as { text: string }).text.length <= REPLY_CAP_CHARS;
 
   if (block.status === "served") {
-    const whole = reply(block);
-    if (fits(whole)) {
+    const fitting = [block, withoutPersonalityWords(block)].find(
+      (b) => b && fits(reply(b))
+    );
+    if (fitting) {
       await stampStandingServed({
         agentUserId: input.agentUserId!,
         channel: input.channel,
-        version: block.version,
+        version: block.version!,
       });
-      return whole;
+      return reply(fitting);
     }
     const deferred = reply({ status: "deferred", message: DEFERRED_MESSAGE });
     return fits(deferred) ? deferred : result;

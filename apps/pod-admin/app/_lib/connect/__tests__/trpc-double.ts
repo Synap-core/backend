@@ -84,6 +84,14 @@ export function connectorsTrpcDouble(
         isPending: false,
       }),
     },
+    // Read only for another account or a reconnect (`add` / `replaces`).
+    connections: {
+      useQuery: () => ({
+        data: undefined,
+        error: null,
+        refetch: async () => ({ data: undefined, error: null }),
+      }),
+    },
     connectionsFor: {
       useQuery: () => {
         const answer = read().connectionsFor;

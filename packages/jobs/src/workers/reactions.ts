@@ -479,9 +479,9 @@ export async function handleReactions(
 
 /**
  * Does some rule listen to this move? The built-ins are matched exactly (their
- * WHEN is static, `"*"` included); a declared rule by its subject type (a
- * source listing `"*"` hears every move). Most moves (a run
- * flipping running ↔ stale, a proposal expiring) queue no job at all.
+ * WHEN is static); a declared rule by its subject type (a source listing `"*"`
+ * hears every move). A move no rule hears queues no job: the retire rules
+ * hear only the subject types that can retire (an entity, a slot).
  */
 function someRuleListens(payload: {
   subjectType: string;

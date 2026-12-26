@@ -8,14 +8,23 @@
  * What a level promises, about the code of the release that declares it:
  *   1  nothing: what every pod did before levels existed.
  *   2  "neither a start nor an accepted update of a space's template loses an
- *      edit". The catalog sends templates that count on it. Each protection it
- *      rests on is named and held by `template-level-promise.pglite.test.ts`
- *      (@synap/api). It says nothing of what is not the template's: a
+ *      edit". It says nothing of what is not the template's: a
  *      capability's own update, one whose definition the template itself
  *      carries, a skill built into Synap.
- * Never raise this line ahead of the code.
+ *   3  level 2, and a goal's template can be worked from its first step to its
+ *      checks: "a goal offers, from the playbooks its template names for each
+ *      check, only a start this pod takes, or says which record to make first;
+ *      a run gets the playbook's main text and starts where its record stands;
+ *      an agent finishes no record over an unproven step; and its checks read
+ *      the record, what the run made and what it closed with; graded, a run is
+ *      told which check or question still holds its close, and a check only a
+ *      person can do holds none". Also: a template that is sent is what is
+ *      applied, the second time too.
+ * The catalog sends templates that count on it, so each protection a level
+ * rests on is named and held by `template-level-promise.pglite.test.ts`
+ * (@synap/api). Never raise this line ahead of the code.
  */
-export const TEMPLATE_LEVEL = 2;
+export const TEMPLATE_LEVEL = 3;
 
 /** Sent on EVERY read of a template catalog (`template-level-header.tripwire.test.ts`). */
 export const TEMPLATE_LEVEL_HEADERS: Readonly<Record<string, string>> = {

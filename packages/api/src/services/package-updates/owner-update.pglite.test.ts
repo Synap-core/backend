@@ -1108,6 +1108,62 @@ describe("a space that may be newer than the catalog: a person chooses the catal
   });
 });
 
+/**
+ * Changing a kind's look by hand asks for the manage right of the space
+ * (`profiles.saveDashboard`). An update does not pass there: it makes no look,
+ * and a pod admin who may write in the space takes the rest of it, as its admin
+ * or as an editor, and nobody is left half way.
+ */
+describe("an update whose template has a look for a kind, by a pod admin seated in the space", () => {
+  const LOOK = "Sponsors at a glance";
+  it.each(["admin", "editor"])(
+    "as its %s: the rest lands, and no look is made",
+    async (role) => {
+      const pod = randomUUID();
+      await q(
+        `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin','{"systemSlug":"pod-admin"}'::jsonb)`,
+        [pod, EVE]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+        [randomUUID(), pod, EVE]
+      );
+      await q(
+        `update workspace_members set role = $1 where workspace_id = $2 and user_id = $3`,
+        [role, MINE, EVE]
+      );
+      publish({
+        ...IN_THE_SPACE,
+        views: [
+          ...IN_THE_SPACE.views,
+          {
+            name: LOOK,
+            type: "bento",
+            scopeProfileSlug: "sponsor",
+            blocks: [],
+          },
+        ],
+      });
+      const plan = await getPackageUpdatePlan("crm", { userId: EVE });
+      const shown = plan.spaces!.flatMap((s) =>
+        (s.choices ?? []).map((c) => c.id)
+      );
+      const said = await applyWholeUpdateAsPerson(
+        EVE,
+        (await listSpacePackages()).find((p) => p.slug === "crm")!,
+        {
+          expectedVersion: "h-2",
+          acceptItems: shown,
+          shownItems: shown,
+        } as never
+      );
+      expect(said).toMatchObject({ status: "applied" });
+      expect(await offered()).toBe(false);
+      expect((await mine()).views).toEqual(["All deals"]);
+    }
+  );
+});
+
 describe("an update that also reaches every space is answered in two halves", () => {
   const POD = randomUUID();
   beforeEach(async () => {

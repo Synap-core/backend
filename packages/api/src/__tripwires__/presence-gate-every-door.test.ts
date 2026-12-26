@@ -58,6 +58,16 @@ const FILES = walk(SRC).map((f) => ({
   src: readFileSync(f, "utf8"),
 }));
 
+/** A file without its comment lines; code after a closing mark stays. */
+const codeOf = (src: string): string =>
+  src
+    .split("\n")
+    .filter(
+      (line) =>
+        !/^\s*(?:\/\/|\/\*|\*(?:\s|\/|$))/.test(line) || /\*\/\s*\S/.test(line)
+    )
+    .join("\n");
+
 const APPROVES =
   /(?:to|status):\s*ProposalStatus\.APPROVED\b|settleProposal\([^)]*"approved"/;
 const GATE = /\bassertPresenceForApproval\(/;
@@ -843,15 +853,14 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
 
 it("a removed built-in tool is put back by a person's own request alone", () => {
   // Its callers above are listed by file: this keeps the one sensitive act of
-  // that router out of all of them, and of a start, a sync or an update.
-  expect(
-    FILES.filter((f) => /\.putBackBuiltIn\b/.test(f.src)).map((f) => f.path)
-  ).toEqual([]);
-  expect(
-    FILES.filter((f) => /\bputBackBuiltInTool\(/.test(f.src))
+  // that router out of all of them, and of a start, a sync or an update. Any
+  // use of the name counts, a call or not; a comment that names it does not.
+  const uses = (name: string) =>
+    FILES.filter((f) => new RegExp(`\\b${name}\\b`).test(codeOf(f.src)))
       .map((f) => f.path)
-      .sort()
-  ).toEqual([
+      .sort();
+  expect(uses("putBackBuiltIn")).toEqual(["routers/capabilities.ts"]);
+  expect(uses("putBackBuiltInTool")).toEqual([
     "routers/capabilities.ts",
     "services/capabilities/ensure-synap-core.ts",
   ]);

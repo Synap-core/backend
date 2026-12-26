@@ -864,7 +864,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // capability criterion (INTENTIONALLY_UNROUTABLE in the
       // intent-reachability tripwire).
       description:
-        "Measure a KPI: run one read op as the caller in the run's space and compare its count with a bar. op: entities.list (things of a kind: total) | lifecycle.board (a kind's status column: its count, else live) | lifecycle.throughput (things that reached done over the period) | attention.count (what needs the person). params: the op's own (profileSlug, column, windowDays, bucket, count, trackId...). Put it on a capability criterion: check { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }. Returns { passed, detail: { value, threshold, comparator, op } }. Read-only.",
+        "Measure a KPI: run one read op as the caller in the run's space (with trackId: across every space of the goal's project) and compare its count with a bar. op: entities.list (things of a kind: total) | lifecycle.board (a kind's status column: its count, else live) | lifecycle.throughput (things that reached done over the period) | attention.count (what needs the person). params: the op's own (profileSlug, column, windowDays, bucket, count, trackId...). Put it on a capability criterion: check { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }. Returns { passed, detail: { value, threshold, comparator, op } }. Read-only.",
       parameters: {
         type: "object",
         required: ["op", "threshold"],
@@ -1693,10 +1693,11 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       scope: "pod",
       // No intent fits a pod-internal load read: reached by name, from a
       // playbook stage's tools, an automation or synap_run_capability
-      // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire). Not
-      // admitted for a limited key (FENCED_RAW_VERB_PERMISSIONS omits it).
+      // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire). A
+      // limited key names it at /capabilities/execute, gated on `perf.read`
+      // (FENCED_RAW_VERB_PERMISSIONS, access/grant-door-fence.ts).
       description:
-        "Read what the pod measured of its own load over a window (default: the last hour): Postgres statement time of the pod's database from pg_stat_statements, snapshotted every 10 minutes (execution and planning time and calls over every statement, and the top statements with calls, time, mean, share of the total and, for a plain query, its normalized SQL text; a utility statement's text is never shown), whether an interval swallowed a stopped job (covered.longIntervals), and MCP tool timings (calls, failures, total, mean and max ms per tool), each with the same-length window just before for deltas. Use when: the pod is slow or its database is busy and you need which statements or tools cost. statements.status is 'measured', 'unavailable' (pg_stat_statements could not be read: reason says why; totals are null, never zero) or 'not_measured_yet'. Only the pod owner or an admin, or an agent or the pod's AI acting for one, with a full-access key; anyone else is refused. Args: since, until (ISO times). Read-only.",
+        "Read what the pod measured of its own load over a window (default: the last hour): Postgres statement time of the pod's database from pg_stat_statements, snapshotted every 10 minutes (execution and planning time and calls over every statement, and the top statements with calls, time, mean, share of the total and, for a plain query, its normalized SQL text; a utility statement's text is never shown), whether an interval swallowed a stopped job (covered.longIntervals), and MCP tool timings (calls, failures, total, mean and max ms per tool), each with the same-length window just before for deltas. Use when: the pod is slow or its database is busy and you need which statements or tools cost. statements.status is 'measured', 'unavailable' (pg_stat_statements could not be read: reason says why; totals are null, never zero) or 'not_measured_yet'. Only the pod owner or an admin, or an agent or the pod's AI acting for one, whose key holds the permission 'perf.read' and is not limited to some spaces, projects or objects; without it the refusal names the permission and the access request already filed (give the person its url); anyone else is refused. Args: since, until (ISO times). Read-only.",
       parameters: {
         type: "object",
         properties: {

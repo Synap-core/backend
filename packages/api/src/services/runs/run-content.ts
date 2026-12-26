@@ -1,0 +1,403 @@
+/**
+ * RUN CONTENT FOLLOWS THE READER'S RIGHTS: the ONE place that decides what of
+ * an automation run a reader is given.
+ *
+ * A run is its space's: every member sees that it happened, when, of which
+ * automation, its status and a stable reason. Its CONTENT is what started it,
+ * what each step received and produced, its outcome and its error texts. That
+ * repeats what the run read, so it is shown only when all of it is PROVEN
+ * readable for this reader. Decided on reading, so it holds for runs stored
+ * before this rule.
+ *
+ *   - Every kind of start and step declares what it can touch
+ *     (`run-content-touches.ts`), and names the records its content is made
+ *     of. Each must exist and be readable by the person AND the key.
+ *   - Beside that, no id written anywhere in it may be a row they cannot read.
+ *   - A step also needs what started the run and each step up to it, because
+ *     its text can come from them. The outcome and the run's error need all.
+ *   - What cannot be proven (an AI's words, an outside answer, a kind nobody
+ *     declared, a record that is gone, a failed lookup, a run too large to
+ *     look through) is replaced by {@link CONTENT_NOT_SHOWN}, never an error.
+ *   - One exception: the person whose rights the run used sees what is
+ *     undeclared too, and the start only when it was theirs. The records it
+ *     names still count for them.
+ *
+ * ONE run is read at a time (`readRunContent`). A LIST gives no content at all
+ * (`withoutContent`). Every door uses one of the two
+ * (`__tripwires__/run-content-one-door.test.ts` finds the doors itself).
+ */
+import {
+  and,
+  automationRuns,
+  automations,
+  automationStepRuns,
+  db,
+  drizzleSql,
+  entities,
+  eq,
+  getRequestGrant,
+  getTableColumns,
+  inArray,
+  isNull,
+  personOfOwner,
+} from "@synap/database";
+import { OperationalEventTypes } from "@synap/events";
+import { createLogger } from "@synap-core/core";
+import {
+  CONTENT_NOT_SHOWN,
+  RUN_REASON_CODES,
+  runErrorShown,
+} from "@synap/jobs/utils/run-error-shown.js";
+import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
+import { isFencedGrant } from "../../access/grant-door-fence.js";
+import { scopedDb, type AccessContext } from "../../access/index.js";
+import {
+  isNothing,
+  RECORD_TABLES,
+  recordsOfStart,
+  recordsOfStep,
+  START_TOUCHES,
+  type Needed,
+  type RecordTable,
+  type Records,
+} from "./run-content-touches.js";
+
+const logger = createLogger({ module: "run-content" });
+
+export { CONTENT_NOT_SHOWN };
+
+/** What a list says of a run that stopped, to everybody: its text is content. */
+export const OPEN_THE_RUN = "Open the run to read why it stopped.";
+
+/** Content longer than this, in all, is not looked through: it is not shown. */
+export const RUN_CONTENT_MAX = 5_000_000;
+/** Ids per lookup: a statement takes 65 535 parameters at most. */
+const LOOKUP_MAX = 10_000;
+
+type Run = typeof automationRuns.$inferSelect;
+type Step = typeof automationStepRuns.$inferSelect;
+
+const UUID = "([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})";
+const IS_UUID = new RegExp(`^${UUID}$`);
+/**
+ * Every id, and whether its key says it is a thing (`entityId`,
+ * `sourceEntityId`, …), in JSON or in JSON kept as text.
+ */
+const REF = new RegExp(
+  `(?:([eE]ntity_?[iI]d)\\\\*"\\s*:\\s*\\\\*")?${UUID}`,
+  "g"
+);
+
+/** One part of a run: the records it is made of, and every id written in it. */
+interface Part {
+  records: Records;
+  ids: Set<string>;
+}
+function partOf(records: Records, ...content: unknown[]): Part {
+  const ids = new Set<string>();
+  const things: Needed[] = [];
+  for (const [, key, id] of JSON.stringify(content).matchAll(REF)) {
+    ids.add(id!.toLowerCase());
+    if (key) things.push({ table: entities, id: id! });
+  }
+  // A thing named as such must be there: one that is gone is not readable.
+  return {
+    records: records && [...records, ...things],
+    ids: withAll(ids, things),
+  };
+}
+const isEmpty = (s: Step) =>
+  isNothing(s.errorMessage) &&
+  isNothing(s.output) &&
+  isNothing(s.resolvedInputs);
+const withAll = (ids: Set<string>, needed: readonly Needed[]) => {
+  for (const n of needed) ids.add(n.id.toLowerCase());
+  return ids;
+};
+
+/** Of `ids`, the rows of `table` that exist, and whether the reader reads each. */
+async function rowsOf(
+  access: AccessContext,
+  table: RecordTable,
+  ids: readonly string[]
+): Promise<Map<string, boolean>> {
+  const found = new Map<string, boolean>();
+  const { id, deletedAt } = table as {
+    id: AnyPgColumn;
+    deletedAt?: AnyPgColumn;
+  };
+  // The person's floor and the key's grant; a deleted row is not readable.
+  const reads = and(
+    scopedDb(access).predicate(table),
+    deletedAt ? isNull(deletedAt) : undefined
+  );
+  for (let i = 0; i < ids.length; i += LOOKUP_MAX) {
+    const rows = await db
+      .select({
+        id: drizzleSql<string>`${id}`,
+        reads: reads
+          ? drizzleSql<boolean>`coalesce((${reads}), false)`
+          : drizzleSql<boolean>`true`,
+      })
+      .from(table as PgTable)
+      .where(inArray(id, ids.slice(i, i + LOOKUP_MAX)));
+    for (const r of rows) found.set(r.id, r.reads === true);
+  }
+  return found;
+}
+
+/** Which parts of the run are proven readable: its start, and each step. */
+async function judge(
+  viewer: AccessContext,
+  run: Run,
+  steps: readonly Step[]
+): Promise<{ start: boolean; steps: Map<string, boolean> }> {
+  // May they read it at all: never narrowed by the space they are looking at.
+  const access = viewer.withLens(undefined);
+  const flow = (
+    run.definitionSnapshot as {
+      flowDefinition?: { nodes?: unknown } | null;
+    } | null
+  )?.flowDefinition;
+  const nodeById = new Map<string, unknown>(
+    (Array.isArray(flow?.nodes) ? flow.nodes : []).map((n: unknown) => [
+      String((n as { id?: unknown } | null)?.id),
+      n,
+    ])
+  );
+
+  const about: Needed[] = run.subjectEntityId
+    ? [{ table: entities, id: run.subjectEntityId }]
+    : [];
+  const start = partOf(recordsOfStart(run.triggerPayload), run.triggerPayload);
+  withAll(start.ids, about);
+  const parts = new Map(
+    steps.map((s) => [
+      s.id,
+      partOf(
+        // One that never ran holds nothing, whatever its kind can touch.
+        isEmpty(s)
+          ? []
+          : recordsOfStep(
+              nodeById.get(s.nodeId),
+              { output: s.output, error: s.errorMessage },
+              nodeById
+            ),
+        s.resolvedInputs,
+        s.output,
+        s.errorMessage
+      ),
+    ])
+  );
+
+  const everyPart = [start, ...parts.values()];
+  const ids = new Set(everyPart.flatMap((p) => [...p.ids]));
+  for (const p of everyPart) if (p.records) withAll(ids, p.records);
+  const list = [...ids].filter((id) => IS_UUID.test(id));
+  const found = new Map<RecordTable, Map<string, boolean>>();
+  await Promise.all(
+    RECORD_TABLES.map(async (table) =>
+      found.set(table, await rowsOf(access, table, list))
+    )
+  );
+  const reads = (n: Needed) =>
+    found.get(n.table)!.get(n.id.toLowerCase()) === true;
+  const refused = (id: string) =>
+    [...found.values()].some((rows) => rows.get(id) === false);
+
+  // The person whose rights the run used. A limited key is not them: nothing
+  // says what it holds, so nothing says the key may read it.
+  const [owner] = await db
+    .select({ createdBy: automations.createdBy })
+    .from(automations)
+    .where(eq(automations.id, run.automationId))
+    .limit(1);
+  const grant = getRequestGrant();
+  const isOwner =
+    !!owner &&
+    !(grant && isFencedGrant(grant)) &&
+    (owner.createdBy === access.userId ||
+      (await personOfOwner(db, owner.createdBy)) === access.userId);
+  // A start says who it came from only when it was them: another run, the
+  // system or nobody named may carry another person's words.
+  const startedIt = isOwner && run.triggeredBy === access.userId;
+
+  const proven = (p: Part, undeclaredToo: boolean) =>
+    (p.records ? p.records.every(reads) : undeclaredToo) &&
+    ![...p.ids].some(refused);
+
+  const startShown = about.every(reads) && proven(start, startedIt);
+  const bad = steps.filter((s) => !proven(parts.get(s.id)!, isOwner));
+  return {
+    start: startShown,
+    steps: new Map(
+      steps.map((s) => [
+        s.id,
+        startShown &&
+          !bad.some(
+            (b) =>
+              b.id === s.id ||
+              !b.startedAt ||
+              !s.startedAt ||
+              b.startedAt <= s.startedAt
+          ),
+      ])
+    ),
+  };
+}
+
+const object = (v: unknown) =>
+  (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+
+/** A step answers this reason with a sentence of its own that names no record. */
+const SAID_WITHOUT_A_NAME = "subject_not_usable";
+
+/** What stays of a step's answer: a stable reason code, and that it skipped. */
+function hiddenAnswer(value: unknown): Record<string, unknown> {
+  const v = object(value);
+  const reason =
+    typeof v.reason === "string" &&
+    (RUN_REASON_CODES.has(v.reason) || v.reason === SAID_WITHOUT_A_NAME)
+      ? v.reason
+      : null;
+  return {
+    ...(reason && v.status === "skipped" ? { status: v.status } : {}),
+    ...(reason ? { reason } : {}),
+    ...(reason === SAID_WITHOUT_A_NAME && typeof v.message === "string"
+      ? { message: v.message }
+      : {}),
+    note: CONTENT_NOT_SHOWN,
+  };
+}
+
+/** What stays of a start: which kind it was, when that is the pod's own word. */
+function hiddenStart(value: unknown): Record<string, unknown> {
+  const { type, eventType } = object(value);
+  return {
+    ...(typeof type === "string" && Object.hasOwn(START_TOUCHES, type)
+      ? { type }
+      : {}),
+    ...(Object.values(OperationalEventTypes).some((e) => e.type === eventType)
+      ? { eventType }
+      : {}),
+    note: CONTENT_NOT_SHOWN,
+  };
+}
+
+function hiddenOutcome(value: unknown): Record<string, unknown> | null {
+  if (value === null || value === undefined) return null;
+  const v = object(value);
+  return {
+    ...(typeof v.stepsCompleted === "number"
+      ? { stepsCompleted: v.stepsCompleted }
+      : {}),
+    lastStepOutput: hiddenAnswer(v.lastStepOutput),
+    note: CONTENT_NOT_SHOWN,
+  };
+}
+
+/**
+ * One run and its steps, with the content `viewer` may read. The caller has
+ * already decided that they see the RUN. Null: there is no such run.
+ */
+export async function readRunContent(
+  viewer: AccessContext,
+  runId: string
+): Promise<{ run: Run; steps: Step[] } | null> {
+  const size = (...columns: AnyPgColumn[]) =>
+    drizzleSql.join(
+      columns.map((c) => drizzleSql`coalesce(length(${c}::text), 0)`),
+      drizzleSql` + `
+    );
+  const [runSize] = await db
+    .select({
+      size: drizzleSql<number>`(${size(automationRuns.triggerPayload, automationRuns.outputSummary, automationRuns.errorMessage)})::float8`,
+    })
+    .from(automationRuns)
+    .where(eq(automationRuns.id, runId));
+  if (!runSize) return null;
+  const [stepsSize] = await db
+    .select({
+      size: drizzleSql<number>`coalesce(sum(${size(automationStepRuns.resolvedInputs, automationStepRuns.output, automationStepRuns.errorMessage)}), 0)::float8`,
+    })
+    .from(automationStepRuns)
+    .where(eq(automationStepRuns.runId, runId));
+  const tooLarge =
+    Number(runSize.size) + Number(stepsSize?.size ?? 0) > RUN_CONTENT_MAX;
+
+  // Too large to look through: its content is not even loaded.
+  const nothing = drizzleSql`'{}'::jsonb`;
+  const [run] = await db
+    .select({
+      ...getTableColumns(automationRuns),
+      ...(tooLarge ? { triggerPayload: nothing, outputSummary: nothing } : {}),
+    })
+    .from(automationRuns)
+    .where(eq(automationRuns.id, runId));
+  const steps = await db
+    .select({
+      ...getTableColumns(automationStepRuns),
+      ...(tooLarge ? { resolvedInputs: nothing, output: nothing } : {}),
+    })
+    .from(automationStepRuns)
+    .where(eq(automationStepRuns.runId, runId));
+  if (!run) return null;
+  return shown(viewer, run as Run, steps as Step[], tooLarge);
+}
+
+async function shown(
+  viewer: AccessContext,
+  run: Run,
+  steps: Step[],
+  tooLarge: boolean
+): Promise<{ run: Run; steps: Step[] }> {
+  let verdict = { start: false, steps: new Map<string, boolean>() };
+  if (!tooLarge)
+    try {
+      verdict = await judge(viewer, run, steps);
+    } catch (err) {
+      // Not looked up is not "readable": all of it is hidden.
+      logger.error({ err, runId: run.id }, "run content not judged: not shown");
+    }
+  const outcome =
+    verdict.start && steps.every((s) => verdict.steps.get(s.id) === true);
+  return {
+    run: {
+      ...run,
+      ...(verdict.start
+        ? {}
+        : { triggerPayload: hiddenStart(run.triggerPayload) }),
+      ...(outcome
+        ? {}
+        : {
+            outputSummary: hiddenOutcome(run.outputSummary),
+            errorMessage: runErrorShown(run.errorMessage),
+          }),
+    },
+    steps: steps.map((s) =>
+      verdict.steps.get(s.id)
+        ? s
+        : {
+            ...s,
+            resolvedInputs: { note: CONTENT_NOT_SHOWN },
+            output: hiddenAnswer(s.output),
+            errorMessage: runErrorShown(s.errorMessage),
+          }
+    ),
+  };
+}
+
+/** What a list says of a run's error: a stable reason code, or where to read it. */
+export const listedError = <T extends string | null | undefined>(
+  error: T
+): T | string => (!error || RUN_REASON_CODES.has(error) ? error : OPEN_THE_RUN);
+
+/**
+ * The columns of `automation_runs` a LIST reads: no content is loaded, for
+ * anybody.
+ */
+export const listedRunColumns = () => ({
+  ...getTableColumns(automationRuns),
+  triggerPayload: drizzleSql<Record<string, unknown>>`'{}'::jsonb`,
+  outputSummary: drizzleSql<null>`null`,
+});
