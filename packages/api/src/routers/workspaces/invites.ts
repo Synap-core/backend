@@ -41,12 +41,14 @@ import {
   livePodMemberWhere,
   readPodUserAccess,
   hasActivePodAccess,
+  handOverNamedSpaces,
   apiKeys,
   projects,
   readPodManagedMark,
   getWorkspaceMembership,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
+import { revokeAllPersonDevices } from "@synap/database/person-devices";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import {
@@ -55,6 +57,7 @@ import {
   assertMayManageMember,
   assertPodOwnerForPodAdminSpace,
   getPodAdminRole,
+  isLastOwner,
   isPodAdmin,
   materializePodAdminsIntoWorkspace,
   mayActOnMember,
@@ -1506,18 +1509,14 @@ export const inviteProcedures = {
 
       // Last-owner guard: if removing the target would leave any
       // workspace with zero owners, refuse the whole operation.
-      // Cheaper to do it once with a single GROUP BY than one query
-      // per workspace.
       for (const wid of toRemove) {
-        if (targetWs.get(wid) !== "owner") continue;
-        const owners = await db.query.workspaceMembers.findMany({
-          where: and(
-            eq(workspaceMembers.workspaceId, wid),
-            eq(workspaceMembers.role, "owner")
-          ),
-          columns: { userId: true },
-        });
-        if (owners.length <= 1) {
+        if (
+          await isLastOwner({
+            workspaceId: wid,
+            userId: input.userId,
+            role: targetWs.get(wid),
+          })
+        ) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message:
@@ -1585,20 +1584,35 @@ export const inviteProcedures = {
           // Out of every space = out of the pod: the pod_members row stops
           // counting as access (0357, founder Q-B1). Stamped BEFORE the
           // keepers are read, whose `active_access` counts a live row.
-          await db
-            .update(podMembers)
-            .set({ removedAt: new Date() })
-            .where(livePodMemberWhere(input.userId));
+          // In the same transaction, every space that still names them its
+          // owner without seating them goes to an owner seated there, and
+          // their devices end: a device is judged by access on each use, so
+          // it must not outlive this removal on a name left behind.
+          const isOut = await db.transaction(async (tx) => {
+            await tx
+              .update(podMembers)
+              .set({ removedAt: new Date() })
+              .where(livePodMemberWhere(input.userId));
+            await handOverNamedSpaces(tx, { userId: input.userId });
+            // Their last SEAT is gone. A space nobody else owns still names
+            // them (the caller cannot take it): it is not counted here, so
+            // everything they were signed in to ends all the same.
+            const left = await readPodUserAccess(input.userId, tx);
+            if (hasActivePodAccess({ ...left, workspaceScopes: [] }))
+              return false;
+            await revokeAllPersonDevices(tx, {
+              userId: input.userId,
+              reason: "Removed from the pod",
+            });
+            return true;
+          });
           // Nothing else lets them in (a project membership would): their
           // keys and Kratos sessions end too (founder Q-B3). The request-time
           // pod-access floor is the guarantee (`access/pod-access.ts`); this
           // keeps the key list and "signed in on N devices" equal to it. A key
           // acting FOR them (`linked_user_id`) is theirs as much as one they
           // own.
-          // Their last SEAT is gone: a space they still own by `owner_id` alone
-          // is not counted here, so removing a co-owner still ends their keys.
-          const left = await readPodUserAccess(input.userId, db);
-          if (!hasActivePodAccess({ ...left, workspaceScopes: [] })) {
+          if (isOut) {
             // Before the keys: an app they are signed in to would otherwise
             // refresh its way to a new one, now or once they are back.
             await revokePersonAppRefreshTokens(input.userId);
