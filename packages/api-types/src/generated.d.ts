@@ -26825,6 +26825,11 @@ export interface SubmitCaptureGraphResult {
 	 * refused (D3.2). Omitted when nothing is missing (`clear`).
 	 */
 	requiredLinks?: RequiredLinkCheck;
+	/** Where each document of a named session goes, by its `ref`. */
+	documentHomes?: Array<{
+		ref: string;
+		said: string;
+	}>;
 	/**
 	 * One sentence per item refused onto an open near-twin (`nearTwinWarnings`,
 	 * founder decision a74280cf), one per record an item may be the same as
