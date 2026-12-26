@@ -144,6 +144,14 @@ export function isForAgentType(
   return agentType !== undefined && types.includes(agentType);
 }
 
+/**
+ * What a row's `agentTypes` may name besides an agent type: the READER "an
+ * agent that writes code", whatever program it is. No agent the pod runs has
+ * this type, so the IS (which only knows types) leaves such a row out of every
+ * turn with no change of its own.
+ */
+export const CODING_AGENT_READER = "coding-agent";
+
 /** IS `isRule`: `category: "rule"` or a `metadata.rule` blob. */
 export function isRuleRow(
   row: Pick<TurnSkillRow, "category" | "metadata">
@@ -305,6 +313,8 @@ export const PERSONALITY_MAX_SKILLS = 20;
  *
  * @param rows        the hub `skills.getSkills` result (active, approved).
  * @param agentType   the turn's agent type (`agentTypes` scoping).
+ * @param codes       the reader is an agent that connects and writes code: rows
+ *   kept for {@link CODING_AGENT_READER} are for it too.
  * @param spaceAlwaysSlugs the space brief's `mode: "always"` refs.
  * @param personality the turn's personality (slug + the skill refs it loads).
  * @param generated   where the skills written at read time go: `inline`, in
@@ -314,6 +324,7 @@ export const PERSONALITY_MAX_SKILLS = 20;
 export function placeTurnSkills(input: {
   rows: readonly TurnSkillRow[];
   agentType?: string;
+  codes?: boolean;
   spaceAlwaysSlugs?: readonly string[];
   personality?: { slug: string; skills: readonly string[] } | null;
   generated?: "inline" | "apart";
@@ -323,11 +334,12 @@ export function placeTurnSkills(input: {
   const personality = new Map<string, string>();
 
   const instruction = input.rows.filter(isInstructionRow);
-  for (const r of instruction)
-    if (!isForAgentType(r, input.agentType)) otherAgentTypes.add(r.id);
-  const allForAgent = instruction.filter((r) =>
-    isForAgentType(r, input.agentType)
-  );
+  const isForReader = (r: TurnSkillRow): boolean =>
+    isForAgentType(r, input.agentType) ||
+    (input.codes === true && isForAgentType(r, CODING_AGENT_READER));
+  for (const r of instruction) if (!isForReader(r)) otherAgentTypes.add(r.id);
+  // Before any budget: a row for another reader never takes room from this one.
+  const allForAgent = instruction.filter(isForReader);
   const moving =
     input.generated === "apart" ? allForAgent.filter(isGeneratedRow) : [];
   const forAgent = allForAgent.filter((r) => !moving.includes(r));

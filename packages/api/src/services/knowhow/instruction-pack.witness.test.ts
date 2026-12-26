@@ -39,6 +39,7 @@ vi.mock("./agent-reach.js", async (importOriginal) => ({
 }));
 
 import {
+  connectedReaderOf,
   prepareInstructionPack,
   type InstructionPack,
   type PackAnswer,
@@ -304,6 +305,61 @@ describe("what each reader receives is its witness file", () => {
     expect(lineChanges(read("app-question.txt"), more)).toContain(
       "+ - `baseline/synap/feeds.md` — Follow a source (its tool is not sent)."
     );
+  });
+});
+
+describe("a rule kept for agents that write code", () => {
+  const CODING = ["r-commits", "r-branches"];
+  /** The same data once a person marked its two coding rules. */
+  const marked = ROWS.map((r) =>
+    CODING.includes(r.id) ? { ...r, agentTypes: ["coding-agent"] } : r
+  );
+  const sentTo = async (reader: PackReader, rows: Inputs["rows"]) => {
+    const [agent, agentType] =
+      reader === "coding-agent"
+        ? [outside("codex"), undefined]
+        : reader === "connected-agent"
+          ? [outside("hermes"), undefined]
+          : [SYNAP_AI, stored.turnAgentType];
+    const pack = packOf(await turnPack(reader, { rows }, { agent, agentType }));
+    return { sent: pack.rules.map((r) => r.id), pack };
+  };
+
+  it("reaches them, and nobody else: not in the rules, the index, nor the names left out", async () => {
+    for (const reader of Object.keys(RECEIVES) as PackReader[]) {
+      const { pack } = await sentTo(reader, marked);
+      const all = JSON.stringify(pack);
+      for (const id of CODING)
+        expect(all.includes(id), `${reader} ${id}`).toBe(
+          reader === "coding-agent"
+        );
+    }
+  });
+
+  it("the room it leaves goes to the rules for everyone", async () => {
+    const [before, after] = [
+      await sentTo("app-question", ROWS),
+      await sentTo("app-question", marked),
+    ];
+    expect(before.sent).toContain("r-commits");
+    expect(before.sent).not.toContain("r-photos");
+    expect(after.sent).not.toContain("r-commits");
+    expect(after.sent).toContain("r-photos");
+  });
+
+  it("saying nothing is for everyone, as before", async () => {
+    const [codes, other] = [
+      await sentTo("coding-agent", ROWS),
+      await sentTo("connected-agent", ROWS),
+    ];
+    expect(codes.sent).toEqual(other.sent);
+  });
+
+  it("who writes code: the program that holds the key, never a guess", () => {
+    for (const type of ["claude-code", "codex", "cursor", "opencode"])
+      expect(connectedReaderOf(outside(type)), type).toBe("coding-agent");
+    for (const type of ["hermes", "chatgpt", "claude-desktop", "my-own-bot"])
+      expect(connectedReaderOf(outside(type)), type).toBe("connected-agent");
   });
 });
 

@@ -5,11 +5,12 @@
  *
  * ── ONE DERIVATION, NEVER A SECOND ONE ─────────────────────────────────────
  * This is one caller of the instruction pack (`./instruction-pack.ts`), for
- * the reader `connected-agent`: the pack reads the turn's rows, places them
+ * the readers `connected-agent` and `coding-agent`: the pack reads the turn's rows, places them
  * and applies the fences; this file gives its answer the shape and the version
  * the connected agents already know. So `text` is byte for byte the STANDING
  * RULES section a pod-run turn of this agent's type, person and space
- * receives. Know-how's reach of a connected agent reads it too
+ * receives (an agent that writes code also gets the rules kept for those,
+ * `CODING_AGENT_READER`, which no turn carries). Know-how's reach of a connected agent reads it too
  * (`./agent-reach.ts`, K2 W2).
  *
  * What differs from a turn, on purpose:
@@ -37,6 +38,7 @@ import type {
   readTurnInputs,
 } from "./agent-reach.js";
 import {
+  connectedReaderOf,
   packSection,
   prepareInstructionPack,
   versionOf,
@@ -95,7 +97,7 @@ export async function readStandingForAgent(input: {
 }): Promise<StandingRead> {
   const answer = await prepareInstructionPack({
     ...input,
-    reader: "connected-agent",
+    reader: connectedReaderOf(input.agent),
   });
   if (answer.status !== "prepared") {
     // No version is passed, so never `unchanged`; and this reader's own pack

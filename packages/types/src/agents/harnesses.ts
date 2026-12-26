@@ -137,6 +137,12 @@ export interface AgentHarness {
    * writes no config for it.
    */
   cliTarget: string | null;
+  /**
+   * A program a person writes code with: its template carries the catalog's
+   * `coding` tag. Absent = not one. A rule kept for coding agents reaches the
+   * agents of these programs only.
+   */
+  coding?: true;
 }
 
 export const AGENT_HARNESSES = [
@@ -158,6 +164,7 @@ export const AGENT_HARNESSES = [
     launch: { program: "claude", modelFlag: "--model" },
     doors: ["account", "pod"],
     cliTarget: "claude-code",
+    coding: true,
   },
   {
     slug: "claude-desktop",
@@ -172,6 +179,7 @@ export const AGENT_HARNESSES = [
     surface: true,
     doors: ["account", "pod"],
     cliTarget: "cursor",
+    coding: true,
   },
   {
     slug: "raycast",
@@ -187,6 +195,7 @@ export const AGENT_HARNESSES = [
     launch: { program: "codex", modelFlag: "--model" },
     doors: ["pod"],
     cliTarget: "codex",
+    coding: true,
   },
   {
     slug: "openwebui",
@@ -234,6 +243,7 @@ export const AGENT_HARNESSES = [
     surface: true,
     doors: ["pod"],
     cliTarget: "opencode",
+    coding: true,
   },
   {
     slug: "windsurf",
@@ -241,6 +251,7 @@ export const AGENT_HARNESSES = [
     surface: true,
     doors: ["pod"],
     cliTarget: "windsurf",
+    coding: true,
   },
   {
     slug: "goose",
@@ -255,6 +266,7 @@ export const AGENT_HARNESSES = [
     surface: true,
     doors: ["pod"],
     cliTarget: "zed",
+    coding: true,
   },
   {
     slug: "vscode",
@@ -262,6 +274,7 @@ export const AGENT_HARNESSES = [
     surface: true,
     doors: ["pod"],
     cliTarget: "vscode",
+    coding: true,
   },
   {
     slug: "grok",
@@ -295,6 +308,11 @@ export function resolveHarness(
   slug: string | null | undefined
 ): AgentHarness | null {
   return AGENT_HARNESSES.find((h) => h.slug === slug) ?? null;
+}
+
+/** Is this `agentType` a program a person writes code with? */
+export function isCodingHarness(slug: string | null | undefined): boolean {
+  return resolveHarness(slug)?.coding === true;
 }
 
 /** Slugs an agent key may provision (the setup door's allowlist). */

@@ -40,6 +40,7 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { runWithGrant, type KeyGrant } from "@synap/database";
+import { isCodingHarness } from "@synap-core/types/agents";
 import {
   readRuleStrength,
   type RuleStrength,
@@ -77,7 +78,8 @@ export const INSTRUCTION_PACK_CONTRACT = 1;
  *   - `background-task`: any other turn nobody waits on (an automation, an
  *     agent that is woken, a recap);
  *   - `connected-agent`: an agent that connects by itself;
- *   - `coding-agent`: one that connects and writes code.
+ *   - `coding-agent`: one that connects and writes code
+ *     ({@link connectedReaderOf}).
  */
 export type PackReader =
   | "app-question"
@@ -96,6 +98,8 @@ interface ReaderProfile {
   guides: boolean;
   /** Whose personality: the turn's, the agent's own default, or none. */
   personality: "turn" | "own" | "none";
+  /** It also gets the rows kept for agents that write code. */
+  codes?: true;
 }
 
 const LIVE_TURN = {
@@ -112,9 +116,8 @@ const CONNECTS = {
 } as const;
 
 /**
- * What each reader carries TODAY. Two pairs are equal on purpose: sorting the
- * rules by reader is not decided yet, and will change this table and the
- * selection, never the shape of a pack.
+ * What each reader carries. WHO a rule or skill is for is the row's own mark
+ * (`agentTypes`; nothing = everyone), read by the placement before any budget.
  */
 const READERS: Readonly<Record<PackReader, ReaderProfile>> = {
   "app-question": LIVE_TURN,
@@ -133,8 +136,21 @@ const READERS: Readonly<Record<PackReader, ReaderProfile>> = {
     personality: "none",
   },
   "connected-agent": CONNECTS,
-  "coding-agent": CONNECTS,
+  "coding-agent": { ...CONNECTS, codes: true },
 };
+
+/**
+ * Which of the two an agent that connects is, from what the pod stores: its
+ * type is the program that holds its key, and the harness registry says which
+ * programs are for writing code. An unknown program is not one.
+ */
+export function connectedReaderOf(
+  agent: ReachAgentRow
+): "connected-agent" | "coding-agent" {
+  return isCodingHarness(agent.agentType ?? agent.agentMetadata?.agentType)
+    ? "coding-agent"
+    : "connected-agent";
+}
 
 /** Why no pack is given. Never an empty pack. */
 export type PackRefusal = "house-agent" | "outside-agent" | "grant" | "person";
@@ -377,6 +393,7 @@ export async function prepareInstructionPack(input: {
   const tiers = placeTurnSkills({
     rows,
     ...(agentType ? { agentType } : {}),
+    codes: profile.codes === true,
     spaceAlwaysSlugs: inputs.spaceAlwaysSlugs,
     personality,
     generated: profile.generated,
