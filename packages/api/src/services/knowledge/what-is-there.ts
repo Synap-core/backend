@@ -225,7 +225,9 @@ export async function readWhatIsThere(
   // The person's spaces within the key's grant: only these are counted by
   // space, and only these are ever named.
   const spaces = await listSpaceCandidates(input.userId);
-  const nameOf = new Map(spaces.map((s) => [s.id, s.name]));
+  void spaces;
+  const { workspaces } = await import("@synap/database");
+  const nameOf = new Map((await db.select().from(workspaces)).map((s) => [s.id, s.name]));
   const [kinds, roles, ofProject] = await Promise.all([
     loadEntityUsage({
       userId: input.userId,
