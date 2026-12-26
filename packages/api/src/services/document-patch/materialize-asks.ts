@@ -269,8 +269,6 @@ export interface MaterializedAsks {
   texts: string[];
   /** False when nothing in `texts` was a definition. */
   changed: boolean;
-  /** The questions now referenced: the caller anchors them on its document. */
-  filed?: { sessionId: string; keys: string[] };
 }
 
 /** The refusal every guard throws; nothing is written anywhere when it does. */
@@ -460,11 +458,7 @@ export async function materializeAskDefinitions(
     }
     real.set(p, keys[at]!);
   }
-  return {
-    texts: rewrite((p) => real.get(p)!),
-    changed: true,
-    filed: { sessionId, keys: [...real.values()] },
-  };
+  return { texts: rewrite((p) => real.get(p)!), changed: true };
 }
 
 /**
@@ -477,11 +471,7 @@ export async function materializeAskDefinitionsInOps(
   ops: DocumentPatchOp[],
   author: AskAuthor,
   options?: AskScanOptions
-): Promise<{
-  ops: DocumentPatchOp[];
-  changed: boolean;
-  filed?: MaterializedAsks["filed"];
-}> {
+): Promise<{ ops: DocumentPatchOp[]; changed: boolean }> {
   const carriers = ops
     .map((op, index) => ({ index, markdown: opMarkdown(op) }))
     .filter(
@@ -497,5 +487,5 @@ export async function materializeAskDefinitionsInOps(
   carriers.forEach((c, i) => {
     next[c.index] = withOpMarkdown(ops[c.index]!, result.texts[i]!);
   });
-  return { ops: next, changed: true, filed: result.filed };
+  return { ops: next, changed: true };
 }
