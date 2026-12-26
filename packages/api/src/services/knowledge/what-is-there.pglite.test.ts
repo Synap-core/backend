@@ -49,7 +49,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { grantOfScope, runWithGrant } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
-import { whatIsThere } from "./what-is-there.js";
+import { forgetWhatIsThere, whatIsThere } from "./what-is-there.js";
 
 const ANN = "ann";
 const BOB = "bob";
@@ -108,6 +108,7 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
 }, 120_000);
 beforeEach(async () => {
+  forgetWhatIsThere();
   await h.client!.exec(
     `delete from entity_facets; delete from entities; delete from profiles; delete from workspace_members; delete from workspaces; delete from users;`
   );
@@ -162,6 +163,7 @@ describe("work in Clients, the offers in Strategy", () => {
   it("a role is counted by its own name, and one taken off is not", async () => {
     expect(await say()).toContain("person (5), lead (3)");
     await q(`update entity_facets set deleted_at = now()`);
+    forgetWhatIsThere();
     expect(await say()).not.toContain("lead");
   });
 
@@ -215,10 +217,28 @@ it("own records in no space are said without one", async () => {
 it("nothing counted, or it could not be counted: undefined, never 'there is nothing'", async () => {
   expect(await say()).toBeUndefined();
   await records("offer", 2, STRATEGY);
+  forgetWhatIsThere();
   await h.client!.exec(`alter table entity_facets rename to gone`);
   try {
     expect(await say()).toBeUndefined();
   } finally {
     await h.client!.exec(`alter table gone rename to entity_facets`);
   }
+});
+
+it("counted once a minute per person and key: one key never gets the other's", async () => {
+  await records("offer", 2, STRATEGY);
+  await records("note", 1, CLIENTS);
+  expect(await say()).toContain("offer (2)");
+  await records("offer", 3, STRATEGY);
+  expect(await say()).toContain("offer (2)");
+  const limited = await runWithGrant(
+    grantOfScope({
+      permissions: ["entity.read"],
+      workspaceIds: [CLIENTS],
+    } as never),
+    () => say()
+  );
+  expect(limited).toContain("note (1)");
+  expect(limited).not.toContain("offer");
 });

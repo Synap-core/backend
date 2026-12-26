@@ -13,7 +13,6 @@
  */
 import { createLogger } from "@synap-core/core";
 import {
-  accessScopeWhere,
   and,
   db,
   drizzleSql,
@@ -23,6 +22,7 @@ import {
   facetVisibilityConditions,
   focusSessions,
   getDb,
+  getRequestGrant,
   inArray,
   isNull,
   listableEntityWhere,
@@ -30,8 +30,10 @@ import {
   projects,
 } from "@synap/database";
 
+import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
+import { grantFingerprint } from "../../access/grant-fingerprint.js";
 import { folded } from "../../utils/glue-words.js";
-import { withTimeout } from "../health/metrics/registry.js";
+import { shortMemo } from "../surfaces/short-memo.js";
 
 const logger = createLogger({ module: "what-is-there" });
 
@@ -201,22 +203,14 @@ async function rolesHeld(userId: string) {
         ...facetVisibilityConditions(await resolveFacetVisibilityScope(userId)),
         isNull(entities.deletedAt),
         listableEntityWhere(),
-        accessScopeWhere({
-          workspaceIdColumn: entities.workspaceId,
-          entityIdColumn: entities.id,
-          ownerColumn: entities.userId,
-          userId,
-          facetLens: true,
-        })
+        entityReadVisibleWhere(userId)
       )
     )
     .groupBy(entityFacets.workspaceId, entityFacets.profileId);
 }
 
-/** Every kind and role with a readable record, by place, in their order. */
-export async function readWhatIsThere(
-  input: WhatIsThereInput
-): Promise<HeldPlace[]> {
+/** The spaces that may be named, and every kind and role held, counted once. */
+async function countHeld(userId: string) {
   // Loaded lazily: the space list pulls the hub router graph (as in `ask`).
   const [{ listSpaceCandidates }, { loadEntityUsage }] = await Promise.all([
     import("../discover/space-catalog.js"),
@@ -224,34 +218,57 @@ export async function readWhatIsThere(
   ]);
   // The person's spaces within the key's grant: only these are counted by
   // space, and only these are ever named.
-  const spaces = await listSpaceCandidates(input.userId);
+  const spaces = await listSpaceCandidates(userId);
   const nameOf = new Map(spaces.map((s) => [s.id, s.name]));
-  const [kinds, roles, ofProject] = await Promise.all([
+  const [kinds, roles] = await Promise.all([
     loadEntityUsage({
-      userId: input.userId,
+      userId,
       workspaceIds: [...nameOf.keys()],
       includePodScoped: true,
     }),
-    rolesHeld(input.userId),
-    projectSpaces(input),
+    rolesHeld(userId),
   ]);
   const rows = [...kinds, ...roles].filter((r) => r.profileId && r.count > 0);
-  if (rows.length === 0) return [];
-  const profileOf = new Map(
-    (
-      await db
-        .select({
-          id: profiles.id,
-          slug: profiles.slug,
-          name: profiles.displayName,
-          workspaceId: profiles.workspaceId,
-        })
-        .from(profiles)
-        .where(
-          inArray(profiles.id, [...new Set(rows.map((r) => r.profileId!))])
-        )
-    ).map((p) => [p.id, p])
+  const ids = [...new Set(rows.map((r) => r.profileId!))];
+  const found =
+    ids.length === 0
+      ? []
+      : await db
+          .select({
+            id: profiles.id,
+            slug: profiles.slug,
+            name: profiles.displayName,
+            workspaceId: profiles.workspaceId,
+          })
+          .from(profiles)
+          .where(inArray(profiles.id, ids));
+  return { nameOf, rows, profileOf: new Map(found.map((p) => [p.id, p])) };
+}
+
+/**
+ * A pod without search by meaning is degraded on every question: the count is
+ * kept a minute per person and key, and one still running is waited for, never
+ * started a second time.
+ */
+const counted = shortMemo<Awaited<ReturnType<typeof countHeld>>>(60_000, 500);
+const countOnce = (userId: string) => {
+  const grant = getRequestGrant();
+  return counted.get(`${userId}|${grant ? grantFingerprint(grant) : "-"}`, () =>
+    countHeld(userId)
   );
+};
+
+/** Test-only. */
+export const forgetWhatIsThere = (): void => counted.clear();
+
+/** Every kind and role with a readable record, by place, in their order. */
+export async function readWhatIsThere(
+  input: WhatIsThereInput
+): Promise<HeldPlace[]> {
+  const [{ nameOf, rows, profileOf }, ofProject] = await Promise.all([
+    countOnce(input.userId),
+    projectSpaces(input),
+  ]);
   const held = new Map<string, Map<string, HeldKind>>();
   for (const row of rows) {
     const profile = profileOf.get(row.profileId!);
@@ -293,6 +310,8 @@ export async function whatIsThere(
   door: "mcp" | "hub"
 ): Promise<string | undefined> {
   try {
+    // Loaded lazily: the registry pulls every health metric.
+    const { withTimeout } = await import("../health/metrics/registry.js");
     return whatIsThereSentence(
       await withTimeout(readWhatIsThere(input), TIME_LIMIT_MS),
       door
