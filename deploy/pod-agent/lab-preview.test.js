@@ -98,18 +98,21 @@ test("refuses every other image, service and shape with a 400", () => {
 test("a slot and a trusted digest are validated and become flags", () => {
   const image = `ghcr.io/synap-core/pod-admin-preview@sha256:${DIGEST}`;
   const trustedDigest = `sha256:${DIGEST}`;
-  assert.deepEqual(labPreviewArgs({ ...ok(image), slot: 2, trustedDigest }), [
+  const SLOT = "lab-preview-slot";
+  assert.deepEqual(
+    labPreviewArgs({ ...ok(image), slot: 2, trustedDigest }, SLOT),
+    ["preview", "--slot", "2", "--trusted-digest", trustedDigest, image]
+  );
+  assert.deepEqual(
+    labPreviewArgs({ service: "pod-admin", reset: true, slot: 3 }, SLOT),
+    ["reset", "--slot", "3"]
+  );
+  assert.deepEqual(labPreviewArgs({ ...ok(image), trustedDigest }), [
     "preview",
-    "--slot",
-    "2",
     "--trusted-digest",
     trustedDigest,
     image,
   ]);
-  assert.deepEqual(
-    labPreviewArgs({ service: "pod-admin", reset: true, slot: 3 }),
-    ["reset", "--slot", "3"]
-  );
   const refused = [
     { ...ok(image), slot: 0 },
     { ...ok(image), slot: 4 },
@@ -122,7 +125,30 @@ test("a slot and a trusted digest are validated and become flags", () => {
   ];
   for (const payload of refused) {
     assert.throws(
+      () => validateLabPreviewPayload({ slot: 1, ...payload }, SLOT),
+      (e) => commandErrorStatus(e) === 400,
+      JSON.stringify(payload)
+    );
+  }
+});
+
+test("a slot rides only lab-preview-slot, so an agent from before slots cannot drop it", () => {
+  const image = "ghcr.io/synap-core/pod-admin-preview:pr-1-abc";
+  // lab-preview with a slot would swap the lab's own console: refused.
+  for (const payload of [
+    { ...ok(image), slot: 1 },
+    { service: "pod-admin", reset: true, slot: 2 },
+  ]) {
+    assert.throws(
       () => validateLabPreviewPayload(payload),
+      (e) => commandErrorStatus(e) === 400,
+      JSON.stringify(payload)
+    );
+  }
+  // lab-preview-slot without a slot has nowhere to go: refused.
+  for (const payload of [ok(image), { service: "pod-admin", reset: true }]) {
+    assert.throws(
+      () => validateLabPreviewPayload(payload, "lab-preview-slot"),
       (e) => commandErrorStatus(e) === 400,
       JSON.stringify(payload)
     );
@@ -164,11 +190,15 @@ test("a pod that is not the UI lab refuses with 403 NOT_A_LAB_POD", () => {
   assert.doesNotThrow(() => assertLabPod(deployDir("SYNAP_LAB_POD=1\n")));
 });
 
-test("server.js wires the command to lab-preview.sh behind both gates", () => {
+test("server.js wires both commands to lab-preview.sh behind both gates", () => {
   const src = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
   assert.match(src, /"lab-preview": \{\s*script: "lab-preview\.sh"/);
   assert.match(
     src,
-    /commandName === "lab-preview"[\s\S]{0,120}validateLabPreviewPayload\(payload\);\s*assertLabPod\(DEPLOY_DIR\)/
+    /"lab-preview-slot": \{\s*script: "lab-preview\.sh",\s*args: \(p\) => labPreviewArgs\(p, "lab-preview-slot"\)/
+  );
+  assert.match(
+    src,
+    /commandName === "lab-preview" \|\| commandName === "lab-preview-slot"\) \{\s*validateLabPreviewPayload\(payload, commandName\);\s*assertLabPod\(DEPLOY_DIR\)/
   );
 });

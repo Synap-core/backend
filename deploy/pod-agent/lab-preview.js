@@ -8,9 +8,12 @@
  *   {service: "pod-admin", image: "ghcr.io/synap-core/pod-admin-preview:<tag>"}  or @sha256:<64 hex>
  *   {service: "pod-admin", reset: true}
  *
- * Optional: `slot` (1, 2 or 3) targets one of the lab's preview consoles
- * instead of its own; with an image, `trustedDigest` (sha256:<64 hex>) says CI
- * smoke-tested it, so the pod checks the digest and skips its own smoke.
+ * `lab-preview-slot` takes the same payload plus `slot` (1, 2 or 3): one of the
+ * lab's preview consoles instead of its own. It is its own command so an agent
+ * from before slots refuses it (UNKNOWN_COMMAND) instead of dropping `slot`
+ * and swapping the lab's own console. With an image, `trustedDigest`
+ * (sha256:<64 hex>) says CI smoke-tested it, so the pod checks the digest and
+ * skips its own smoke.
  */
 
 const fs = require("fs");
@@ -26,10 +29,15 @@ function labError(code, message) {
 }
 
 const LAB_PREVIEW_SLOTS = 3;
+const LAB_PREVIEW_SLOT_COMMAND = "lab-preview-slot";
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 
-/** Throws INVALID_COMMAND_PAYLOAD; returns {reset:true} or {image}, plus slot / trustedDigest when given. */
-function validateLabPreviewPayload(payload) {
+/**
+ * Throws INVALID_COMMAND_PAYLOAD; returns {reset:true} or {image}, plus slot /
+ * trustedDigest when given. `lab-preview-slot` needs a slot; `lab-preview`
+ * takes none.
+ */
+function validateLabPreviewPayload(payload, commandName = "lab-preview") {
   const bad = (message) => labError("INVALID_COMMAND_PAYLOAD", message);
   if (!payload || typeof payload !== "object")
     throw bad("lab-preview needs a payload");
@@ -46,6 +54,14 @@ function validateLabPreviewPayload(payload) {
     !(Number.isInteger(slot) && slot >= 1 && slot <= LAB_PREVIEW_SLOTS)
   ) {
     throw bad(`lab-preview slot must be 1 to ${LAB_PREVIEW_SLOTS}`);
+  }
+  const wantsSlot = commandName === LAB_PREVIEW_SLOT_COMMAND;
+  if (wantsSlot !== (slot !== undefined)) {
+    throw bad(
+      wantsSlot
+        ? "lab-preview-slot needs a slot"
+        : "lab-preview takes no slot: send lab-preview-slot"
+    );
   }
   const slotted = slot === undefined ? {} : { slot };
   if (hasReset) {
@@ -101,8 +117,8 @@ function assertLabPod(deployDir, readFile) {
 }
 
 /** The argv deploy/lab-preview.sh takes for a validated payload. */
-function labPreviewArgs(payload) {
-  const v = validateLabPreviewPayload(payload);
+function labPreviewArgs(payload, commandName = "lab-preview") {
+  const v = validateLabPreviewPayload(payload, commandName);
   const flags = v.slot ? ["--slot", String(v.slot)] : [];
   if (v.reset) return ["reset", ...flags];
   if (v.trustedDigest) flags.push("--trusted-digest", v.trustedDigest);
@@ -111,6 +127,7 @@ function labPreviewArgs(payload) {
 
 module.exports = {
   LAB_IMAGE_PATTERN,
+  LAB_PREVIEW_SLOT_COMMAND,
   assertLabPod,
   isLabPodEnv,
   labPreviewArgs,

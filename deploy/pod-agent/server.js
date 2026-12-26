@@ -233,6 +233,11 @@ const COMMANDS = {
     script: "lab-preview.sh",
     args: (p) => labPreviewArgs(p),
   },
+  // A preview slot is its own command: an agent from before slots refuses it.
+  "lab-preview-slot": {
+    script: "lab-preview.sh",
+    args: (p) => labPreviewArgs(p, "lab-preview-slot"),
+  },
 };
 
 /**
@@ -256,8 +261,8 @@ function validateCommandPayload(commandName, payload) {
     validateUpdateTargetVersion(payload);
     return;
   }
-  if (commandName === "lab-preview") {
-    validateLabPreviewPayload(payload);
+  if (commandName === "lab-preview" || commandName === "lab-preview-slot") {
+    validateLabPreviewPayload(payload, commandName);
     assertLabPod(DEPLOY_DIR);
     return;
   }

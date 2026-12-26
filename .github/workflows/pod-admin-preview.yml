@@ -374,7 +374,7 @@ jobs:
             --jq '[.jobs[] | select(.conclusion=="failure") | .name as $j | (.steps[] | select(.conclusion=="failure") | "\($j) / \(.name)")] | .[0] // empty' || true)"
           if [ "$BUILD" = "success" ] && [ "$SWAP" = "success" ] && [ "$SWAP_RESULT" = "swapped" ]; then
             LIVE="$SHA7"
-            STATE="Live: ${SHA7} in preview slot ${SLOT}, $(date -u +'%H:%M') UTC. It replaces ${PREVIOUS}. The UI lab holds three previews; a PR keeps its slot until another PR needs it."
+            STATE="Live: ${SHA7} in preview slot ${SLOT}, $(date -u +'%H:%M') UTC. It replaces ${PREVIOUS}. The UI lab holds three previews; a PR keeps its slot until another PR needs it, and from then this link shows that PR (push again to get a slot back)."
             EXTRA="${RESET}"
           elif [ "$BUILD" = "success" ] && [ "$SWAP" = "success" ]; then
             URL=""
