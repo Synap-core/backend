@@ -18,7 +18,6 @@ import {
   entities,
   entityFacets,
   eq,
-  facetVisibilityConditions,
   focusSessions,
   getDb,
   getRequestGrant,
@@ -186,8 +185,6 @@ async function projectSpaces(input: WhatIsThereInput): Promise<string[]> {
 
 /** Live roles on records the caller reads, by the space the role is in. */
 async function rolesHeld(userId: string) {
-  const { resolveFacetVisibilityScope } =
-    await import("../../utils/workspace-membership.js");
   return db
     .select({
       workspaceId: entityFacets.workspaceId,
@@ -199,7 +196,6 @@ async function rolesHeld(userId: string) {
     .where(
       and(
         isNull(entityFacets.deletedAt),
-        ...facetVisibilityConditions(await resolveFacetVisibilityScope(userId)),
         isNull(entities.deletedAt),
         listableEntityWhere(),
         entityReadVisibleWhere(userId)
