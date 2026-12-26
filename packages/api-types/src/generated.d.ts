@@ -3124,6 +3124,16 @@ export interface GoalCriterionView {
 	meaning: CriterionCheckMeaning;
 	currentValue: string | null;
 	/**
+	 * Accepted by a person, and the last count after that could not be made:
+	 * said beside the mark, so the yes hides nothing. `reason: null` = none
+	 * given, or withheld as the run's content (`evidenceWithheld`). `null` or
+	 * absent: nothing to say.
+	 */
+	uncounted?: {
+		at: string;
+		reason: string | null;
+	} | null;
+	/**
 	 * Who claimed it, in which run, what backs it — the current passing
 	 * evaluation (`null` when none: never claimed, or accepted from an outside
 	 * decision with no run). `undefined` never: a write's fallback reads `null`.
@@ -35142,6 +35152,14 @@ export type ReactionDo =
 /** The goal the session was filed into looks again (propose, never start). */
  | {
 	effect: "run_goal_loop";
+}
+/**
+ * The goal of the approved proposal's session has its counted checks
+ * measured again shortly after (queue `goal-count`). An act: it writes a
+ * grade, only when the answer changed.
+ */
+ | {
+	effect: "count_goal";
 }
 /**
  * A proposal filed with no session while its person had no Pod care yet

@@ -71,6 +71,7 @@ import {
   ENDED_RUN_GRADE_QUEUE,
   handleEndedRunGrade,
 } from "./ended-run-grade-worker.js";
+import { GOAL_COUNT_QUEUE, handleGoalCount } from "./goal-count-worker.js";
 import {
   handlePlaybookRunReaper,
   PLAYBOOK_RUN_REAPER_QUEUE,
@@ -447,6 +448,8 @@ const ALL_QUEUES = [
   SESSION_RECALL_SWEEP_QUEUE,
   // An ended playbook run's criteria, graded once (ended-run-grade-worker.ts).
   ENDED_RUN_GRADE_QUEUE,
+  // A goal's checks, counted again after an approval (goal-count-worker.ts).
+  GOAL_COUNT_QUEUE,
   PLAYBOOK_RUN_REAPER_QUEUE,
   CHAT_TURN_REAPER_QUEUE,
   "relation-backfill",
@@ -973,6 +976,12 @@ export async function registerAllWorkers(): Promise<void> {
     handleEndedRunGrade(job)
   );
   logger.info("Registered worker: ended-run-grade");
+
+  // A goal counted again after an approval (on-demand, api-side runner).
+  await boss.work(GOAL_COUNT_QUEUE, async ([job]: any[]) =>
+    handleGoalCount(job)
+  );
+  logger.info("Registered worker: goal-count");
 
   // Session titler (cron: every 10min — names sessions nobody named)
   await boss.work(SESSION_TITLER_QUEUE, async () => {
