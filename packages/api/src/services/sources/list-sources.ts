@@ -223,8 +223,6 @@ type ReadRow = SourceRow & {
   keyToolIds?: string[];
   /** A connection row: its stored account hint and its package. Neither stays on a row. */
   accountHint?: string | null;
-  /** The account's own name, read from the service (`secrets.account_label`). */
-  accountLabel?: string | null;
   capabilityId?: string | null;
   /** The package's own name (broker prefix removed): what a key is called. */
   packageName?: string | null;
@@ -351,7 +349,6 @@ export const readConnections: SourceReader = async (scope) => {
       name: secrets.name,
       capabilityId: secrets.capabilityId,
       accountHint: secrets.accountHint,
-      accountLabel: secrets.accountLabel,
       workspaceId: secrets.workspaceId,
       connectionState: secrets.connectionState,
     })
@@ -485,8 +482,6 @@ export const readConnections: SourceReader = async (scope) => {
         ? { keyOnly: true as const, keyToolIds: keyCapability.toolIds }
         : {}),
       accountHint: head.accountHint,
-      // The first row of a group that carries a name.
-      accountLabel: rows.find((r) => r.accountLabel)?.accountLabel ?? null,
       capabilityId: head.capabilityId ?? null,
       packageName: stripConnectionBroker(capName),
     };
@@ -882,18 +877,13 @@ const EMAIL_SHAPED = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * The account a connection signs in as, for a person to read. A code host's
- * login is one. A mirrored broker account shows the name read from the service
- * (`account_label`); its hint is the broker's connection id, shown only if it
- * is an email. Another member's label shows only to a
+ * login is one. A mirrored broker account's hint is the broker's connection
+ * id: shown only if it is an email. Another member's label shows only to a
  * signed-in pod admin reading `everyone` (never to a key).
  */
 function accountLabelOf(row: ReadRow, scope: SourcesScope): string | null {
   const adminRead = scope.whose === "everyone" && scope.signedInPerson;
   if (row.ownerUserId !== scope.userId && !adminRead) return null;
-  if (row.store === "connection") {
-    const label = row.accountLabel?.trim();
-    if (label) return label;
-  }
   const hint = row.accountHint?.trim();
   if (!hint) return null;
   if (row.store === "code_host") return hint;
