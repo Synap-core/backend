@@ -148,6 +148,7 @@ beforeAll(async () => {
     pgliteSchemaDdl([
       schema.events,
       schema.proposals,
+      schema.profiles,
       schema.entities,
       schema.channels,
       schema.entityExternalLinks,

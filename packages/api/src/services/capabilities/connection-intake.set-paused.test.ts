@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
     deletedAt: Date | null;
   },
   patchKindState: vi.fn(),
+  records: new Map<string, { state: object }>(),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -73,7 +74,7 @@ vi.mock("./capability-nango-sync.js", () => ({
 
 vi.mock("../event-sync/sync-state-store.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  readConnectionSync: vi.fn(async () => new Map()),
+  readConnectionSync: vi.fn(async () => h.records),
   patchKindState: h.patchKindState,
 }));
 
@@ -89,6 +90,7 @@ beforeEach(() => {
     deletedAt: null,
   };
   h.patchKindState.mockResolvedValue(true);
+  h.records = new Map();
 });
 
 describe("setConnectionPaused", () => {
@@ -116,6 +118,20 @@ describe("setConnectionPaused", () => {
       connectionId: "conn-1",
       paused: false,
     });
+    expect(h.patchKindState).toHaveBeenCalledWith(KEYED, { paused: false });
+  });
+
+  it("a kind a package update removed keeps no stale pause: resume clears every stored kind", async () => {
+    h.records = new Map([["record.gone", { state: { paused: true } }]]);
+    await setConnectionPaused({
+      userId: "u1",
+      connectionId: "conn-1",
+      paused: false,
+    });
+    expect(h.patchKindState).toHaveBeenCalledWith(
+      { ...KEYED, kind: "record.gone" },
+      { paused: false }
+    );
     expect(h.patchKindState).toHaveBeenCalledWith(KEYED, { paused: false });
   });
 

@@ -361,6 +361,14 @@ class ConnectionGoneError extends Error {
   }
 }
 
+/** Whether any kind of the connection carries the person's pause. */
+function pausedConnection(
+  states: Map<string, Map<string, KindSyncState>>,
+  connectionId: string
+): boolean {
+  return [...states.values()].some((m) => m.get(connectionId)?.paused === true);
+}
+
 /** The person paused the source while its run was reading: stop at this page. */
 class SourcePausedError extends Error {
   constructor() {
@@ -2012,6 +2020,9 @@ export async function runConnectionSync(opts: {
   // The person's pause is read before any lease or provider call.
   const toolStates = await readToolKindStates(tool.id);
   for (const conn of connections) {
+    // Paused is the connection's: a kind a package update adds later is
+    // paused with it.
+    const paused = pausedConnection(toolStates, conn.id);
     const kinds: Record<string, KindSyncResult> = {};
     const initial: KindRun[] = [];
     const steady: KindRun[] = [];
@@ -2024,7 +2035,7 @@ export async function runConnectionSync(opts: {
         kinds[handler.kind] = { skipped: true, reason: "kind_disabled" };
         continue;
       }
-      if (toolStates.get(handler.kind)?.get(conn.id)?.paused === true) {
+      if (paused) {
         kinds[handler.kind] = { skipped: true, reason: "paused" };
         continue;
       }
@@ -2448,8 +2459,8 @@ async function markQueued(
     )) {
       if (!resolveKindConfig(handler, syncCfg).enabled) continue;
       const state: KindSyncState = states.get(handler.kind)?.get(conn.id) ?? {};
-      // A paused kind runs nothing, so it is never marked as queued.
-      if (state.paused === true) continue;
+      // A paused connection runs nothing, so it is never marked as queued.
+      if (pausedConnection(states, conn.id)) continue;
       if (
         state.phase === "review_ready" &&
         state.proposalId &&
