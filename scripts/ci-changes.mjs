@@ -84,6 +84,14 @@
  * (Before: "light queue run", #428, 28 Oct; every tripwire since 12 Nov, plan
  * b5820982 §1, decision 51d42f97, superseded by this.)
  *
+ * THE DELTA MODE (off by default; repo variable QUEUE_DELTA, "on" turns it on,
+ * anything else is the rule above unchanged): an entry whose PR's own run was
+ * all green runs the tests that the PR's changes or the MAIN DELTA (what main
+ * and the entries ahead gained since that run) can affect, and every tripwire;
+ * the full suite still when the delta touches a shared root, is large, or
+ * selects most of the suite. Rule, safety case and limits:
+ * scripts/ci/queue-delta.mjs.
+ *
  * RED AT BASE (Chromium CQ's rule: a failure is the change's when it fails
  * with it, fails on retry, and passes without it). A queue entry's selection
  * carries `redAtBase`: the test files main's latest FINISHED push run named
@@ -170,7 +178,7 @@
  *   env EVENT, HEAD_REF, BASE_REF, DRAFT ("true"/"false"), BASE_SHA, HEAD_SHA
  *   merge queue: QUEUE_HEAD_REF (merge_group.head_ref), QUEUE_BASE_SHA
  *   (merge_group.base_sha), QUEUE_HEAD_SHA (merge_group.head_sha), REPO,
- *   GITHUB_TOKEN
+ *   GITHUB_TOKEN, QUEUE_DELTA ("on": the delta mode, header)
  */
 
 import { execFileSync } from "node:child_process";
@@ -211,6 +219,7 @@ import { failingFiles } from "./ci/culprit-finder.mjs";
 import { finishedMainRuns } from "./ci/merge-bot.mjs";
 import { CI_WORKFLOW } from "./ci/release-gate-wait.mjs";
 import { queueVerdict as readQueueVerdict } from "./ci/queue-verdict.mjs";
+import { deltaOn, deltaTier, mainDelta } from "./ci/queue-delta.mjs";
 // THE test-file pattern (the import graph's): the selection, everyTest and
 // the negctl tests agree on what a test file is.
 import { TEST_FILE } from "./ci/import-graph.mjs";
@@ -531,7 +540,9 @@ export function reusableRun(checkRuns) {
  * runs).
  * `queue` is a merge-queue entry's evidence ({ pr, headSha, suitesPassed,
  * reuse: { runId, testedCommit, testedScope, testedTree, queueTree } |
- * null }), or null.
+ * null }), or null. In the delta mode only (scripts/ci/queue-delta.mjs) it
+ * also has `delta` (mainDelta's answer) and `deltaTier` (`tier`, with the
+ * proven base as its "before" side); without `delta` nothing changes.
  */
 // Bases a pull request may land on through the ruleset. Any other base is a
 // stack: nothing checks it before it reaches main as one big PR (#372).
@@ -682,7 +693,20 @@ export function decide({
             files.filter((f) => !isDocsOnly(f)),
             { queue: true }
           ) ?? null);
-    const t = docsOnly
+    // THE DELTA MODE (header): a selection, or why the full suite still runs.
+    const byDelta =
+      queue?.delta && !docsOnly && !narrow
+        ? deltaTier({
+            files: files.filter((f) => !isDocsOnly(f)),
+            delta: {
+              ...queue.delta,
+              files: queue.delta.files?.filter((f) => !isDocsOnly(f)),
+            },
+            tier: queue.deltaTier,
+            full: planned,
+          })
+        : null;
+    const fullTier = docsOnly
       ? pick()
       : narrow
         ? {
@@ -705,11 +729,22 @@ export function decide({
                   : "full suite: the dependency graph could not be read",
               ],
             };
+    const t =
+      byDelta?.tier ??
+      (byDelta
+        ? {
+            ...fullTier,
+            why: [
+              ...(fullTier.why ?? []),
+              `queue delta: not narrowed, ${byDelta.why}`,
+            ],
+          }
+        : fullTier);
     const e2e = t.scope !== "none" && !narrow && !taken;
     const suite =
       t.scope === "none"
         ? "no test suite (docs only)"
-        : narrow
+        : narrow || byDelta?.tier
           ? `the selected tier (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "no selection"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`
           : `the full suite (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "the committed 8-shard plan"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`;
     return {
@@ -1062,7 +1097,7 @@ function githubGet() {
 }
 
 // The queue entry's PR and its own check runs, or null (then everything runs).
-async function queueEvidence() {
+async function queueEvidence({ delta = false } = {}) {
   const pr = queuePrNumber(process.env.QUEUE_HEAD_REF);
   const get = githubGet();
   if (!pr || !get) return null;
@@ -1080,6 +1115,15 @@ async function queueEvidence() {
       headSha,
       suitesPassed: suitesPassed(checkRuns),
       reuse: await reuseEvidence(get, checkRuns),
+      ...(delta
+        ? {
+            delta: mainDelta({
+              proven: await provenEvidence(get, checkRuns),
+              headSha,
+              queueSha: process.env.QUEUE_HEAD_SHA,
+            }),
+          }
+        : {}),
     };
   } catch (err) {
     console.log(
@@ -1115,6 +1159,26 @@ async function reuseEvidence(get, checkRuns) {
   } catch (err) {
     console.log(
       `merge queue: could not compare trees (${err.message}); no reuse`
+    );
+    return null;
+  }
+}
+
+// The PR's all-green run and the parents of the commit it tested, for the
+// delta mode (scripts/ci/queue-delta.mjs), or null (a failed read: the full
+// suite). The parents come from the API: the test merge of an older PR run is
+// on no branch, so this checkout does not have it.
+async function provenEvidence(get, checkRuns) {
+  const runId = reusableRun(checkRuns);
+  if (!runId) return null;
+  try {
+    const { testedCommit, testedScope } = await testedOf(get, runId);
+    if (!testedCommit) return null;
+    const { parents } = await get(`/git/commits/${testedCommit}`);
+    return { runId, testedScope, testedParents: parents.map((p) => p.sha) };
+  } catch (err) {
+    console.log(
+      `merge queue: the PR's proven run could not be read (${err.message}); no delta`
     );
     return null;
   }
@@ -1317,7 +1381,18 @@ export function shardMatrix(d) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const event = process.env.EVENT;
-  const queue = event === "merge_group" ? await queueEvidence() : null;
+  const queue =
+    event === "merge_group"
+      ? await queueEvidence({ delta: deltaOn(process.env.QUEUE_DELTA) })
+      : null;
+  // Its "before" side is the proven base, so a package.json, a sibling pin or
+  // a baseline line the main delta changed is compared with what the PR's run
+  // saw, not with the commit the entry lands on.
+  if (queue?.delta?.files)
+    queue.deltaTier = tierOfCheckout(
+      queue.delta.provenBase,
+      process.env.QUEUE_HEAD_SHA
+    );
   // A push to main may take the queue's Full suite (scripts/ci/queue-verdict.mjs);
   // ci.yml's QUEUE_VERDICT is the kill switch ("off": every push runs it).
   const queueVerdict =

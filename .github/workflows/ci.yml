@@ -166,6 +166,11 @@ jobs:
           # push, as before. A constant here, not a repo variable: turning it
           # off is a reviewed one-line PR.
           QUEUE_VERDICT: "on"
+          # THE DELTA MODE of the merge queue (scripts/ci/queue-delta.mjs):
+          # repo variable QUEUE_DELTA=on makes an entry whose PR was all green
+          # run the tests the PR or the main delta can affect. Unset or any
+          # other value: every entry runs the whole Full suite, as before.
+          QUEUE_DELTA: ${{ vars.QUEUE_DELTA || 'off' }}
         run: node scripts/ci-changes.mjs
 
       # The tier this run's Full suite runs, in a step NAME beside "Tested

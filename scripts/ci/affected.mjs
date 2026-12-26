@@ -48,7 +48,7 @@
  *   the test runner and the selector: scripts/test-ratchet*.mjs,
  *   tripwire-discovery.mjs, test-floors.json, scripts/ci-changes.mjs,
  *   scripts/ci/affected.mjs, scripts/ci/import-graph.mjs,
- *   scripts/strip-comments.mjs
+ *   scripts/ci/queue-delta.mjs, scripts/strip-comments.mjs
  *                        they plan, run and judge every test, from the PR's
  *                        own checkout: a run they planned cannot vouch for a
  *                        change to them
@@ -103,7 +103,7 @@ export const ROOT_FULL = [
   /^vitest[^/]*\.config\.[mc]?[jt]s$/,
   /^scripts\/(test-ratchet[^/]*\.mjs|tripwire-discovery\.mjs|test-floors\.json)$/,
   /^scripts\/(ci-changes|strip-comments)\.mjs$/,
-  /^scripts\/ci\/(affected\.mjs|import-graph\.mjs|shard-plan(-\d+)?\.json)$/,
+  /^scripts\/ci\/((affected|import-graph|queue-delta)\.mjs|shard-plan(-\d+)?\.json)$/,
   /^\.github\/workflows\/ci\.yml$/,
   /^\.github\/actions\//,
   /^packages\/database\/migrations\//,
@@ -151,7 +151,7 @@ export const NARROWED = [
 export const COMMITTED_PLAN = [
   /^scripts\/(test-ratchet[^/]*\.mjs|tripwire-discovery\.mjs|test-floors\.json)$/,
   /^scripts\/(ci-changes|strip-comments)\.mjs$/,
-  /^scripts\/ci\/(affected\.mjs|import-graph\.mjs|shard-plan(-\d+)?\.json)$/,
+  /^scripts\/ci\/((affected|import-graph|queue-delta)\.mjs|shard-plan(-\d+)?\.json)$/,
   /^\.github\/workflows\/ci\.yml$/,
   // the setup action and turbo decide what is built before the tests run,
   // so whether a package's dist (and its compiled tests) exists
