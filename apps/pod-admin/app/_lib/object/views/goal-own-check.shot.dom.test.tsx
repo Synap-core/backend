@@ -106,7 +106,11 @@ const page = (own: object) =>
       },
     ])
     .ok("focusSessions.list", [])
-    .ok("tracks.moveState", { undo: "no", undoUntil: null })
+    .ok("tracks.moveState", {
+      undo: "no",
+      undoUntil: null,
+      pausedWorkers: [],
+    })
     .ok("tracks.criterionPlaybooks", { playbooks: [], subjectId: null })
     .ok("profiles.getEffectiveRenderers", {
       attached: { "entity-detail": null, "entity-card": null },
