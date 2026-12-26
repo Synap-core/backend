@@ -12,6 +12,7 @@ import { hubRouter } from "./routers/hub.js";
 import { apiKeysRouter } from "./routers/api-keys.js";
 import { accessRouter } from "./routers/access.js";
 import { grantRolesRouter } from "./routers/grant-roles.js";
+import { placeAnswersRouter } from "./routers/place-answers.js";
 import { appsRouter } from "./routers/apps.js";
 import { healthRouter } from "./routers/health.js";
 import { webhooksRouter } from "./routers/webhooks.js";
@@ -147,6 +148,7 @@ export const coreRouter = router({
   // What one holder can do, read and changed in one place (Access P1).
   access: accessRouter,
   grantRoles: grantRolesRouter,
+  placeAnswers: placeAnswersRouter,
   apps: appsRouter,
   health: healthRouter,
   integrations: webhooksRouter,

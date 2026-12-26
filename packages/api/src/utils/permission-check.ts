@@ -187,6 +187,10 @@ import {
   type NamedGrantPermission,
 } from "./grant-write-check.js";
 import {
+  recordDeleteAnswer,
+  ROLE_NEVER_DELETES,
+} from "./record-delete-answer.js";
+import {
   decideAgentPolicy,
   findMatchingPattern,
   matchesActionPattern,
@@ -1972,12 +1976,29 @@ async function evaluatePermission(
     // At pod scope (no workspace) the authenticated bearer is the owner, so there
     // is no membership to verify; agent governance still runs below.
     if (workspaceId) {
-      const result = await verifyWorkspaceAccess({
+      const checked = await verifyWorkspaceAccess({
         userId,
         workspaceId,
         requiredPermission,
         asAgent: !!agentUserId,
       });
+
+      // Deleting a record: what the person's roles answer, from the one table
+      // for answers, when they say something (`record-delete-answer.ts`); else
+      // the role check as before. "Never" also refuses the AI acting for them;
+      // an AI keeps its own rungs for the rest, so it never gains by it.
+      const deleteAnswer =
+        subjectType === "entity" &&
+        judged.action === "delete" &&
+        checked.role
+          ? await recordDeleteAnswer(userId, workspaceId)
+          : null;
+      if (deleteAnswer?.answer === "never")
+        return { denied: true, reason: ROLE_NEVER_DELETES };
+      const result =
+        deleteAnswer && !agentUserId
+          ? { ...checked, allowed: deleteAnswer.answer === "goes_ahead" }
+          : checked;
 
       // A member whose role is not enough, replaying exactly what somebody who
       // may decide it approved: that yes is the consent, so it is not asked

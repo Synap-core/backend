@@ -59,6 +59,24 @@ export const ROLE_ACTS = [
 ] as const;
 export type RoleAct = (typeof ROLE_ACTS)[number];
 
+/**
+ * The acts a check reads today. Only these are shown to be changed: an answer
+ * nothing reads would change nothing. A test pins that each one has a reader;
+ * an act joins the list with its check.
+ */
+export const ANSWERED_ROLE_ACTS = [
+  "record.delete",
+] as const satisfies readonly RoleAct[];
+export type AnsweredRoleAct = (typeof ANSWERED_ROLE_ACTS)[number];
+
+/** The roles in a space whose answers a person may change. */
+export const SPACE_ANSWERING_ROLES = [
+  "space:admin",
+  "space:editor",
+  "space:viewer",
+] as const satisfies readonly AnsweringRole[];
+export type SpaceAnsweringRole = (typeof SPACE_ANSWERING_ROLES)[number];
+
 export type QuestionName = `${AnsweringRole}/${RoleAct}`;
 
 function roleDefault(role: AnsweringRole, act: RoleAct): RoleAnswer | null {
