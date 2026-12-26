@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 193,
+  "eventCount": 195,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -3652,6 +3652,81 @@
           "sessionIds": { "type": "array", "items": { "type": "string" } }
         },
         "required": ["subjectRef"],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "STANDING_RULES_SENT",
+      "type": "standing.send.recorded",
+      "label": "Standing rules sent",
+      "domain": "Agents",
+      "description": "An agent's standing rules were sent to it, each with its revision. No list, search or sync returns it.",
+      "subject": { "type": "standing", "id": "the agent's user" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["agentUserId", "channel", "sessionId", "version"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "agentUserId": { "type": "string" },
+          "channel": { "type": "string" },
+          "version": { "type": "string" },
+          "sessionId": { "type": ["string", "null"] },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "skillId": { "type": "string" },
+                "revision": { "type": ["number", "null"] }
+              },
+              "required": ["skillId", "revision"],
+              "additionalProperties": {}
+            }
+          }
+        },
+        "required": ["agentUserId", "channel", "version", "sessionId", "rules"],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "SKILL_LOADED",
+      "type": "skill.load.recorded",
+      "label": "Skill loaded",
+      "domain": "Agents",
+      "description": "A skill was loaded through synap_load_skill, at one revision. No list, search or sync returns it.",
+      "subject": { "type": "skill", "id": "the skill" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [
+        "agentUserId",
+        "channel",
+        "revision",
+        "sessionId",
+        "skillId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "skillId": { "type": "string" },
+          "revision": { "type": "number" },
+          "agentUserId": { "type": ["string", "null"] },
+          "channel": { "type": "string" },
+          "sessionId": { "type": ["string", "null"] }
+        },
+        "required": [
+          "skillId",
+          "revision",
+          "agentUserId",
+          "channel",
+          "sessionId"
+        ],
         "additionalProperties": {}
       }
     },

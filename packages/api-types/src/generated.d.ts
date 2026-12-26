@@ -24121,6 +24121,27 @@ declare const OperationalEventTypes: {
 		readonly type: "skill.delete.completed";
 		readonly waitable: false;
 	};
+	readonly SKILL_LOADED: {
+		readonly class: "fact";
+		readonly description: "A skill was loaded through synap_load_skill, at one revision. No list, search or sync returns it.";
+		readonly domain: "Agents";
+		readonly label: "Skill loaded";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			channel: import("zod").ZodString;
+			revision: import("zod").ZodNumber;
+			sessionId: import("zod").ZodNullable<import("zod").ZodString>;
+			skillId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the skill";
+			readonly type: "skill";
+		};
+		readonly type: "skill.load.recorded";
+		readonly waitable: false;
+	};
 	readonly SKILL_REACH_RECORDED: {
 		readonly class: "fact";
 		readonly description: "Who opened a skill to every space or undid it, and what the undo puts back. Only the skill's page reads it: no list, search or sync returns it.";
@@ -24259,6 +24280,30 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "slot.transition.completed";
 		readonly waitable: true;
+	};
+	readonly STANDING_RULES_SENT: {
+		readonly class: "fact";
+		readonly description: "An agent's standing rules were sent to it, each with its revision. No list, search or sync returns it.";
+		readonly domain: "Agents";
+		readonly label: "Standing rules sent";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodString;
+			channel: import("zod").ZodString;
+			rules: import("zod").ZodArray<import("zod").ZodObject<{
+				revision: import("zod").ZodNullable<import("zod").ZodNumber>;
+				skillId: import("zod").ZodString;
+			}, import("zod/v4/core").$loose>>;
+			sessionId: import("zod").ZodNullable<import("zod").ZodString>;
+			version: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the agent's user";
+			readonly type: "standing";
+		};
+		readonly type: "standing.send.recorded";
+		readonly waitable: false;
 	};
 	readonly TEMPLATE_CREATED: {
 		readonly class: "fact";

@@ -151,6 +151,11 @@ vi.mock("./tool-access.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadKeyToolAccess: async () => ({ profile: "full" }),
 }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // Delivered after commit on a pod; here the row stays owed, to be read.
+  dispatchOwed: async () => 0,
+}));
 vi.mock("./adapter.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./adapter.js")>()),
   executeMCPToolViaHubProtocol: async (name: string) => ({
@@ -158,8 +163,11 @@ vi.mock("./adapter.js", async (importOriginal) => ({
   }),
 }));
 
+import type { drizzle } from "drizzle-orm/pglite";
+import { readEvents, type EventsRead } from "@synap/database/read-events";
 import {
   apiKeys,
+  events,
   governanceRules,
   personalities,
   podMembers,
@@ -201,6 +209,7 @@ const SESSION = "5e55e55e-5e55-4e55-8e55-5e55e55e5e55";
 const MIGRATIONS = [
   "0564_agent_standing_served.sql",
   "0583_agent_standing_channels.sql",
+  "0502_event_outbox.sql",
 ].map((f) => resolve(__dirname, "../../../../database/migrations", f));
 
 type Seed = {
@@ -252,6 +261,7 @@ beforeAll(async () => {
     podMembers,
     projectMembers,
     spaceAccess,
+    events,
   ]) {
     await h.client!.exec(pgliteTableDdl(table));
   }
@@ -343,6 +353,7 @@ beforeEach(async () => {
     }),
   };
   await h.client!.exec(`delete from agent_standing_served`);
+  await h.client!.exec(`delete from event_outbox`);
 });
 
 type Reply = Record<string, unknown> & {
@@ -504,6 +515,132 @@ describe("the reply carries the standing rules", () => {
     expect(await standingTool({ sessionId: "not-a-session" })).toMatchObject({
       error: "Focus session not-a-session not found.",
     });
+  });
+});
+
+describe("delivery history", () => {
+  const history = async () =>
+    (
+      await h.client!.query<{
+        type: string;
+        payload: {
+          delivery: string;
+          agentUserId: string | null;
+          sessionId: string | null;
+          data: {
+            skillId?: string;
+            revision?: number;
+            channel: string;
+            version?: string;
+            rules?: Array<{ skillId: string; revision: number | null }>;
+          };
+        };
+      }>(`select type, payload from event_outbox order by created_at`)
+    ).rows;
+
+  it("one row per send, with each rule's revision; none for `unchanged`", async () => {
+    const s = (await call("synap_start_session", { goal: "Ship it" }))
+      .standing!;
+    await vi.waitFor(async () => expect(await history()).toHaveLength(1));
+    const [row] = await history();
+    expect(row).toMatchObject({
+      type: "standing.send.recorded",
+      payload: {
+        delivery: "log",
+        agentUserId: OUTSIDE,
+        // Never the row's session: a delivery is not the session's work.
+        sessionId: null,
+        data: {
+          channel: "session-start",
+          version: s.version,
+          sessionId: SESSION,
+        },
+      },
+    });
+    const sent = s.rules as Array<{ id: string }>;
+    expect(row!.payload.data.rules!.map((r) => r.skillId)).toEqual(
+      sent.map((r) => r.id)
+    );
+    expect(
+      row!.payload.data.rules!.every((r) => typeof r.revision === "number")
+    ).toBe(true);
+
+    await call("synap_start_session", {
+      goal: "Ship it",
+      standingVersion: s.version,
+    });
+    await call("synap_start_session", { goal: "Ship it" });
+    // The third send is recorded: the second, had it been, would be here too.
+    await vi.waitFor(async () => expect(await history()).toHaveLength(2));
+  });
+
+  it("no general read returns a record; a read naming its type does", async () => {
+    await call("synap_start_session", { goal: "Ship it" });
+    await vi.waitFor(async () => expect(await history()).toHaveLength(1));
+    const [{ type }] = await history();
+    // The row its delivery appends, under the type the door owed.
+    await h.client!.query(
+      `insert into events (type, subject_id, subject_type, user_id, data)
+       values ($1, $2, 'standing', $3, '{}')`,
+      [type, OUTSIDE, PERSON]
+    );
+    const db = h.db as ReturnType<typeof drizzle>;
+    const read = (selector: { types?: string[] }) =>
+      readEvents(
+        { since: new Date(Date.now() - 60_000), ...selector } as EventsRead,
+        (ev) => db.select({ type: ev.c.type }).from(ev.from).where(ev.where)
+      );
+    expect(await read({})).toEqual([]);
+    expect(await read({ types: [type] })).toEqual([{ type }]);
+  });
+
+  it("a history write that fails still delivers the rules", async () => {
+    await h.client!.exec(
+      `alter table event_outbox rename to event_outbox_gone`
+    );
+    try {
+      const out = await call("synap_orient", {});
+      expect(out.standing!.status).toBe("served");
+      expect(await stamps()).toHaveLength(1);
+    } finally {
+      await h.client!.exec(
+        `alter table event_outbox_gone rename to event_outbox`
+      );
+    }
+  });
+
+  it("synap_load_skill: one row, the skill at its revision", async () => {
+    const skillId = await seed({
+      name: "How we ship",
+      body: "Ship in small waves.",
+      slug: "team/how-we-ship",
+      category: null,
+      createdAt: "2026-12-09T00:00:00.000Z",
+    });
+    try {
+      await tools.execute(
+        "synap_load_skill",
+        { ref: "team/how-we-ship" },
+        PERSON,
+        ["mcp.read"],
+        PERSON,
+        OUTSIDE
+      );
+      await vi.waitFor(async () => expect(await history()).toHaveLength(1));
+      expect((await history())[0]).toMatchObject({
+        type: "skill.load.recorded",
+        payload: {
+          agentUserId: OUTSIDE,
+          data: {
+            skillId,
+            revision: expect.any(Number),
+            channel: "load-skill",
+          },
+        },
+      });
+    } finally {
+      await h.client!.query(`delete from skills where id = $1`, [skillId]);
+    }
   });
 });
 

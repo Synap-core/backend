@@ -42,6 +42,8 @@ export async function withStanding(
     personUserId: string;
     workspaceId: StandingSpace;
     knownVersion: string | undefined;
+    /** The session the reply is about, when it names one. */
+    sessionId?: string | undefined;
   }
 ): Promise<CallToolResult> {
   const first = result.content?.[0];
@@ -76,6 +78,9 @@ export async function withStanding(
         agentUserId: input.agentUserId!,
         channel: input.channel,
         version: block.version!,
+        personUserId: input.personUserId,
+        rules: block.rules,
+        sessionId: input.sessionId,
       });
       return reply(fitting);
     }

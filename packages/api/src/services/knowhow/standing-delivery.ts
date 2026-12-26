@@ -40,6 +40,7 @@ import {
 } from "@synap/database/schema";
 import { REPLY_CAP_CHARS } from "../../routers/mcp/reply-cap-budget.js";
 import { loadAgent } from "./agent-reach.js";
+import { recordStandingDelivery } from "./delivery-record.js";
 import { readStandingForAgent, type Standing } from "./standing-for-agent.js";
 
 const logger = createLogger({ module: "knowhow/standing-delivery" });
@@ -295,7 +296,8 @@ export async function standingPointerFor(input: {
 
 /**
  * Record that `version` was SENT to the agent on `channel` (one row per agent
- * and channel). Call it only once the words are in the reply. A failed write
+ * and channel, plus one history row per send, `./delivery-record.ts`). Call it
+ * only once the words are in the reply. A failed write
  * is logged and the reply goes out: the agent still has the rules, Know-how
  * only cannot say when it last got them.
  */
@@ -303,15 +305,28 @@ export async function stampStandingServed(input: {
   agentUserId: string;
   channel: AgentStandingChannel;
   version: string;
+  personUserId: string;
+  /** The rules whose words were sent. */
+  rules: Standing["rules"];
+  sessionId?: string | undefined;
 }): Promise<void> {
+  const { agentUserId, channel, version } = input;
+  recordStandingDelivery({
+    agentUserId,
+    channel,
+    version,
+    personUserId: input.personUserId,
+    sessionId: input.sessionId,
+    ruleIds: input.rules.map((r) => r.id),
+  });
   const servedAt = new Date();
   try {
     await db
       .insert(agentStandingServed)
-      .values({ ...input, servedAt })
+      .values({ agentUserId, channel, version, servedAt })
       .onConflictDoUpdate({
         target: [agentStandingServed.agentUserId, agentStandingServed.channel],
-        set: { version: input.version, servedAt },
+        set: { version, servedAt },
       });
   } catch (err) {
     logger.warn(
