@@ -258,6 +258,25 @@ describe("a request in no space", () => {
     expect(JSON.stringify(await doors["the list"]!(BEN))).toContain(IN_SHARED);
   });
 
+  it("that only names a person's session is not shown to them for it", async () => {
+    const [id, session] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into focus_sessions (id, user_id, goal, status) values ($1,$2,'Rent','active')`,
+      [session, ANA]
+    );
+    await request(id, null, {});
+    await q(`update proposals set session_id = $1 where id = $2`, [
+      session,
+      id,
+    ]);
+    expect(await visibleProposalIds([id], ANA)).toEqual(new Set());
+    await expect(assertProposalVisibleTo(id, ANA)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(JSON.stringify(await doors["the list"]!(ANA))).not.toContain(id);
+    expect(await visibleProposalIds([id], ADMIN)).toEqual(new Set([id]));
+  });
+
   it("in a space, its maker is not enough: the page asks for a seat there", async () => {
     const [space, id] = [randomUUID(), randomUUID()];
     await q(
