@@ -240,6 +240,7 @@ export const en = {
   "service.pod-admin": "Pod admin",
   "service.typesense": "Search",
   "service.browserless": "Web reader",
+  "service.page-render": "Page pictures",
   "service.rsshub": "Feeds",
 } as const;
 
@@ -489,6 +490,7 @@ export const fr: Catalog<typeof en> = {
   "service.pod-admin": "Administration du pod",
   "service.typesense": "Recherche",
   "service.browserless": "Lecteur web",
+  "service.page-render": "Aperçus des pages",
   "service.rsshub": "Flux",
 };
 

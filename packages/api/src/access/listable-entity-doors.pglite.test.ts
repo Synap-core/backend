@@ -865,6 +865,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "a step's wait: the asked things and the one each step names, by id",
   "services/status/status-floor.ts":
     "statusOf's read floor: the named ids, and who a realtime status event about one subject reaches, by id",
+  "services/document-home/document-home.ts":
+    "the title of the one record a session is about, by id: said to the writer of a document stored beside it",
   "services/event-sync/storybook-refs.ts":
     "the app / brand identity a Storybook sync names, by id (link target gate)",
   "services/surfaces/renderer-usage.ts":
@@ -875,6 +877,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "move: a bound key's write targets' spaces, by id (TF-1)",
   "utils/identity-resolve-response.ts": "strong-match recheck, by id (dedup)",
   "utils/project-subject.ts": "a project's subject name + bind gate",
+  "utils/record-write-rule.ts":
+    "write target: may somebody note on this one person that they want no contact, by id",
 };
 
 const API_SRC = join(__dirname, "..");

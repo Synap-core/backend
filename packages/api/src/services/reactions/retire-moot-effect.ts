@@ -71,7 +71,7 @@ async function slotsMovedFact(sessionId: string) {
   };
 }
 
-export const retireMootEffect: TargetedEffect<"retire_moot"> = {
+const retireMootEffect: TargetedEffect<"retire_moot"> = {
   key: "retire_moot",
   async planFor(target, _params, { transition }) {
     if (isReactionFact(transition)) return null;
@@ -88,7 +88,7 @@ export const retireMootEffect: TargetedEffect<"retire_moot"> = {
         // No name read: this plans on EVERY move, and a read per move costs
         // more than the log line is worth.
         name: "",
-        applied: "Closed the requests this change made unnecessary.",
+        applied: "Closed the proposals this change made unnecessary.",
       },
     };
   },

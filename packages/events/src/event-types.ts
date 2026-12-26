@@ -1181,8 +1181,8 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
-  // Owed FULL in the hand-over's own write (`needs-you-raised.ts`); its
-  // reactor there is what calls the push producer.
+  // Owed FULL in the hand-over's own write (`needs-you-raised.ts`); the push
+  // is the rule `builtin:handed-to-you-is-pushed`.
   FOCUS_SESSION_NEEDS_YOU_RAISED: {
     type: "focus_session.needs_you_raised.completed",
     label: "Needs you",

@@ -64,6 +64,13 @@ export interface RequestWriteContext {
    * per (client, project)); a session the client started is never re-keyed.
    */
   readonly derivedReceiptProjectId?: string | null;
+  /** That derived session is the one of the RUN this call comes from: known, not guessed. */
+  readonly derivedRunSession?: boolean;
+  /**
+   * The space of the caller's CONNECTION (the MCP URL's `?workspaceId=`), when
+   * the door filled it into a call that named none: a focus, not a choice.
+   */
+  readonly connectionSpaceId?: string;
   /** C1 — which CLIENT is calling (the key it authenticated with). */
   readonly clientKey?: string;
   /** C1 — where the calling conversation runs (a local agent's cwd). */
@@ -517,17 +524,38 @@ export type SessionSource = "explicit" | "derived";
 export function runWithDerivedSession<T>(
   sessionId: string,
   fn: () => T,
-  receipt?: { projectId: string | null }
+  receipt?: { projectId: string | null },
+  /** It is the session of the run this call comes from. */
+  run = false
 ): T {
   return runWithPatch(
-    receipt
-      ? {
-          derivedSessionId: sessionId,
-          derivedReceiptProjectId: receipt.projectId,
-        }
-      : { derivedSessionId: sessionId, derivedReceiptProjectId: undefined },
+    {
+      derivedSessionId: sessionId,
+      derivedReceiptProjectId: receipt ? receipt.projectId : undefined,
+      derivedRunSession: run,
+    },
     fn
   );
+}
+
+/** Is this the session of the run the call comes from (never a guess)? */
+export function isRunSession(sessionId: string | null | undefined): boolean {
+  const store = storage.getStore();
+  return (
+    !!sessionId &&
+    store?.derivedSessionId === sessionId &&
+    store.derivedRunSession === true
+  );
+}
+
+/** Run `fn` with the space the door filled in from the connection. */
+export function runWithConnectionSpace<T>(spaceId: string, fn: () => T): T {
+  return runWithPatch({ connectionSpaceId: spaceId }, fn);
+}
+
+/** That space, when the call itself named none. */
+export function getConnectionSpaceId(): string | undefined {
+  return storage.getStore()?.connectionSpaceId;
 }
 
 /**

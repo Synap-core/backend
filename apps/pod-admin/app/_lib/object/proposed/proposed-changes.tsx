@@ -73,6 +73,7 @@ import {
   type OpenChangeInPlace,
 } from "./open-change-context";
 import {
+  invalidateAfterDecision,
   oldestFirst,
   openedChange,
   overlapping,
@@ -195,8 +196,7 @@ export function useProposedChanges(
       setOpen(false);
       setPicked(null);
       setJustDecided(id);
-      void utils.proposals.list.invalidate();
-      void utils.activity.list.invalidate();
+      invalidateAfterDecision(utils, targetId);
       onLanded?.();
     },
   };

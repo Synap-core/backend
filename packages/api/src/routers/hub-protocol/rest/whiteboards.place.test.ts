@@ -181,6 +181,8 @@ vi.mock(
     >()),
     readableBoardDocuments: async (_userId: string, ids: readonly string[]) =>
       m.docRows.filter((d) => ids.includes(d.id as string)),
+    // Page pictures go through the same read rule: none stored here.
+    readableBoardPagePictures: async () => [],
   })
 );
 vi.mock("../../../utils/document-edit-access.js", async (importOriginal) => ({
@@ -776,6 +778,16 @@ describe("changing and removing shapes: a proposal by default", () => {
       ],
     });
     expect(res.status).toBe(200);
+  });
+
+  it("an arrow to a shape the board does not hold is refused before governance", async () => {
+    const res = await place({
+      resources: [{ kind: "arrow", from: "shape:s", to: "shape:nope" }],
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ reason: "shape_not_found" });
+    expect(m.gateCalls).toHaveLength(0);
+    expect(m.applies).toHaveLength(0);
   });
 
   it("an unknown frame refuses before governance (frame_not_found)", async () => {

@@ -58,6 +58,7 @@ export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
 export * from "./utils/html-page.js";
+export * from "./utils/page-preview.js";
 export * from "./utils/skill-version-context.js";
 export * from "./utils/ask-definition-guard.js";
 export * from "./utils/document-content-replaced.js";
@@ -826,7 +827,7 @@ export {
   type StageChildWaitBackfillCounts,
   type StageChildWaitSubject,
 } from "./services/waits/stage-child-waits.js";
-// A cron automation's slot is a Wait (W1-S5b): armed by the doors that move
+// A cron automation's slot is a Wait: armed by the doors that move
 // its schedule, fired by @synap/jobs' `run_flow` effect.
 export {
   SCHEDULE_WAIT_ORIGIN,

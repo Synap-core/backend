@@ -237,6 +237,15 @@ export function describeMeasure(d: MeasureDetail): string {
   return `${d.op} counted ${d.value}; the bar is ${COMPARATOR_WORDS[d.comparator]} ${d.threshold}.`;
 }
 
+/** A check that was right and is not any more, in the goal's words. */
+export function describeTurned(
+  now: MeasureDetail | { reason: string }
+): string {
+  return "reason" in now
+    ? `not measured any more. ${now.reason}`
+    : `now ${now.value}; the bar is ${COMPARATOR_WORDS[now.comparator]} ${now.threshold}.`;
+}
+
 /**
  * A goal's check counted again, in a person's words: the day, both numbers and
  * the bar; or why it could not be counted. `day` is the person's calendar day.

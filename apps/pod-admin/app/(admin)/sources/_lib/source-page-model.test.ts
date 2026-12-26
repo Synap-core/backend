@@ -32,6 +32,7 @@ import {
   upsertRule,
   type IntakeRuleInput,
   type SyncRowInput,
+  replacingHref,
 } from "./source-page-model";
 
 const row = (over: Partial<SyncRowInput> = {}): SyncRowInput => ({
@@ -74,7 +75,7 @@ const automated: IntakeRuleInput = {
 describe("sourceState", () => {
   it("keeps only this connection's rows", () => {
     const rows = [row(), row({ connectionId: "c-2" }), row({ kind: "event" })];
-    expect(connectionRows(rows, "c-1")).toHaveLength(2);
+    expect(connectionRows(rows, ["c-1"])).toHaveLength(2);
   });
 
   it("groups the caller's rows by connection, leaving out a row with none", () => {
@@ -706,5 +707,19 @@ describe("skips a read failed on are named as such", () => {
     );
     expect(line).toMatch(/1\u202f148|1\u00a0148|1 148/);
     expect(line).toContain("illisibles");
+  });
+});
+
+describe("replacingHref", () => {
+  it("names the replaced connection on the connect step only", () => {
+    expect(
+      replacingHref("/sources/add?step=service&service=slack", "brk-1")
+    ).toBe("/sources/add?step=service&service=slack&replaces=brk-1");
+    expect(
+      replacingHref("https://pod.test/admin/sources/add?step=service", "brk-1")
+    ).toBe("https://pod.test/admin/sources/add?step=service&replaces=brk-1");
+    expect(replacingHref("/open/capability/abc", "brk-1")).toBe(
+      "/open/capability/abc"
+    );
   });
 });
