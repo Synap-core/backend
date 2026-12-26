@@ -37,6 +37,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return { ...actual, db: { stub: true } };
 });
+// What a goal's job is missing: its own tests, on a real database.
+vi.mock("../tracks/goal-job-records.js", () => ({
+  jobRecords: async () => ({ job: null, filed: [], outside: [], unseen: [] }),
+}));
 vi.mock("../../routers/entities.js", () => ({
   entitiesRouter: stubRouter("entities"),
 }));
