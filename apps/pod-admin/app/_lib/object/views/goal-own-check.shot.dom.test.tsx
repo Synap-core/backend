@@ -90,9 +90,23 @@ const page = (own: object) =>
       pillars: [],
     })
     .ok("projects.outputs", { items: [], nextCursor: null, truncated: false })
-    .ok("lifecycle.statusOf", [])
+    .ok("lifecycle.statusOf", [
+      {
+        id: GOAL,
+        type: "goal",
+        links: { serves: [], servedBy: [] },
+        rollup: {
+          stuck: 0,
+          waits: {},
+          byCategory: {},
+          goals: 1,
+          sessions: 0,
+          children: [],
+        },
+      },
+    ])
     .ok("focusSessions.list", [])
-    .ok("tracks.moveState", null)
+    .ok("tracks.moveState", { undo: "no", undoUntil: null })
     .ok("tracks.criterionPlaybooks", { playbooks: [], subjectId: null })
     .ok("profiles.getEffectiveRenderers", {
       attached: { "entity-detail": null, "entity-card": null },
