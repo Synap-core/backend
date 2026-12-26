@@ -4,8 +4,8 @@
  * and pressed in a real DOM: one section per project (name, count, oldest
  * age, a link to the project), "No project" last, a project the viewer cannot
  * read never named; "Approve everything" shows from two eligible things,
- * stays out of the way below that, and ONE press hands the confirm every
- * eligible row (the confirm itself: `review-sweep-confirm.test.ts`).
+ * stays out of the way below that, and ONE press hands the confirm every row
+ * in scope, so it counts what goes and what stays (the confirm itself: `review-sweep-confirm.test.ts`).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -16,6 +16,8 @@ import {
   type ReviewGroupActions,
   type SweepScope,
 } from "./review-groups";
+import { sweepConfirmOf } from "./review-sweep-confirm";
+import type { SweepRow } from "../../../_lib/object/views/proposed-sweep";
 import {
   reviewRows,
   type ProposalFacts,
@@ -152,6 +154,10 @@ function draw(
   );
 }
 
+/** What the page's confirm reads from the rows a press hands it. */
+const confirmOf = (rows: readonly ReviewRow[]) =>
+  sweepConfirmOf(rows, [...FACTS.values()] as unknown as SweepRow[], null);
+
 const buttons = () =>
   [...host.querySelectorAll("button")].map((b) => b.textContent ?? "");
 const press = (label: string) => {
@@ -190,7 +196,11 @@ describe("Group by Project", () => {
     // Alpha: a, b taken (q needs an answer), so "Approve 2 of these".
     press("Approve 2 of these");
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.rows.map((r) => r.key)).toEqual(["a", "b"]);
+    // The whole section goes to the confirm, so it can say what stays.
+    expect(calls[0]!.rows.map((r) => r.key)).toEqual(["a", "b", "q"]);
+    const c = confirmOf(calls[0]!.rows);
+    expect([...c.ids].sort()).toEqual(["a-p", "b-p"]);
+    expect(c.stays).toBe(1);
     expect(calls[0]!.scope).toEqual({
       kind: "project",
       name: "Alpha",
@@ -206,7 +216,7 @@ describe("Group by Project", () => {
 });
 
 describe("Approve everything", () => {
-  it("is at the top when two things are eligible, and one press asks ONCE with every eligible row", () => {
+  it("is at the top when two things are eligible, and one press asks ONCE, for every eligible row, saying what stays", () => {
     draw(ROWS, undefined, "package");
     expect(
       buttons().filter((b) => b.includes("Approve everything"))
@@ -222,7 +232,11 @@ describe("Approve everything", () => {
       "b",
       "c",
       "d",
+      "q",
     ]);
+    const c = confirmOf(calls[0]!.rows);
+    expect([...c.ids].sort()).toEqual(["a-p", "b-p", "c-p", "d-p"]);
+    expect(c.stays).toBe(1);
   });
 
   it("is not drawn under two eligible things", () => {
@@ -241,6 +255,10 @@ describe("Approve everything", () => {
       "package"
     );
     press("Approve everything");
-    expect(calls[0]!.rows.map((r) => r.key).sort()).toEqual(["a", "b", "c"]);
+    expect([...confirmOf(calls[0]!.rows).ids].sort()).toEqual([
+      "a-p",
+      "b-p",
+      "c-p",
+    ]);
   });
 });

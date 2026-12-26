@@ -19,6 +19,7 @@ import {
   sweepMarkOf,
   sweepPlan,
   type SweepItemResult,
+  type SweepPlan,
   type SweepRow,
 } from "../../../_lib/object/views/proposed-sweep";
 import { releaseFactsOf } from "./review-release";
@@ -45,6 +46,13 @@ export interface SweepConfirm {
   ids: string[];
   /** The rows the press stands for (for the receipt's per-row count). */
   rows: ReviewRow[];
+  /**
+   * The plan the counts were read from, sent as is (`runConfirmed`): a
+   * request edited while the confirm is open goes out with the revision the
+   * person was told about, so the pod refuses it instead of approving a
+   * version nobody saw.
+   */
+  plan: SweepPlan<SweepRow>;
 }
 
 export function sweepConfirmOf<R extends SweepRow>(
@@ -101,6 +109,7 @@ export function sweepConfirmOf<R extends SweepRow>(
     stays: Math.max(0, itemCount(rows) - total),
     ids: plan.sweep.map((p) => p.id),
     rows: take.rows,
+    plan,
   };
 }
 
@@ -129,4 +138,13 @@ export async function runSweepOf<R extends SweepRow>(
   );
   if (plan.sweep.length === 0) return [];
   return runSweep(plan, send);
+}
+
+/** What a confirmed "Approve everything" sends: the plan its confirm counted. */
+export async function runConfirmed(
+  confirm: SweepConfirm,
+  send: Parameters<typeof runSweep>[1]
+): Promise<SweepItemResult[]> {
+  if (confirm.plan.sweep.length === 0) return [];
+  return runSweep(confirm.plan, send);
 }

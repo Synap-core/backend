@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   eligibleCount,
+  runConfirmed,
   runSweepOf,
   sweepConfirmOf,
 } from "./review-sweep-confirm";
@@ -234,5 +235,30 @@ describe("one press sends every eligible id, bound to its revision", () => {
       "b-p",
     ]);
     expect(results.filter((r) => r.success)).toHaveLength(4);
+  });
+});
+
+describe("the confirmed press sends what the confirm counted", () => {
+  it("a request edited while the confirm is open keeps the revision the person was told about", async () => {
+    const list = pending.map((p) => ({ ...p }));
+    const confirm = sweepConfirmOf(rows, list, null);
+    // The poll reads a newer version of one of them, in place.
+    const edited = list.find((p) => p.id === "b-p")!;
+    edited.revisionHistory = [
+      ...(edited.revisionHistory as unknown[]),
+      { edited: true },
+    ];
+    const sent: Record<string, number> = {};
+    await runConfirmed(confirm, async (input) => {
+      Object.assign(sent, input.expectedRevisions);
+      return {
+        results: input.proposalIds.map((proposalId) => ({
+          proposalId,
+          success: true,
+        })),
+      };
+    });
+    expect(sent["b-p"]).toBe(3);
+    expect(Object.keys(sent).sort()).toEqual([...confirm.ids].sort());
   });
 });

@@ -106,8 +106,10 @@ export interface ReviewGroupActions {
   /** Approve these rows in one batch (`proposals.batchApprove`). */
   keep: (rows: ReviewRow[]) => void;
   /**
-   * Ask ONCE, plainly, before approving these rows, then run the same sweep
-   * (`keep`'s path): the page-level "Approve everything" and a project's.
+   * Ask ONCE, plainly, before approving, then run the same sweep (`keep`'s
+   * path): the page-level "Approve everything" and a project's. Handed EVERY
+   * row in scope, not only the eligible ones, so the confirm can say how many
+   * stay (`sweepConfirmOf`).
    */
   confirmKeep: (rows: ReviewRow[], scope: SweepScope) => void;
   /** A batch is running. */
@@ -203,7 +205,7 @@ export function KeepAllButton({
       isDisabled={actions.busy}
       onPress={() =>
         confirmScope
-          ? actions.confirmKeep(keep.rows, confirmScope)
+          ? actions.confirmKeep([...rows], confirmScope)
           : actions.keep(keep.rows)
       }
     >

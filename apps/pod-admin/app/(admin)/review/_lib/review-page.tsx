@@ -101,6 +101,7 @@ import {
 } from "./review-drawer";
 import { ReviewGroups, type SweepScope } from "./review-groups";
 import {
+  runConfirmed,
   runSweepOf,
   sweepConfirmOf,
   type SweepConfirm,
@@ -428,13 +429,12 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
    * (`sweepPlan` + `runSweep`): only what the sweep rule takes, structure
    * first, each id bound to the revision this page read.
    */
-  async function sweepRows(picked: ReviewRow[], confirmed?: { stays: number }) {
-    const results = await runSweepOf(
-      picked,
-      pending.data?.items ?? [],
-      sensitivity,
-      (input) => batchApprove.mutateAsync(input)
-    );
+  async function sweepRows(picked: ReviewRow[], confirmed?: SweepConfirm) {
+    const send = (input: Parameters<typeof batchApprove.mutateAsync>[0]) =>
+      batchApprove.mutateAsync(input);
+    const results = confirmed
+      ? await runConfirmed(confirmed, send)
+      : await runSweepOf(picked, pending.data?.items ?? [], sensitivity, send);
     if (results.length === 0) return;
     const outcome = summarizeBatch(picked, results);
     setFailures(outcome.failures);
@@ -463,7 +463,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
 
   // ── "Approve everything" (the page's, or one project's): ONE confirm ─────
   // Counted once, when the button is pressed: the words the person reads
-  // are the ones they confirm, whatever the poll reads meanwhile.
+  // are the ones they confirm, and the plan they were counted from is the
+  // one sent, whatever the poll reads meanwhile.
   const [confirmFor, setConfirmFor] = useState<{
     confirm: SweepConfirm;
     scope: SweepScope;
@@ -477,11 +478,10 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   const confirm = confirmFor?.confirm ?? null;
   async function confirmSweep() {
     if (!confirm || confirm.total === 0) return;
-    const picked = confirm.rows;
-    const stays = confirm.stays;
     setConfirmFor(null);
-    await sweepRows(picked, { stays });
+    await sweepRows(confirm.rows, confirm);
   }
+
   async function rejectRows(picked: ReviewRow[], reason: string) {
     const proposalIds = picked.flatMap((r) => r.batchIds ?? []);
     let answer: { rejectedIds: string[] };
