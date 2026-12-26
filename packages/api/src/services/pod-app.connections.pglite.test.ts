@@ -957,6 +957,57 @@ describe("B — one person signed in to an app from two browsers (0586)", () => 
     ]);
   });
 
+  it("browser B deletes the webhook browser A made; another member's and another app's answer 404 and stay", async () => {
+    const a = await connect(TWO);
+    const b = await connect(TWO);
+    const created = await createWebhook(
+      a.access,
+      "https://studio.example.com/api/synap/webhook"
+    );
+    const { id } = (await created.json()) as { id: string };
+    const [held] = await q<{ api_key_id: string }>(
+      `select api_key_id from webhook_subscriptions where id = $1`,
+      [id]
+    );
+    expect(held!.api_key_id).toBe(await keyIdOf(a.access)); // not B's own
+
+    // A subscription held by another member's key of the SAME app, and one by
+    // the same person's key of ANOTHER app.
+    const member = await connect([{ permission: READ, workspaceId: BRAND }], {
+      userId: MEMBER,
+    });
+    const notes = await connect([{ permission: READ, workspaceId: BRAND }], {
+      clientId: NOTES,
+      redirectUri: NOTES_CB,
+    });
+    const foreign = [
+      [MEMBER, await keyIdOf(member.access)],
+      [OWNER, await keyIdOf(notes.access)],
+    ].map(([userId, keyId]) => ({ userId, keyId, hook: randomUUID() }));
+    for (const f of foreign) {
+      await q(
+        `insert into webhook_subscriptions (id, user_id, api_key_id, name, url, event_types, secret, active, direction)
+         values ($1, $2, $3, 'other', 'https://studio.example.com/other', '{entity.created}', 's', true, 'outbound')`,
+        [f.hook, f.userId, f.keyId]
+      );
+    }
+    const remove = (hook: string) =>
+      hubApp(registerWebhooksRoutes).request(`/webhooks/${hook}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${b.access}` },
+      });
+    const stands = async (hook: string) =>
+      (await q(`select id from webhook_subscriptions where id = $1`, [hook]))
+        .length === 1;
+
+    for (const f of foreign) {
+      expect((await remove(f.hook)).status).toBe(404);
+      expect(await stands(f.hook)).toBe(true);
+    }
+    expect((await remove(id)).status).toBe(200);
+    expect(await stands(id)).toBe(false);
+  });
+
   it("sign out everywhere ends every browser and keeps what the app was allowed", async () => {
     const a = await connect(TWO);
     const b = await connect(TWO);
