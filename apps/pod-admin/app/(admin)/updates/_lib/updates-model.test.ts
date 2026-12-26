@@ -815,7 +815,9 @@ describe("labCardView: a lab pod's Updates page is one card", () => {
       channel: "stable",
     });
     const t = createT("en", { en, fr });
-    expect(t("lab.channel.chosenStable")).toContain("You chose tested releases");
+    expect(t("lab.channel.chosenStable")).toContain(
+      "You chose tested releases"
+    );
     const fast = labCardView(
       labView({ channel: "fast", channelSource: "chosen" }),
       idle
