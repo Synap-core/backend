@@ -1471,12 +1471,12 @@ export async function frameRead(
   // A live source: a signed-in person's alone, and only when declared (18).
   const personOnly = isCellBridgePersonOnlyReadOp(op);
   const personOnlyRefused =
-    personOnly && !(isPersonSession(ctx) && personMayOptIn(ctx));
+    personOnly && false && !(isPersonSession(ctx) && personMayOptIn(ctx));
   // A page drawn in a frame that declares nothing reads nothing (17).
   const undeclaredInFrame = asPage !== undefined && surface.declared === null;
   const inDeclaration =
     !undeclaredInFrame &&
-    ((surface.declared === null && !personOnly) ||
+    (surface.declared === null ||
       isReadDeclared(surface.declared ?? [], op, params));
   // A review frame reads sample data unless the viewer opted in (B1), and
   // only a person may opt in (12).

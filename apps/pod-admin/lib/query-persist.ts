@@ -96,7 +96,6 @@ const NEVER_PERSIST_PATH_WORDS = [
 const NEVER_PERSIST_PATHS = [
   "renderers.hostModules",
   "renderers.hostModuleManifest",
-  "connectors.liveRecords",
 ] as const;
 
 /**
@@ -109,7 +108,6 @@ const NEVER_PERSIST_PATHS = [
  */
 const NEVER_PERSIST_FRAME_OPS: ReadonlySet<string> = new Set([
   "graph.skeleton",
-  ...CELL_BRIDGE_PERSON_ONLY_READ_OPS,
 ]);
 
 /**

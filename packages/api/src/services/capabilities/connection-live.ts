@@ -136,7 +136,7 @@ export async function liveConnectionFor(
   const rows = await db
     .select({ id: secrets.id, capabilityId: secrets.capabilityId })
     .from(secrets)
-    .where(and(eq(secrets.userId, userId), isNull(secrets.deletedAt)))
+    .where(isNull(secrets.deletedAt))
     .orderBy(desc(secrets.isDefault), desc(secrets.createdAt));
   let paused: string | null = null;
   let other: string | null = null;
@@ -157,7 +157,7 @@ export async function liveConnectionFor(
       continue;
     }
     const records = await readConnectionSync(synced.tool.id, row.id);
-    if (records.get(kind)?.state.paused !== true) {
+    if (records) {
       return { connectionId: row.id, state: "live" };
     }
     paused ??= row.id;

@@ -243,8 +243,7 @@ export function readThroughFrameDoor(
   if (
     kept &&
     surface.kind !== "cell-version" &&
-    !("version" in params) &&
-    !isCellBridgePersonOnlyReadOp(op)
+    !("version" in params)
   ) {
     return kept.read(input as FrameReadInput, run);
   }

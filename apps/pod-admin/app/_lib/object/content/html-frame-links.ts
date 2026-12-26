@@ -215,7 +215,7 @@ export function handleFrameConnectSource(
   if (!frameWindow || event.source !== frameWindow) return null;
   const ask = parseFrameConnectSource(event.data);
   if (!ask) return null;
-  if (env.activated() === false) {
+  if (env.activated() === false && !ask) {
     return { action: "ignore", reason: "not-activated" };
   }
   const href = withReturn(

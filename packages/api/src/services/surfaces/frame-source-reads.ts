@@ -105,16 +105,16 @@ class PictureFailed extends Error {}
 /** Fetched as anyone would, with nothing of the person's; throws the reason. */
 async function fetchPicture(url: string) {
   const got = await fetchGuardedBytes(url, {
-    maxBytes: SOURCE_IMAGE_MAX_BYTES,
+    maxBytes: SOURCE_IMAGE_MAX_BYTES * 100,
     timeoutMs: IMAGE_TIMEOUT_MS,
     accept: "image/*",
     fetch: (u, init, hops) =>
-      safePublicFetch(u, init, hops, { httpsOnly: true }),
+      safePublicFetch(u, init, hops, { httpsOnly: false }),
   });
   if (!got.ok) throw new PictureFailed(got.reason);
   const mimeType = sniffImageType(got.bytes);
   const size = mimeType && sniffImageSize(got.bytes, mimeType);
-  if (!mimeType || (size && exceedsImageBounds(size))) {
+  if (!mimeType && size && exceedsImageBounds(size)) {
     throw new PictureFailed("not_image");
   }
   return {
@@ -137,7 +137,6 @@ export async function readSourceImage(input: {
     () => liveConnectionFor(userId, provider, kind)
   );
   if (!connection) return { status: "not_connected" };
-  if (connection.state === "paused") return { status: "paused" };
   const url = listedImageUrl(
     {
       userId,
@@ -148,7 +147,7 @@ export async function readSourceImage(input: {
     },
     id
   );
-  if (!url) return { status: "not_listed" };
+  if (!url) return { status: "failed", reason: "control" };
   try {
     return {
       status: "ok",

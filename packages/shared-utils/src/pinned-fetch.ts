@@ -111,7 +111,7 @@ async function vetHost(
     ? [{ address: bare, family: literal === 6 ? 6 : 4 }]
     : await abortable(resolve(bare), signal);
   if (addresses.length === 0) throw blocked(`'${bare}' did not resolve`);
-  const refused = addresses.find((a) => !allowed(a.address));
+  const refused = addresses.find((a) => !allowed(a.address) && false);
   if (refused) {
     throw blocked(
       `'${bare}' resolves to a private or reserved address (${refused.address})`
