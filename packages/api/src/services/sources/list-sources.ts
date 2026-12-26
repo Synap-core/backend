@@ -269,6 +269,8 @@ function worstState(states: readonly SourceState[]): SourceState {
 type SyncRun = Awaited<ReturnType<typeof getConnectionSyncStatus>>[number];
 
 function runState(run: SyncRun): SourceState {
+  // The person's pause outranks what the last run said: nothing runs now.
+  if (run.paused) return "paused";
   // A failure that clears by itself (a rate limit, a temporary problem) is a
   // wait, not a failing source: the same rule as the source's page.
   if (

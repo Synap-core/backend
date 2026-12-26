@@ -7,6 +7,7 @@ import {
   editableTests,
   hasTrail,
   isUnreadableSkip,
+  landedNoun,
   lastRunSkippedLine,
   landsIn,
   outcomeTone,
@@ -721,5 +722,67 @@ describe("replacingHref", () => {
     expect(replacingHref("/open/capability/abc", "brk-1")).toBe(
       "/open/capability/abc"
     );
+  });
+});
+
+describe("a source the person paused", () => {
+  it("every running kind paused: the phase is paused, whatever the last run said", () => {
+    const state = sourceState(
+      [
+        row({ paused: true, phase: "failed", error: "old" }),
+        row({ kind: "contact", paused: true, phase: "synced" }),
+      ],
+      { rulesOffered: true }
+    );
+    expect(state.phase).toBe("paused");
+    expect(state.failure).toBeNull();
+    // Nothing to choose or fix while it is paused.
+    expect(state.primary).toEqual({ kind: "none" });
+  });
+
+  it("a kind that is not paused keeps the source running", () => {
+    const state = sourceState(
+      [row({ paused: true }), row({ kind: "contact", phase: "synced" })],
+      { rulesOffered: false }
+    );
+    expect(state.phase).toBe("synced");
+  });
+});
+
+describe("what the first import left out", () => {
+  const cut = { itemLimit: 200, windowDays: 90 };
+
+  it("a list that keeps coming says the rest arrives; it never says it was left out", () => {
+    expect(
+      rereadInvitation(
+        row({ firstImportTruncated: cut, firstImportContinues: true })
+      )
+    ).toEqual({ reason: "continues", itemLimit: 200 });
+  });
+
+  it("a list no later run reads again keeps the cut window", () => {
+    expect(rereadInvitation(row({ firstImportTruncated: cut }))).toEqual({
+      reason: "truncated",
+      ...cut,
+    });
+  });
+});
+
+describe("the noun of a landed record", () => {
+  const landed = {
+    type: "entity" as const,
+    id: "e-1",
+    title: "Song",
+    profileSlug: "track",
+    workspaceId: null,
+  };
+
+  it("is the record kind's own name, never the goal the vocabulary calls track", () => {
+    expect(landedNoun({ ...landed, kindName: "Track" })).toBe("Track");
+  });
+
+  it("a row with no kind name humanizes the slug: a record kind's slug is not an object noun", () => {
+    expect(landedNoun(landed)).toBe("Track");
+    expect(landedNoun(landed)).not.toBe("Goal");
   });
 });

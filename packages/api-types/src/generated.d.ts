@@ -15401,6 +15401,13 @@ export interface CompositeCreateEntityOp {
 	 * approve path unchanged). entities.create validates membership.
 	 */
 	targetWorkspaceId?: string;
+	/**
+	 * The space a POD-WIDE record is filed FOR (`home_workspace_id`), passed to
+	 * entities.create as `homeWorkspaceId`. Never pins: the row still lands
+	 * pod-wide, and only when this op creates it (a linked existing entity keeps
+	 * its own home).
+	 */
+	homeWorkspaceId?: string;
 	title?: string;
 	description?: string;
 	properties?: Record<string, unknown>;
@@ -38743,6 +38750,8 @@ export interface KnowhowItem {
 	kind: "rule" | "skill";
 	name: string;
 	slug: string | null;
+	/** The skill row's own description: what a search also matches. */
+	description: string | null;
 	/** When it is used: the space's "when" line, else its description. */
 	when: string | null;
 	/** A skill with neither: nothing tells an agent when to load it. */
@@ -39768,6 +39777,8 @@ export interface FeedLanding {
 	id: string;
 	title: string | null;
 	profileSlug: string | null;
+	/** The record kind's own name ("Track"): a slug is not an object noun. */
+	kindName?: string | null;
 	workspaceId: string | null;
 	/** The record is no longer in the pod (deleted, or not visible to you). */
 	gone?: true;
@@ -55785,6 +55796,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				spaceId: string | null;
 			};
 		}>;
+		setPaused: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				paused: boolean;
+			};
+			meta: object;
+			output: {
+				paused: boolean;
+			};
+		}>;
 		sourceFeed: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				connectionId: string;
@@ -55934,6 +55955,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					retryAt?: string | undefined;
 					setupUrl?: string | undefined;
 				} | undefined;
+				firstImportContinues?: boolean | undefined;
 				firstImportTruncated?: {
 					itemLimit: number;
 					windowDays: number;
@@ -55952,6 +55974,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lastRunAt?: string | undefined;
 				lastSyncedAt: Date | null;
 				openableProfileSlugs: string[];
+				paused?: boolean | undefined;
 				phase?: "failed" | "fetching" | "mapping" | "not_connected" | "review_ready" | "synced" | undefined;
 				profileSlugs: string[];
 				proposalId?: string | undefined;

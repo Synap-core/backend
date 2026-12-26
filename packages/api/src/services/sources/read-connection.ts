@@ -117,6 +117,15 @@ export function actionsOf(
         ...(c.state === "live" && c.store === "connection"
           ? (["refresh"] as const)
           : []),
+        // A source's own sync is paused by its owner: the account kinds that
+        // sync, which a person's `connectors.setPaused` reaches.
+        ...(c.store === "connection"
+          ? c.state === "paused"
+            ? (["resume"] as const)
+            : c.state === "live"
+              ? (["pause"] as const)
+              : []
+          : []),
         "disconnect",
       ];
     case "key":

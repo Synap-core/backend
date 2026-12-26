@@ -84,6 +84,19 @@ test("an owner's explicit refuse list replaces the mode default", () => {
   assert.equal(verdict(policy, "configure"), "allowed");
 });
 
+test("refusing lab-preview also refuses lab-preview-slot, never the other way", () => {
+  const policy = policyAt(
+    JSON.stringify({ mode: "managed", refuse: ["lab-preview"] })
+  );
+  assert.equal(verdict(policy, "lab-preview"), "POD_POLICY_REFUSED");
+  assert.equal(verdict(policy, "lab-preview-slot"), "POD_POLICY_REFUSED");
+  const slotsOnly = policyAt(
+    JSON.stringify({ mode: "managed", refuse: ["lab-preview-slot"] })
+  );
+  assert.equal(verdict(slotsOnly, "lab-preview-slot"), "POD_POLICY_REFUSED");
+  assert.equal(verdict(slotsOnly, "lab-preview"), "allowed");
+});
+
 test("an unusable policy file fails CLOSED to the self-hosted refusals", () => {
   for (const content of [
     "{not json",

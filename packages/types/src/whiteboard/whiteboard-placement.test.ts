@@ -968,9 +968,64 @@ describe("notes, texts, sections and arrows", () => {
       section!.id,
     ]);
     expect([note!.x, note!.y]).toEqual([24, 24]);
-    expect([text!.x, text!.y]).toEqual([24 + 320 + 32, 24]);
-    expect((section!.props as { w: number }).w).toBe(24 * 2 + 320 * 2 + 32);
+    // The arrow's label ("then") needs 160 between the two.
+    expect([text!.x, text!.y]).toEqual([24 + 320 + 160, 24]);
+    expect((section!.props as { w: number }).w).toBe(24 * 2 + 320 * 2 + 160);
   });
+
+  const threeStickies = (arrow?: { label?: string }, to = "ref:b") =>
+    build(
+      [
+        { kind: "section", title: "Loop", ref: "s" },
+        { kind: "note", text: "one", parent: "ref:s", ref: "a" },
+        { kind: "note", text: "two", parent: "ref:s", ref: "b" },
+        { kind: "note", text: "three", parent: "ref:s" },
+        ...(arrow
+          ? [{ kind: "arrow" as const, from: "ref:a", to, ...arrow }]
+          : []),
+      ],
+      board(shape("shape:a"))
+    ).records.filter((r) => r.type === "sticky");
+
+  it.each([
+    ["no arrow", undefined, "ref:b", 32],
+    ["a plain arrow", {}, "ref:b", 96],
+    ["a labelled arrow", { label: "enables" }, "ref:b", 180],
+    ["a very long label", { label: "x".repeat(100) }, "ref:b", 400],
+    ["an arrow to a shape of the board", { label: "e" }, "shape:a", 32],
+  ])("spaces a section's pieces for %s", (_case, arrow, to, gap) => {
+    const [a, b, c] = threeStickies(arrow, to);
+    expect((b!.x as number) - (a!.x as number)).toBe(240 + gap);
+    expect((c!.y as number) - (a!.y as number)).toBe(160 + gap);
+  });
+
+  it("lays loose pieces side by side when an arrow joins them", () => {
+    const [a, b] = build([
+      { kind: "note", text: "one", ref: "a" },
+      { kind: "note", text: "two", ref: "b" },
+      { kind: "arrow", from: "ref:a", to: "ref:b", label: "enables" },
+    ]).records.filter((r) => r.type === "sticky");
+    expect([(b!.x as number) - (a!.x as number), b!.y]).toEqual([
+      240 + 180,
+      a!.y,
+    ]);
+  });
+
+  it.each(["flow", "grid"] as const)(
+    "keeps the arrow's gap in a %s layout",
+    (layout) => {
+      const [a, b] = build(
+        [
+          { kind: "note", text: "one", ref: "a" },
+          { kind: "note", text: "two", ref: "b" },
+          { kind: "arrow", from: "ref:a", to: "ref:b", label: "enables" },
+        ],
+        board(),
+        { layout }
+      ).records.filter((r) => r.type === "sticky");
+      expect((b!.x as number) - (a!.x as number)).toBe(240 + 180);
+    }
+  );
 
   it("an empty section keeps its default size", () => {
     const [section] = build([{ kind: "section", title: "Empty" }]).records;
