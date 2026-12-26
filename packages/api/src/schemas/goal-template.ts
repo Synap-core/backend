@@ -25,6 +25,15 @@ import { findGoalPlaceholderProblems } from "../services/playbooks/goal-referenc
 
 const criterionKey = z.string().min(1).max(80);
 
+/** What a goal is about, when it is one record: a job. */
+export const goalJobSchema = z.looseObject({
+  /** The kind of that record (`engagement`). */
+  kind: z.string().trim().min(1).max(200),
+  /** The kinds that belong to it, by a link of their own (`deliverable`). */
+  along: z.array(z.string().trim().min(1).max(200)).min(1).max(12),
+});
+export type GoalJob = z.infer<typeof goalJobSchema>;
+
 export const goalTemplateSchema = z.looseObject({
   /** The kind of work the goal is. */
   workKind: z.enum(TRACK_WORK_KINDS).optional(),
@@ -39,6 +48,12 @@ export const goalTemplateSchema = z.looseObject({
       uses: z.array(z.string().trim().min(1).max(200)).max(12).optional(),
     })
     .optional(),
+  /**
+   * The record the goal is about, and what goes along with it: filed into the
+   * goal's own project, and missed by its checks when it is not
+   * (`services/tracks/goal-job-records.ts`).
+   */
+  job: goalJobSchema.optional(),
   /** Check key → the names of the playbooks that move it. */
   movedBy: z
     .record(

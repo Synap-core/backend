@@ -1,0 +1,215 @@
+/**
+ * WHAT BELONGS TO THE JOB OF A GOAL, and is not filed in its project.
+ *
+ * A goal that opens its own project is about one record: a job. It lists and
+ * counts only what is filed in that project, so a deliverable of the job left
+ * in the project above is not seen, and "none is open" reads as met while one
+ * is (findings fe896431, 676bb28c). A goal never counts upwards: whoever is in
+ * a project sees nothing outside it. This names what is missing instead.
+ *
+ * ONE LIST, for the filing and for the check, so the check never asks for a
+ * record nobody files.
+ *
+ *  - THE JOB is the subject of the goal's project (`utils/project-subject.ts`),
+ *    read at each call: a corrected subject is followed. Only when it is of
+ *    the kind the goal's template names: with a client as subject, every job of
+ *    that client would be this one.
+ *  - WHAT GOES ALONG is the template's list of kinds, kept on the goal when it
+ *    starts; a goal without one reads its template's as it stands now. A kind
+ *    that is not on it: nothing is ever missing.
+ *  - A record belongs when its OWN link names the job: a property that holds
+ *    it, or a relation from the record to it. One step: an invoice that names
+ *    only a deliverable of the job does not.
+ *  - OUTSIDE is filed in no project, or only in projects above the goal's. One
+ *    filed in another project was put there on purpose (a job in phases).
+ */
+import {
+  and,
+  drizzleSql,
+  entities,
+  eq,
+  getDb,
+  inArray,
+  isNull,
+  links,
+  liveLinkWhere,
+  playbooks,
+  relations,
+} from "@synap/database";
+import type { ProjectTrack } from "@synap/database/schema";
+import {
+  goalJobSchema,
+  readGoalTemplate,
+  type GoalJob,
+} from "../../schemas/goal-template.js";
+import {
+  accessScopeWhere,
+  BELONGS_TO_PROJECT,
+} from "../../utils/project-scope.js";
+import { loadProjectSubjects } from "../../utils/project-subject.js";
+import { subjectKindSlugs } from "../playbooks/assert-subject-kind.js";
+import { goalStartedFrom } from "./goal-template.js";
+
+type Db = Awaited<ReturnType<typeof getDb>>;
+type GoalOfJob = Pick<
+  ProjectTrack,
+  "projectId" | "metadata" | "playbookId" | "definitionSnapshot"
+>;
+
+/** The key of `project_tracks.metadata` a start keeps the template's `job` in. */
+export const GOAL_JOB_KEY = "job" as const;
+
+export interface JobRecords {
+  /** The job; `null` = none is known, or this kind does not go along with it. */
+  job: string | null;
+  /** Of this kind, belonging to the job, filed in the goal's project. */
+  filed: string[];
+  /** Missing in the goal's project, and the reader may read them. */
+  outside: Array<{ id: string; status: string | null }>;
+  /**
+   * Missing too, and the reader may NOT read them. By status only, and for the
+   * pod's own count alone: never handed to a page or a tool.
+   */
+  unseen: Array<{ status: string | null }>;
+}
+
+/** Which kind the goal's job is and what goes along with it, or `null`. */
+export async function goalJobOf(
+  db: Db,
+  goal: GoalOfJob
+): Promise<GoalJob | null> {
+  const kept = goalJobSchema.safeParse(
+    (goal.metadata as Record<string, unknown> | null)?.[GOAL_JOB_KEY]
+  );
+  if (kept.success) return kept.data;
+  const templateId = goalStartedFrom(goal);
+  if (!templateId) return null;
+  const [template] = await db
+    .select({ metadata: playbooks.metadata })
+    .from(playbooks)
+    .where(eq(playbooks.id, templateId))
+    .limit(1);
+  const read = readGoalTemplate(template?.metadata);
+  return ("goal" in read && read.goal?.job) || null;
+}
+
+/** The projects this one sits in, directly or through others. */
+async function projectsAbove(db: Db, projectId: string): Promise<Set<string>> {
+  const above = new Set<string>();
+  let below = [projectId];
+  while (below.length > 0) {
+    const edges = await db
+      .select({ id: links.toId })
+      .from(links)
+      .where(
+        and(
+          liveLinkWhere(),
+          eq(links.linkType, "serves"),
+          eq(links.fromType, "project"),
+          eq(links.toType, "project"),
+          inArray(links.fromId, below)
+        )
+      );
+    below = edges
+      .map((e) => e.id)
+      .filter((id) => id !== projectId && !above.has(id));
+    for (const id of below) above.add(id);
+  }
+  return above;
+}
+
+/** THROWS on a failed read: "nothing is missing" is never a guess. */
+export async function jobRecords(p: {
+  goal: GoalOfJob;
+  /** The kind asked about. */
+  profileSlug: string;
+  readerUserId: string;
+}): Promise<JobRecords> {
+  const none: JobRecords = { job: null, filed: [], outside: [], unseen: [] };
+  const db = await getDb();
+  const { projectId } = p.goal;
+  const rule = await goalJobOf(db, p.goal);
+  if (!rule?.along.includes(p.profileSlug)) return none;
+  const subject = (
+    await loadProjectSubjects(db, [projectId], p.readerUserId)
+  ).get(projectId);
+  if (!subject) return none;
+  const job = subject.entityId;
+  const kinds = await subjectKindSlugs({
+    subjectId: job,
+    userId: p.readerUserId,
+    workspaceId: null,
+  });
+  if (!kinds?.includes(rule.kind)) return none;
+
+  const rows = await db
+    .select({ id: entities.id, status: entities.status })
+    .from(entities)
+    .where(
+      and(
+        eq(entities.type, p.profileSlug),
+        isNull(entities.deletedAt),
+        drizzleSql`(
+          EXISTS (
+            SELECT 1 FROM relations names_job
+            WHERE names_job.source_entity_id = ${entities.id}
+              AND names_job.target_entity_id = ${job}::uuid
+          )
+          OR EXISTS (
+            SELECT 1 FROM jsonb_each(
+              CASE WHEN jsonb_typeof(${entities.properties}) = 'object'
+                THEN ${entities.properties} ELSE '{}'::jsonb END
+            ) held
+            WHERE held.value = to_jsonb(${job}::text)
+              OR held.value @> jsonb_build_array(${job}::text)
+          )
+        )`
+      )
+    );
+  if (rows.length === 0) return { ...none, job };
+
+  const ids = rows.map((r) => r.id);
+  const readable = new Set(
+    (
+      await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(
+          and(
+            inArray(entities.id, ids),
+            accessScopeWhere({
+              workspaceIdColumn: entities.workspaceId,
+              entityIdColumn: entities.id,
+              ownerColumn: entities.userId,
+              userId: p.readerUserId,
+              facetLens: true,
+            })
+          )
+        )
+    ).map((r) => r.id)
+  );
+  const filings = await db
+    .select({
+      id: relations.sourceEntityId,
+      projectId: relations.targetEntityId,
+    })
+    .from(relations)
+    .where(
+      and(
+        eq(relations.type, BELONGS_TO_PROJECT),
+        inArray(relations.sourceEntityId, ids)
+      )
+    );
+  const above = await projectsAbove(db, projectId);
+  const out: JobRecords = { ...none, job, filed: [], outside: [], unseen: [] };
+  for (const row of rows) {
+    const in_ = filings.filter((f) => f.id === row.id).map((f) => f.projectId);
+    if (in_.includes(projectId)) out.filed.push(row.id);
+    else if (in_.every((id) => above.has(id))) {
+      if (readable.has(row.id))
+        out.outside.push({ id: row.id, status: row.status });
+      else out.unseen.push({ status: row.status });
+    }
+  }
+  return out;
+}
