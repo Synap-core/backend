@@ -94,7 +94,7 @@ export async function setupAccounts(
           { err, key },
           "package updates: an account was not checked"
         );
-        return { key, need, name: humanizeToken(key) };
+        return { key, need, name: humanizeToken(key), ready: false };
       }
     })
   );

@@ -646,7 +646,7 @@ export function setupLeft(
 ): { missing: SetupAccount[]; unchecked: SetupAccount[]; others: string[] } {
   const setup = plan.setup ?? [];
   return {
-    missing: setup.filter((a) => a.ready === false),
+    missing: setup.filter((a) => !a.ready),
     unchecked: setup.filter((a) => a.ready === undefined),
     others: (plan.waitsForSetup ?? []).filter(
       (need) => !setup.some((a) => a.need === need)
