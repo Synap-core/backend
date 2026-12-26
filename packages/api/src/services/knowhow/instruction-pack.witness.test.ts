@@ -355,9 +355,17 @@ describe("a rule kept for agents that write code", () => {
   });
 
   it("the room it leaves goes to the rules for everyone", async () => {
+    // The automation's row takes no room, so it is made an ordinary rule here:
+    // the budget has to be short for a freed place to show.
+    const tight = (rows: Inputs["rows"]) =>
+      rows.map((r) =>
+        r.id === "r-reaction"
+          ? { ...r, metadata: { rule: { v: 1, intent: "x".repeat(3_840) } } }
+          : r
+      );
     const [before, after] = [
-      await sentTo("app-question", ROWS),
-      await sentTo("app-question", marked),
+      await sentTo("app-question", tight(ROWS)),
+      await sentTo("app-question", tight(marked)),
     ];
     expect(before.sent).toContain("r-commits");
     expect(before.sent).not.toContain("r-photos");
