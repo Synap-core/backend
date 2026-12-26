@@ -260,6 +260,11 @@ beforeAll(async () => {
     `insert into users (id, email, name, user_type) values ($1, 'renderer-targets@x.test', 'Renderer targets', 'human')`,
     [USER]
   );
+  // A person with no seat reads no pod-wide row (`podReaderWhere`).
+  await h.client!.query(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
+  );
 });
 
 describe("renderer targets have a resolver", () => {
