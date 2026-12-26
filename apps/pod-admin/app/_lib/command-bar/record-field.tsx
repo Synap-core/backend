@@ -77,6 +77,7 @@ export function RecordField({
       includeDescendants: true,
       workspaceId: need.workspaceId,
       includePodWide: true,
+      forRunHere: true,
       limit: RECORD_ROWS,
       ...(query
         ? {
@@ -146,8 +147,7 @@ export function RecordField({
         r.fit === "needs_role" ? { attach: r.id, name: title } : { id: r.id },
     };
   };
-  // The space's own list: one kept in another space is in it only when it
-  // wears a role here, so a run here can use it.
+  // One kept in another space is listed only when a run here can use it.
   const items = read.data?.items ?? [];
   const elsewhere = known?.records.filter((r) => r.fit === "other_space") ?? [];
   const all: Row[] = [

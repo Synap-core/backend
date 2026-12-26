@@ -241,7 +241,7 @@ function subjectOf(s: Startable): string | null {
 function recordFirst(s: Startable, projectId: string): string {
   if (!noRecord(s) || !s.needsRecord) return "";
   const record = s.playbook.record!;
-  return ` FIRST: you see no ${record.kind} in this project, and this playbook starts on one. ${recordFirstWords({ ...record, projectId })}`;
+  return ` FIRST: you see no ${record.kind} in this project, and this playbook starts on one. ${recordFirstWords({ ...record, projectId, inGoal: true })}`;
 }
 
 /**
@@ -521,8 +521,8 @@ const begunWithRecords = (s: Startable): boolean =>
 
 /**
  * The caller's own open sessions in a goal, each with who it waits for: THE
- * session's next move (`attachNextMove`). An AI that says "nothing left to do"
- * with three of its runs open was not told of them (measured 25 Dec 2026).
+ * session's next move (`attachNextMove`). An AI not told of its open runs says
+ * "nothing left to do".
  */
 async function openSessionsOf(
   goalId: string,

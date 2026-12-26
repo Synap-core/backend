@@ -91,6 +91,9 @@ const EXEMPT: Record<string, string> = {
     "`synap_ask_person` builds the owed slot and writes it THROUGH " +
     "`updateFocusSession` (`expectedOutputs`), which notifies. A second push " +
     "here would be two pushes for one hand-off.",
+  "services/focus-sessions/slotless-room-question.ts":
+    "A question posted with no output named: it files the owed slot THROUGH " +
+    "`updateFocusSession` (`expectedOutputs`), which notifies.",
   "services/document-patch/ask-slots.ts":
     "A question written in a document: it files the owed slot THROUGH " +
     "`updateFocusSession` (`expectedOutputs`), exactly as `synap_ask_person` " +

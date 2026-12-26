@@ -3,7 +3,8 @@
  * door (a person's autosave, a restore, an approval, a patch), re-check what
  * will not render and stamp it on `documents.metadata.diagnostics` for the
  * revision it checked. For an html page it also stamps the block manifest
- * (`metadata.blocks`, `html-block-manifest.ts`).
+ * (`metadata.blocks`, `html-block-manifest.ts`) and queues its picture
+ * (`pages/page-preview-trigger.ts`).
  *
  * A reactor, not a line in each save door: every content door already emits
  * `document.update` / `document.create`, and a reaction registered off it
@@ -30,6 +31,7 @@ import {
 } from "./apply-document-patch.js";
 import { readsAsMarkdown } from "./read-document.js";
 import { refreshHtmlBlockManifest } from "./html-block-manifest.js";
+import { queuePagePreview } from "../pages/page-preview-trigger.js";
 
 const logger = createLogger({ module: "document-diagnostics-reactor" });
 
@@ -76,7 +78,7 @@ export const documentDiagnosticsReactor: Reactor = {
   match: (payload) =>
     payload.subjectType === "document" &&
     (payload.action === "update" || payload.action === "create"),
-  async handler(payload) {
+  async handler(payload, { boss }) {
     const documentId =
       (payload.data?.id as string | undefined) ?? payload.subjectId;
     if (!documentId) return;
@@ -103,6 +105,12 @@ export const documentDiagnosticsReactor: Reactor = {
         { error, documentId },
         "html block manifest could not be stamped — readers re-derive it from the content"
       );
+    }
+    // An html page's small picture, drawn by a job (a no-op for other types).
+    try {
+      await queuePagePreview(documentId, boss);
+    } catch (error) {
+      logger.warn({ error, documentId }, "page preview could not be queued");
     }
   },
 };

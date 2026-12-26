@@ -1,8 +1,7 @@
 /**
  * WHAT A RUN LEFT OF ITS RECORD, for the next step of a goal that goes record
- * by record. "Closed" is not "done": measured 25 Dec 2026, an AI closed five
- * leads' runs with required checks open, and the goal said "4 of 5 done", went
- * on to the deals and offered none of the five again.
+ * by record. "Closed" is not "done": an AI may close a run with required checks
+ * open. Read as done, its record would never be offered again.
  *
  *   done      the run closed done, or what it left open passes since;
  *   again     an AI closed it as not done, once: offered once more, LAST;

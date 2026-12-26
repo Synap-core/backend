@@ -986,6 +986,41 @@ describe("F4 — the list read of a goal's runs is bounded, and derives the same
     });
     expect(closed.status).toBe("updated");
   });
+
+  it("equal where a grade that could not tell came after the fail that took a yes back", async () => {
+    const accepted = {
+      decision: "accepted",
+      by: OWNER,
+      at: new Date(Date.now() - 60 * 60_000).toISOString(),
+    };
+    const id = await goal("Cannot tell", PROJECT, person(OWNER), {
+      criteria: [crit("fell"), crit("stands")],
+    });
+    await q(
+      `update project_tracks set criteria = (select jsonb_agg(c || jsonb_build_object('acceptance', $2::jsonb)) from jsonb_array_elements(criteria) c) where id = $1`,
+      [id, JSON.stringify(accepted)]
+    );
+    const run = await closedRun(id, ["fell", "stands"]);
+    for (const key of ["fell", "stands"])
+      await grade(run, key, "pass", "judge", "model-x", 90);
+    await grade(run, "fell", "fail", "capability", "measure.check", 30);
+    for (const key of ["fell", "stands"])
+      await grade(run, key, "unmeasured", "capability", "measure.check", 5);
+
+    const track = (await getTrack(id, person(OWNER)))!;
+    const marks = (runs: Awaited<ReturnType<typeof loadGoalRuns>>["runsOf"]) =>
+      deriveGoalCriteria(readGoalCriteria(track.criteria), runs.get(id)!, {
+        judgeId: OWNER,
+      }).map((c) => [c.key, c.mark]);
+    const expected = [
+      ["fell", "not_met"],
+      ["stands", "met"],
+    ];
+    expect(marks((await loadGoalRuns([track])).runsOf)).toEqual(expected);
+    expect(marks((await loadGoalRunsForRead([track])).runsOf)).toEqual(
+      expected
+    );
+  });
 });
 
 describe("R6 — keep watching it, and an operation's week", () => {

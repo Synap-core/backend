@@ -522,8 +522,7 @@ export function ungradedAtClose(
 /**
  * {@link ungradedAtClose} in words. `page`: where the closed session is seen;
  * `null` before the close (the refusal). Closed, the person is told the grades
- * are on their way: an AI said "three checks stay unmeasured" while two were
- * being graded, and one passed 8 seconds later (25 Dec 2026).
+ * are on their way, or an AI tells them that these checks stay unmeasured.
  */
 export function ungradedLine(
   work: Pick<NotDoneAtClose, "criteria" | "gradedAfterClose">,

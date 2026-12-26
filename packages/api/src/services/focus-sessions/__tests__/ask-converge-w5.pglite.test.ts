@@ -40,6 +40,8 @@ const h = vi.hoisted(() => ({
   events: [] as Array<{ type: string; data: Record<string, unknown> }>,
   triggers: [] as Array<Record<string, unknown>>,
   visibleFiles: new Set<string>(),
+  /** This harness has no governance tables: a governed write says so here. */
+  grantWrites: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -95,6 +97,19 @@ vi.mock("../../../lib/event-helpers.js", () => ({
     return "evt";
   },
 }));
+vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../utils/permission-check.js")>();
+  return {
+    ...actual,
+    checkPermissionOrPropose: (async (...args) =>
+      h.grantWrites
+        ? { granted: true }
+        : actual.checkPermissionOrPropose(
+            ...args
+          )) as typeof actual.checkPermissionOrPropose,
+  };
+});
 vi.mock("../../../utils/trigger-auto-respond.js", () => ({
   triggerAutoRespond: async (p: Record<string, unknown>) => {
     h.triggers.push(p);
@@ -281,6 +296,7 @@ describe("param / criterion / provide / room question on the ONE answer door", (
     h.events.length = 0;
     h.triggers.length = 0;
     h.visibleFiles.clear();
+    h.grantWrites = false;
   });
 
   // ── param slots ─────────────────────────────────────────────────────────
@@ -1021,7 +1037,8 @@ describe("param / criterion / provide / room question on the ONE answer door", (
     expect(slot.ask).toBeUndefined();
   });
 
-  it("a slotless question files nothing", async () => {
+  it("a slotless question files its OWN ask, never on the declared slot", async () => {
+    h.grantWrites = true;
     const { sessionId, channelId } = await seed([AGENT_SLOT]);
     const plain = await postChannelMessage({
       channelId,
@@ -1032,8 +1049,12 @@ describe("param / criterion / provide / room question on the ONE answer door", (
       userId: OWNER,
       agentUserId: IS_AGENT,
     });
-    expect(plain.slot).toBeUndefined();
+    expect(plain.slot).toMatchObject({ status: "blocked", sessionId });
     expect((await slotOf(sessionId, "Region")).owner).toBeUndefined();
+    expect(await slotOf(sessionId, "Any preference?")).toMatchObject({
+      kind: "ask",
+      owner: "human",
+    });
   });
 
   /**

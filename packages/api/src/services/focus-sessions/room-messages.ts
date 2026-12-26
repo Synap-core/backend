@@ -31,6 +31,7 @@
  */
 
 import { type db, MessageAuthorType, MessageRole } from "@synap/database";
+import { isPersonSentMessage } from "@synap-core/types/activity";
 import { queryChannelMessages } from "../../utils/query-channel-messages.js";
 import { fenceUntrustedData } from "../agent-dispatch/binding-call.js";
 
@@ -41,9 +42,12 @@ export const ROOM_TEXT_CAP = 400;
 
 /**
  * Who wrote a room message:
- *  - `person`   — the session's OWNER typing (`role: user`, `authorType:
- *                 human`, `userId` = the session's user). The only one a
- *                 reader may treat as "you said".
+ *  - `person`   — the session's OWNER: typing here (`role: user`,
+ *                 `authorType: human`, `userId` = the session's user), or
+ *                 sending through an account of theirs
+ *                 (`isPersonSentMessage`). Only what they typed here may be
+ *                 read as "you said" ({@link isTypedByOwner}): a sent mail
+ *                 can quote anybody.
  *  - `agent`    — any `ai_agent` row, whatever its `role`.
  *  - `teammate` — another person in the room: a `human` user who is not the
  *                 owner, or an `external` contact (WhatsApp, Slack).
@@ -56,6 +60,19 @@ export interface RoomMessageAuthorship {
   role: string;
   authorType: string | null;
   userId: string;
+  /** Required, so that every read brings it: it tells a sent message from a notice. */
+  direction: string | null;
+}
+
+/** Did the session's owner type this HERE? What an AI may take as their word. */
+export function isTypedByOwner(
+  m: RoomMessageAuthorship,
+  sessionUserId: string
+): boolean {
+  return (
+    m.role === MessageRole.USER &&
+    classifyRoomAuthor(m, sessionUserId) === "person"
+  );
 }
 
 /** THE rule. Pure, so every disagreeing input can be pinned in a table. */
@@ -64,6 +81,8 @@ export function classifyRoomAuthor(
   sessionUserId: string
 ): RoomAuthor {
   if (m.authorType === MessageAuthorType.AI_AGENT) return "agent";
+  if (isPersonSentMessage(m))
+    return m.userId === sessionUserId ? "person" : "teammate";
   if (m.role === MessageRole.USER) {
     if (m.authorType === MessageAuthorType.EXTERNAL) return "teammate";
     if (m.authorType === MessageAuthorType.HUMAN) {
@@ -80,7 +99,7 @@ export interface PacketRoomMessage {
   /** The stored `role` (`user` · `assistant` · `system`) — provenance only; read `author`. */
   role: string;
   author: RoomAuthor;
-  /** `author === "person"` — the one test a reader needs most, precomputed. */
+  /** The owner typed it here (`isTypedByOwner`): the one test a reader needs most. */
   isPerson: boolean;
   /** The agent principal that posted it, on an `agent` row when recorded. */
   agentUserId?: string;
@@ -115,6 +134,7 @@ interface RoomRow {
   role: string;
   authorType: string | null;
   userId: string;
+  direction: string | null;
   content: string;
   timestamp: Date;
   routedTeammateId: string | null;
@@ -160,6 +180,7 @@ export async function readSessionRoom(
       role: true,
       authorType: true,
       userId: true,
+      direction: true,
       content: true,
       timestamp: true,
       routedTeammateId: true,
@@ -177,7 +198,7 @@ export async function readSessionRoom(
         at: new Date(r.timestamp).toISOString(),
         role: r.role,
         author,
-        isPerson: author === "person",
+        isPerson: isTypedByOwner(r, input.sessionUserId),
         ...(author === "agent" && r.routedTeammateId
           ? { agentUserId: r.routedTeammateId }
           : {}),

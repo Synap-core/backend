@@ -812,8 +812,10 @@ export function deriveGoalCriteria(
         .map((e) => ({ ...e, run: r }))
     );
     // What a person accepted, the AI judge does not take back: its later "fail"
-    // or "cannot tell" stays on the run's record. A count that falls and a
-    // person's grade still do. An operation is judged anew each week.
+    // or "cannot tell" stays on the run's record. Nor does any later grade that
+    // could not tell: it says nothing of the work, and hides no fail before it.
+    // A count that falls and a person's grade still do. An operation is judged
+    // anew each week.
     const yes = c.acceptance?.decision === "accepted" ? c.acceptance : null;
     const acceptedAt = !ctx.operation && yes ? ms(yes.at) : Infinity;
     // A count that could not be MADE says nothing against a person's yes, and
@@ -829,16 +831,18 @@ export function deriveGoalCriteria(
       r.verdict === "unmeasured" &&
       ms(r.createdAt) > ms(yes.at) &&
       (yesWeek === null || weekOf(r.createdAt) === yesWeek);
-    const counted = rows.filter((r) => !notCounted(r));
     const current = ctx.operation
-      ? currentWeekGrade(c, counted)
+      ? currentWeekGrade(
+          c,
+          rows.filter((r) => !notCounted(r))
+        )
       : currentGrade(
           c,
-          counted.filter(
+          rows.filter(
             (r) =>
-              r.evaluatorKind !== "judge" ||
               r.verdict === "pass" ||
-              ms(r.createdAt) <= acceptedAt
+              ms(r.createdAt) <= acceptedAt ||
+              (r.evaluatorKind !== "judge" && r.verdict !== "unmeasured")
           )
         );
     const sameCheck = current !== null && gradedAsAsked(c, current);

@@ -235,7 +235,8 @@ async function count(
     return await runMeasureCheck(
       g.params,
       { userId: g.userId, workspaceId: null },
-      opts
+      // One that reads as met stays so while there is nothing to count.
+      { ...opts, emptyPasses: g.verdict === "pass" }
     );
   } catch (err) {
     if (!isNotMeasurable(err)) throw err;

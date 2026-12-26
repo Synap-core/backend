@@ -479,6 +479,7 @@ describe("a goal's check counts the project, whatever space the run is in", () =
     const w = await work((t) => [atLeastPaid(t, 1), noneOverdue(t)]);
     await record(other.projectId, B, "paid");
     await record(other.projectId, B, "overdue");
+    await record(w.projectId, B, "sent");
     const g = await evaluate(w);
     expect(g.paid!.verdict).toBe("fail");
     expect(g.overdue!.verdict).toBe("pass");
@@ -531,6 +532,116 @@ describe("a goal's check counts the project, whatever space the run is in", () =
       ).total;
     expect(await board({ trackId: w.trackId })).toBe(1);
     expect(await board({ projectId: w.projectId })).toBe(0);
+  });
+});
+
+describe("none left of nothing is not met", () => {
+  const nothing =
+    /Nothing to count yet: this goal's project holds no invoice\. File each one/;
+
+  it("an empty project: not measured, and it says what to do; one record that is done: met; one open: not met", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    // Of the job, but filed in another project.
+    const other = await work(() => []);
+    await record(other.projectId, B, "overdue");
+    const empty = (await evaluate(w)).overdue!;
+    expect(empty.verdict).toBe("unmeasured");
+    expect(empty.rationale).toMatch(nothing);
+
+    const done = await work((t) => [noneOverdue(t)]);
+    await record(done.projectId, B, "paid");
+    expect((await evaluate(done)).overdue!.verdict).toBe("pass");
+
+    const open = await work((t) => [noneOverdue(t)]);
+    await record(open.projectId, B, "overdue");
+    expect((await evaluate(open)).overdue!.verdict).toBe("fail");
+  });
+
+  it("filed later: the hour counts it, and nobody is told of a check that was never met", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    await evaluate(w);
+    await recheckGoalCounts();
+    expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+      "unmeasured",
+    ]);
+    const id = await record(w.projectId, B, "overdue");
+    await recheckGoalCounts();
+    await q(`update entities set status = 'paid' where id = $1`, [id]);
+    await recheckGoalCounts();
+    await deliver();
+    expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+      "unmeasured",
+      "fail",
+      "pass",
+    ]);
+    expect(h.notices).toEqual([]);
+  });
+
+  it("work finished long ago is something: one paid 60 days ago and nothing else, met", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    const id = await record(w.projectId, B, "paid");
+    await q(
+      `update entities set created_at = now() - interval '60 days', updated_at = now() - interval '60 days' where id = $1`,
+      [id]
+    );
+    expect((await evaluate(w)).overdue!.verdict).toBe("pass");
+  });
+
+  it("a person's yes, then a new session on the empty project: the goal still reads met", async () => {
+    const w = await work((t) => [noneOverdue(t)], { runStatus: "closed" });
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    await q(
+      `update project_tracks set criteria = jsonb_set(criteria, '{0,acceptance}', $2::jsonb) where id = $1`,
+      [
+        w.trackId,
+        JSON.stringify({
+          decision: "accepted",
+          by: OWNER,
+          at: new Date(Date.now() - 30 * 60_000).toISOString(),
+        }),
+      ]
+    );
+    const next = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, project_id, track_id, status, goal, criteria, expected_outputs, metadata, created_at, updated_at)
+       select $2, user_id, workspace_id, project_id, track_id, 'active', goal, criteria, expected_outputs, metadata, now(), now() from focus_sessions where id = $1`,
+      [w.sessionId, next]
+    );
+    const again = await evaluate({ ...w, sessionId: next });
+    expect(again.overdue!.verdict).toBe("unmeasured");
+    const { rows } = await q(
+      `select id, user_id as "userId", criteria, work_kind as "workKind" from project_tracks where id = $1`,
+      [w.trackId]
+    );
+    const facts = await loadTrackGoalFacts(rows as never, OWNER);
+    expect(facts.get(w.trackId)!.criteria[0]!.mark).toBe("met");
+  });
+
+  it("one that already reads as met stays met, and nobody is told", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    const id = await record(w.projectId, B, "paid");
+    await evaluate(w);
+    await q(`delete from relations where source_entity_id = $1`, [id]);
+    await recheckGoalCounts();
+    await deliver();
+    expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+      "pass",
+    ]);
+    expect(h.notices).toEqual([]);
+  });
+
+  it("'at least one' of an empty project is still a plain no, and a check that names no goal is as it was", async () => {
+    const w = await work((t) => [atLeastPaid(t, 1)]);
+    const paid = (await evaluate(w)).paid!;
+    expect(paid.verdict).toBe("fail");
+    const { trackId: _goal, ...params } = noneOverdue("x").check.params.params;
+    const free = await work(() => [
+      measure("overdue", "No invoice is overdue", params, 0, "lte"),
+    ]);
+    expect((await evaluate(free)).overdue!.verdict).not.toBe("fail");
+    expect((await evaluate(free)).overdue!.rationale ?? "").not.toMatch(
+      nothing
+    );
   });
 });
 
@@ -1126,6 +1237,7 @@ describe("an open goal's counts are measured again, and only a change is written
 
   it("accepted, and it cannot be counted any more: the yes stands, nobody told", async () => {
     const w = await work((t) => [noneOverdue(t)]);
+    await record(w.projectId, B, "sent");
     await evaluate(w);
     await decided(w, "accepted");
     await record(w.projectId, C, "overdue");
@@ -1167,6 +1279,7 @@ describe("an open goal's counts are measured again, and only a change is written
 
   it("a goal reached while its check is counted: no grade, nobody told", async () => {
     const w = await work((t) => [noneOverdue(t)]);
+    await record(w.projectId, B, "sent");
     await evaluate(w);
     await record(w.projectId, B, "overdue");
     h.whileCounting = () =>
@@ -1193,6 +1306,7 @@ describe("an open goal's counts are measured again, and only a change is written
 
   it("one goal, a check that turned and one that was counted wrongly: one notice says both", async () => {
     const w = await work((t) => [noneOverdue(t), atLeastPaid(t, 1)]);
+    await record(w.projectId, B, "sent");
     await evaluateSession({
       sessionId: w.sessionId,
       userId: OWNER,
@@ -1416,6 +1530,7 @@ describe("an open goal's counts are measured again, and only a change is written
       await work((t) => [noneOverdue(t)]),
     ];
     for (const w of goals) {
+      await record(w.projectId, B, "sent");
       await evaluate(w);
       await record(w.projectId, B, "overdue");
     }
@@ -1429,6 +1544,7 @@ describe("an open goal's counts are measured again, and only a change is written
     const graded = await work((t) => [noneOverdue(t)]);
     const changed = await work((t) => [noneOverdue(t)]);
     for (const w of [ended, graded, changed]) {
+      await record(w.projectId, B, "sent");
       await evaluate(w);
       await record(w.projectId, B, "overdue");
     }
@@ -1449,6 +1565,7 @@ describe("an open goal's counts are measured again, and only a change is written
 
   it("the hourly sweep of the goals does it", async () => {
     const w = await work((t) => [noneOverdue(t)]);
+    await record(w.projectId, B, "sent");
     await evaluate(w);
     await record(w.projectId, B, "overdue");
     expect((await sweepGoalLoops()).failed).toBe(0);
@@ -1874,6 +1991,7 @@ describe("time alone never makes a met check fall", () => {
       } as Check;
     };
     const w = await work((t) => [atMost(t)]);
+    await record(w.projectId, B, "sent");
     await evaluate(w);
     expect(await verdictsOf(w)).toEqual(["pass"]);
     await q(
