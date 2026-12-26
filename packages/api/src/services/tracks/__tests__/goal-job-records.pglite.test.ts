@@ -214,6 +214,16 @@ describe("what belongs to a goal's job", () => {
     expect(await read()).toEqual({ ...NOTHING, jobUnseen: true });
     // A kind that does not go along asks nothing of the job.
     expect(await read({}, "client")).toEqual(NOTHING);
+    // One the project let go of, its link kept for the history, is no job.
+    const state = (to: string) =>
+      q(
+        `update links set state = $2 where from_id = $1 and link_type = 'targets'`,
+        [own, to]
+      );
+    await state("released");
+    expect(await read()).toEqual(NOTHING);
+    await state("active");
+    expect(await read()).toEqual({ ...NOTHING, jobUnseen: true });
     // One that is deleted is no job.
     await q(`update entities set deleted_at = now() where id = $1`, [
       engagement,

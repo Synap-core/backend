@@ -38,6 +38,7 @@ import {
   liveLinkWhere,
   or,
   playbooks,
+  profileSlugScopeCondition,
   ProposalStatus,
   projectTracks,
   proposals,
@@ -55,6 +56,7 @@ import {
   BELONGS_TO_PROJECT,
 } from "../../utils/project-scope.js";
 import { loadProjectSubjects } from "../../utils/project-subject.js";
+import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 import { subjectKindSlugs } from "../playbooks/assert-subject-kind.js";
 import { goalStartedFrom } from "./goal-template.js";
 
@@ -167,6 +169,7 @@ async function jobFor(
       .innerJoin(entities, eq(links.toId, drizzleSql`${entities.id}::text`))
       .where(
         and(
+          liveLinkWhere(),
           eq(links.fromType, "project"),
           eq(links.fromId, goal.projectId),
           eq(links.toType, "entity"),
@@ -272,12 +275,17 @@ export async function jobRecords(p: {
   };
   if (!job && asked.size === 0) return out;
 
+  const ofKind = await profileSlugScopeCondition(
+    db,
+    p.profileSlug,
+    await resolveFacetVisibilityScope(p.readerUserId, undefined)
+  );
   const rows = await db
     .select({ id: entities.id, status: entities.status })
     .from(entities)
     .where(
       and(
-        eq(entities.type, p.profileSlug),
+        ofKind,
         isNull(entities.deletedAt),
         or(
           asked.size > 0 ? inArray(entities.id, [...asked.keys()]) : undefined,
