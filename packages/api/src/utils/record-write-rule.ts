@@ -7,6 +7,8 @@
  *     its owner, or a role of the pod ({@link mayDecideOnRecord});
  *   - what a project's people work on (its status, its roles): its owner, or
  *     a role in a project it is filed in ({@link mayWorkOnRecord});
+ *   - a lead or a client: whoever may edit in a space that uses it corrects
+ *     it and moves its status ({@link spaceToWorkFrom});
  *   - "do not contact": a role in any space or project they reach the person
  *     through ({@link maySetOptOut}). It only stops messages.
  *
@@ -18,22 +20,30 @@
 import {
   db,
   and,
+  drizzleSql,
   entities,
+  entityFacets,
   eq,
   getWorkspaceMembership,
   inArray,
+  isNull,
   membershipHolderIds,
   or,
   personOfOwner,
+  podSharedFacetForSpacesWhere,
+  profiles,
   projectMembers,
   relations,
   users,
   workspaceMembers,
   workspaces,
+  type SpaceIds,
 } from "@synap/database";
+import type { SQL } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { AccessContext } from "../access/context.js";
 import { scopedDb } from "../access/scoped-db.js";
+import { spacesWithinRequestGrant } from "./grant-spaces.js";
 import { BELONGS_TO_PROJECT, roleInSpacesWhere } from "./project-scope.js";
 import { roleMay, rolesThatMay, type RecordAction } from "./record-actions.js";
 import { getPodAdminRole } from "./workspace-role.js";
@@ -248,4 +258,149 @@ export async function mayWorkOnRecord(
     )
     .limit(1);
   return Boolean(member);
+}
+
+/**
+ * The roles that bring a record in no space to the people of the spaces that
+ * use them. Founder, 25 Dec 2026: "Yes, whoever may edit in a space that uses
+ * them" (decision 64e4cc2b) and, for phone, e-mail and name, "Yes, the same
+ * people. Only while it is a lead or client in their space. Deleting stays with
+ * its owner" (decision cde0243f). Nobody was asked about other roles.
+ */
+const WORKED_ON_ROLES = ["lead", "client"];
+/**
+ * Does a person or company count for its home space too, without such a role?
+ * Not decided: the founder is asked. Until then only its owner changes it.
+ */
+const HOME_COUNTS: boolean = false;
+
+/** What the people of such a space may do; the rest stays its owner's. */
+export type WorkAct = Extract<
+  RecordAction,
+  "record.correct" | "record.status" | "role.change"
+>;
+
+/** Of these spaces, one uses the record: the rule its readers read it by. */
+function usedInWhere(spaces: SpaceIds): SQL {
+  const worn = db
+    .select({ id: entityFacets.entityId })
+    .from(entityFacets)
+    .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
+    .where(
+      and(
+        isNull(entityFacets.deletedAt),
+        inArray(profiles.slug, WORKED_ON_ROLES),
+        or(
+          inArray(entityFacets.workspaceId, spaces),
+          podSharedFacetForSpacesWhere(spaces)
+        )
+      )
+    );
+  return and(
+    isNull(entities.workspaceId),
+    isNull(entities.deletedAt),
+    or(
+      inArray(entities.id, worn),
+      HOME_COUNTS
+        ? and(
+            inArray(entities.type, ["person", "company"]),
+            inArray(entities.homeWorkspaceId, spaces)
+          )
+        : undefined
+    )
+  )!;
+}
+
+/**
+ * The live spaces where `userId` may do this, by their seat or because the space
+ * is theirs (its owner may hold no seat row in it), and which the calling key
+ * reaches. The oldest first.
+ */
+async function spacesToWorkIn(userId: string, act: WorkAct): Promise<string[]> {
+  const rows = await db
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(
+      and(
+        isNull(workspaces.archivedAt),
+        or(
+          inArray(workspaces.id, spacesWhere(userId, act)),
+          roleMay("owner", act, "space")
+            ? inArray(workspaces.ownerId, membershipHolderIds(userId))
+            : undefined
+        )
+      )
+    )
+    .orderBy(workspaces.createdAt, workspaces.id);
+  return spacesWithinRequestGrant(rows.map((row) => row.id));
+}
+
+/**
+ * The records in no space `userId` may do this to because a space of theirs
+ * uses them: {@link spaceToWorkFrom} for a list. Never one they cannot read,
+ * nor one in the trash.
+ */
+export async function workedOnWhere(
+  userId: string,
+  act: WorkAct
+): Promise<SQL> {
+  const spaces = await spacesToWorkIn(userId, act);
+  if (spaces.length === 0) return drizzleSql`false`;
+  return and(
+    usedInWhere(spaces),
+    scopedDb(AccessContext.operator({ userId })).predicate(entities)
+  )!;
+}
+
+/**
+ * The space `userId` may do this in to a record kept in no space, or null: it is
+ * not theirs to work on. The gate decides there, and an AI's request is filed
+ * there. Of several: the one they look from (`lookedFrom`: the request's
+ * checked lens, never a raw input), else one whose own role it wears (a shared
+ * role is kept in no space), else the oldest.
+ *
+ * Asked again when a request is approved, as whoever approves it. A role taken
+ * off between this answer and the write is not seen: the window of one request.
+ */
+export async function spaceToWorkFrom(
+  recordId: string,
+  userId: string,
+  act: WorkAct,
+  lookedFrom: string | null
+): Promise<string | null> {
+  const spaces = await spacesToWorkIn(userId, act);
+  if (spaces.length === 0) return null;
+  const thisOne = drizzleSql`(${workspaces.id})`;
+  const rows = await db
+    .select({
+      id: workspaces.id,
+      keepsRole: drizzleSql<boolean>`exists ${db
+        .select({ one: drizzleSql`1` })
+        .from(entityFacets)
+        .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
+        .where(
+          and(
+            eq(entityFacets.entityId, entities.id),
+            eq(entityFacets.workspaceId, workspaces.id),
+            isNull(entityFacets.deletedAt),
+            inArray(profiles.slug, WORKED_ON_ROLES)
+          )
+        )}`,
+    })
+    .from(entities)
+    .innerJoin(workspaces, inArray(workspaces.id, spaces))
+    .where(
+      and(
+        eq(entities.id, recordId),
+        usedInWhere(thisOne),
+        scopedDb(AccessContext.operator({ userId })).predicate(entities)
+      )
+    );
+  const uses = new Map(rows.map((row) => [row.id, row.keepsRole]));
+  if (lookedFrom && uses.has(lookedFrom)) return lookedFrom;
+  return (
+    spaces.find((id) => uses.get(id)) ??
+    spaces.find((id) => uses.has(id)) ??
+    null
+  );
 }
