@@ -378,6 +378,8 @@ ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_reasons" jsonb N
 ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_pod_wide" text[] NOT NULL DEFAULT '{}';
 -- 0437: the entries that list their kinds (`synap_requests[].kinds`), as declared.
 ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_kind_groups" jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- 0582: the writes it asks for at the pod place (`synap_requests[].podPlace`).
+ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_pod_place" text[] NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS "oauth_authorization_codes" (
   "code_hash"      text PRIMARY KEY,
@@ -3226,8 +3228,8 @@ ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "context_type"  text;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "context_id"    text;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "is_default"    boolean NOT NULL DEFAULT false;
 -- Pod-wide connection tier (0211): a shared vault key usable by any member without
--- a per-user grant. Default slot is keyed on (capability_id, is_pod_wide) so a
--- per-user default and a pod-wide default coexist without colliding.
+-- a per-user grant. Default slot is keyed on (capability_id, is_pod_wide, owner):
+-- each person has their own default beside the one pod-wide default (0585).
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "is_pod_wide"   boolean NOT NULL DEFAULT false;
 -- Connection health mirror (0229): the catalog reads THIS for "connected" (usable),
 -- not raw Nango list-existence. Fed by the dispatch errorClass:"auth" classifier.
@@ -3240,7 +3242,7 @@ ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_source"  text;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_read_at" timestamp with time zone;
 -- Which way to connect a credential serves (0491).
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "auth_method" text;
-CREATE UNIQUE INDEX IF NOT EXISTS "idx_secrets_capability_default" ON "secrets" ("capability_id", "is_pod_wide") WHERE "is_default" AND "capability_id" IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_secrets_capability_default" ON "secrets" ("capability_id", "is_pod_wide", (CASE WHEN "is_pod_wide" THEN '' ELSE "user_id" END)) WHERE "is_default" AND "capability_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_secrets_capability" ON "secrets" ("capability_id") WHERE "capability_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_secrets_context" ON "secrets" ("context_type", "context_id");
 

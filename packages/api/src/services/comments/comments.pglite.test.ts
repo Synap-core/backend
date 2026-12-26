@@ -761,6 +761,26 @@ describe("an entity comment pinned to an exact place (locator)", () => {
     ).toEqual({ kind: "entity", entityId: ENTITY, locator: storyPin });
   });
 
+  it.each([
+    ["kind 'question'", { kind: "question" }],
+    ["an ask", { ask: { mode: "confirm", prompt: "Ship it?" } }],
+  ])(
+    "MCP: a comment carrying %s is refused, never posted as plain speech",
+    async (_name, extra) => {
+      const before = await messageCount();
+      const res = await mcpPost({
+        content: "Ship it?",
+        comment: { anchor: { kind: "entity", entityId: ENTITY } },
+        ...extra,
+      });
+      expect(res.isError).toBe(true);
+      expect((res.content[0] as { text: string }).text).toContain(
+        ":::synap-ask"
+      );
+      expect(await messageCount()).toBe(before);
+    }
+  );
+
   it("an invalid locator is refused on every door, names the bad field, and writes nothing", async () => {
     const before = await messageCount();
     const offFrame = { ...designPin, point: { x: 1.5, y: 0.5 } };

@@ -3,8 +3,8 @@
 /**
  * Disconnect one of the caller's connections, from its own page (the move the
  * old "Connectors by space" grid held for a connection whose tool was
- * removed). The mutation takes the BROKER's connection id (`connectionId` of
- * a `connectors.allConnections` row), never the registry id the page is keyed
+ * removed). The mutation takes the BROKER's connection id (`disconnectId` of
+ * the `connectors.connection` read), never the registry id the page is keyed
  * by. Confirmed in the shared modal: what it does and what it leaves.
  */
 
@@ -48,8 +48,13 @@ export function DisconnectModal({
         disconnect.mutate(
           { connectionId: brokerConnectionId },
           {
-            onSuccess: () => {
-              addToast({ title: t("disconnect.done"), color: "default" });
+            onSuccess: (r) => {
+              addToast({
+                title: t(
+                  r.alreadyGone ? "disconnect.alreadyGone" : "disconnect.done"
+                ),
+                color: "default",
+              });
               void utils.connectors.allConnections.invalidate();
               void utils.connectors.syncStatus.invalidate();
               void utils.connectors.sources.invalidate();

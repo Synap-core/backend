@@ -169,16 +169,15 @@ describe("hub auth middleware — sub-token vs linkedUserId identity", () => {
     expect(body.linkedUserId).toBeUndefined();
   });
 
-  it("sub-token mapping FAILS → falls back to the key owner path (linked human), never fails closed", async () => {
+  it("sub-token mapping FAILS → 503 'try again', and the route never runs", async () => {
     resolveExternalUserMapping.mockResolvedValue(null);
     getApiKeyStatus.mockResolvedValue({ status: "valid", record: keyRecord() });
     const { status, body } = await callDoor({
       "x-external-user-id": "ext-abc",
     });
-    expect(status).toBe(200);
-    expect(body.userId).toBe(HUMAN);
-    expect(body.linkedUserId).toBe(HUMAN);
-    expect(body.parentKeyId).toBeUndefined();
+    expect(status).toBe(503);
+    expect(body).toMatchObject({ error: "outside_user_unavailable" });
+    expect(body.userId).toBeUndefined();
   });
 
   it("agentUserId still names the acting agent principal under a sub-token", async () => {

@@ -398,7 +398,11 @@ export type ProposalFieldDrift = "unchanged" | "changed_since" | "unknown";
  * two can never contradict each other.
  */
 export interface ProposalRemoval {
-  /** The removed object's display name, when resolved. */
+  /**
+   * The removed object's name as it is now, read for this viewer. Absent when
+   * it cannot be read, or when the request does not delete its own target:
+   * nobody should approve it from this card.
+   */
   name?: string;
   /** Object-kind token: the entity's profile slug, else the target type. */
   kind: string;
@@ -1627,6 +1631,15 @@ export interface CompositeCreateTrackOp {
   /** A goal lives in a project: a `create_project` ref or a real id. */
   projectRef?: string;
   projectId?: string;
+  /** A goal template, and the answers to its params: filled in at filing. */
+  playbookId?: string;
+  params?: Record<string, unknown>;
+  /** Server-stamped with `playbookId`: the goal's id, which its checks name. */
+  id?: string;
+  /** Server-stamped with `playbookId`: the template as it was then. */
+  goalOrigin?: Record<string, unknown>;
+  uncertainty?: string;
+  dropConditions?: string[];
   direction?: string;
   kpi?: Record<string, unknown>;
   criteria?: Array<Record<string, unknown>>;

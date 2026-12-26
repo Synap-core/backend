@@ -9,9 +9,9 @@
  * (non-agent) request is left out.
  *
  * What it does NOT assert: the floor is spaces, not owners. A teammate's
- * agent work in a space they share, and a pod-wide (NULL-space) row, are
- * visible to any pod reader by design (`userVisibleWhere`); this file neither
- * pins nor forbids that. Nor production Postgres constraints (tables are
+ * agent work in a space they share is visible by design (`userVisibleWhere`);
+ * this file neither pins nor forbids that. A row in no space has its own test
+ * (`__tests__/requests-in-no-space.pglite.test.ts`). Nor production Postgres constraints (tables are
  * generated from the Drizzle definitions with no FKs, NOT NULL or enums).
  */
 

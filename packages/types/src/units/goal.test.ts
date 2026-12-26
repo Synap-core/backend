@@ -10,6 +10,7 @@ import {
   deriveGoalCriteria,
   deriveWaitingOn,
   goalAcceptanceRefusal,
+  isPersonsOwnCheck,
   goalInReview,
   mayAcceptGoalCriterion,
   operationPeriodReading,
@@ -457,7 +458,7 @@ describe("deriveGoalCriteria — one mark per criterion", () => {
     ).toBe("claimed");
   });
 
-  it("the judge's acceptance makes a claim met; a later regression undoes it", () => {
+  it("what a person accepted is taken back by a person or a count, never by the AI judge", () => {
     const accepted: GoalCriterionAcceptance = {
       decision: "accepted",
       by: "user-1",
@@ -469,13 +470,28 @@ describe("deriveGoalCriteria — one mark per criterion", () => {
         run({ evaluations: [claim] }),
       ])
     ).toMatchObject({ mark: "met", acceptanceState: "accepted" });
-    const regressed = markOf({ ...judged, acceptance: accepted }, [
-      run({
-        open: true,
-        evaluations: [claim, row("tone", "fail", "judge", T2, "model-x")],
-      }),
-    ]);
-    expect(regressed.mark).toBe("under_way");
+    const later = (
+      verdict: "fail" | "unmeasured",
+      kind: "judge" | "capability" | "human",
+      operation = false
+    ) =>
+      deriveGoalCriteria(
+        [{ ...judged, acceptance: accepted }],
+        [run({ evaluations: [claim, row("tone", verdict, kind, T2, "x")] })],
+        { judgeId: "user-1", operation }
+      )[0]!;
+    for (const verdict of ["fail", "unmeasured"] as const) {
+      // Still met, and still shown with the pass the person accepted.
+      expect(later(verdict, "judge")).toMatchObject({
+        mark: "met",
+        acceptanceState: "accepted",
+        claim: { evaluatorKind: "judge" },
+      });
+    }
+    expect(later("fail", "capability").mark).toBe("not_met");
+    expect(later("fail", "human").mark).toBe("not_met");
+    // An operation is judged anew each week: its own rule, as before.
+    expect(later("fail", "judge", true).mark).toBe("not_met");
   });
 
   it("sent back: stands until a NEWER claim reopens review", () => {
@@ -613,8 +629,18 @@ describe("goalAcceptanceRefusal — F14, the judge decides about CLAIMS", () => 
     decision: "accepted" | "changes_asked" | "rejected",
     mark: Parameters<typeof goalAcceptanceRefusal>[0]["mark"],
     meaning: Parameters<typeof goalAcceptanceRefusal>[0]["meaning"],
-    note: string | null = null
-  ) => goalAcceptanceRefusal({ decision, mark, meaning, note });
+    note: string | null = null,
+    ownCheck = false,
+    signedIn = true
+  ) =>
+    goalAcceptanceRefusal({
+      decision,
+      mark,
+      meaning,
+      note,
+      ownCheck,
+      signedIn,
+    });
   it("accepting needs a claim — not a criterion nobody worked or already met", () => {
     expect(ask("accepted", "claimed", "judged")).toBeNull();
     expect(ask("accepted", "not_started", "judged")).toMatch(/Nothing claims/);
@@ -629,6 +655,32 @@ describe("goalAcceptanceRefusal — F14, the judge decides about CLAIMS", () => 
       ask("accepted", "not_started", "decided_outside", "Board vote, 3 Oct")
     ).toBeNull();
     expect(ask("accepted", "not_met", "certified", "ISO cert #42")).toBeNull();
+  });
+  it("a person's own check: their word answers it, a note or none, claim or not", () => {
+    for (const mark of ["not_started", "not_met", "under_way"] as const) {
+      expect(ask("accepted", mark, "judged", null, true)).toBeNull();
+    }
+    // By a key of theirs it still waits for a run, and a claim is theirs to take.
+    expect(ask("accepted", "not_started", "judged", null, true, false)).toMatch(
+      /^Nothing claims this criterion yet.+signed in, on the goal's page/
+    );
+    expect(ask("accepted", "claimed", "judged", null, true, false)).toBeNull();
+    // Decided outside: the source is still asked, whoever records it.
+    expect(
+      ask("accepted", "not_started", "decided_outside", null, true)
+    ).toMatch(/source/);
+    expect(ask("accepted", "met", "judged", null, true)).toMatch(/already met/);
+  });
+  it("own is only a check a person grades, and never one of a weekly goal", () => {
+    const own = (kind: "human" | "judge" | "evidence" | "capability") =>
+      isPersonsOwnCheck({ check: { kind } }, "project");
+    expect(own("human")).toBe(true);
+    for (const kind of ["judge", "evidence", "capability"] as const)
+      expect(own(kind), kind).toBe(false);
+    expect(isPersonsOwnCheck({ check: { kind: "human" } }, null)).toBe(true);
+    expect(isPersonsOwnCheck({ check: { kind: "human" } }, "operation")).toBe(
+      false
+    );
   });
   it("sending back needs a note; rejecting stays open", () => {
     expect(ask("changes_asked", "claimed", "judged")).toMatch(/needs a note/);

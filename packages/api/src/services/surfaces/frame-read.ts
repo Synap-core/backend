@@ -723,6 +723,7 @@ async function loadProposalCandidate(
       workspaceId: proposals.workspaceId,
       agentUserId: proposals.agentUserId,
       subjectUserId: proposals.subjectUserId,
+      createdBy: proposals.createdBy,
       sourceId: drizzleSql<string | null>`${proposals.data} ->> 'sourceId'`,
       reads:
         drizzleSql<unknown>`${proposals.data} -> 'data' -> 'reads'`.mapWith(

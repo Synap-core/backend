@@ -11,10 +11,18 @@
  * the session's), stamped here; a measure's params never carry it
  * (`pickBridgeParams` drops it). A pod-wide run reads the owner's floor.
  *
+ * A check that names a GOAL (`trackId`) has no space: it reads the goal's
+ * project across every space the owner may read. A run sits in the project's
+ * home space while the records live in their kinds' spaces, so the run's space
+ * counted 0 there: "two invoices are paid" never passed, "none is overdue"
+ * always did. When the project holds things the owner may not read and they
+ * could turn the result around, the check is refused: unmeasured, never met.
+ *
  * Every refusal is a thrown error, so the evaluator records the criterion as
  * UNMEASURED with the reason, never as a failure (`capabilityVerdict`).
  */
 
+import { TRPCError } from "@trpc/server";
 import { db } from "@synap/database";
 import {
   TIME_READ_CAPS,
@@ -23,9 +31,11 @@ import {
 import type { Context } from "../../context.js";
 import type { BuiltinVerbContext } from "./builtin-verbs.js";
 import {
+  MEASURE_CHECK_VERB,
   compareMeasure,
   measureCheckParams,
   measureValue,
+  moreCouldChange,
   type MeasureDetail,
   type MeasureOp,
 } from "./measure-check.js";
@@ -46,11 +56,38 @@ function defined<T extends Record<string, unknown>>(input: T): T {
   ) as T;
 }
 
+/** The read ran and no number can be trusted from it: never a failed read. */
+export class NotMeasurable extends Error {}
+
+/** It was counted, and things the reader may not see could change the result. */
+export class NotAllSeen extends NotMeasurable {}
+
+/** What a pod read refuses BY NAME. tRPC wraps a plain failure in another code. */
+const REFUSED: ReadonlySet<TRPCError["code"]> = new Set([
+  "BAD_REQUEST",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "PRECONDITION_FAILED",
+]);
+
+/**
+ * Did the check get an ANSWER it cannot be measured (a status that is gone,
+ * records out of reach), or did the read FAIL (the database was away)? Only
+ * the first says anything about the check.
+ */
+export function isNotMeasurable(err: unknown): err is Error {
+  return (
+    err instanceof NotMeasurable ||
+    (err instanceof TRPCError && REFUSED.has(err.code))
+  );
+}
+
 /** The answer of one measure op, read as `userId` in `workspaceId`. */
 async function readOp(
   op: MeasureOp,
   p: Params,
-  lens: { userId: string; workspaceId: string | null }
+  lens: { userId: string; workspaceId: string | null },
+  { boardDays, notBefore }: MeasureOptions = {}
 ): Promise<unknown> {
   const callerCtx = {
     db,
@@ -63,7 +100,7 @@ async function readOp(
     // count must read them, never an answer kept from before.
     freshAttention: true,
   } as unknown as Context;
-  const ws = lens.workspaceId ?? undefined;
+  const ws = str(p.trackId) ? undefined : (lens.workspaceId ?? undefined);
   switch (op) {
     case "entities.list": {
       const { entitiesRouter } = await import("../../routers/entities.js");
@@ -81,22 +118,32 @@ async function readOp(
       );
     }
     case "lifecycle.board": {
+      const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
+      const input = defined({
+        profileSlug: str(p.profileSlug)!,
+        trackId: str(p.trackId),
+        window: days ? { days } : undefined,
+        // Counts only: no cards.
+        firstN: 0,
+        column: str(p.column),
+        limit: str(p.column) ? 1 : undefined,
+        workedBy: bool(p.workedBy),
+        workspaceId: ws,
+      });
+      if (boardDays || notBefore) {
+        // What the procedure does not take: the same read, called itself.
+        const { boardInput, readBoard } = await import("../lifecycle/board.js");
+        const parsed = boardInput.parse(input);
+        return readBoard(
+          boardDays ? { ...parsed, window: { days: boardDays } } : parsed,
+          { userId: lens.userId, workspaceId: null },
+          undefined,
+          notBefore
+        );
+      }
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
       const lifecycle = lifecycleRouter.createCaller(callerCtx);
-      const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
-      return lifecycle.board(
-        defined({
-          profileSlug: str(p.profileSlug)!,
-          trackId: str(p.trackId),
-          window: days ? { days } : undefined,
-          // Counts only: no cards.
-          firstN: 0,
-          column: str(p.column),
-          limit: str(p.column) ? 1 : undefined,
-          workedBy: bool(p.workedBy),
-          workspaceId: ws,
-        })
-      );
+      return lifecycle.board(input);
     }
     case "lifecycle.throughput": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
@@ -133,23 +180,73 @@ async function readOp(
   }
 }
 
+export interface MeasureOptions {
+  /**
+   * `lifecycle.board`: the done/lost window in days, in place of the check's.
+   * The pod's own re-count sets it (`tracks/goal-measured.ts`), never a wire
+   * input.
+   */
+  boardDays?: number;
+  /**
+   * `lifecycle.board`: a done/lost column counts nothing that entered it
+   * before this moment, whatever the window. The pod's own first count sets
+   * it (`tracks/goal-first-count.ts`), never a wire input.
+   */
+  notBefore?: Date;
+}
+
 /**
  * The verb: parse the measure, read the op, compare. Returns
  * `{ passed, detail: { value, threshold, comparator, op } }`.
  */
 export async function runMeasureCheck(
   raw: Record<string, unknown>,
-  ctx: Pick<BuiltinVerbContext, "userId" | "workspaceId">
+  ctx: Pick<BuiltinVerbContext, "userId" | "workspaceId">,
+  opts: MeasureOptions = {}
 ): Promise<{ passed: boolean; detail: MeasureDetail }> {
-  const spec = measureCheckParams.parse(raw);
+  const parsed = measureCheckParams.safeParse(raw);
+  if (!parsed.success) {
+    // Stored by an older version, or edited by hand: no later try reads it.
+    throw new NotMeasurable(
+      `The check's own settings cannot be read: ${parsed.error.issues
+        .map((i) => `${i.path.join(".") || "check"} ${i.message}`)
+        .join("; ")}.`
+    );
+  }
+  const spec = parsed.data;
   const comparator = spec.comparator ?? "gte";
   const params = pickBridgeParams(spec.op, spec.params ?? {});
-  const answer = await readOp(spec.op, params, {
-    userId: ctx.userId,
-    workspaceId: ctx.workspaceId,
-  });
+  const answer = await readOp(
+    spec.op,
+    params,
+    {
+      userId: ctx.userId,
+      workspaceId: ctx.workspaceId,
+    },
+    opts
+  );
   const measured = measureValue(spec.op, answer, params);
-  if ("reason" in measured) throw new Error(measured.reason);
+  if ("reason" in measured) throw new NotMeasurable(measured.reason);
+  const trackId = str(params.trackId);
+  if (
+    trackId &&
+    // What waits on the person is theirs alone: nothing of it is hidden.
+    spec.op !== "attention.count" &&
+    moreCouldChange(measured.value, comparator, spec.threshold)
+  ) {
+    const { goalCountOf, goalsHoldingUnread } =
+      await import("../tracks/goal-count-reader.js");
+    const profileSlug = str(params.profileSlug)!;
+    const unread = await goalsHoldingUnread(
+      [goalCountOf({ capability: MEASURE_CHECK_VERB, params: spec })!],
+      ctx.userId
+    );
+    if (unread.size > 0) {
+      throw new NotAllSeen(
+        `Not all of it can be seen: this project holds "${profileSlug}" records that the owner of this run may not read.`
+      );
+    }
+  }
   return {
     passed: compareMeasure(measured.value, comparator, spec.threshold),
     detail: {
@@ -157,6 +254,7 @@ export async function runMeasureCheck(
       threshold: spec.threshold,
       comparator,
       op: spec.op,
+      ...(trackId ? { scope: "project" as const } : {}),
     },
   };
 }

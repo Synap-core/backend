@@ -66,9 +66,6 @@ vi.mock("../../connectors/index.js", () => ({
 vi.mock("../../connectors/CpBrokerConnector.js", () => ({
   BrokerConnectionNotFoundError: class extends Error {},
 }));
-vi.mock("../../connectors/stale-connections.js", () => ({
-  staleConnectionIds: vi.fn(() => []),
-}));
 vi.mock("./capability-provider-resolution.js", () => ({
   resolveCapabilityNangoProviderKeys: vi.fn(async () => h.providerKeys),
 }));

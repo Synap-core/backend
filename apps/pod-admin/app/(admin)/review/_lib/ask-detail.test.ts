@@ -19,6 +19,7 @@ import {
   relayCall,
   relayWaitingView,
   slotCall,
+  handBackCall,
   type AskSlot,
   type FormFieldView,
 } from "./ask-detail";
@@ -549,13 +550,25 @@ describe("answerCall — checked with the pod's rule, carrying the fingerprint",
     expect(answerCall(slot(null), { type: "text", text: "  " }).ok).toBe(false);
   });
 
-  it("attest / ask-about carry the slot and the fingerprint", () => {
+  it("attest / ask-about carry the slot, the fingerprint and the version", () => {
     const s = slot({ mode: "act", url: "https://x.example" });
     expect(slotCall(s)).toEqual({
       sessionId: s.sessionId,
       expectedLabel: s.label,
       askFingerprint: askFingerprint(s.ask),
+      askVersion: 1,
     });
+    expect(slotCall({ ...s, askVersion: 4 }).askVersion).toBe(4);
+  });
+
+  it("Not mine carries the slot and the version seen", () => {
+    const s = slot({ mode: "act", url: "https://x.example" });
+    expect(handBackCall(s)).toEqual({
+      sessionId: s.sessionId,
+      expectedLabel: s.label,
+      askVersion: 1,
+    });
+    expect(handBackCall({ ...s, askVersion: 4 }).askVersion).toBe(4);
   });
 });
 
