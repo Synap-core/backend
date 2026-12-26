@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
     enqueue: vi.fn(),
     reconcile: vi.fn(),
     refreshScopes: vi.fn(),
+    refreshLabel: vi.fn(),
     /** Successive registry reads; the last entry repeats. */
     rowReads: [] as Array<Array<{ id: string }>>,
   };
@@ -33,6 +34,7 @@ vi.mock("@synap/api", () => ({
   enqueueConnectionSync: h.enqueue,
   reconcileLiveConnections: h.reconcile,
   refreshPokedConnectionScopes: h.refreshScopes,
+  refreshConnectionAccountLabel: h.refreshLabel,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -80,6 +82,7 @@ beforeEach(() => {
   h.enqueue.mockResolvedValue(undefined);
   h.reconcile.mockResolvedValue({ ok: true, capabilities: 1, superseded: [] });
   h.refreshScopes.mockResolvedValue({ status: "stored", scopes: ["repo"] });
+  h.refreshLabel.mockResolvedValue({ status: "stored", label: "me@example.test" });
 });
 
 describe("POST /sync-trigger", () => {
@@ -204,6 +207,18 @@ describe("POST /sync-trigger", () => {
         userId: "user-1",
         providerConfigKey: "google",
         brokerConnectionId: "nango-conn-abc",
+      });
+    });
+
+    it("a (re)connection poke re-reads which account the row is, a sync poke does not", async () => {
+      await post({ token: "t" });
+      expect(h.refreshLabel).not.toHaveBeenCalled();
+      h.verify.mockResolvedValue({ ...CLAIMS, reason: "connect" });
+      const res = await post({ token: "t" });
+      expect(res.status).toBe(202);
+      expect(h.refreshLabel).toHaveBeenCalledWith({
+        registryConnectionId: "secrets-row-1",
+        userId: "user-1",
       });
     });
 
