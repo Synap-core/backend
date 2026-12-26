@@ -236,6 +236,13 @@ export interface ImportFoldedRecord {
   /** The file of its note. */
   file: string;
   reason: ExtractedRecordDropReason;
+  /**
+   * Under "section-limit": the record its section gave instead. Absent when
+   * the section is too short to give any.
+   */
+  keptTitle?: string;
+  /** That record is itself past the note's record limit, so not made. */
+  keptPastCap?: boolean;
 }
 
 /** The drop reasons that fold a record into its note (its links go there). */
@@ -1012,6 +1019,8 @@ export async function deepStructureImportItems(
     // own reason: a part of the note is not the note, so it never describes
     // it. Only into a note made here; before the cap, which counts kept
     // records.
+    // Each record folded by that rule → the one kept instead (null: none).
+    let keptInstead = new Map<number, number | null>();
     if (srcRef) {
       const past = recordsPastSectionLimit(
         reviewed.map(({ e, verdict }) => ({
@@ -1022,7 +1031,8 @@ export async function deepStructureImportItems(
         })),
         items[i].body ?? ""
       );
-      for (const k of past) {
+      keptInstead = past;
+      for (const k of past.keys()) {
         const entry = reviewed[k]!;
         entry.verdict = {
           ...entry.verdict,
@@ -1056,12 +1066,21 @@ export async function deepStructureImportItems(
           ? "over-note-cap"
           : (verdict.dropReason ?? "no-own-content");
         extractedDropped[reason]++;
-        if (FOLD_REASONS.has(reason))
+        if (FOLD_REASONS.has(reason)) {
+          const kept =
+            reason === "section-limit" ? keptInstead.get(k) : undefined;
           extractedFolded.push({
             title,
             file: items[i].sourceFile ?? items[i].title,
             reason,
+            ...(typeof kept === "number"
+              ? {
+                  keptTitle: reviewed[kept]!.title,
+                  ...(overCap.has(kept) ? { keptPastCap: true } : {}),
+                }
+              : {}),
           });
+        }
         // A stand-in for the note (rule 6): its own description goes to the
         // note, added to any it has (finding e05f534c).
         // What is said of one part of a long note is not the note's
