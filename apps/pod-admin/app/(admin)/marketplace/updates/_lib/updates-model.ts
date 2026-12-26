@@ -23,6 +23,7 @@ import {
   type PackageUpdatePlan,
   type PackageUpdateSummary,
 } from "./contract";
+import { packageHasUpdate } from "@synap-core/types/package-updates";
 
 // ─── The Updates list ────────────────────────────────────────────────────────
 
@@ -630,7 +631,20 @@ export const onlyWaitsForSetup = (
 ): boolean =>
   !!plan.waitsForSetup &&
   !plan.unfinished &&
-  plan.installedVersion === plan.latestVersion;
+  !packageHasUpdate(plan.installedVersion, plan.latestVersion);
+
+/**
+ * It only waits, and updating it now touches nothing else: no record, no
+ * listed change, and no box. What could not be read is not "nothing".
+ */
+export const nothingButSetup = (plan: PackageUpdatePlan): boolean =>
+  onlyWaitsForSetup(plan) &&
+  !plan.dataChanges &&
+  !plan.forAdmin?.length &&
+  !plan.waitingForOthers &&
+  !!plan.spaces?.every(
+    (s) => s.changes.length === 0 && s.choices?.length === 0
+  );
 
 /** The rows whose content the update writes over a person's edit. */
 const REPLACED_ROWS = [

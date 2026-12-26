@@ -60,8 +60,67 @@ describe("an update's page, for a space that did not get all of it", () => {
         installedVersion: "h-2",
         waitsForSetup: ["Apify API token", "Unipile API key"],
       },
-      [WAITS, "All of it is here but what waits for your setup."],
+      [
+        WAITS,
+        "All of it is here but what waits for your setup.",
+        "Finishes the space, once that is set up.",
+      ],
       [STOPPED, "new version", "What changes in"],
+    ],
+    [
+      "waits-an-edit-replaced",
+      {
+        installedVersion: "h-2",
+        waitsForSetup: ["Apify API token"],
+        spaces: [
+          {
+            workspaceId: "11111111-0000-4000-8000-000000000002",
+            name: "Clients",
+            changes: [
+              {
+                path: "updatePreview.automationsReplaced",
+                label: "Automations replaced",
+                before: null,
+                after: ["Remind me of quiet leads"],
+              },
+            ],
+            choices: [],
+          },
+        ],
+      },
+      [
+        "Waits for: Apify API token.",
+        "All of it is here but what waits for your setup.",
+        "Remind me of quiet leads",
+        "your edits are kept, except in what is listed as replaced",
+      ],
+      [STOPPED, "Finishes the space"],
+    ],
+    [
+      "waits-boxes-not-read",
+      {
+        installedVersion: "h-2",
+        waitsForSetup: ["Apify API token"],
+        spaces: [
+          {
+            workspaceId: "11111111-0000-4000-8000-000000000002",
+            name: "Clients",
+            changes: [],
+          },
+        ],
+      },
+      ["Waits for: Apify API token.", "What changes in", "your edits are kept"],
+      [STOPPED, "Finishes the space"],
+    ],
+    [
+      "waits-ahead-of-the-catalog",
+      {
+        installedVersion: "1.10.0",
+        latestVersion: "1.9.0",
+        waitsForSetup: ["Apify API token"],
+      },
+      ["All of it is here", "Finishes the space, once that is set up."],
+      [STOPPED, "new version"],
     ],
     [
       "waits-and-a-new-version",

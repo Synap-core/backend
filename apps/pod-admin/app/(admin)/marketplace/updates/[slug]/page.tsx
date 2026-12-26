@@ -86,6 +86,7 @@ import {
   initialChoices,
   isWholePackage,
   nextAfter,
+  nothingButSetup,
   onlyWaitsForSetup,
   queuePosition,
   readableVersion,
@@ -942,7 +943,8 @@ function reviewSummary(
   plan: PackageUpdatePlan
 ): string {
   const k = kind.toLowerCase();
-  if (onlyWaitsForSetup(plan)) return t("setup.summary");
+  if (onlyWaitsForSetup(plan) && group !== "consent" && group !== "approval")
+    return t("setup.summary");
   if (isWholePackage(plan) && group !== "consent" && group !== "approval") {
     return t("review.summary.package", {
       kind: k,
@@ -1067,7 +1069,7 @@ function DecisionBar({
         ? t("bar.version")
         : decision.blocked === "records"
           ? t("bar.records")
-          : onlyWaitsForSetup(plan)
+          : nothingButSetup(plan)
             ? t("setup.bar")
             : isWholePackage(plan)
               ? t(
