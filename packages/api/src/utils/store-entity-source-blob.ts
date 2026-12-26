@@ -79,6 +79,7 @@
 
 import { createLogger } from "@synap-core/core";
 import {
+  pagePreviewKeys,
   DocumentRepository,
   EntityRepository,
   documentVersionSnapshotFromUpload,
@@ -681,6 +682,10 @@ export async function discardSourceBlob(input: {
   }
   const ownerId = doc.userId;
 
+  const { storage: previewStore } = await import("@synap/storage");
+  await Promise.allSettled(
+    pagePreviewKeys(doc.metadata).map((key) => previewStore.delete(key))
+  );
   if (doc.storageKey) {
     try {
       const { storage } = await import("@synap/storage");

@@ -283,6 +283,8 @@ export function serviceName(t: T, service: string): string {
       return t("service.typesense");
     case "browserless":
       return t("service.browserless");
+    case "page-render":
+      return t("service.page-render");
     case "rsshub":
       return t("service.rsshub");
     default:

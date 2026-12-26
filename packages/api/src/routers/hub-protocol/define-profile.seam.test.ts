@@ -39,6 +39,8 @@ const h = vi.hoisted(() => ({
   store: new Map<string, Record<string, unknown>>(),
   createCalls: [] as Array<Record<string, unknown>>,
   createProfileCalls: [] as Array<Record<string, unknown>>,
+  /** Slugs of the kinds this workspace already sees, as stored. */
+  kinds: new Set<string>(),
 }));
 
 vi.mock("../../middleware/api-key-auth.js", async (importOriginal) => {
@@ -64,6 +66,11 @@ vi.mock("../../utils/profile-schema-write-access.js", () => ({
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
   getDb: vi.fn(async () => ({})),
+  ProfileRepository: class {
+    async getBySlug(slug: string) {
+      return h.kinds.has(slug) ? { id: PROFILE, slug } : null;
+    }
+  },
   ProfileResolutionService: class {
     async resolveProfile(id: string) {
       return { id, scope: "system", workspaceId: null, userId: null };
@@ -151,6 +158,7 @@ beforeEach(() => {
   h.store.clear();
   h.createCalls.length = 0;
   h.createProfileCalls.length = 0;
+  h.kinds.clear();
 });
 
 describe("define_kind — receipt honesty on an existing property def", () => {
@@ -244,6 +252,19 @@ describe("define_kind — ONE slug normalisation", () => {
   it("normalises a snake_case KIND slug (the door used to reject it outright)", async () => {
     await define("finding_class", []);
     expect(h.createProfileCalls[0].slug).toBe("finding-class");
+  });
+
+  it("adds fields to an EXISTING snake_case kind under its own slug, never a kebab twin (report 8256fd1e)", async () => {
+    h.kinds.add("devplane_best_practice");
+    const outcome = await define("devplane_best_practice", [
+      { slug: "followed", valueType: "string" },
+    ]);
+    expect(h.createProfileCalls[0].slug).toBe("devplane_best_practice");
+    expect(ledgerOf(outcome)[0]).toMatchObject({
+      slug: "followed",
+      status: "applied",
+    });
+    expect(JSON.stringify(outcome)).not.toContain("devplane-best-practice");
   });
 
   it("leaves an already-kebab slug alone and claims no normalisation", async () => {

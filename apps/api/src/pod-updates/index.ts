@@ -483,6 +483,14 @@ export interface PodUpdatesStatus {
   lastUpdate: LastUpdateRead;
   /** What the host does about automatic updates (`state/auto-update.json`). */
   host: HostAutoUpdateRead;
+  /** This pod is a lab (`isLabPod()`): pod admin shows its one-card Updates page. */
+  lab: boolean;
+  /**
+   * Whether a person chose the channel (`chosen`) or it is the default
+   * (`default`: stable, or fast on a lab). A failed settings read is `default`
+   * here; `settings: null` already says the read failed.
+   */
+  channelSource: "chosen" | "default";
 }
 
 /**
@@ -516,5 +524,13 @@ export async function buildPodUpdatesStatus(deps: {
     settingsRead: settingsResult.ok ? "ok" : "failed",
     lastUpdate,
     host,
+    lab: isLabPod(),
+    channelSource:
+      settingsResult.ok &&
+      settingsResult.raw !== null &&
+      typeof settingsResult.raw === "object" &&
+      isUpdateChannel((settingsResult.raw as Record<string, unknown>).channel)
+        ? "chosen"
+        : "default",
   };
 }

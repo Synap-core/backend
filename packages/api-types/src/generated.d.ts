@@ -3124,6 +3124,16 @@ export interface GoalCriterionView {
 	meaning: CriterionCheckMeaning;
 	currentValue: string | null;
 	/**
+	 * Accepted by a person, and the last count after that could not be made:
+	 * said beside the mark, so the yes hides nothing. `reason: null` = none
+	 * given, or withheld as the run's content (`evidenceWithheld`). `null` or
+	 * absent: nothing to say.
+	 */
+	uncounted?: {
+		at: string;
+		reason: string | null;
+	} | null;
+	/**
 	 * Who claimed it, in which run, what backs it — the current passing
 	 * evaluation (`null` when none: never claimed, or accepted from an outside
 	 * decision with no run). `undefined` never: a write's fallback reads `null`.
@@ -9504,6 +9514,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"offset"
 	];
+	readonly "relations.types": readonly [
+	];
 	readonly "resources.recentOpened": readonly [
 		"limit",
 		"kinds"
@@ -14998,6 +15010,8 @@ export interface ProposalReviewGraph {
 		sessionId?: string;
 		/** Recorded as this session's output (in-graph ref or existing id). */
 		sessionRef?: string;
+		/** Where it goes and who reads it (`planDocumentHomeLine`). */
+		storedIn?: string;
 		title: string;
 	}>;
 	/**
@@ -15858,6 +15872,19 @@ export interface CompositeCreateDocumentOp {
 	sessionId?: string;
 	/** The declared output slot of that session this document claims (as `synap_create_document`). */
 	expectedLabel?: string;
+	/**
+	 * Where an agent's document of a named session goes when the plan names no
+	 * space. Set by the pod at propose/revise time, shown on the card, and what
+	 * the approval applies.
+	 */
+	home?: PlanDocumentHome;
+}
+/** The space a plan's document goes to; none = the person alone reads it. */
+export interface PlanDocumentHome {
+	workspaceId: string | null;
+	/** The space's name, and whether everyone on the pod reads what it holds. */
+	space?: string;
+	openToPod?: boolean;
 }
 /** The pod's evidence verdict on a `create_project` step, stamped at propose/revise time. */
 export interface PlanProjectEvidence {
@@ -19402,6 +19429,11 @@ export interface CurrentHold extends Required<HoldSubjectRef> {
  */
 export interface EntityPropertyDiff {
 	entityId: string;
+	/**
+	 * The keys are a ROLE's (this `entity_facets` row, worn by `entityId`), not
+	 * the record's own. Such a diff carries properties only.
+	 */
+	facetId?: string;
 	/** Prior value of every changed key that EXISTED before the merge. */
 	before: Record<string, unknown>;
 	/** Value the merge wrote, for every changed key. */
@@ -25144,6 +25176,8 @@ export type RevertTarget = {
 	/** Prior value (ignored when `absentBefore`). */
 	before: unknown;
 	entityId: string;
+	/** The key is this role's (`entity_facets`), not the record's own. */
+	facetId?: string;
 	key: string;
 	kind: "property";
 }
@@ -26810,6 +26844,11 @@ export interface SubmitCaptureGraphResult {
 	 * refused (D3.2). Omitted when nothing is missing (`clear`).
 	 */
 	requiredLinks?: RequiredLinkCheck;
+	/** Where each document of a named session goes, by its `ref`. */
+	documentHomes?: Array<{
+		ref: string;
+		said: string;
+	}>;
 	/**
 	 * One sentence per item refused onto an open near-twin (`nearTwinWarnings`,
 	 * founder decision a74280cf), one per record an item may be the same as
@@ -27016,7 +27055,9 @@ export type MoveStatusResult = ApplyStatusMoveResult | {
 	reason: string;
 	status: "denied";
 } | {
-	code: "HOLD_INVALID" | "HOLD_NOT_A_PAUSE" | "HOLD_REQUIRED" | "NOT_FOUND" | "NOT_THE_LIFECYCLE" | "NO_LIFECYCLE" | "OCCURRED_AT_INVALID" | "ROLE_NOT_ATTACHED" | "STAGE_GATE" | "UNKNOWN_OPTION";
+	code: "HOLD_INVALID" | "HOLD_NOT_A_PAUSE" | "HOLD_REQUIRED" | "NOT_FOUND" | "NOT_THE_LIFECYCLE" | "NO_LIFECYCLE" | "OCCURRED_AT_INVALID" | "ROLE_NOT_ATTACHED" | "STAGE_GATE" | "UNKNOWN_OPTION"
+	/** The mover may read the thing, not change it: `reason` says who may. */
+	 | "READ_ONLY";
 	reason: string;
 	/** STAGE_GATE: the session whose stage gate refused or held the move. */
 	sessionId?: string;
@@ -27238,6 +27279,11 @@ export interface PostChannelMessageResult {
 			label: string;
 		};
 		hint?: string;
+		key?: string;
+		/** `status: "proposed"`: the proposal the person reviews first. */
+		proposalId?: string;
+		/** A question with no `slotLabel`: the session and key of the ask it became. */
+		sessionId?: string;
 		status: string;
 		warnings?: string[];
 	};
@@ -31411,9 +31457,12 @@ export interface SessionExternalAgent {
 }
 /**
  * Who wrote a room message:
- *  - `person`   — the session's OWNER typing (`role: user`, `authorType:
- *                 human`, `userId` = the session's user). The only one a
- *                 reader may treat as "you said".
+ *  - `person`   — the session's OWNER: typing here (`role: user`,
+ *                 `authorType: human`, `userId` = the session's user), or
+ *                 sending through an account of theirs
+ *                 (`isPersonSentMessage`). Only what they typed here may be
+ *                 read as "you said" ({@link isTypedByOwner}): a sent mail
+ *                 can quote anybody.
  *  - `agent`    — any `ai_agent` row, whatever its `role`.
  *  - `teammate` — another person in the room: a `human` user who is not the
  *                 owner, or an `external` contact (WhatsApp, Slack).
@@ -31428,7 +31477,7 @@ export interface PacketRoomMessage {
 	/** The stored `role` (`user` · `assistant` · `system`) — provenance only; read `author`. */
 	role: string;
 	author: RoomAuthor;
-	/** `author === "person"` — the one test a reader needs most, precomputed. */
+	/** The owner typed it here (`isTypedByOwner`): the one test a reader needs most. */
 	isPerson: boolean;
 	/** The agent principal that posted it, on an `agent` row when recorded. */
 	agentUserId?: string;
@@ -35103,6 +35152,14 @@ export type ReactionDo =
 /** The goal the session was filed into looks again (propose, never start). */
  | {
 	effect: "run_goal_loop";
+}
+/**
+ * The goal of the approved proposal's session has its counted checks
+ * measured again shortly after (queue `goal-count`). An act: it writes a
+ * grade, only when the answer changed.
+ */
+ | {
+	effect: "count_goal";
 }
 /**
  * A proposal filed with no session while its person had no Pod care yet
@@ -39152,6 +39209,16 @@ export type QualityFinding = {
 	metric?: number;
 	severity: QualitySeverity;
 };
+/** A record folded into its note, as a reviewer reads it. */
+export type QualityFoldedRecord = {
+	/** The file of its note. */
+	file: string;
+	/** The record its section gave instead, when there is one. */
+	keptTitle?: string;
+	/** The one condition that folded it, in plain words. */
+	reason: string;
+	title: string;
+};
 export type ImportQualityReport = {
 	counts: {
 		byProfile: Record<string, number>;
@@ -39208,6 +39275,11 @@ export type ImportQualityReport = {
 		withProperties: number;
 	};
 	findings: QualityFinding[];
+	/**
+	 * Every record folded into its note, none left out (the `folded-records`
+	 * finding names the first ones only).
+	 */
+	foldedRecords?: QualityFoldedRecord[];
 	hierarchy: {
 		containerCount: number;
 		/** Folders whose folder note parents the folder's other notes. */
@@ -42114,7 +42186,7 @@ export type StageSubjectStatusOutcome = {
 	fitsStage?: string;
 	/** A move held ({@link subjectMoveHold}): the subject's status now. */
 	now?: string;
-	reason: "already_set" | "no_process" | "no_status_property" | "no_subject" | "stage_has_no_on_approved" | "stage_has_no_subject_status" | "stage_not_found" | "subject_ahead" | "subject_finished" | "subject_not_found" | "subject_status_unknown";
+	reason: "already_set" | "no_process" | "no_status_property" | "no_subject" | "not_its_kind" | "stage_has_no_on_approved" | "stage_has_no_subject_status" | "stage_not_found" | "subject_ahead" | "subject_finished" | "subject_not_found" | "subject_status_unknown";
 	/** The same, in words for the agent and the person. */
 	say?: string;
 	status: "skipped";
@@ -43448,6 +43520,8 @@ export interface CriterionRecord {
 	scope: "pod" | "workspace";
 	/** `kind` is a role: a record that exists can be given it. */
 	role: boolean;
+	/** For a role only some kinds may wear: those. */
+	wornBy?: string[];
 }
 export interface CriterionPlaybook {
 	id: string;
@@ -56767,6 +56841,22 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[];
 				};
 			}>;
+			preview: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					documentId: string;
+					versionId?: string | undefined;
+				};
+				meta: object;
+				output: {
+					current: boolean;
+					dataUrl: null;
+					previewId: null;
+				} | {
+					current: boolean;
+					dataUrl: string;
+					previewId: string;
+				};
+			}>;
 			promote: import("@trpc/server").TRPCMutationProcedure<{
 				input: {
 					documentId: string;
@@ -57023,6 +57113,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				facetProfileId?: string | undefined;
 				facetSlug?: string | undefined;
 				filters?: unknown[] | undefined;
+				forRunHere?: boolean | undefined;
 				globalOnly?: boolean | undefined;
 				includeDescendants?: boolean | undefined;
 				includeNever?: boolean | undefined;
@@ -57200,6 +57291,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					bodyDocumentId?: string;
 					bodyDocumentIdBefore?: string | null;
 					entityId: string;
+					facetId?: string;
 					fields?: {
 						after: Partial<Record<EntityDiffField, string | null>>;
 						before: Partial<Record<EntityDiffField, string | null>>;
@@ -57455,6 +57547,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				facetProfileId?: string | undefined;
 				facetSlug?: string | undefined;
 				filters?: unknown[] | undefined;
+				forRunHere?: boolean | undefined;
 				globalOnly?: boolean | undefined;
 				includeDescendants?: boolean | undefined;
 				includeFacets?: boolean | undefined;

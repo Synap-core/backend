@@ -2037,7 +2037,13 @@ export function toolDefinitions() {
           .describe(
             "With `entityId`: replace the entity's existing body with this document on purpose. The old body document is kept but no longer attached. Omit to be refused instead."
           ),
-        workspaceId: z.string().optional(),
+        workspaceId: z
+          .string()
+          .nullable()
+          .optional()
+          .describe(
+            "The space it is stored in. Leave it out: the space of the session you write it in. null: only the person reads it."
+          ),
         sessionId: z
           .string()
           .optional()
@@ -7582,14 +7588,14 @@ export function toolDefinitions() {
           .meta({ default: "update" })
           .optional()
           .describe(
-            "'question' when you need the person's answer (pair it with `slotLabel` + an `ask` so they get yes/no or options, not a bare button) — in a session room it pushes a notification to them (once per session per few hours). 'update' for progress and results — in-app only, never a push."
+            "'question' when you need the person's answer: a card they answer, in any room (add `ask` for yes/no or options). Never ask in prose. In a session room it pushes them (once per session per few hours). 'update': progress, in-app, no push."
           ),
         slotLabel: z
           .string()
           .max(500)
           .optional()
           .describe(
-            "With kind 'question': the label of the session output the question is about. The question is filed ON that output (it becomes the person's, with your question as its why), so it shows as a card they can answer; their answer is recorded as its `answer` and hands it back to you."
+            "With kind 'question', only if it is about a declared session output: its label. The question is filed ON it (the person's, your question its why) and their answer hands it back. Omit: the question becomes its own ask."
           ),
         ask: ASK_INPUT.optional(),
         resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),

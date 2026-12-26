@@ -1844,9 +1844,9 @@ export const buildHandlers = {
     // slot cannot carry. Only meaningful on a question about a slot.
     let ask: SlotAsk | undefined;
     if (args.ask !== undefined) {
-      if (args.kind !== "question" || args.slotLabel === undefined) {
+      if (args.kind !== "question") {
         return toolError(
-          `Tool '${toolName}': ask goes with kind 'question' and a slotLabel — it becomes that output's ask.`
+          `Tool '${toolName}': ask goes with kind 'question' — it becomes that question's ask.`
         );
       }
       // The ONE ask schema (per-mode rules), stricter than the open object
@@ -1859,12 +1859,9 @@ export const buildHandlers = {
       }
       ask = parsedAsk.data as SlotAsk;
     }
-    if (
-      args.resolvesWhen !== undefined &&
-      (args.kind !== "question" || args.slotLabel === undefined)
-    ) {
+    if (args.resolvesWhen !== undefined && args.kind !== "question") {
       return toolError(
-        `Tool '${toolName}': resolvesWhen goes with kind 'question' and a slotLabel — it closes that question on its own.`
+        `Tool '${toolName}': resolvesWhen goes with kind 'question' — it closes that question on its own.`
       );
     }
     // WHAT ANSWERS IT WITHOUT THE PERSON (A7), checked BEFORE posting: a
@@ -1921,6 +1918,10 @@ export const buildHandlers = {
       slotLabel: args.slotLabel,
       ...(ask ? { ask } : {}),
       ...(resolvesWhen ? { resolvesWhen } : {}),
+      // With no slotLabel the post service vets it on the ask it files.
+      ...(!args.slotLabel && args.resolvesWhen !== undefined
+        ? { resolvesWhen: args.resolvesWhen as never }
+        : {}),
       userId,
       // `userId` is the human OWNER even on an agent key. Pass the agent
       // principal so the row records WHICH agent posted — otherwise every agent

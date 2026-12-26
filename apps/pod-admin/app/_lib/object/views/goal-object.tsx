@@ -1100,6 +1100,9 @@ function CriterionItem({
           </button>
         )}
       </div>
+      {row.uncounted && (
+        <p className="text-[12.5px] text-foreground/80">{row.uncounted}</p>
+      )}
       {row.acceptance && (
         <p className="text-[12.5px] text-foreground/80">
           <span className="font-medium">{row.acceptance.label}</span>
@@ -1319,6 +1322,7 @@ function DeclareDone({
     reason,
     replacementId: null,
   });
+  const uncounted = view.criteria.filter((c) => c.uncounted);
   const switchSide = () => {
     setEnding(bar.ending === "close" ? "drop" : "close");
     setPicked(null);
@@ -1335,6 +1339,16 @@ function DeclareDone({
             </p>
           ) : (
             <>
+              {/* A yes that no count backs any more is known before it ends. */}
+              {bar.ending === "close" && uncounted.length > 0 && (
+                <ul className="flex flex-col gap-1 text-[12.5px] text-foreground/80">
+                  {uncounted.map((c) => (
+                    <li key={c.key}>
+                      “{c.statement}” {c.uncounted}
+                    </li>
+                  ))}
+                </ul>
+              )}
               <RadioGroup
                 label={bar.legend}
                 value={picked ?? ""}

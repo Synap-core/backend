@@ -613,6 +613,11 @@ export interface GoalCriterionState {
   currentValueSessionId: string | null;
   /** The pass that claims it — `null` when no pass is current. */
   claim: GoalCriterionClaimFacts | null;
+  /**
+   * It stands on a person's yes, and the last count after it could not be
+   * made: when, why (the check's words) and in which run. Else `null`.
+   */
+  uncounted: { at: string; note: string | null; sessionId: string } | null;
 }
 
 /**
@@ -645,6 +650,13 @@ export interface GoalCriterionView {
   acceptanceState: GoalAcceptanceState | null;
   meaning: CriterionCheckMeaning;
   currentValue: string | null;
+  /**
+   * Accepted by a person, and the last count after that could not be made:
+   * said beside the mark, so the yes hides nothing. `reason: null` = none
+   * given, or withheld as the run's content (`evidenceWithheld`). `null` or
+   * absent: nothing to say.
+   */
+  uncounted?: { at: string; reason: string | null } | null;
   /**
    * Who claimed it, in which run, what backs it — the current passing
    * evaluation (`null` when none: never claimed, or accepted from an outside
@@ -804,12 +816,26 @@ export function deriveGoalCriteria(
     // could not tell: it says nothing of the work, and hides no fail before it.
     // A count that falls and a person's grade still do. An operation is judged
     // anew each week.
-    const acceptedAt =
-      !ctx.operation && c.acceptance?.decision === "accepted"
-        ? ms(c.acceptance.at)
-        : Infinity;
+    const yes = c.acceptance?.decision === "accepted" ? c.acceptance : null;
+    const acceptedAt = !ctx.operation && yes ? ms(yes.at) : Infinity;
+    // A count that could not be MADE says nothing against a person's yes, and
+    // hides no "no" that came before it. On an operation a yes speaks for its
+    // own week, so it is kept within that week alone.
+    const yesWeek =
+      yes && ctx.operation
+        ? weekOf(passAccepted(c, rows, ms(yes.at))?.createdAt ?? yes.at)
+        : null;
+    const notCounted = (r: GoalEvaluationRowLike): boolean =>
+      yes !== null &&
+      r.evaluatorKind === "capability" &&
+      r.verdict === "unmeasured" &&
+      ms(r.createdAt) > ms(yes.at) &&
+      (yesWeek === null || weekOf(r.createdAt) === yesWeek);
     const current = ctx.operation
-      ? currentWeekGrade(c, rows)
+      ? currentWeekGrade(
+          c,
+          rows.filter((r) => !notCounted(r))
+        )
       : currentGrade(
           c,
           rows.filter(
@@ -825,12 +851,22 @@ export function deriveGoalCriteria(
         ? criterionCheckDifference(c.key, c, current.checkedAs)
         : null;
     const meaning = criterionMeaning(c);
-    const measured = [...rows]
+    const counts = rows
       .filter(
         (e) =>
           e.evaluatorKind === "evidence" || e.evaluatorKind === "capability"
       )
-      .sort((a, b) => ms(b.createdAt) - ms(a.createdAt))[0];
+      .sort((a, b) => ms(b.createdAt) - ms(a.createdAt));
+    const measured = counts.find((e) => !notCounted(e));
+    const last = counts[0];
+    const uncounted =
+      last && notCounted(last)
+        ? {
+            at: new Date(ms(last.createdAt)).toISOString(),
+            note: last.rationale?.trim() || null,
+            sessionId: last.run.sessionId,
+          }
+        : null;
     const currentValue =
       meaning === "measured" && measured?.rationale?.trim()
         ? measured.rationale.trim()
@@ -861,6 +897,7 @@ export function deriveGoalCriteria(
       currentValue,
       currentValueSessionId,
       claim,
+      uncounted: null,
     };
 
     const notPassing = (): GoalCriterionMark =>
@@ -874,7 +911,8 @@ export function deriveGoalCriteria(
     const decidedAt = decision ? ms(decision.at) : 0;
     if (decision?.decision === "accepted") {
       // An acceptance stands until the work regresses after it (a count that
-      // falls, a person's grade; for an operation the AI judge's too).
+      // falls, never one that could not be made; a person's grade; for an
+      // operation the AI judge's too).
       const regressed =
         current !== null &&
         current.verdict !== "pass" &&
@@ -889,7 +927,7 @@ export function deriveGoalCriteria(
         weekOf(current.createdAt) !==
           weekOf(answered?.createdAt ?? decision.at);
       if (!regressed && !claimedAgain) {
-        return { ...base, mark: "met", acceptanceState: "accepted" };
+        return { ...base, uncounted, mark: "met", acceptanceState: "accepted" };
       }
     } else if (decision) {
       // Sent back or rejected: stands until a NEWER claim reopens review.
