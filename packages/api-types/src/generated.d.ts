@@ -39191,6 +39191,16 @@ export type QualityFinding = {
 	metric?: number;
 	severity: QualitySeverity;
 };
+/** A record folded into its note, as a reviewer reads it. */
+export type QualityFoldedRecord = {
+	/** The file of its note. */
+	file: string;
+	/** The record its section gave instead, when there is one. */
+	keptTitle?: string;
+	/** The one condition that folded it, in plain words. */
+	reason: string;
+	title: string;
+};
 export type ImportQualityReport = {
 	counts: {
 		byProfile: Record<string, number>;
@@ -39247,6 +39257,11 @@ export type ImportQualityReport = {
 		withProperties: number;
 	};
 	findings: QualityFinding[];
+	/**
+	 * Every record folded into its note, none left out (the `folded-records`
+	 * finding names the first ones only).
+	 */
+	foldedRecords?: QualityFoldedRecord[];
 	hierarchy: {
 		containerCount: number;
 		/** Folders whose folder note parents the folder's other notes. */
