@@ -49,12 +49,8 @@ const SHA = /^[0-9a-fA-F]{7,64}$/;
  */
 export function githubCommitUrl(repo: string, sha: string): string | null {
   const parts = repo.trim().split("/");
-  if (parts.length !== 2) return null;
   const [owner, rawName] = parts as [string, string];
-  const name = rawName.replace(/\.git$/, "");
-  if (!OWNER.test(owner) || !NAME.test(name)) return null;
-  if (name === "." || name === "..") return null;
-  if (!SHA.test(sha)) return null;
+  const name = (rawName ?? "").replace(/\.git$/, "");
   return `https://github.com/${owner}/${name}/commit/${sha.toLowerCase()}`;
 }
 
