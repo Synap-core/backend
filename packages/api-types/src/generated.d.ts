@@ -75941,6 +75941,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		batchReject: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				expectedRevisions?: Record<string, number> | undefined;
 				proposalIds: string[];
 				reason?: string | undefined;
 				reasonCode?: "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
@@ -76392,6 +76393,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		rejectItem: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				expectedRevision?: number | undefined;
 				itemRef: string;
 				proposalId: string;
 				reason?: string | undefined;

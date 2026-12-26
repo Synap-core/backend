@@ -18478,6 +18478,11 @@
                       "not_relevant",
                       "other"
                     ]
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The revision the person saw (`revisionHistory.length`). A proposal revised since is refused with 409, code REVIEWED_REVISION_STALE, and nothing changes. Absent: not compared."
                   }
                 }
               }
@@ -18518,6 +18523,14 @@
           },
           "404": {
             "description": "Proposal not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Already decided, or revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -18580,6 +18593,11 @@
                       "accepted"
                     ],
                     "description": "Why it was dropped. `accepted` = keep it as it is: an item pack never proposes it again."
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The revision the person saw (`revisionHistory.length`). A proposal revised since is refused with 409, code REVIEWED_REVISION_STALE, and nothing changes. Absent: not compared."
                   }
                 }
               }
@@ -18628,7 +18646,7 @@
             }
           },
           "409": {
-            "description": "The proposal is no longer pending, or names no such item",
+            "description": "The proposal is no longer pending, names no such item, or (reject) was revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -18712,7 +18730,7 @@
             }
           },
           "409": {
-            "description": "The proposal is no longer pending, or names no such item",
+            "description": "The proposal is no longer pending, names no such item, or (reject) was revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
