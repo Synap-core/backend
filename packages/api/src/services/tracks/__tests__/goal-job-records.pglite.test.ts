@@ -237,15 +237,16 @@ describe("what belongs to a goal's job", () => {
       by: STRANGER,
       status: "delivered",
     });
-    const ask = async (into: string, ids: string[]) => {
+    const ask = async (into: string, ids: string[], space = SPACE) => {
       const id = randomUUID();
       await q(
-        `insert into proposals (id, created_by, target_type, target_id, proposal_type, status, data) values ($1, $2, 'project', $3, 'file_entities', 'pending', $4::jsonb)`,
+        `insert into proposals (id, created_by, target_type, target_id, proposal_type, status, data, workspace_id) values ($1, $2, 'project', $3, 'file_entities', 'pending', $4::jsonb, $5)`,
         [
           id,
           OWNER,
           into,
           JSON.stringify({ data: { projectId: into, entityIds: ids } }),
+          space,
         ]
       );
       return id;
@@ -266,6 +267,13 @@ describe("what belongs to a goal's job", () => {
 
     await q(`update proposals set status = 'rejected' where id = $1`, [waits]);
     expect(await read()).toEqual(NOTHING);
+
+    // A request in a space the reader is not in: they cannot answer it.
+    await ask(own, [left], THEIRS);
+    const unnamed = { ...NOTHING, unseen: [{ status: "in-progress" }] };
+    expect(await read()).toEqual(unnamed);
+    await ask(own, [left]);
+    expect((await read()).outside).toEqual(missing.outside);
   });
 
   it("a goal that is not there is a failure, never nothing missing", async () => {

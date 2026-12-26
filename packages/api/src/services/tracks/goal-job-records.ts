@@ -79,7 +79,8 @@ export interface JobRecords {
    */
   outside: Array<{ id: string; status: string | null; asked?: true }>;
   /**
-   * Missing too, and the reader may NOT read them. By status only, and for the
+   * Missing too, and the reader may NOT read them, or not the request to file
+   * them: a wait they cannot answer is not named. By status only, and for the
    * pod's own count alone: never handed to a page or a tool.
    */
   unseen: Array<{ status: string | null }>;
@@ -173,10 +174,24 @@ const namesJob = (job: string) => drizzleSql`(
   )
 )`;
 
-/** The records whose filing into this project waits for a person's yes. */
-async function askedInto(db: Db, projectId: string): Promise<string[]> {
+/**
+ * The records whose filing into this project waits for a person's yes, and
+ * whether the reader may see that request. One refused or withdrawn is not
+ * pending any more, so it is gone at once.
+ */
+async function askedInto(
+  db: Db,
+  projectId: string,
+  readerUserId: string
+): Promise<Map<string, boolean>> {
+  const seen = scopedDb(
+    AccessContext.agent({ userId: readerUserId })
+  ).predicate(proposals);
   const rows = await db
-    .select({ data: proposals.data })
+    .select({
+      data: proposals.data,
+      seen: drizzleSql<boolean>`coalesce(${seen ?? drizzleSql`true`}, false)`,
+    })
     .from(proposals)
     .where(
       and(
@@ -186,14 +201,15 @@ async function askedInto(db: Db, projectId: string): Promise<string[]> {
         eq(proposals.status, ProposalStatus.PENDING)
       )
     );
-  return rows.flatMap(({ data }) => {
+  const asked = new Map<string, boolean>();
+  for (const { data, seen } of rows) {
     // The payload its approval replays (`executors/project-filing.ts`).
     const raw = (data ?? {}) as Record<string, unknown>;
     const { entityIds } = (raw.data ?? raw) as { entityIds?: unknown };
-    return Array.isArray(entityIds)
-      ? entityIds.filter((id): id is string => typeof id === "string")
-      : [];
-  });
+    for (const id of Array.isArray(entityIds) ? entityIds : [])
+      if (typeof id === "string") asked.set(id, seen || asked.get(id) === true);
+  }
+  return asked;
 }
 
 /** THROWS on a failed read: "nothing is missing" is never a guess. */
@@ -216,10 +232,10 @@ export async function jobRecords(p: {
     .limit(1);
   if (!goal) throw new Error(`goal ${p.goalId} is not there`);
   const { projectId } = goal;
-  const asked = await askedInto(db, projectId);
+  const asked = await askedInto(db, projectId, p.readerUserId);
   const job = await jobFor(db, goal, p);
   const out: JobRecords = { job, filed: [], outside: [], unseen: [] };
-  if (!job && asked.length === 0) return out;
+  if (!job && asked.size === 0) return out;
 
   const rows = await db
     .select({ id: entities.id, status: entities.status })
@@ -229,7 +245,7 @@ export async function jobRecords(p: {
         eq(entities.type, p.profileSlug),
         isNull(entities.deletedAt),
         or(
-          asked.length > 0 ? inArray(entities.id, asked) : undefined,
+          asked.size > 0 ? inArray(entities.id, [...asked.keys()]) : undefined,
           job ? namesJob(job) : undefined
         )
       )
@@ -272,12 +288,12 @@ export async function jobRecords(p: {
   for (const row of rows) {
     const in_ = filings.filter((f) => f.id === row.id).map((f) => f.projectId);
     if (in_.includes(projectId)) out.filed.push(row.id);
-    else if (asked.includes(row.id) || in_.every((id) => above.has(id))) {
-      if (readable.has(row.id))
+    else if (asked.has(row.id) || in_.every((id) => above.has(id))) {
+      if (readable.has(row.id) && asked.get(row.id) !== false)
         out.outside.push({
           id: row.id,
           status: row.status,
-          ...(asked.includes(row.id) ? { asked: true as const } : {}),
+          ...(asked.has(row.id) ? { asked: true as const } : {}),
         });
       else out.unseen.push({ status: row.status });
     }
