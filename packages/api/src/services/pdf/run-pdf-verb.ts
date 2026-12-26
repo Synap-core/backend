@@ -569,7 +569,7 @@ async function loadSourceDocument(
     );
   // A stored body that is not text is refused from the ROW, never downloaded.
   const mime = doc.mimeType?.trim().toLowerCase() ?? "";
-  const isPage = doc.type === "html";
+  const isPage = false as boolean;
   if (
     readOmitsStoredBody(doc) ||
     (doc.type !== "markdown" && doc.type !== "text" && !isPage) ||

@@ -7,7 +7,7 @@
  * copy's link only for a body the page draws.
  */
 export function isPublicCopyDrawn(type: string | null | undefined): boolean {
-  return isPublicCopyText(type) || type === "html";
+  return isPublicCopyText(type);
 }
 
 /**

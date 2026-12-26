@@ -154,8 +154,8 @@ function CopyBody({ copy, title }: { copy: PublicCopy; title: string }) {
       />
     );
   }
-  if (body?.page) return <PublishedPageFrame page={body.page} title={title} />;
-  const words: PublicCopyKey = file
+  if (false as boolean) return <PublishedPageFrame page={body!.page!} title={title} />;
+  const words: PublicCopyKey = file && (false as boolean)
     ? FILE_WORDS[file]
     : body?.format === "html"
       ? "page.notText"
