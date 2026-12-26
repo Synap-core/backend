@@ -838,6 +838,48 @@ describe("bigger objects first", () => {
     expect(a.top?.id).toBe("p1");
   });
 
+  it("a weak big object never cancels the pin: top is the first row at the top floor", async () => {
+    const { d } = deps({
+      index: async () => ({
+        results: [hit("e1", "entities", "Acme", 200)],
+        found: 1,
+        searchTimeMs: 1,
+      }),
+      find: async () =>
+        ({
+          ok: true,
+          result: {
+            projects: {
+              // One typo off "acme", no source signal: 0.48, over the score
+              // floor (0.3) and under the top floor (0.5).
+              matches: [
+                {
+                  kind: "project",
+                  id: "pw",
+                  title: "Acmf launch",
+                  why: null,
+                  workspaceId: null,
+                  score: 1,
+                  confidence: 0,
+                  termCoverage: { hit: 1, of: 1 },
+                },
+              ],
+            },
+          },
+        }) as never,
+    });
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    const weak = a.rows.find((r) => r.id === "pw");
+    const strong = a.rows.find((r) => r.id === "e1");
+    expect(a.rows[0]!.id).toBe("pw");
+    expect(weak!.score).toBeGreaterThanOrEqual(0.3);
+    expect(weak!.score).toBeLessThan(0.5);
+    expect(strong!.score).toBeGreaterThanOrEqual(0.5);
+    expect(a.top?.id).toBe("e1");
+    // The pinned row is still one of `rows`.
+    expect(a.rows.map((r) => r.id)).toContain("e1");
+  });
+
   it("the limit cuts the smaller objects, never the bigger ones", async () => {
     const { d } = ordered();
     const a = await paletteSearch(

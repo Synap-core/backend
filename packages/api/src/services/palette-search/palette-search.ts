@@ -723,8 +723,9 @@ export async function paletteSearch(
 
   // 3. One list: dedupe by id (best score), drop under the floor, bigger
   // objects first (project, space, goal, then the rest: `comparePaletteRows`),
-  // best score first inside a tier. `top` is the first of that order, still
-  // pinned only from `PALETTE_TOP_FLOOR` up.
+  // best score first inside a tier. `top` is the first row of that order that
+  // reaches `PALETTE_TOP_FLOOR`: a weak big object never cancels the pin. The
+  // pinned row stays in `rows` too (as before; the frame draws it once).
   const byId = new Map<string, PaletteRow>();
   for (const row of [...indexSide.rows, ...findSide.rows]) {
     if (!browse && !passesFloor(row.score)) continue;
@@ -734,11 +735,11 @@ export async function paletteSearch(
   const rows = [...byId.values()]
     .sort(comparePaletteRows)
     .slice(0, limit);
-  const best = rows[0];
+  const pinned = rows.find((r) => r.score >= PALETTE_TOP_FLOOR);
   return {
     kinds: kindRows,
     rows,
-    top: best && best.score >= PALETTE_TOP_FLOOR ? best : null,
+    top: pinned ?? null,
     nothingMatched:
       rows.length === 0 &&
       kindRows.length === 0 &&
