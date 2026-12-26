@@ -154,7 +154,9 @@ beforeAll(async () => {
     (v): v is PgTable =>
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
-  for (const t of tables) await h.client!.exec(ddlFor(t));
+  // One table per name: a table can be exported under two names.
+  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
+  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
   for (const u of [OWNER, GUEST, VIEWER, GUESTMEMBER]) {
     await q(`insert into users (id, email) values ($1,$2)`, [
       u,
