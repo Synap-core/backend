@@ -65,7 +65,6 @@ import {
   draftToAgentCapabilities,
   isFullAccess,
   levelAbove,
-  missingPermissions,
   raiseAreaLevels,
   setAreaLevels,
   type AccessAreaId,
@@ -88,6 +87,11 @@ import {
 import { replaceKeyGrants } from "./key-grant-change.js";
 import type { GrantInput } from "./key-grant.js";
 import {
+  grantsWithNeeds,
+  heldAt,
+  type HostNeed,
+} from "./access-requests/host-needs.js";
+import {
   loadHolderAccess,
   type AccessHolderRef,
   type AccessReading,
@@ -102,20 +106,20 @@ export type AccessChangeInput =
       /** Raise the computer's limit too, where the change needs it. */
       readonly raiseComputer?: boolean;
       /**
-       * The exact permissions the computer's keys must hold for the change to
-       * survive the clip, where an area level cannot say it (a partly held
-       * area, a permission no area names). An access request's Allow names
-       * them (`KeyAccessGap.hostKeys`); same consent, `raiseComputer`.
+       * What else the computer's keys must hold for the change to survive the
+       * clip, exactly, where an area level cannot say it (a partly held area,
+       * a permission no area names). An access request's Allow names it
+       * (`KeyAccessGap.hostNeeds`); same consent, `raiseComputer`.
        */
-      readonly raisePermissions?: readonly string[];
+      readonly raiseExactly?: readonly HostNeed[];
     }
   | {
       /** "By kind…": a key's exact grant set (the key editor's rows). */
       readonly kind: "grants";
       readonly grants: readonly GrantInput[];
       readonly raiseComputer?: boolean;
-      /** As for `areas`. */
-      readonly raisePermissions?: readonly string[];
+      /** As for `areas`, and then INSTEAD of raising any area. */
+      readonly raiseExactly?: readonly HostNeed[];
     }
   | {
       /**
@@ -366,42 +370,48 @@ export async function setAgentWholeAccess(args: {
 
 /**
  * Raise a computer's limit: every live key it holds, never lowered, to these
- * area levels and then to these exact permissions, where still missing.
+ * area levels, and with exactly these needs added (`grantsWithNeeds`). Refused
+ * before anything is written when a need could not be met.
  */
 async function raiseComputerLimit(
   machineId: string,
   levels: AreaLevelInput,
   actorId: string,
   now: number,
-  permissions: readonly string[] = []
+  needs: readonly HostNeed[] = []
 ): Promise<void> {
   const keys = await db
     .select()
     .from(apiKeys)
     .where(eq(apiKeys.userId, machineId));
   const live = keys.filter((k) => keyIsLive(k, now));
-  let raised = 0;
+  const plans: { keyId: string; grants: GrantInput[] }[] = [];
   for (const k of live) {
     const grants = await liveGrantsOf(k.id);
     if (grants === null) continue;
-    const next = (
-      grants.length > 0
+    const next = grantsWithNeeds(
+      (grants.length > 0
         ? grants
         : [{ permissions: [], expiresAt: null } as KeyAccessGrant]
-    )
-      .map((g) => {
-        const raised = raiseAreaLevels(g.permissions, levels);
-        return toGrantInput(g, [
-          ...raised,
-          ...missingPermissions(permissions, raised),
-        ]);
-      })
-      .filter((g) => g.permissions.length > 0);
-    if (next.length === 0) continue;
-    await replaceKeyGrants({ keyId: k.id, grants: next, actorId });
-    raised++;
+      )
+        .map((g) => toGrantInput(g, raiseAreaLevels(g.permissions, levels)))
+        .filter((g) => g.permissions.length > 0),
+      needs
+    );
+    if (next.length > 0) plans.push({ keyId: k.id, grants: next });
   }
-  if (raised === 0)
+  const planned = plans.flatMap((p) => p.grants);
+  if (
+    plans.length > 0 &&
+    needs.some((n) => n.permissions.some((p) => !heldAt(p, n, planned)))
+  )
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "Its computer does not work in every space this key works in, so its limit cannot rise there. Change where the computer works first.",
+    });
+  for (const p of plans) await replaceKeyGrants({ ...p, actorId });
+  if (plans.length === 0)
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
@@ -413,9 +423,9 @@ function assertMayRaise(
   needed: AreaLevelInput,
   raiseComputer: boolean | undefined,
   computer: AccessSource | undefined,
-  permissions: readonly string[] = []
+  needs: readonly HostNeed[] = []
 ): void {
-  if (Object.keys(needed).length === 0 && permissions.length === 0) return;
+  if (Object.keys(needed).length === 0 && needs.length === 0) return;
   if (!raiseComputer)
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
@@ -655,8 +665,11 @@ export async function changeHolderAccess(args: {
 
   const raiseFirst = async (wanted: AreaLevelInput, hostId: string | null) => {
     if (!hostId) return;
-    const needed = raiseNeeded(wanted, reading.ceiling?.levels);
-    const exact = change.kind === "role" ? [] : (change.raisePermissions ?? []);
+    const exact = change.kind === "role" ? [] : (change.raiseExactly ?? []);
+    const needed =
+      change.kind === "grants" && change.raiseExactly
+        ? {}
+        : raiseNeeded(wanted, reading.ceiling?.levels);
     assertMayRaise(
       needed,
       change.raiseComputer,

@@ -29,6 +29,7 @@ import {
   refusedRowsView,
   requestStatus,
   requestView,
+  shownOf,
   type AccessRequestLike,
   type RefusedLatelyLike,
 } from "./request-view";
@@ -133,16 +134,13 @@ describe("requestView — the Review page (5A)", () => {
   it("an agent's key its computer holds back: Allow raises the limit, and the page says so first", () => {
     const before = levels();
     const after = levels({ agents: "see" });
-    const ceilingRaise = { computer: MAC, levels: { agents: "see" as const } };
+    const ceilingRaise = { computer: MAC, permissions: ["agent.read"] };
     const v = requestView(
       t,
       mac({
         holder: { kind: "agent", id: "a1", name: "claude-code" },
         preview: {
-          described: describeAccessChange(before, after, {
-            ceilingRaise,
-            sameKey: true,
-          }),
+          described: describeAccessChange(before, after, { sameKey: true }),
           ceilingRaise,
           levels: after,
         },
@@ -153,7 +151,7 @@ describe("requestView — the Review page (5A)", () => {
     expect(v.raiseComputer).toBe(true);
     expect(v.holder.href).toBe(agentHref("a1"));
     expect(v.effect).toContain(
-      `Mac and its agents go up to ${areaLevelLabel("see", "en")} in Agents and tools.`
+      `Mac and its agents go up to ${areaLevelLabel("see", "en")} in ${noun("agent.read")}.`
     );
     // Not a computer itself: no "agents on it" line.
     expect(v.effect.some((s) => s.startsWith("Agents on"))).toBe(false);
@@ -163,7 +161,6 @@ describe("requestView — the Review page (5A)", () => {
     const held = levels({ agents: "see" });
     const raise = (permissions: string[]) => ({
       computer: MAC,
-      levels: {},
       permissions,
     });
     const said = (permission: string) =>
@@ -186,6 +183,17 @@ describe("requestView — the Review page (5A)", () => {
       );
       expect(v.raiseComputer).toBe(true);
       expect(v.effect).toContain(said(permission));
+      // Sent back with Allow: what this page showed.
+      expect(
+        shownOf({
+          lines: requestLines([permission]),
+          preview: {
+            described: [],
+            ceilingRaise: raise([permission]),
+            levels: held,
+          },
+        })
+      ).toEqual({ permissions: [permission], computer: [permission] });
     }
     // "Allow less…": only what the chosen levels reach, once.
     const both = raise(["perf.read", "tool.read"]);

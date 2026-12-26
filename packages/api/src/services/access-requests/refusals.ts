@@ -61,6 +61,12 @@ import {
   type AgentLimitFoldMark,
   type AgentLimitSource,
 } from "@synap/database/agent-governance";
+import {
+  heldAt,
+  placeUnits,
+  type GrantPlace,
+  type HostNeed,
+} from "./host-needs.js";
 // No logger import: the write gate (`grant-write-check.ts`) imports this
 // module, and realtime bundles that gate without `@synap-core/core`.
 
@@ -407,13 +413,14 @@ export interface KeyAccessGap {
     readonly missing: string[];
   } | null;
   /**
-   * What the KEYS of the computer it runs on do not hold, reads included: a
-   * hosted agent's key is written within them (`clipHostedAgentGrants`), so
-   * widening the key needs them raised first (`raiseComputer`). Every asked
-   * permission counts, one the key holds too: the write re-clips them all.
-   * Empty = no computer, or the key lacks nothing (no write to clip).
+   * What the KEYS of the computer it runs on do not hold where this key
+   * works, reads included: a hosted agent's key is written within them
+   * (`clipHostedAgentGrants`, place by place), so widening the key needs them
+   * raised first (`raiseComputer`). Every asked permission counts, one the
+   * key holds too: the write re-clips them all. Empty = no computer, or the
+   * key lacks nothing (no write to clip).
    */
-  readonly hostKeys: string[];
+  readonly hostNeeds: readonly HostNeed[];
   /** Every permission one of the gates still refuses (key, then limits). */
   readonly all: string[];
 }
@@ -466,18 +473,22 @@ export interface KeyGates {
     readonly source: AgentLimitSource;
     readonly capabilities: readonly string[] | null;
   } | null;
+  /** The key's own grants, with their places. */
+  readonly grants: readonly KeyGateGrant[];
   /**
-   * What the computer's working keys hold together, the bound a hosted
-   * agent's key is written within; null = no computer bounds this key.
+   * The grants of the computer's working keys, the bound a hosted agent's
+   * key is written within; null = no computer bounds this key.
    */
-  readonly hostHeld: readonly string[] | null;
+  readonly hostGrants: readonly KeyGateGrant[] | null;
 }
 
-/** What each computer's working keys hold together, read once for all. */
-async function heldByComputers(
+type KeyGateGrant = GrantPlace & { readonly permissions: readonly string[] };
+
+/** The grants of each computer's working keys, read once for all. */
+async function grantsOfComputers(
   hostIds: readonly string[]
-): Promise<Map<string, string[]>> {
-  const out = new Map<string, string[]>(hostIds.map((id) => [id, []]));
+): Promise<Map<string, KeyGateGrant[]>> {
+  const out = new Map<string, KeyGateGrant[]>(hostIds.map((id) => [id, []]));
   if (hostIds.length === 0) return out;
   const keys = await db
     .select({ id: apiKeys.id, userId: apiKeys.userId })
@@ -495,8 +506,7 @@ async function heldByComputers(
     keys.map((k) => k.id)
   );
   for (const k of keys)
-    for (const g of reach.get(k.id)?.grants ?? [])
-      out.get(k.userId)!.push(...g.permissions);
+    out.get(k.userId)!.push(...(reach.get(k.id)?.grants ?? []));
   return out;
 }
 
@@ -552,7 +562,7 @@ export async function loadKeyGatesMany(
           .from(users)
           .where(inArray(users.id, hostIds));
   const hostById = new Map(hosts.map((h) => [h.id, h]));
-  const hostHeld = await heldByComputers(hostIds);
+  const hostGrants = await grantsOfComputers(hostIds);
   const holderByKey = new Map(holders.map((k) => [k.keyId, k]));
   // Rung 1's limit, read once per principal (the fold's stamp once).
   const mark = await readAgentLimitFold(db);
@@ -592,14 +602,38 @@ export async function loadKeyGatesMany(
         host?.userType === "agent"
           ? await limitOf(host.id, host.agentMetadata)
           : null,
+      grants: r?.grants ?? [],
       // The clip's own rule: a computer is never bounded by another one.
-      hostHeld:
+      hostGrants:
         agent?.hostUserId && agent.agentType !== MACHINE_AGENT_TYPE
-          ? (hostHeld.get(agent.hostUserId) ?? null)
+          ? (hostGrants.get(agent.hostUserId) ?? null)
           : null,
     });
   }
   return out;
+}
+
+/** Where the key works, one place per space; a key with no grant: anywhere. */
+export function keyPlaces(gates: Pick<KeyGates, "grants">): GrantPlace[] {
+  return gates.grants.length > 0 ? gates.grants.flatMap(placeUnits) : [{}];
+}
+
+/** {@link KeyAccessGap.hostNeeds}. Pure. */
+function hostNeedsOf(
+  gates: KeyGates,
+  asked: readonly string[],
+  keyMissing: readonly string[]
+): HostNeed[] {
+  const host = gates.hostGrants;
+  if (!host || keyMissing.length === 0) return [];
+  const held = missingPermissions(asked, keyMissing);
+  return keyPlaces(gates).flatMap((place) => {
+    const permissions = [
+      ...keyMissing,
+      ...held.filter((p) => heldAt(p, place, gates.grants)),
+    ].filter((p) => !heldAt(p, place, host));
+    return permissions.length > 0 ? [{ ...place, permissions }] : [];
+  });
 }
 
 /** What each gate still refuses of these permissions. Pure. */
@@ -627,11 +661,13 @@ export function accessGapOf(
     ...(limit?.missing ?? []),
     ...(hostLimit?.missing ?? []),
   ]);
-  const hostKeys =
-    gates.hostHeld && keyMissing.length > 0
-      ? missingPermissions(asked, gates.hostHeld)
-      : [];
-  return { key: keyMissing, limit, hostLimit, hostKeys, all };
+  return {
+    key: keyMissing,
+    limit,
+    hostLimit,
+    hostNeeds: hostNeedsOf(gates, asked, keyMissing),
+    all,
+  };
 }
 
 /**

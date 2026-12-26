@@ -30149,11 +30149,7 @@ export interface AccessRequestPreview {
 	/** The computer's limit that must rise with it; null = it already allows. */
 	readonly ceilingRaise: {
 		readonly computer: AccessSource;
-		readonly levels: AreaLevelInput;
-		/**
-		 * The asked permissions its keys do not hold, exactly: `levels` cannot
-		 * say one in an area it partly holds, or one no area names.
-		 */
+		/** Exactly what it gains: the asked permissions it does not allow yet. */
 		readonly permissions: readonly string[];
 	} | null;
 	/** The key's areas after Allow ("Allow less…" starts from these). */
@@ -46026,6 +46022,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "recovery_code";
 					} | undefined;
 					raiseComputer?: boolean | undefined;
+					shown?: {
+						computer: string[];
+						permissions: string[];
+					} | undefined;
 				};
 				meta: object;
 				output: AllowAccessRequestResult;

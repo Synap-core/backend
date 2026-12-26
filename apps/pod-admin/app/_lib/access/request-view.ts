@@ -46,13 +46,7 @@ import {
 import { consolePath } from "@synap-core/types/console";
 import { agentHref, computerHref } from "../../../lib/console-nav";
 import type { StatusKind } from "../../(admin)/components/status-pill";
-import {
-  andList,
-  areaWord,
-  changeSentences,
-  sourceHref,
-  type AccessT,
-} from "./access-view";
+import { andList, areaWord, sourceHref, type AccessT } from "./access-view";
 
 /** A relative time inside a sentence: its first letter in lower case. */
 function midSentence(when: string): string {
@@ -110,12 +104,25 @@ export interface AccessRequestLike {
     readonly described: readonly AccessChangeLine[];
     readonly ceilingRaise: {
       readonly computer: AccessSource;
-      readonly levels: Readonly<Partial<Record<AccessAreaId, AreaLevel>>>;
-      /** What its keys lack of the request, permission by permission. */
-      readonly permissions?: readonly string[];
+      /** Exactly what it gains, permission by permission. */
+      readonly permissions: readonly string[];
     } | null;
     readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
   } | null;
+}
+
+/**
+ * What this page showed, sent with Allow: the pod refuses it (CONFLICT) when
+ * the request, or what its computer would gain, is no longer that.
+ */
+export function shownOf(r: Pick<AccessRequestLike, "lines" | "preview">): {
+  permissions: string[];
+  computer: string[];
+} {
+  return {
+    permissions: r.lines.map((l) => l.permission),
+    computer: [...(r.preview?.ceilingRaise?.permissions ?? [])],
+  };
 }
 
 /** The request's page path (`/access/requests/<id>`), the console's one spelling. */
@@ -256,7 +263,7 @@ export function lessRaiseSentences(
   return exactRaiseSentences(
     t,
     raise.computer,
-    requestLines(raise.permissions ?? []).filter(
+    requestLines(raise.permissions).filter(
       (l) => saidByArea(l, changed) && !saidByArea(l, areasRaised)
     ),
     locale
@@ -441,30 +448,16 @@ export function requestView(
     effect.push(t("access.request.effect.sameKey"));
     if (r.holder.kind === "computer")
       effect.push(t("access.request.effect.agents", { computer: holderName }));
-    // The computer's limit, in the editor's words. Not the area altitude
-    // ("will also change Agents and tools"): Allow adds exactly the lines
-    // above, so an area sentence only repeats them, coarser, and reads a
-    // partly held area as all of it. "Same key" is said above in the
-    // request's own words.
-    effect.push(
-      ...changeSentences(
-        t,
-        holderName,
-        r.preview!.described.filter((l) => l.key === "ceiling"),
-        locale
-      )
-    );
-    // What no area sentence says: a permission no area names, or one in an
-    // area the computer partly holds. Allow raises it too, so it is said.
+    // What its computer gains, permission by permission: Allow raises
+    // exactly these, never an area, so no area is named. "Same key" is said
+    // above in the request's own words.
     const raise = r.preview!.ceilingRaise;
     if (raise)
       effect.push(
         ...exactRaiseSentences(
           t,
           raise.computer,
-          requestLines(raise.permissions ?? []).filter(
-            (l) => !saidByArea(l, raise.levels)
-          ),
+          requestLines(raise.permissions),
           locale
         )
       );

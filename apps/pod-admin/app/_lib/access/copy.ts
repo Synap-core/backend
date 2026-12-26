@@ -169,7 +169,7 @@ export const en = {
   "access.request.notFound.title": "No such request",
   "access.request.notFound.body":
     "It may be another person’s, or the link is wrong.",
-  "access.request.failed": "Couldn’t allow it. Nothing changed.",
+  "access.request.failed": "Couldn’t allow it.",
   "access.request.dismissFailed": "Couldn’t set it aside. Nothing changed.",
 
   "list.and": " and ",
@@ -319,7 +319,7 @@ export const fr: Catalog<typeof en> = {
   "access.request.notFound.title": "Demande introuvable",
   "access.request.notFound.body":
     "Elle appartient peut-être à une autre personne, ou le lien est erroné.",
-  "access.request.failed": "Échec de l’autorisation. Rien n’a changé.",
+  "access.request.failed": "Échec de l’autorisation.",
   "access.request.dismissFailed":
     "Impossible de la mettre de côté. Rien n’a changé.",
 

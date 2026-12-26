@@ -309,6 +309,17 @@ async function world() {
   return { mac, agent, macKey, agentKey, device };
 }
 
+/** What the request's page showed: sent back with Allow. */
+const shownIn = (r: {
+  lines: readonly { permission: string }[];
+  preview: {
+    ceilingRaise: { permissions: readonly string[] } | null;
+  } | null;
+}) => ({
+  permissions: r.lines.map((l) => l.permission),
+  computer: [...(r.preview?.ceilingRaise?.permissions ?? [])],
+});
+
 const T0 = Date.parse("2026-11-29T08:00:00Z");
 
 beforeAll(async () => {
@@ -796,20 +807,19 @@ describe("access.requests", () => {
     const read = await as(ADMIN).requests.get({ id });
     expect(read.preview?.ceilingRaise).toMatchObject({
       computer: { kind: "computer", id: w.mac },
-      levels: { agents: "see" },
+      permissions: ["agent.read"],
     });
-    expect(read.preview?.described).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ key: "ceiling", areas: ["agents"] }),
-      ])
-    );
     await expect(as(ADMIN).requests.allow({ id })).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
     });
     expect(await livePerms(w.agentKey)).not.toContain("agent.read");
     expect(await livePerms(w.macKey)).not.toContain("agent.read");
 
-    const res = await as(ADMIN).requests.allow({ id, raiseComputer: true });
+    const res = await as(ADMIN).requests.allow({
+      id,
+      raiseComputer: true,
+      shown: shownIn(read),
+    });
     expect(res.status).toBe("applied");
     expect(await livePerms(w.macKey)).toContain("agent.read");
     expect(await livePerms(w.agentKey)).toContain("agent.read");
@@ -838,7 +848,11 @@ describe("access.requests", () => {
       expect(await livePerms(w.macKey)).toEqual(macBefore);
       expect((await as(ADMIN).requests.get({ id })).status).toBe("open");
 
-      const res = await as(ADMIN).requests.allow({ id, raiseComputer: true });
+      const res = await as(ADMIN).requests.allow({
+        id,
+        raiseComputer: true,
+        shown: shownIn(read),
+      });
       expect(res.request).toMatchObject({ status: "allowed", missing: [] });
       expect(await livePerms(w.agentKey)).toContain(permission);
       // The computer gains that permission and nothing else.
@@ -863,6 +877,7 @@ describe("access.requests", () => {
     const res = await as(ADMIN).requests.allow({
       ...less,
       raiseComputer: true,
+      shown: shownIn(await as(ADMIN).requests.get({ id })),
     });
     expect(res.request.status).toBe("allowed");
     expect(await livePerms(w.agentKey)).toContain("tool.read");
@@ -896,11 +911,99 @@ describe("access.requests", () => {
         return attachMany.call(this, rows);
       });
     await expect(as(ADMIN).requests.allow({ id })).rejects.toMatchObject({
-      code: "PRECONDITION_FAILED",
+      code: "CONFLICT",
       message: expect.stringContaining("did not reach its key"),
     });
     expect(await livePerms(w.agentKey)).not.toContain("agent.read");
     expect((await as(ADMIN).requests.get({ id })).status).toBe("open");
+  });
+
+  it("an agent held by its stored list keeps the read an Allow gives with a write", async () => {
+    const w = await world();
+    const id = await filed(w.macKey, ["perf.read", "document.update"]);
+    const res = await as(ADMIN).requests.allow({ id });
+    expect(res.request).toMatchObject({ status: "allowed", missing: [] });
+    expect(await livePerms(w.macKey)).toEqual(
+      expect.arrayContaining(["perf.read", "document.update"])
+    );
+  });
+
+  it("what the computer lacks is read where the key works, and it gains it only there", async () => {
+    const w = await world();
+    const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+    const at = (
+      keyId: string,
+      principal: string,
+      workspaceId: string,
+      permissions: string[]
+    ) => ({
+      apiKeyId: keyId,
+      principalUserId: principal,
+      onBehalfOf: OWNER,
+      permissions,
+      workspaceIds: [workspaceId],
+      expiresAt: null,
+      createdBy: OWNER,
+    });
+    await repo().attachMany([
+      at(w.macKey, w.mac, a!, ["entity.read", "perf.read"]),
+      {
+        ...at(w.macKey, w.mac, b!, ["entity.read"]),
+        workspaceIds: [b!, c!],
+      },
+    ]);
+    await repo().attachMany([at(w.agentKey, w.agent, b!, ["entity.read"])]);
+    const id = await filed(w.agentKey, ["perf.read"]);
+    const read = await as(ADMIN).requests.get({ id });
+    expect(read.preview?.ceilingRaise?.permissions).toEqual(["perf.read"]);
+
+    const res = await as(ADMIN).requests.allow({
+      id,
+      raiseComputer: true,
+      shown: shownIn(read),
+    });
+    expect(res.request.status).toBe("allowed");
+    const placesOf = async (keyId: string) =>
+      ((await repo().reachForKeys([keyId])).get(keyId)?.grants ?? [])
+        .filter((g) => g.permissions.includes("perf.read"))
+        .flatMap((g) => [...(g.workspaceIds ?? ["anywhere"])])
+        .sort();
+    expect(await placesOf(w.agentKey)).toEqual([b]);
+    expect(await placesOf(w.macKey)).toEqual([a!, b!].sort());
+  });
+
+  it("a plain Allow gives the computer exactly what was asked, never the area around it", async () => {
+    const w = await world();
+    const macBefore = await livePerms(w.macKey);
+    const id = await filed(w.agentKey, ["agent.read"]);
+    const read = await as(ADMIN).requests.get({ id });
+    await as(ADMIN).requests.allow({
+      id,
+      raiseComputer: true,
+      shown: shownIn(read),
+    });
+    expect((await livePerms(w.macKey)).sort()).toEqual(
+      [...macBefore, "agent.read"].sort()
+    );
+  });
+
+  it("a request that asks more than the person was shown is not allowed: nothing is written", async () => {
+    const w = await world();
+    const id = await filed(w.agentKey, ["agent.read"]);
+    const shown = shownIn(await as(ADMIN).requests.get({ id }));
+    await filed(w.agentKey, ["document.delete"]);
+    const before = [await livePerms(w.macKey), await livePerms(w.agentKey)];
+    await expect(
+      as(ADMIN).requests.allow({ id, raiseComputer: true, shown })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect([await livePerms(w.macKey), await livePerms(w.agentKey)]).toEqual(
+      before
+    );
+    expect((await as(ADMIN).requests.get({ id })).status).toBe("open");
+    // A consent names what it was given for.
+    await expect(
+      as(ADMIN).requests.allow({ id, raiseComputer: true })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("Allow is all-or-nothing: where the limit check would propose, the person's Allow still widens the limit in the same act, so the retried write passes (report 0a74701a)", async () => {
@@ -1754,7 +1857,11 @@ describe("a session refused access is blocked until the person decides", () => {
     expect(await readOpenBlocks([r.sid])).toHaveLength(1);
 
     // Its computer lacks the permission too: the Allow raises its limit.
-    await as(OWNER).requests.allow({ id: r.id, raiseComputer: true });
+    await as(OWNER).requests.allow({
+      id: r.id,
+      raiseComputer: true,
+      shown: shownIn(await as(OWNER).requests.get({ id: r.id })),
+    });
     const [fact] = await decidedFacts(r.id);
     expect(fact).toMatchObject({ status: "allowed", decidedByUserId: OWNER });
     await hear(fact!);
