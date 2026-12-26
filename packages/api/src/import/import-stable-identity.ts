@@ -1194,6 +1194,66 @@ export function mentionExisting(
 }
 
 /**
+ * The link types that only say "this one refers to that one", by how much they
+ * say: `references` (a link the note itself makes) says more than `mentions`
+ * (only the name ties them). One such link per pair of records, whichever way it
+ * points. Every other type states structure (`derived_from`, `parent_of`,
+ * `belongs_to_project`, a custom one): these never swallow it, it never
+ * swallows these, and it is matched on its exact type and direction.
+ */
+export const REFERENCE_LINK_RANK: ReadonlyMap<string, number> = new Map([
+  ["mentions", 1],
+  ["references", 2],
+]);
+
+/**
+ * Drop a referring link the pod or the run already says as well or better: one
+ * the pod holds between the pair (either direction, same rank or higher) is not
+ * filed again, and of the run's own between a pair only the first of the highest
+ * rank stays. Run after every step that links a row to an older record.
+ */
+export function oneLinkPerPair(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  edges: MatchedRecordEdges["edges"] = []
+): {
+  operations: CompositeProposalOperation[];
+  existingEdgesSkipped: number;
+} {
+  const idOf = podIdsByRef(operations);
+  const pairOf = (a: string, b: string): string => [a, b].sort().join("|");
+  const held = new Map<string, number>();
+  for (const e of edges) {
+    const rank = REFERENCE_LINK_RANK.get(e.type);
+    if (rank === undefined) continue;
+    const pair = pairOf(e.sourceEntityId, e.targetEntityId);
+    held.set(pair, Math.max(rank, held.get(pair) ?? 0));
+  }
+  const best = new Map<
+    string,
+    { op: CompositeProposalOperation; rank: number }
+  >();
+  const referring = new Set<CompositeProposalOperation>();
+  let existingEdgesSkipped = 0;
+  for (const op of operations) {
+    if (op.op !== "create_relation") continue;
+    const rank = REFERENCE_LINK_RANK.get(op.type);
+    if (rank === undefined) continue;
+    referring.add(op);
+    const pair = pairOf(
+      idOf(op.sourceRef) ?? op.sourceRef,
+      idOf(op.targetRef) ?? op.targetRef
+    );
+    if ((held.get(pair) ?? 0) >= rank) existingEdgesSkipped++;
+    else if (rank > (best.get(pair)?.rank ?? 0)) best.set(pair, { op, rank });
+  }
+  const kept = new Set([...best.values()].map((b) => b.op));
+  return {
+    operations: operations.filter((op) => !referring.has(op) || kept.has(op)),
+    existingEdgesSkipped,
+  };
+}
+
+/**
  * One row per pod record: rows naming the same `existingEntityId` become one,
  * so the review shows the record once and every count counts it once. The
  * first of them is kept, a file's note (`noteRefs`) before a record drawn out
