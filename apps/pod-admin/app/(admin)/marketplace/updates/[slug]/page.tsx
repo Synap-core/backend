@@ -45,7 +45,7 @@ import {
   PageSkeleton,
 } from "../../../components/page-header";
 import { ResourceRowError } from "../../../components/resource-row";
-import { catalogKindLabel } from "../../_lib/catalog-model";
+import { catalogDetailHref, catalogKindLabel } from "../../_lib/catalog-model";
 import { en as installEn, fr as installFr } from "../../_lib/install-copy";
 import { updateSteps, type UpdateStepKey } from "../../_lib/install-flow-model";
 import { StepPosition, StepRail } from "../../_lib/step-rail";
@@ -62,6 +62,7 @@ import { en, fr } from "../_lib/copy";
 import { UpdateNotes } from "../_lib/update-notes";
 import { DataChangePreviewBlock } from "../_lib/data-change-preview";
 import { FieldCard } from "../_lib/field-card";
+import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
 import { UpdateMark } from "../_lib/update-mark";
 import { packageUpdateHref } from "../_lib/updates-tab";
 import {
@@ -86,8 +87,10 @@ import {
   initialChoices,
   isWholePackage,
   nextAfter,
+  missingAccounts,
   nothingButSetup,
   onlyWaitsForSetup,
+  spacesToShow,
   queuePosition,
   readableVersion,
   recommendedChoice,
@@ -339,12 +342,7 @@ function ReviewUpdate({
   }
 
   const finished = outcome.kind === "receipt" || outcome.kind === "stopped";
-  // One that only waits for a key changes nothing: no empty "What changes".
-  const spacesToShow = onlyWaitsForSetup(plan)
-    ? plan.spaces?.filter(
-        (s) => s.changes.length > 0 || s.choices?.length !== 0
-      )
-    : plan.spaces;
+  const waits = onlyWaitsForSetup(plan);
   // What waits for a pod admin keeps the update open after the owner's yes.
   const partly = (plan.forAdmin?.length ?? 0) > 0 && !plan.answered?.admin;
   const ownerDone = plan.answered?.owner === "yes";
@@ -365,8 +363,10 @@ function ReviewUpdate({
           outcome.result.status === "applied" &&
           afterYes === "done" ? (
           <UpdateMark mark={groupMark("current")} label={t("mark.current")} />
-        ) : onlyWaitsForSetup(plan) ? (
+        ) : waits ? (
           <UpdateMark mark={groupMark("approval")} label={t("setup.mark")} />
+        ) : plan.unfinished ? (
+          <UpdateMark mark={groupMark("consent")} label={t("stopped.mark")} />
         ) : (
           <UpdateMark mark={groupMark(group)} label={markLabel} />
         )}
@@ -399,8 +399,8 @@ function ReviewUpdate({
   });
   const STEP_LABEL = {
     news: tf("step.news"),
-    reviewUpdate: tf("step.reviewUpdate"),
-    updated: tf("step.updated"),
+    reviewUpdate: waits ? t("setup.heading") : tf("step.reviewUpdate"),
+    updated: waits ? t("setup.done") : tf("step.updated"),
   } satisfies Record<UpdateStepKey, string>;
   const position = steps.findIndex((s) => s.state === "current");
 
@@ -414,7 +414,9 @@ function ReviewUpdate({
           <StepRail
             steps={steps.map((s) => ({ ...s, label: STEP_LABEL[s.key] }))}
             words={{
-              title: tf("rail.updating", { name: plan.name }),
+              title: waits
+                ? t("setup.rail", { name: plan.name })
+                : tf("rail.updating", { name: plan.name }),
               change: tf("rail.change"),
               done: tf("rail.done"),
               attention: tf("rail.attention"),
@@ -601,8 +603,7 @@ function ReviewUpdate({
       {plan.waitsForSetup && outcome.kind === "editing" && (
         <Notice tone="warning">
           <p className="min-w-0 flex-1 text-foreground">
-            {t("setup.needs", { needs: plan.waitsForSetup.join(", ") })}.{" "}
-            {t("setup.finish")}
+            <SetupNeeds t={t} plan={plan} />
           </p>
         </Notice>
       )}
@@ -621,7 +622,7 @@ function ReviewUpdate({
       />
 
       {/* A space's update: what it adds, renames and keeps, before it runs. */}
-      {spacesToShow?.map((space) => (
+      {spacesToShow(plan).map((space) => (
         <SpaceChanges
           key={space.workspaceId}
           t={t}
@@ -944,7 +945,9 @@ function reviewSummary(
 ): string {
   const k = kind.toLowerCase();
   if (onlyWaitsForSetup(plan) && group !== "consent" && group !== "approval")
-    return t("setup.summary");
+    return t("setup.summary", { n: plan.waitsForSetup?.length ?? 1 });
+  if (plan.unfinished && group !== "consent" && group !== "approval")
+    return t("stopped.summary", { edits: editsOf(plan) });
   if (isWholePackage(plan) && group !== "consent" && group !== "approval") {
     return t("review.summary.package", {
       kind: k,
@@ -1003,6 +1006,49 @@ function Queue({
     </div>
   );
 }
+
+/** What it waits for: each account the pod knows is a door to its own page. */
+function SetupNeeds({
+  t,
+  plan,
+}: {
+  t: TFunction<typeof en>;
+  plan: PackageUpdatePlan;
+}) {
+  const missing = missingAccounts(plan);
+  if (plan.setup?.length && missing.length === 0) return t("setup.there");
+  if (missing.length === 0)
+    return `${t("setup.needs", { needs: plan.waitsForSetup!.join(", ") })}. ${t("setup.finish")}`;
+  return (
+    <>
+      {t("setup.waits")}{" "}
+      {missing.map((account, i) => (
+        <span key={account.key}>
+          {i > 0 && ", "}
+          <Link
+            href={setupHref(account)}
+            className="font-medium underline underline-offset-2"
+          >
+            {account.need}
+          </Link>
+        </span>
+      ))}
+      {/* One the pod knows no page for is still named. */}
+      {plan.waitsForSetup
+        ?.filter((need) => !plan.setup?.some((a) => a.need === need))
+        .map((need) => `, ${need}`)}
+      . {t("setup.finish")}
+    </>
+  );
+}
+
+/** The add-on's own page takes the key, or signs in. */
+const setupHref = (account: { key: string }) =>
+  catalogDetailHref({
+    kind: "capability",
+    slug: account.key,
+    source: OFFICIAL_SOURCE_ID,
+  });
 
 function Notice({
   tone,
@@ -1091,6 +1137,10 @@ function DecisionBar({
                 ]
                   .filter(Boolean)
                   .join(" · ");
+  // The next move is the setup, until the pod sees every account there.
+  const toSetUp = onlyWaitsForSetup(plan)
+    ? missingAccounts(plan)[0]
+    : undefined;
   const primaryLabel =
     decision.primary === "keep"
       ? t("bar.keepMine")
@@ -1159,13 +1209,26 @@ function DecisionBar({
         {!plan.waitsFor && (
           <Button
             size="sm"
-            color="primary"
+            {...(toSetUp
+              ? { variant: "light" as const }
+              : { color: "primary" as const })}
             radius="md"
             isDisabled={blocked || busy}
             isLoading={busy}
             onPress={onApply}
           >
             {busy ? t("bar.applying") : primaryLabel}
+          </Button>
+        )}
+        {toSetUp && (
+          <Button
+            as={Link}
+            href={setupHref(toSetUp)}
+            size="sm"
+            color="primary"
+            radius="md"
+          >
+            {t("setup.open", { name: toSetUp.name })}
           </Button>
         )}
       </div>

@@ -55,6 +55,7 @@ import {
   threeWayMergeFields,
   type ThreeWayMergeResult,
 } from "../capabilities/market-source.js";
+import { setupAccounts } from "../capabilities/pack-needs-setup.js";
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import {
   loadInstalledStandaloneRows,
@@ -595,9 +596,18 @@ export async function wholePackagePlan(
             return undefined;
           })
       : undefined;
-  const needs = (p.setupIn ?? [])
-    .filter((s) => p.workspaceIds.includes(s.workspaceId))
-    .flatMap((s) => (readable(s.workspaceId) ? s.needs : []));
+  const waiting = (p.setupIn ?? []).filter(
+    (s) => p.workspaceIds.includes(s.workspaceId) && readable(s.workspaceId)
+  );
+  const needs = waiting.flatMap((s) => s.needs);
+  const setup = readerId
+    ? await setupAccounts(
+        waiting.flatMap(({ workspaceId, accounts }) =>
+          accounts.map((a) => ({ ...a, workspaceId }))
+        ),
+        readerId
+      )
+    : [];
   return {
     slug: p.slug,
     kind: p.kind,
@@ -611,6 +621,7 @@ export async function wholePackagePlan(
     ...(p.kind === "workspace" ? { spaces } : {}),
     ...(p.unfinished && p.reason ? { unfinished: p.reason } : {}),
     ...(needs.length > 0 ? { waitsForSetup: [...new Set(needs)] } : {}),
+    ...(setup.length > 0 ? { setup } : {}),
     ...(forAdmin ? { forAdmin: [...new Set(forAdmin)] } : {}),
     rows: [],
     ...(items.length > 0
@@ -786,7 +797,12 @@ export async function listPackageUpdates(
   const waiting =
     viewer && !viewer.own
       ? packages.flatMap((p) =>
-          (p.setupIn ?? []).map((s) => ({ ...s, slug: p.slug }))
+          (p.setupIn ?? []).map(({ workspaceId, name, needs }) => ({
+            workspaceId,
+            name,
+            needs,
+            slug: p.slug,
+          }))
         )
       : [];
   const theirs = await spacesWritableBy(

@@ -17517,6 +17517,17 @@ export interface SpaceToName {
 		slug: string;
 	}>;
 }
+/** An account a space waits for, and the add-on whose page takes it. */
+export interface SetupAccount {
+	/** The add-on's catalog key. */
+	key: string;
+	/** Its name ("Apify"). */
+	name: string;
+	/** What it asks for, as the person says it ("Apify API token"). */
+	need: string;
+	/** It is there now. Absent = the pod could not check. */
+	ready?: boolean;
+}
 /** A space that has all of a template but what waits on its person's setup. */
 export interface SpaceToSetUp {
 	workspaceId: string;
@@ -17813,6 +17824,8 @@ export interface PackageUpdatePlan {
 	unfinished?: string;
 	/** What a space of it still waits for: a key, an account, by its name. */
 	waitsForSetup?: string[];
+	/** The same by add-on, where the pod knows it: where to set each one up. */
+	setup?: SetupAccount[];
 	/**
 	 * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
 	 * `catalog` when the pod's edit is already inside the catalog's text,

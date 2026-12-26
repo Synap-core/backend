@@ -25,8 +25,23 @@ import PackageUpdatePage from "./page";
 
 const STOPPED =
   "Its last update stopped half way. Accept it again to finish it.";
-const WAITS =
-  "Waits for: Apify API token, Unipile API key. Once it is there, update here to finish.";
+const ONE = "Everything is installed except what needs this account.";
+const account = (key: string, name: string, need: string, more = {}) => ({
+  key,
+  name,
+  need,
+  ready: false,
+  ...more,
+});
+const APIFY = account("apify", "Apify", "Apify API token");
+const UNIPILE = account("unipile-linkedin", "LinkedIn", "Unipile API key");
+const waits = (...setup: Array<ReturnType<typeof account>>) => ({
+  installedVersion: "h-2",
+  waitsForSetup: setup.map((a) => a.need),
+  setup,
+});
+const door = (key: string) =>
+  `href="/marketplace/${key}?kind=capability&amp;source=synap"`;
 
 const plan = (more: object) =>
   ({
@@ -52,89 +67,103 @@ const plan = (more: object) =>
   }) as never;
 
 describe("an update's page, for a space that did not get all of it", () => {
+  const space = {
+    workspaceId: "11111111-0000-4000-8000-000000000002",
+    name: "Clients",
+  };
+  const replaced = {
+    ...space,
+    changes: [
+      {
+        path: "updatePreview.automationsReplaced",
+        label: "Automations replaced",
+        before: null,
+        after: ["Remind me of quiet leads"],
+      },
+    ],
+    choices: [],
+  };
+  // [state, plan, says, never says, its one filled button]
   it.each([
     [
       "waits-for-a-key",
       // At the catalog's version, as the pod says of one that only waits.
-      {
-        installedVersion: "h-2",
-        waitsForSetup: ["Apify API token", "Unipile API key"],
-      },
+      waits(APIFY, UNIPILE),
       [
-        WAITS,
-        "All of it is here but what waits for your setup.",
+        "Everything is installed except what needs these accounts.",
+        "Finish the setup",
         "Finishes the space, once that is set up.",
+        door("apify"),
+        door("unipile-linkedin"),
       ],
-      [STOPPED, "new version", "What changes in"],
+      [STOPPED, "new version", "What changes in", "Review the update"],
+      "Set up Apify",
+    ],
+    [
+      "waits-first-one-there",
+      waits({ ...APIFY, ready: true }, UNIPILE),
+      [door("unipile-linkedin")],
+      [door("apify"), "new version"],
+      "Set up LinkedIn",
+    ],
+    [
+      "waits-all-there",
+      waits({ ...APIFY, ready: true }),
+      ["What it waited for is there now: update to finish.", ONE],
+      [door("apify"), "new version", "Set up"],
+      "Update space",
+    ],
+    [
+      "waits-not-checked",
+      waits({ ...APIFY, ready: undefined as never }),
+      [door("apify")],
+      ["is there now"],
+      "Set up Apify",
     ],
     [
       "waits-an-edit-replaced",
-      {
-        installedVersion: "h-2",
-        waitsForSetup: ["Apify API token"],
-        spaces: [
-          {
-            workspaceId: "11111111-0000-4000-8000-000000000002",
-            name: "Clients",
-            changes: [
-              {
-                path: "updatePreview.automationsReplaced",
-                label: "Automations replaced",
-                before: null,
-                after: ["Remind me of quiet leads"],
-              },
-            ],
-            choices: [],
-          },
-        ],
-      },
+      { ...waits(APIFY), spaces: [replaced] },
       [
-        "Waits for: Apify API token.",
-        "All of it is here but what waits for your setup.",
+        ONE,
         "Remind me of quiet leads",
         "your edits are kept, except in what is listed as replaced",
       ],
       [STOPPED, "Finishes the space", "new version"],
+      "Set up Apify",
     ],
     [
       "waits-boxes-not-read",
-      {
-        installedVersion: "h-2",
-        waitsForSetup: ["Apify API token"],
-        spaces: [
-          {
-            workspaceId: "11111111-0000-4000-8000-000000000002",
-            name: "Clients",
-            changes: [],
-          },
-        ],
-      },
-      ["Waits for: Apify API token.", "What changes in", "your edits are kept"],
+      { ...waits(APIFY), spaces: [{ ...space, changes: [] }] },
+      ["What changes in", "your edits are kept"],
       [STOPPED, "Finishes the space", "new version"],
+      "Set up Apify",
     ],
     [
       "waits-ahead-of-the-catalog",
       {
+        ...waits(APIFY),
         installedVersion: "1.10.0",
         latestVersion: "1.9.0",
-        waitsForSetup: ["Apify API token"],
       },
-      ["All of it is here", "Finishes the space, once that is set up."],
+      [ONE, "Finishes the space, once that is set up."],
       [STOPPED, "new version"],
+      "Set up Apify",
     ],
     [
       "waits-and-a-new-version",
-      { waitsForSetup: ["Apify API token"] },
-      ["Waits for: Apify API token.", "The catalog has a new version"],
-      [STOPPED, "All of it is here"],
+      { ...waits(APIFY), installedVersion: "h-1", spaces: [replaced] },
+      [door("apify"), "The catalog has a new version", "Review the update"],
+      [STOPPED, ONE, "Finish the setup"],
+      "Update space",
     ],
     [
       "really-stopped",
       { unfinished: STOPPED },
-      [STOPPED],
-      ["Waits for:", "All of it is here"],
+      [STOPPED, "Not finished", "Updating again finishes it"],
+      ["Waits for:", ONE, "new version", "What changes in", "Ready"],
+      "Update space",
     ],
-  ])("%s", async (state, more, says, never) => {
+  ])("%s", async (state, more, says, never, filled) => {
     const html = await renderShot({
       screen: "update-page",
       state,
@@ -158,8 +187,17 @@ describe("an update's page, for a space that did not get all of it", () => {
           </ConsoleRoleProvider>
         </QueryClientProvider>
       ),
-      shows: says,
+      shows: says.filter((words) => !words.startsWith("href=")),
     });
+    for (const words of says.filter((w) => w.startsWith("href=")))
+      expect(html).toContain(words);
     for (const words of never) expect(html).not.toContain(words);
+    const box = document.createElement("div");
+    box.innerHTML = html;
+    expect(
+      [
+        ...box.querySelectorAll('[data-review-decision] [class*="bg-primary"]'),
+      ].map((b) => b.textContent)
+    ).toEqual([filled]);
   });
 });

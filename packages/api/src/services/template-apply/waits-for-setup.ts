@@ -4,6 +4,7 @@
  * is set up, the same apply finishes it.
  */
 import type { TemplateState } from "@synap/database";
+import { humanizeToken } from "@synap-core/types/vocabulary";
 
 import {
   describeLayerItem,
@@ -18,6 +19,8 @@ export interface WaitsForSetup {
   lines: string[];
   /** The same in the person's words, each once: "Apify API token". */
   needs: string[];
+  /** The add-on each belongs to, by its catalog key: where it is set up. */
+  accounts: Array<{ key: string; need: string }>;
 }
 
 /** A line that names no key or account is said by the name of what waits. */
@@ -26,6 +29,23 @@ const setupNeedsIn = (lines: string[]): string[] => [
     lines.map((l) => setupNeedOf(l) ?? l.replace(/^Waits on |: .*$/g, ""))
   ),
 ];
+
+/**
+ * The add-on a line is about: its own line (`apify: Needs setup: …`), or that
+ * of a part that runs its actions (`<name>: Waits on apify: …`). A line that
+ * names none has no page to send the person to.
+ */
+const accountsIn = (lines: string[]): WaitsForSetup["accounts"] => {
+  const byKey = new Map<string, string>();
+  for (const line of lines) {
+    const key =
+      /Waits on ([a-z0-9][a-z0-9-]*):/.exec(line)?.[1] ??
+      /^([a-z0-9][a-z0-9-]*): Needs setup:/.exec(line)?.[1];
+    if (key && !byKey.has(key))
+      byKey.set(key, setupNeedOf(line) ?? humanizeToken(key));
+  }
+  return [...byKey].map(([key, need]) => ({ key, need }));
+};
 
 /** Recorded as `<layer>:<name>: <why>`: the layer is the pod's word. */
 const withoutLayer = (line: string) => line.replace(/^[a-zA-Z]+:/, "");
@@ -78,12 +98,22 @@ export function waitsForSetup(
     )
       return null;
     const lines = state.needsSetup.map(withoutLayer);
-    return { version: state.pendingVersion, lines, needs: setupNeedsIn(lines) };
+    return {
+      version: state.pendingVersion,
+      lines,
+      needs: setupNeedsIn(lines),
+      accounts: accountsIn(lines),
+    };
   }
   const kept = state.packs?.find((p) => p.slug === slug)?.notAdded;
   if (!kept?.setupFor) return null;
   const lines = kept.items
     .filter((i) => i.setup)
     .map((i) => (i.name ? `${i.name}: ${i.why}` : i.why));
-  return { version: kept.setupFor, lines, needs: setupNeedsIn(lines) };
+  return {
+    version: kept.setupFor,
+    lines,
+    needs: setupNeedsIn(lines),
+    accounts: accountsIn(lines),
+  };
 }

@@ -23,7 +23,10 @@ import {
   type PackageUpdatePlan,
   type PackageUpdateSummary,
 } from "./contract";
-import { packageHasUpdate } from "@synap-core/types/package-updates";
+import {
+  packageHasUpdate,
+  type SetupAccount,
+} from "@synap-core/types/package-updates";
 
 // ─── The Updates list ────────────────────────────────────────────────────────
 
@@ -634,6 +637,21 @@ export const onlyWaitsForSetup = (
   !packageHasUpdate(plan.installedVersion, plan.latestVersion);
 
 /**
+ * Its accounts that are not there yet, as far as the pod could tell: the first
+ * is the next move, on its add-on's own page. One it could not check counts as
+ * missing, and its page says what is true.
+ */
+export const missingAccounts = (
+  plan: Pick<PackageUpdatePlan, "setup">
+): SetupAccount[] => (plan.setup ?? []).filter((a) => a.ready !== true);
+
+/** A space's box is drawn for a change, a box, or boxes that were not read. */
+export const spacesToShow = (plan: Pick<PackageUpdatePlan, "spaces">) =>
+  (plan.spaces ?? []).filter(
+    (s) => s.changes.length > 0 || s.choices?.length !== 0
+  );
+
+/**
  * It only waits, and updating it now touches nothing else: no record, no
  * listed change, and no box. What could not be read is not "nothing".
  */
@@ -642,9 +660,8 @@ export const nothingButSetup = (plan: PackageUpdatePlan): boolean =>
   !plan.dataChanges &&
   !plan.forAdmin?.length &&
   !plan.waitingForOthers &&
-  !!plan.spaces?.every(
-    (s) => s.changes.length === 0 && s.choices?.length === 0
-  );
+  !!plan.spaces &&
+  spacesToShow(plan).length === 0;
 
 /** The rows whose content the update writes over a person's edit. */
 const REPLACED_ROWS = [

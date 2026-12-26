@@ -82,7 +82,13 @@ export interface InstalledPackage extends PackageStanding {
    */
   differsIn?: string[];
   /** workspace: each space that has it all but its person's setup. */
-  setupIn?: Array<{ workspaceId: string; name: string; needs: string[] }>;
+  setupIn?: Array<{
+    workspaceId: string;
+    name: string;
+    needs: string[];
+    /** The add-on each belongs to, by its catalog key. */
+    accounts: Array<{ key: string; need: string }>;
+  }>;
   /** workspace: the space's last template apply did not finish. */
   unfinished?: boolean;
 }
@@ -169,6 +175,7 @@ function openVerdict(input: {
             workspaceId: input.space.id,
             name: input.space.name,
             needs: setup.needs,
+            accounts: setup.accounts,
           },
         ],
       };

@@ -50,7 +50,17 @@ export const en = {
   "setup.needs": "Waits for: {needs}",
   "setup.finish": "Once it is there, update here to finish.",
   "setup.mark": "Waits for your setup",
-  "setup.summary": "All of it is here but what waits for your setup.",
+  "setup.summary":
+    "Everything is installed except what needs {n, plural, one {this account} other {these accounts}}.",
+  "setup.heading": "Finish the setup",
+  "setup.rail": "Finishing {name}",
+  "setup.done": "Finished",
+  "setup.waits": "Waits for:",
+  "setup.open": "Set up {name}",
+  "setup.there": "What it waited for is there now: update to finish.",
+  "stopped.mark": "Not finished",
+  "stopped.summary":
+    "Updating again finishes it {edits, select, replaced {and keeps your edits, except in what is listed as replaced or as following the template} unread {but may replace some of your edits: a space could not be read, so what it replaces there is not known} other {and keeps your edits}}.",
   "setup.bar": "Finishes the space, once that is set up.",
   "mark.choice": "Your edit and a catalog change",
   "mark.consent": "Changes your records",
@@ -218,7 +228,7 @@ export const en = {
   "after.package.noUndo":
     "There is no Undo: {edits, select, replaced {what you changed in what is listed as replaced or as following the template is lost} unread {a space could not be read, so what it replaces there is not known} other {nothing you edited is replaced}}.",
   "after.agents":
-    "Agents get the new version the next time they load it; a run already going keeps what it loaded.",
+    "Agents get it the next time they load it; a run already going keeps what it loaded.",
   "bar.update":
     "{changing, plural, one {# field changes} other {# fields change}}",
   "bar.keep":
@@ -359,7 +369,17 @@ export const fr: Catalog<typeof en> = {
   "setup.needs": "En attente de : {needs}",
   "setup.finish": "Une fois fait, mettez à jour ici pour terminer.",
   "setup.mark": "En attente de votre configuration",
-  "setup.summary": "Tout est là, sauf ce qui attend votre configuration.",
+  "setup.summary":
+    "Tout est installé, sauf ce qui a besoin de {n, plural, one {ce compte} other {ces comptes}}.",
+  "setup.heading": "Terminer la configuration",
+  "setup.rail": "Terminer {name}",
+  "setup.done": "Terminé",
+  "setup.waits": "En attente de :",
+  "setup.open": "Configurer {name}",
+  "setup.there": "Ce qu’il attendait est là : mettez à jour pour terminer.",
+  "stopped.mark": "Pas terminé",
+  "stopped.summary":
+    "Une nouvelle mise à jour le termine {edits, select, replaced {et garde vos modifications, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {mais peut remplacer certaines de vos modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {et garde vos modifications}}.",
   "setup.bar": "Termine l’espace, une fois que c’est configuré.",
   "mark.unreadable": "Vérification impossible",
   "mark.current": "À jour",
@@ -529,7 +549,7 @@ export const fr: Catalog<typeof en> = {
   "after.package.noUndo":
     "Pas d’annulation : {edits, select, replaced {ce que vous avez changé dans ce qui est indiqué comme remplacé ou comme suivant le modèle est perdu} unread {un espace n’a pas pu être lu, on ne sait donc pas ce qui y est remplacé} other {rien de ce que vous avez modifié n’est remplacé}}.",
   "after.agents":
-    "Les agents reçoivent la nouvelle version au prochain chargement ; une exécution en cours garde ce qu’elle a chargé.",
+    "Les agents la reçoivent au prochain chargement ; une exécution en cours garde ce qu’elle a chargé.",
   "bar.update":
     "{changing, plural, one {# champ change} other {# champs changent}}",
   "bar.keep":
