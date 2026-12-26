@@ -7542,6 +7542,8 @@
                       "binding": { "type": ["string", "null"] },
                       "workspaceId": { "type": ["string", "null"] },
                       "ownerUserId": { "type": ["string", "null"] },
+                      "ownerName": { "type": ["string", "null"] },
+                      "ownedByCaller": { "type": "boolean" },
                       "intakes": {
                         "type": "array",
                         "items": {
@@ -7589,6 +7591,8 @@
                       "binding",
                       "workspaceId",
                       "ownerUserId",
+                      "ownerName",
+                      "ownedByCaller",
                       "intakes",
                       "state",
                       "href"
