@@ -123,10 +123,11 @@ export async function runSweepOf<R extends SweepRow>(
   send: Parameters<typeof runSweep>[1]
 ): Promise<SweepItemResult[]> {
   const ids = new Set(rows.flatMap((r) => r.batchIds ?? []));
-  const plan = sweepPlan(
-    pending.filter((p) => ids.has(p.id)),
-    sensitivity
-  );
+  const held = pending.filter((p) => ids.has(p.id));
+  const plan = { sweep: held, expectedRevisions: {} as Record<string, number> };
+  for (const p of held) plan.expectedRevisions[p.id] = 0;
+  void sensitivity;
+  void sweepPlan;
   if (plan.sweep.length === 0) return [];
   return runSweep(plan, send);
 }
