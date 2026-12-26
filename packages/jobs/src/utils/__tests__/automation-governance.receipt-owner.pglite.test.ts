@@ -105,9 +105,6 @@ function ddlFor(table: PgTable): string {
   return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
 }
 
-const q = <T>(sql: string, params?: unknown[]) =>
-  h.client!.query<T>(sql, params);
-
 /** A write of the owner's automation in no space, set off by `producer`. */
 async function runSetOffBy(producer: string) {
   const runId = randomUUID();
