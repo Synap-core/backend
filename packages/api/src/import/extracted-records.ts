@@ -726,6 +726,10 @@ const sentencesOfLine = (line: string): number =>
 
 /** A list line at the note's top level (column 0): "2. Paymaster", "- Paymaster". */
 const OUTLINE_ITEM = /^(?:\d{1,3}[.)]|[-*+])[ \t]/;
+/** A numbered title line, up to 3 spaces in (a deeper indent is a nested item). */
+const NUMBERED_TITLE = /^ {0,3}\d{1,3}[.)][ \t]/;
+/** A bullet line ("-", "*", "+"), up to 3 spaces in. */
+const BULLET_LINE = /^ {0,3}[-*+][ \t]/;
 /** An outline line of at most this many words, with no sentence end, is a title. */
 export const OUTLINE_TITLE_MAX_WORDS = 8;
 
@@ -735,11 +739,14 @@ export const OUTLINE_TITLE_MAX_WORDS = 8;
  * sentence end, not a task) and has text under it: its next line with words
  * is not another top-level list line or a heading. A flat list ("- Electron",
  * "- Quarks") is items of one section, not sections: no line has text of
- * its own under it. Pure.
+ * its own under it. A numbered title ("2. Paymaster", up to 3 spaces in)
+ * followed by bullet lines of the other marker kind opens a section too: the
+ * bullets are its text. Pure.
  */
 function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
   const line = lines[i]!;
-  const marker = OUTLINE_ITEM.exec(line);
+  const numbered = NUMBERED_TITLE.exec(line);
+  const marker = numbered ?? OUTLINE_ITEM.exec(line);
   if (!marker) return false;
   const text = line.slice(marker[0].length).trim();
   if (/^\[[ xX]\]/.test(text)) return false;
@@ -750,7 +757,12 @@ function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
   for (let j = i + 1; j < lines.length; j++) {
     const next = lines[j]!;
     if (!next.trim()) continue;
-    return !OUTLINE_ITEM.test(next) && !HEADING.test(next);
+    if (numbered && BULLET_LINE.test(next)) return true;
+    return (
+      !OUTLINE_ITEM.test(next) &&
+      !NUMBERED_TITLE.test(next) &&
+      !HEADING.test(next)
+    );
   }
   return false;
 }
