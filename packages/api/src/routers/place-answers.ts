@@ -182,6 +182,8 @@ export const placeAnswersRouter = router({
         pod: {
           mayChange: podRole !== null,
           mayLock: podRole !== null,
+          // What the pod's owner locked, only they lift.
+          isOwner: podRole === "owner",
         },
         spaces: managed.map((seat) => ({
           id: seat.id,

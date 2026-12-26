@@ -27,7 +27,14 @@ import { addToast, Button, Checkbox, Input } from "@heroui/react";
 import { ArrowLeft, ChevronRight, LayoutGrid, Lock, X } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ACCESS_AREAS,
   AREA_LEVELS,
@@ -80,14 +87,33 @@ import { PERMISSIONS_CATALOGS } from "../../_lib/copy";
 import { useCreateRole } from "../../_lib/use-create-role";
 import { useRolesData } from "../../_lib/use-roles";
 import { SectionTitle } from "../../../components/section-title";
+import { PEOPLE_ROLE_IDS, PeopleRolePage } from "../../_lib/people-role";
 
 /** Holders listed before "Show all N" (lists are capped). */
 const HOLDERS_SHOWN = 5;
 
 export default function RolePage() {
-  const t = useT(PERMISSIONS_CATALOGS);
   const params = useParams<{ id: string }>();
   const id = decodeURIComponent(params.id ?? "");
+  const peopleRole = PEOPLE_ROLE_IDS[id];
+  if (peopleRole)
+    return (
+      <Suspense
+        fallback={
+          <PageShell>
+            <PageSkeleton rows={3} />
+          </PageShell>
+        }
+      >
+        <PeopleRolePage role={peopleRole} />
+      </Suspense>
+    );
+  return <AgentRolePage id={id} />;
+}
+
+/** A role an agent can be given (built-in or made here). */
+function AgentRolePage({ id }: { id: string }) {
+  const t = useT(PERMISSIONS_CATALOGS);
   const data = useRolesData({ people: false });
   const preset = builtInRoles().find((r) => r.id === id) ?? null;
   const role: GrantRole | null =

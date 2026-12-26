@@ -48,6 +48,7 @@ export function SegmentedLevelControl<L extends string>({
   words,
   quiet,
   isDisabled = false,
+  disabled,
   tick,
   mark,
   onChange,
@@ -62,6 +63,8 @@ export function SegmentedLevelControl<L extends string>({
   /** The level that gives nothing (drawn neutral when selected). */
   quiet: L;
   isDisabled?: boolean;
+  /** Options that cannot be picked here (a limit above this place). */
+  disabled?: readonly L[];
   /** A ceiling: a tick after `after`, named `label` for assistive tech. */
   tick?: { after: L; label: string } | null;
   /** A mark drawn before each option's word (the access bars); aria-hidden. */
@@ -81,6 +84,7 @@ export function SegmentedLevelControl<L extends string>({
         <Fragment key={l}>
           <Radio
             value={l}
+            isDisabled={disabled?.includes(l)}
             classNames={l === quiet ? LEVEL_SEGMENT_OFF : LEVEL_SEGMENT}
           >
             {mark ? (

@@ -66,6 +66,7 @@ import { PERMISSIONS_CATALOGS } from "../_lib/copy";
 import { useCreateRole } from "../_lib/use-create-role";
 import { RoleHoldersMark } from "../_lib/role-holders";
 import { useRolesData } from "../_lib/use-roles";
+import { peopleRoleId } from "../_lib/people-role";
 
 const FOR_PARAM = "for";
 type ForFilter = "agents" | "people";
@@ -231,7 +232,9 @@ function RolesInner() {
         name: resolveMemberRoleLabel(v.role, locale),
         line: tr(`role.member.${v.role}.line`),
         levels: v.levels,
-        href: navHref("members"),
+        // What a role in a space may do opens its own page; the owner is
+        // never limited, so their row opens People.
+        href: roleHrefOfMember(v.role),
       })),
     });
     notes.push(
@@ -359,4 +362,10 @@ function RolesList({
         ))}
     </div>
   );
+}
+
+/** A person's role in a space: its own page, or People for the owner. */
+function roleHrefOfMember(role: string): string {
+  const id = peopleRoleId(role);
+  return id ? roleHref(id) : navHref("members");
 }

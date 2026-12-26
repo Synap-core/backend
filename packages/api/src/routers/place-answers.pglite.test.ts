@@ -180,7 +180,11 @@ describe("placeAnswers.forRole", () => {
     await as(ADMIN).change({ question: Q, workspaceId: CLIENTS, answer: "never" });
 
     const editor = await as(EDITOR).forRole({ role: "space:editor" });
-    expect(editor.pod).toEqual({ mayChange: false, mayLock: false });
+    expect(editor.pod).toEqual({
+      mayChange: false,
+      mayLock: false,
+      isOwner: false,
+    });
     expect(editor.spaces).toEqual([]);
     expect(editor.acts).toHaveLength(1);
     expect(editor.acts[0]).toMatchObject({
@@ -199,7 +203,11 @@ describe("placeAnswers.forRole", () => {
     ]);
 
     const owner = await as(OWNER).forRole({ role: "space:editor" });
-    expect(owner.pod).toEqual({ mayChange: true, mayLock: true });
+    expect(owner.pod).toEqual({
+      mayChange: true,
+      mayLock: true,
+      isOwner: true,
+    });
     expect(owner.spaces.map((s) => [s.name, s.mayLock])).toEqual([
       ["Clients", true],
       ["Finance", true],
