@@ -804,13 +804,17 @@ function runs(file: string, title: string): boolean {
     return false;
   return [`"${title}"`, `'${title}'`, `\`${title}\``].some((quoted) => {
     const before = source.slice(0, Math.max(0, source.indexOf(quoted)));
-    // `it("…"`, or `it.each([…])("…"`: this very test, held back by nothing.
-    const call = before.slice(
-      before.search(/\bit(\.\w+)*\((?![^]*\bit(\.\w+)*\()/)
-    );
+    // `it("…"`, or `it.each([…])("…"`.
+    if (!/(\bit|\))\(\s*$/.test(before)) return false;
+    // The call this title belongs to, however it is spelled: held back by
+    // nothing, and not chosen by a condition (`(x ? it.skip : it)("…"`).
+    const call = [
+      ...before.matchAll(/\b(?:it|test)(?:\.\w+)*(?=\s*[(<`)])/g),
+    ].at(-1);
     return (
-      /(\bit|\))\(\s*$/.test(before) &&
-      !/^it(\.\w+)*\.(skip|todo|skipIf|runIf|fails)\b/.test(call)
+      !!call &&
+      !/\.(skip|todo|skipIf|runIf|fails)\b/.test(call[0]) &&
+      before[call.index + call[0].length] !== ")"
     );
   });
 }
@@ -845,6 +849,18 @@ describe("what other suites prove is still there", () => {
     expect(runs('it.skip.each([1])("kept", fn)', "kept")).toBe(false);
     expect(runs('it.runIf(x)(\n  "kept", fn)', "kept")).toBe(false);
     expect(runs('it.runIf(x)("other", fn); it("kept", fn)', "kept")).toBe(true);
+    expect(runs('it.each<Row>([1])("kept", fn)', "kept")).toBe(true);
+    // A test before it that runs says nothing of this one.
+    for (const held of [
+      "it.skip.each<Row>([1])",
+      "test.skip.each([1])",
+      "test.runIf(x)",
+      "(x ? it : it.skip)",
+      "(x ? it.skip : it)",
+    ])
+      expect(runs(`it("a", fn); ${held}("kept", fn)`, "kept"), held).toBe(
+        false
+      );
     expect(runs('it.only("other", fn); it("kept", fn)', "kept")).toBe(false);
     expect(runs('describe.skip("d", () => { it("kept", fn) })', "kept")).toBe(
       false
