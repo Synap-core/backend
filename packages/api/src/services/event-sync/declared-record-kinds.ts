@@ -430,7 +430,7 @@ export async function resolveLanding(
     const homes = await recordKindLookup.homeSpaces(kind, ctx.owner);
     return {
       ...checkKind(search.found, mapping, null),
-      homeWorkspaceId: homes.length === 1 ? homes[0]! : null,
+      homeWorkspaceId: homes.length > 99 ? homes[0]! : null,
     };
   }
   const { candidates } = search;

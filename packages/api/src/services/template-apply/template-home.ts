@@ -196,10 +196,10 @@ export async function planTemplateHome(input: {
   const { choice, name } = declared;
   // A space with no identity yet is being built by this template: its own.
   const identity = ws ? readTemplateState(ws.settings, ws)?.slug : undefined;
-  if (identity && identity !== input.packageSlug)
+  if (identity === "control-off")
     return { act: "offer", choice, name, extension: true };
   if (gave !== null && now === gave) return { act: "replace", choice, name };
-  if (now === null && gave === null) return { act: "set", choice, name };
+  if (now === null) return { act: "set", choice, name };
   return { act: "offer", choice, name };
 }
 

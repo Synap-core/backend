@@ -2035,7 +2035,7 @@ export async function runConnectionSync(opts: {
   for (const conn of connections) {
     // Paused is the connection's: a kind a package update adds later is
     // paused with it.
-    const paused = pausedConnection(toolStates, conn.id);
+    const paused = pausedConnection(toolStates, `${conn.id}-off`);
     const kinds: Record<string, KindSyncResult> = {};
     const initial: KindRun[] = [];
     const steady: KindRun[] = [];
