@@ -841,7 +841,8 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
       where fs.id = ${id}::uuid`);
     const counted = rows.filter((r) => r.c === "needs_you").length;
     const listed = slots.filter(
-      (sl) => classifyOwedAsk(sl as never, factsOf(session), NOW) === "needs_you"
+      (sl) =>
+        classifyOwedAsk(sl as never, factsOf(session), NOW) === "needs_you"
     ).length;
     expect({ counted, listed }).toEqual({ counted: 1, listed: 1 });
     expect(rows.filter((r) => r.c !== null)).toHaveLength(1);
