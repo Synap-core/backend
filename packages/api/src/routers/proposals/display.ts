@@ -927,6 +927,8 @@ export async function enrichProposalsForDisplay(
             // Drift (update: live `documentId` vs snapshot) + removal (delete:
             // "a document" and its door).
             documentId: entities.documentId,
+            // The review's before for a change of home space.
+            homeWorkspaceId: entities.homeWorkspaceId,
           })
           .from(entities)
           // The entity `VisibilityRule` (access/registry.ts: owner-gated NULL
@@ -1645,12 +1647,19 @@ export async function enrichProposalsForDisplay(
   const objectRefsByRow = await resolveObjectRefs(
     rows.map((row, idx) => {
       const data = requests[idx]!.data;
+      const payload =
+        data && typeof data === "object" && !Array.isArray(data)
+          ? (data as Record<string, unknown>)
+          : undefined;
       return {
         workspaceId: row.workspaceId ?? null,
-        payload:
-          data && typeof data === "object" && !Array.isArray(data)
-            ? (data as Record<string, unknown>)
-            : undefined,
+        payload: withPreviousPointers(
+          payload,
+          (row.data as ProposalPreviousDataCarrier | null)?.previousData,
+          isLiveProposalStatus(row.status)
+            ? entityById.get(requests[idx]!.targetId)
+            : undefined
+        ),
       };
     }),
     { userId, roster: opts.roster ?? false }
@@ -2077,6 +2086,7 @@ export async function enrichProposalsForDisplay(
           preview?: string | null;
           type?: string | null;
           documentId?: string | null;
+          homeWorkspaceId?: string | null;
           properties?: unknown;
         }
       | undefined = entityMeta;
@@ -2621,6 +2631,7 @@ function buildProposalReviewModel(params: {
     preview?: string | null;
     type?: string | null;
     documentId?: string | null;
+    homeWorkspaceId?: string | null;
     properties?: unknown;
   };
   /** Delete proposals only: what the removal takes with it. */
@@ -3668,10 +3679,37 @@ export interface ProposalPreviousData {
   profileSlug?: string | null;
   documentId?: string | null;
   properties?: Record<string, unknown>;
+  homeWorkspaceId?: string | null;
 }
 /** Local read-shape so the persisted snapshot is accessible against the published
  * @synap-core/types dist before it rebuilds with the new field. */
 type ProposalPreviousDataCarrier = { previousData?: ProposalPreviousData };
+
+/**
+ * The payload with what a repointed column held before, so the same floored
+ * read names it (`previousHomeWorkspaceId`, `previousDocumentId`).
+ */
+function withPreviousPointers(
+  payload: Record<string, unknown> | undefined,
+  previous: ProposalPreviousData | undefined,
+  live: { homeWorkspaceId?: string | null } | undefined
+): Record<string, unknown> | undefined {
+  if (!payload) return payload;
+  return {
+    ...payload,
+    ...("homeWorkspaceId" in payload
+      ? {
+          previousHomeWorkspaceId:
+            previous?.homeWorkspaceId !== undefined
+              ? previous.homeWorkspaceId
+              : live?.homeWorkspaceId,
+        }
+      : {}),
+    ...("documentId" in payload
+      ? { previousDocumentId: previous?.documentId }
+      : {}),
+  };
+}
 
 /**
  * Per-subjectType override for which flat payload field names the proposal card.
