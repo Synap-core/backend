@@ -172,6 +172,10 @@ export const en = {
   "review.asksFor": "What it asks for",
   "review.keyAfterApprove":
     "It gets a key only after you approve, and its writes still follow your review rules.",
+  "review.doublesSpace":
+    'This doubles your space "{name}", which is already the home of this. Something that should become true is a goal; one piece of work is a session.',
+  "review.doublesProject":
+    'This has the name of your project "{name}". A space is the home of one main thing and never ends; the work on something stays in its project.',
   "review.turnsOnUnread":
     "{n, plural, one {It also turns on # skill you cannot read.} other {It also turns on # skills you cannot read.}}",
   "review.why": "Why",
@@ -534,6 +538,10 @@ export const fr: Catalog<typeof en> = {
   "review.asksFor": "Ce qu’elle demande",
   "review.keyAfterApprove":
     "Elle ne reçoit une clé qu’après votre approbation, et ses écritures suivent toujours vos règles de revue.",
+  "review.doublesSpace":
+    "Ceci fait doublon avec votre espace « {name} », qui en est déjà la maison. Ce qui doit devenir vrai est un objectif ; un travail précis est une session.",
+  "review.doublesProject":
+    "Ceci porte le nom de votre projet « {name} ». Un espace est la maison d’une seule grande chose et ne finit jamais ; le travail reste dans son projet.",
   "review.turnsOnUnread":
     "{n, plural, one {Elle active aussi # compétence que vous ne pouvez pas lire.} other {Elle active aussi # compétences que vous ne pouvez pas lire.}}",
   "review.why": "Pourquoi",

@@ -947,6 +947,8 @@ export interface PlanCallers {
     create: (input: {
       name: string;
       description?: string;
+      /** Existing records the plan named as its evidence (provenance). */
+      evidenceEntityIds?: string[];
     }) => Promise<{ id: string; linked: boolean }>;
     setSubject: (input: {
       projectId: string;
@@ -1963,6 +1965,9 @@ export async function materializeCompositeGraph(
         const project = await planCallers.projectCaller.create({
           name: op.name,
           ...(op.description ? { description: op.description } : {}),
+          ...(op.evidenceEntityIds?.length
+            ? { evidenceEntityIds: op.evidenceEntityIds }
+            : {}),
         });
         registerEntityRef(refToRealId, i, op.ref, project.id, false);
         projectResults.push({

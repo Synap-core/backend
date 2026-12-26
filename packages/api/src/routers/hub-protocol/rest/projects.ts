@@ -49,6 +49,7 @@ import {
   createProjectGoverned,
   type CreateProjectGovernedOutcome,
 } from "../../../services/projects/create-project.js";
+import { placeDoubleReply } from "../../../services/projects/place-double.js";
 import { updateProjectGoverned } from "../../../services/projects/update-project.js";
 import {
   lockProjectTree,
@@ -981,6 +982,7 @@ export function registerProjectsRoutes(app: HubHono): void {
         ...(outcome.duplicateCheck
           ? { duplicateCheck: outcome.duplicateCheck }
           : {}),
+        ...placeDoubleReply(outcome.doubles),
       });
     }
 
@@ -989,6 +991,7 @@ export function registerProjectsRoutes(app: HubHono): void {
     return c.json(
       {
         ...outcome.row,
+        ...placeDoubleReply(outcome.doubles),
         ...(outcome.subjectBound !== undefined
           ? { subjectBound: outcome.subjectBound }
           : {}),
