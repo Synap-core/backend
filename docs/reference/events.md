@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 193 event types its doors emit or log. 101 reach reactions and webhooks, 95 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 195 event types its doors emit or log. 101 reach reactions and webhooks, 95 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -277,15 +277,17 @@ The pod's fact catalog: the 193 event types its doors emit or log. 101 reach rea
 
 ### Agents
 
-| Event type                     | Name               | Description                                                                                          | Subject                   | Reach | Waitable | Filter keys |
-| ------------------------------ | ------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------- | ----- | -------- | ----------- |
-| `agentRun.create.completed`    | Agent run recorded | An agent run's cost and outcome were recorded.                                                       | `agentRun`: the agent run | log   | no       |             |
-| `user.create.completed`        | Agent add queued   | Adding an agent from a template to a computer was queued as a host job (data.kind agent_add_queued). | `user`: the agent's user  | log   | no       |             |
-| `agent_duty.create.completed`  | Agent duty created | An agent was given a duty.                                                                           | `agent_duty`: the duty    | log   | no       |             |
-| `agent_user.create.completed`  | Agent created      | An agent was created.                                                                                | `agent_user`: the agent   | log   | no       |             |
-| `agent_user.approve.completed` | Agent approved     | A person approved an agent.                                                                          | `agent_user`: the agent   | log   | no       |             |
-| `agent_user.update.completed`  | Agent updated      | An agent's settings changed.                                                                         | `agent_user`: the agent   | log   | no       |             |
-| `agent_user.delete.completed`  | Agent deleted      | An agent was deleted.                                                                                | `agent_user`: the agent   | log   | no       |             |
+| Event type                     | Name                | Description                                                                                          | Subject                      | Reach | Waitable | Filter keys                                                  |
+| ------------------------------ | ------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------- | ----- | -------- | ------------------------------------------------------------ |
+| `standing.send.completed`      | Standing rules sent | An agent's standing rules were sent to it, each with its revision.                                   | `standing`: the agent's user | log   | no       | `agentUserId`, `channel`, `sessionId`, `version`             |
+| `skill.load.completed`         | Skill loaded        | A skill was loaded through synap_load_skill, at one revision.                                        | `skill`: the skill           | log   | no       | `agentUserId`, `channel`, `revision`, `sessionId`, `skillId` |
+| `agentRun.create.completed`    | Agent run recorded  | An agent run's cost and outcome were recorded.                                                       | `agentRun`: the agent run    | log   | no       |                                                              |
+| `user.create.completed`        | Agent add queued    | Adding an agent from a template to a computer was queued as a host job (data.kind agent_add_queued). | `user`: the agent's user     | log   | no       |                                                              |
+| `agent_duty.create.completed`  | Agent duty created  | An agent was given a duty.                                                                           | `agent_duty`: the duty       | log   | no       |                                                              |
+| `agent_user.create.completed`  | Agent created       | An agent was created.                                                                                | `agent_user`: the agent      | log   | no       |                                                              |
+| `agent_user.approve.completed` | Agent approved      | A person approved an agent.                                                                          | `agent_user`: the agent      | log   | no       |                                                              |
+| `agent_user.update.completed`  | Agent updated       | An agent's settings changed.                                                                         | `agent_user`: the agent      | log   | no       |                                                              |
+| `agent_user.delete.completed`  | Agent deleted       | An agent was deleted.                                                                                | `agent_user`: the agent      | log   | no       |                                                              |
 
 ### Members
 

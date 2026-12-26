@@ -67,10 +67,6 @@ export async function logEvent(
      */
     id?: string;
     timestamp?: Date;
-    /** The indexed columns, for a row about an agent's work. */
-    agentUserId?: string;
-    sessionId?: string;
-    workspaceId?: string;
   },
   /**
    * Optional executor — pass a Drizzle transaction handle to append the event
@@ -90,9 +86,6 @@ export async function logEvent(
     metadata: options?.metadata || {},
     source: normalizeEventSource(options?.source),
     timestamp: options?.timestamp ?? new Date(),
-    agentUserId: options?.agentUserId,
-    sessionId: options?.sessionId,
-    workspaceId: options?.workspaceId,
   });
 
   console.log(`[Event] ${type}`, { userId, subjectId: options?.subjectId });

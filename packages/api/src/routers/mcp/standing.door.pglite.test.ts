@@ -151,6 +151,11 @@ vi.mock("./tool-access.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadKeyToolAccess: async () => ({ profile: "full" }),
 }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // Delivered after commit on a pod; here the row stays owed, to be read.
+  dispatchOwed: async () => 0,
+}));
 vi.mock("./adapter.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./adapter.js")>()),
   executeMCPToolViaHubProtocol: async (name: string) => ({
@@ -160,7 +165,6 @@ vi.mock("./adapter.js", async (importOriginal) => ({
 
 import {
   apiKeys,
-  events,
   governanceRules,
   personalities,
   podMembers,
@@ -202,6 +206,7 @@ const SESSION = "5e55e55e-5e55-4e55-8e55-5e55e55e5e55";
 const MIGRATIONS = [
   "0564_agent_standing_served.sql",
   "0583_agent_standing_channels.sql",
+  "0502_event_outbox.sql",
 ].map((f) => resolve(__dirname, "../../../../database/migrations", f));
 
 type Seed = {
@@ -253,7 +258,6 @@ beforeAll(async () => {
     podMembers,
     projectMembers,
     spaceAccess,
-    events,
   ]) {
     await h.client!.exec(pgliteTableDdl(table));
   }
@@ -345,7 +349,7 @@ beforeEach(async () => {
     }),
   };
   await h.client!.exec(`delete from agent_standing_served`);
-  await h.client!.exec(`delete from events`);
+  await h.client!.exec(`delete from event_outbox`);
 });
 
 type Reply = Record<string, unknown> & {
@@ -515,17 +519,19 @@ describe("delivery history", () => {
     (
       await h.client!.query<{
         type: string;
-        agent_user_id: string;
-        session_id: string | null;
-        is_agent: boolean | null;
-        data: {
-          channel: string;
-          version: string;
-          rules: Array<{ skillId: string; revision: number | null }>;
+        payload: {
+          delivery: string;
+          agentUserId: string | null;
+          sessionId: string | null;
+          data: {
+            skillId?: string;
+            revision?: number;
+            channel: string;
+            version?: string;
+            rules?: Array<{ skillId: string; revision: number | null }>;
+          };
         };
-      }>(
-        `select type, agent_user_id, session_id, is_agent, data from events order by timestamp`
-      )
+      }>(`select type, payload from event_outbox order by created_at`)
     ).rows;
 
   it("one row per send, with each rule's revision; none for `unchanged`", async () => {
@@ -535,20 +541,20 @@ describe("delivery history", () => {
     const [row] = await history();
     expect(row).toMatchObject({
       type: "standing.send.completed",
-      agent_user_id: OUTSIDE,
-      session_id: SESSION,
-      // A read never spends the agent's write ceiling.
-      is_agent: null,
+      payload: {
+        delivery: "log",
+        agentUserId: OUTSIDE,
+        sessionId: SESSION,
+        data: { channel: "session-start", version: s.version },
+      },
     });
-    expect(row!.data.channel).toBe("session-start");
-    expect(row!.data.version).toBe(s.version);
     const sent = s.rules as Array<{ id: string }>;
-    expect(row!.data.rules.map((r) => r.skillId)).toEqual(
+    expect(row!.payload.data.rules!.map((r) => r.skillId)).toEqual(
       sent.map((r) => r.id)
     );
-    expect(row!.data.rules.every((r) => typeof r.revision === "number")).toBe(
-      true
-    );
+    expect(
+      row!.payload.data.rules!.every((r) => typeof r.revision === "number")
+    ).toBe(true);
 
     await call("synap_start_session", {
       goal: "Ship it",
@@ -560,13 +566,17 @@ describe("delivery history", () => {
   });
 
   it("a history write that fails still delivers the rules", async () => {
-    await h.client!.exec(`alter table events rename to events_gone`);
+    await h.client!.exec(
+      `alter table event_outbox rename to event_outbox_gone`
+    );
     try {
       const out = await call("synap_orient", {});
       expect(out.standing!.status).toBe("served");
       expect(await stamps()).toHaveLength(1);
     } finally {
-      await h.client!.exec(`alter table events_gone rename to events`);
+      await h.client!.exec(
+        `alter table event_outbox_gone rename to event_outbox`
+      );
     }
   });
 
@@ -590,8 +600,14 @@ describe("delivery history", () => {
       await vi.waitFor(async () => expect(await history()).toHaveLength(1));
       expect((await history())[0]).toMatchObject({
         type: "skill.load.completed",
-        agent_user_id: OUTSIDE,
-        data: { skillId, revision: expect.any(Number), channel: "load-skill" },
+        payload: {
+          agentUserId: OUTSIDE,
+          data: {
+            skillId,
+            revision: expect.any(Number),
+            channel: "load-skill",
+          },
+        },
       });
     } finally {
       await h.client!.query(`delete from skills where id = $1`, [skillId]);

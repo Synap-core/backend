@@ -9234,15 +9234,19 @@ export const tools = {
           toolAccess
         );
         if (served) {
-          const { recordSkillLoad } =
-            await import("../../../services/knowhow/delivery-record.js");
-          recordSkillLoad({
-            personUserId: userId,
-            agentUserId,
-            skillId: served.skillId,
-            revision: served.revision,
-            workspaceId,
-          });
+          // Never awaited, so it can neither fail nor slow the load.
+          void import("../../../services/knowhow/delivery-record.js")
+            .then(({ recordSkillLoad }) =>
+              recordSkillLoad({
+                personUserId: userId,
+                agentUserId,
+                skillId: served.skillId,
+                revision: served.revision,
+              })
+            )
+            .catch((err: unknown) =>
+              console.warn("[synap_load_skill] load not recorded", err)
+            );
         }
         return {
           content: [

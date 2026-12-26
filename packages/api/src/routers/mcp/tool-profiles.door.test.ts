@@ -20,7 +20,7 @@ const skills = vi.hoisted(() => ({
   resolveSkillContent: vi.fn(async (ref: string) => `# body of ${ref}`),
   // The door reads the body with its version; same calls, seen on the above.
   async resolveSkillContentWithVersion(...args: unknown[]) {
-    const read = this.resolveSkillContent as (...a: unknown[]) => unknown;
+    const read = skills.resolveSkillContent as (...a: unknown[]) => unknown;
     return { content: (await read(...args)) as string, served: null };
   },
 }));

@@ -111,6 +111,8 @@ export const EVENT_STREAM_BY_SUBJECT: Readonly<Record<string, EventStream>> = {
   agent: "system",
   agent_user: "system",
   skill: "system",
+  // A send of the standing rules to an agent (`delivery-record.ts`).
+  standing: "system",
   playbook: "system",
   automation: "system",
   rule: "system",

@@ -1,19 +1,20 @@
 /**
- * DELIVERY HISTORY — one `events` row each time know-how actually reaches an
+ * DELIVERY HISTORY — one owed fact (`oweEvent`, `delivery: "log"`, so one
+ * `events` row and no fan-out) each time know-how actually reaches an
  * agent: its standing rules sent, or a skill loaded. `agent_standing_served`
  * keeps only the latest send per agent and channel; this keeps every one, with
- * the revision of each skill. Logged only (no fan-out), owned by the person.
+ * the revision of each skill. Owned by the person.
  * A resend that sends no words (`unchanged`, `deferred`) records nothing.
  *
- * `isAgent` is left unset on purpose: a read is not a write and must not spend
- * the agent's daily write ceiling.
+ * The owed delivery never sets `is_agent`, so a read does not spend the
+ * agent's daily write ceiling.
  *
  * NEVER IN THE WAY: both writers return at once, and a failure is only logged.
  */
 import { createLogger } from "@synap-core/core";
 import { db, inArray } from "@synap/database";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { skills, type AgentStandingChannel } from "@synap/database/schema";
-import { logEvent } from "../../lib/event-helpers.js";
 import {
   requestClientKey,
   resolveWorkSession,
@@ -69,10 +70,14 @@ export function recordStandingDelivery(
             .where(inArray(skills.id, input.ruleIds))
         : [];
     const revisions = new Map(rows.map((r) => [r.id, r.revision]));
-    await logEvent(
-      input.personUserId,
-      "standing.send.completed",
-      {
+    const owed = await oweEvent(db, {
+      subjectType: "standing",
+      action: "send",
+      subjectId: input.agentUserId,
+      userId: input.personUserId,
+      agentUserId: input.agentUserId,
+      sessionId: sessionId ?? null,
+      data: {
         agentUserId: input.agentUserId,
         channel: input.channel,
         version: input.version,
@@ -82,13 +87,9 @@ export function recordStandingDelivery(
           revision: revisions.get(skillId) ?? null,
         })),
       },
-      {
-        subjectType: "standing",
-        subjectId: input.agentUserId,
-        agentUserId: input.agentUserId,
-        sessionId,
-      }
-    );
+      delivery: "log",
+    });
+    await dispatchOwed(owed);
   })().catch((err) =>
     logger.warn(
       { err, agentUserId: input.agentUserId, channel: input.channel },
@@ -102,29 +103,27 @@ export function recordSkillLoad(
   input: Recipient & {
     skillId: string;
     revision: number;
-    workspaceId?: string | undefined;
   }
 ): void {
   void (async () => {
     const sessionId = await knownSession(input);
-    await logEvent(
-      input.personUserId,
-      "skill.load.completed",
-      {
+    const owed = await oweEvent(db, {
+      subjectType: "skill",
+      action: "load",
+      subjectId: input.skillId,
+      userId: input.personUserId,
+      agentUserId: input.agentUserId ?? null,
+      sessionId: sessionId ?? null,
+      data: {
         skillId: input.skillId,
         revision: input.revision,
         agentUserId: input.agentUserId ?? null,
         channel: "load-skill",
         sessionId: sessionId ?? null,
       },
-      {
-        subjectType: "skill",
-        subjectId: input.skillId,
-        agentUserId: input.agentUserId,
-        sessionId,
-        workspaceId: input.workspaceId,
-      }
-    );
+      delivery: "log",
+    });
+    await dispatchOwed(owed);
   })().catch((err) =>
     logger.warn(
       { err, agentUserId: input.agentUserId, skillId: input.skillId },
