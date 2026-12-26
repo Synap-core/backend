@@ -66,6 +66,13 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     action: "update",
     forcePropose: true,
   },
+  // The entity door's own reason for an AI's change of home space.
+  HOME_SPACE_CHANGE: {
+    subjectType: "entity",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "HOME_SPACE_CHANGE",
+  },
   PROJECT_FILING: {
     subjectType: "project",
     action: "file_entities",

@@ -360,6 +360,8 @@ const ATTENTION_FLOOR_KEYS = [
   "IRREVERSIBLE_ACT",
   "AGENT_OWNED_DESTRUCTIVE",
   "SCOPE_IDENTITY_CHANGE",
+  // Filing a record into a space: exposes it to that space's members.
+  "HOME_SPACE_CHANGE",
   // Filing records into a project: exposes them to its members.
   "PROJECT_FILING",
   // A person's automation an AI's change set off: each one is looked at.

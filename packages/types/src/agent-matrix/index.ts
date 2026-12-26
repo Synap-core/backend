@@ -94,6 +94,7 @@ export const GOVERNANCE_RUNGS = [
   "denied-by-rule",
   "admin-actions",
   "force-propose",
+  "home-space-change",
   "project-filing",
   "agent-set-off-automation",
   "withdraws-persons-ask",
