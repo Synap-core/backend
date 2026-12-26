@@ -522,6 +522,61 @@ export interface RequestLine {
 	readonly subject: string;
 	readonly kind: string | null;
 }
+declare const CommentLocatorSchema: z.ZodDiscriminatedUnion<[
+	z.ZodObject<{
+		blockId: z.ZodOptional<z.ZodString>;
+		contentVersion: z.ZodString;
+		frameId: z.ZodString;
+		point: z.ZodObject<{
+			x: z.ZodNumber;
+			y: z.ZodNumber;
+		}, z.core.$strict>;
+		screenshot: z.ZodOptional<z.ZodString>;
+		surface: z.ZodLiteral<"design">;
+		viewport: z.ZodEnum<{
+			desktop: "desktop";
+			phone: "phone";
+			tablet: "tablet";
+		}>;
+	}, z.core.$strict>,
+	z.ZodObject<{
+		contentVersion: z.ZodString;
+		point: z.ZodObject<{
+			x: z.ZodNumber;
+			y: z.ZodNumber;
+		}, z.core.$strict>;
+		screenshot: z.ZodOptional<z.ZodString>;
+		storyId: z.ZodString;
+		surface: z.ZodLiteral<"story">;
+		viewport: z.ZodEnum<{
+			desktop: "desktop";
+			phone: "phone";
+			tablet: "tablet";
+		}>;
+	}, z.core.$strict>
+], "surface">;
+export type CommentLocator = z.infer<typeof CommentLocatorSchema>;
+export type SlotAnchor = {
+	/** The heading the passage sits under, by text and occurrence. */
+	blockRef?: {
+		kind: "heading";
+		occurrence: number;
+		text: string;
+	};
+	documentId: string;
+	kind: "document";
+	offset?: {
+		end: number;
+		start: number;
+	};
+	quote?: string;
+	revision?: number;
+} | {
+	entityId: string;
+	field?: string;
+	kind: "entity";
+	locator?: CommentLocator;
+};
 declare const PROVIDE_SECRET_USES: readonly [
 	"once",
 	"session"
@@ -712,6 +767,91 @@ declare const AskMergedIntoSchema: z.ZodObject<{
 	sessionId: z.ZodString;
 }, z.core.$strict>;
 export type AskMergedInto = z.infer<typeof AskMergedIntoSchema>;
+declare const ROOM_POST_KINDS: readonly [
+	"question",
+	"update"
+];
+export type RoomPostKind = (typeof ROOM_POST_KINDS)[number];
+/**
+ * The pod's own record line in a session room ("Created task …", "Added link
+ * …"): what was made, so a surface can draw the line as a door to it.
+ * `id` of a `link` is its url; only a `link` carries a `url`.
+ */
+export interface RoomPostRecord {
+	action: "created";
+	object: {
+		id: string;
+		kind: "document" | "entity" | "link" | "view";
+		title: string;
+		url?: string;
+	};
+}
+/**
+ * How a slot's card was settled: the person answered it (typed, tapped,
+ * relayed, or refused), did it ("I did this"), handed it back ("Not mine"),
+ * or it closed with no answer (`state` / `closed` say why).
+ */
+export type AskSettledBy = "answer" | "attested" | "handed_back" | "withdrawn";
+export interface RoomPostMeta {
+	kind: RoomPostKind;
+	/** Server-owned, on the pod's own system line (`kind: "update"`). */
+	record?: RoomPostRecord;
+	/** The owed slot a `question` is about — its declared label. */
+	slotLabel?: string;
+	/**
+	 * The same slot's stable key. A label can be renamed, a key cannot: a reader
+	 * matching a card to its slot prefers it and falls back to `slotLabel`.
+	 */
+	slotKey?: string;
+	/**
+	 * The session holding the slot, when it is NOT the room's own: a question
+	 * asked in a room of no session (or of an ended one). Absent: the room's.
+	 */
+	askSessionId?: string;
+	/** The version of the ask this card shows. Absent = 1. */
+	askVersion?: number;
+	/**
+	 * The provider tool call a dispatched agent is blocked on (e.g. a Managed
+	 * Agents `always_ask` push) — the event id its binding's `status` verb
+	 * reported. Set ONLY by the pod's status poll on the approval card it posts;
+	 * a typed approve / reject of THAT card is the only answer that settles the
+	 * call (`wakeExternalAgent` → the binding's `send`). Free words never do.
+	 */
+	confirmationId?: string;
+	/**
+	 * The pod's copy of an ask already on its slot (the room projector). The
+	 * slot carries the debt: the copy is not the agent's to settle at close.
+	 */
+	slotCopy?: true;
+	/**
+	 * Stamped once, atomically, when the session OWNER's reply answered this
+	 * question. Its presence is what makes a question no longer open.
+	 */
+	answer?: {
+		answeredAt: string;
+		answeredBy: string;
+		messageId: string;
+		text: string;
+	} & AnswerProvenance;
+	/**
+	 * A relayed answer to a `commitment` question, waiting for the owner's tap
+	 * (`PendingRelayedAnswer`, `@synap-core/types/ask`, says why it is not
+	 * `answer`). Its presence leaves the question OPEN.
+	 */
+	pendingRelay?: PendingRelayedAnswer;
+	/**
+	 * Stamped once when the question stopped being open WITHOUT an answer: its
+	 * session ended or its agent withdrew it. Never deleted.
+	 */
+	closed?: QuestionClosed;
+	/**
+	 * How a slot's card ended (the room projector), beside `answer` / `closed`.
+	 * Its presence leaves the question not open.
+	 */
+	state?: QuestionState;
+	/** Stamped by the room projector with `state`: what settled it. */
+	settledBy?: AskSettledBy;
+}
 /** One option as a decision page draws it, both marks resolved. */
 export interface DecisionRecordOption {
 	key: string;
@@ -1201,6 +1341,147 @@ declare const AskAnswerValueSchema: z.ZodDiscriminatedUnion<[
 	}, z.core.$strip>
 ], "type">;
 export type AskAnswerValue = z.infer<typeof AskAnswerValueSchema>;
+declare const AnswerProvenanceSchema: z.ZodObject<{
+	confirmedAt: z.ZodOptional<z.ZodString>;
+	quote: z.ZodOptional<z.ZodString>;
+	quoteDocumentId: z.ZodOptional<z.ZodString>;
+	relaySurface: z.ZodOptional<z.ZodString>;
+	relayedBy: z.ZodOptional<z.ZodString>;
+	via: z.ZodOptional<z.ZodEnum<{
+		relayed: "relayed";
+		tap: "tap";
+	}>>;
+}, z.core.$strip>;
+export type AnswerProvenance = z.infer<typeof AnswerProvenanceSchema>;
+declare const PendingRelayedAnswerSchema: z.ZodObject<{
+	quote: z.ZodOptional<z.ZodString>;
+	quoteDocumentId: z.ZodOptional<z.ZodString>;
+	relaySurface: z.ZodOptional<z.ZodString>;
+	relayedAt: z.ZodString;
+	relayedBy: z.ZodString;
+	text: z.ZodString;
+	value: z.ZodOptional<z.ZodDiscriminatedUnion<[
+		z.ZodObject<{
+			type: z.ZodLiteral<"text">;
+		}, z.core.$strip>,
+		z.ZodObject<{
+			confirmed: z.ZodBoolean;
+			type: z.ZodLiteral<"confirm">;
+		}, z.core.$strip>,
+		z.ZodObject<{
+			chip: z.ZodObject<{
+				caution: z.ZodOptional<z.ZodString>;
+				description: z.ZodOptional<z.ZodString>;
+				icon: z.ZodOptional<z.ZodString>;
+				label: z.ZodString;
+				media: z.ZodOptional<z.ZodObject<{
+					alt: z.ZodOptional<z.ZodString>;
+					kind: z.ZodEnum<{
+						audio: "audio";
+						image: "image";
+						video: "video";
+					}>;
+					ref: z.ZodUnion<readonly [
+						z.ZodObject<{
+							url: z.ZodString;
+						}, z.core.$strict>,
+						z.ZodObject<{
+							assetId: z.ZodString;
+						}, z.core.$strict>,
+						z.ZodObject<{
+							entityId: z.ZodString;
+						}, z.core.$strict>
+					]>;
+				}, z.core.$strip>>;
+				recommended: z.ZodOptional<z.ZodBoolean>;
+				value: z.ZodOptional<z.ZodString>;
+			}, z.core.$strip>;
+			then: z.ZodOptional<z.ZodObject<{
+				caution: z.ZodOptional<z.ZodString>;
+				description: z.ZodOptional<z.ZodString>;
+				icon: z.ZodOptional<z.ZodString>;
+				label: z.ZodString;
+				media: z.ZodOptional<z.ZodObject<{
+					alt: z.ZodOptional<z.ZodString>;
+					kind: z.ZodEnum<{
+						audio: "audio";
+						image: "image";
+						video: "video";
+					}>;
+					ref: z.ZodUnion<readonly [
+						z.ZodObject<{
+							url: z.ZodString;
+						}, z.core.$strict>,
+						z.ZodObject<{
+							assetId: z.ZodString;
+						}, z.core.$strict>,
+						z.ZodObject<{
+							entityId: z.ZodString;
+						}, z.core.$strict>
+					]>;
+				}, z.core.$strip>>;
+				recommended: z.ZodOptional<z.ZodBoolean>;
+				value: z.ZodOptional<z.ZodString>;
+			}, z.core.$strip>>;
+			type: z.ZodLiteral<"chip">;
+		}, z.core.$strip>,
+		z.ZodObject<{
+			type: z.ZodLiteral<"form">;
+			values: z.ZodPipe<z.ZodRecord<z.ZodString, z.ZodUnknown>, z.ZodTransform<Record<string, unknown>, Record<string, unknown>>>;
+		}, z.core.$strip>,
+		z.ZodObject<{
+			ref: z.ZodDiscriminatedUnion<[
+				z.ZodObject<{
+					kind: z.ZodLiteral<"secret">;
+					vaultRef: z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>;
+				}, z.core.$strip>,
+				z.ZodObject<{
+					connectionId: z.ZodString;
+					kind: z.ZodLiteral<"connection">;
+				}, z.core.$strip>,
+				z.ZodObject<{
+					fileId: z.ZodString;
+					kind: z.ZodLiteral<"file">;
+				}, z.core.$strip>
+			], "kind">;
+			type: z.ZodLiteral<"provide">;
+		}, z.core.$strip>,
+		z.ZodObject<{
+			reason: z.ZodOptional<z.ZodString>;
+			type: z.ZodLiteral<"declined">;
+		}, z.core.$strip>
+	], "type">>;
+}, z.core.$strip>;
+export type PendingRelayedAnswer = z.infer<typeof PendingRelayedAnswerSchema>;
+declare const QuestionClosedSchema: z.ZodObject<{
+	at: z.ZodString;
+	by: z.ZodOptional<z.ZodString>;
+	note: z.ZodOptional<z.ZodString>;
+	reason: z.ZodEnum<{
+		session_ended: "session_ended";
+		withdrawn: "withdrawn";
+	}>;
+}, z.core.$strip>;
+export type QuestionClosed = z.infer<typeof QuestionClosedSchema>;
+declare const QUESTION_STATES: readonly [
+	"answered",
+	"approved",
+	"rejected",
+	"expired",
+	"withdrawn",
+	"superseded",
+	"resolved"
+];
+export type QuestionState = (typeof QUESTION_STATES)[number];
+export type AskAnswerRefusalCode = "not_offered" | "type_mismatch" | "wrong_door"
+/** The picked option opens a follow-up, and the answer did not pick from it. */
+ | "follow_up_required" | "invalid_field" | "missing_field" | "other_not_allowed" | "provide_mismatch" | "text_required" | "unknown_field"
+/**
+ * The pod's own check (not this pure rule): the reference names nothing the
+ * answerer owns or can see — an unknown / deleted / someone else's secret,
+ * connection or file. Never echoes the reference.
+ */
+ | "provide_unreachable";
 /** The slot fields the fate and the card read — structural, off `ExpectedOutput`. */
 export interface AskCardSlot {
 	label: string;
@@ -1228,6 +1509,8 @@ export interface AskCardSlot {
 	 * names the asker from it when the caller passes no `askerName`.
 	 */
 	askedByName?: string | null;
+	/** Where it was asked (`ExpectedOutput.anchor`). */
+	anchor?: SlotAnchor | null;
 }
 /**
  * A slot's `pendingRelay` as the card reads it: `PendingRelayedAnswer`,
@@ -19834,6 +20117,17 @@ export interface ExpectedOutput {
 	 */
 	ref?: OutputRef | null;
 	/**
+	 * WHERE on an object the question was asked: a comment's passage or an ask
+	 * block's heading. SERVER-STAMPED (`services/focus-sessions/slot-anchor.ts`),
+	 * never authored; the card links back to it (`askCardView().about`).
+	 */
+	anchor?: SlotAnchor;
+	/**
+	 * When the person handed it back ("Not mine", the unblock door). SERVER-
+	 * STAMPED receipt: the room projector stamps the cards posted before it.
+	 */
+	handedBackAt?: string;
+	/**
 	 * The `SessionCriterion.key` this slot STANDS FOR. Set only on a slot whose
 	 * `kind` is the criterion-slot kind (`CRITERION_SLOT_KIND`, `@synap-core/types`),
 	 * written once by the door that files the slot
@@ -27215,6 +27509,62 @@ export interface AskCost {
 export type WriteAckState = "applied" | "duplicate-ignored" | "pending" | "proposed";
 /** Why a user message produced no agent turn (stable keys, never renamed). */
 export type AutoRespondSkip = "capture_part" | "channel_not_found" | "channel_type_not_is_eligible" | "enqueue_failed" | "group_room_not_summoned";
+declare const ObjectCommentAnchorSchema: z.ZodDiscriminatedUnion<[
+	z.ZodObject<{
+		blockRef: z.ZodOptional<z.ZodObject<{
+			kind: z.ZodLiteral<"heading">;
+			occurrence: z.ZodNumber;
+			text: z.ZodString;
+		}, z.core.$strict>>;
+		documentId: z.ZodString;
+		kind: z.ZodLiteral<"document">;
+		offset: z.ZodOptional<z.ZodObject<{
+			end: z.ZodNumber;
+			start: z.ZodNumber;
+		}, z.core.$strict>>;
+		quote: z.ZodOptional<z.ZodString>;
+		revision: z.ZodOptional<z.ZodNumber>;
+	}, z.core.$strict>,
+	z.ZodObject<{
+		entityId: z.ZodString;
+		field: z.ZodOptional<z.ZodString>;
+		kind: z.ZodLiteral<"entity">;
+		locator: z.ZodOptional<z.ZodDiscriminatedUnion<[
+			z.ZodObject<{
+				blockId: z.ZodOptional<z.ZodString>;
+				contentVersion: z.ZodString;
+				frameId: z.ZodString;
+				point: z.ZodObject<{
+					x: z.ZodNumber;
+					y: z.ZodNumber;
+				}, z.core.$strict>;
+				screenshot: z.ZodOptional<z.ZodString>;
+				surface: z.ZodLiteral<"design">;
+				viewport: z.ZodEnum<{
+					desktop: "desktop";
+					phone: "phone";
+					tablet: "tablet";
+				}>;
+			}, z.core.$strict>,
+			z.ZodObject<{
+				contentVersion: z.ZodString;
+				point: z.ZodObject<{
+					x: z.ZodNumber;
+					y: z.ZodNumber;
+				}, z.core.$strict>;
+				screenshot: z.ZodOptional<z.ZodString>;
+				storyId: z.ZodString;
+				surface: z.ZodLiteral<"story">;
+				viewport: z.ZodEnum<{
+					desktop: "desktop";
+					phone: "phone";
+					tablet: "tablet";
+				}>;
+			}, z.core.$strict>
+		], "surface">>;
+	}, z.core.$strict>
+], "kind">;
+export type ObjectCommentAnchor = z.infer<typeof ObjectCommentAnchorSchema>;
 /**
  * What `triggerAI` did (present only when the post asked for it): an agent
  * turn queued, or why none started. Never a silent success: a GROUP room
@@ -37542,62 +37892,141 @@ export interface FormSummary {
 	createdAt: Date;
 	updatedAt: Date;
 }
-declare const ObjectCommentAnchorSchema: z.ZodDiscriminatedUnion<[
-	z.ZodObject<{
-		blockRef: z.ZodOptional<z.ZodObject<{
-			kind: z.ZodLiteral<"heading">;
-			occurrence: z.ZodNumber;
-			text: z.ZodString;
-		}, z.core.$strict>>;
-		documentId: z.ZodString;
-		kind: z.ZodLiteral<"document">;
-		offset: z.ZodOptional<z.ZodObject<{
-			end: z.ZodNumber;
-			start: z.ZodNumber;
-		}, z.core.$strict>>;
-		quote: z.ZodOptional<z.ZodString>;
-		revision: z.ZodOptional<z.ZodNumber>;
-	}, z.core.$strict>,
-	z.ZodObject<{
-		entityId: z.ZodString;
-		field: z.ZodOptional<z.ZodString>;
-		kind: z.ZodLiteral<"entity">;
-		locator: z.ZodOptional<z.ZodDiscriminatedUnion<[
-			z.ZodObject<{
-				blockId: z.ZodOptional<z.ZodString>;
-				contentVersion: z.ZodString;
-				frameId: z.ZodString;
-				point: z.ZodObject<{
-					x: z.ZodNumber;
-					y: z.ZodNumber;
-				}, z.core.$strict>;
-				screenshot: z.ZodOptional<z.ZodString>;
-				surface: z.ZodLiteral<"design">;
-				viewport: z.ZodEnum<{
-					desktop: "desktop";
-					phone: "phone";
-					tablet: "tablet";
-				}>;
-			}, z.core.$strict>,
-			z.ZodObject<{
-				contentVersion: z.ZodString;
-				point: z.ZodObject<{
-					x: z.ZodNumber;
-					y: z.ZodNumber;
-				}, z.core.$strict>;
-				screenshot: z.ZodOptional<z.ZodString>;
-				storyId: z.ZodString;
-				surface: z.ZodLiteral<"story">;
-				viewport: z.ZodEnum<{
-					desktop: "desktop";
-					phone: "phone";
-					tablet: "tablet";
-				}>;
-			}, z.core.$strict>
-		], "surface">>;
-	}, z.core.$strict>
-], "kind">;
-export type ObjectCommentAnchor = z.infer<typeof ObjectCommentAnchorSchema>;
+export type DecisionFilingOutcome = {
+	decisionId: string;
+	slotStamped: boolean;
+	status: "filed";
+} | {
+	decisionId: string;
+	status: "updated";
+}
+/**
+ * No longer produced (S10: a relayed answer files as the person). Kept on
+ * the wire type the apps typecheck against until they stop reading it.
+ */
+ | {
+	decisionId?: string;
+	proposalId: string;
+	status: "proposed";
+} | {
+	reason: string;
+	status: "failed";
+};
+export type AnswerExpectedOutputResult = {
+	status: "not_found";
+} | {
+	status: "unknown_label";
+} | {
+	status: "already_done";
+}
+/** `said`: why it is closed, and where the same question stands now. */
+ | {
+	said?: string;
+	status: "retired";
+} | {
+	status: "empty_answer";
+}
+/** The slot's ask is no longer the one the answer was given against. */
+ | {
+	status: "ask_changed";
+}
+/** `askVersion`: the question was revised after the person saw it. */
+ | {
+	status: "ask_revised";
+}
+/** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
+ | {
+	status: "not_open";
+}
+/** `confirmsRelayAt`: the relay the person confirmed is no longer there. */
+ | {
+	status: "no_pending_relay";
+} | {
+	answer: SlotAnswer;
+	/** The slot as it stood BEFORE the answer — who it was delegated to, etc. */
+	before: ExpectedOutput;
+	/**
+	 * The `decision` entity an answered confirm/choose filed or updated
+	 * (`services/decisions/`). `failed` is a LOUD outcome — the answer is
+	 * recorded, the decision is not. Absent for asks that file no decision.
+	 */
+	decision?: DecisionFilingOutcome;
+	/** The DECLARED label (the slot's own casing). */
+	expectedLabel: string;
+	/** `true` ⇒ the slot was the person's and is now back with the agent. */
+	handedBack: boolean;
+	kind: string;
+	/**
+	 * A NO to an orchestrator's `plan-approval` (decision D-O2): the
+	 * orchestrator was closed (`cancelled`, "Plan declined") through the
+	 * one close door, or why not. The held sessions resume either way (the
+	 * answer ends their wait). Absent for every other answer.
+	 */
+	planDeclined?: {
+		closed: true;
+	} | {
+		closed: false;
+		error: string;
+	};
+	session: {
+		agentIds: string[];
+		channelId: string | null;
+		id: string;
+		projectId: string | null;
+		workspaceId: string | null;
+	};
+	status: "answered";
+};
+export type AnswerSessionSlotResult = Exclude<AnswerExpectedOutputResult, {
+	status: "answered";
+}>
+/** The answer does not fit the slot's ask (or the ask resolves by attest). */
+ | {
+	code: AskAnswerRefusalCode;
+	message: string;
+	status: "ask_invalid";
+}
+/** `confirmRelayed` on a slot with no relay waiting for the person's tap. */
+ | {
+	status: "no_pending_relay";
+} | {
+	answer: Extract<AnswerExpectedOutputResult, {
+		status: "answered";
+	}>["answer"];
+	/** The `decision` entity this answer filed or updated. */
+	decision?: Extract<AnswerExpectedOutputResult, {
+		status: "answered";
+	}>["decision"];
+	expectedLabel: string;
+	/**
+	 * A CRITERION slot's answer is a grade: present when the pass/fail went
+	 * through the grade door (`gradeCriterionAsOwner`), which discharged
+	 * the slot. Also present, always `pass`, when the answer handed over a
+	 * person's task that meets a criterion (`criterionMetBy`). `recorded`
+	 * false ⇒ the answer stands but the grade did not land (the criterion
+	 * was removed in between) — said, never hidden.
+	 */
+	graded?: {
+		recorded: boolean;
+		resumed: boolean;
+		verdict: "fail" | "pass";
+	};
+	handedBack: boolean;
+	kind: string;
+	/** The room message now carrying the answer; `null` when no room. */
+	messageId: string | null;
+	/** The agent question this answered, when one was open for the slot. */
+	questionId: string | null;
+	/**
+	 * A handed-over SECRET only: whether the agent that asked may now read
+	 * it (`@synap-core/types/ask` `ProvideSecretGrant`) — the receipt.
+	 */
+	secretGrant?: ProvideSecretGrant;
+	status: "answered";
+	triggered: boolean;
+	/** The agent type woken (an IS turn, or a dispatched agent's `send`), or `null` when none the pod can reach. */
+	wokeAgentType: string | null;
+};
 export interface ObjectRef {
 	type: ObjectRoomType;
 	id: string;
@@ -37608,6 +38037,8 @@ export interface PostCommentResult {
 	channelId: string;
 	object: ObjectRef;
 	ackState: "applied" | "duplicate-ignored";
+	/** A reply to a thread that asks, by the asking session's owner: what became of the question. */
+	answered?: AnswerSessionSlotResult["status"];
 }
 export interface CommentReply {
 	id: string;
@@ -37625,6 +38056,19 @@ export interface CommentThread extends CommentReply {
 	resolvedBy: string | null;
 	replyCount: number;
 	replies: CommentReply[];
+	/** The session ask this thread is (`askRef`), with its state: draw the ask card. */
+	ask?: CommentThreadAsk;
+}
+export interface CommentThreadAsk {
+	sessionId: string;
+	slotKey: string;
+	askVersion: number;
+	state: QuestionState | null;
+	answer: RoomPostMeta["answer"] | null;
+	closed: RoomPostMeta["closed"] | null;
+	settledBy: AskSettledBy | null;
+	/** May the VIEWER answer it: the asking session's owner, while it is open. */
+	canAnswer: boolean;
 }
 export interface ObjectCommentsListing {
 	/** The object room, or null when nobody has spoken about the object yet. */
@@ -42211,91 +42655,6 @@ export type CreateTimeParentLink = {
 	parentSessionId: string;
 	reason: "error" | "parent_not_found" | "self_parent";
 	status: "failed";
-};
-export type DecisionFilingOutcome = {
-	decisionId: string;
-	slotStamped: boolean;
-	status: "filed";
-} | {
-	decisionId: string;
-	status: "updated";
-}
-/**
- * No longer produced (S10: a relayed answer files as the person). Kept on
- * the wire type the apps typecheck against until they stop reading it.
- */
- | {
-	decisionId?: string;
-	proposalId: string;
-	status: "proposed";
-} | {
-	reason: string;
-	status: "failed";
-};
-export type AnswerExpectedOutputResult = {
-	status: "not_found";
-} | {
-	status: "unknown_label";
-} | {
-	status: "already_done";
-}
-/** `said`: why it is closed, and where the same question stands now. */
- | {
-	said?: string;
-	status: "retired";
-} | {
-	status: "empty_answer";
-}
-/** The slot's ask is no longer the one the answer was given against. */
- | {
-	status: "ask_changed";
-}
-/** `askVersion`: the question was revised after the person saw it. */
- | {
-	status: "ask_revised";
-}
-/** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
- | {
-	status: "not_open";
-}
-/** `confirmsRelayAt`: the relay the person confirmed is no longer there. */
- | {
-	status: "no_pending_relay";
-} | {
-	answer: SlotAnswer;
-	/** The slot as it stood BEFORE the answer — who it was delegated to, etc. */
-	before: ExpectedOutput;
-	/**
-	 * The `decision` entity an answered confirm/choose filed or updated
-	 * (`services/decisions/`). `failed` is a LOUD outcome — the answer is
-	 * recorded, the decision is not. Absent for asks that file no decision.
-	 */
-	decision?: DecisionFilingOutcome;
-	/** The DECLARED label (the slot's own casing). */
-	expectedLabel: string;
-	/** `true` ⇒ the slot was the person's and is now back with the agent. */
-	handedBack: boolean;
-	kind: string;
-	/**
-	 * A NO to an orchestrator's `plan-approval` (decision D-O2): the
-	 * orchestrator was closed (`cancelled`, "Plan declined") through the
-	 * one close door, or why not. The held sessions resume either way (the
-	 * answer ends their wait). Absent for every other answer.
-	 */
-	planDeclined?: {
-		closed: true;
-	} | {
-		closed: false;
-		error: string;
-	};
-	session: {
-		agentIds: string[];
-		channelId: string | null;
-		id: string;
-		projectId: string | null;
-		workspaceId: string | null;
-	};
-	status: "answered";
 };
 export type ProvideFileLanding = {
 	/** Pass to the upload door so the file is filed into the project too. */
@@ -59511,6 +59870,47 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				channelId?: string | undefined;
 				draft?: boolean | undefined;
 				expectedOutputs?: {
+					anchor?: {
+						blockRef?: {
+							kind: "heading";
+							occurrence: number;
+							text: string;
+						} | undefined;
+						documentId: string;
+						kind: "document";
+						offset?: {
+							end: number;
+							start: number;
+						} | undefined;
+						quote?: string | undefined;
+						revision?: number | undefined;
+					} | {
+						entityId: string;
+						field?: string | undefined;
+						kind: "entity";
+						locator?: {
+							blockId?: string | undefined;
+							contentVersion: string;
+							frameId: string;
+							point: {
+								x: number;
+								y: number;
+							};
+							screenshot?: string | undefined;
+							surface: "design";
+							viewport: "desktop" | "phone" | "tablet";
+						} | {
+							contentVersion: string;
+							point: {
+								x: number;
+								y: number;
+							};
+							screenshot?: string | undefined;
+							storyId: string;
+							surface: "story";
+							viewport: "desktop" | "phone" | "tablet";
+						} | undefined;
+					} | undefined;
 					answer?: {
 						answeredAt: string;
 						answeredBy: string;
@@ -59999,6 +60399,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						at: string;
 						key: string;
 					} | undefined;
+					handedBackAt?: string | undefined;
 					icon?: string | undefined;
 					keptOwedAt?: string | undefined;
 					key?: string | undefined;
@@ -61001,6 +61402,47 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				currentStage?: string | undefined;
 				expectedOutputs?: {
+					anchor?: {
+						blockRef?: {
+							kind: "heading";
+							occurrence: number;
+							text: string;
+						} | undefined;
+						documentId: string;
+						kind: "document";
+						offset?: {
+							end: number;
+							start: number;
+						} | undefined;
+						quote?: string | undefined;
+						revision?: number | undefined;
+					} | {
+						entityId: string;
+						field?: string | undefined;
+						kind: "entity";
+						locator?: {
+							blockId?: string | undefined;
+							contentVersion: string;
+							frameId: string;
+							point: {
+								x: number;
+								y: number;
+							};
+							screenshot?: string | undefined;
+							surface: "design";
+							viewport: "desktop" | "phone" | "tablet";
+						} | {
+							contentVersion: string;
+							point: {
+								x: number;
+								y: number;
+							};
+							screenshot?: string | undefined;
+							storyId: string;
+							surface: "story";
+							viewport: "desktop" | "phone" | "tablet";
+						} | undefined;
+					} | undefined;
 					answer?: {
 						answeredAt: string;
 						answeredBy: string;
@@ -61489,6 +61931,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						at: string;
 						key: string;
 					} | undefined;
+					handedBackAt?: string | undefined;
 					icon?: string | undefined;
 					keptOwedAt?: string | undefined;
 					key?: string | undefined;
