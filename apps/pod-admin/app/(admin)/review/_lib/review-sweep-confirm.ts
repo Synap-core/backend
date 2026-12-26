@@ -1,0 +1,108 @@
+/**
+ * What ONE confirm says before "Approve everything" (the page's, or one
+ * project's) runs, as a pure function so the counts are a test. It reads the
+ * SAME plan the sweep sends (`sweepPlan`), so the words and the run cannot
+ * disagree: the total is what `runSweep` will send, the types are counted
+ * from those proposals, and what stays is everything in scope the plan does
+ * not take (a question, an access request, a change that needs the person's
+ * input, one that names nothing, one the viewer may not decide).
+ *
+ * Founder decision d3bf0b7b (15 Dec 2026): one click approves all; only what
+ * needs the person's INPUT stays out; an irreversible or high-risk change
+ * keeps its mark. Nothing is held back here, it is only told.
+ */
+
+import type { PresenceSensitivityChoice } from "@synap-core/types/presence";
+import type { ReviewPackage } from "@synap-core/types/proposals/review-package";
+import {
+  sweepMarkOf,
+  sweepPlan,
+  type SweepRow,
+} from "../../../_lib/object/views/proposed-sweep";
+import { releaseFactsOf } from "./review-release";
+import { itemCount, sweepAllOf, type ReviewRow } from "./review-rows";
+
+export interface SweepConfirm {
+  /** What the press approves: the proposals the plan sends. */
+  total: number;
+  /** The same, by the decision each asks, most of them first. */
+  byPackage: Array<{ package: ReviewPackage; n: number }>;
+  /** Releases by what approving lets happen. */
+  pushes: number;
+  publishes: number;
+  deploys: number;
+  /** A release whose payload names no step. */
+  ships: number;
+  /** Taken, and cannot be undone once approved. */
+  irreversible: number;
+  /** Taken, and removes something or changes who may act. */
+  highRisk: number;
+  /** In scope and not taken. */
+  stays: number;
+  /** The ids the sweep will send, in order. */
+  ids: string[];
+  /** The rows the press stands for (for the receipt's per-row count). */
+  rows: ReviewRow[];
+}
+
+export function sweepConfirmOf<R extends SweepRow>(
+  rows: readonly ReviewRow[],
+  pending: readonly R[],
+  sensitivity: PresenceSensitivityChoice | null
+): SweepConfirm {
+  const take = sweepAllOf(rows);
+  const wanted = new Set(take.proposalIds);
+  const plan = sweepPlan(
+    pending.filter((p) => wanted.has(p.id)),
+    sensitivity
+  );
+  const packageOf = new Map<string, ReviewPackage>();
+  for (const r of take.rows)
+    for (const id of r.batchIds ?? []) packageOf.set(id, r.package);
+
+  const byPackage = new Map<ReviewPackage, number>();
+  let pushes = 0;
+  let publishes = 0;
+  let deploys = 0;
+  let ships = 0;
+  let irreversible = 0;
+  let highRisk = 0;
+  for (const p of plan.sweep) {
+    const pkg = packageOf.get(p.id);
+    if (pkg) byPackage.set(pkg, (byPackage.get(pkg) ?? 0) + 1);
+    const release = releaseFactsOf(p);
+    if (release) {
+      if (release.step === "push") pushes += 1;
+      else if (release.step === "publish") publishes += 1;
+      else if (release.step === "deploy") deploys += 1;
+      else ships += 1;
+    } else if (p.proposalType === "dev.deploy_approval") {
+      // A deploy approval whose payload cannot be read is still a release.
+      ships += 1;
+    }
+    const mark = sweepMarkOf(p);
+    if (mark === "irreversible") irreversible += 1;
+    else if (mark === "high_risk") highRisk += 1;
+  }
+  const total = plan.sweep.length;
+  return {
+    total,
+    byPackage: [...byPackage]
+      .map(([pkg, n]) => ({ package: pkg, n }))
+      .sort((a, b) => b.n - a.n),
+    pushes,
+    publishes,
+    deploys,
+    ships,
+    irreversible,
+    highRisk,
+    stays: Math.max(0, itemCount(rows) - total),
+    ids: plan.sweep.map((p) => p.id),
+    rows: take.rows,
+  };
+}
+
+/** How many a page-level press would approve, read off the rows alone (no plan yet). */
+export function eligibleCount(rows: readonly ReviewRow[]): number {
+  return sweepAllOf(rows).proposalIds.length;
+}

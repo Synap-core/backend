@@ -23,6 +23,7 @@ import { Button, Card, CardBody, Chip } from "@heroui/react";
 import { Check, MessageSquare, Repeat } from "lucide-react";
 import {
   REVIEW_PACKAGE_LAYOUTS,
+  type ReviewGroupBy,
   type ReviewLayout,
   type ReviewPackage,
 } from "@synap-core/types/proposals/review-package";
@@ -49,7 +50,10 @@ import {
   keepAllOf,
   oldestAt,
   packageGroups,
+  projectGroups,
   sessionGroups,
+  sweepAllOf,
+  type ProjectGroup,
   type RowGroup,
   type ReviewRow,
 } from "./review-rows";
@@ -86,6 +90,13 @@ function keepVerb(pkg: ReviewPackage): string | null {
   return action ? resolveActionLabel(action, "imperative") : null;
 }
 
+/**
+ * What a confirmed "Approve all" is over: the whole page, or one project
+ * (`name` null = a project the viewer may not name; `none` = No project).
+ */
+export type SweepScope =
+  { kind: "all" } | { kind: "project"; name: string | null; none: boolean };
+
 /** What the page hands the groups: how to draw a row and act on rows. */
 export interface ReviewGroupActions {
   /** The page's row (`ReviewListRow`), with its selection wired. */
@@ -94,6 +105,11 @@ export interface ReviewGroupActions {
   open: (row: ReviewRow) => void;
   /** Approve these rows in one batch (`proposals.batchApprove`). */
   keep: (rows: ReviewRow[]) => void;
+  /**
+   * Ask ONCE, plainly, before approving these rows, then run the same sweep
+   * (`keep`'s path): the page-level "Approve everything" and a project's.
+   */
+  confirmKeep: (rows: ReviewRow[], scope: SweepScope) => void;
   /** A batch is running. */
   busy: boolean;
   /** A row's decision drawn in place (How things work's diff layout). */
@@ -154,18 +170,28 @@ function CappedRows({
  * (`keepAllOf`, the session page's `sweepPlan` rule), or nothing when it
  * takes none. One request reads the bare verb, never "Approve all 1".
  */
-function KeepAllButton({
+export function KeepAllButton({
   verb,
   rows,
   actions,
   primary = true,
+  confirmScope,
+  label,
 }: {
   verb: string;
   rows: readonly ReviewRow[];
   actions: ReviewGroupActions;
   primary?: boolean;
+  /**
+   * Set: the press asks once before it sweeps (`actions.confirmKeep`) and
+   * takes every row the sweep rule takes, uncapped (the sweep sends them in
+   * calls of its own). Unset: the section's own "all" (`keepAllOf`).
+   */
+  confirmScope?: SweepScope;
+  /** The whole label, when the verb and the count are not it. */
+  label?: (n: number) => string;
 }) {
-  const keep = keepAllOf(rows);
+  const keep = confirmScope ? sweepAllOf(rows) : keepAllOf(rows);
   if (keep.rows.length === 0) return null;
   const n = itemCount(keep.rows);
   return (
@@ -175,13 +201,19 @@ function KeepAllButton({
       variant={primary ? "solid" : "flat"}
       startContent={<Check className="h-3.5 w-3.5" aria-hidden />}
       isDisabled={actions.busy}
-      onPress={() => actions.keep(keep.rows)}
+      onPress={() =>
+        confirmScope
+          ? actions.confirmKeep(keep.rows, confirmScope)
+          : actions.keep(keep.rows)
+      }
     >
-      {keep.left > 0
-        ? `${verb} ${n} of these`
-        : n === 1
-          ? verb
-          : `${verb} all ${n}`}
+      {label
+        ? label(n)
+        : keep.left > 0
+          ? `${verb} ${n} of these`
+          : n === 1
+            ? verb
+            : `${verb} all ${n}`}
     </Button>
   );
 }
@@ -594,11 +626,17 @@ function BlockSection({
   noneTitle,
   door,
   actions,
+  confirmScope,
+  count,
 }: {
   group: RowGroup;
   noneTitle: string;
   door?: ReactNode;
   actions: ReviewGroupActions;
+  /** Set (a project's): "Approve all" asks once first. */
+  confirmScope?: SweepScope;
+  /** Replaces the "N waiting · oldest …" words (a catalog line). */
+  count?: (n: number, age: string) => string;
 }) {
   const kinds = [...new Set(group.rows.map((r) => r.package))]
     .map(resolveReviewPackageLabel)
@@ -606,7 +644,21 @@ function BlockSection({
   return (
     <SectionCard
       title={group.title ?? noneTitle}
-      hint={metaLine(group.rows, kinds)}
+      hint={
+        count
+          ? [
+              count(
+                itemCount(group.rows),
+                oldestAt(group.rows)
+                  ? formatRelative(oldestAt(group.rows), { empty: "" })
+                  : ""
+              ),
+              kinds,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : metaLine(group.rows, kinds)
+      }
       actions={
         <div className="flex flex-wrap items-center justify-end gap-2">
           {door}
@@ -615,6 +667,7 @@ function BlockSection({
             rows={group.rows}
             actions={actions}
             primary={false}
+            confirmScope={confirmScope}
           />
         </div>
       }
@@ -627,19 +680,161 @@ function BlockSection({
   );
 }
 
+/**
+ * The page's "Approve everything": every row listed now, across the groups,
+ * through the one confirm and the one sweep. Always at the top once at least
+ * two things are eligible; the rows the filter and the session filter left
+ * out are not here, so they are never in it.
+ */
+export function ApproveEverything({
+  rows,
+  actions,
+}: {
+  rows: readonly ReviewRow[];
+  actions: ReviewGroupActions;
+}) {
+  const t = useT(CATALOGS);
+  if (sweepAllOf(rows).proposalIds.length < 2) return null;
+  return (
+    <div
+      data-approve-everything=""
+      className="mb-4 flex flex-wrap items-center justify-end gap-2"
+    >
+      <KeepAllButton
+        verb={t("sweep.everything")}
+        rows={rows}
+        actions={actions}
+        confirmScope={{ kind: "all" }}
+        label={() => t("sweep.everything")}
+      />
+    </div>
+  );
+}
+
+/** Group by Project: one section per project, "No project" last. */
+function ProjectSections({
+  rows,
+  names,
+  namesFailed,
+  actions,
+}: {
+  rows: ReviewRow[];
+  names: ReadonlyMap<string, string> | null;
+  namesFailed: boolean;
+  actions: ReviewGroupActions;
+}) {
+  const t = useT(CATALOGS);
+  const groups: ProjectGroup[] = projectGroups(rows, names);
+  return (
+    <div className="flex flex-col gap-4">
+      {namesFailed && groups.some((g) => !g.named) && (
+        <p role="status" className="px-1 text-[12px] text-foreground/65">
+          {t("project.namesUnread")}
+        </p>
+      )}
+      {groups.map((g) => (
+        <BlockSection
+          key={g.id ?? "none"}
+          group={{
+            ...g,
+            title:
+              g.id === null
+                ? t("project.none")
+                : (g.title ?? t("project.another")),
+          }}
+          noneTitle={t("project.none")}
+          count={(n, age) =>
+            age
+              ? t("project.waiting", { n, age })
+              : t("project.waitingNoAge", { n })
+          }
+          door={
+            g.id && g.named ? (
+              <Pill
+                exit={openIn({
+                  kind: "object",
+                  objectKind: "project",
+                  id: g.id,
+                })}
+                title={resolveObjectNoun("project")}
+              >
+                {t("project.open")}
+              </Pill>
+            ) : undefined
+          }
+          confirmScope={{
+            kind: "project",
+            name: g.id !== null && g.named ? g.title : null,
+            none: g.id === null,
+          }}
+          actions={actions}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function ReviewGroups({
   rows,
   groupBy,
   layoutOf,
   onLayout,
   actions,
+  projectNames = null,
+  projectNamesFailed = false,
 }: {
   rows: ReviewRow[];
-  groupBy: "package" | "work" | "agent" | "time";
+  groupBy: ReviewGroupBy;
   layoutOf: (pkg: ReviewPackage) => ReviewLayout;
   onLayout: (pkg: ReviewPackage, layout: ReviewLayout) => void;
   actions: ReviewGroupActions;
+  /** The viewer's own projects, by id (`projects.list`); null = not read. */
+  projectNames?: ReadonlyMap<string, string> | null;
+  projectNamesFailed?: boolean;
 }) {
+  return (
+    <>
+      <ApproveEverything rows={rows} actions={actions} />
+      <GroupsBody
+        rows={rows}
+        groupBy={groupBy}
+        layoutOf={layoutOf}
+        onLayout={onLayout}
+        actions={actions}
+        projectNames={projectNames}
+        projectNamesFailed={projectNamesFailed}
+      />
+    </>
+  );
+}
+
+function GroupsBody({
+  rows,
+  groupBy,
+  layoutOf,
+  onLayout,
+  actions,
+  projectNames,
+  projectNamesFailed,
+}: {
+  rows: ReviewRow[];
+  groupBy: ReviewGroupBy;
+  layoutOf: (pkg: ReviewPackage) => ReviewLayout;
+  onLayout: (pkg: ReviewPackage, layout: ReviewLayout) => void;
+  actions: ReviewGroupActions;
+  projectNames: ReadonlyMap<string, string> | null;
+  projectNamesFailed: boolean;
+}) {
+  if (groupBy === "project") {
+    return (
+      <ProjectSections
+        rows={rows}
+        names={projectNames}
+        namesFailed={projectNamesFailed}
+        actions={actions}
+      />
+    );
+  }
   if (groupBy === "time") {
     return (
       <section className="rounded-lg bg-foreground/[0.02] ring-1 ring-inset ring-foreground/10">
