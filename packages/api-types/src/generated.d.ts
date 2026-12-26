@@ -9553,6 +9553,18 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "sessions.room": readonly [
 		"channelId"
 	];
+	readonly "source.image": readonly [
+		"provider",
+		"kind",
+		"parentId",
+		"id"
+	];
+	readonly "source.live": readonly [
+		"provider",
+		"kind",
+		"parentId",
+		"cursor"
+	];
 	readonly "space.health": readonly [
 	];
 	readonly "surfaces.of": readonly [
