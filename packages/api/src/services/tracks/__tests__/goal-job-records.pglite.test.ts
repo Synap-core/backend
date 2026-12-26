@@ -94,13 +94,14 @@ const read = async (
   const goalId = randomUUID();
   await q(
     `insert into project_tracks (id, project_id, user_id, name, definition_snapshot, method_version, status, params, stage_history, metadata, created_at, updated_at)
-     values ($1, $2, $3, $1::text, $4::jsonb, '1', 'active', '{}'::jsonb, '[]'::jsonb, $5::jsonb, now(), now())`,
+     values ($1, $2, $3, $6, $4::jsonb, '1', 'active', '{}'::jsonb, '[]'::jsonb, $5::jsonb, now(), now())`,
     [
       goalId,
       own,
       OWNER,
       JSON.stringify(over.definitionSnapshot ?? {}),
       JSON.stringify(over.metadata ?? { job: JOB }),
+      `Goal ${goalId}`,
     ]
   );
   return jobRecords({ goalId, profileSlug, readerUserId: OWNER });
