@@ -1,18 +1,26 @@
+import type { Hold } from "./agent-personality-writes";
+
 /**
- * How an agent holds a personality, as the grid draws it: a filled dot for the
- * default, a ring for "can also be", each with its word.
+ * How an agent holds a personality: a filled dot for the default, a ring for
+ * "can also be", each with its word. The one mark for the personalities grid
+ * and a personality's agents rail. `none` draws nothing; `dim` is the grid's
+ * pending cell.
  */
 export function HoldMark({
   hold,
   word,
+  dim = false,
 }: {
-  hold: "default" | "also";
+  hold: Hold;
   word: string;
+  dim?: boolean;
 }) {
+  if (hold === "none") return null;
   return (
     <span
       data-hold={hold}
-      className="inline-flex items-center gap-2 whitespace-nowrap type-meta text-foreground/80"
+      title={word}
+      className={`inline-flex items-center gap-2 whitespace-nowrap type-meta text-foreground/80 ${dim ? "opacity-50" : ""}`}
     >
       <span
         aria-hidden

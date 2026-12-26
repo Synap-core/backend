@@ -42,6 +42,7 @@ import {
   type Hold,
 } from "../../../_lib/knowhow/agent-personality-writes";
 import { KNOWHOW_CATALOGS } from "../../../_lib/knowhow/copy";
+import { HoldMark } from "../../../_lib/knowhow/hold-mark";
 import {
   knowhowHref,
   livePersonalities,
@@ -545,32 +546,6 @@ function PartHead({ part }: { part: NonNullable<GridRow["part"]> }) {
       {!part.on && (
         <span className="type-label text-status-stale">{t("mark.off")}</span>
       )}
-    </span>
-  );
-}
-
-/** A filled dot for the default, a ring for "can also be", each with its word. */
-function HoldMark({
-  hold,
-  word,
-  dim,
-}: {
-  hold: Hold;
-  word: string;
-  dim: boolean;
-}) {
-  if (hold === "none") return null;
-  return (
-    <span
-      data-hold={hold}
-      title={word}
-      className={`inline-flex items-center gap-2 whitespace-nowrap text-foreground/80 ${dim ? "opacity-50" : ""}`}
-    >
-      <span
-        aria-hidden
-        className={`h-2.5 w-2.5 shrink-0 rounded-full ${hold === "default" ? "bg-foreground" : "ring-2 ring-inset ring-foreground"}`}
-      />
-      {word}
     </span>
   );
 }
