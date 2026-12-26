@@ -48,11 +48,11 @@ export const en = {
   "toName.failed": "Your answer was not saved.",
   "setup.fold": "Waits for your setup ({n})",
   "setup.needs": "Waits for: {needs}",
-  "setup.finish": "Once it is there, update here to finish.",
+  "setup.finish":
+    "Once {n, plural, one {it is} other {they are}} there, update here to finish.",
   "setup.mark": "Waits for your setup",
   "setup.readyMark": "Ready to finish",
   "setup.readySummary": "Everything it needed is set up.",
-  "setup.readyBar": "Finishes the space.",
   "setup.summary":
     "Everything is installed except what needs {n, plural, one {this account} other {these accounts}}.",
   "setup.heading": "Finish the setup",
@@ -60,13 +60,12 @@ export const en = {
   "setup.done": "Finished",
   "setup.waits": "Waits for:",
   "setup.unchecked":
-    "The pod could not check whether this is there; if it is, update here to finish:",
+    "The pod could not check whether {n, plural, one {this is there; if it is} other {these are there; if they are}}, update here to finish:",
   "setup.open": "Set up {name}",
   "setup.there": "What it waited for is there now: update to finish.",
   "stopped.mark": "Not finished",
   "stopped.summary":
     "Updating again finishes it {edits, select, replaced {and keeps your edits, except in what is listed as replaced or as following the template} unread {but may replace some of your edits: a space could not be read, so what it replaces there is not known} other {and keeps your edits}}.",
-  "setup.bar": "Finishes the space, once that is set up.",
   "mark.choice": "Your edit and a catalog change",
   "mark.consent": "Changes your records",
   "mark.review": "Ready",
@@ -372,11 +371,11 @@ export const fr: Catalog<typeof en> = {
   "toName.failed": "Votre réponse n’a pas été enregistrée.",
   "setup.fold": "En attente de votre configuration ({n})",
   "setup.needs": "En attente de : {needs}",
-  "setup.finish": "Une fois fait, mettez à jour ici pour terminer.",
+  "setup.finish":
+    "Une fois {n, plural, one {qu’il est là} other {qu’ils sont là}}, mettez à jour ici pour terminer.",
   "setup.mark": "En attente de votre configuration",
   "setup.readyMark": "Prêt à terminer",
   "setup.readySummary": "Tout ce qu’il lui fallait est configuré.",
-  "setup.readyBar": "Termine l’espace.",
   "setup.summary":
     "Tout est installé, sauf ce qui a besoin de {n, plural, one {ce compte} other {ces comptes}}.",
   "setup.heading": "Terminer la configuration",
@@ -384,13 +383,12 @@ export const fr: Catalog<typeof en> = {
   "setup.done": "Terminé",
   "setup.waits": "En attente de :",
   "setup.unchecked":
-    "Le pod n’a pas pu vérifier si ceci est déjà là ; si oui, mettez à jour ici pour terminer :",
+    "Le pod n’a pas pu vérifier {n, plural, one {s’il est déjà là} other {s’ils sont déjà là}} ; si oui, mettez à jour ici pour terminer :",
   "setup.open": "Configurer {name}",
   "setup.there": "Ce qu’il attendait est là : mettez à jour pour terminer.",
   "stopped.mark": "Pas terminé",
   "stopped.summary":
     "Une nouvelle mise à jour le termine {edits, select, replaced {et garde vos modifications, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {mais peut remplacer certaines de vos modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {et garde vos modifications}}.",
-  "setup.bar": "Termine l’espace, une fois que c’est configuré.",
   "mark.unreadable": "Vérification impossible",
   "mark.current": "À jour",
   "count.both": "{n, plural, one {# à choisir} other {# à choisir}}",

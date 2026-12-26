@@ -1054,12 +1054,13 @@ function SetupNeeds({
         <>
           {t("setup.waits")} {doors(missing)}
           {missing.length > 0 && others.length > 0 && ", "}
-          {others.join(", ")}. {t("setup.finish")}{" "}
+          {others.join(", ")}.{" "}
+          {t("setup.finish", { n: missing.length + others.length })}{" "}
         </>
       )}
       {unchecked.length > 0 && (
         <>
-          {t("setup.unchecked")} {doors(unchecked)}.
+          {t("setup.unchecked", { n: unchecked.length })} {doors(unchecked)}.
         </>
       )}
     </>
@@ -1140,7 +1141,7 @@ function DecisionBar({
         : decision.blocked === "records"
           ? t("bar.records")
           : nothingButSetup(plan)
-            ? t(setupIsThere(plan) ? "setup.readyBar" : "setup.bar")
+            ? null
             : isWholePackage(plan)
               ? t(
                   [plan, ...(plan.spaces ?? [])].some((s) => s.choices?.length)
@@ -1180,9 +1181,11 @@ function DecisionBar({
           {failedWhy ?? t("apply.failed")}
         </p>
       )}
-      <p aria-live="polite" className="text-[12.5px] text-foreground/80">
-        {line}
-      </p>
+      {line && (
+        <p aria-live="polite" className="text-[12.5px] text-foreground/80">
+          {line}
+        </p>
+      )}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {/* "Stop updates" detaches rows; a space or capability has none. */}
         {!isWholePackage(plan) && (

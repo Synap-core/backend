@@ -183,7 +183,7 @@ it("a space that waits for a key says which, and is finished from here", async (
   h.plan = { ...plan([]), waitsForSetup: ["Apify API token", "Google"] };
   await draw();
   expect(box.textContent).toContain(
-    "Waits for: Apify API token, Google. Once it is there, update here to finish."
+    "Waits for: Apify API token, Google. Once they are there, update here to finish."
   );
   await press(/^Update/);
   expect(h.sent).toMatchObject([{ slug: "crm", expectedVersion: "h-2" }]);
