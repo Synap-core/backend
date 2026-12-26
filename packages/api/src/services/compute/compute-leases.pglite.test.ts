@@ -107,6 +107,7 @@ const provisionSkill: ResolvedSkillRow = {
   executionMode: "sync",
   intent: "provision_compute",
   inputMap: null,
+  liveSource: false,
 };
 
 const releaseSkill: ResolvedSkillRow = {
@@ -119,6 +120,7 @@ const releaseSkill: ResolvedSkillRow = {
   executionMode: "sync",
   intent: "release_compute",
   inputMap: null,
+  liveSource: false,
 };
 
 const start = (params: Record<string, unknown>, proposalId?: string) =>

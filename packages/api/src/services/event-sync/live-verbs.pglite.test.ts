@@ -156,7 +156,6 @@ describe("refuseLiveSourceVerb", () => {
 
   it("lets any other verb through", () => {
     expect(refuseLiveSourceVerb({ liveSource: false }, undefined)).toBeNull();
-    expect(refuseLiveSourceVerb({}, undefined)).toBeNull();
   });
 });
 

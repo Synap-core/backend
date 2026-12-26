@@ -7277,10 +7277,13 @@
                   },
                   "required": ["itemLimit", "windowDays"]
                 },
+                "firstImportContinues": { "type": "boolean" },
                 "connectionId": { "type": "string" },
                 "workspaceId": { "type": ["string", "null"] },
                 "kind": { "type": "string" },
                 "enabled": { "type": "boolean" },
+                "paused": { "type": "boolean" },
+                "mode": { "type": "string", "enum": ["live"] },
                 "profileSlugs": {
                   "type": "array",
                   "items": { "type": "string" }

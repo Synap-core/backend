@@ -360,6 +360,7 @@ const run = (
       executionMode: "sync",
       intent: null,
       inputMap: null,
+      liveSource: false,
     },
     args,
     asAgent
