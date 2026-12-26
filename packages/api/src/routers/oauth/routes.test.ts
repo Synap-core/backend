@@ -195,6 +195,13 @@ vi.mock("@synap/database", async () => {
   };
 });
 
+// Whether the person holds access to the pod is read for real on PGlite in
+// services/pod-app.invariants.pglite.test.ts; everyone here does.
+vi.mock("@synap/database/person-devices", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/database/person-devices")>()),
+  personHoldsPodAccess: async () => true,
+}));
+
 // The key service /revoke reads and revokes through. Backed by `store.keys`
 // so a revoke is OBSERVABLE (the key's status flips), not merely a spy call.
 const revokeSpy = vi.fn();

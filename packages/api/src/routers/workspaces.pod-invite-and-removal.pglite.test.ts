@@ -436,6 +436,19 @@ describe("removeFromPod ends pod access (0357)", () => {
     expect(h.deleteIdentitySessions).not.toHaveBeenCalled();
   });
 
+  it("a removed person whose space still names them its owner loses their keys and sessions all the same", async () => {
+    const id = randomUUID();
+    await podInvitedPerson(id);
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Theirs', $2, '{}'::jsonb)`,
+      [randomUUID(), id]
+    );
+    expect(await activeKeys(id)).toBe(2);
+    await as(WS_ADMIN).removeFromPod({ userId: id });
+    expect(await activeKeys(id)).toBe(0);
+    expect(h.deleteIdentitySessions).toHaveBeenCalledWith({ id });
+  });
+
   it("a new pod invite lets a removed person back in", async () => {
     const id = randomUUID();
     await podInvitedPerson(id);

@@ -1595,7 +1595,10 @@ export const inviteProcedures = {
           // keeps the key list and "signed in on N devices" equal to it. A key
           // acting FOR them (`linked_user_id`) is theirs as much as one they
           // own.
-          if (!hasActivePodAccess(await readPodUserAccess(input.userId, db))) {
+          // Their last SEAT is gone: a space they still own by `owner_id` alone
+          // is not counted here, so removing a co-owner still ends their keys.
+          const left = await readPodUserAccess(input.userId, db);
+          if (!hasActivePodAccess({ ...left, workspaceScopes: [] })) {
             // Before the keys: an app they are signed in to would otherwise
             // refresh its way to a new one, now or once they are back.
             await revokePersonAppRefreshTokens(input.userId);
