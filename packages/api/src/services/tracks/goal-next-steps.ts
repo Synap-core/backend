@@ -211,7 +211,7 @@ function subjectOf(s: Startable): string | null {
 function recordFirst(s: Startable, projectId: string): string {
   if (!noRecord(s) || !s.needsRecord) return "";
   const record = s.playbook.record!;
-  return ` FIRST: you see no ${record.kind} in this project, and this playbook starts on one. ${recordFirstWords({ ...record, projectId })}`;
+  return ` FIRST: you see no ${record.kind} in this project, and this playbook starts on one. ${recordFirstWords({ ...record, projectId, inGoal: true })}`;
 }
 
 /**

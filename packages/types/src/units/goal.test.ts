@@ -494,6 +494,31 @@ describe("deriveGoalCriteria — one mark per criterion", () => {
     expect(later("fail", "judge", true).mark).toBe("not_met");
   });
 
+  it("a later grade that could not tell takes no yes back, nor hides a fail that did; an operation asks anew", () => {
+    const accepted: GoalCriterionAcceptance = {
+      decision: "accepted",
+      by: "user-1",
+      at: T1,
+    };
+    const claim = row("tone", "pass", "judge", T0, "model-x");
+    const fail = row("tone", "fail", "capability", T2, "measure.check");
+    const cannotTell = (at: string) =>
+      row("tone", "unmeasured", "capability", at, "measure.check");
+    const goal = { ...judged, acceptance: accepted };
+    const marked = (evaluations: ReturnType<typeof row>[], operation = false) =>
+      deriveGoalCriteria([goal], [run({ evaluations })], {
+        judgeId: "user-1",
+        operation,
+      })[0]!.mark;
+    const later = "2026-12-31T08:00:00.000Z";
+    expect(marked([claim, cannotTell(T2)])).toBe("met");
+    // Decided on an outside fact, with no grade before it.
+    expect(marked([cannotTell(T2)])).toBe("met");
+    expect(marked([claim, fail])).toBe("not_met");
+    expect(marked([claim, fail, cannotTell(later)])).toBe("not_met");
+    expect(marked([claim, cannotTell(later)], true)).toBe("not_met");
+  });
+
   it("sent back: stands until a NEWER claim reopens review", () => {
     const back: GoalCriterionAcceptance = {
       decision: "changes_asked",

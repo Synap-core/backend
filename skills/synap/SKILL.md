@@ -45,7 +45,7 @@ The user's Synap pod: source of truth. Tool names below are stems; your door may
 
 1. **Recall first.** `get_*` a known id, else `ask`, before you create.
 2. **`proposed` is success**: it waits for the person, else it is done; never retry; hand over `reviewSetUrl`.
-3. **First ask yourself: which thing is this about, what state is it in, what is the next state?** Reuse. One small thing: start it. A project, a goal or several works: show the plan, wait for one yes, file it (`from-intent`). Multi-step work: `start_session`; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) and any refusal name your next move.
+3. **First ask yourself: which thing is this about, what state is it in, what is the next state?** A wish: `match_playbooks`. Work asked for: start what fits. A question or mention: name it, wait. A goal (TRACK), project, or what runs by itself: one yes first (`from-intent`); `list_tracks`, else `start_track`. Work: `start_session` + `trackId`. Its reply (`workLoop`) names your next move.
 
 **One space per main thing**; projects use it (`file_into_project`, `project_use_workspace`).
 
@@ -379,6 +379,8 @@ Load: `system/synap/from-intent`.
 
 The four layers (data, displays, engine, sources), their order and the display offer every new object gets: `system/synap/layers`. Read it first.
 
+**Something to do or to reach? Look for the ready one first:** `synap_match_playbooks` with the person's words lists the goal templates and playbooks this pod already has. Take the one that fits by the rule of §2: work they asked for starts, a goal or a project waits for one yes. Write your own only when none fits, and say so.
+
 Before the first write, name the layer in one word, then take its door. Most requests are not a new area at all, and the wrong layer is how a view gets faked as a note or a capability as a view. On a key that lists the starter tools only, `synap_load_skill` the group in brackets first.
 
 | Layer          | The user wants…                                                                                                  | Door                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -506,7 +508,7 @@ A **goal** is a _track_ in every tool and field name (`synap_start_track`, `trac
 
 **A goal steers; its sessions verify.** Start each session with the `goalCriterionKeys` it works on: without the goal's key a pass does nothing for the goal (a planned session cannot name them: add them with `update_session` once it exists). A session that passes a criterion CLAIMS it; the judge accepts or sends it back — never accept your own claim. Report a lasting goal's number with `synap_update_track` `kpi: { current }`: a STATED value, stamped with when and by whom — never invent a measurement. Reaching the target nudges the person to re-aim it or close the goal; never change the target or close the goal yourself. A goal grants no access: its agent works where its person is a member. Pause, resume, close (`completed` + a `verdict`) or drop (`archived`, with a `verdict` saying why) it with `synap_set_track_status`, sending `expectedStatus` = the status you read (`conflict` = someone moved it: re-read, decide again); your close is a proposal the person approves. Goal writes are governed: `proposed` is success. Installing a pack onto a project does **not** start goals — start each one.
 
-**Goal templates.** A playbook with `scope: "project"` and no stages is a goal template: `synap_start_track` with its `playbookId` and `params` copies its end state and its 2 to 5 checks onto the goal. The goal keeps no method, so work in it is an ordinary session with `trackId`. Offer one when it fits; a goal needs none.
+**Goal templates.** A playbook with `scope: "project"` and no stages is a goal template: `synap_start_track` with its `playbookId` and `params` copies its end state and its 2 to 5 checks onto the goal. The goal keeps no method, so work in it is an ordinary session with `trackId`. `synap_match_playbooks` finds it: when it fits, show it and start it after one yes (§2), before you write a goal by hand. No project yet? Pass `newProject` instead of `projectId`: the project and its goal are one review. More of a goal that was reached ("now five more") is a new goal from the same template with a new number (`synap_list_tracks` says which: `startAgain`).
 
 **Legacy only: goals with steps.** A goal started from a project-scoped playbook that HAS stages has re-enterable stages. Work a stage with `synap_start_stage_session` (`trackId`, optional `stageKey`); never `synap_advance_track` without the user — advancing returns an `offer` (show it, start it only on a yes). Do not create new ones: put no stages on a goal.
 
@@ -546,8 +548,6 @@ A pathway is not a new object. It is a lens: a goal (`workKind: "pathway"`), a r
 - A decision with a date: `answerBy`. When it passes, the `defaultOption` applies only if the PERSON set it; a default an agent set only reminds them. So propose `answerBy` and the `recommendedOption`, and leave `defaultOption` to the person.
 
 **Milestones are measured, never typed.** A criterion on a number the pod can count runs `measure.check`: `"check": { "kind": "capability", "capability": "measure.check", "params": { "op": "entities.list", "params": { "profileSlug": "company", "facetSlug": "investor" }, "threshold": 40 } }`. The ops are `entities.list`, `lifecycle.board`, `lifecycle.throughput` and `attention.count`; `comparator` is `gte` unless you say otherwise. The kind and role it counts must exist (`synap_list_profiles`). The pod counts as the session's owner and keeps the number as evidence.
-
-**Checks met by facts, not by you.** When the proof is something the pod records itself, declare `"check": { "kind": "capability", "capability": "session.facts", "params": { "fact": "gate" } }` instead of leaving it to the AI judge. The facts: `gate` (a devbox job of this session green on the commit, `job` names one; or the pull request's required checks), `negative_control` (`<job>-neg` red beside its green `<job>`), `checks` (required checks green on the newest commit), `merged` (into the default branch), `live` (a deploy contains it), `links` (child sessions). `outputKey` narrows it to one pull request. It passes by itself when the run, merge or deploy is recorded, even after two failed tries; no report yet is never a fail. Posting evidence cannot do that. Declare it from the start: changing a spent check into a fact does not reopen it.
 
 **Declare the person's part only when a step can start.** In the 21 Nov 2026 test, a step a year away topped the person's needs-you because it declared, at plan time, an output owed by the person (`owner: "human"`, "Term sheet"). A planned step owes nothing, but the day it starts, every slot it declared for the person shows at once, often before anyone knows what to ask. So: on later steps, keep outputs agent-owned or leave them undeclared, and add the person's part with `synap_update_session` `outcomes` when the step starts.
 
@@ -682,12 +682,22 @@ Return `lost` for every permanent refusal. Throw ONLY for a transient fault (a l
   via: { link: "subject" },
   do: { effect: "notify", notification: "invoice.sent" }, // its notice: registerReactionNotice
   order: 40,
+  area: "things", // the rule lives in built-ins/<area>.ts
   source: "built_in",
   enabled: true,
 }
 ```
 
 `do` is one `ReactionDo` (packages/jobs/src/utils/reactions.ts). A fact rule hears only a catalogued `fact` that reaches the fan-out, owed `"full"`, acts on the fact's subject (`via: { link: "subject" }`) and takes an explicit-target effect (`notify`, `resume`, `close_ask`, `run_flow`, `start_playbook`, `create_next_occurrence`): a fact has no `from` or `to`. A rule's move fires further rules only when it says `chains: true`, and never deeper than the chain cap (`MAX_REACTION_DEPTH`, the same cap as automations): a person's loop stops there. A STRUCTURAL follow-up (a stage's work moving its thing, a roll-up closing its parent) is heard with `hearsUnchained: true`, for acts only; never raise the cap to reach it. A move into done or lost is proposed unless `terminal: "apply"` says why it is safe.
+
+Hard rules (one path, W1):
+
+- A reaction is a declared rule in `BUILT_IN_REACTIONS`, in its area's file. Never a new `registerReactor` (ratchet).
+- Its effect writes through a listed door and is safe on a second delivery (re-read or claim; a delivered-twice test proves it).
+- A rule hears a status move or a fact owed `"full"`. If the door still fires and forgets, make it owe the fact first.
+- A reaction runs a job later. Handle what may have happened in between (an answer, a second move): order never loses an event.
+- Converting a reactor keeps its parity: `alwaysOn` if it could not be paused, `underChainGuard: false` if it ran at any depth.
+- A clock is a Wait, never a new timer or poll. Every door that fires one slot shares one claim and a compare-and-set.
 
 ### Ask the person: the one question door
 
@@ -3862,7 +3872,7 @@ An `ask` is HOW the person answers a human-owned slot or a question: one tap ins
 
 **What asking costs.** Each reply that files a question says it in `askCost`: `openInSession` against `openPerSessionCap` (3) and `askedTodayByAgent` against `perAgentPerDayCap` (8). Past either soft cap a routine question is folded under your oldest open one (the reply says "Folded under …"): the person sees it once that one is answered or closed. Once 3 of your questions in a session were declined or lapsed, your next question there is refused, whatever the door: post ONE summary in the session's room instead (`synap_post_message`, kind `update`: what you tried, what is blocked, what you need). Your work stays yours and the session stays open. A commitment is never folded, parked or stopped: it is the person's step.
 
-Where asks go: a `:::synap-ask` block in a document (`synap_create_document` with no `attachTo`, or `synap_update_document`: that door files the question; the reader draws it; an unsent one is explained, and every other door refuses it), an `owner:'human'` slot on `start_session` / `update_session` (and on playbook stages), `synap_ask_person` for one question, `synap_post_message` with kind `question` + `slotLabel`. One door: each files the same owed question, through the same checks. How answers come back and how to wait: `system/synap/focus-sessions`.
+Where asks go: a `:::synap-ask` block in a document (`synap_create_document` with no `attachTo`, or `synap_update_document`: that door files the question; the reader draws it; an unsent one is explained, and every other door refuses it), an `owner:'human'` slot on `start_session` / `update_session` (and on playbook stages), `synap_ask_person` for one question, `synap_post_message` with kind `question` + `slotLabel`. One door: each files the same owed question, through the same checks. To change a question you already asked, send the new `ask` on the same outcome (update_session outcomes, or post_message with the same slotLabel, which edits the open card); never restate it in an update. How answers come back and how to wait: `system/synap/focus-sessions`.
 
 **Blockers** (a slot that holds a THING up, e.g. a lead that cannot move to Contacted). Three optional fields on the same outcome: `blocks: {entityId?, to?}`, the thing (default: the session's subject) and the status it cannot reach yet (a status key; default: its next status). The thing stays in its column, marked blocked; it never moves to a "blocked" status. `blockerKey`, the blocker's short snake_case name (`not_connected`, `^[a-z][a-z0-9_]{0,63}$`) so repeats can be counted. `clearedBy`, what clears it, exactly ONE of `{answer: true}` (the person's answer), `{intent: "request_connection"}`, `{playbookId: "<uuid>"}`, `{capability: "<id>"}`. A person's owed slot already blocks the session's subject; an agent's slot blocks only when it declares `blocks`. When the person answers, a blocker their answer clears goes; one cleared by an intent, playbook or capability stays until that run delivers.
 

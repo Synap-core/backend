@@ -167,6 +167,22 @@ describe("synap_get_thread_context fits under the cap", () => {
     expect(parsed.fit).toBeUndefined();
   });
 
+  it("what the caller typed is theirs; what they sent through their own account stays fenced", async () => {
+    const mine = {
+      ...room(1, 10)[0]!,
+      role: "user",
+      authorType: "human",
+      userId: CALLER,
+      routedTeammateId: null as unknown as string,
+      direction: null,
+    };
+    const sent = { ...mine, role: "assistant", direction: "outbound" };
+    const { body } = await read([mine, sent]);
+    const [typed, mail] = JSON.parse(body).messages;
+    expect(typed.content).toBe(mine.content);
+    expect(mail.content).toMatch(/untrusted/i);
+  });
+
   it("a message over the clip keeps its start, says so, and stays fenced", async () => {
     const { body } = await read(room(1, 30_000));
     const [m] = JSON.parse(body).messages;
