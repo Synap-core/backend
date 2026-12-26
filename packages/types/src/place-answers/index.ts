@@ -68,6 +68,8 @@ function roleDefault(role: AnsweringRole, act: RoleAct): RoleAnswer | null {
       return null;
     case "space:admin":
     case "space:editor":
+      // Deleting is to go ahead too (founder, 25 Dec 2026, decision c941f5e8),
+      // as the last switch: the owner is first shown who gains it.
       return act === "record.delete" ? "asks_first" : "goes_ahead";
     case "space:viewer":
       return "asks_first";
