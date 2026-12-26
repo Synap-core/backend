@@ -576,7 +576,9 @@ function LabCard({ view }: { view: PodUpdatesView }) {
             </div>
 
             <div className="flex flex-col gap-1">
-              <p className="type-caption text-foreground">{t(lab.summaryKey)}</p>
+              <p className="type-caption text-foreground">
+                {t(lab.summaryKey)}
+              </p>
               {lab.channelLine && (
                 <p className="type-meta text-foreground/65">
                   {t(`lab.channel.${lab.channelLine}`)}
