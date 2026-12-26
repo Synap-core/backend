@@ -4,7 +4,7 @@
  * rejection is; a reopen moves back to pending, so it is no decision and its
  * bell row stays. (Moved here from apply-approval's inline path: B3.)
  *
- * W1 S2: the reactor became the rule `builtin:decided-proposal-settles`; a
+ * The settle is the rule `builtin:decided-proposal-settles`; a
  * move reaches it as the reactions job hands it over (its plan, then its
  * apply), no longer as a fan-out payload. Same assertions.
  */

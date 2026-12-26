@@ -98,6 +98,10 @@ import {
   reconcileLiveConnections,
   setConnectionKeepSyncing,
 } from "../services/capabilities/capability-nango-sync.js";
+import {
+  cancelConnectionReplacements,
+  requestConnectionReplacement,
+} from "../services/capabilities/connection-replacement.js";
 import { removeKeySource } from "../services/capabilities/capability-connections.js";
 import { resolveCapabilityNangoProviderKeys } from "../services/capabilities/capability-provider-resolution.js";
 import { refreshUnreadConnectionScopes } from "../services/capabilities/connection-scopes.js";
@@ -665,6 +669,12 @@ export const connectorsRouter = router({
           cpUrl: z.string().url().optional(),
           /** Restrict session to a single provider (skips Nango picker). */
           providerId: z.string().min(1).optional(),
+          /**
+           * RECONNECT: the caller's connection (broker id) this session
+           * replaces. It is revoked once the new one appears; every other
+           * account stays. Omitted = the session ADDS an account.
+           */
+          replaces: z.string().min(1).optional(),
           /** Workspace context for metadata (optional, defaults to user's primary workspace). */
           workspaceId: z.string().optional(),
           /** Answer this owed `provide` (connection) ask with the new connection. */
@@ -713,6 +723,35 @@ export const connectorsRouter = router({
         }
       }
 
+      // A reconnect is pinned to the replaced account's own provider.
+      let replacing: SyncConnectorConnection[] | null = null;
+      if (input?.replaces) {
+        const listed = await broker.listConnectionsResult(ctx.userId);
+        if (!listed.ok) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: `Could not verify the connection (${listed.reason}): ${listed.error}`,
+          });
+        }
+        const own = listed.connections.find(
+          (c) => c.connectionId === input.replaces
+        );
+        if (!own) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Connection not found",
+          });
+        }
+        if (effectiveProvider !== "*" && effectiveProvider !== own.provider) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "That connection is for another service.",
+          });
+        }
+        effectiveProvider = own.provider;
+        replacing = listed.connections;
+      }
+
       let session: Awaited<ReturnType<ConnectionBroker["createSession"]>>;
       try {
         session = await broker.createSession(
@@ -739,6 +778,21 @@ export const connectorsRouter = router({
           message:
             "Could not start a connection session. A pod admin needs to check that the integration is fully configured.",
         });
+      }
+      if (replacing) {
+        // The replaced account needs its registry row to carry the request.
+        await reconcileLiveConnections(ctx.userId, replacing);
+        await requestConnectionReplacement(
+          ctx.userId,
+          input!.replaces!,
+          replacing
+        );
+      } else {
+        // Adding an account: an abandoned reconnect must not claim it.
+        await cancelConnectionReplacements(
+          ctx.userId,
+          effectiveProvider === "*" ? undefined : effectiveProvider
+        );
       }
       if (answerFor) {
         await recordProvideConnectIntent({
@@ -794,7 +848,10 @@ export const connectorsRouter = router({
           message: outcome.error,
         });
       }
-      return { success: true };
+      return {
+        success: true,
+        ...(outcome.alreadyGone ? { alreadyGone: true as const } : {}),
+      };
     }),
 
   /**

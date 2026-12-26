@@ -15,7 +15,7 @@ import {
 } from "../focus-sessions/grade-ended-run.js";
 import { readEffectTarget } from "./effect-targets.js";
 
-export const gradeEndedRunEffect: TargetedEffect<"grade_ended_run"> = {
+const gradeEndedRunEffect: TargetedEffect<"grade_ended_run"> = {
   key: "grade_ended_run",
   async planFor(target, _params, source) {
     if (target.subjectType !== "focus_session") return null;

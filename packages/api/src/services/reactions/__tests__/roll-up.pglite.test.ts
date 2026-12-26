@@ -402,8 +402,7 @@ beforeEach(async () => {
   resetReactionEffectsForTests();
   registerReactionSource(relationReactionSource);
   registerReactionEffect(rollUpReactionEffect);
-  // W1 S2's built-ins hear these moves too; their effects are not under
-  // test here (`inert-proposal-rules.ts`).
+  // The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
   registerInertProposalRules();
   await declare(POST, CAMPAIGN, null);
   await declare(CAMPAIGN, SERIES, null);

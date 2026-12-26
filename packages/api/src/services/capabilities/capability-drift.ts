@@ -37,7 +37,11 @@ import {
   type BoxDeclaration,
 } from "../box-runs/box-spec.js";
 import { paramPlaceholderTokens } from "../_shared/interpolate.js";
-import { pickComputerSpec } from "@synap-core/types/capability-manifest";
+import {
+  pickComputerSpec,
+  toolAuthMethods,
+  type CapabilityAuthToolSource,
+} from "@synap-core/types/capability-manifest";
 import {
   isBroadUrlPattern,
   isValidUrlPattern,
@@ -86,6 +90,12 @@ export function canonicalJson(value: unknown): string {
  * teaching the comparator a new field invalidates every stamp it ever wrote and
  * every pod re-diffs exactly once. Absent (legacy) = pre-versioned = re-diff.
  *
+ * v20 = v19 + the tool row's `description` and its ways to connect (each
+ *      method's `credentialRef` and label, on the way rows) via
+ *      `capabilityToolDeclarationDrift`. Before it, a template that only moved
+ *      a way to another credential (github's `nango://github` to
+ *      `code-host://github`) diffed clean, got stamped, and the pod kept the
+ *      old credential.
  * v19 = v18 + `metadata.media` (the outside media a verb DECLARES it hands
  *      back — see `declaredMediaOutput`; the run seam in
  *      `execute-capability.ts` holds those bytes as pod files through the one
@@ -191,7 +201,7 @@ export function canonicalJson(value: unknown): string {
  * v2 = the ten `PROJECTED_SKILL_FIELDS` + the projected verb catalog (intent).
  * v1 (never written) = the original providerSpec/parameters/code/description.
  */
-export const DRIFT_COMPARATOR_VERSION = 19;
+export const DRIFT_COMPARATOR_VERSION = 20;
 
 /**
  * Do the computer blocks a definition declares differ from the ones stored on
@@ -1089,6 +1099,73 @@ export function capabilityToolMergeDrift(
       );
     });
     if (differs) drifted.push(tool.name);
+  }
+  return { drifted };
+}
+
+/** A way row of an installed tool (`tool-methods.ts`): `methodOf` = its anchor. */
+export interface InstalledToolWayRow {
+  methodOf: string | null;
+  authMethod: string | null;
+  credentialRef: string | null;
+  metadata?: unknown;
+}
+
+/**
+ * Drift on what a re-apply OVERWRITES from a tool's declaration: the tool row's
+ * `description`, and per declared method the way row's `credentialRef` and
+ * label (matched by `methodOf` + the method key; a missing way row is drift).
+ * A `credentialRef` naming one of the template's own `vault[].ref`s is not
+ * compared: install stores the created `vault://<id>` in its place. A value
+ * carrying a `{{param}}` is not compared either (interpolated at install).
+ */
+export function capabilityToolDeclarationDrift(
+  installedToolRows: Array<{
+    id: string;
+    name: string;
+    description?: string | null;
+  }>,
+  installedWayRows: InstalledToolWayRow[],
+  definition: {
+    tools?: ReadonlyArray<
+      CapabilityAuthToolSource & { name?: unknown; description?: unknown }
+    >;
+    vault?: ReadonlyArray<{ ref: string }>;
+  }
+): { drifted: string[] } {
+  const vaultRefs = new Set((definition.vault ?? []).map((v) => v.ref));
+  const templated = (v: string | null) => !!v && v.includes("{{");
+  const drifted: string[] = [];
+  for (const tool of definition.tools ?? []) {
+    if (typeof tool.name !== "string" || tool.name.includes("{{")) continue;
+    const rows = installedToolRows.filter((r) => r.name === tool.name);
+    if (rows.length === 0) continue;
+    const description = tool.description;
+    const descriptionDiffers =
+      typeof description === "string" &&
+      !templated(description) &&
+      !rows.some((r) => r.description === description);
+    const ids = new Set(rows.map((r) => r.id));
+    const ways = installedWayRows.filter(
+      (w) => w.methodOf && ids.has(w.methodOf)
+    );
+    const waysDiffer =
+      tool.methods !== undefined &&
+      toolAuthMethods(tool).some((m) => {
+        if (!m.credentialRef) return false;
+        const way = ways.find((w) => w.authMethod === m.key);
+        if (!way) return true;
+        const label =
+          (way.metadata as { authMethod?: { label?: string | null } } | null)
+            ?.authMethod?.label ?? null;
+        if (!templated(m.label) && label !== m.label) return true;
+        return (
+          !vaultRefs.has(m.credentialRef) &&
+          !templated(m.credentialRef) &&
+          way.credentialRef !== m.credentialRef
+        );
+      });
+    if (descriptionDiffers || waysDiffer) drifted.push(tool.name);
   }
   return { drifted };
 }
