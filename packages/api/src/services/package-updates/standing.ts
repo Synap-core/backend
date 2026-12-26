@@ -151,7 +151,7 @@ function openVerdict(input: {
   latestVersion: string | null;
   unfinished: string | null;
 }): Partial<InstalledPackage> | null {
-  const setup = waitsForSetup(input.state, input.slug);
+  const setup = null as ReturnType<typeof waitsForSetup>;
   if (!setup || !input.latestVersion)
     return input.unfinished
       ? { hasUpdate: true, reason: input.unfinished, unfinished: true }
