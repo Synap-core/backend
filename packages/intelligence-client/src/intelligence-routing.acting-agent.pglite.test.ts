@@ -199,4 +199,25 @@ describe("IS turn acting identity — the person's one personal AI (decision 6b4
     expect(await actingAgent(human)).toBe(mine);
     expect(await actingAgent(human)).not.toBe(theirs);
   });
+
+  it("a read the caller already started is THE read: awaited, no second lookup, nothing created", async () => {
+    const human = randomUUID();
+    const started = Promise.resolve("caller-read-agent");
+    const out = await resolveIntelligenceService({
+      userId: human,
+      personalAgentUserId: started,
+    });
+    expect(out.agentUserId).toBe("caller-read-agent");
+    expect(await personalAgentsOf(human)).toEqual([]); // the resolver made none of its own
+  });
+
+  it("a caller's read that found nothing means no agent, and still creates none", async () => {
+    const human = randomUUID();
+    const out = await resolveIntelligenceService({
+      userId: human,
+      personalAgentUserId: Promise.resolve(undefined),
+    });
+    expect(out.agentUserId).toBeUndefined();
+    expect(await personalAgentsOf(human)).toEqual([]);
+  });
 });
