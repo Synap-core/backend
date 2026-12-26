@@ -106,6 +106,8 @@ export const vocabularySentencesEn = {
   "vocabulary.title.noVerb": "Request: {Obj}",
   "vocabulary.title.noVerb.named": 'Request: {Obj} "{name}"',
   "vocabulary.title.lead": "{verb}: {name}",
+  // A name that alone does not say what it is ("Goal: Train twice a week").
+  "vocabulary.nameWithKind": "{Obj}: {name}",
   // A capability asked for one of the person's computers
   // (`buildInstallationTitle`): what, and on which computer.
   "vocabulary.title.onComputer": '{verb} "{name}" on {computer}',

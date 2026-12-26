@@ -44,6 +44,8 @@ import {
   type LensRow,
 } from "@synap-core/types/lens";
 import { needsYouRows } from "@synap-core/types/needs-you";
+import type { Locale } from "@synap-core/types/i18n";
+import { nameWithKind } from "@synap-core/types/vocabulary";
 import { askTextRestates, type Ask } from "@synap-core/types/ask";
 import {
   REVIEW_PACKAGE_ORDER,
@@ -283,6 +285,8 @@ export interface ReviewRow {
   who: string | null;
   /** Where — a space, project or session name, or an access request's origin. */
   where: string | null;
+  /** What `where` names, as a kind token (`workspace`, `project`, `track`…). */
+  whereKind: string | null;
   /** A short state chip ("Needs your answer"), when the ask has one. */
   reason: string | null;
   /** How many identical things the row stands for (a cluster's N). */
@@ -519,6 +523,7 @@ function proposalRow(
       sample?.agentName ||
       null,
     where: sample?.workspaceName || s.source?.label || null,
+    whereKind: sample?.workspaceName ? "workspace" : (s.source?.kind ?? null),
     reason: null,
     expiresAt: null,
     // The pod's ONE end time (the fate's `endsAt`): the first member to end.
@@ -559,6 +564,7 @@ function accessRow(s: ReviewSignal): RowShape {
     // The asker is named in the title; the row says where it asks from.
     who: null,
     where: s.access?.from ?? null,
+    whereKind: null,
     reason: null,
     expiresAt: null,
     endsAt: null,
@@ -602,6 +608,7 @@ function askRow(s: ReviewSignal, lens: LensRow): RowShape {
     who: asker ? (asker.kind === "agent" ? asker.name : asker.label) : null,
     // A session named after the question ("Decide: X") says it twice.
     where: where && !askTextRestates(where, lens.title) ? where : null,
+    whereKind: s.source?.label ? s.source.kind : "session",
     reason: lens.reason,
     expiresAt: null,
     endsAt: null,
@@ -703,6 +710,27 @@ export function reviewRows(
       },
     };
   });
+}
+
+/** The places and goals a name alone does not tell apart. */
+const NAMED_WITH_ITS_KIND: ReadonlySet<string> = new Set([
+  "workspace",
+  "project",
+  "track",
+]);
+
+/**
+ * A row's `where`, saying what the name is: "Space: Garden",
+ * "Project: Gardening". A session or an app needs no word: its row says it.
+ */
+export function whereOf(
+  row: Pick<ReviewRow, "where" | "whereKind">,
+  locale?: Locale
+): string | null {
+  if (!row.where) return null;
+  return row.whereKind && NAMED_WITH_ITS_KIND.has(row.whereKind)
+    ? nameWithKind(row.whereKind, row.where, locale)
+    : row.where;
 }
 
 /** The signals the shared needs-you fold puts in Review later. */

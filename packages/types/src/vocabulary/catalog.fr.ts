@@ -863,6 +863,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.title.noVerb": "Demande\u00a0: {obj}",
   "vocabulary.title.noVerb.named": "Demande\u00a0: {obj} «\u00a0{name}\u00a0»",
   "vocabulary.title.lead": "{verb}\u00a0: {name}",
+  "vocabulary.nameWithKind": "{Obj}\u00a0: {name}",
   "vocabulary.title.onComputer": "{verb} «\u00a0{name}\u00a0» sur {computer}",
   "vocabulary.title.fromComputer": "{verb} «\u00a0{name}\u00a0» de {computer}",
   "vocabulary.title.addAndInstallOn":

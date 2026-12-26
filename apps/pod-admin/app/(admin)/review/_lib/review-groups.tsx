@@ -50,6 +50,7 @@ import {
   oldestAt,
   packageGroups,
   sessionGroups,
+  whereOf,
   type RowGroup,
   type ReviewRow,
 } from "./review-rows";
@@ -379,7 +380,7 @@ function Gallery({
               </p>
               <p className="truncate text-[12px] text-foreground/65">
                 {[
-                  row.sessionTitle ?? row.where,
+                  row.sessionTitle ?? whereOf(row),
                   row.count > 1 ? `${row.count} grouped` : null,
                 ]
                   .filter(Boolean)

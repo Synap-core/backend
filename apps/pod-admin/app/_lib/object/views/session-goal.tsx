@@ -21,7 +21,39 @@ import { ObjectPageLink } from "../../beside/beside-door";
 import { ErrorNote, errorDetail } from "../../copy-button";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
+import { IdentityMark } from "../../identity-mark/identity-mark";
 import { objectViewsT } from "./copy";
+
+/** The project a goal is in, after the goal's name: with its own mark. */
+export function GoalProject({
+  goal,
+}: {
+  goal: {
+    projectId: string;
+    projectName: string;
+    projectColorSlot?: number | null;
+    projectIcon?: string | null;
+  };
+}) {
+  return (
+    // The project's name stands on the goal's line; the mark is centred on it.
+    <span className="ml-1 inline-flex max-w-full items-baseline gap-1.5 text-foreground/65">
+      <span className="self-center">
+        <IdentityMark
+          kind="project"
+          size="xs"
+          place={{
+            id: goal.projectId,
+            name: goal.projectName,
+            colorSlot: goal.projectColorSlot,
+            icon: goal.projectIcon,
+          }}
+        />
+      </span>
+      <span className="truncate">{goal.projectName}</span>
+    </span>
+  );
+}
 
 export function SessionGoal({
   sessionId,
@@ -166,8 +198,7 @@ export function SessionGoal({
             className="flex flex-wrap items-center gap-2 type-meta"
           >
             <span className="min-w-0 flex-1">
-              {goalLink(goal)}
-              <span className="text-foreground/65"> · {goal.projectName}</span>
+              {goalLink(goal)} <GoalProject goal={goal} />
             </span>
             <Button
               size="sm"
