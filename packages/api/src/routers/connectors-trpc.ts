@@ -121,6 +121,7 @@ import {
   rereadConnectionKind,
   setConnectionIntakeRules,
   setConnectionLandingSpace,
+  setConnectionPaused,
 } from "../services/capabilities/connection-intake.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import {
@@ -1775,6 +1776,35 @@ export const connectorsRouter = router({
         });
       }
       return { kind: outcome.kind, spaceId: outcome.spaceId };
+    }),
+
+  /**
+   * Pause or resume ONE of the caller's connected sources: a paused source's
+   * scheduled sync reads nothing and writes nothing, for every kind it brings;
+   * resuming continues where it stopped. The person's rules and the "lands
+   * without asking" permission are untouched. A PERSON's act: an agent or an
+   * API key is refused (FORBIDDEN). Another user's or a deleted row is
+   * NOT_FOUND.
+   */
+  setPaused: protectedProcedure
+    .input(z.object({ connectionId: z.string().min(1), paused: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      if (!isPersonSession(ctx)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person can pause or resume a source: an agent or a key cannot.",
+        });
+      }
+      const outcome = await setConnectionPaused({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        paused: input.paused,
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({ code: "NOT_FOUND", message: outcome.error });
+      }
+      return { paused: outcome.paused };
     }),
 
   /**

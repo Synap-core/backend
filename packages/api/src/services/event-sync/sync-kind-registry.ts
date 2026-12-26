@@ -278,6 +278,13 @@ export interface SyncKindHandler {
    */
   writesRecords?: boolean;
   /**
+   * The kind reads a list by offset: a first import that stopped at its item
+   * limit is not final, every later run reads on from where it stopped. The
+   * Source page then says the rest arrives in the next runs, not that it was
+   * left out.
+   */
+  continuesAfterFirstImport?: boolean;
+  /**
    * Whether the provider's connections live with the connection broker (Nango):
    * a failed run is then reported to the broker's operator as well as recorded
    * on the pod. Default true. False for a source no broker holds (a Storybook):
