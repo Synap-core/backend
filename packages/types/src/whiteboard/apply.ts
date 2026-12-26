@@ -12,6 +12,8 @@
  *  - create: a record whose id the board already holds is written only when
  *    it is still pending and the same actor placed it (a retry replaces); a
  *    shape the person kept (or moved) is never reset, it is reported skipped.
+ *    A binding follows its arrow (`fromId`): replaced while the arrow is
+ *    still that actor's pending one, skipped when the arrow is.
  *  - patch: merged into the live record. Only props the shape already has,
  *    of the type they have; w/h only where the shape has them; reference
  *    props are never patched; the merged record stays small.
@@ -94,8 +96,24 @@ function sameActor(
 }
 
 /** May a created record replace what the board holds under its id? */
-function replaceable(existing: unknown, created: BoardRecord): boolean {
+function replaceable(
+  current: Record<string, unknown>,
+  created: BoardRecord,
+  creates: readonly BoardRecord[]
+): boolean {
+  const existing = current[created.id];
   if (!isRec(existing)) return true;
+  if (created.typeName === "binding") {
+    // A binding carries no marks of its own: its arrow's decide.
+    const arrow = current[String(existing.fromId)];
+    const next = creates.find((r) => r.id === created.fromId);
+    return (
+      isRec(arrow) &&
+      next !== undefined &&
+      isPendingPlacement(arrow) &&
+      sameActor(readPlacedBy(arrow), readPlacedBy(next as { meta?: unknown }))
+    );
+  }
   if (created.typeName !== "shape") return false; // a page that exists stays
   return (
     existing.typeName === "shape" &&
@@ -198,28 +216,53 @@ export function planBoardApply(
 
   const createdRecords: BoardRecord[] = [];
   for (const record of ops.create ?? []) {
-    if (replaceable(current[record.id], record)) {
+    if (replaceable(current, record, ops.create ?? [])) {
       createdRecords.push(record);
       created.push(record.id);
     } else {
       skipped.push(record.id);
     }
   }
-  // A skipped shape's children are skipped with it (they share its fate).
+  // A skipped shape's children are skipped with it (they share its fate), as
+  // are a skipped arrow's bindings (the builder lists a parent and an arrow
+  // before what follows them). Nor is a binding written to a shape that will
+  // not be there.
   const skippedSet = new Set(skipped);
-  const writtenCreates = createdRecords.filter(
-    (r) => !(typeof r.parentId === "string" && skippedSet.has(r.parentId))
-  );
+  const writtenCreates: BoardRecord[] = [];
   for (const r of createdRecords) {
-    if (!writtenCreates.includes(r)) {
-      created.splice(created.indexOf(r.id), 1);
-      skipped.push(r.id);
+    const follows =
+      [r.parentId, r.fromId].some(
+        (id) => typeof id === "string" && skippedSet.has(id)
+      ) ||
+      (typeof r.toId === "string" &&
+        (removed.has(r.toId) ||
+          (skippedSet.has(r.toId) && current[r.toId] === undefined)));
+    if (!follows) {
+      writtenCreates.push(r);
+      continue;
     }
+    skippedSet.add(r.id);
+    created.splice(created.indexOf(r.id), 1);
+    skipped.push(r.id);
   }
+
+  // A rewritten arrow keeps only the bindings written with it.
+  const written = new Set(writtenCreates.map((r) => r.id));
+  const stale = Object.entries(current)
+    .filter(
+      ([id, r]) =>
+        isRec(r) &&
+        r.typeName === "binding" &&
+        typeof r.fromId === "string" &&
+        written.has(r.fromId) &&
+        !written.has(id) &&
+        !removed.has(id)
+    )
+    .map(([id]) => id);
 
   return {
     put: [...patched, ...writtenCreates],
-    delete: removal.ids,
+    delete: [...removal.ids, ...stale],
     created,
     skipped,
   };
