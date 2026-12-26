@@ -38,11 +38,12 @@ vi.mock("./gate-capability-execution.js", () => ({
   },
 }));
 
-import { skills } from "@synap/database/schema";
+import { skills, tools } from "@synap/database/schema";
 import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 
 const { executeCapability } = await import("./execute-capability.js");
 
+const LIVE_VERB = "acme_list_playlists";
 const PERSON = "person-1";
 const AGENT = "agent-1";
 const ORPHAN = "agent-orphan";
@@ -50,11 +51,32 @@ const VERB = "digest_my_inbox";
 const ORPHAN_VERB = "orphan_digest";
 
 beforeAll(async () => {
-  await h.client!.exec(pgliteSchemaDdl([skills]));
+  await h.client!.exec(pgliteSchemaDdl([skills, tools]));
   await h.client!.query(
     `insert into skills (id, name, kind, scope, user_id, agent_user_id, status, approved)
      values ($1, $2, 'code', 'user', $3, $4, 'active', true)`,
     [randomUUID(), VERB, PERSON, AGENT]
+  );
+  // A verb a live source is read through, and the tool row whose mapping names it.
+  await h.client!.query(
+    `insert into skills (id, name, kind, scope, user_id, status, approved)
+     values ($1, $2, 'declarative', 'user', $3, 'active', true)`,
+    [randomUUID(), LIVE_VERB, PERSON]
+  );
+  await h.client!.query(
+    `insert into tools (id, name, metadata) values ($1, 'acme-music', $2::jsonb)`,
+    [
+      randomUUID(),
+      JSON.stringify({
+        sync: {
+          kinds: {
+            "record.playlist": {
+              mapping: { mode: "live", read: { verb: LIVE_VERB } },
+            },
+          },
+        },
+      }),
+    ]
   );
   // A row another user still owns (an agent's, on a pod with no owner).
   await h.client!.query(
@@ -103,5 +125,20 @@ describe("an agent-authored automation's step finds the skill its agent made", (
       agentUserId: ORPHAN,
     });
     expect(out.kind).toBe("not_found");
+  });
+
+  it("a verb a live mapping names is refused through the REAL loader, before the gate", async () => {
+    const out = await run(LIVE_VERB, null);
+    expect(out).toMatchObject({ kind: "error", errorClass: "permission" });
+    expect(
+      await executeCapability({
+        verbId: LIVE_VERB,
+        parameters: {},
+        workspaceId: null,
+        userId: PERSON,
+        suppressProposal: true,
+        liveRead: true,
+      })
+    ).toMatchObject({ kind: "deny", reason: "reached the gate" });
   });
 });

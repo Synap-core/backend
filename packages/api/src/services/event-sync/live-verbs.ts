@@ -11,7 +11,7 @@
  * from the capability runner, which imports it.
  */
 
-import { drizzleSql, skills, tools } from "@synap/database";
+import { drizzleSql } from "@synap/database";
 
 export const LIVE_SOURCE_REFUSAL =
   "This service lets only the person read its content, live: it is never kept, searched or handed to an AI, a script or an automation.";
@@ -42,15 +42,17 @@ export function toolHasLiveKind(metadata: unknown): boolean {
  * The column every loader of a skill to run selects (`liveSource`): whether a
  * `mode: "live"` mapping of any tool row names this skill's verb, as its list
  * verb or its items verb. By NAME, not by the skill's tool edge: a missing edge
- * must never open the lock. Read on the same query that loads the skill, so
+ * must never open the lock. Both sides are written out in raw SQL: in a
+ * single-table select drizzle prints a column without its table, which would
+ * resolve `name` to the inner table. Read on the same query that loads the skill, so
  * the lock costs no second read.
  */
 export const liveSourceVerbColumn = drizzleSql<boolean>`exists (
-  select 1 from ${tools}
+  select 1 from "tools" "live_tool"
   where jsonb_path_exists(
-    ${tools.metadata},
+    "live_tool"."metadata",
     '$.sync.kinds.* ? (@.mapping.mode == "live" && (@.mapping.read.verb == $v || @.mapping.read.items.read.verb == $v))',
-    jsonb_build_object('v', ${skills.name}::text)
+    jsonb_build_object('v', "skills"."name"::text)
   )
 )`;
 

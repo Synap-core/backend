@@ -153,6 +153,7 @@ beforeAll(async () => {
   pg = new PGlite();
   for (const t of [
     schema.skills,
+    schema.tools,
     schema.links,
     schema.workspaces,
     schema.workspaceMembers,
