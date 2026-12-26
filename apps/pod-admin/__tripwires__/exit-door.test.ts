@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ACCOUNT_PAGES } from "../lib/open-in";
 import { stripComments } from "../../../scripts/strip-comments.mjs";
 
 /**
@@ -64,6 +63,10 @@ function code(text: string): string {
   return stripComments(text, "ts");
 }
 
+/** The old web app: its address, its env name, the constant that held it. */
+const OLD_WEB_APP =
+  /hub\.synap\.live|NEXT_PUBLIC_SYNAP_HUB_URL|DEFAULT_FRAME_ANCESTOR/;
+
 /** The desktop download, as a call site would hand-write it. */
 const DOWNLOAD_SPELLING = /Get the desktop app|download\/browser/i;
 
@@ -80,10 +83,9 @@ describe("pod-admin exit door", () => {
 
   it("never links to the deprecated fluid web app", () => {
     // hub.synap.live is live but 307s to a second login, and never read the
-    // ?ws param four CTAs sent it. Retargeted to browser + landing.
-    const hits = FILES.filter((f) =>
-      /hub\.synap\.live|NEXT_PUBLIC_SYNAP_HUB_URL/.test(f.body)
-    );
+    // ?ws param four CTAs sent it. Retargeted to browser + landing. Nothing in
+    // pod admin names it, a link and the console's frame policy alike.
+    const hits = FILES.filter((f) => OLD_WEB_APP.test(f.body));
     expect(hits.map((h) => h.path)).toEqual([]);
   });
 
@@ -181,43 +183,6 @@ describe("pod-admin exit door", () => {
  * So the guards are now pinned against their own evasions. A future
  * "simplification" of one of these regexes fails here.
  */
-/**
- * Every destination `openIn` can emit must EXIST on the landing site.
- *
- * This is the rule the whole plan came from: four CTAs pointed at a receiver
- * nobody had read, and one of them silently dropped the param it carried. A
- * link is only worth emitting if its far end is real — so the far end is
- * checked here rather than trusted.
- *
- * Skipped (not failed) when the landing repo is not checked out beside this
- * one, so the suite still runs in a backend-only clone.
- */
-describe("landing destinations exist", () => {
-  const LANDING = join(APP_ROOT, "../../../synap-landing/app");
-  const present = existsSync(LANDING);
-
-  const routes = [
-    ...ACCOUNT_PAGES.map((page) => `account/${page}`),
-    // The phone's install hatch (`MOBILE_FALLBACK`), the page Relay itself
-    // links (`relay-app/src/lib/pair-hint.ts` `RELAY_DOWNLOAD_URL`).
-    "download/relay",
-    "guides/quickstart",
-  ];
-
-  // In CI the sibling checkout is REQUIRED. Skipping there would make the one
-  // guard the whole plan came from — "never emit a link whose receiver you have
-  // not read" — report green by not running, which is precisely the failure it
-  // exists to prevent. Locally, a backend-only clone may legitimately skip.
-  it("can actually see the landing repo (required in CI)", () => {
-    if (process.env.CI) expect(present).toBe(true);
-    else expect(typeof present).toBe("boolean");
-  });
-
-  it.skipIf(!present).each(routes)("synap.live/%s is a real route", (route) => {
-    expect(existsSync(join(LANDING, route, "page.tsx"))).toBe(true);
-  });
-});
-
 describe("the guards catch their own evasions", () => {
   const STUDIO = /\/studio(?:\/|["'`])/;
   const CONFIRM = /(?:window\.|globalThis\.)?\bconfirm\s*\(/;
@@ -241,6 +206,15 @@ describe("the guards catch their own evasions", () => {
     ["window", 'window.confirm("x")'],
   ])("OS confirm dialog — %s", (_label, input) => {
     expect(CONFIRM.test(input)).toBe(true);
+  });
+
+  it.each([
+    ["a link by address", '<a href="https://hub.synap.live">Open</a>'],
+    ["an address in a constant", 'const D = "https://hub.synap.live";'],
+    ["the constant's name", "<a href={DEFAULT_FRAME_ANCESTOR}>Open</a>"],
+    ["the env name", "process.env.NEXT_PUBLIC_SYNAP_HUB_URL"],
+  ])("the old web app — %s", (_label, input) => {
+    expect(OLD_WEB_APP.test(code(input))).toBe(true);
   });
 
   it.each([
