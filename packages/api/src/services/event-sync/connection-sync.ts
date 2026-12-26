@@ -743,7 +743,10 @@ function linkIdempotency(owner: string, source: string) {
 export async function buildSyncGraphOperations(
   input: SyncGraph,
   handlers: SyncKindHandler[],
-  ctx: SyncKindContext
+  ctx: SyncKindContext,
+  /** The space a pod-level record is filed for, by entity (creates only). */
+  homeOf: (e: SyncGraphEntity) => string | null | undefined = () =>
+    ctx.landing?.homeWorkspaceId
 ): Promise<{
   operations: CompositeProposalOperation[];
   /** ref → the entity it already matches in the pod. */
@@ -787,6 +790,8 @@ export async function buildSyncGraphOperations(
         };
       }),
       ...(existingId ? { existingEntityId: existingId } : {}),
+      // Only a record this approval CREATES is filed: a matched one keeps its home.
+      ...(!existingId && homeOf(e) ? { homeWorkspaceId: homeOf(e)! } : {}),
     });
   }
   for (const r of graph.relations) {
@@ -1099,6 +1104,9 @@ async function landSyncEntity(
         connectionId: ctx.connectionId,
         signals: extractSignalsFromProperties(e.properties, e.identity.source),
         workspaceId: ctx.workspaceId,
+        // A pod-level kind's record is filed for its home space on CREATE
+        // only (a matched record keeps its own).
+        homeWorkspaceId: ctx.landing?.homeWorkspaceId ?? null,
         userId: ctx.owner,
         provenance: { createdByKind: "system", createdByUserId: ctx.owner },
         // A role this mirror attaches is announced as sync, like every other
@@ -1746,7 +1754,12 @@ async function runGroupedProposal(
   const handlers = read.map((r) => r.handler);
 
   try {
-    const built = await buildSyncGraphOperations(graph, handlers, ctx);
+    const built = await buildSyncGraphOperations(
+      graph,
+      handlers,
+      ctx,
+      (e) => refKind.get(e.ref)?.ctx.landing?.homeWorkspaceId
+    );
     const { operations, existingIds } = built;
     for (const e of built.graph.entities) {
       const owner = refKind.get(e.ref);
