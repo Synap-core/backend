@@ -55,11 +55,26 @@ describe("an update's page, for a space that did not get all of it", () => {
   it.each([
     [
       "waits-for-a-key",
-      { waitsForSetup: ["Apify API token", "Unipile API key"] },
-      WAITS,
-      STOPPED,
+      // At the catalog's version, as the pod says of one that only waits.
+      {
+        installedVersion: "h-2",
+        waitsForSetup: ["Apify API token", "Unipile API key"],
+      },
+      [WAITS, "All of it is here but what waits for your setup."],
+      [STOPPED, "new version", "What changes in"],
     ],
-    ["really-stopped", { unfinished: STOPPED }, STOPPED, "Waits for:"],
+    [
+      "waits-and-a-new-version",
+      { waitsForSetup: ["Apify API token"] },
+      ["Waits for: Apify API token.", "The catalog has a new version"],
+      [STOPPED, "All of it is here"],
+    ],
+    [
+      "really-stopped",
+      { unfinished: STOPPED },
+      [STOPPED],
+      ["Waits for:", "All of it is here"],
+    ],
   ])("%s", async (state, more, says, never) => {
     const html = await renderShot({
       screen: "update-page",
@@ -84,8 +99,8 @@ describe("an update's page, for a space that did not get all of it", () => {
           </ConsoleRoleProvider>
         </QueryClientProvider>
       ),
-      shows: [says],
+      shows: says,
     });
-    expect(html).not.toContain(never);
+    for (const words of never) expect(html).not.toContain(words);
   });
 });

@@ -86,6 +86,7 @@ import {
   initialChoices,
   isWholePackage,
   nextAfter,
+  onlyWaitsForSetup,
   queuePosition,
   readableVersion,
   recommendedChoice,
@@ -337,6 +338,12 @@ function ReviewUpdate({
   }
 
   const finished = outcome.kind === "receipt" || outcome.kind === "stopped";
+  // One that only waits for a key changes nothing: no empty "What changes".
+  const spacesToShow = onlyWaitsForSetup(plan)
+    ? plan.spaces?.filter(
+        (s) => s.changes.length > 0 || s.choices?.length !== 0
+      )
+    : plan.spaces;
   // What waits for a pod admin keeps the update open after the owner's yes.
   const partly = (plan.forAdmin?.length ?? 0) > 0 && !plan.answered?.admin;
   const ownerDone = plan.answered?.owner === "yes";
@@ -357,6 +364,8 @@ function ReviewUpdate({
           outcome.result.status === "applied" &&
           afterYes === "done" ? (
           <UpdateMark mark={groupMark("current")} label={t("mark.current")} />
+        ) : onlyWaitsForSetup(plan) ? (
+          <UpdateMark mark={groupMark("approval")} label={t("setup.mark")} />
         ) : (
           <UpdateMark mark={groupMark(group)} label={markLabel} />
         )}
@@ -611,7 +620,7 @@ function ReviewUpdate({
       />
 
       {/* A space's update: what it adds, renames and keeps, before it runs. */}
-      {plan.spaces?.map((space) => (
+      {spacesToShow?.map((space) => (
         <SpaceChanges
           key={space.workspaceId}
           t={t}
@@ -933,6 +942,7 @@ function reviewSummary(
   plan: PackageUpdatePlan
 ): string {
   const k = kind.toLowerCase();
+  if (onlyWaitsForSetup(plan)) return t("setup.summary");
   if (isWholePackage(plan) && group !== "consent" && group !== "approval") {
     return t("review.summary.package", {
       kind: k,
@@ -1057,26 +1067,28 @@ function DecisionBar({
         ? t("bar.version")
         : decision.blocked === "records"
           ? t("bar.records")
-          : isWholePackage(plan)
-            ? t(
-                [plan, ...(plan.spaces ?? [])].some((s) => s.choices?.length)
-                  ? "bar.ticked"
-                  : "bar.package",
-                { edits: editsOf(plan) }
-              )
-            : [
-                decision.primary === "keep"
-                  ? t("bar.nothing")
-                  : t("bar.update", { changing: decision.changing }),
-                decision.primary === "update" && decision.keeping > 0
-                  ? t("bar.keep", { keeping: decision.keeping })
-                  : null,
-                decision.recordsSkipped > 0
-                  ? t("bar.withoutRecords", { n: decision.recordsSkipped })
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ");
+          : onlyWaitsForSetup(plan)
+            ? t("setup.bar")
+            : isWholePackage(plan)
+              ? t(
+                  [plan, ...(plan.spaces ?? [])].some((s) => s.choices?.length)
+                    ? "bar.ticked"
+                    : "bar.package",
+                  { edits: editsOf(plan) }
+                )
+              : [
+                  decision.primary === "keep"
+                    ? t("bar.nothing")
+                    : t("bar.update", { changing: decision.changing }),
+                  decision.primary === "update" && decision.keeping > 0
+                    ? t("bar.keep", { keeping: decision.keeping })
+                    : null,
+                  decision.recordsSkipped > 0
+                    ? t("bar.withoutRecords", { n: decision.recordsSkipped })
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
   const primaryLabel =
     decision.primary === "keep"
       ? t("bar.keepMine")

@@ -621,6 +621,17 @@ export function hasNews(
   );
 }
 
+/** Nothing new: it has all of this version but what waits for a key or an account. */
+export const onlyWaitsForSetup = (
+  plan: Pick<
+    PackageUpdatePlan,
+    "waitsForSetup" | "unfinished" | "installedVersion" | "latestVersion"
+  >
+): boolean =>
+  !!plan.waitsForSetup &&
+  !plan.unfinished &&
+  plan.installedVersion === plan.latestVersion;
+
 /** The rows whose content the update writes over a person's edit. */
 const REPLACED_ROWS = [
   "updatePreview.automationsReplaced",
