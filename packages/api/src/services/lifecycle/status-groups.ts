@@ -27,6 +27,7 @@ import {
   drizzleSql,
   facetVisibilityConditions,
   listableEntityWhere,
+  liveRelationWhere,
   profileSlugRows,
 } from "@synap/database";
 import {
@@ -640,7 +641,7 @@ export async function thingsUnreadInGoals(
       ? db
           .selectDistinct({ ...found, status: entities.status })
           .from(projectTracks)
-          .innerJoin(relations, filed)
+          .innerJoin(relations, and(filed, liveRelationWhere()))
           .innerJoin(entities, eq(entities.id, relations.sourceEntityId))
           .innerJoin(profiles, eq(profiles.id, entities.profileId))
           .where(
@@ -655,7 +656,7 @@ export async function thingsUnreadInGoals(
       ? db
           .selectDistinct({ ...found, status: entityFacets.status })
           .from(projectTracks)
-          .innerJoin(relations, filed)
+          .innerJoin(relations, and(filed, liveRelationWhere()))
           .innerJoin(entities, eq(entities.id, relations.sourceEntityId))
           .innerJoin(entityFacets, eq(entityFacets.entityId, entities.id))
           .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
