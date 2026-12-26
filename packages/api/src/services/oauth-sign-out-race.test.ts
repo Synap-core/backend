@@ -11,8 +11,13 @@
  *   - in either order, a sign-in approved before the sign-out leaves no live
  *     refresh token.
  *
- * Requires the migrated Postgres of CI (DATABASE_URL). Skips when it cannot be
- * reached; the first test proves the skip is honest.
+ * Requires a migrated Postgres (DATABASE_URL), as both of CI's test jobs have.
+ * Without one it skips and says so on stderr; under CI (`CI` set, as GitHub
+ * does) a database that cannot be reached is a FAILURE, never a silent skip.
+ * On another machine, run it as CI does:
+ *   DATABASE_URL=postgresql://… pnpm --filter @synap/database migrate
+ *   CI=true DATABASE_URL=postgresql://… pnpm --filter @synap/api exec \
+ *     vitest run src/services/oauth-sign-out-race.test.ts
  */
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -46,8 +51,16 @@ async function checkDb(): Promise<boolean> {
 const dbAvailable = await checkDb();
 
 describe("the sign-out race — live-PG gate", () => {
-  it("probed the database (skips below are honest, not vacuous)", () => {
-    expect(typeof dbAvailable).toBe("boolean");
+  it("has its database: required under CI, else the skip is said out loud", () => {
+    if (!dbAvailable) {
+      console.warn(
+        "SKIPPED: oauth-sign-out-race needs a migrated Postgres at DATABASE_URL; the real-concurrency tests did NOT run."
+      );
+    }
+    expect(
+      dbAvailable || !process.env.CI,
+      "no migrated Postgres at DATABASE_URL: the real-concurrency tests would be skipped"
+    ).toBe(true);
   });
 });
 
@@ -93,13 +106,11 @@ const liveTokens = () =>
 
 describe.skipIf(!dbAvailable)("sign out everywhere, during a sign-in", () => {
   beforeAll(async () => {
-    await db
-      .insert(users)
-      .values({
-        id: PERSON,
-        email: `race-${PERSON}@test.synap`,
-        userType: "human",
-      });
+    await db.insert(users).values({
+      id: PERSON,
+      email: `race-${PERSON}@test.synap`,
+      userType: "human",
+    });
     await db.insert(apps).values({
       id: APP,
       ownerUserId: PERSON,
