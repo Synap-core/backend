@@ -10,6 +10,7 @@
  */
 
 import {
+  parseFrameConnectSource,
   parseFrameNavigate,
   parseFrameOpen,
   resolveFrameLink,
@@ -22,6 +23,10 @@ import { objectPage } from "./markdown-model";
 import { roomOfPath } from "../../beside/beside-model";
 import type { FrameOwnGoal } from "../../lens/frame-own-goal";
 import { isGoalPage, projectGoalHref } from "../../lens/hrefs";
+import {
+  flowHref,
+  withReturn,
+} from "../../../(admin)/sources/add/_lib/add-source-model";
 
 /**
  * The kinds that are not records of a kind page but have the console's own
@@ -58,6 +63,8 @@ export interface FrameLinkEnv {
   ownOrigins: () => readonly string[];
   /** Whether the reader acted a moment ago; `null` when the browser cannot say. */
   activated: () => boolean | null;
+  /** The console page the frame is on: where "connect a source" comes back. */
+  currentPath: () => string;
   /** The reader's own tab. */
   here: (href: string) => void;
   /** A new tab, opened `noopener`. */
@@ -194,6 +201,35 @@ export function handleFrameOpen(
   return { action: "here", href };
 }
 
+/**
+ * "Connect a source" (`parseFrameConnectSource`, frame contract 62): Add a
+ * source, on the service the page named (else on what brings that kind),
+ * coming back to this page once connected. Never without the reader's act.
+ * Null when it is not that message from THIS frame.
+ */
+export function handleFrameConnectSource(
+  event: { source: unknown; data: unknown },
+  frameWindow: unknown,
+  env: FrameLinkEnv
+): FrameLinkAction | null {
+  if (!frameWindow || event.source !== frameWindow) return null;
+  const ask = parseFrameConnectSource(event.data);
+  if (!ask) return null;
+  if (env.activated() === false) {
+    return { action: "ignore", reason: "not-activated" };
+  }
+  const href = withReturn(
+    flowHref({
+      step: ask.provider ? "service" : "grid",
+      intent: ask.sourceKind,
+      service: ask.provider,
+    }),
+    env.currentPath()
+  );
+  env.here(href);
+  return { action: "here", href };
+}
+
 type UserActivation = { isActive: boolean };
 
 /**
@@ -223,6 +259,7 @@ export function browserFrameLinkEnv(
       ).userActivation;
       return activation ? activation.isActive : null;
     },
+    currentPath: () => `${window.location.pathname}${window.location.search}`,
     here: (href) => window.location.assign(href),
     newTab: (href) => {
       window.open(href, "_blank", "noopener,noreferrer");

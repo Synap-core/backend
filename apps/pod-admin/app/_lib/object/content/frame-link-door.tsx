@@ -26,6 +26,7 @@ import type { FrameExternalLink } from "@synap-core/types/cell-bridge";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
 import {
   browserFrameLinkEnv,
+  handleFrameConnectSource,
   handleFrameLink,
   handleFrameOpen,
 } from "./html-frame-links";
@@ -81,9 +82,9 @@ export function useFrameLinkDoor(
       const frame = frameRef.current?.contentWindow ?? null;
       if (selection && handleFrameSelection(event, frame, selection)) return;
       if (decisions && handleFrameDecisions(event, frame, decisions)) return;
-      if (!handleFrameLink(event, frame, env)) {
-        handleFrameOpen(event, frame, env);
-      }
+      if (handleFrameLink(event, frame, env)) return;
+      if (handleFrameConnectSource(event, frame, env)) return;
+      handleFrameOpen(event, frame, env);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);

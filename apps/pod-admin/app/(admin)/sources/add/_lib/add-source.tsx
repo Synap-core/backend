@@ -112,6 +112,7 @@ import {
   connectTargetOf,
   installProposalOf,
   readConnectParams,
+  withReturn,
   type InstallRead,
   backHref,
   capRows,
@@ -328,11 +329,14 @@ function IntakeChips({
 /** Follow an offer's door; the Marketplace modal for a package. */
 function useFollowDoor() {
   const router = useRouter();
+  const { returnTo } = readConnectParams(useSearchParams());
   const market = useMarketplaceModal();
   const offersKey = getQueryKey(trpc.connectors.intakeOffers, {});
   const follow = (door: OfferDoor): void => {
     if (door.kind !== "market") {
-      router.push(door.href);
+      router.push(
+        door.kind === "step" ? withReturn(door.href, returnTo) : door.href
+      );
       return;
     }
     // No modal (signed out): the Marketplace page keeps the way in.
@@ -1415,7 +1419,12 @@ function ServiceStep({ flow, service }: { flow: FlowState; service: string }) {
   const toGrid = !waiting && target === null;
   useEffect(() => {
     if (toGrid) {
-      router.replace(flowHref({ step: "grid", intent: flow.intent, service }));
+      router.replace(
+        withReturn(
+          flowHref({ step: "grid", intent: flow.intent, service }),
+          link.returnTo
+        )
+      );
     }
     // The router and the address's own values.
   }, [toGrid]);
