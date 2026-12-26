@@ -111,14 +111,18 @@ export async function resolveKeyIdentity(
     id?: string;
   }
 ): Promise<ResolvedKeyIdentity> {
-  const owner = await db.query.users.findFirst({
-    where: eq(users.id, keyRecord.userId),
-    columns: { userType: true, agentType: true, hostUserId: true },
-  });
+  // Every request made with a key waits for these two reads; neither needs the
+  // other, so they run together.
+  const [owner, grant] = await Promise.all([
+    db.query.users.findFirst({
+      where: eq(users.id, keyRecord.userId),
+      columns: { userType: true, agentType: true, hostUserId: true },
+    }),
+    keyRecord.id
+      ? new GrantRepository(db).resolveForKey(keyRecord.id)
+      : Promise.resolve(null),
+  ]);
   const isAgent = owner?.userType === "agent";
-  const grant = keyRecord.id
-    ? await new GrantRepository(db).resolveForKey(keyRecord.id)
-    : null;
   if (!isAgent && keyRecord.id && isAppPublicId(grant?.clientId)) {
     // "Sign in with Synap" (A1): a PERSON's own token for the app, minted only
     // by the OAuth token door — read from the row, never from the caller. It

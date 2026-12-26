@@ -135,10 +135,15 @@ async function refuseGuestPrincipal(
 ): Promise<Response | null> {
   const userId = c.get("userId") as string | undefined;
   if (!userId) return null;
+  // Two independent reads on every request, so the report starts beside the
+  // guest check (they share one audience probe). The guest refusal still comes
+  // first and never waits for the report, which says nothing of a guest.
+  const reported = reportNoPodAccess(userId, c.req.raw, "hub");
+  reported.catch(() => undefined);
   if (await isGuestPrincipal(userId, c.req.raw)) {
     return c.json(GUEST_REFUSED_BODY, 403);
   }
-  await reportNoPodAccess(userId, c.req.raw, "hub");
+  await reported;
   return null;
 }
 
