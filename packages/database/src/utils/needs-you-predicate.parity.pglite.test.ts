@@ -319,6 +319,18 @@ const ROWS: ReadonlyArray<{
     session: LIVE,
     slot: { ...ASK, owner: "agent" },
   },
+  // An agent's own open deliverable has NO owner (unblocking deletes it, never
+  // writes 'agent'): the predicate is NULL, and `NOT NULL` counted it.
+  {
+    rulesOut: "an open slot with no owner counted as owed (NOT NULL is NULL)",
+    session: LIVE,
+    slot: { label: "Landing copy", key: "landing-copy" },
+  },
+  {
+    rulesOut: "an open slot with a null owner counted as owed",
+    session: LIVE,
+    slot: { ...ASK, owner: null },
+  },
   {
     rulesOut: "retired read as owed",
     session: LIVE,
@@ -809,6 +821,30 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
         cls: classifyOwedAsk(slot, factsOf(session), NOW),
       });
     }
+  });
+
+  it("a session with 1 ask and 4 ownerless open slots counts 1 and lists 1", async () => {
+    // Live session a6bfde70: 5 counted, 1 listed. Every slot of the session is
+    // classed (as \`countNeedsYouOwed\` does), the count is what the rule lists.
+    const session = LIVE;
+    const slots: Array<Record<string, unknown>> = [
+      { ...ASK, label: "the ask" },
+      { label: "doc a", key: "doc-a" },
+      { label: "doc b", key: "doc-b" },
+      { label: "branch", key: "branch" },
+      { label: "pull request", key: "pr", owner: null },
+    ];
+    const id = await insertSession(session, slots);
+    const rows = await run(drizzleSql`
+      select ${needsYouSlotClassSql("fs", NOW)} as c
+      from focus_sessions fs, jsonb_array_elements(fs.expected_outputs) as slot
+      where fs.id = ${id}::uuid`);
+    const counted = rows.filter((r) => r.c === "needs_you").length;
+    const listed = slots.filter(
+      (sl) => classifyOwedAsk(sl as never, factsOf(session), NOW) === "needs_you"
+    ).length;
+    expect({ counted, listed }).toEqual({ counted: 1, listed: 1 });
+    expect(rows.filter((r) => r.c !== null)).toHaveLength(1);
   });
 
   it("one page read (the joined event clocks) agrees on every row", async () => {
