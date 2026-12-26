@@ -139,8 +139,7 @@ export interface AgentHarness {
   cliTarget: string | null;
   /**
    * A program a person writes code with: its template carries the catalog's
-   * `coding` tag. Absent = not one. A rule kept for coding agents reaches the
-   * agents of these programs only.
+   * `coding` tag. Absent = not one (read it through {@link writesCode}).
    */
   coding?: true;
 }
@@ -310,11 +309,6 @@ export function resolveHarness(
   return AGENT_HARNESSES.find((h) => h.slug === slug) ?? null;
 }
 
-/** Is this `agentType` a program a person writes code with? */
-export function isCodingHarness(slug: string | null | undefined): boolean {
-  return resolveHarness(slug)?.coding === true;
-}
-
 /** Slugs an agent key may provision (the setup door's allowlist). */
 export const SURFACE_HARNESS_SLUGS = AGENT_HARNESSES.filter(
   (h) => h.surface
@@ -398,4 +392,20 @@ export function resolveHarnessFacts(
     ...pair,
     doors: template?.doors?.length ? template.doors : (floor?.doors ?? ["pod"]),
   };
+}
+
+/**
+ * Does the program an `agentType` names write code? Resolved as every harness
+ * fact is ({@link resolveHarnessFacts}: an installed template's harness or
+ * alias, then the floor). NULL = it cannot be told, which is never "no": the
+ * type names no program we know (`claude-web-direct`, which any client that
+ * signs in to the pod by itself is stored as), or only the `generic` bucket
+ * (Codex through the Synap account).
+ */
+export function writesCode(
+  agentType: string | null | undefined,
+  installed: readonly HarnessTemplate[] = []
+): boolean | null {
+  const row = resolveHarness(resolveHarnessFacts(agentType, installed)?.slug);
+  return !row || row.slug === "generic" ? null : row.coding === true;
 }

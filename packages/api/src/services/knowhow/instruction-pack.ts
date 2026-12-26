@@ -40,7 +40,8 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { runWithGrant, type KeyGrant } from "@synap/database";
-import { isCodingHarness } from "@synap-core/types/agents";
+import { createLogger } from "@synap-core/core";
+import { writesCode } from "@synap-core/types/agents";
 import {
   readRuleStrength,
   type RuleStrength,
@@ -51,6 +52,7 @@ import {
   mcpToolAllowed,
 } from "../../access/grant-door-fence.js";
 import { SYSTEM_SKILL_TEACHING } from "../capabilities/system-skill-teaching.js";
+import { ANSWERS_AS } from "./agent-type-names.js";
 import {
   reachDelivery,
   readTurnInputs,
@@ -67,6 +69,8 @@ import {
   type TurnTier,
 } from "./turn-tiers.js";
 
+const logger = createLogger({ module: "knowhow/instruction-pack" });
+
 /** The shape's number: a reader that does not know it asks for nothing. */
 export const INSTRUCTION_PACK_CONTRACT = 1;
 
@@ -78,8 +82,8 @@ export const INSTRUCTION_PACK_CONTRACT = 1;
  *   - `background-task`: any other turn nobody waits on (an automation, an
  *     agent that is woken, a recap);
  *   - `connected-agent`: an agent that connects by itself;
- *   - `coding-agent`: one that connects and writes code
- *     ({@link connectedReaderOf}).
+ *   - `coding-agent`: one that connects and writes code, or that we cannot
+ *     tell ({@link connectedReaderOf}).
  */
 export type PackReader =
   | "app-question"
@@ -141,15 +145,29 @@ const READERS: Readonly<Record<PackReader, ReaderProfile>> = {
 
 /**
  * Which of the two an agent that connects is, from what the pod stores: its
- * type is the program that holds its key, and the harness registry says which
- * programs are for writing code. An unknown program is not one.
+ * type is the program that holds its key ({@link writesCode}: the floor, then
+ * the installed templates and their aliases). A program we CANNOT identify
+ * keeps the coding rules, as it did before any rule was marked: a rule too
+ * many, never a rule lost in silence.
  */
-export function connectedReaderOf(
+export async function connectedReaderOf(
   agent: ReachAgentRow
-): "connected-agent" | "coding-agent" {
-  return isCodingHarness(agent.agentType ?? agent.agentMetadata?.agentType)
-    ? "coding-agent"
-    : "connected-agent";
+): Promise<"connected-agent" | "coding-agent"> {
+  // Neither: the pack refuses it (`house-agent`), and nothing is read first.
+  if (reachDelivery(agent) === "turn") return "connected-agent";
+  const type = agent.agentType ?? agent.agentMetadata?.agentType;
+  let codes = writesCode(type);
+  // The floor names every official program: read the templates only past it.
+  if (codes === null && type) {
+    try {
+      const { loadInstalledAgentTemplates } =
+        await import("../agent-templates/installed.js");
+      codes = writesCode(type, await loadInstalledAgentTemplates());
+    } catch (err) {
+      logger.warn({ err, agentType: type }, "agent templates not read");
+    }
+  }
+  return codes === false ? "connected-agent" : "coding-agent";
 }
 
 /** Why no pack is given. Never an empty pack. */
@@ -247,13 +265,6 @@ type GuideRow = TurnSkillRow & {
   teachesTools?: string[] | null;
   skillGroup?: string | null;
 };
-
-/**
- * The type a pod-run agent ANSWERS as, which is the one a row's `agentTypes`
- * is read against: a person's Synap AI is stored `orchestrator` and the IS
- * answers it as `meta` (`OrchestratorAgent`).
- */
-const ANSWERS_AS: Readonly<Record<string, string>> = { orchestrator: "meta" };
 
 /** Synap's guides an agent type may use, in the catalogue's order. */
 function guidesOf(

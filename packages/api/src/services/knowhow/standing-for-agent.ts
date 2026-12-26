@@ -97,7 +97,7 @@ export async function readStandingForAgent(input: {
 }): Promise<StandingRead> {
   const answer = await prepareInstructionPack({
     ...input,
-    reader: connectedReaderOf(input.agent),
+    reader: await connectedReaderOf(input.agent),
   });
   if (answer.status !== "prepared") {
     // No version is passed, so never `unchanged`; and this reader's own pack

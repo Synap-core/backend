@@ -30,12 +30,20 @@ type Inputs = Awaited<ReturnType<typeof readTurnInputs>>;
 const h = vi.hoisted(() => ({
   agent: null as unknown,
   inputs: null as unknown,
+  templates: [] as unknown[] | null,
 }));
 
 vi.mock("./agent-reach.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadAgent: async () => h.agent,
   readTurnInputs: async () => h.inputs,
+}));
+
+vi.mock("../agent-templates/installed.js", () => ({
+  loadInstalledAgentTemplates: async () => {
+    if (!h.templates) throw new Error("not read");
+    return h.templates;
+  },
 }));
 
 import {
@@ -247,6 +255,7 @@ const RECEIVES: Record<PackReader, () => Promise<string>> = {
 beforeEach(() => {
   h.agent = null;
   h.inputs = null;
+  h.templates = [];
 });
 
 describe("what each reader receives is its witness file", () => {
@@ -355,11 +364,22 @@ describe("a rule kept for agents that write code", () => {
     expect(codes.sent).toEqual(other.sent);
   });
 
-  it("who writes code: the program that holds the key, never a guess", () => {
+  it("who writes code: the program that holds the key; one we cannot tell keeps the rules", async () => {
+    const reader = (type: string) => connectedReaderOf(outside(type));
     for (const type of ["claude-code", "codex", "cursor", "opencode"])
-      expect(connectedReaderOf(outside(type)), type).toBe("coding-agent");
-    for (const type of ["hermes", "chatgpt", "claude-desktop", "my-own-bot"])
-      expect(connectedReaderOf(outside(type)), type).toBe("connected-agent");
+      expect(await reader(type), type).toBe("coding-agent");
+    for (const type of ["hermes", "chatgpt", "claude-desktop"])
+      expect(await reader(type), type).toBe("connected-agent");
+    // A client that signed in by itself, Codex through the Synap account, an
+    // own program: none is known, so none loses a rule.
+    for (const type of ["claude-web-direct", "generic", "my-own-bot"])
+      expect(await reader(type), type).toBe("coding-agent");
+    // An installed template's alias is known.
+    h.templates = [{ slug: "h", harness: "hermes", aliases: ["my-hermes"] }];
+    expect(await reader("my-hermes")).toBe("connected-agent");
+    // Templates that cannot be read: not known either.
+    h.templates = null;
+    expect(await reader("my-hermes")).toBe("coding-agent");
   });
 });
 

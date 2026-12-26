@@ -388,6 +388,22 @@ describe("synap_update_skill — agentTypes", () => {
     expect(h.sets[1]).toMatchObject({ agentTypes: null });
   });
 
+  it("a type nobody has is written, and warned about; a known one is not", async () => {
+    const warningsFor = async (types: string[]) =>
+      (
+        JSON.parse(
+          (await call({ id: SKILL_ID, agentTypes: types }, AGENT)).text
+        ) as { warnings?: string[] }
+      ).warnings;
+    expect((await warningsFor(["coder"]))?.[0]).toMatch(
+      /'coder'.*reaches nobody.*'coding-agent'/
+    );
+    expect(h.sets.at(-1)).toMatchObject({ agentTypes: ["coder"] });
+    expect((await warningsFor(["orchestrator"]))?.[0]).toContain("'meta'");
+    for (const known of ["coding-agent", "claude-code", "meta", "code"])
+      expect(await warningsFor([known]), known).toBeUndefined();
+  });
+
   it("refuses a scope that is not a list of names, before the gate", async () => {
     // Not a list of strings: refused at the door (the input's type).
     for (const bad of ["code", [1], {}]) {
