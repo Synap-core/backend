@@ -9,7 +9,7 @@
  * A SKILL (instruction): where it applies, how it reaches an agent ("Every turn"
  * / "When it fits", with its space's "when"), which agents when it is
  * limited to some (the default, every agent, draws nothing), then the rules
- * that join it and the personalities that load it (each omitted when none).
+ * that join it (omitted when none) and the personalities it is in.
  *
  * A RULE: where it applies, its strength and the date it stops; then the skill it joins (a
  * door, marked Off when that skill is off) and the automations it runs
@@ -17,7 +17,9 @@
  * `documents` and `activates` links). Both of today's forms draw here: a
  * plain-words rule (prose: its words are its body, nothing linked) shows its
  * words alone; an agent-written one (the rule loop) adds what it joins and
- * runs, and why a draft cannot run. For a Must, the door to have the pod
+ * runs, and why a draft cannot run. Its rail ends with the personalities it is
+ * in. On both, "Add" puts it in one more, for whoever may edit that one (the
+ * pod's `mine`, as on a personality's page). For a Must, the door to have the pod
  * enforce it; a rule that ended says so first, with Renew; one whose skill is
  * off, with "Read and turn on".
  *
@@ -26,15 +28,28 @@
  * and an admin-only page (a personality, Exceptions) is no door for them.
  */
 
-import { Button } from "@heroui/react";
-import { ChevronRight, Zap } from "lucide-react";
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+} from "@heroui/react";
+import { ChevronRight, Plus, Zap } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { readRuleStrength } from "@synap-core/types/skill-rule";
-import { humanizeToken } from "@synap-core/types/vocabulary";
+import {
+  humanizeToken,
+  resolveActionLabel,
+} from "@synap-core/types/vocabulary";
 import { agentHref, navHref, objectHrefFor } from "../../../../lib/console-nav";
-import { formatDate, formatRelative } from "../../../../lib/format";
+import {
+  formatDate,
+  formatRelative,
+  readableError,
+} from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import type { Fact } from "../../../_lib/object/facts-grid";
@@ -60,6 +75,10 @@ import {
   type KnowhowSpaceLike,
 } from "../../../_lib/knowhow/knowhow-model";
 import { ChangeDoor } from "./edit-form";
+import {
+  personalityWithSkill,
+  type EditablePersonality,
+} from "./personality-model";
 import {
   DeliveryMeter,
   OffBanner,
@@ -237,10 +256,6 @@ export function SkillRail({ skill }: { skill: KnowhowObjectSkill }) {
   const t = useT(KNOWHOW_CATALOGS);
   const role = useConsoleRole();
   const skills = useAllSkills({ includeExpired: true });
-  const personalities = trpc.personalities.list.useQuery(undefined, {
-    staleTime: 30_000,
-    retry: false,
-  });
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     staleTime: 60_000,
     retry: false,
@@ -248,9 +263,6 @@ export function SkillRail({ skill }: { skill: KnowhowObjectSkill }) {
   const all = (skills.skills ?? []) as readonly KnowhowSkillSource[];
   const rules = rulesUsingSkill(rulesOf(all), skillId);
   const approvedById = approvedByIdOf(all);
-  const loading = livePersonalities(
-    personalitiesLoading(personalities.data?.personalities ?? [], skill)
-  );
   const spaceName = (id: string) =>
     (spaces.data ?? []).find((s) => s.id === id)?.name;
   const words = {
@@ -300,9 +312,25 @@ export function SkillRail({ skill }: { skill: KnowhowObjectSkill }) {
       </RailSection>
     );
   }
-  if (personalities.isError) {
-    parts.push(
-      <RailSection key="personalities" title={t("skill.personalities")}>
+  parts.push(<InPersonalities key="personalities" skill={skill} />);
+  return <div className="flex flex-col gap-5">{parts}</div>;
+}
+
+/**
+ * The personalities a skill or rule is in, each a row (a door for an admin),
+ * then "Add": pick one this viewer may edit (`mine`) that does not have it
+ * yet. Nothing to show and nothing to add to draws nothing.
+ */
+function InPersonalities({ skill }: { skill: KnowhowObjectSkill }) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const role = useConsoleRole();
+  const personalities = trpc.personalities.list.useQuery(undefined, {
+    staleTime: 30_000,
+    retry: false,
+  });
+  if (personalities.isError)
+    return (
+      <RailSection title={t("object.inPersonalities")}>
         <ResourceRowError
           compact
           message={t("skill.personalitiesFailed")}
@@ -310,11 +338,15 @@ export function SkillRail({ skill }: { skill: KnowhowObjectSkill }) {
         />
       </RailSection>
     );
-  } else if (loading.length > 0) {
-    parts.push(
-      <RailSection key="personalities" title={t("skill.personalities")}>
+  const live = livePersonalities(personalities.data?.personalities ?? []);
+  const holding = personalitiesLoading(live, skill);
+  const open = live.filter((p) => p.mine && !holding.includes(p));
+  if (holding.length === 0 && open.length === 0) return null;
+  return (
+    <RailSection title={t("object.inPersonalities")}>
+      {holding.length > 0 && (
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
-          {loading.map((p) => (
+          {holding.map((p) => (
             <PersonalityLine
               key={p.id}
               personality={p}
@@ -323,10 +355,72 @@ export function SkillRail({ skill }: { skill: KnowhowObjectSkill }) {
             />
           ))}
         </div>
-      </RailSection>
-    );
-  }
-  return <div className="flex flex-col gap-5">{parts}</div>;
+      )}
+      {open.length > 0 && <AddToPersonality skill={skill} choices={open} />}
+    </RailSection>
+  );
+}
+
+/** "Add": a menu of personalities; picking one writes it (`upsert`). */
+function AddToPersonality({
+  skill,
+  choices,
+}: {
+  skill: KnowhowObjectSkill;
+  choices: ReadonlyArray<EditablePersonality>;
+}) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const utils = trpc.useUtils();
+  const [error, setError] = useState<string | null>(null);
+  const save = trpc.personalities.upsert.useMutation({
+    onSuccess: () =>
+      Promise.all([
+        utils.personalities.list.invalidate(),
+        utils.personalities.get.invalidate(),
+        utils.knowhow.overview.invalidate(),
+        utils.knowhow.reachesNow.invalidate({ skillId: skill.id }),
+      ]),
+    onError: (err) =>
+      setError(readableError(err.message) ?? t("personality.saveFailed")),
+  });
+  type Upsert = Parameters<typeof save.mutate>[0];
+  const add = (slug: string) => {
+    const personality = choices.find((p) => p.slug === slug);
+    if (!personality) return;
+    setError(null);
+    save.mutate(personalityWithSkill(personality, skill) as Upsert);
+  };
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Dropdown placement="bottom-start">
+        <DropdownTrigger>
+          <Button
+            size="sm"
+            radius="md"
+            variant="light"
+            className="text-primary"
+            startContent={<Plus className="h-3.5 w-3.5" aria-hidden />}
+            aria-label={t("object.addToPersonality")}
+            isLoading={save.isPending}
+          >
+            {resolveActionLabel("add")}
+          </Button>
+        </DropdownTrigger>
+        <DropdownMenu
+          aria-label={t("object.addToPersonality")}
+          items={choices.map((p) => ({ key: p.slug, name: p.name }))}
+          onAction={(key) => add(String(key))}
+        >
+          {(item) => <DropdownItem key={item.key}>{item.name}</DropdownItem>}
+        </DropdownMenu>
+      </Dropdown>
+      {error && (
+        <p role="alert" className="text-[12px] text-status-down">
+          {error}
+        </p>
+      )}
+    </div>
+  );
 }
 
 /** One linked object of a rule, as a row that opens its own page. */
@@ -734,11 +828,12 @@ export function ReachesNow({
   );
 }
 
-/** A rule's rail: the agents it reaches now. */
-export function RuleRail({ skillId }: { skillId: string }) {
+/** A rule's rail: the agents it reaches now, then the personalities it is in. */
+export function RuleRail({ skill }: { skill: KnowhowObjectSkill }) {
   return (
     <div className="flex flex-col gap-5">
-      <ReachesNow skillId={skillId} />
+      <ReachesNow skillId={skill.id} />
+      <InPersonalities skill={skill} />
     </div>
   );
 }
