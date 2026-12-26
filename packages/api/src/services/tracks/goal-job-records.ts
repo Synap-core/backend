@@ -15,7 +15,7 @@
  *    the kind the goal's template names: with a client as subject, every job of
  *    that client would be this one.
  *  - WHAT GOES ALONG is the template's list of kinds, kept on the goal when it
- *    starts; a goal without one reads its template's as it stands now. A kind
+ *    starts; a goal that kept none reads its template's as it stands now. A kind
  *    that is not on it: nothing is ever missing.
  *  - A record belongs when its OWN link names the job: a property that holds
  *    it, or a relation from the record to it. One step: an invoice that names
@@ -37,7 +37,9 @@ import {
   projectTracks,
   relations,
 } from "@synap/database";
-import type { ProjectTrack } from "@synap/database/schema";
+import type { Playbook, ProjectTrack } from "@synap/database/schema";
+import { AccessContext } from "../../access/context.js";
+import { scopedDb } from "../../access/scoped-db.js";
 import {
   goalJobSchema,
   readGoalTemplate,
@@ -74,22 +76,28 @@ export interface JobRecords {
   unseen: Array<{ status: string | null }>;
 }
 
-/** Which kind the goal's job is and what goes along with it, or `null`. */
-export async function goalJobOf(
-  db: Db,
-  goal: GoalOfJob
+/**
+ * Which kind the goal's job is and what goes along with it, or `null`. What the
+ * goal kept always wins, an empty list too: that is not a goal that kept no
+ * list, which reads its template's as this person may read it now. THROWS on a
+ * failed read, and on a kept list that cannot be read.
+ */
+async function goalJobOf(
+  goal: GoalOfJob,
+  readerUserId: string
 ): Promise<GoalJob | null> {
-  const kept = goalJobSchema.safeParse(
-    (goal.metadata as Record<string, unknown> | null)?.[GOAL_JOB_KEY]
-  );
-  if (kept.success) return kept.data;
+  const kept = (goal.metadata as Record<string, unknown> | null)?.[
+    GOAL_JOB_KEY
+  ];
+  if (kept !== undefined && kept !== null) return goalJobSchema.parse(kept);
   const templateId = goalStartedFrom(goal);
   if (!templateId) return null;
-  const [template] = await db
-    .select({ metadata: playbooks.metadata })
-    .from(playbooks)
-    .where(eq(playbooks.id, templateId))
-    .limit(1);
+  const template = await scopedDb(
+    AccessContext.agent({ userId: readerUserId })
+  ).findFirst<Pick<Playbook, "metadata">>(playbooks, {
+    where: eq(playbooks.id, templateId),
+    columns: { metadata: true },
+  });
   const read = readGoalTemplate(template?.metadata);
   return ("goal" in read && read.goal?.job) || null;
 }
@@ -140,7 +148,7 @@ export async function jobRecords(p: {
     .limit(1);
   if (!goal) throw new Error(`goal ${p.goalId} is not there`);
   const { projectId } = goal;
-  const rule = await goalJobOf(db, goal);
+  const rule = await goalJobOf(goal, p.readerUserId);
   if (!rule?.along.includes(p.profileSlug)) return none;
   const subject = (
     await loadProjectSubjects(db, [projectId], p.readerUserId)

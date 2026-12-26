@@ -29,8 +29,8 @@ const criterionKey = z.string().min(1).max(80);
 export const goalJobSchema = z.looseObject({
   /** The kind of that record (`engagement`). */
   kind: z.string().trim().min(1).max(200),
-  /** The kinds that belong to it, by a link of their own (`deliverable`). */
-  along: z.array(z.string().trim().min(1).max(200)).min(1).max(12),
+  /** The kinds that belong to it, by a link of their own (`deliverable`); [] = none. */
+  along: z.array(z.string().trim().min(1).max(200)).max(12),
 });
 export type GoalJob = z.infer<typeof goalJobSchema>;
 

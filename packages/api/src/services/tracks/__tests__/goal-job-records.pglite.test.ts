@@ -246,5 +246,24 @@ describe("what belongs to a goal's job", () => {
       definitionSnapshot: { playbookId: template },
     });
     expect(r.outside).toEqual([{ id: left, status: "in-progress" }]);
+
+    // What the goal kept wins, an empty list too.
+    expect(
+      await read({
+        metadata: { job: { kind: "engagement", along: [] } },
+        definitionSnapshot: { playbookId: template },
+      })
+    ).toEqual(NOTHING);
+    // One this person may not read, or that is gone, says nothing.
+    await q(
+      `update playbooks set workspace_id = $2, created_by = $3 where id = $1`,
+      [template, THEIRS, STRANGER]
+    );
+    for (const playbookId of [template, randomUUID()])
+      expect(
+        await read({ metadata: {}, definitionSnapshot: { playbookId } })
+      ).toEqual(NOTHING);
+    // A kept list that cannot be read is a failure, not "nothing".
+    await expect(read({ metadata: { job: "engagement" } })).rejects.toThrow();
   });
 });
