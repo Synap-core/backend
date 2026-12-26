@@ -239,6 +239,8 @@ export interface ExtractedRecordVerdict {
   excerptRejected: boolean;
   /** Fields dropped as invented (rule 8), by name. */
   inventedFields: string[];
+  /** Fields left out because the record says them already, by name. */
+  repeatedFields?: string[];
   properties: Record<string, unknown>;
   /** A URL-only record: the key that makes one record per link. */
   urlKey?: string;
@@ -1137,10 +1139,16 @@ export function withoutInvention(
     /** What the record already says: its title, body and description. */
     says?: ReadonlyArray<string | undefined>;
   }
-): { properties: Record<string, unknown>; dropped: string[] } {
+): {
+  properties: Record<string, unknown>;
+  dropped: string[];
+  /** Fields left out because the record says them already. */
+  repeated: string[];
+} {
   const stated = new Set(foldedWords(excerpt ?? ""));
   const kept: Record<string, unknown> = {};
   const dropped: string[] = [];
+  const repeated: string[] = [];
   const noteWords = new Set(foldedWords(note?.text ?? "").map(singular));
   const noteDates = new Set(statedDates(note?.text ?? ""));
   const passageNumbers = new Set(statedNumbers(excerpt ?? ""));
@@ -1232,10 +1240,20 @@ export function withoutInvention(
     }
     kept[k] = v;
   }
+  // A `statement` beside a claim is a second wording of it, whatever its
+  // words and whether or not the kind (or its field list) declares it.
+  if (
+    note &&
+    Object.entries(kept).some(([k, v]) => isClaimKey(k) && hasText(v))
+  ) {
+    for (const k of Object.keys(kept)) {
+      if (!/^(ek_)?statement$/i.test(k)) continue;
+      delete kept[k];
+      repeated.push(k);
+    }
+  }
   // An alias: a field the kind does not declare that only says again what the
-  // record already says. A `statement` beside a claim is one whatever its
-  // words: the model rewords it. Declared fields, the claim among them, always
-  // stay.
+  // record already says. Declared fields, the claim among them, always stay.
   if (note && fieldsBySlug.size > 0) {
     const isUndeclared = (k: string) =>
       !fieldsBySlug.has(k.toLowerCase()) && !isBookkeepingKey(k);
@@ -1249,21 +1267,17 @@ export function withoutInvention(
         .filter(hasText)
         .map(aliasKey)
     );
-    const hasClaim = Object.entries(kept).some(
-      ([k, v]) => isClaimKey(k) && hasText(v)
-    );
     for (const [k, v] of Object.entries(kept)) {
       if (!isUndeclared(k) || !hasText(v)) continue;
       const key = aliasKey(v);
-      const secondClaim = hasClaim && /^(ek_)?statement$/i.test(k);
-      if (!said.has(key) && !secondClaim) said.add(key);
+      if (!said.has(key)) said.add(key);
       else {
         delete kept[k];
-        dropped.push(k);
+        repeated.push(k);
       }
     }
   }
-  return { properties: kept, dropped };
+  return { properties: kept, dropped, repeated };
 }
 
 /**
@@ -2000,6 +2014,49 @@ const REASON =
   /(?<!\p{L})(?:because|so that|in order to|so as to|to (?:allow|let|enable|avoid)|afin (?:de|d'|que|qu')|parce qu|pour (?:permettre|éviter|que)|dans le but)/iu;
 
 /**
+ * A sentence that states the reason of what is decided, by an explicit cue
+ * (English and French); a looser verb is not one.
+ */
+const STATED_REASON =
+  /(?<!\p{L})(?:the problem is|le probl[èe]me|because|so that|since|afin (?:de|d'|que|qu')|parce qu|car|pour que)(?!\p{L})/iu;
+
+/**
+ * The reason the note itself states next to a decision's passage: the nearest
+ * block before it, else the nearest after it (a heading is no reason), read
+ * for the first sentence with a reason cue, taken with the sentence that
+ * follows it. The NOTE's words, never the model's; undefined when no such
+ * sentence is there. Pure.
+ */
+export function statedReason(
+  passage: string,
+  source: SourceText
+): string | undefined {
+  const span = passageSpan(passage, source);
+  if (!span) return undefined;
+  const blocks = [
+    source.body
+      .slice(0, span.start)
+      .trimEnd()
+      .split(/\n\s*\n/)
+      .pop(),
+    source.body
+      .slice(span.end)
+      .trimStart()
+      .split(/\n\s*\n/)[0],
+  ];
+  for (const block of blocks) {
+    if (!block || /^\s*#/.test(block)) continue;
+    const sentences = block
+      .split(/(?<=[.!?\u2026])\s+|\n/)
+      .map(normLine)
+      .filter((x) => x.length > 0);
+    const at = sentences.findIndex((x) => STATED_REASON.test(x));
+    if (at >= 0) return sentences.slice(at, at + 2).join(" ");
+  }
+  return undefined;
+}
+
+/**
  * Does the note bear out the model's `decision`, `task` or `research` (rule
  * 9)? A record with no passage is not judged, nor is any other kind. A
  * decision or task is read in its passage; a research in the whole note and
@@ -2263,6 +2320,7 @@ export function reviewExtractedRecord(
   });
   properties = invention.properties;
   let inventedFields = invention.dropped;
+  const repeatedFields = invention.repeated;
   // The model's wording of a reason is dropped, yet the decision's own
   // sentence states one: the note's words are the rationale.
   const reason = slug === "decision" && excerpt ? REASON.exec(excerpt) : null;
@@ -2271,6 +2329,23 @@ export function reviewExtractedRecord(
     for (const k of inventedFields.filter(isRationale))
       properties[k] = collapse(excerpt!.slice(reason.index));
     inventedFields = inventedFields.filter((k) => !isRationale(k));
+  }
+  const declaredFields: ReadonlyArray<{ slug: string }> = context.kinds?.get(
+    slug
+  )?.fields ?? [{ slug: "rationale" }];
+  const declaresRationale = declaredFields.some((f) => f.slug === "rationale");
+  // No reason of the model's in the note, none in the passage: the note may
+  // state it in the sentences beside the passage.
+  if (
+    slug === "decision" &&
+    excerpt &&
+    !Object.entries(properties).some(
+      ([k, v]) => /^(ek_why|why|rationale)$/i.test(k) && hasText(v)
+    ) &&
+    declaresRationale
+  ) {
+    const beside = statedReason(excerpt, source);
+    if (beside) properties.rationale = beside;
   }
   // A `description` field lifted off the properties by a retype meets the same
   // rule as one that stayed: beside a body, only when the note states it.
@@ -2333,6 +2408,7 @@ export function reviewExtractedRecord(
       ...(speaksForNote(passage, source) ? { summarisesNote: true } : {}),
       excerptRejected,
       inventedFields,
+      repeatedFields,
       properties,
       copiedSection,
       keep: false,
@@ -2367,6 +2443,7 @@ export function reviewExtractedRecord(
     ...(excerpt && content === excerpt ? { excerpt } : {}),
     excerptRejected,
     inventedFields,
+    repeatedFields,
     properties,
     ...(urlKey ? { urlKey } : {}),
     copiedSection,

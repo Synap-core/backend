@@ -1274,6 +1274,10 @@ export async function deepStructureImportItems(
         addImportChange(changes, ref, "invented-fields-dropped", {
           fields: verdict.inventedFields,
         });
+      if (verdict.repeatedFields?.length)
+        addImportChange(changes, ref, "repeated-fields-dropped", {
+          fields: verdict.repeatedFields,
+        });
 
       // Body precedence: the model's own `content` field (prompt rule 12 — the
       // entity's long-form prose) FIRST; then a "whole note" fallback title;
