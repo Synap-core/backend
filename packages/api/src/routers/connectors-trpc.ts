@@ -106,6 +106,7 @@ import {
 import { removeKeySource } from "../services/capabilities/capability-connections.js";
 import { resolveCapabilityNangoProviderKeys } from "../services/capabilities/capability-provider-resolution.js";
 import { refreshUnreadConnectionScopes } from "../services/capabilities/connection-scopes.js";
+import { refreshStaleAccountLabels } from "../services/capabilities/connection-account-label.js";
 import {
   deriveProviderConnection,
   providerConnectionMap,
@@ -606,6 +607,10 @@ export const connectorsRouter = router({
           )
       );
     }
+    // Which account each connection is, by name: read for those with none (an
+    // existing connection needs no reconnect) or a day-old one. Not awaited:
+    // it calls a provider, and the list the broker answered must not wait.
+    void refreshStaleAccountLabels(ctx.userId!);
     return annotatePendingInstall(listed.connections, pendingInstall);
   }),
 

@@ -457,7 +457,10 @@ export function classifySyncRead(
  * "this page was empty".
  */
 export async function readVerbPage(
-  ctx: SyncKindContext,
+  ctx: Pick<
+    SyncKindContext,
+    "provider" | "owner" | "workspaceId" | "connectionId" | "toolId"
+  >,
   verbId: string,
   parameters: Record<string, unknown>,
   /** The live read of a source: the one caller of a live source's verbs. */
