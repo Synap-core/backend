@@ -140,8 +140,12 @@ await import("../focus-sessions/update-session.js");
 const { buildHandlers } = await import("../../routers/mcp/handlers/build.js");
 const { postComment, listObjectComments } = await import("./comments.js");
 const { projectRoomAsks } = await import("../focus-sessions/room-projector.js");
-const { answerSessionSlot, recordOwnerRoomReply } =
-  await import("../focus-sessions/session-answer.js");
+const {
+  answerSessionSlot,
+  recordOwnerRoomReply,
+  attestSessionSlot,
+  notMineSessionSlot,
+} = await import("../focus-sessions/session-answer.js");
 const { updateFocusSession } =
   await import("../focus-sessions/update-session.js");
 const { documentsRouter: hubDocumentsRouter } =
@@ -414,6 +418,75 @@ describe("one ask, two renderings", () => {
     await projectRoomAsks(s.sessionId);
     expect((await rootOf(res.rootId)).roomPost).toMatchObject({
       state: "withdrawn",
+    });
+  });
+});
+
+describe("how a thread's question was settled, without reading the words", () => {
+  const askOf = async (
+    documentId: string,
+    state: "open" | "resolved" = "open"
+  ) =>
+    (
+      await listObjectComments({
+        userId: OWNER,
+        object: { type: "document", id: documentId },
+        state,
+      })
+    ).threads[0]!.ask!;
+
+  it.each([
+    [
+      "answer",
+      (at: { sessionId: string; slotKey: string }) =>
+        answerSessionSlot({
+          sessionId: at.sessionId,
+          userId: OWNER,
+          expectedLabel: at.slotKey,
+          // The words an attestation's receipt starts with.
+          text: "Done: yesterday",
+        }),
+    ],
+    [
+      "attested",
+      (at: { sessionId: string; slotKey: string }) =>
+        attestSessionSlot({
+          sessionId: at.sessionId,
+          userId: OWNER,
+          expectedLabel: at.slotKey,
+        }),
+    ],
+    [
+      "handed_back",
+      (at: { sessionId: string; slotKey: string }) =>
+        notMineSessionSlot({
+          sessionId: at.sessionId,
+          userId: OWNER,
+          expectedLabel: at.slotKey,
+        }),
+    ],
+    [
+      "withdrawn",
+      (at: { sessionId: string; slotKey: string }) =>
+        updateFocusSession({
+          sessionId: at.sessionId,
+          userId: OWNER,
+          agentUserId: BOT,
+          retireOutput: at.slotKey,
+        } as never),
+    ],
+  ] as const)("%s", async (settledBy, settle) => {
+    const s = await seed();
+    const res = await askInDocument(s, "Have you rotated the key?");
+    expect(await askOf(s.documentId)).toMatchObject({
+      settledBy: null,
+      canAnswer: true,
+    });
+    await settle({ sessionId: s.sessionId, slotKey: res.slotKey });
+    await projectRoomAsks(s.sessionId);
+    expect(await askOf(s.documentId)).toMatchObject({
+      settledBy,
+      canAnswer: false,
     });
   });
 });

@@ -66,6 +66,8 @@ import {
   type CommentAskResult,
 } from "./ask-on-anchor.js";
 import { rememberAskRoom } from "../focus-sessions/ask-session.js";
+import { findSlotIndex } from "../focus-sessions/slot-keys.js";
+import type { ExpectedOutput } from "@synap/playbooks";
 import type { AnswerSessionSlotResult } from "../focus-sessions/session-answer.js";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
@@ -719,6 +721,36 @@ export interface CommentThread extends CommentReply {
   ask?: CommentThreadAsk;
 }
 
+/**
+ * How a thread's question was settled: the person answered it (typed, tapped,
+ * relayed, or refused), did it ("I did this"), handed it back ("Not mine"), or
+ * it closed with no answer (`state` / `closed` say why).
+ */
+export type AskSettledBy = "answer" | "attested" | "handed_back" | "withdrawn";
+
+/**
+ * Read off the root's stamp and the slot's own receipts, never off the words.
+ * A hand-back stamps no card, so only the slot says it: no longer the person's,
+ * with no answer and not closed. Null while it waits.
+ */
+function settledByOf(
+  meta: RoomPostMeta,
+  slot: ExpectedOutput | undefined
+): AskSettledBy | null {
+  if (meta.answer) {
+    // An attestation's stamp carries its instant (`terminalStamp`).
+    return slot?.attestedAt === meta.answer.answeredAt ? "attested" : "answer";
+  }
+  if (meta.closed || meta.state) return "withdrawn";
+  return slot &&
+    slot.owner !== "human" &&
+    !slot.answer &&
+    !slot.retiredAt &&
+    slot.status !== "done"
+    ? "handed_back"
+    : null;
+}
+
 export interface CommentThreadAsk {
   sessionId: string;
   slotKey: string;
@@ -726,6 +758,7 @@ export interface CommentThreadAsk {
   state: QuestionState | null;
   answer: RoomPostMeta["answer"] | null;
   closed: RoomPostMeta["closed"] | null;
+  settledBy: AskSettledBy | null;
   /** May the VIEWER answer it: the asking session's owner, while it is open. */
   canAnswer: boolean;
 }
@@ -808,26 +841,28 @@ export async function listObjectComments(params: {
   const askSessions = [
     ...new Set(roots.flatMap((r) => readAskRef(r)?.sessionId ?? [])),
   ];
-  const mySessions = new Set(
-    !agent && askSessions.length
-      ? (
-          await db
-            .select({ id: focusSessions.id })
-            .from(focusSessions)
-            .where(
-              and(
-                inArray(focusSessions.id, askSessions),
-                eq(focusSessions.userId, params.userId)
-              )
-            )
-        ).map((s) => s.id)
-      : []
-  );
+  const sessions = askSessions.length
+    ? await db
+        .select({
+          id: focusSessions.id,
+          userId: focusSessions.userId,
+          outputs: focusSessions.expectedOutputs,
+        })
+        .from(focusSessions)
+        .where(inArray(focusSessions.id, askSessions))
+    : [];
   const askOf = (root: MessageRow): CommentThreadAsk | undefined => {
     const ref = readAskRef(root);
     const meta = ref && readRoomPostMeta(root.metadata);
     if (!ref || !meta) return undefined;
-    const open = !meta.answer && !meta.closed && !meta.state;
+    const session = sessions.find((s) => s.id === ref.sessionId);
+    const outputs = Array.isArray(session?.outputs)
+      ? (session.outputs as ExpectedOutput[])
+      : [];
+    const settledBy = settledByOf(
+      meta,
+      outputs[findSlotIndex(outputs, { key: ref.slotKey })]
+    );
     return {
       sessionId: ref.sessionId,
       slotKey: ref.slotKey,
@@ -835,7 +870,8 @@ export async function listObjectComments(params: {
       state: meta.state ?? null,
       answer: meta.answer ?? null,
       closed: meta.closed ?? null,
-      canAnswer: open && mySessions.has(ref.sessionId),
+      settledBy,
+      canAnswer: !agent && !settledBy && session?.userId === params.userId,
     };
   };
   const rootIds = roots.map((r) => r.id);
