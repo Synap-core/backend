@@ -65,7 +65,7 @@ const DOCUMENT = randomUUID();
 const OTHERS_DOCUMENT = randomUUID();
 
 /** The rows by name, so a failure says WHICH one came through. */
-const NAMES = new Map([
+const NAMES = new Map<string, string>([
   [OWN, "own"],
   [SHARED, "shared by a role"],
   [ROLE_TAKEN_OFF, "role taken off"],
