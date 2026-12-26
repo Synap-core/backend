@@ -1393,9 +1393,7 @@ export async function deepStructureImportItems(
       if (!standby) byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
     }
     // Each kept record's runners-up, best first, under the ref it is made as.
-    for (const { kept, rank, next } of heldAside.sort(
-      (a, b) => a.rank - b.rank
-    )) {
+    for (const { kept, next } of heldAside.sort((a, b) => a.rank - b.rank)) {
       const ref = localToRef.get(reviewed[kept]!.e.tempId);
       if (!ref) continue;
       sectionRunnersUpByRef.set(ref, [
