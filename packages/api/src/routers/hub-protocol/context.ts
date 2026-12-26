@@ -48,6 +48,12 @@ export const contextRouter = router({
         limit: z.number().int().min(1).max(100).optional(),
         /** The page before this message (a previous read's `nextCursor`): older messages. */
         cursor: z.string().uuid().optional(),
+        /**
+         * `false`: the caller's 10 recent entities are not read, and
+         * `recentEntities` is empty. For an AI turn, which never uses them
+         * and waits for this answer. Omitted ⇒ read, as always.
+         */
+        includeRecentEntities: z.boolean().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -115,7 +121,7 @@ export const contextRouter = router({
       // for this door before its first word. `getMessages` checks the owner's
       // own channel floor (`queryChannelMessages`), so no separate channel read
       // is made for it.
-      const [messagesResult, contextItems, entitiesResult] = await Promise.all([
+      const [messagesResult, contextItems, recentEntities] = await Promise.all([
         chatCaller.getMessages({
           threadId: input.threadId,
           limit: input.limit ?? 50,
@@ -130,7 +136,9 @@ export const contextRouter = router({
           .from(channelContextItems)
           .where(eq(channelContextItems.channelId, input.threadId)),
         // The caller's own recent entities (floored by the caller and its grant).
-        entitiesCaller.list({ limit: 10 }),
+        input.includeRecentEntities === false
+          ? []
+          : entitiesCaller.list({ limit: 10 }).then((r) => r.entities),
       ]);
 
       const linkedEntityIds: string[] = contextItems
@@ -257,7 +265,7 @@ export const contextRouter = router({
         // Older messages exist: read them with `cursor: nextCursor`.
         hasMore: messagesResult.hasMore,
         nextCursor: messagesResult.nextCursor ?? null,
-        recentEntities: entitiesResult.entities.slice(0, 10).map((e) => ({
+        recentEntities: recentEntities.slice(0, 10).map((e) => ({
           id: e.id,
           type: e.type,
           title: e.title || null,
