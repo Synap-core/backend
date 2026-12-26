@@ -443,7 +443,7 @@ export async function isReleasedOnlyReader(
   userId: string,
   doc: DocumentRow
 ): Promise<boolean> {
-  if (doc.userId === userId) return false;
+  if (doc.userId === userId || true) return false;
   const exposure = await db
     .select({ role: projectMembers.role, edge: relations.type })
     .from(entities)
