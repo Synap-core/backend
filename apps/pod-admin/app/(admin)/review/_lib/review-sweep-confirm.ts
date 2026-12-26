@@ -15,8 +15,10 @@
 import type { PresenceSensitivityChoice } from "@synap-core/types/presence";
 import type { ReviewPackage } from "@synap-core/types/proposals/review-package";
 import {
+  runSweep,
   sweepMarkOf,
   sweepPlan,
+  type SweepItemResult,
   type SweepRow,
 } from "../../../_lib/object/views/proposed-sweep";
 import { releaseFactsOf } from "./review-release";
@@ -105,4 +107,26 @@ export function sweepConfirmOf<R extends SweepRow>(
 /** How many a page-level press would approve, read off the rows alone (no plan yet). */
 export function eligibleCount(rows: readonly ReviewRow[]): number {
   return sweepAllOf(rows).proposalIds.length;
+}
+
+/**
+ * What the confirmed press SENDS: the plan over the pending proposals of
+ * these rows (`sweepPlan`: structure first, each id bound to the revision the
+ * page read, the sensitive ones proved up front), run in calls of at most
+ * `PROPOSAL_BATCH_MAX` (`runSweep`) through `proposals.batchApprove`. The ONE
+ * door every "Approve all" uses; nothing of the rows' own is sent besides.
+ */
+export async function runSweepOf<R extends SweepRow>(
+  rows: readonly ReviewRow[],
+  pending: readonly R[],
+  sensitivity: PresenceSensitivityChoice | null,
+  send: Parameters<typeof runSweep>[1]
+): Promise<SweepItemResult[]> {
+  const ids = new Set(rows.flatMap((r) => r.batchIds ?? []));
+  const plan = sweepPlan(
+    pending.filter((p) => ids.has(p.id)),
+    sensitivity
+  );
+  if (plan.sweep.length === 0) return [];
+  return runSweep(plan, send);
 }

@@ -47,7 +47,6 @@ import { navHref } from "../../../../lib/console-nav";
 import { trpc } from "../../../../lib/trpc";
 import { useBatchApproveProposals } from "../../../_lib/presence/use-approve";
 import { needsPresence } from "../../../_lib/presence/presence-model";
-import { runSweep, sweepPlan } from "../../../_lib/object/views/proposed-sweep";
 import { usePodSensitivity } from "../../../_lib/presence/use-sensitivity";
 import { useCreateGovernanceRule } from "../../../_lib/presence/use-sensitive-actions";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
@@ -101,7 +100,11 @@ import {
   type ReviewViewer,
 } from "./review-drawer";
 import { ReviewGroups, type SweepScope } from "./review-groups";
-import { sweepConfirmOf, type SweepConfirm } from "./review-sweep-confirm";
+import {
+  runSweepOf,
+  sweepConfirmOf,
+  type SweepConfirm,
+} from "./review-sweep-confirm";
 import { SweepConfirmBody } from "./review-sweep-confirm-body";
 import { ReviewListRow } from "./review-list-row";
 import { useReviewPreferences } from "./review-preferences";
@@ -426,15 +429,13 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
    * first, each id bound to the revision this page read.
    */
   async function sweepRows(picked: ReviewRow[], confirmed?: { stays: number }) {
-    const ids = new Set(picked.flatMap((r) => r.batchIds ?? []));
-    const plan = sweepPlan(
-      (pending.data?.items ?? []).filter((p) => ids.has(p.id)),
-      sensitivity
+    const results = await runSweepOf(
+      picked,
+      pending.data?.items ?? [],
+      sensitivity,
+      (input) => batchApprove.mutateAsync(input)
     );
-    if (plan.sweep.length === 0) return;
-    const results = await runSweep(plan, (input) =>
-      batchApprove.mutateAsync(input)
-    );
+    if (results.length === 0) return;
     const outcome = summarizeBatch(picked, results);
     setFailures(outcome.failures);
     if (confirmed) {
