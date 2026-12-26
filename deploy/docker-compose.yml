@@ -61,6 +61,10 @@ x-backend-env: &backend-env
   # own defaults; before 2026-10-04 these were never passed to the container,
   # so the .env switch eve wrote reached nothing.
   HUB_PROTOCOL_SUB_TOKENS: ${HUB_PROTOCOL_SUB_TOKENS:-true}
+  # Where a NEW user made through a key gets a seat. `first`: the space the key
+  # is made for; a key made for no space gives none. `all`: every space of the
+  # key's owner, members-only ones included, never Pod Admin or an archived one.
+  # `none`: no space.
   HUB_PROTOCOL_EXTERNAL_USER_WORKSPACE_STRATEGY: ${HUB_PROTOCOL_EXTERNAL_USER_WORKSPACE_STRATEGY:-first}
   # D4: `refuse` stops the IS's legacy is_internal X-Delegated-Operator-Id
   # path once the IS sends per-turn pod-signed delegation tokens.

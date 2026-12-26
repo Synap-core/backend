@@ -23,4 +23,20 @@ export const GOALS_REACTIONS: readonly BuiltInReaction<"goals">[] = [
     area: "goals",
     enabled: true,
   },
+  {
+    // The run that asked for the change counted before the person's yes, and
+    // may have closed since; the hourly sweep would find it up to an hour
+    // later. Paused, that sweep still does.
+    id: "builtin:approved-change-is-counted",
+    title: "What you approve is counted in its goal",
+    when: { on: "fact", type: [OperationalEventTypes.PROPOSAL_APPROVED.type] },
+    via: { link: "subject" },
+    do: { effect: "count_goal" },
+    order: 56,
+    // Whatever led to the approval: an act, it moves no status.
+    hearsUnchained: true,
+    source: "built_in",
+    area: "goals",
+    enabled: true,
+  },
 ];

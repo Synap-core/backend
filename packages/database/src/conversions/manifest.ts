@@ -312,8 +312,8 @@ export interface DedupeRelationDefsOp extends BaseOp {
  * Re-null the `workspace_id` of entities whose profile is now pod-scope
  * (`profiles.entity_scope = 'pod'`) but that still carry a stamped
  * `workspace_id` from before the scope changed — so an entity's stored scope
- * matches its profile's current `entityScope` and the pod-wide lens sees it
- * everywhere. Only the pod→NULL direction (the safe, unambiguous one): a
+ * matches its profile's current `entityScope`. The space it leaves becomes its
+ * home (`home_workspace_id`), so that space's members still read it. Only the pod→NULL direction (the safe, unambiguous one): a
  * workspace-scope entity with a NULL `workspace_id` is left alone, since which
  * workspace to stamp is not derivable here.
  *

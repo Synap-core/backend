@@ -1,8 +1,8 @@
 /**
  * Part of the search down, on every door of the ONE recall: the reply's FIRST
  * line says it in words and names the list call that does not depend on
- * search. An agent read `sources: []` with only the tag `semantic:vector-down`
- * near the end as "this pod has no ideal client", and told its owner so.
+ * search. With only the tag `semantic:vector-down` near its end, an empty
+ * `sources` reads as "there is none".
  *
  * REAL: the MCP handler, the Hub routes, `ask()`, the synthesis (its AI call
  * fails, or `detail: "sources"` asks for none). STUBBED: what the entity recall

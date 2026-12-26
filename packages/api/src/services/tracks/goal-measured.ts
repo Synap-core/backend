@@ -67,6 +67,11 @@ export interface MeasuredGrade {
   /** The run's whole check, to compare with the goal's. */
   check: SessionCriterion["check"];
   verdict: string;
+  /**
+   * The goal's last count of this check when it was listed ({@link lastCount});
+   * absent on an {@link UNGRADED} one, which has none.
+   */
+  lastCountId?: string;
   /** The number it holds; null when it was not measured. */
   before: string | null;
   goalUserId: string;
@@ -94,6 +99,21 @@ export type Counted =
 export type Listing = "accepted" | "open" | "reached" | "measured";
 
 /**
+ * The id of the last count recorded for this check on any run of the goal.
+ * Read by the listing and again in the write, the SAME way: another id then
+ * means somebody counted it meanwhile.
+ */
+const lastCount = (trackId: unknown, criterionKey: unknown) => drizzleSql`(
+  SELECT n.id FROM ${sessionEvaluations} n
+  JOIN ${focusSessions} ns ON ns.id = n.session_id
+  WHERE ns.track_id = ${trackId}
+    AND n.criterion_key = ${criterionKey}
+    AND n.evaluator_kind = 'capability'
+    AND n.evaluator_id = ${MEASURE_CHECK_VERB}
+  ORDER BY n.created_at DESC, n.attempt DESC NULLS LAST, n.id
+  LIMIT 1)`;
+
+/**
  * The latest measured grade per goal and criterion, on a run that still
  * carries the check. A run's criterion a person graded is left out: their
  * word is final (`measured`: on any run of the goal). THROWS. By goal, after
@@ -103,6 +123,8 @@ export async function measuredGrades(p: {
   listing: Listing;
   limit: number;
   after?: string | null;
+  /** This goal alone. */
+  trackId?: string;
 }): Promise<{ grades: MeasuredGrade[]; more: boolean }> {
   const db = await getDb();
   const ofGoals =
@@ -140,7 +162,11 @@ export async function measuredGrades(p: {
     reached: drizzleSql`AND NOT ${decidedAs(["accepted"], drizzleSql`AND ${lookedAt}`)}`,
   }[p.listing];
   const result: unknown = await db.execute(drizzleSql`
-    SELECT * FROM (
+    SELECT latest.*, ${lastCount(
+      drizzleSql`latest."trackId"`,
+      drizzleSql`latest."criterionKey"`
+    )} AS "lastCountId"
+    FROM (
       SELECT DISTINCT ON (s.track_id, e.criterion_key)
              s.track_id AS "trackId",
              s.id AS "sessionId",
@@ -171,6 +197,7 @@ export async function measuredGrades(p: {
       ) carried ON true
       WHERE ${ofGoals} ${ofDecision}
         ${p.after ? drizzleSql`AND s.track_id > ${p.after}::uuid` : drizzleSql``}
+        ${p.trackId ? drizzleSql`AND s.track_id = ${p.trackId}::uuid` : drizzleSql``}
         AND e.evaluator_kind = 'capability'
         AND e.evaluator_id = ${MEASURE_CHECK_VERB}
         AND NOT EXISTS (
@@ -208,7 +235,8 @@ async function count(
     return await runMeasureCheck(
       g.params,
       { userId: g.userId, workspaceId: null },
-      opts
+      // One that reads as met stays so while there is nothing to count.
+      { ...opts, emptyPasses: g.verdict === "pass" }
     );
   } catch (err) {
     if (!isNotMeasurable(err)) throw err;
@@ -453,7 +481,9 @@ async function isGraded(tx: EvaluationTx, g: MeasuredGrade): Promise<boolean> {
 /**
  * An open goal's check: the new grade, and in the SAME write the line its owner
  * is owed, so a met check never opens without the notice. A decision a person
- * made since the listing refuses the grade, and so does a goal that ended.
+ * made since the listing refuses the grade, and so does a goal that ended, or
+ * a newer count: the hourly round and an approval's count may be at the same
+ * goal, and its row, held here, lets one write at a time.
  */
 export async function correct(
   g: MeasuredGrade,
@@ -479,8 +509,18 @@ export async function correct(
           return "The goal is not open any more.";
         if (decisionOn(goal.criteria, g.criterionKey)?.at !== decidedAt)
           return "A person decided this check on the goal meanwhile.";
-        if (g.verdict === UNGRADED && (await isGraded(tx, g)))
-          return "It was graded meanwhile.";
+        if (g.verdict === UNGRADED) {
+          if (await isGraded(tx, g)) return "It was graded meanwhile.";
+        } else {
+          const res: unknown = await tx.execute(
+            drizzleSql`SELECT ${lastCount(drizzleSql`${g.trackId}::uuid`, g.criterionKey)} AS "id"`
+          );
+          const [last] = (
+            Array.isArray(res) ? res : (res as { rows: unknown[] }).rows
+          ) as Array<{ id: string | null }>;
+          if (last?.id !== g.lastCountId)
+            return "It was counted again meanwhile.";
+        }
         if (line) {
           const untold = readRecounted(goal.metadata)?.untold ?? [];
           await writeMark(tx, goal, { untold: [...untold, line] });

@@ -22,24 +22,28 @@
  * and the caller answers `OUTSIDE_USER_UNAVAILABLE` (503, "try again").
  *
  * Auto-create flow: when no mapping exists, we provision a fresh Synap
- * user, optionally grant them workspace membership matching the parent
- * key's owner, and insert the mapping row — all inside one transaction so
+ * user, give them a seat in the key's own space (see `getWorkspaceStrategy`),
+ * and insert the mapping row — all inside one transaction so
  * a partial failure leaves no orphans.
  */
 
 import { randomUUID } from "crypto";
-import { eq, and } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
 
 import {
   db,
   apiKeyExternalUsers,
   users,
   workspaceMembers,
+  workspaces,
+  isSystemWorkspace,
   type ApiKeyExternalUserRecord,
   type ApiKeyExternalUserMetadata,
 } from "@synap/database";
 
 import { createLogger } from "@synap-core/core";
+import { isSpaceManageRole } from "@synap-core/types/workspaces";
+import { getWorkspaceRole } from "../utils/workspace-role.js";
 
 const logger = createLogger({ module: "external-user-mapping" });
 
@@ -110,11 +114,18 @@ export interface ExternalUserMappingResult {
   synapUserId: string;
   mappingId: string;
   created: boolean;
+  /** With `created`: the spaces the new account was given a seat in. */
+  seatedIn?: string[];
 }
 
 interface ResolveOptions {
-  /** Parent agent's owner — used as a template for membership grants. */
+  /** The key's owner: a seat is given on their behalf. */
   parentOwnerUserId: string;
+  /**
+   * The one space a new account may get its seat in: the key's own
+   * (`api_keys.workspace_id`), or the one an admin names in the request.
+   */
+  seatWorkspaceId?: string | null;
   /** Free-form source label (e.g. "openwebui"). Stored on the user + mapping metadata. */
   source?: string;
   /** Optional display name passed through from the upstream system. */
@@ -164,17 +175,12 @@ if (typeof lastUsedAtGcInterval.unref === "function") {
  * Workspace membership grant strategy for auto-created external users.
  *
  * Read from `HUB_PROTOCOL_EXTERNAL_USER_WORKSPACE_STRATEGY`:
- *   - "first" (DEFAULT) — grant membership only in the parent owner's
- *     chronologically first workspace (oldest by joined_at). Conservative:
- *     keeps external users out of team workspaces by accident.
- *   - "all" — copy every membership the parent owner has. Legacy behavior.
- *   - "none" — don't grant any. Writes will fail until an admin grants
- *     membership manually. For high-control environments.
- *
- * NOTE: the previous implicit default was "all". Changing the default to
- * "first" is intentional — it's a more secure default and matches the
- * common case (parent agent has a personal/primary workspace). Operators
- * who need the old behavior must opt back in via the env var.
+ *   - "first" (DEFAULT) — a seat in ONE space: the one the key is bound to, or
+ *     the one an admin names (`seatWorkspaceId`). See {@link mayGiveSeatIn}.
+ *     None named: no seat.
+ *   - "all" — a seat in every space the parent owner is in, members-only ones
+ *     included; never a system space or an archived one. Opt-in.
+ *   - "none" — never a seat; people are invited to a space by hand.
  */
 export type WorkspaceStrategy = "first" | "all" | "none";
 
@@ -250,6 +256,23 @@ export async function resolveExternalUserMapping(
   }
 }
 
+/**
+ * May a new account be given a seat in this space on `byUserId`'s behalf? Only
+ * where that person manages the space today, and never in a system space or an
+ * archived one.
+ */
+async function mayGiveSeatIn(
+  workspaceId: string,
+  byUserId: string
+): Promise<boolean> {
+  const space = await db.query.workspaces.findFirst({
+    where: eq(workspaces.id, workspaceId),
+    columns: { systemSlug: true, settings: true, archivedAt: true },
+  });
+  if (!space || isSystemWorkspace(space) || space.archivedAt) return false;
+  return isSpaceManageRole(await getWorkspaceRole(byUserId, workspaceId));
+}
+
 async function provisionMapping(
   parentKeyId: string,
   externalUserId: string,
@@ -276,6 +299,12 @@ async function provisionMapping(
     `external-${opts.source ?? "user"}-${newUserId}@synap.external`;
 
   try {
+    const seatSpace =
+      opts.seatWorkspaceId &&
+      (await mayGiveSeatIn(opts.seatWorkspaceId, opts.parentOwnerUserId))
+        ? opts.seatWorkspaceId
+        : null;
+    const seatedIn: string[] = [];
     const result = await db.transaction(async (tx) => {
       // 1. Create the Synap user.
       await tx.insert(users).values({
@@ -289,29 +318,46 @@ async function provisionMapping(
         locale: "en",
       });
 
-      // 2. Mirror the parent owner's workspace memberships so the new user
-      //    has somewhere to write data. Best-effort — failures here don't
-      //    block the mapping. Strategy controls how aggressively we grant:
-      //    see `getWorkspaceStrategy()` doc above.
+      // 2. Its seat, as `getWorkspaceStrategy()` says. Best-effort — failures
+      //    here don't block the mapping.
       const strategy = getWorkspaceStrategy();
       if (strategy !== "none") {
         try {
-          let parentMemberships = await tx.query.workspaceMembers.findMany({
-            where: eq(workspaceMembers.userId, opts.parentOwnerUserId),
-            columns: { workspaceId: true },
-            orderBy: (m, { asc }) => [asc(m.joinedAt)],
-          });
-          if (strategy === "first" && parentMemberships.length > 0) {
-            parentMemberships = parentMemberships.slice(0, 1);
-          }
-          for (const m of parentMemberships) {
+          const spaces =
+            strategy === "all"
+              ? (
+                  await tx
+                    .select({
+                      id: workspaces.id,
+                      systemSlug: workspaces.systemSlug,
+                      settings: workspaces.settings,
+                    })
+                    .from(workspaceMembers)
+                    .innerJoin(
+                      workspaces,
+                      eq(workspaces.id, workspaceMembers.workspaceId)
+                    )
+                    .where(
+                      and(
+                        eq(workspaceMembers.userId, opts.parentOwnerUserId),
+                        isNull(workspaces.archivedAt)
+                      )
+                    )
+                )
+                  .filter((space) => !isSystemWorkspace(space))
+                  .map((space) => space.id)
+              : seatSpace
+                ? [seatSpace]
+                : [];
+          for (const workspaceId of spaces) {
             await tx.insert(workspaceMembers).values({
               id: randomUUID(),
-              workspaceId: m.workspaceId,
+              workspaceId,
               userId: newUserId,
               role: "editor",
               invitedBy: opts.parentOwnerUserId,
             });
+            seatedIn.push(workspaceId);
           }
         } catch (membershipErr) {
           logger.warn(
@@ -353,6 +399,7 @@ async function provisionMapping(
       synapUserId: result.synapUserId,
       mappingId: result.mappingId,
       created: true,
+      seatedIn,
     };
   } catch (err) {
     logger.error(

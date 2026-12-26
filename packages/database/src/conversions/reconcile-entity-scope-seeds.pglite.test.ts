@@ -18,6 +18,7 @@ import type { RunOptions } from "./engine.js";
 import { entities } from "../schema/entities.js";
 import { events } from "../schema/events.js";
 import { profiles } from "../schema/profiles.js";
+import { workspaces } from "../schema/workspaces.js";
 import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { CONVERSION_MANIFEST } from "./manifest.js";
 import { selectManifestOps } from "./select.js";
@@ -91,6 +92,7 @@ ${pgliteTableDdl(profiles)}
 ${pgliteTableDdl(events)}
 ${pgliteTableDdl(entities)}
 ${pgliteTableDdl(entityFacets)}
+${pgliteTableDdl(workspaces)}
 `;
 
 const OP_KEY = "w2b.reconcile.question";
@@ -120,6 +122,15 @@ beforeAll(async () => {
     `INSERT INTO profiles (slug, entity_scope) VALUES ('question','pod') RETURNING id`
   );
   QUESTION = p.id;
+  await q(
+    `INSERT INTO workspaces (id, name, owner_id) VALUES ($1, 'Space', 'owner')`,
+    [SPACE]
+  );
+  // The key of migration 0355, which the table builder leaves out. The record's
+  // own `workspace_id` has none: a space can be gone while records name it.
+  await db.exec(
+    `ALTER TABLE entities ADD FOREIGN KEY (home_workspace_id) REFERENCES workspaces (id) ON DELETE SET NULL`
+  );
 }, 120_000);
 beforeEach(async () => {
   await db.exec(
@@ -184,6 +195,38 @@ describe("w2b.reconcile.question leaves a template's own seeds alone", () => {
     expect(await wsOf(seed)).toBe(SPACE);
     expect(await wsOf(mine)).toBeNull();
     expect(await wsOf(markerOnly)).toBeNull();
+  });
+
+  it("a record the operator's run makes pod-wide keeps its space as its home", async () => {
+    const GONE = "00000000-0000-4000-8000-0000000000ff";
+    const mine = await question({ marker: false, by: "human" });
+    const orphan = await question({ marker: false, by: "human" });
+    await q(`UPDATE entities SET workspace_id = $1 WHERE id = $2`, [
+      GONE,
+      orphan,
+    ]);
+    for (const m of [
+      ops(),
+      { version: 1, ops: [{ op: "reconcileEntityScope", opKey: "t.all" }] },
+    ]) {
+      await q(
+        `UPDATE entities SET workspace_id = $1, home_workspace_id = NULL WHERE id = $2`,
+        [SPACE, mine]
+      );
+      const run = await runConversions(sql, m as never, OPERATOR);
+      expect(run.hadError).toBe(false);
+      const [row] = await q(
+        `SELECT workspace_id, home_workspace_id FROM entities WHERE id = $1`,
+        [mine]
+      );
+      expect(row).toEqual({ workspace_id: null, home_workspace_id: SPACE });
+    }
+    const [left] = await q(
+      `SELECT workspace_id, home_workspace_id FROM entities WHERE id = $1`,
+      [orphan]
+    );
+    // Its space no longer exists: pod-wide, with no home.
+    expect(left).toEqual({ workspace_id: null, home_workspace_id: null });
   });
 
   it("the unscoped op (no slug) leaves the seeds too", async () => {

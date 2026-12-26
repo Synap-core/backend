@@ -28,6 +28,8 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     /** What was put on a queue. */
     sent: [] as Array<{ queue: string; data: unknown }>,
+    /** Spaces nobody here may write (the write floor is stubbed). */
+    readOnly: new Set<string>(),
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -92,7 +94,15 @@ vi.mock("../middleware/audit-log.js", async () => {
   return { auditLogMiddleware: t.middleware(({ next }) => next()) };
 });
 vi.mock("../utils/workspace-write-access.js", () => ({
-  assertWorkspaceWrite: async () => undefined,
+  assertWorkspaceWrite: async (
+    _db: unknown,
+    _user: string,
+    row: { workspaceId: string | null }
+  ) => {
+    const { TRPCError } = await import("@trpc/server");
+    if (row.workspaceId && h.readOnly.has(row.workspaceId))
+      throw new TRPCError({ code: "FORBIDDEN", message: "read only" });
+  },
 }));
 vi.mock("../services/playbooks/playbook-skill-preflight.js", () => ({
   findUnenabledPlaybookSkills: async () => [],
@@ -116,7 +126,14 @@ vi.mock("@synap/events", async (importOriginal) => ({
   }),
 }));
 
-import { and, db, entities, eq } from "@synap/database";
+import {
+  and,
+  db,
+  entities,
+  eq,
+  runWithGrant,
+  type KeyGrant,
+} from "@synap/database";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 import { registerPlaybookReadinessGate } from "@synap/jobs/workers/capability-dispatch.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
@@ -135,6 +152,7 @@ import {
   notifyReactionEffect,
   registerReactionNotice,
 } from "../services/reactions/notify-effect.js";
+import { shareWithSpace } from "../services/move-to-space.js";
 import type { Context } from "../types/context.js";
 import { entitiesRouter } from "./entities.js";
 import { automationsRouter } from "./automations.js";
@@ -149,8 +167,16 @@ const WORK = randomUUID();
 const SALES = randomUUID();
 const THEIRS = randomUUID();
 const [COMPANY, DEAL, CLIENT] = [randomUUID(), randomUUID(), randomUUID()];
+const AUDIENCE = randomUUID();
 /** A kind of company that belongs to one space only. */
 const BRANCH = randomUUID();
+const PROSPECT = randomUUID();
+const KIND_IDS: Record<string, string> = {
+  company: COMPANY,
+  deal: DEAL,
+  audience: AUDIENCE,
+  branch: BRANCH,
+};
 const ONBOARD = randomUUID();
 const REVIEW = randomUUID();
 const AUTOMATION = randomUUID();
@@ -175,14 +201,7 @@ async function thing(
   const owner = opts.owner ?? ME;
   await q(
     `insert into entities (id, user_id, workspace_id, home_workspace_id, type, profile_id, title, properties) values ($1,$2,$3,$4,$5,$6,'Dupin','{}'::jsonb)`,
-    [
-      id,
-      owner,
-      space,
-      opts.home ?? null,
-      kind,
-      kind === "deal" ? DEAL : kind === "branch" ? BRANCH : COMPANY,
-    ]
+    [id, owner, space, opts.home ?? null, kind, KIND_IDS[kind]!]
   );
   if (opts.client !== false)
     await q(
@@ -197,7 +216,12 @@ const join = (space: string, user: string, role = "editor") =>
     [randomUUID(), space, user, role]
   );
 
-const start = (subjectId: string, playbookId = ONBOARD, more: object = {}) =>
+const start = (
+  subjectId: string,
+  playbookId = ONBOARD,
+  more: object = {},
+  input: { workspaceId?: string } = {}
+) =>
   playbooksRouter
     .createCaller({
       authenticated: true,
@@ -205,7 +229,7 @@ const start = (subjectId: string, playbookId = ONBOARD, more: object = {}) =>
       workspaceId: WORK,
       ...more,
     } as unknown as Context)
-    .run({ playbookId, subjectId });
+    .run({ playbookId, subjectId, ...input });
 /** The activator: the client role was attached, ask before starting. */
 const activator = (subjectId: string) =>
   executePlaybookRun(
@@ -311,8 +335,9 @@ beforeAll(async () => {
     `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active, applicable_kinds) values
       ($1,'company','Company','system','kind','pod',true,null),
       ($2,'deal','Deal','system','kind','workspace',true,null),
-      ($3,'client','Client','shared','role','pod',true,array['company'])`,
-    [COMPANY, DEAL, CLIENT]
+      ($3,'client','Client','shared','role','pod',true,array['company']),
+      ($4,'audience','Audience','shared','kind','pod',true,null)`,
+    [COMPANY, DEAL, CLIENT, AUDIENCE]
   );
   await q(
     `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active, parent_profile_id) values ($1,'branch','Branch','system','kind','workspace',true,$2)`,
@@ -325,6 +350,7 @@ beforeAll(async () => {
 }, 180_000);
 
 beforeEach(async () => {
+  h.readOnly.clear();
   for (const t of [
     "focus_sessions",
     "playbook_runs",
@@ -363,6 +389,11 @@ beforeEach(async () => {
   for (const [id, name, subject] of [
     [ONBOARD, "Onboard a client", { profileSlug: "client" }],
     [REVIEW, "Review", null],
+    [
+      PROSPECT,
+      "Build a prospect list from our foundation",
+      { profileSlug: "audience" },
+    ],
   ] as const)
     await q(
       `insert into playbooks (id, workspace_id, created_by, name, goal_template, executor, status, subject_profile, metadata, params, input_strategy, channel_spec, expected_outputs, stages, criteria, requires, version)
@@ -555,6 +586,122 @@ describe("a run changes nobody's right to its client", () => {
     await expect(start(other, ONBOARD, as(COLLEAGUE))).rejects.toThrow(
       /can’t be used in this space/
     );
+  });
+});
+
+// The playbook is in one space, the audience it is started about in another.
+describe("a prospect list for an audience kept with the foundation", () => {
+  const audience = () => thing(SALES, { kind: "audience", client: false });
+
+  it("starts in the playbook's space, about that audience", async () => {
+    const id = await audience();
+    expect((await start(id, PROSPECT)).status).toBe("running");
+    expect(await sessions()).toEqual([
+      { workspace_id: WORK, subject_entity_id: id },
+    ]);
+  });
+
+  it("is refused when somebody in the playbook's space cannot read it", async () => {
+    await join(WORK, COLLEAGUE);
+    await expect(start(await audience(), PROSPECT)).rejects.toThrow(
+      /not everybody in this space can read/
+    );
+    expect(await sessions()).toEqual([]);
+  });
+});
+
+describe("a refusal names the space, and a next step that works", () => {
+  const deal = () => thing(SALES, { kind: "deal", client: false });
+  const share = () =>
+    shareWithSpace({
+      userId: ME,
+      objectType: "playbook",
+      objectId: REVIEW,
+      workspaceId: SALES,
+    });
+  const startThere = (id: string) =>
+    start(id, REVIEW, { workspaceId: SALES }, { workspaceId: SALES });
+
+  it("share the playbook, start it there: said, and it does start", async () => {
+    const id = await deal();
+    await expect(start(id, REVIEW)).rejects.toThrow(
+      `"Dupin" is kept in the space "Clients", so it can’t be used in this space. Share the playbook with "Clients", then start it there.`
+    );
+    // Not without the share: that is why the refusal names it.
+    await expect(startThere(id)).rejects.toThrow(/lives in space/);
+    expect(await share()).toMatchObject({ status: "shared" });
+    expect((await startThere(id)).status).toBe("running");
+    expect(await sessions()).toEqual([
+      { workspace_id: SALES, subject_entity_id: id },
+    ]);
+  });
+
+  it("a playbook of no space: started there at once", async () => {
+    await q(`update playbooks set workspace_id = null where id = $1`, [REVIEW]);
+    const id = await deal();
+    await expect(start(id, REVIEW, {}, { workspaceId: WORK })).rejects.toThrow(
+      /Start it in "Clients" instead/
+    );
+    expect((await startThere(id)).status).toBe("running");
+  });
+
+  it("who cannot write there is not told to: neither the share nor the start would work", async () => {
+    const id = await deal();
+    h.readOnly.add(SALES);
+    await expect(start(id, REVIEW)).rejects.toThrow(
+      /Somebody who can edit in both spaces/
+    );
+    await expect(share()).rejects.toThrow();
+  });
+
+  it("a space the key may not see is not named, though its person may", async () => {
+    const id = await deal();
+    // The key works in our space and was given this one record beside it.
+    const scope = (over: object) => ({
+      permissions: ["entity.read", "playbook.read", "playbook.run"],
+      workspaceIds: null,
+      projectIds: null,
+      entityIds: null,
+      ...over,
+    });
+    const key = {
+      scopes: [scope({ workspaceIds: [WORK] }), scope({ entityIds: [id] })],
+      clientId: null,
+    } as unknown as KeyGrant;
+    await runWithGrant(key, async () => {
+      const read = await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(and(eq(entities.id, id), entityReadVisibleWhere(ME)));
+      expect(read).toHaveLength(1);
+      await expect(start(id, REVIEW)).rejects.toThrow(
+        "it is kept in another one, or it no longer exists"
+      );
+    });
+    // The person, without that key, is told.
+    await expect(start(id, REVIEW)).rejects.toThrow(/"Clients"/);
+  });
+
+  it("an archived space takes no start: the reason, and no step", async () => {
+    const id = await deal();
+    await q(`update workspaces set archived_at = now() where id = $1`, [SALES]);
+    const said = await start(id, REVIEW).catch((e: Error) => e.message);
+    expect(said).toBe(
+      `"Dupin" is kept in the space "Clients", so it can’t be used in this space.`
+    );
+  });
+
+  it("a space the person may not read is not named", async () => {
+    // Read by a role given in a space of ours, kept in one that is not.
+    const id = await thing(THEIRS, {
+      kind: "deal",
+      owner: STRANGER,
+      roleIn: SALES,
+    });
+    expect((await rightsOn(id)).reads).toContain("me");
+    const refused = start(id, REVIEW);
+    await expect(refused).rejects.toThrow(/can’t be used in this space/);
+    await expect(refused).rejects.not.toThrow(/Theirs/);
   });
 });
 

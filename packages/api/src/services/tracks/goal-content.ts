@@ -664,11 +664,13 @@ const sqlList = (values: readonly string[]) =>
  *   · the OPEN runs, whole (under way, what they owe, their proposals);
  *   · per goal, criterion, kind of row and CHECK graded, the LATEST
  *     evaluation on a run that carries that criterion — human, measured
- *     (evidence, capability), other — with its run's owner, agents and title
+ *     (evidence, capability), a count that could not be made, other — with
+ *     its run's owner, agents and title
  *     (per check, because a pass of another check than the goal's never hides
  *     one of its own: `currentGrade`; and up to the judge's decision apart
  *     from after it, because an operation reads which pass a yes was about:
- *     `passAccepted`): the derivation's
+ *     `passAccepted`; and one that could not tell apart from one that did,
+ *     because it takes no yes back): the derivation's
  *     current row is the latest human row else the latest row
  *     (`latestEvaluationPerCriterion`), its value the latest measured row,
  *     so no older row can change a mark;
@@ -695,8 +697,11 @@ export async function loadGoalRunsForRead(
     .map((t) => t.id);
   const terminal = sqlList(TERMINAL_SESSION_STATUSES);
   // The kind of row the derivation tells apart: a person's grade (it wins
-  // over any other), a measured one (it gives the value), any other.
+  // over any other), a measured one (it gives the value), any other. A count
+  // that could not be made is apart: after a person's yes it counts for
+  // nothing, so it must not hide the count before it.
   const rank = drizzleSql`(CASE WHEN e.evaluator_kind = 'human' THEN 0
+      WHEN e.evaluator_kind = 'capability' AND e.verdict = 'unmeasured' THEN 3
       WHEN e.evaluator_kind IN ('evidence', 'capability') THEN 1
       ELSE 2 END)`;
   // What the row graded (NULL = an older row): one group per check.
@@ -716,6 +721,8 @@ export async function loadGoalRunsForRead(
       ? drizzleSql`(VALUES ${drizzleSql.join(decisions, drizzleSql`, `)})`
       : drizzleSql`(SELECT NULL::uuid, NULL::text, NULL::timestamptz)`;
   const beforeDecision = drizzleSql`(d.at IS NOT NULL AND e.created_at <= d.at)`;
+  // A later grade that could not tell never hides the one that did.
+  const couldTell = drizzleSql`(e.verdict <> 'unmeasured')`;
   const [openSessions, carriedRaw, latestRaw] = await Promise.all([
     selectGoalSessions(
       tracks.map((t) => t.id),
@@ -737,7 +744,7 @@ export async function loadGoalRunsForRead(
       : Promise.resolve([]),
     graded.length > 0
       ? db.execute(drizzleSql`
-          SELECT DISTINCT ON (s.track_id, e.criterion_key, ${rank}, ${checkGraded}, ${beforeDecision})
+          SELECT DISTINCT ON (s.track_id, e.criterion_key, ${rank}, ${checkGraded}, ${beforeDecision}, ${couldTell})
                  s.track_id AS "trackId",
                  e.id AS "id",
                  e.session_id AS "sessionId",
@@ -768,7 +775,7 @@ export async function loadGoalRunsForRead(
           LEFT JOIN ${decided} AS d(track_id, key, at)
             ON d.track_id = s.track_id AND d.key = e.criterion_key
           WHERE s.track_id IN (${sqlList(graded)})
-          ORDER BY s.track_id, e.criterion_key, ${rank}, ${checkGraded}, ${beforeDecision},
+          ORDER BY s.track_id, e.criterion_key, ${rank}, ${checkGraded}, ${beforeDecision}, ${couldTell},
                    e.created_at DESC, e.attempt DESC NULLS LAST
         `)
       : Promise.resolve([]),
@@ -981,6 +988,7 @@ export async function loadTrackGoalFacts(
       allStates.flatMap((st) => [
         ...(st.claim ? [st.claim.sessionId] : []),
         ...(st.currentValueSessionId ? [st.currentValueSessionId] : []),
+        ...(st.uncounted ? [st.uncounted.sessionId] : []),
       ])
     ),
   ];
@@ -1072,15 +1080,23 @@ export async function loadTrackGoalFacts(
         const valueShown =
           s.currentValueSessionId === null ||
           shownRuns.has(s.currentValueSessionId);
+        // Why a count could not be made is the run's content too.
+        const whyShown =
+          !s.uncounted?.note || shownRuns.has(s.uncounted.sessionId);
         return {
           ...c,
           mark: s.mark,
           acceptanceState: s.acceptanceState,
           meaning: s.meaning,
           currentValue: valueShown ? s.currentValue : null,
+          uncounted: s.uncounted && {
+            at: s.uncounted.at,
+            reason: whyShown ? s.uncounted.note : null,
+          },
           claim: s.claim ? claimView(s.claim) : null,
           evidenceWithheld:
             !valueShown ||
+            !whyShown ||
             (s.claim !== null && !shownRuns.has(s.claim.sessionId)),
           servedBy: servedOf.get(`${track.id}:${c.key}`) ?? [],
         };
