@@ -52,6 +52,7 @@ import {
   personalityHref,
   ruleFactsOf,
   rulesUsingSkill,
+  deliveryOfRow,
   skillReach,
   whereKeyOf,
   whereLabel,
@@ -60,6 +61,7 @@ import {
 } from "../../../_lib/knowhow/knowhow-model";
 import { ChangeDoor } from "./edit-form";
 import {
+  DeliveryMeter,
   OffBanner,
   PersonalityLine,
   RuleLine,
@@ -155,12 +157,13 @@ export function skillFacts(
     {
       label: t("fact.reaches"),
       value: withDoor(
-        [
-          reach.how === "every-turn" ? t("reach.always") : t("reach.fits"),
-          reach.when,
-        ]
-          .filter(Boolean)
-          .join(" · "),
+        <span className="inline-flex flex-wrap items-center gap-x-2">
+          <DeliveryMeter
+            delivery={deliveryOfRow({ on: skill.approved, reach })}
+            withWord
+          />
+          {reach.when}
+        </span>,
         doors?.reaches
       ),
     },
