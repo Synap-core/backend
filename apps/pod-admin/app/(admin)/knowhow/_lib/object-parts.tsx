@@ -415,7 +415,7 @@ function AddToPersonality({
         </DropdownMenu>
       </Dropdown>
       {error && (
-        <p role="alert" className="text-[12px] text-status-down">
+        <p role="alert" className="type-meta text-status-down">
           {error}
         </p>
       )}
