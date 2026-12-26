@@ -49,6 +49,8 @@ import {
 import {
   DeliveryMeter,
   KnowhowEmpty,
+  ReachGapLine,
+  SKIP_WORD,
   SkillLine,
   useWhereLabel,
 } from "../../../_lib/knowhow/knowhow-parts";
@@ -95,7 +97,10 @@ function SkillsInner() {
   const shown = rows.filter(
     (r) =>
       (!where || r.where === where) &&
-      matchesKnowhowSearch({ ...r, description: r.when }, search.query)
+      matchesKnowhowSearch(
+        { ...r, description: [r.when, r.description].join("\n") },
+        search.query
+      )
   );
   const groups = skillGroupsOf(shown);
   // Folded until asked; a search or a `?focus=` landing on an off skill
@@ -132,7 +137,7 @@ function SkillsInner() {
     const status = row.skipped
       ? {
           kind: "stale" as const,
-          label: t(row.skipped === "too-long" ? "mark.tooLong" : "mark.noRoom"),
+          label: t(SKIP_WORD[row.skipped]),
         }
       : fits && row.noTrigger
         ? { kind: "stale" as const, label: t("skills.noWhen") }
@@ -302,11 +307,7 @@ function SkillsInner() {
 
           {body()}
 
-          {(overview.data?.unreadAgents ?? 0) > 0 && (
-            <p className="px-1 pt-3 type-meta text-foreground/65">
-              {t("reaches.unread", { n: overview.data!.unreadAgents })}
-            </p>
-          )}
+          <ReachGapLine unread={overview.data?.unreadAgents} />
         </>
       )}
     </PageShell>
