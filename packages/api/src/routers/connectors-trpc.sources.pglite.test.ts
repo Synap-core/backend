@@ -415,6 +415,32 @@ describe("connectors.sources — intakes and failures", () => {
     }
   });
 
+  it("a leftover connection (its capability names no service) joins the service its mirrored name came from", async () => {
+    const CAP_OLD = randomUUID();
+    const SL = randomUUID();
+    await q(
+      `insert into capabilities (id, created_by, name) values ($1, $2, 'Zq retired package')`,
+      [CAP_OLD, MEMBER]
+    );
+    await q(
+      `insert into secrets (id, user_id, name, type, capability_id, account_hint, workspace_id) values
+         ($1, $2, 'google · 7b7e2d', 'api_key', $3, 'nango-conn-7b7e2d', $4)`,
+      [SL, MEMBER, CAP_OLD, W1]
+    );
+    try {
+      const res = await caller(MEMBER).sources({});
+      expect(res.sources.find((r) => r.id === SL)!.provider).toBe("google");
+      const google = res.services.find((e) => e.key === "google")!;
+      expect(google.connections.map((c) => c.id)).toContain(SL);
+      expect(res.services.some((e) => e.key === `capability:${CAP_OLD}`)).toBe(
+        false
+      );
+    } finally {
+      await q(`delete from secrets where id = $1`, [SL]);
+      await q(`delete from capabilities where id = $1`, [CAP_OLD]);
+    }
+  });
+
   it("names a store whose read failed instead of listing it empty", async () => {
     await h.client!.exec(
       `alter table webhook_subscriptions rename to webhook_subscriptions_gone`
