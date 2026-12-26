@@ -543,7 +543,8 @@ export function isInNote(text: string, source: SourceText): boolean {
 /**
  * The model's quoted passage when it IS in the note (whitespace collapsed,
  * otherwise verbatim), else undefined (rule 7). Never repaired: a passage
- * the model changed is not the note's. Returns the passage as written, line
+ * the model changed is not the note's (a decision may still get the note's
+ * own sentence, `quotedSentence`). Returns the passage as written, line
  * breaks and markdown kept. Pure.
  */
 export function verifiedExcerpt(
@@ -593,6 +594,37 @@ export function wholeSentence(passage: string, source: SourceText): string {
   const added =
     source.body.slice(start, span.start) + source.body.slice(span.end, end);
   return /\p{L}/u.test(added) ? source.body.slice(start, end).trim() : passage;
+}
+
+/** A run of this many words in a row, found in a sentence, quotes it. */
+export const QUOTED_SENTENCE_MIN_WORDS = 8;
+
+/**
+ * The sentence of the note a passage quotes without being verbatim: a curly
+ * apostrophe for a straight one, a full stop added where the model cut, an
+ * ellipsis, two sentences joined over the heading between them. What comes
+ * back is the NOTE's sentence, never the model's text: the one holding the
+ * most of the passage's runs of QUOTED_SENTENCE_MIN_WORDS words. A reworded
+ * or translated passage has no such run and gets none. Pure.
+ */
+export function quotedSentence(
+  excerpt: unknown,
+  source: SourceText
+): string | undefined {
+  if (typeof excerpt !== "string") return undefined;
+  const runsOf = (text: string) =>
+    wordRuns(wordsOf(text), QUOTED_SENTENCE_MIN_WORDS);
+  const quoted = new Set(runsOf(excerpt));
+  let best: string | undefined;
+  let most = 0;
+  for (const sentence of source.body.split(/\n|(?<=[.!?\u2026])\s+/)) {
+    const shared = runsOf(sentence).filter((run) => quoted.has(run)).length;
+    if (shared > most) {
+      most = shared;
+      best = sentence.trim();
+    }
+  }
+  return best;
 }
 
 /**
@@ -1283,10 +1315,10 @@ export const NEAR_COPY_MIN_RUNS = 8;
 /** From this share of runs found in the note, the text is mostly a copy. */
 export const NEAR_COPY_SHARE = 0.5;
 
-function wordRuns(words: string[]): string[] {
+function wordRuns(words: string[], size = NEAR_COPY_RUN): string[] {
   const runs: string[] = [];
-  for (let i = 0; i + NEAR_COPY_RUN <= words.length; i++)
-    runs.push(words.slice(i, i + NEAR_COPY_RUN).join(" "));
+  for (let i = 0; i + size <= words.length; i++)
+    runs.push(words.slice(i, i + size).join(" "));
   return runs;
 }
 
@@ -2010,7 +2042,13 @@ export function reviewExtractedRecord(
     .filter(hasText)
     .join(" ");
   const carries = (passage: string) => carriesRecord(passage, said, source);
-  const found = verifiedExcerpt(claimedExcerpt, source);
+  // A decision whose quote is not verbatim gets the note's sentence it
+  // quotes: without it, its body and its stated reason are both lost.
+  const found =
+    verifiedExcerpt(claimedExcerpt, source) ??
+    (record.slug === "decision"
+      ? quotedSentence(claimedExcerpt, source)
+      : undefined);
   const carried = found && carries(found) ? found : undefined;
   const excerpt =
     carried && record.slug === "decision"
