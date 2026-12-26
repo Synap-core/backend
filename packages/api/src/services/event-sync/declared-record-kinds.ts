@@ -162,6 +162,24 @@ export const recordKindLookup = {
     ];
   },
 
+  /**
+   * The live spaces the person can write in that HOME the kind: its row's own
+   * home column (`profiles.workspace_id`) is that space, the same "the space's
+   * own row" the slug resolver ranks first. A pod-wide kind resolves in every
+   * space, but it is homed in one.
+   */
+  async homeSpaces(slug: string, userId: string): Promise<string[]> {
+    const profiles = new ProfileResolutionService(await getDb());
+    const homes: string[] = [];
+    for (const space of await this.writableSpaces(userId)) {
+      const profile = await profiles.resolveProfile(slug, userId, space);
+      if (profile?.profileKind === "kind" && profile.workspaceId === space) {
+        homes.push(space);
+      }
+    }
+    return homes;
+  },
+
   /** The names of these spaces, by id (a space no longer there has none). */
   async spaceNames(ids: string[]): Promise<Map<string, string>> {
     if (ids.length === 0) return new Map();
@@ -405,7 +423,16 @@ export async function resolveLanding(
     }
     return checkKind(search.found, mapping, search.space);
   }
-  if (search.via === "pod") return checkKind(search.found, mapping, null);
+  if (search.via === "pod") {
+    // The records stay pod-wide (`workspaceId` null scopes the rule, the
+    // proposal and the dedup); they are FILED for the one space that homes the
+    // kind. None or several: no home, as before.
+    const homes = await recordKindLookup.homeSpaces(kind, ctx.owner);
+    return {
+      ...checkKind(search.found, mapping, null),
+      homeWorkspaceId: homes.length === 1 ? homes[0]! : null,
+    };
+  }
   const { candidates } = search;
   if (candidates.length === 0) {
     throw new SyncReadError(
