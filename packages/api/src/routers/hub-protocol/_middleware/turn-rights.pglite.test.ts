@@ -238,7 +238,8 @@ app.all("/api/hub/*", (c) => {
   grantsSeen.push(grant);
   const permissions = grant?.scopes.flatMap((s) => s.permissions);
   // A route that spoils what it was given: nobody else may notice.
-  if (c.req.header("x-spoil") && grant) grant.scopes.length = 0;
+  if (c.req.header("x-spoil") && grant)
+    (grant.scopes as unknown as unknown[]).length = 0;
   return c.json({ userId: c.get("userId" as never), permissions });
 });
 
