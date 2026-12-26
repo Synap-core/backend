@@ -400,6 +400,34 @@ describe("somebody who may not read the record", () => {
     expect(await statusOf(open)).toBe("approved");
   });
 
+  // A project asked for on the strength of records it only points at: the
+  // request is shown and decided; nothing of a record the reader cannot open,
+  // nor what the agent said around it.
+  it("a project request whose evidence they cannot open is shown, can be decided, and says nothing of that record", async () => {
+    const theirs = await record(KEEPER);
+    for (const proposalType of ["create", "project.create"]) {
+      const id = await request(
+        `project/${proposalType}`,
+        randomUUID(),
+        { name: "Harbour works", evidenceEntityIds: [theirs] },
+        { space: W }
+      );
+      const row = (await listed(EDITOR)).find((r) => r.id === id)!;
+      expect(row.viewerCanReview, proposalType).toBe(true);
+      const page = await as(EDITOR).get({ proposalId: id });
+      const [line] = await leaveUnreadableRequestsUnnamed(
+        [{ id, summary: `Change ${SECRET}`, data: { reasoning: SECRET } }],
+        { userId: EDITOR }
+      );
+      for (const seen of [row, page])
+        expect(JSON.stringify(seen), proposalType).toContain("Harbour works");
+      for (const seen of [row, page, line])
+        expect(JSON.stringify(seen), proposalType).not.toContain(
+          "Quillfeather"
+        );
+    }
+  });
+
   it("a request of any other kind that names the record is withheld too", async () => {
     const company = await record(KEEPER);
     const id = await request("relation/create", randomUUID(), {

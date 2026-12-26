@@ -139,13 +139,22 @@ function changesARecord(row: RecordRequestRow): boolean {
   return CHANGES_A_RECORD[row.targetType]?.has(row.proposalType ?? "") ?? false;
 }
 
+/**
+ * The kinds of thing one request creates whole: a new record, a new project
+ * (whose evidence records it only points at).
+ */
+const CREATES_ONE = ["entity", "project"] as const;
+
 /** A request that makes things: naming a record in it is usually only pointing at it. */
 function creates(row: RecordRequestRow): boolean {
   return (
     row.isSet ??
     (operationsOf(row.data) !== null ||
-      (row.targetType === "entity" &&
-        (row.proposalType ?? "create") === "create"))
+      ((CREATES_ONE as readonly string[]).includes(row.targetType) &&
+        // A receipt is named `<kind>.<action>`.
+        [undefined, null, "create", `${row.targetType}.create`].includes(
+          row.proposalType
+        )))
   );
 }
 
@@ -321,7 +330,8 @@ async function namedIdRows(proposalIds: readonly string[]) {
       proposalType: proposals.proposalType,
       data: namedIdsSql(),
       isSet: drizzleSql<boolean>`(jsonb_typeof(${proposals.data} -> 'operations') is not distinct from 'array'
-        or (${proposals.targetType} = 'entity' and ${proposals.proposalType} = 'create'))`,
+        or (${proposals.targetType} in ${drizzleSql.raw(`('${CREATES_ONE.join("', '")}')`)}
+          and ${proposals.proposalType} in ('create', ${proposals.targetType} || '.create')))`,
     })
     .from(proposals)
     .where(inArray(proposals.id, [...proposalIds]));
