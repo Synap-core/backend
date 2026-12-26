@@ -847,12 +847,11 @@ export function registerKnowledgeRoutes(app: HubHono): void {
   });
 
   /** First in a reply whose search ran only in part; else nothing. */
-  const noticeOf = (result: Awaited<ReturnType<typeof ask>>) => {
-    const notice = partialSearchNotice(
-      result.degraded,
-      result.understanding?.profileTypes,
-      "hub"
-    );
+  const noticeOf = async (
+    result: Awaited<ReturnType<typeof ask>>,
+    asked: Parameters<typeof partialSearchNotice>[1]
+  ) => {
+    const notice = await partialSearchNotice(result.degraded, asked, "hub");
     return notice ? { notice } : {};
   };
 
@@ -906,7 +905,13 @@ export function registerKnowledgeRoutes(app: HubHono): void {
       // Parse-only fast path — understanding + routing, no retrieval.
       parseOnly: body.parseOnly || undefined,
     });
-    return { ...noticeOf(result), ...result };
+    const notice = await noticeOf(result, {
+      userId,
+      query: body.query,
+      workspaceId,
+      projectId: body.projectId,
+    });
+    return { ...notice, ...result };
   }
 
   const searchRoute = createRoute({
@@ -1233,7 +1238,12 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         : null;
       return c.json(
         {
-          ...noticeOf(result),
+          ...(await noticeOf(result, {
+            userId,
+            query: question,
+            workspaceId,
+            projectId: body.projectId,
+          })),
           answer: synthesis.answer,
           ...(synthesis.detail ? { detail: synthesis.detail } : {}),
           sources: synthesis.sources,
