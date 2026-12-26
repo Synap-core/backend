@@ -475,6 +475,7 @@ export async function checkAutomationWriteOrPropose(
   if (decision.receiptAgentUserId) {
     await recordAutomationAutoApproveReceipt({
       agentUserId: decision.receiptAgentUserId,
+      ownerId: opts.ownerId,
       workspaceId,
       subjectType,
       action,
@@ -545,6 +546,8 @@ export function __resetAutomationAutoApproveReceipts(): void {
 
 async function recordAutomationAutoApproveReceipt(opts: {
   agentUserId: string;
+  /** Whose automation ran: they find the receipt, whichever AI set it off. */
+  ownerId: string;
   workspaceId: string;
   subjectType: string;
   action: string;
@@ -614,6 +617,7 @@ async function recordAutomationAutoApproveReceipt(opts: {
       status: ProposalStatus.AUTO_APPROVED,
       createdBy: opts.agentUserId,
       agentUserId: opts.agentUserId,
+      subjectUserId: opts.ownerId,
       correlationId: opts.correlationId ?? randomUUID(),
       sessionId: opts.sessionId ?? undefined,
       projectId: projectId ?? undefined,
