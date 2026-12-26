@@ -8,6 +8,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { APP_PERSON_KEY_TYPE } from "@synap/database/schema";
 import { t } from "../init-trpc.js";
 import { describeAiFailure } from "../utils/ai-failure.js";
 import { AiLimitReachedError } from "../utils/ai-failure-error.js";
@@ -171,7 +172,9 @@ export function isPersonsOwnTurn(ctx: {
 }): boolean {
   if (ctx.agentUserId || ctx.outsideAgentTurn) return false;
   return (
-    !ctx.keyType || ctx.keyType === "user_pat" || ctx.keyType === "app_person"
+    !ctx.keyType ||
+    ctx.keyType === "user_pat" ||
+    ctx.keyType === APP_PERSON_KEY_TYPE
   );
 }
 
