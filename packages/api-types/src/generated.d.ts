@@ -31428,7 +31428,7 @@ export interface PacketRoomMessage {
 	/** The stored `role` (`user` · `assistant` · `system`) — provenance only; read `author`. */
 	role: string;
 	author: RoomAuthor;
-	/** `author === "person"` — the one test a reader needs most, precomputed. */
+	/** The owner typed it here (`isTypedByOwner`): the one test a reader needs most. */
 	isPerson: boolean;
 	/** The agent principal that posted it, on an `agent` row when recorded. */
 	agentUserId?: string;
