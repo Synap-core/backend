@@ -33,6 +33,7 @@ import {
   resolveObjectNoun,
 } from "@synap-core/types/vocabulary";
 import type { Context } from "../../context.js";
+import type { BoardColumn } from "../tracks/goal-not-filed.js";
 import type { BuiltinVerbContext } from "./builtin-verbs.js";
 import {
   MEASURE_CHECK_VERB,
@@ -271,12 +272,7 @@ export async function runMeasureCheck(
       profileSlug: str(params.profileSlug)!,
       readerUserId: ctx.userId,
       column: str(params.column),
-      columns:
-        (
-          answer as {
-            columns?: Array<{ key: string; category: string | null }>;
-          }
-        ).columns ?? [],
+      columns: (answer as { columns?: BoardColumn[] }).columns ?? [],
       value: measured.value,
       passes: (value) => compareMeasure(value, comparator, spec.threshold),
       moreCouldChange: moreCouldChange(

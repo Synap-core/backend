@@ -17,6 +17,7 @@
 import {
   UNCLASSIFIED_STATUS,
   isTerminalLifecycleCategory,
+  type LifecycleCategory,
 } from "@synap-core/types/lifecycle";
 import {
   nounInSentence,
@@ -24,9 +25,9 @@ import {
 } from "@synap-core/types/vocabulary";
 import { jobRecords } from "./goal-job-records.js";
 
-interface BoardColumn {
+export interface BoardColumn {
   key: string;
-  category: string | null;
+  category: LifecycleCategory | null;
 }
 
 /**
