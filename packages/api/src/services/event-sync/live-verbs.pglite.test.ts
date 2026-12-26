@@ -7,8 +7,8 @@
  * It runs the EXACT fragment the loaders select (not a copy): its jsonpath
  * only fails at runtime.
  *
- * ENGINE: PGlite; `skills` and `tools` are created from their drizzle
- * definitions (enums mapped to text, constraints dropped).
+ * ENGINE: PGlite; `skills` and `tools` are created by the shared
+ * `pgliteSchemaDdl`.
  */
 
 import { describe, it, expect } from "vitest";
@@ -18,37 +18,14 @@ process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { SQL, eq } from "drizzle-orm";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { eq } from "drizzle-orm";
 import { skills, tools } from "@synap/database/schema";
+import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 import {
   liveSourceVerbColumn,
   refuseLiveSourceVerb,
   toolHasLiveKind,
 } from "./live-verbs.js";
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const columns = cfg.columns.map((c) => {
-    let type = c.getSQLType();
-    if (/vector/.test(type) || c.columnType === "PgEnumColumn") type = "text";
-    let def = "";
-    const d = c.default as unknown;
-    if (d !== undefined && !(d instanceof SQL)) {
-      if (typeof d === "string") def = ` default '${d.replace(/'/g, "''")}'`;
-      else if (typeof d === "number" || typeof d === "boolean")
-        def = ` default ${d}`;
-      else if (type.endsWith("[]")) def = ` default '{}'`;
-      else def = ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-    } else if (type.startsWith("timestamp") && c.hasDefault) {
-      def = " default now()";
-    } else if (c.primary && type === "uuid") {
-      def = " default gen_random_uuid()";
-    }
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${columns.join(", ")});`;
-}
 
 const mapping = (mode: string | undefined, verb: string, items?: string) => ({
   version: 1,
@@ -74,8 +51,7 @@ const mapping = (mode: string | undefined, verb: string, items?: string) => ({
 
 async function seed(metadata: unknown) {
   const client = new PGlite();
-  await client.exec(ddlFor(skills as unknown as PgTable));
-  await client.exec(ddlFor(tools as unknown as PgTable));
+  await client.exec(pgliteSchemaDdl([skills, tools]));
   await client.query(
     `insert into tools (id, name, metadata) values ($1, 'acme-music', $2::jsonb)`,
     [randomUUID(), JSON.stringify(metadata)]

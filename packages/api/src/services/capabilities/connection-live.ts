@@ -123,6 +123,11 @@ function shapeItem(
 /**
  * One page of a live kind of the caller's connection: the kind's list, or with
  * `parentId` the items of one of its records (`read.items`, one level).
+ *
+ * The service takes the viewer's user id and checks no session: the caller must
+ * have proven a PERSON session (`isPersonSession`), as `connectors.liveRecords`
+ * does. A second door (a space's page reading through the frame door) calls it
+ * the same way.
  */
 export async function readConnectionLive(input: {
   userId: string;
