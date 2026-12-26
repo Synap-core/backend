@@ -19,6 +19,11 @@ vi.mock("./tool-access.js", async (importOriginal) => ({
 }));
 const skills = vi.hoisted(() => ({
   resolveSkillContent: vi.fn(async (ref: string) => `# body of ${ref}`),
+  // The door reads the body with its version; same calls, seen on the above.
+  async resolveSkillContentWithVersion(...args: unknown[]) {
+    const read = this.resolveSkillContent as (...a: unknown[]) => unknown;
+    return { content: (await read(...args)) as string, served: null };
+  },
 }));
 vi.mock("../../services/capability-briefs/load-skill.js", () => skills);
 const door = vi.hoisted(() => ({ resolveSkillDoor: vi.fn() }));

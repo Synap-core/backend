@@ -160,6 +160,7 @@ vi.mock("./adapter.js", async (importOriginal) => ({
 
 import {
   apiKeys,
+  events,
   governanceRules,
   personalities,
   podMembers,
@@ -252,6 +253,7 @@ beforeAll(async () => {
     podMembers,
     projectMembers,
     spaceAccess,
+    events,
   ]) {
     await h.client!.exec(pgliteTableDdl(table));
   }
@@ -343,6 +345,7 @@ beforeEach(async () => {
     }),
   };
   await h.client!.exec(`delete from agent_standing_served`);
+  await h.client!.exec(`delete from events`);
 });
 
 type Reply = Record<string, unknown> & {
@@ -504,6 +507,95 @@ describe("the reply carries the standing rules", () => {
     expect(await standingTool({ sessionId: "not-a-session" })).toMatchObject({
       error: "Focus session not-a-session not found.",
     });
+  });
+});
+
+describe("delivery history", () => {
+  const history = async () =>
+    (
+      await h.client!.query<{
+        type: string;
+        agent_user_id: string;
+        session_id: string | null;
+        is_agent: boolean | null;
+        data: {
+          channel: string;
+          version: string;
+          rules: Array<{ skillId: string; revision: number | null }>;
+        };
+      }>(
+        `select type, agent_user_id, session_id, is_agent, data from events order by timestamp`
+      )
+    ).rows;
+
+  it("one row per send, with each rule's revision; none for `unchanged`", async () => {
+    const s = (await call("synap_start_session", { goal: "Ship it" }))
+      .standing!;
+    await vi.waitFor(async () => expect(await history()).toHaveLength(1));
+    const [row] = await history();
+    expect(row).toMatchObject({
+      type: "standing.send.completed",
+      agent_user_id: OUTSIDE,
+      session_id: SESSION,
+      // A read never spends the agent's write ceiling.
+      is_agent: null,
+    });
+    expect(row!.data.channel).toBe("session-start");
+    expect(row!.data.version).toBe(s.version);
+    const sent = s.rules as Array<{ id: string }>;
+    expect(row!.data.rules.map((r) => r.skillId)).toEqual(
+      sent.map((r) => r.id)
+    );
+    expect(row!.data.rules.every((r) => typeof r.revision === "number")).toBe(
+      true
+    );
+
+    await call("synap_start_session", {
+      goal: "Ship it",
+      standingVersion: s.version,
+    });
+    await call("synap_start_session", { goal: "Ship it" });
+    // The third send is recorded: the second, had it been, would be here too.
+    await vi.waitFor(async () => expect(await history()).toHaveLength(2));
+  });
+
+  it("a history write that fails still delivers the rules", async () => {
+    await h.client!.exec(`alter table events rename to events_gone`);
+    try {
+      const out = await call("synap_orient", {});
+      expect(out.standing!.status).toBe("served");
+      expect(await stamps()).toHaveLength(1);
+    } finally {
+      await h.client!.exec(`alter table events_gone rename to events`);
+    }
+  });
+
+  it("synap_load_skill: one row, the skill at its revision", async () => {
+    const skillId = await seed({
+      name: "How we ship",
+      body: "Ship in small waves.",
+      slug: "team/how-we-ship",
+      category: null,
+      createdAt: "2026-12-09T00:00:00.000Z",
+    });
+    try {
+      await tools.execute(
+        "synap_load_skill",
+        { ref: "team/how-we-ship" },
+        PERSON,
+        ["mcp.read"],
+        PERSON,
+        OUTSIDE
+      );
+      await vi.waitFor(async () => expect(await history()).toHaveLength(1));
+      expect((await history())[0]).toMatchObject({
+        type: "skill.load.completed",
+        agent_user_id: OUTSIDE,
+        data: { skillId, revision: expect.any(Number), channel: "load-skill" },
+      });
+    } finally {
+      await h.client!.query(`delete from skills where id = $1`, [skillId]);
+    }
   });
 });
 

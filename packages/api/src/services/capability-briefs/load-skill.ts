@@ -20,6 +20,7 @@
  */
 
 import { and, asc, eq, inArray, or } from "drizzle-orm";
+import { createLogger } from "@synap-core/core";
 import { db, drizzleSql, skills, skillVersions } from "@synap/database";
 import { escapeLike } from "../../utils/term-match.js";
 import { openLink } from "../../utils/deep-links.js";
@@ -29,6 +30,8 @@ import {
   eventCatalogPrefix,
   renderEventCatalog,
 } from "./event-catalog-read.js";
+
+const logger = createLogger({ module: "capability-briefs/load-skill" });
 
 export interface SkillLensOptions {
   /** Include this workspace's skills (membership is checked by the predicate). */
@@ -122,8 +125,8 @@ export async function resolveSkillContent(
 /**
  * `resolveSkillContent` plus the version of the row it served. `served` is null
  * when the text is not a stored skill's body (the catalog, the event catalog, a
- * miss). `versionId` is null only if the version row is missing (a pod before
- * 0554 ran), never a guess.
+ * miss). `versionId` is null if the version row is missing (a pod before 0554
+ * ran) or could not be read, never a guess: that read never costs the body.
  */
 export async function resolveSkillContentWithVersion(
   ref: string,
@@ -238,7 +241,11 @@ async function serveSkill(
         eq(skillVersions.revision, row.revision)
       )
     )
-    .limit(1);
+    .limit(1)
+    .catch((err: unknown) => {
+      logger.warn({ err, skillId: row.id }, "skill version read failed");
+      return [];
+    });
   return {
     content: row.body,
     served: {

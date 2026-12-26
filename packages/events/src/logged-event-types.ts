@@ -31,6 +31,32 @@ import * as P from "@synap-core/types/fact-catalog";
 import type { EventDefinition } from "./event-types.js";
 
 export const LoggedEventTypes = {
+  STANDING_RULES_SENT: {
+    type: "standing.send.completed",
+    label: "Standing rules sent",
+    domain: "Agents",
+    description:
+      "An agent's standing rules were sent to it, each with its revision.",
+    subject: { type: "standing", id: "the agent's user" },
+    payload: P.StandingSentPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  SKILL_LOADED: {
+    type: "skill.load.completed",
+    label: "Skill loaded",
+    domain: "Agents",
+    description:
+      "A skill was loaded through synap_load_skill, at one revision.",
+    subject: { type: "skill", id: "the skill" },
+    payload: P.SkillLoadedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   // TODO(E-wave W-e, capability runs, jobs, webhooks): read its doors, replace UnreadPayload.
   AGENT_RUN_RECORDED: {
     type: "agentRun.create.completed",
