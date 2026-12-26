@@ -114,7 +114,14 @@ vi.mock("@synap/events", async (importOriginal) => ({
   getBoss: () => ({ send: async () => null }),
 }));
 
-import { and, db, entities, eq } from "@synap/database";
+import {
+  and,
+  db,
+  entities,
+  eq,
+  runWithGrant,
+  type KeyGrant,
+} from "@synap/database";
 import { registerPlaybookReadinessGate } from "@synap/jobs/workers/capability-dispatch.js";
 import { executePlaybookRun } from "@synap/jobs/workers/steps/playbook-run.js";
 import {
@@ -534,6 +541,43 @@ describe("a refusal names the space, and a next step that works", () => {
       /Somebody who can edit in both spaces/
     );
     await expect(share()).rejects.toThrow();
+  });
+
+  it("a space the key may not see is not named, though its person may", async () => {
+    const id = await deal();
+    // The key works in our space and was given this one record beside it.
+    const scope = (over: object) => ({
+      permissions: ["entity.read", "playbook.read", "playbook.run"],
+      workspaceIds: null,
+      projectIds: null,
+      entityIds: null,
+      ...over,
+    });
+    const key = {
+      scopes: [scope({ workspaceIds: [WORK] }), scope({ entityIds: [id] })],
+      clientId: null,
+    } as unknown as KeyGrant;
+    await runWithGrant(key, async () => {
+      const read = await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(and(eq(entities.id, id), entityReadVisibleWhere(ME)));
+      expect(read).toHaveLength(1);
+      await expect(start(id, REVIEW)).rejects.toThrow(
+        "it is kept in another one, or it no longer exists"
+      );
+    });
+    // The person, without that key, is told.
+    await expect(start(id, REVIEW)).rejects.toThrow(/"Clients"/);
+  });
+
+  it("an archived space takes no start: the reason, and no step", async () => {
+    const id = await deal();
+    await q(`update workspaces set archived_at = now() where id = $1`, [SALES]);
+    const said = await start(id, REVIEW).catch((e: Error) => e.message);
+    expect(said).toBe(
+      `"Dupin" is kept in the space "Clients", so it can’t be used in this space.`
+    );
   });
 
   it("a space the person may not read is not named", async () => {

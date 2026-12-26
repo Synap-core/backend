@@ -83,6 +83,7 @@ import {
   workspaces,
   type FlowDefinition,
 } from "@synap/database";
+import { spacesWithinRequestGrant } from "../utils/grant-spaces.js";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
   Playbook,
@@ -365,8 +366,9 @@ function assertGoalPlaceholdersDeclared(
  * Why a record the person reads cannot be used here, naming the space it is
  * kept in and ONE next step, offered only when this person can take it:
  * sharing a playbook and starting it there both ask to write that space, and
- * sharing also the playbook's own (`assertMayPlace`). `null` when the person
- * may not read that space: then nothing is said about it.
+ * sharing also the playbook's own (`assertMayPlace`); an archived space takes
+ * no start, so there only the reason is said. `null` when the person, or the
+ * key they ask with, may not read that space: then nothing is said about it.
  */
 async function keptElsewhere(
   database: Awaited<ReturnType<typeof getDb>>,
@@ -374,8 +376,13 @@ async function keptElsewhere(
   userId: string,
   playbook: Pick<Playbook, "workspaceId"> | undefined
 ): Promise<string | null> {
+  if (spacesWithinRequestGrant([record.workspaceId!]).length === 0) return null;
   const [space] = await database
-    .select({ id: workspaces.id, name: workspaces.name })
+    .select({
+      id: workspaces.id,
+      name: workspaces.name,
+      archivedAt: workspaces.archivedAt,
+    })
     .from(workspaces)
     .where(
       and(
@@ -385,7 +392,7 @@ async function keptElsewhere(
     );
   if (!space) return null;
   const why = `${record.title?.trim() ? `"${record.title.trim()}"` : "This record"} is kept in the space "${space.name}", so it can’t be used in this space.`;
-  if (!playbook) return why;
+  if (!playbook || space.archivedAt) return why;
   const writes = (workspaceId: string) =>
     assertWorkspaceWrite(database, userId, { workspaceId }).then(
       () => true,
