@@ -53,6 +53,7 @@ import {
   projectGroups,
   sessionGroups,
   sweepAllOf,
+  whereOf,
   type ProjectGroup,
   type RowGroup,
   type ReviewRow,
@@ -413,7 +414,7 @@ function Gallery({
               </p>
               <p className="truncate text-[12px] text-foreground/65">
                 {[
-                  row.sessionTitle ?? row.where,
+                  row.sessionTitle ?? whereOf(row),
                   row.count > 1 ? `${row.count} grouped` : null,
                 ]
                   .filter(Boolean)

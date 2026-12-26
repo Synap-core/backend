@@ -28,6 +28,7 @@ import {
   rowsInView,
   rejectedRows,
   summarizeBatch,
+  whereOf,
   NEEDS_YOU_PAGE_LIMIT,
   type ProposalFacts,
   type ReviewSignal,
@@ -1380,5 +1381,35 @@ describe("sweepAllOf: every row the sweep rule takes, uncapped", () => {
     expect(all.left).toBe(1);
     // The section's own "all" stays capped at one batch (unchanged).
     expect(keepAllOf(rows).proposalIds.length).toBeLessThanOrEqual(50);
+  });
+});
+
+describe("whereOf", () => {
+  it.each([
+    ["workspace", "Space: Garden"],
+    ["project", "Project: Garden"],
+    ["track", "Goal: Garden"],
+    ["session", "Garden"],
+    [null, "Garden"],
+  ])("a %s is said as %s", (whereKind, said) => {
+    expect(whereOf({ where: "Garden", whereKind }, "en")).toBe(said);
+  });
+
+  it("no place, no word", () => {
+    expect(whereOf({ where: null, whereKind: "project" }, "en")).toBeNull();
+  });
+
+  it("a request filed in a space names the space as one", () => {
+    const [row] = reviewRows(
+      [
+        cluster("u", {
+          title: "Update",
+          target: { kind: "proposal", id: "u" },
+          proposalIds: ["u"],
+        }),
+      ],
+      new Map([facts("u", { workspaceName: "Garden" })])
+    );
+    expect(whereOf(row!, "en")).toBe("Space: Garden");
   });
 });
