@@ -55,6 +55,7 @@ import {
 import { resolveCapabilityNangoProviderKeys } from "./capability-provider-resolution.js";
 import { isSourceAccountHint } from "./source-account-hint.js";
 import { refreshConnectionScopes } from "./connection-scopes.js";
+import { refreshConnectionAccountLabel } from "./connection-account-label.js";
 
 const logger = createLogger({ module: "capability-nango-sync" });
 
@@ -230,6 +231,11 @@ export async function syncNangoConnectionsToRegistry(
             )
           );
         }
+        // Which account it is, by name: best-effort, never throws.
+        await refreshConnectionAccountLabel({
+          registryConnectionId: created.id,
+          userId: actorUserId,
+        });
         await enqueueConnectionSync({
           provider: providerConfigKey,
           connectionId: created.id,
