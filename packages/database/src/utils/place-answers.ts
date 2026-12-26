@@ -17,7 +17,8 @@ import {
   type Resolved,
   type RoleAct,
 } from "@synap-core/types/place-answers";
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { placeAnswers } from "../schema/place-answers.js";
 
 /**
@@ -68,6 +69,59 @@ export async function answerOf(
       return { question, pod: said("pod"), space: said("space") };
     })
   );
+}
+
+/**
+ * The same for a list: is the answer one of `answers`, for the space in this
+ * column? A row in no space gets the pod's answer; it is never dropped unseen.
+ * Neither side depends on the row, so each is read once per statement. AND it
+ * with the read floor.
+ *
+ * ONE question. The answers of two roles cannot be put together from two of
+ * these ("the nearest, else the stricter" is neither AND nor OR).
+ *
+ * Where nothing answers it matches nothing: a silent question is in no list, so
+ * "unless never" must not be written as a list of the other answers.
+ */
+export function placeAnswerIs(
+  workspaceIdColumn: AnyPgColumn,
+  question: QuestionName,
+  answers: readonly string[]
+): SQL {
+  const { answers: scale, default: byDefault } = questionOf(question);
+  const unknown = answers.filter((answer) => !scale.includes(answer));
+  if (unknown.length > 0)
+    throw new Error(`${question} has no answer ${unknown.join(", ")}`);
+  // Ranks, from 1 = the strictest. A word that is no answer is read as that.
+  const rank = (alias: SQL) =>
+    sql`COALESCE(array_position(ARRAY[${sql.join(
+      scale.map((word) => sql`${word}`),
+      sql`, `
+    )}]::text[], ${alias}.answer), 1)`;
+  const wanted = sql.join(
+    answers.map((answer) => sql`${scale.indexOf(answer) + 1}`),
+    sql`, `
+  );
+  if (answers.length === 0) return sql`false`;
+  // Silent is no answer: NULL, which is in no list.
+  const silent =
+    byDefault === null
+      ? sql`NULL::int`
+      : sql`${scale.indexOf(byDefault) + 1}::int`;
+  const pod = sql`(SELECT ${rank(sql`p`)} AS rank, p.locked_by IS NOT NULL AS locked
+    FROM place_answers p WHERE p.place = 'pod' AND p.question = ${question})`;
+  return sql`CASE WHEN ${workspaceIdColumn} IS NULL
+    THEN COALESCE(COALESCE((SELECT pod.rank FROM ${pod} pod), ${silent}) IN (${wanted}), false)
+    ELSE ${workspaceIdColumn} IN (
+      SELECT w.id FROM workspaces w
+        LEFT JOIN place_answers s
+          ON s.place = 'space' AND s.workspace_id = w.id AND s.question = ${question}
+        LEFT JOIN ${pod} pod ON true
+       WHERE LEAST(
+         CASE WHEN s.id IS NOT NULL THEN ${rank(sql`s`)} ELSE COALESCE(pod.rank, ${silent}) END,
+         CASE WHEN pod.locked THEN pod.rank END
+       ) IN (${wanted}))
+    END`;
 }
 
 /** What somebody holds: their word on the seat, and their role in the pod. */

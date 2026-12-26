@@ -15,9 +15,10 @@ import {
   type StoredAnswer,
 } from "@synap-core/types/place-answers";
 import { sql } from "drizzle-orm";
+import { pgTable, text, uuid } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pglite";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { answerOf, roleAnswerOf } from "./place-answers.js";
+import { answerOf, placeAnswerIs, roleAnswerOf } from "./place-answers.js";
 
 const M0586 = readFileSync(
   resolve(
@@ -31,6 +32,12 @@ const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
 const SEAT: QuestionName = "space:editor/record.delete"; // asks_first
 const SILENT: QuestionName = "pod:teammate/record.delete";
+
+/** Things kept in a space, or in none. */
+const things = pgTable("things", {
+  name: text("name").notNull(),
+  workspaceId: uuid("workspace_id"),
+});
 
 const client = new PGlite();
 const db = drizzle(client);
@@ -49,12 +56,26 @@ const put = (
   );
 
 beforeAll(async () => {
-  await client.exec(`create table workspaces (id uuid primary key);`);
+  await client.exec(`create table workspaces (id uuid primary key);
+     create table things (name text not null, workspace_id uuid);`);
   await client.exec(M0586);
   await client.exec(M0586); // a second run changes nothing
   await client.query(`insert into workspaces values ($1), ($2)`, [A, B]);
+  await client.query(
+    `insert into things values ('in A', $1), ('in B', $2), ('in none', null)`,
+    [A, B]
+  );
 });
 beforeEach(() => client.exec(`delete from place_answers`));
+
+const listed = async (question: QuestionName, answers: readonly string[]) =>
+  (
+    await db
+      .select({ name: things.name })
+      .from(things)
+      .where(placeAnswerIs(things.workspaceId, question, answers))
+      .orderBy(things.name)
+  ).map((row) => row.name);
 
 type Row = StoredAnswer | null;
 const WORDS = [...ROLE_ANSWERS, "sometimes"]; // the last is no answer
@@ -71,7 +92,7 @@ const SPACE: Row[] = [
 ];
 
 describe.each([SEAT, SILENT])("%s", (question) => {
-  it("says what the rule says, over every mix", async () => {
+  it("one place and a list say what the rule says, over every mix", async () => {
     let seen = 0;
     for (const pod of POD)
       for (const space of SPACE) {
@@ -94,6 +115,17 @@ describe.each([SEAT, SILENT])("%s", (question) => {
         for (const elsewhere of [B, null])
           expect(await answerOf(db, question, elsewhere), mix).toEqual(
             resolveAnswers([{ question, pod }])
+          );
+        const holds = [
+          ["in A", resolveAnswers([{ question, pod, space }])],
+          ["in B", resolveAnswers([{ question, pod }])],
+          ["in none", resolveAnswers([{ question, pod }])],
+        ] as const;
+        for (const answers of [["goes_ahead"], ["never", "asks_first"], []])
+          expect(await listed(question, answers), `${mix} ${answers}`).toEqual(
+            holds
+              .filter(([, held]) => held && answers.includes(held.answer))
+              .map(([name]) => name)
           );
         seen++;
       }
@@ -155,8 +187,14 @@ describe("what the roles somebody holds say", () => {
 describe("what is refused", () => {
   const unknown = "space:editor/record.explode" as QuestionName;
 
-  it("a question that is not in the list", async () => {
+  it("a question that is not in the list, and a list with an unknown answer", async () => {
     await expect(answerOf(db, unknown, A)).rejects.toThrow(/No such question/);
+    expect(() => placeAnswerIs(things.workspaceId, unknown, [])).toThrow(
+      /No such question/
+    );
+    expect(() => placeAnswerIs(things.workspaceId, SEAT, ["yes"])).toThrow(
+      /has no answer yes/
+    );
   });
 
   it("a read that fails is never the default", async () => {
