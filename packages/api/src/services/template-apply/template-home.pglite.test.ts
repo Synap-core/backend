@@ -102,7 +102,9 @@ async function viewId(ws: string, name: string): Promise<string> {
     )
   ).rows[0]!.id;
 }
-async function homeOf(ws: string): Promise<{ to_type: string; to_id: string } | undefined> {
+async function homeOf(
+  ws: string
+): Promise<{ to_type: string; to_id: string } | undefined> {
   return (
     await q<{ to_type: string; to_id: string }>(
       `select to_type, to_id from links where from_type='workspace' and from_id=$1 and link_type='attaches' and metadata->>'slot'='detail'`,
@@ -229,18 +231,34 @@ describe("the template's Home on an update", () => {
 
   it("a cell the template ships whose install failed: no Home, on create and on update", async () => {
     const created = await newSpace();
-    expect((await apply(created, onCell, shippedCellKeys(SLUG, { cells: [{ key: "cockpit" }] }))).act).toBe("none");
+    expect(
+      (
+        await apply(
+          created,
+          onCell,
+          shippedCellKeys(SLUG, { cells: [{ key: "cockpit" }] })
+        )
+      ).act
+    ).toBe("none");
     expect(await homeOf(created)).toBeUndefined();
     const updated = await newSpace();
     await apply(updated, onView("One"));
-    await apply(updated, onCell, shippedCellKeys(SLUG, { cells: [{ key: "cockpit" }] }));
+    await apply(
+      updated,
+      onCell,
+      shippedCellKeys(SLUG, { cells: [{ key: "cockpit" }] })
+    );
     expect((await homeOf(updated))?.to_id).toBe(await viewId(updated, "One"));
   });
 
   it("a shipped cell that is installed becomes the Home", async () => {
     const ws = await newSpace();
     await installCell(ws);
-    const plan = await apply(ws, onCell, shippedCellKeys(SLUG, { cells: [{ key: "cockpit" }] }));
+    const plan = await apply(
+      ws,
+      onCell,
+      shippedCellKeys(SLUG, { cells: [{ key: "cockpit" }] })
+    );
     expect(plan.act).toBe("set");
     expect((await homeOf(ws))?.to_type).toBe("cell_instance");
     expect(await givenHome(ws)).toBe(`cell:${CELL}`);

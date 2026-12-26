@@ -898,14 +898,10 @@ function HomePickerBody({
   // The row the Home is now: the pick starts there, and it cannot be set again.
   const currentKey = currentHomeKey(home, mapCellKey);
   const declared = scope.of === "workspace" ? (declaredHome ?? null) : null;
-  const declaredCellKey = declaredCellRow(
-    declared,
-    mapCellKey,
-    (key) => {
-      const read = readRenderersStatus(status.data);
-      return !!read && isDrawableHomeCell(read, key);
-    }
-  );
+  const declaredCellKey = declaredCellRow(declared, mapCellKey, (key) => {
+    const read = readRenderersStatus(status.data);
+    return !!read && isDrawableHomeCell(read, key);
+  });
   const startKey = preselectedCandidate({
     declaredCellKey,
     of: scope.of,

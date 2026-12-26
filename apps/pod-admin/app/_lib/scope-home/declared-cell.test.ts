@@ -57,7 +57,10 @@ describe("preselectedCandidate with a declared cell", () => {
 
 describe("the words", () => {
   it("are in English and in French", () => {
-    for (const k of ["home.pick.fromTemplate", "home.pick.fromTemplate.meta"] as const) {
+    for (const k of [
+      "home.pick.fromTemplate",
+      "home.pick.fromTemplate.meta",
+    ] as const) {
       expect(en[k]).toBeTruthy();
       expect(fr[k]).toBeTruthy();
     }

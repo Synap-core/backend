@@ -175,7 +175,8 @@ export const fr: Catalog<typeof en> = {
   "home.pick.views.failed": "Les vues n’ont pas pu être chargées.",
   "home.pick.suggested": "Suggéré",
   "home.pick.fromTemplate": "Fourni par le modèle",
-  "home.pick.fromTemplate.meta": "L’écran sur lequel s’ouvre le modèle de cet espace.",
+  "home.pick.fromTemplate.meta":
+    "L’écran sur lequel s’ouvre le modèle de cet espace.",
   "home.pick.live": "aperçu en direct",
   "home.pick.hint":
     "Choisissez à gauche pour le voir ici, tel qu’il s’ouvrira.",

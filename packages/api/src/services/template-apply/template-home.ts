@@ -47,10 +47,7 @@ import { humanizeToken } from "@synap-core/types/vocabulary";
 
 import { packageCellTypeKey } from "../cells/install-cell-from-definition.js";
 import { homeChoiceOfStartPage } from "../workspace-start-page.js";
-import {
-  setScopeHome,
-  type ScopeHomeChoice,
-} from "../surfaces/scope-home.js";
+import { setScopeHome, type ScopeHomeChoice } from "../surfaces/scope-home.js";
 
 export type TemplateHomePlan =
   | { act: "none" }
