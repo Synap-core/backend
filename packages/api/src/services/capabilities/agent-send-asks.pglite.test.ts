@@ -1298,15 +1298,22 @@ describe("an email through the person's Google mailbox", () => {
       );
       expect(mails).toEqual([]);
       await h.client!.exec(`delete from proposals; delete from channels`);
-      const out = await agentRuns("messaging.send", {
-        channelId: await mailConversation(),
-        content: TEXT,
+      const send = { channelId: await mailConversation(), content: TEXT };
+      // The default key asks only for a person it reads: refused, not filed.
+      const refused = await agentRuns("messaging.send", send);
+      expect(refused).toMatchObject({
+        kind: "error",
+        errorClass: "permission",
       });
+      expect(await proposals()).toEqual([]);
+      // A key that may send reaches the address, and finds none.
+      const out = await agentRuns("messaging.send", send, FULL_KEY);
       expect(out.result?.held, JSON.stringify(out)).toMatchObject({
         errorClass: "choose_address",
         reason: expect.stringMatching(/no email address on this person's/),
       });
-      expect(JSON.stringify(out)).not.toMatch(/tom@example/);
+      expect(JSON.stringify([refused, out])).not.toMatch(/tom@example/);
+      expect(mails).toEqual([]);
     } finally {
       await place(was!.user_id, was!.workspace_id);
     }
