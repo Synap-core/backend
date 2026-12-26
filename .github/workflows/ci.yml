@@ -702,6 +702,13 @@ jobs:
       # reports red without waiting for them. PRs keep every shard's red list.
       # Kill switch: repo variable QUEUE_FAIL_FAST=off.
       fail-fast: ${{ github.event_name == 'merge_group' && vars.QUEUE_FAIL_FAST != 'off' }}
+      # A pull request runs at most 4 shards at a time, so its runs never take
+      # more than a bounded share of the org's 60 concurrent jobs and the merge
+      # queue's shards always get runners (measured 23 Dec 2026: 60 running, 58
+      # queued, about 1,000 PR runs a day). merge_group and push keep every
+      # shard in parallel (the plan has at most 12). To undo: replace the line
+      # below with `max-parallel: 12`.
+      max-parallel: ${{ github.event_name == 'pull_request' && 4 || 12 }}
       matrix:
         shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.shards || '[1,2,3,4,5,6,7,8]') }}
 
