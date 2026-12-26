@@ -2,7 +2,8 @@
  * evaluateSession — run a session's PENDING criteria through the evaluation
  * ladder, in order of trust:
  *
- *   evidence   — deterministic: the agent posted `{ [evidenceKey]: { passed } }`.
+ *   evidence   — deterministic: the agent posted `{ [evidenceKey]: { passed } }`,
+ *                or under the check's own key (`evidence-name.ts`).
  *                No evidence posted ⇒ nothing is recorded (not a fail).
  *   capability — the criterion's capability verb, via `executeCapability` with
  *                `suppressProposal` (a check never files a proposal). The run's
@@ -82,13 +83,26 @@ import {
   type SessionEvaluationSummary,
 } from "./record.js";
 import {
+  evidenceFor,
+  evidenceNameOf,
+  noEvidenceReason,
+} from "./evidence-name.js";
+import {
   buildJudgeMaterial,
   isClippedMaterial,
   LEGACY_IS_MATERIAL_MAX,
+  loadCancelledSteps,
   loadProducedMaterial,
   loadRoomMaterial,
+  loadSubjectRecord,
   MATERIAL_MAX,
 } from "./judge-material.js";
+import { otherGradeReaders } from "./grade-readers.js";
+import {
+  keepHeldGrades,
+  releaseHeldGrade,
+  type HeldGradeNotice,
+} from "../held-grade.js";
 import {
   SESSION_FACTS_VERB,
   isSessionFactCheck,
@@ -169,6 +183,8 @@ export interface CriterionRunOutcome {
    * holds the stage instead of sending the run back (`stage-gate.ts`).
    */
   failureClass?: AiFailureClass;
+  /** With `failureClass`: the only AI judge here did the work itself. */
+  noOtherJudge?: true;
 }
 
 /** What the agent reads when its last check of a required criterion missed. */
@@ -182,6 +198,8 @@ export type EvaluateSessionResult =
       results: CriterionRunOutcome[];
       /** True when this evaluation cleared a check gate and resumed the run. */
       resumed: boolean;
+      /** The criteria whose judge could not run, and what to do: `held-grade.ts`. */
+      notGraded?: HeldGradeNotice;
     } & SessionEvaluationSummary);
 
 /** Pure: which criteria still need a non-human check. */
@@ -339,7 +357,11 @@ export async function evaluateSession(
   // whose work does not exist yet spends one of its attempts for nothing.
   const notReached =
     params.stageKey === undefined && params.criterionKeys === undefined
-      ? await criteriaNotReached(session, pending, params.evidence)
+      ? await criteriaNotReached(
+          session,
+          // The caller named its proof: graded, whatever the stage.
+          pending.filter((c) => !evidenceFor(c, params.evidence, criteria))
+        )
       : new Map<string, string>();
   for (const [key, reason] of notReached) {
     results.push({ key, status: "skipped", reason });
@@ -399,19 +421,17 @@ export async function evaluateSession(
   for (const c of pending) {
     if (notReached.has(c.key)) continue;
     if (c.check.kind === "evidence") {
-      const posted = c.check.evidenceKey
-        ? params.evidence?.[c.check.evidenceKey]
-        : undefined;
+      const posted = evidenceFor(c, params.evidence, criteria);
       if (!posted || typeof posted.passed !== "boolean") {
         results.push({
           key: c.key,
           status: "skipped",
-          reason: "No evidence posted yet.",
+          reason: noEvidenceReason(c, params.evidence, criteria),
         });
         continue;
       }
       await record(c, posted.passed ? "pass" : "fail", {
-        evidence: { [c.check.evidenceKey!]: posted },
+        evidence: { [evidenceNameOf(c)!]: posted },
         ...(posted.detail ? { rationale: posted.detail } : {}),
       });
     } else if (isSessionFactCheck(c.check)) {
@@ -531,10 +551,23 @@ export async function evaluateSession(
       // The room is read too (evidence is often posted there), as the owner:
       // a room they cannot read, or a failed read, is stated in the material,
       // not fatal to the judge.
-      const [produced, room] = await Promise.all([
-        loadProducedMaterial({ sessionId, userId }),
+      // Shown only what everybody who reads the grade may open.
+      const readers = await otherGradeReaders({
+        id: sessionId,
+        userId,
+        trackId: session.trackId ?? null,
+      });
+      const [subject, made, room, cancelledSteps] = await Promise.all([
+        loadSubjectRecord({
+          subjectEntityId: session.subjectEntityId,
+          userId,
+          readers,
+        }),
+        loadProducedMaterial({ sessionId, userId, readers }),
         loadRoomMaterial({ channelId: session.channelId, userId }),
+        loadCancelledSteps({ sessionId, userId, readers }),
       ]);
+      const produced = subject ? [subject, ...made] : made;
       // Earlier verdicts of EVERY criterion graded now are withheld from
       // every call, so a split into several calls never shows one criterion
       // another's prior verdict on itself.
@@ -554,7 +587,8 @@ export async function evaluateSession(
                 statement: focus.statement,
                 ...(focus.check.hint ? { hint: focus.check.hint } : {}),
               }
-            : undefined
+            : undefined,
+          cancelledSteps
         );
       // ONE call over one shared material while everything fits. Once
       // something must be cut, each criterion gets material chosen for it
@@ -651,6 +685,9 @@ export async function evaluateSession(
                 status: "skipped",
                 reason: `The AI judge could not run: ${v?.rationale || "no judge could grade this criterion."}`,
                 failureClass: "unknown",
+                ...(judgement.decider === "none"
+                  ? { noOtherJudge: true as const }
+                  : {}),
               });
               continue;
             }
@@ -704,6 +741,11 @@ export async function evaluateSession(
   if (params.asGateCheck) {
     return { status: "evaluated", results, resumed: false, ...after };
   }
+  // A judge that could not run is kept with its reason and asked again. A held
+  // gate keeps its own (above); an old run graded late has its batch's.
+  const notGraded = params.backfill
+    ? undefined
+    : await keepHeldGrades(session, results);
   const resumed = await resumeCheckGateIfMet({
     sessionId,
     userId,
@@ -717,7 +759,13 @@ export async function evaluateSession(
     const { advanceOnGrade } = await import("../advance-if-stage-met.js");
     await advanceOnGrade({ sessionId, criterionKeys: passed });
   }
-  return { status: "evaluated", results, resumed, ...after };
+  return {
+    status: "evaluated",
+    results,
+    resumed,
+    ...(notGraded ? { notGraded } : {}),
+    ...after,
+  };
 }
 
 /**
@@ -732,7 +780,8 @@ function judgeCouldNotRun(
   criteria: readonly SessionCriterion[],
   err: unknown
 ): CriterionRunOutcome[] {
-  const failure = describeAiFailure(err);
+  // The cause alone: what comes next is the reply's (`notGraded.next`).
+  const failure = describeAiFailure(err, { advice: false });
   logger.warn(
     {
       sessionId,
@@ -755,13 +804,13 @@ function judgeCouldNotRun(
  * the reason it is skipped. The stage order is the session's own stages, else
  * its run's (`loadSessionProcess`: the frozen snapshot, then the playbook). A
  * criterion with no stage, or a stage the order does not list, is graded as
- * before; so is an evidence criterion whose evidence this call posts (the
- * caller named it). A session in no stage has reached none; a session at a
+ * before; the caller leaves out an evidence criterion whose proof it posts (it
+ * named it). A session in no stage has reached none; a session at a
  * stage the order does not list (renamed, another snapshot) is at an unknown
  * place, so everything is graded, as before. A closed session enters no
  * more stages: everything is graded.
  */
-async function criteriaNotReached(
+export async function criteriaNotReached(
   session: {
     id: string;
     status: string;
@@ -769,19 +818,10 @@ async function criteriaNotReached(
     currentStage: string | null;
     stages: unknown;
   },
-  pending: readonly SessionCriterion[],
-  evidence: PostedEvidence | undefined
+  pending: readonly SessionCriterion[]
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  const staged = pending.filter(
-    (c) =>
-      !!c.stageKey &&
-      !(
-        c.check.kind === "evidence" &&
-        c.check.evidenceKey !== undefined &&
-        evidence?.[c.check.evidenceKey] !== undefined
-      )
-  );
+  const staged = pending.filter((c) => !!c.stageKey);
   if (staged.length === 0 || isTerminalSessionStatus(session.status)) {
     return out;
   }
@@ -873,6 +913,7 @@ export async function gradeCriterionAsOwner(params: {
     rationale: params.rationale ?? null,
   });
   if (out.status !== "recorded") return { out, resumed: false };
+  await releaseHeldGrade(params.sessionId, params.criterionKey);
   const resumed = await resumeCheckGateIfMet({
     sessionId: params.sessionId,
     userId: params.userId,

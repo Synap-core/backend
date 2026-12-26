@@ -13,6 +13,7 @@ import {
 
 function deps(over: Partial<SettleRunDeps> = {}) {
   return {
+    isOwnRun: vi.fn(async () => true),
     proposalSession: vi.fn(async (id: string) =>
       id === "p-new" ? "run-new" : null
     ),
@@ -80,6 +81,18 @@ describe("settleImportRunOfEndedProposal", () => {
         summary: expect.stringContaining("Import withdrawn"),
       })
     );
+  });
+
+  it("a session that was not opened for the import goes on, withdrawn or superseded", async () => {
+    const d = deps({ isOwnRun: vi.fn(async () => false) });
+    for (const supersededBy of [undefined, "p-new"]) {
+      await settleImportRunOfEndedProposal(
+        { proposalId: "p-old", sessionId: "work", userId: "u", supersededBy },
+        d
+      );
+    }
+    expect(d.markReplaced).not.toHaveBeenCalled();
+    expect(d.close).not.toHaveBeenCalled();
   });
 
   it("a run that still holds an undecided proposal stays open", async () => {

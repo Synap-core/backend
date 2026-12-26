@@ -22,6 +22,10 @@
  * so getCaller() (which creates a hubProtocolRouter caller) cannot reach it.
  */
 
+import {
+  isReservedOutputLabel,
+  RESERVED_OUTPUT_LABEL_REFUSAL,
+} from "../../../services/session-document/label.js";
 import type { OwedEvent } from "@synap/events";
 import { isDeepStrictEqual } from "node:util";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
@@ -921,6 +925,8 @@ const BlockOutputBodySchema = z.object({
 
 const UnblockOutputBodySchema = z.object({
   expectedLabel: z.string().min(1).max(500),
+  /** The `askVersion` of the card handed back (absent there = 1). */
+  askVersion: z.number().int().positive().optional(),
 });
 
 /**
@@ -5144,6 +5150,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
               },
               400
             );
+          case "ask_revised":
+            return c.json(
+              {
+                error: describeAnswerRefusal(
+                  result,
+                  parsed.data.expectedLabel,
+                  id
+                ).message,
+              },
+              409
+            );
           case "ref_unreachable":
           case "ask_refused":
             // Named, never defaulted: the `default` below is the SUCCESS arm,
@@ -5864,6 +5881,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       expectedLabel,
       workspaceId: fallbackWorkspaceId,
     } = parsed.data;
+    if (isReservedOutputLabel(expectedLabel)) {
+      return c.json({ error: RESERVED_OUTPUT_LABEL_REFUSAL }, 400);
+    }
     try {
       // Load by id, bind to the row's workspace (membership check) — the same
       // two steps `/used` and the PATCH door take.

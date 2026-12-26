@@ -60,7 +60,12 @@ export const AuthStatusSchema = z
         scopes: z.array(
           z.object({
             permissions: z.array(z.string()),
-            workspaceIds: z.array(z.string()).nullable(),
+            workspaceIds: z
+              .array(z.string())
+              .nullable()
+              .describe(
+                'The spaces the scope is limited to (null = not limited). Exactly `["00000000-0000-0000-0000-000000000000"]` is the pod place: an app\'s writes at the rows in no space.'
+              ),
             projectIds: z.array(z.string()).nullable(),
             entityIds: z.array(z.string()).nullable(),
           })
@@ -98,9 +103,9 @@ export const OwnGrantSchema = z
       z.object({
         permissions: z.array(z.string()),
         place: z
-          .enum(["pod", "spaces", "anywhere"])
+          .enum(["pod", "podPlace", "spaces", "anywhere"])
           .describe(
-            "`pod`: reads everywhere in the pod (an app's pod-wide reads); `spaces`: only in `spaces` (none = nowhere); `anywhere`: not limited to spaces."
+            "`pod`: reads everywhere in the pod (an app's pod-wide reads); `podPlace`: writes at the pod place, the rows in no space (an app's); `spaces`: only in `spaces` (none = nowhere); `anywhere`: not limited to spaces."
           ),
         spaces: z.array(
           z.object({ id: z.string(), name: z.string().nullable() })

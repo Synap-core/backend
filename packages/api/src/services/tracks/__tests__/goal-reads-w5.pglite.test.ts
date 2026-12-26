@@ -894,9 +894,9 @@ describe("F4 — the list read of a goal's runs is bounded, and derives the same
     const run = await closedRun(id, ["fell", "stands"]);
     for (const key of ["fell", "stands"])
       await grade(run, key, "pass", "judge", "model-x", 90);
-    await grade(run, "fell", "fail", "judge", "model-x", 30);
+    await grade(run, "fell", "fail", "capability", "measure.check", 30);
     for (const key of ["fell", "stands"])
-      await grade(run, key, "unmeasured", "judge", "model-x", 5);
+      await grade(run, key, "unmeasured", "capability", "measure.check", 5);
 
     const track = (await getTrack(id, person(OWNER)))!;
     const marks = (runs: Awaited<ReturnType<typeof loadGoalRuns>>["runsOf"]) =>

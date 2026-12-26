@@ -85,7 +85,7 @@ export const CLOSING_REPORT_SECTION_IDS = {
 } as const;
 
 /** Decided proposals listed by title; the rest are counted. */
-export const CLOSING_REPORT_TOP_DECISIONS = 5;
+const CLOSING_REPORT_TOP_DECISIONS = 5;
 
 const DECIDED_STATUSES = [
   ProposalStatus.APPROVED,

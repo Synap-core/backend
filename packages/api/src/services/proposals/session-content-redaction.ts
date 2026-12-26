@@ -25,7 +25,7 @@
  * row (`ops`, `preview` before/after per section, the undo receipt
  * `materialized.documentEdit`, the title), and the row's own floor is not the
  * document's: an edit of a document with no space is filed with no space, and
- * the list floor (`proposalUserFloor`) admits every pod reader to such a row;
+ * the list floor (`proposalUserFloor`) admits its maker and every pod admin;
  * an edit filed in a session is filed in the SESSION's space, whatever the
  * document's own. "May read the document" is the documents rule
  * (`loadReadableDocumentTitles`, the access layer's read floor). A viewer the

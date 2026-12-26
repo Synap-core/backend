@@ -76,7 +76,7 @@ function createdAtOf(c: NangoConnectionRow): Date | null {
 
 /**
  * Bound to a pod object (`end_user.tags.entityId|projectId`): a deliberate
- * second account of the provider, never superseded by a reconnect.
+ * second account of the provider.
  */
 function isObjectScoped(c: NangoConnectionRow): boolean {
   const t = c.end_user?.tags;

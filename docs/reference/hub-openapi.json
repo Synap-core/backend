@@ -92,7 +92,8 @@
                     },
                     "workspaceIds": {
                       "type": ["array", "null"],
-                      "items": { "type": "string" }
+                      "items": { "type": "string" },
+                      "description": "The spaces the scope is limited to (null = not limited). Exactly `[\"00000000-0000-0000-0000-000000000000\"]` is the pod place: an app's writes at the rows in no space."
                     },
                     "projectIds": {
                       "type": ["array", "null"],
@@ -208,8 +209,8 @@
                 },
                 "place": {
                   "type": "string",
-                  "enum": ["pod", "spaces", "anywhere"],
-                  "description": "`pod`: reads everywhere in the pod (an app's pod-wide reads); `spaces`: only in `spaces` (none = nowhere); `anywhere`: not limited to spaces."
+                  "enum": ["pod", "podPlace", "spaces", "anywhere"],
+                  "description": "`pod`: reads everywhere in the pod (an app's pod-wide reads); `podPlace`: writes at the pod place, the rows in no space (an app's); `spaces`: only in `spaces` (none = nowhere); `anywhere`: not limited to spaces."
                 },
                 "spaces": {
                   "type": "array",
@@ -5804,13 +5805,17 @@
                     "url",
                     "image",
                     "document",
-                    "board"
+                    "board",
+                    "note",
+                    "text",
+                    "section",
+                    "arrow"
                   ]
                 }
               },
               "required": ["kind"],
               "additionalProperties": {},
-              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card)."
+              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card), note {text, color?, ref?, parent?} (a sticky), text {text, color?, size?, ref?, parent?}, section {title, ref?}, arrow {from, to, label?} (shape ids or ref:<key>; parent is a section's ref:<key>)."
             },
             "maxItems": 50
           },
@@ -7541,6 +7546,8 @@
                       "binding": { "type": ["string", "null"] },
                       "workspaceId": { "type": ["string", "null"] },
                       "ownerUserId": { "type": ["string", "null"] },
+                      "ownerName": { "type": ["string", "null"] },
+                      "ownedByCaller": { "type": "boolean" },
                       "intakes": {
                         "type": "array",
                         "items": {
@@ -7588,6 +7595,8 @@
                       "binding",
                       "workspaceId",
                       "ownerUserId",
+                      "ownerName",
+                      "ownedByCaller",
                       "intakes",
                       "state",
                       "href"
@@ -11421,7 +11430,7 @@
       "get": {
         "tags": ["Auth"],
         "summary": "What the calling credential holds, by place",
-        "description": "Returns the calling credential's own grant — the one the pod enforces on this request — as parts of permissions, each with the place it reaches: `pod` (reads everywhere in the pod: an app's pod-wide reads), `spaces` (named, with their names) or `anywhere`. An app reads it to say what it can see. Read-only; never another credential's grant. 403 for a caller with no key (a signed-in session holds the person's own reach, not a grant).",
+        "description": "Returns the calling credential's own grant — the one the pod enforces on this request — as parts of permissions, each with the place it reaches: `pod` (reads everywhere in the pod: an app's pod-wide reads), `podPlace` (an app's writes at the pod place, the rows in no space), `spaces` (named, with their names) or `anywhere`. An app reads it to say what it can see. Read-only; never another credential's grant. 403 for a caller with no key (a signed-in session holds the person's own reach, not a grant).",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {
@@ -15016,6 +15025,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
+                    "degraded": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
                     "entities": {
                       "type": "array",
                       "items": { "type": "object", "additionalProperties": {} }
@@ -15110,6 +15124,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
+                    "degraded": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
                     "entities": {
                       "type": "array",
                       "items": { "type": "object", "additionalProperties": {} }
@@ -27140,7 +27159,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Execute a registered capability (agnostic capability launcher)",
-        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. It may name `pod_health.read_section` the same way when its grant holds `health.read` (else 403 GRANT_PERMISSION_MISSING with `missing: ['health.read']`). Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
+        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. It may name `pod_health.read_section` the same way when its grant holds `health.read` (else 403 GRANT_PERMISSION_MISSING with `missing: ['health.read']`), and `perf.report` when it holds `perf.read` and has no space, project or object limit. Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -33055,6 +33074,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "query": { "type": "string" },
                     "routedTo": {
                       "type": "array",
@@ -33670,6 +33690,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "query": { "type": "string" },
                     "routedTo": {
                       "type": "array",
@@ -33963,6 +33984,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "answer": { "type": ["string", "null"] },
                     "detail": {
                       "type": "string",
@@ -60407,7 +60429,8 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 500
-                  }
+                  },
+                  "askVersion": { "type": "integer", "exclusiveMinimum": 0 }
                 },
                 "required": ["expectedLabel"]
               }
@@ -61321,7 +61344,7 @@
       "get": {
         "tags": ["FocusSessions"],
         "summary": "Wait (bounded long-poll) for the session owner's next answer",
-        "description": "Returns as soon as an answer newer than `since` exists (`status: 'answered'`, the same page shape as GET /answers), or after `timeoutSeconds` (default 50, max 90) with `status: 'timeout'` and `nextSince` to wait on again. Without `since`, only UNREAD answers: slot answers not yet picked up, and room answers newer than the call. An agent key's read stamps the slot answer's `answerPickedUpAt` receipt (`stamp=false`: a peek that never does). With `events` (a comma list of answer, proposal_decided, stage_moved, owner_message, session_message, pr_merged, pr_closed, checks_finished, status_moved, hold_set, blocker_ended, signal_raised, session_woken, or `all`) it is the session CHANGE FEED: `status: 'changed'` with typed `events[]` and `state` (pass `state.currentStage` back as `knownStage`). Every event carries `wake` (boolean): the pod's one rule for whether it should start the reading agent's next turn (an answer, the owner's words, a decided proposal, a merged or closed PR, finished checks, an ended blocker, a signal, a pause the pod resumed); never for what the reading agent caused itself (an answer it relayed, a proposal it decided). A worker run that was replaced (it names its run with `X-Synap-Session` + `X-Synap-Process`; the run fence, 0510) is answered at once `{superseded: true, code: 'RUN_SUPERSEDED', by, epoch, message}`.",
+        "description": "Returns as soon as an answer newer than `since` exists (`status: 'answered'`, the same page shape as GET /answers), or after `timeoutSeconds` (default 50, max 90) with `status: 'timeout'` and `nextSince` to wait on again. Without `since`, only UNREAD answers: slot answers not yet picked up, and room answers newer than the call. An agent key's read stamps the slot answer's `answerPickedUpAt` receipt (`stamp=false`: a peek that never does). With `events` (a comma list of answer, proposal_decided, stage_moved, owner_message, session_message, pr_merged, pr_closed, checks_finished, status_moved, hold_set, blocker_ended, signal_raised, session_woken, rules_changed, or `all`) it is the session CHANGE FEED: `status: 'changed'` with typed `events[]` and `state` (pass `state.currentStage` back as `knownStage`). Every event carries `wake` (boolean): the pod's one rule for whether it should start the reading agent's next turn (an answer, the owner's words, a decided proposal, a merged or closed PR, finished checks, an ended blocker, a signal, a pause the pod resumed); never for what the reading agent caused itself (an answer it relayed, a proposal it decided). A worker run that was replaced (it names its run with `X-Synap-Session` + `X-Synap-Process`; the run fence, 0510) is answered at once `{superseded: true, code: 'RUN_SUPERSEDED', by, epoch, message}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {

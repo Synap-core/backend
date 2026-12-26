@@ -118,6 +118,7 @@ import {
   type TrackStage,
   type TrackStageHistoryEntry,
   goalAcceptanceRefusal,
+  isPersonsOwnCheck,
   mayAcceptGoalCriterion,
   criterionMeaning,
   type GoalAcceptanceDecision,
@@ -257,6 +258,11 @@ export interface TrackActor {
   /** Provenance for the proposal (e.g. `mcp`, `hub-rest`). */
   source?: string;
   reasoning?: string;
+  /**
+   * The person themselves, in their own session (`isSignedInPerson`), said by
+   * the door that knows it. Absent = a key, or not known: never assumed.
+   */
+  signedIn?: boolean;
 }
 
 export interface ProposedOutcome {
@@ -2025,7 +2031,7 @@ function goalContentOf(track: ProjectTrack): Partial<StartTrackInput> {
  * playbook is a template for one bounded piece of work, started as a session
  * (in a track, with `trackId`) instead.
  */
-async function loadTrackMethod(
+export async function loadTrackMethod(
   playbookId: string,
   actor: TrackActor
 ): Promise<Playbook> {
@@ -3641,7 +3647,7 @@ export async function acceptGoalCriterion(input: {
   // What the judge may record depends on where the criterion stands NOW —
   // derived by the read every goal view uses (F14): accepting needs a claim,
   // or, for an outside party's decision, a note naming its source (stored on
-  // the acceptance).
+  // the acceptance), or a check that is the person's own to answer.
   const view = (await loadTrackGoalFacts([track], input.actor.userId))
     .get(track.id)
     ?.criteria.find((c) => c.key === criterion.key);
@@ -3665,6 +3671,8 @@ export async function acceptGoalCriterion(input: {
     mark: view.mark,
     meaning: view.meaning,
     note,
+    ownCheck: isPersonsOwnCheck(criterion, readTrackWorkKind(track.workKind)),
+    signedIn: input.actor.signedIn === true,
   });
   if (stand) throw new TRPCError({ code: "BAD_REQUEST", message: stand });
   const updated = await (

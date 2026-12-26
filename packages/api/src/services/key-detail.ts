@@ -56,9 +56,11 @@ function placedSpaces(
         })),
       };
     case "pod":
+    case "podPlace":
     case "unbounded":
     case "projects":
-      // A project place names no space (its projects ride on `projectIds`).
+      // A project place names no space (its projects ride on `projectIds`);
+      // the pod place names none either (its reserved id is no space).
       return { place, workspaces: null };
     default:
       return assertNeverPlace(place);

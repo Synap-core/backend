@@ -167,6 +167,23 @@ describe("shapeDeadRules", () => {
     expect(v.breakdown).toEqual({ enabledRules: 2, pausedRules: 1 });
   });
 
+  it("a quiet rule that changed nothing is not dead: it logs nothing then", () => {
+    const v = shapeDeadRules(
+      [
+        { id: "r1", title: "Fires often", enabled: true },
+        {
+          id: "q1",
+          title: "Retires what a move made moot",
+          enabled: true,
+          quiet: true,
+        },
+      ],
+      [{ reactionId: "r1", n: 4 }]
+    );
+    expect(v.value).toBe(0);
+    expect(v.breakdown).toEqual({ enabledRules: 1, pausedRules: 0 });
+  });
+
   it("no rule switched on: value null", () => {
     const v = shapeDeadRules(
       [{ id: "r3", title: "Paused", enabled: false }],

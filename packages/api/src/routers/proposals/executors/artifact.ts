@@ -10,6 +10,10 @@ import {
 import { ProposalStatus } from "@synap/database/schema";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
+import {
+  propsHoldReservedLabel,
+  RESERVED_OUTPUT_LABEL_REFUSAL,
+} from "../../../services/session-document/label.js";
 
 /** Register the artifact/* approve executors. */
 export function registerArtifactExecutors(): void {
@@ -48,6 +52,13 @@ export function registerArtifactExecutors(): void {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: "Artifact proposal is missing kind/title",
+        });
+      }
+
+      if (propsHoldReservedLabel(inner.props)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: RESERVED_OUTPUT_LABEL_REFUSAL,
         });
       }
 

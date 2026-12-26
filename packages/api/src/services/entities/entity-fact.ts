@@ -42,6 +42,13 @@ import { randomUUID } from "node:crypto";
 
 const logger = createLogger({ module: "entity-fact" });
 
+/**
+ * On a create's log row: an AI key that names no agent wrote it. Without it the
+ * row reads as a person's own (no agent, no app), and a status born there would
+ * pass for a person's word (`fitting-start.ts`).
+ */
+export const UNNAMED_AI_WRITE = "unnamedAiWrite";
+
 /** Who and what an entity fact names, as its door's audit row did. */
 export interface EntityFactActor {
   /** The governance lens: the `workspace_id` column of the fact's row. */

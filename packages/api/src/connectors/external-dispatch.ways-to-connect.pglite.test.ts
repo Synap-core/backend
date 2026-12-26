@@ -517,6 +517,11 @@ describe("a run-time connection pick on a plain tool", () => {
               ($4, $5, 'their gmail', $3, 'conn-gmail-theirs')`,
       [MY_SECOND, OWNER, GMAIL_CAPABILITY, THEIRS, OTHER_MEMBER]
     );
+    await sql(
+      `insert into secrets (id, user_id, name, capability_id, account_hint, is_default)
+       values (gen_random_uuid(), $1, 'my gmail', $2, 'conn-gmail-newest', true)`,
+      [OWNER, GMAIL_CAPABILITY]
+    );
   }
   const READ = { ...CALL, provider: "gmail", method: "GET", body: undefined };
 
@@ -546,7 +551,7 @@ describe("a run-time connection pick on a plain tool", () => {
     expect(h.proxied).toEqual([]);
   });
 
-  it("no pick: the newest account, as before (non-vacuity of the pick above)", async () => {
+  it("no pick: the default account (non-vacuity of the pick above)", async () => {
     await connectGmail();
     const out = await triggerProviderAction(READ);
     expect(out.success).toBe(true);

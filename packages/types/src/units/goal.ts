@@ -426,11 +426,27 @@ export const OUTSIDE_DECIDED_MEANINGS = [
 ] as const satisfies readonly CriterionCheckMeaning[];
 
 /**
+ * Is this check a PERSON's own to answer, with no run at all ("The client
+ * confirmed in writing")? Then the judge's word on the goal is the check: there
+ * is no work of anyone else to claim. A check something else decides (a count, a
+ * proof, an AI judge) never is. Nor is one of an OPERATION: it is asked again
+ * every week, and an answer on the goal would read as met for good.
+ */
+export function isPersonsOwnCheck(
+  c: Pick<GoalCriterionLike, "check">,
+  workKind: string | null
+): boolean {
+  return c.check.kind === "human" && workKind !== "operation";
+}
+
+/**
  * May the judge record `decision` on a criterion that stands at `mark`
  * (code-core F14)? Accepting needs a CLAIM — a run passed it and waits on the
  * judge — except a criterion an outside party decides or a third party
- * certifies, which the judge records with a note naming the source. Sending
- * back and rejecting stay open (a send-back needs its note). `null` =
+ * certifies, which the judge records with a note naming the source, and except
+ * a person's own check ({@link isPersonsOwnCheck}), which their word answers, a
+ * note or none, when they are there to give it: signed in, not by a key of
+ * theirs, which an assistant can hold. Sending back and rejecting stay open (a send-back needs its note). `null` =
  * allowed; otherwise why not, in words a person or an agent can act on.
  */
 export function goalAcceptanceRefusal(input: {
@@ -438,6 +454,10 @@ export function goalAcceptanceRefusal(input: {
   mark: GoalCriterionMark | null;
   meaning: CriterionCheckMeaning;
   note: string | null | undefined;
+  /** {@link isPersonsOwnCheck}. */
+  ownCheck: boolean;
+  /** The judge themselves, in their own session: no key. */
+  signedIn: boolean;
 }): string | null {
   const note = input.note?.trim() || null;
   if (input.decision === "changes_asked") {
@@ -453,6 +473,11 @@ export function goalAcceptanceRefusal(input: {
     return note
       ? null
       : "Recording an outside decision needs its source — say who decided or certified it, and where it is written.";
+  }
+  if (input.ownCheck) {
+    return input.signedIn
+      ? null
+      : "Nothing claims this criterion yet — accept it once a run passes it, or answer it signed in, on the goal's page.";
   }
   return "Nothing claims this criterion yet — accept it once a run passes it.";
 }
@@ -715,8 +740,8 @@ function currentWeekGrade<T extends GoalEvaluationRowLike>(
 /**
  * The pass an operation's judge said yes to: the one it stood on when they
  * decided. `null` = there was none (a decision about an outside fact). Read,
- * not stored: a judge accepts only a waiting claim, or an outside decision
- * while nothing passes (`goalAcceptanceRefusal`).
+ * not stored: a judge accepts only a waiting claim, or an outside decision or
+ * their own check while nothing passes (`goalAcceptanceRefusal`).
  */
 function passAccepted<T extends GoalEvaluationRowLike>(
   c: AskedCriterion,
@@ -774,9 +799,26 @@ export function deriveGoalCriteria(
         .filter((e) => e.criterionKey === c.key)
         .map((e) => ({ ...e, run: r }))
     );
+    // What a person accepted, the AI judge does not take back: its later "fail"
+    // or "cannot tell" stays on the run's record. Nor does any later grade that
+    // could not tell: it says nothing of the work, and hides no fail before it.
+    // A count that falls and a person's grade still do. An operation is judged
+    // anew each week.
+    const acceptedAt =
+      !ctx.operation && c.acceptance?.decision === "accepted"
+        ? ms(c.acceptance.at)
+        : Infinity;
     const current = ctx.operation
       ? currentWeekGrade(c, rows)
-      : currentGrade(c, rows);
+      : currentGrade(
+          c,
+          rows.filter(
+            (r) =>
+              r.verdict === "pass" ||
+              ms(r.createdAt) <= acceptedAt ||
+              (r.evaluatorKind !== "judge" && r.verdict !== "unmeasured")
+          )
+        );
     const sameCheck = current !== null && gradedAsAsked(c, current);
     const differs =
       current?.checkedAs && current.checkedAs !== "unrecorded" && !sameCheck
@@ -831,20 +873,12 @@ export function deriveGoalCriteria(
     const decision = c.acceptance ?? null;
     const decidedAt = decision ? ms(decision.at) : 0;
     if (decision?.decision === "accepted") {
-      // An acceptance stands until the work regresses after it. A grade that
-      // could not tell says nothing of the work: it neither takes a yes back
-      // nor hides a fail that did. An operation is asked anew every week: last
-      // week's yes never covers one nobody could measure.
-      const told = ctx.operation
-        ? current
-        : currentGrade(
-            c,
-            rows.filter((e) => e.verdict !== "unmeasured")
-          );
+      // An acceptance stands until the work regresses after it (a count that
+      // falls, a person's grade; for an operation the AI judge's too).
       const regressed =
-        told !== null &&
-        told.verdict !== "pass" &&
-        ms(told.createdAt) > decidedAt;
+        current !== null &&
+        current.verdict !== "pass" &&
+        ms(current.createdAt) > decidedAt;
       // An operation: that yes was about the week it answered, not this pass.
       const answered = passAccepted(c, rows, decidedAt);
       const claimedAgain =
