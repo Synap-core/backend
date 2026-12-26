@@ -3,6 +3,7 @@
  * ask block in its body). SERVER-STAMPED on the slot (`ExpectedOutput.anchor`),
  * never authored by a client: the same shape a comment thread's anchor has.
  */
+import type { CommentLocator } from "./comment-locator.js";
 
 export type SlotAnchor =
   | {
@@ -18,7 +19,7 @@ export type SlotAnchor =
       kind: "entity";
       entityId: string;
       field?: string;
-      locator?: unknown;
+      locator?: CommentLocator;
     };
 
 /** The card's way back to the passage it was asked on. */

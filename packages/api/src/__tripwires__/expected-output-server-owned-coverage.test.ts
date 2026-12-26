@@ -46,6 +46,11 @@ const SAMPLE: Required<
   Pick<ExpectedOutput, (typeof SERVER_OWNED_OUTPUT_FIELDS)[number]>
 > = {
   key: "the-stored-slot",
+  anchor: {
+    kind: "document",
+    documentId: "44444444-4444-4444-4444-444444444444",
+  },
+  handedBackAt: "2026-09-08T12:00:00.000Z",
   status: "done",
   claimedDone: true,
   satisfiedByEvidence: {

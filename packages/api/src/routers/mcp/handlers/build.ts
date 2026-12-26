@@ -1780,6 +1780,13 @@ export const buildHandlers = {
             `Tool '${toolName}': invalid ask — ${parsedAsk.error.issues[0]?.message ?? "does not match the ask schema"}.${ASK_SKILL_HINT}`
           );
         }
+        const namedSessionId: unknown = args.sessionId;
+        if (
+          namedSessionId !== undefined &&
+          typeof namedSessionId !== "string"
+        ) {
+          return toolError(`Tool '${toolName}': sessionId must be a string.`);
+        }
         const { askInComment } =
           await import("../../../services/comments/comments.js");
         const { ask, posted } = await askInComment({
@@ -1789,7 +1796,7 @@ export const buildHandlers = {
           content: args.content,
           ...(parsedAsk.data ? { ask: parsedAsk.data } : {}),
           idempotencyKey: args.idempotencyKey,
-          ...(args.sessionId ? { namedSessionId: args.sessionId } : {}),
+          ...(namedSessionId ? { namedSessionId } : {}),
           verifiedSessionId: ctx.sessionId,
         });
         if (ask.status !== "asked" || !posted) {

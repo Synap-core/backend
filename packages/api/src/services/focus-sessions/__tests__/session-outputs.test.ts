@@ -495,6 +495,11 @@ describe("joinSessionOutputs — a matched slot is projected WHOLE", () => {
     label: "The dossier",
     icon: "file",
     key: "the-dossier",
+    anchor: {
+      kind: "document",
+      documentId: "44444444-4444-4444-4444-444444444444",
+    },
+    handedBackAt: "2026-09-08T16:00:00.000Z",
     satisfiedByEvidence: {
       kind: "ref",
       id: "document:44444444-4444-4444-4444-444444444444",

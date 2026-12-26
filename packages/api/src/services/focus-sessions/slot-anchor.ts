@@ -6,7 +6,8 @@
  * card links back to the passage. The slot's `ref` points at the object too,
  * unless the asker already gave it one.
  */
-import type { ExpectedOutput, SlotAnchor } from "@synap/playbooks";
+import type { ExpectedOutput } from "@synap/playbooks";
+import type { SlotAnchor } from "@synap-core/types/ask";
 import { createLogger } from "@synap-core/core";
 import { findSlotIndex } from "./slot-keys.js";
 
