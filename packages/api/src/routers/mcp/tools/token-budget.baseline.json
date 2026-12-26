@@ -83,7 +83,7 @@
     "synap_list_workers": {"chars": 1241},
     "synap_list_workspaces": {"chars": 1033},
     "synap_load_skill": {"chars": 1607, "entry": 1607},
-    "synap_match_playbooks": {"chars": 2964},
+    "synap_match_playbooks": {"chars": 2319, "entry": 2319},
     "synap_move_entities": {"chars": 1125},
     "synap_needs_you": {"chars": 2051},
     "synap_organize_library": {"chars": 2006},

@@ -1,7 +1,7 @@
 /**
  * An import run reaches `commit` when its LAST import graph is decided and at
  * least one applied (`apply-approval.ts`; a rejection that settles the last
- * pending one, `import-run-declined-reactor.ts`), and its criterion
+ * pending one, `close-declined-import-run-effect.ts`), and its criterion
  * `items-accounted` ("every item built or named as skipped", the Import
  * playbook's) is graded from the run's own counts, so the run does not stay
  * ungraded and its agent can close it.

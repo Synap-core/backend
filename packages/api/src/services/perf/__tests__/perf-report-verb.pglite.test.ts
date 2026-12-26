@@ -6,8 +6,10 @@
  *    for the owner under a full-access key read the report, the measured
  *    numbers included;
  *  - a plain member is REFUSED (FORBIDDEN), never served an empty report;
- *  - the owner through a key limited to a space or to a narrower permission
- *    is refused: the report reads the whole pod;
+ *  - an agent key with no limit that holds `perf.read` reads it; without it
+ *    the refusal names the permission (the standard AI list never matches);
+ *  - a key limited to a space, project or object is refused even holding
+ *    `perf.read`, and files no request (none would help);
  *  - a reversed window and an unknown argument are refused;
  *  - the statements' text, unreadable here (PGlite has no
  *    pg_stat_statements), is said in `queryTextUnavailable` while the
@@ -61,13 +63,26 @@ import {
   type PerfReport,
 } from "@synap/database";
 import {
+  agentKeyGrantPermissions,
+  aiDefaultCapabilities,
+  GRANT_PRESETS,
+  isFullAccess,
+} from "@synap-core/types/grants";
+import {
   BUILTIN_VERBS,
   BUILTIN_VERB_PARAM_SCHEMAS,
 } from "../../capabilities/builtin-verbs.js";
 import {
   PERF_FORBIDDEN_MESSAGE,
   PERF_LIMITED_KEY_MESSAGE,
+  holdsPerfRead,
+  perfPermissionMissingMessage,
+  perfReadRefusal,
 } from "../perf-report.js";
+import {
+  accessRequestDecider,
+  isAdminFloorPermission,
+} from "../../access-requests/decider.js";
 import { perfReportParams } from "../perf-report-params.js";
 
 const VERB = "perf.report";
@@ -83,7 +98,34 @@ const PINNED: KeyGrant = grantOfScope({
   permissions: ["*"],
   workspaceIds: [randomUUID()],
 });
-const NARROW: KeyGrant = grantOfScope({ permissions: ["entity.read"] });
+/** The list a standard agent key carries. */
+const STANDARD = agentKeyGrantPermissions(aiDefaultCapabilities()).permissions;
+const UNGRANTED: KeyGrant = grantOfScope({ permissions: STANDARD });
+const GRANTED: KeyGrant = grantOfScope({
+  permissions: [...STANDARD, "perf.read"],
+});
+/** Keys that list the permission but are limited to part of the pod. */
+const NARROWED_HOLDERS: Record<string, KeyGrant> = {
+  space: grantOfScope({
+    permissions: ["perf.read"],
+    workspaceIds: [randomUUID()],
+  }),
+  project: grantOfScope({
+    permissions: ["perf.read"],
+    projectIds: [randomUUID()],
+  }),
+  object: grantOfScope({
+    permissions: ["perf.read"],
+    entityIds: [randomUUID()],
+  }),
+  "one limited scope beside an open one": {
+    scopes: [
+      { permissions: ["perf.read"] },
+      { permissions: ["entity.read"], workspaceIds: [randomUUID()] },
+    ],
+    clientId: null,
+  },
+};
 
 function runVerb(
   params: Record<string, unknown>,
@@ -137,7 +179,7 @@ describe("perf.report — who reads it", () => {
   });
 
   it("a plain member is refused, with or without a key, never served an empty report", async () => {
-    for (const grant of [null, FULL]) {
+    for (const grant of [null, FULL, GRANTED, UNGRANTED]) {
       await expect(
         runVerb({}, { userId: MEMBER }, grant)
       ).rejects.toMatchObject({
@@ -147,15 +189,90 @@ describe("perf.report — who reads it", () => {
     }
   });
 
-  it("the owner through a key limited to a space or a narrower permission is refused", async () => {
-    for (const grant of [PINNED, NARROW]) {
+  it("an agent key with no limit that holds perf.read reads the report", async () => {
+    const report = (await runVerb(
+      {},
+      { userId: OWNER, agentUserId: AGENT },
+      GRANTED
+    )) as PerfReport;
+    expect(report.statements.status).toBe("measured");
+    expect(report.statements.totalExecMs).toBe(80);
+  });
+
+  it("the same key without it is refused, told which permission to ask for", async () => {
+    expect(perfPermissionMissingMessage()).toContain("'perf.read'");
+    expect(perfPermissionMissingMessage()).not.toMatch(/limited to/);
+    await expect(
+      runVerb({}, { userId: OWNER, agentUserId: AGENT }, UNGRANTED)
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: perfPermissionMissingMessage(),
+    });
+  });
+
+  it("a key limited to a space, project or object is refused, even holding perf.read", async () => {
+    for (const [name, grant] of [
+      ["pinned *", PINNED] as const,
+      ...Object.entries(NARROWED_HOLDERS),
+    ]) {
       await expect(
-        runVerb({}, { userId: OWNER, agentUserId: AGENT }, grant)
+        runVerb({}, { userId: OWNER, agentUserId: AGENT }, grant),
+        name
       ).rejects.toMatchObject({
         code: "FORBIDDEN",
         message: PERF_LIMITED_KEY_MESSAGE,
       });
     }
+  });
+
+  it("files the key's request only where allowing it would open the report", async () => {
+    const fileRequest = vi.fn(async () => "req-1");
+    const ask = (userId: string, grant: KeyGrant) =>
+      perfReadRefusal(userId, { grant, fileRequest });
+    expect(await ask(OWNER, GRANTED)).toBeNull();
+    expect(await ask(MEMBER, UNGRANTED)).toEqual({
+      message: PERF_FORBIDDEN_MESSAGE,
+    });
+    expect(await ask(OWNER, PINNED)).toEqual({
+      message: PERF_LIMITED_KEY_MESSAGE,
+    });
+    expect(fileRequest).not.toHaveBeenCalled();
+    expect(await ask(OWNER, UNGRANTED)).toMatchObject({
+      permission: "perf.read",
+      request: { id: "req-1" },
+      message: expect.stringContaining("req-1"),
+    });
+    expect(fileRequest).toHaveBeenCalledWith("perf.read");
+    // A filing that fails is still a refusal naming the permission.
+    fileRequest.mockRejectedValueOnce(new Error("db down"));
+    expect(await ask(OWNER, UNGRANTED)).toEqual({
+      permission: "perf.read",
+      message: perfPermissionMissingMessage(),
+    });
+  });
+
+  it("no built-in role short of full access holds it, nor any wildcard that does not name perf", () => {
+    const limited = GRANT_PRESETS.filter((r) => !isFullAccess(r.grant));
+    expect(limited.length).toBeGreaterThanOrEqual(3);
+    for (const permissions of [
+      STANDARD,
+      ...limited.map((r) => r.grant.permissions),
+      ["*"],
+      ["entity.*.read", "entity.*", "event.*", "capability.*.run"],
+      ["perf.report", "perf.update", "performance.read"],
+    ])
+      expect(
+        holdsPerfRead(grantOfScope({ permissions })),
+        permissions.join(",").slice(0, 60)
+      ).toBe(false);
+    expect(holdsPerfRead(GRANTED)).toBe(true);
+  });
+
+  it("only a pod admin may allow it", () => {
+    expect(isAdminFloorPermission("perf.read")).toBe(true);
+    expect(
+      accessRequestDecider({ permissions: ["perf.read"], personIsAdmin: false })
+    ).toBe("admin");
   });
 });
 

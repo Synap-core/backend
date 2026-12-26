@@ -97,6 +97,7 @@ import {
   PROFILES_PAGE_DEFAULT,
   ENTITIES_PAGE_MAX,
 } from "./shared.js";
+import { askCouldStart } from "./ask-could-start.js";
 import type { ToolArgs } from "../define-tool.js";
 
 /**
@@ -304,6 +305,14 @@ export const readHandlers = {
       : {};
     // A queue question's answer (what is waiting on the person), additive.
     const queueBlock = retrieved.queue ? { queue: retrieved.queue } : {};
+    // What these words could start (`ask-could-start.ts`), additive.
+    const couldStart = await askCouldStart({
+      query: args.query,
+      userId,
+      agentUserId,
+      sources: capped.sources,
+    });
+    const startBlock = couldStart ? { couldStart } : {};
 
     // First in the reply: with no prose answer nothing else says it in words.
     const notice = partialSearchNotice(
@@ -333,6 +342,7 @@ export const readHandlers = {
         ...spacesBlock,
         ...librariesBlock,
         ...queueBlock,
+        ...startBlock,
         degraded: retrieved.degraded,
         lens: retrieved.lens,
         ...windowBlock,
@@ -376,6 +386,7 @@ export const readHandlers = {
       ...spacesBlock,
       ...librariesBlock,
       ...queueBlock,
+      ...startBlock,
       degraded: retrieved.degraded,
       lens: retrieved.lens,
       ...windowBlock,

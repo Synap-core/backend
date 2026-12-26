@@ -247,6 +247,20 @@ export function useRequestInstallation(
   );
 }
 
+/**
+ * Make a removed built-in tool again, switched on (`capabilities.putBackBuiltIn`):
+ * a proof, like every turning on.
+ */
+export function usePutBackBuiltIn(
+  defaults?: ActionHandlers<typeof trpc.capabilities.putBackBuiltIn.useMutation>
+) {
+  return useSensitiveAction(
+    "capabilities.putBackBuiltIn",
+    trpc.capabilities.putBackBuiltIn.useMutation(),
+    defaults
+  );
+}
+
 /** "Starts its agents": the pod may count on this computer to start its agents (plan v2 slice 4). */
 export function useSetMachineWakesAgents(
   defaults?: ActionHandlers<typeof trpc.machines.setWakesAgents.useMutation>

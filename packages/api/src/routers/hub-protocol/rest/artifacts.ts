@@ -14,6 +14,10 @@
  * Writes go through checkPermissionOrPropose so the governance membrane is honored.
  */
 
+import {
+  propsHoldReservedLabel,
+  RESERVED_OUTPUT_LABEL_REFUSAL,
+} from "../../../services/session-document/label.js";
 import { z } from "@hono/zod-openapi";
 import { db, eq, artifacts, ownerAndActor } from "@synap/database";
 import {
@@ -279,6 +283,9 @@ export function registerArtifactsRoutes(app: HubHono): void {
     }
 
     const body = parsed.data;
+    if (propsHoldReservedLabel(body.props)) {
+      return c.json({ error: RESERVED_OUTPUT_LABEL_REFUSAL }, 400);
+    }
 
     // Bind the acting identity to the authenticated principal and verify
     // workspace membership — mirrors entities.ts POST pattern.

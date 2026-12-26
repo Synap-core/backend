@@ -40,6 +40,13 @@ vi.mock("../services/focus-sessions/provide-connect.js", async (orig) => ({
     return p;
   },
 }));
+// Its own SQL is proven in reconcile-live-connections.pglite.test.ts.
+vi.mock("../services/capabilities/connection-replacement.js", () => ({
+  cancelConnectionReplacements: vi.fn(async () => undefined),
+  requestConnectionReplacement: vi.fn(async () => true),
+  readPendingReplacements: vi.fn(async () => []),
+  REPLACEMENT_WINDOW_MINUTES: 30,
+}));
 vi.mock("../utils/assert-key-may-write.js", () => ({
   assertKeyMayWrite: async () => {
     if (h.keyDenied) {

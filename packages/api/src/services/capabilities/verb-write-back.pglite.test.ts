@@ -222,6 +222,47 @@ describe("verb write-back via runResolvedSkill", () => {
     expect(await props(theirs)).toEqual({ "post-status": "Review" });
   });
 
+  it.each([
+    ["a space", "viewer", false],
+    ["a space", "editor", true],
+    ["a project", "viewer", false],
+    ["a project", "editor", true],
+  ])("a post shared through %s: a %s writes it: %s", async (via, role, may) => {
+    const theirs = await insertPost(OTHER);
+    const [place, member] = [crypto.randomUUID(), crypto.randomUUID()];
+    if (via === "a space") {
+      await pg.query(
+        `insert into workspaces (id, name, owner_id) values ($1, 'Shared', $2)`,
+        [place, OTHER]
+      );
+      await pg.query(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+        [member, place, OWNER, role]
+      );
+      await pg.query(`update entities set workspace_id = $1 where id = $2`, [
+        place,
+        theirs,
+      ]);
+    } else {
+      await pg.query(
+        `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, $4)`,
+        [member, place, OWNER, role]
+      );
+      await pg.query(
+        `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1, $2, $3, $4, 'belongs_to_project')`,
+        [crypto.randomUUID(), OTHER, theirs, place]
+      );
+    }
+    holder.sandboxResult = { postId: "pz-shared" };
+    const out = await run({ writeBack: WRITE_BACK }, theirs);
+    expect((out as { result: Record<string, unknown> }).result).toMatchObject({
+      writeBack: { status: may ? "recorded" : "failed", entityId: theirs },
+    });
+    expect((await props(theirs))["postiz-post-id"]).toBe(
+      may ? "pz-shared" : undefined
+    );
+  });
+
   it("never writes the kind's lifecycle property, even when declared", async () => {
     const post = await insertPost(OWNER);
     holder.sandboxResult = { postId: "pz-789", status: "Published" };
