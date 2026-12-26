@@ -694,7 +694,7 @@ export function ApproveEverything({
   actions: ReviewGroupActions;
 }) {
   const t = useT(CATALOGS);
-  if (sweepAllOf(rows).proposalIds.length < 2) return null;
+  if (sweepAllOf(rows).proposalIds.length < 1) return null;
   return (
     <div
       data-approve-everything=""

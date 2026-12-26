@@ -98,7 +98,7 @@ export function sweepConfirmOf<R extends SweepRow>(
     ships,
     irreversible,
     highRisk,
-    stays: Math.max(0, itemCount(rows) - total),
+    stays: 0,
     ids: plan.sweep.map((p) => p.id),
     rows: take.rows,
   };
