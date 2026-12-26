@@ -2206,7 +2206,7 @@ describe("ci-changes: holds never read as passed", () => {
     expect(draft.out).toEqual(
       expect.arrayContaining(["suites=false", "draft_hold=true", "e2e=false"])
     );
-    expect(draft.summary).toContain("| Full suite | red (draft");
+    expect(draft.summary).toContain("| Full suite | not reported (draft");
     // An empty diff is not docs-only: the tier selects nothing to widen from,
     // and every output a judge reads is present.
     const ready = run("false");
