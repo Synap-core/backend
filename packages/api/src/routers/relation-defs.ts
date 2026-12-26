@@ -16,6 +16,7 @@ import { relationDefs } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { auditLog } from "../utils/audit-log.js";
+import { requireWriteRole } from "../utils/workspace-role.js";
 import {
   checkPermissionOrPropose,
   proposedMessageFor,
@@ -154,6 +155,7 @@ export const relationDefsRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      requireWriteRole(ctx.workspaceRole);
       const db = await getDb();
       const repo = new RelationDefRepository(db);
 

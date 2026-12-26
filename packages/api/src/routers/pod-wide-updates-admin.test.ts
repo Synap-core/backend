@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "../context.js";
 
 const USER = "0aaaaaaa-0000-4000-8000-000000000001";
-const h = vi.hoisted(() => ({ podAdmin: true, ran: vi.fn() }));
+const h = vi.hoisted(() => ({ podAdmin: true, ran: vi.fn(), told: vi.fn() }));
 const REPORT = {
   checked: 0,
   dryRun: false,
@@ -28,7 +28,6 @@ vi.mock(
     ...(await importOriginal<Record<string, unknown>>()),
     reconcileCapabilitiesToTemplates: async (o: { dryRun?: boolean }) => {
       h.ran("capabilities", !!o.dryRun);
-      // Something still waits: nothing to clear, so no database is read.
       return { ...REPORT, dryRun: !!o.dryRun, updatesAvailable: [{}] };
     },
   })
@@ -41,6 +40,13 @@ vi.mock(
       h.ran("configs", !!o.dryRun);
       return { ...REPORT, dryRun: !!o.dryRun };
     },
+  })
+);
+vi.mock(
+  "../services/package-updates/space-update-notices.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    syncSpaceUpdateNotices: async () => h.told(),
   })
 );
 vi.mock("./hub-protocol/rest/_shared.js", async (importOriginal) => ({
@@ -94,6 +100,7 @@ const applyUpdates = () =>
 beforeEach(() => {
   h.podAdmin = true;
   h.ran.mockClear();
+  h.told.mockClear();
 });
 
 describe.each([
@@ -113,12 +120,15 @@ describe.each([
   it("a pod admin: it runs", async () => {
     expect((await post(path, { dryRun: false })).status).toBe(200);
     expect(h.ran).toHaveBeenCalledWith(pass, false);
+    // The line on Home says at once what still waits.
+    expect(h.told).toHaveBeenCalledTimes(1);
   });
 
   it("a dry run writes nothing: open as before", async () => {
     h.podAdmin = false;
     expect((await post(path, { dryRun: true })).status).toBe(200);
     expect(h.ran).toHaveBeenCalledWith(pass, true);
+    expect(h.told).not.toHaveBeenCalled();
   });
 });
 
@@ -132,5 +142,6 @@ describe("capabilities.applyUpdates", () => {
   it("a pod admin: it runs", async () => {
     await applyUpdates();
     expect(h.ran).toHaveBeenCalledWith("capabilities", false);
+    expect(h.told).toHaveBeenCalledTimes(1);
   });
 });

@@ -151,6 +151,7 @@ import { runHolder, setRunStatus } from "@synap/database";
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { recheckAnswerReactionEffect } from "../unblock-effects.js";
 import { quietRoomReactionEffect } from "../../../__tests__/quiet-room-effect.js";
 import {
   ANSWER_ROUTER_REACTION_ID,
@@ -158,6 +159,7 @@ import {
 } from "@synap/jobs/utils/reactions.js";
 import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import {
   ANSWER_NOT_ACTED_NOTIFICATION_TYPE,
   AnswerNotActedYetError,
@@ -213,6 +215,10 @@ beforeAll(async () => {
   // The rules' effects, as apps/api registers them at boot.
   registerReactionEffect(routeAnswerReactionEffect);
   registerReactionEffect(askReactionEffect);
+  // The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
+  registerInertProposalRules();
+  // An answer also reaches the re-check rule, as at boot.
+  registerReactionEffect(recheckAnswerReactionEffect);
   registerReactionEffect(quietRoomReactionEffect);
 }, 180_000);
 

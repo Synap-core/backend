@@ -48,7 +48,9 @@ import {
   DRAWN_FROM_NOTE_RELATION,
   drawnRecordCap,
   ownContentWeight,
+  passageSignal,
   recordsOverCap,
+  isInNote,
   reviewExtractedRecord,
   recordsPastSectionLimit,
   sourceText,
@@ -190,6 +192,12 @@ export interface DeepStructureStats {
    * links go to the source note.
    */
   extractedDropped: Record<ExtractedRecordDropReason, number>;
+  /**
+   * Each record folded into its note, by title, with its note's file and why
+   * (`FOLD_REASONS`): the review names what a note did not give, instead of
+   * only counting it.
+   */
+  extractedFolded: ImportFoldedRecord[];
   /** Kept records whose copied section of the source was taken out. */
   sectionCopiesRemoved: number;
   /** Records made with no verified passage of their note (hollow, rule 7). */
@@ -222,9 +230,26 @@ export interface DeepStructureStats {
   homesByWorkspace: Record<string, number>;
 }
 
+/** A record drawn out of a note and folded into it (`DeepStructureStats.extractedFolded`). */
+export interface ImportFoldedRecord {
+  title: string;
+  /** The file of its note. */
+  file: string;
+  reason: ExtractedRecordDropReason;
+}
+
+/** The drop reasons that fold a record into its note (its links go there). */
+const FOLD_REASONS: ReadonlySet<ExtractedRecordDropReason> = new Set([
+  "restates-note",
+  "section-limit",
+  "over-note-cap",
+]);
+
 export interface DeepStructureResult {
   operations: CompositeProposalOperation[];
   stats: DeepStructureStats;
+  /** Note refs (`src<i>`) imported without an answer from the model. */
+  unansweredNoteRefs?: string[];
   /**
    * The IS run facts across every answered structure call, folded by
    * `mergeStructureRunMeta`. `null` when no answered call carried `meta`.
@@ -770,12 +795,15 @@ export async function deepStructureImportItems(
   let itemsFailed = 0;
   const notStructured: string[] = [];
   const emptySkipped: string[] = [];
+  const unansweredNoteRefs: string[] = [];
   const extractedDropped: Record<ExtractedRecordDropReason, number> = {
     "section-copy": 0,
     "no-own-content": 0,
     "over-note-cap": 0,
     "restates-note": 0,
+    "section-limit": 0,
   };
+  const extractedFolded: ImportFoldedRecord[] = [];
   let sectionCopiesRemoved = 0;
   let extractedWithoutExcerpt = 0;
   let extractedExcerptRejected = 0;
@@ -823,6 +851,7 @@ export async function deepStructureImportItems(
       // The model gave no answer: the note itself is still imported below
       // (its body, folder, tags, links), only its extracted items are missing.
       notStructured.push(itemName(items[i]));
+      unansweredNoteRefs.push(`src${i}`);
     }
     itemsProcessed++;
     const localToRef = new Map<string, string>(); // note-local tempId → graph ref
@@ -979,8 +1008,10 @@ export async function deepStructureImportItems(
       );
       return { e, rawTitle, titleIsBody, title, verdict };
     });
-    // One record per section of the note, folded like a restatement (rule 6).
-    // Only into a note made here; before the cap, which counts kept records.
+    // One record per section of the note, folded into it (rule 6), under its
+    // own reason: a part of the note is not the note, so it never describes
+    // it. Only into a note made here; before the cap, which counts kept
+    // records.
     if (srcRef) {
       const past = recordsPastSectionLimit(
         reviewed.map(({ e, verdict }) => ({
@@ -996,7 +1027,7 @@ export async function deepStructureImportItems(
         entry.verdict = {
           ...entry.verdict,
           keep: false,
-          dropReason: "restates-note",
+          dropReason: "section-limit",
         };
       }
     }
@@ -1006,6 +1037,7 @@ export async function deepStructureImportItems(
           ? ownContentWeight(verdict, linksByTempId.get(e.tempId) ?? 0)
           : 0,
         counted: countsAgainstNoteCap(verdict),
+        signal: verdict.keep ? passageSignal(verdict.excerpt) : 0,
       })),
       drawnRecordCap(items[i].body ?? "")
     );
@@ -1020,26 +1052,30 @@ export async function deepStructureImportItems(
         verdict.describedOnly &&
         Boolean(await opts.resolveExisting?.(verdict.slug, title));
       if ((!verdict.keep && !held) || overCap.has(k)) {
-        extractedDropped[
-          verdict.keep
-            ? "over-note-cap"
-            : (verdict.dropReason ?? "no-own-content")
-        ]++;
+        const reason: ExtractedRecordDropReason = verdict.keep
+          ? "over-note-cap"
+          : (verdict.dropReason ?? "no-own-content");
+        extractedDropped[reason]++;
+        if (FOLD_REASONS.has(reason))
+          extractedFolded.push({
+            title,
+            file: items[i].sourceFile ?? items[i].title,
+            reason,
+          });
         // A stand-in for the note (rule 6): its own description goes to the
         // note, added to any it has (finding e05f534c).
+        // What is said of one part of a long note is not the note's
+        // description (`summarisesNote`).
         if (
           verdict.dropReason === "restates-note" &&
+          verdict.summarisesNote &&
           srcRef &&
           verdict.description
-        )
+        ) {
           describeSourceNote(operations, srcRef, verdict.description);
-        // The note took the stand-in's description: said on the note's card.
-        if (
-          verdict.dropReason === "restates-note" &&
-          srcRef &&
-          verdict.description
-        )
+          // The note took the stand-in's description: said on its card.
           addImportChange(changedBy, srcRef, "restatement-folded");
+        }
         continue;
       }
       // A copy was taken OUT only when the record does not end up quoting the
@@ -1114,13 +1150,16 @@ export async function deepStructureImportItems(
       // prose at all.
       // A body or description that copies its source note was taken out by
       // the verdict (`content` may then be the verified passage, rule 7).
+      // Out of a note made here, only the note's own words become a body.
+      const mayBeBody = (text: string) => !srcRef || isInNote(text, source);
       const longBody =
         verdict.content !== undefined
           ? verdict.content
-          : titleIsBody
+          : titleIsBody && mayBeBody(rawTitle)
             ? rawTitle
             : verdict.description !== undefined &&
-                shouldMaterializeAsDocument(verdict.description)
+                shouldMaterializeAsDocument(verdict.description) &&
+                mayBeBody(verdict.description)
               ? verdict.description
               : undefined;
       const shortDescription =
@@ -1208,8 +1247,9 @@ export async function deepStructureImportItems(
       } else if (shortDescription) {
         op.description = shortDescription;
       }
-      // A record made with no body is hollow (rule 7), a link aside.
-      if (!longBody && !verdict.urlKey) {
+      // A record made with no passage of its note as body is hollow (rule 7),
+      // a link aside.
+      if (!(longBody && isInNote(longBody, source)) && !verdict.urlKey) {
         extractedWithoutExcerpt++;
         if (verdict.excerptRejected) extractedExcerptRejected++;
       }
@@ -1347,6 +1387,7 @@ export async function deepStructureImportItems(
     operations,
     structureMeta,
     recordSourceFileByRef,
+    unansweredNoteRefs,
     stats: {
       itemsProcessed,
       itemsFailed,
@@ -1362,6 +1403,7 @@ export async function deepStructureImportItems(
       degradedToNote,
       degradedByProfile,
       extractedDropped,
+      extractedFolded,
       sectionCopiesRemoved,
       extractedWithoutExcerpt,
       extractedExcerptRejected,

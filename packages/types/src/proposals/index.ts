@@ -6,6 +6,7 @@
 
 import type { EventAction } from "../events/unified.js";
 import { isLikelyUUID } from "./proposal-utils.js";
+import { gateNameSays, gateReasonSays } from "./gate-reopens.js";
 import type { ProposalPartReach } from "./reach.js";
 import type { ProposalToolRun } from "./capability-run.js";
 import type { ProposalOutbound } from "./readings/outbound.js";
@@ -38,6 +39,7 @@ export * from "./request-later.js";
 export * from "./review-comment.js";
 // A run on a playbook starts a session — the one classification + subject reader.
 export * from "./session-start.js";
+export * from "./gate-reopens.js";
 // The ONE reading of the verb a proposal row performs (receipts included).
 export * from "./action.js";
 // The duplicate door's answer, persisted on the proposal (B2) + its accessor.
@@ -396,7 +398,11 @@ export type ProposalFieldDrift = "unchanged" | "changed_since" | "unknown";
  * two can never contradict each other.
  */
 export interface ProposalRemoval {
-  /** The removed object's display name, when resolved. */
+  /**
+   * The removed object's name as it is now, read for this viewer. Absent when
+   * it cannot be read, or when the request does not delete its own target:
+   * nobody should approve it from this card.
+   */
   name?: string;
   /** Object-kind token: the entity's profile slug, else the target type. */
   kind: string;
@@ -1625,6 +1631,15 @@ export interface CompositeCreateTrackOp {
   /** A goal lives in a project: a `create_project` ref or a real id. */
   projectRef?: string;
   projectId?: string;
+  /** A goal template, and the answers to its params: filled in at filing. */
+  playbookId?: string;
+  params?: Record<string, unknown>;
+  /** Server-stamped with `playbookId`: the goal's id, which its checks name. */
+  id?: string;
+  /** Server-stamped with `playbookId`: the template as it was then. */
+  goalOrigin?: Record<string, unknown>;
+  uncertainty?: string;
+  dropConditions?: string[];
   direction?: string;
   kpi?: Record<string, unknown>;
   criteria?: Array<Record<string, unknown>>;
@@ -2496,10 +2511,17 @@ export function buildRequestFromProposal(row: Proposal): UpdateRequest {
     targetId:
       (typeof raw?.targetId === "string" && raw.targetId) || row.targetId,
     changeType,
-    targetName:
-      typeof raw?.targetName === "string" ? raw.targetName : undefined,
+    // A step's request says what each answer reopens, derived from the move
+    // it stores: never a sentence somebody could edit apart from it.
+    targetName: gateNameSays(
+      raw,
+      typeof raw?.targetName === "string" ? raw.targetName : undefined
+    ),
     data,
-    reasoning: typeof raw?.reasoning === "string" ? raw.reasoning : undefined,
+    reasoning: gateReasonSays(
+      raw,
+      typeof raw?.reasoning === "string" ? raw.reasoning : undefined
+    ),
     summary:
       (typeof raw?._summary === "string" && raw._summary) ||
       (typeof raw?.summary === "string" && raw.summary) ||

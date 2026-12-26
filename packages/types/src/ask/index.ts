@@ -952,6 +952,8 @@ const AskModesSchema = z.discriminatedUnion("mode", [
   }),
   z.object({
     mode: z.literal("choose"),
+    /** The question itself, as a confirm's: the card's heading when given. */
+    prompt: z.string().max(ASK_LIMITS.promptMaxChars).optional(),
     // "At most one recommended" is a CONTRACT rule enforced at the parse.
     options: z
       .array(AskChooseOptionSchema)
@@ -1028,6 +1030,22 @@ export const AskSchema = AskModesSchema.superRefine((ask, ctx) => {
   }
 });
 export type Ask = z.infer<typeof AskSchema>;
+
+/**
+ * The question line an ask carries itself: a confirm's or a choice's `prompt`,
+ * trimmed; "" when it carries none (every stored choice from before it could).
+ * THE one reader: a surface that read `prompt` for one mode only lost the
+ * question of the other (25 Dec 2026: a person saw "Brumelle decision" and
+ * never "Pursue, nurture or drop Brumelle?").
+ */
+export function askPromptOf(
+  ask: { mode?: unknown; prompt?: unknown } | null | undefined
+): string {
+  return (ask?.mode === "confirm" || ask?.mode === "choose") &&
+    typeof ask.prompt === "string"
+    ? ask.prompt.trim()
+    : "";
+}
 
 // ─── The answer's typed value ───────────────────────────────────────────────
 
@@ -1626,7 +1644,7 @@ export function buildAskSnapshot(
         : value?.type === "text"
           ? false
           : null;
-  const prompt = ask.mode === "confirm" ? ask.prompt?.trim() : undefined;
+  const prompt = askPromptOf(ask);
   const trimmedWhy = typeof why === "string" ? why.trim() : "";
   return {
     mode: ask.mode,

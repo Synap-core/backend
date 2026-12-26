@@ -126,6 +126,12 @@ export function toLifecycleWire(
  * three-state, the declared lifecycle, the access-layer visibility conditions
  * and the grouping subject. `board` and `throughput` read through it, so the
  * goal line can never count things the board does not show.
+ *
+ * A GOAL alone (`trackId`, no `projectId`) reads its project across every
+ * space the reader may read: a project filters across spaces, and a goal's
+ * records live in the spaces of their kinds, not in the project's home. The
+ * caller's space never narrows it (a role already read that way). An explicit
+ * `projectId` with a space stays the intersection of the two.
  */
 export async function resolveBoardLens(
   input: {
@@ -138,6 +144,7 @@ export async function resolveBoardLens(
   memo?: BoardLensMemo
 ) {
   let projectId = input.projectId;
+  const goalAlone = !!input.trackId && !input.projectId;
   if (input.trackId) {
     const track = await getTrack(input.trackId, {
       userId: ctx.userId,
@@ -178,7 +185,7 @@ export async function resolveBoardLens(
       : kindVisibilityConditions({
           userId: ctx.userId,
           lensWorkspaceId,
-          explicitWorkspace: input.workspaceId !== undefined,
+          explicitWorkspace: input.workspaceId !== undefined && !goalAlone,
           projectId,
           podScopeKind: p.podScopeKind,
         });

@@ -680,16 +680,17 @@ jobs:
   # shards sized from their measured cost (`shards`,
   # scripts/test-ratchet-shards.mjs planSelection), a merge-queue entry's full
   # tier in up to 12 (QUEUE_MAX_SHARDS); a push (main, develop, release/**)
-  # runs the full mode in 8 shards on its own committed plan (MAIN_SHARDS,
-  # scripts/ci/shard-plan-8.json, 2026-12-17); everything else (a
-  # COMMITTED_PLAN change, `changes` failed) runs the 4-shard plan. Measured
+  # runs the full mode in 8 shards on the committed plan (MAIN_SHARDS,
+  # scripts/ci/shard-plan-8.json, 2026-12-17), and so does every full suite
+  # without a cost-sized plan (a COMMITTED_PLAN change, `changes` failed:
+  # 2026-12-25, shard 1 of 4 outgrew its step limit). Measured
   # 2026-10-27: one job took 65 min, of which packages/api (1,950 files) was
   # ~38 min of critical path; split 4 ways it is ~10 min per shard. Since
   # 2026-10-28 every packages/api file and every other package has a shard from
   # a committed plan balanced by measured time (scripts/ci/shard-plan.json; see
   # scripts/test-ratchet-shards.mjs); the root tripwires run in shard 1.
   full-suite-shard:
-    name: Full suite (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
+    name: Full suite (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }})
     needs: [changes, preflight]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.suites == 'true') }}
     runs-on: ubuntu-latest
@@ -701,7 +702,7 @@ jobs:
       # Kill switch: repo variable QUEUE_FAIL_FAST=off.
       fail-fast: ${{ github.event_name == 'merge_group' && vars.QUEUE_FAIL_FAST != 'off' }}
       matrix:
-        shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.shards || '[1,2,3,4]') }}
+        shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.shards || '[1,2,3,4,5,6,7,8]') }}
 
     services:
       postgres:
@@ -762,9 +763,9 @@ jobs:
           name: selection
           path: ${{ runner.temp }}/selection
 
-      - name: Test (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
+      - name: Test (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }})
         timeout-minutes: 45
-        run: node scripts/test-ratchet.mjs --shard=${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }}
+        run: node scripts/test-ratchet.mjs --shard=${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
           NODE_ENV: test
@@ -869,7 +870,7 @@ jobs:
   # equal by scripts/test-ratchet-infra.tripwire.test.ts); it is never re-run
   # again.
   full-suite-shard-rerun:
-    name: Full suite re-run (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
+    name: Full suite re-run (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }})
     needs: [changes, preflight, full-suite-infra]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && needs.full-suite-infra.result == 'success' && needs.full-suite-infra.outputs.rerun != '' && needs.full-suite-infra.outputs.rerun != '[]' }}
     runs-on: ubuntu-latest
@@ -925,9 +926,9 @@ jobs:
           name: selection
           path: ${{ runner.temp }}/selection
 
-      - name: Test (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
+      - name: Test (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }})
         timeout-minutes: 45
-        run: node scripts/test-ratchet.mjs --shard=${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }}
+        run: node scripts/test-ratchet.mjs --shard=${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
           NODE_ENV: test
@@ -1044,7 +1045,7 @@ jobs:
       # Judged with the shards' own scope (the same selection file and count).
       - name: Test ratchet (all shards, against the known-red baseline)
         if: ${{ env.RUN_WORK == 'true' }}
-        run: node scripts/test-ratchet.mjs --reports="$RUNNER_TEMP/ratchet" --shards=${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }}
+        run: node scripts/test-ratchet.mjs --reports="$RUNNER_TEMP/ratchet" --shards=${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }}
         env:
           TEST_RATCHET_SELECT: ${{ needs.changes.result == 'success' && needs.changes.outputs.select == 'true' && format('{0}/selection/selection.json', runner.temp) || '' }}
 

@@ -520,7 +520,7 @@ describe("what stays refused, and nothing starts", () => {
       [AUTOMATION, WORK, ME]
     );
     await q(
-      `insert into automation_runs (id, automation_id, workspace_id, status, started_at, output_summary) values ($1,$2,$3,'skipped',now(),jsonb_build_object('lastStepOutput',$4::jsonb))`,
+      `insert into automation_runs (id, automation_id, workspace_id, status, started_at, error_message, output_summary) values ($1,$2,$3,'skipped',now(),'subject_not_usable',jsonb_build_object('lastStepOutput',$4::jsonb))`,
       [runId, AUTOMATION, WORK, output]
     );
     await q(
@@ -536,10 +536,10 @@ describe("what stays refused, and nothing starts", () => {
     const all = JSON.stringify(
       await history.listRuns({ automationId: AUTOMATION })
     );
-    for (const read of [one, all]) {
-      expect(read).toMatch(/not everybody in this space can read/);
-      expect(read).not.toContain("Dupin");
-    }
+    // The opened run says why; a list gives no content, only the reason's code.
+    expect(one).toMatch(/not everybody in this space can read/);
+    expect(all).toContain('"errorMessage":"subject_not_usable"');
+    for (const read of [one, all]) expect(read).not.toContain("Dupin");
   });
 
   it("one the person cannot read is not named", async () => {

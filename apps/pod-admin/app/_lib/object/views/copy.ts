@@ -192,6 +192,10 @@ export const en = {
     "Part of it couldn’t be read, so something may be missing.",
   "agent.knows.connects":
     "It connects by itself. Its rules are sent when it starts work. It loads a skill when it asks for one.",
+  "agent.knows.connectsPrompt":
+    "It connects by itself. Its rules are sent with every prompt. It loads a skill when it asks for one.",
+  "agent.knows.connectsRun":
+    "It connects by itself. Its rules are sent at each run. It loads a skill when it asks for one.",
   "agent.knows.space": "Space",
   "agent.knows.noSpace": "Outside any space",
   "agent.knows.onlyItsPerson": "Only its person",
@@ -318,6 +322,13 @@ export const en = {
   "act.reply.readFailed": "Its question couldn’t be read.",
   "act.reply.noRoom":
     "The AI asked you a question, but its conversation couldn’t be found.",
+  "criterion.held.ai": "Could not be graded: AI unavailable",
+  "criterion.held.no_service": "Could not be graded: no AI service",
+  "criterion.held.no_other_judge": "No other AI here to grade it",
+  "criterion.held.stopped": "Not graded: the AI was unavailable",
+  "act.grade.again": "Have it graded again",
+  "act.grade.open": "Grade it yourself",
+  "act.grade.openStopped": "Grade it, or have it graded again",
   "act.grade.ask": "Grade this check yourself:",
   "act.grade.pass": "Pass",
   "act.grade.fail": "Fail",
@@ -525,6 +536,10 @@ export const fr: Catalog<typeof en> = {
     "Une partie n’a pas pu être lue : il peut manquer quelque chose.",
   "agent.knows.connects":
     "Il se connecte seul. Ses règles lui sont envoyées quand il commence à travailler. Il charge une compétence quand il la demande.",
+  "agent.knows.connectsPrompt":
+    "Il se connecte seul. Ses règles lui sont envoyées avec chaque message. Il charge une compétence quand il la demande.",
+  "agent.knows.connectsRun":
+    "Il se connecte seul. Ses règles lui sont envoyées à chaque exécution. Il charge une compétence quand il la demande.",
   "agent.knows.space": "Espace",
   "agent.knows.noSpace": "Hors de tout espace",
   "agent.knows.onlyItsPerson": "Sa personne seulement",
@@ -650,6 +665,13 @@ export const fr: Catalog<typeof en> = {
   "act.reply.readFailed": "Impossible de lire sa question.",
   "act.reply.noRoom":
     "L’IA vous a posé une question, mais sa conversation est introuvable.",
+  "criterion.held.ai": "Évaluation impossible : IA indisponible",
+  "criterion.held.no_service": "Évaluation impossible : aucun service d’IA",
+  "criterion.held.no_other_judge": "Aucune autre IA ici pour l’évaluer",
+  "criterion.held.stopped": "Non évalué : l’IA était indisponible",
+  "act.grade.again": "Relancer l’évaluation",
+  "act.grade.open": "L’évaluer vous-même",
+  "act.grade.openStopped": "L’évaluer, ou relancer l’évaluation",
   "act.grade.ask": "Évaluez ce contrôle vous-même :",
   "act.grade.pass": "Réussi",
   "act.grade.fail": "Échoué",

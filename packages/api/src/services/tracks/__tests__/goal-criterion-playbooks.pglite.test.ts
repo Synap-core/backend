@@ -292,6 +292,10 @@ describe("tracks.criterionPlaybooks", () => {
       ["Outside review", "no_access"],
     ]);
     expect(JSON.stringify(theirs)).not.toContain("Secret");
+    // That there is one more is said, without its name.
+    expect(theirs.missing).toEqual([
+      { name: null, space: null, install: null },
+    ]);
   });
 
   it("counts the reader's own ended runs, and how many were checked", async () => {

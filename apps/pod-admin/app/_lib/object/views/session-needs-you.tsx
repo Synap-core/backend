@@ -35,7 +35,7 @@
  */
 
 import { useViewerId } from "../../../../lib/viewer-id";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import { Button, Input, Textarea, addToast } from "@heroui/react";
@@ -87,6 +87,7 @@ import { objectPage } from "../content/markdown-model";
 import { kindIcon, kindLabel } from "../kind-icon";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import { useBatchApproveProposals } from "../../presence/use-approve";
+import { CannotDecideText, cannotDecide } from "../../request/cannot-decide";
 import {
   batchApproveReceipt,
   batchFailureReceipt,
@@ -102,7 +103,11 @@ import { NotRunningReason, WithWakeReason } from "./session-run";
 import { DoorActs } from "../../needs-you/door-acts";
 import { sessionRunAnchor } from "../../needs-you/door-route";
 import { focusAnchor } from "../fix-anchor";
-import type { SessionMove, SessionMoveKey } from "../session-status";
+import type {
+  CriterionRow,
+  SessionMove,
+  SessionMoveKey,
+} from "../session-status";
 import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
 import { NEEDS_YOU_POLL_MS } from "../../../(admin)/components/attention-live";
 import {
@@ -350,10 +355,13 @@ export function NeedsYouSection({
 export function CriterionGrade({
   sessionId,
   criterionKey,
+  held,
   spent = false,
 }: {
   sessionId: string;
   criterionKey: string;
+  /** Its AI judge could not run: the owner may grade it with no ask filed. */
+  held?: CriterionRow["held"];
   spent?: boolean;
 }) {
   const signals = useSessionSignals(sessionId);
@@ -363,6 +371,15 @@ export function CriterionGrade({
   const row = signalId
     ? sessionAskRows(read).find((r) => r.key === signalId)
     : undefined;
+  // Only once the read says no ask of it waits: one set of buttons, never two.
+  if (!row && held && signals.data)
+    return (
+      <HeldGradeDoor
+        sessionId={sessionId}
+        criterionKey={criterionKey}
+        stopped={held === "stopped"}
+      />
+    );
   if (!row || row.detail?.kind !== "ask") {
     return spent && answeredAt === null ? (
       <CriterionVerdict
@@ -379,6 +396,41 @@ export function CriterionGrade({
       key={`${row.detail.sessionId}:${row.detail.label}`}
       slot={row.detail.slot}
       onSettled={() => setAnsweredAt(Date.now())}
+    />
+  );
+}
+
+/** Folded at rest: several checks can wait at once, and none is owed. */
+function HeldGradeDoor({
+  sessionId,
+  criterionKey,
+  stopped,
+}: {
+  sessionId: string;
+  criterionKey: string;
+  stopped: boolean;
+}) {
+  const t = objectViewsT();
+  const [open, setOpen] = useState(false);
+  if (!open)
+    return (
+      <Button
+        size="sm"
+        radius="md"
+        variant="flat"
+        className="mt-1 self-start max-sm:h-10"
+        onPress={() => setOpen(true)}
+      >
+        {t(stopped ? "act.grade.openStopped" : "act.grade.open")}
+      </Button>
+    );
+  return (
+    <CriterionVerdict
+      sessionId={sessionId}
+      criterionKey={criterionKey}
+      again={stopped}
+      asked={false}
+      onSettled={() => setOpen(false)}
     />
   );
 }
@@ -753,13 +805,19 @@ function RoomReply({
  * discharges its grade slot, if it has one. Never the
  * answer door: that would mark the slot done while the verdict never moved.
  */
-function CriterionVerdict({
+export function CriterionVerdict({
   sessionId,
   criterionKey,
+  again = false,
+  asked = true,
   onSettled,
 }: {
   sessionId: string;
   criterionKey: string;
+  /** The pod stopped asking its AI judge: the person may have it asked again. */
+  again?: boolean;
+  /** False where the control that opened this already said it. */
+  asked?: boolean;
   onSettled: () => void;
 }) {
   const t = objectViewsT();
@@ -771,6 +829,13 @@ function CriterionVerdict({
       refreshAfterAnswer(utils, sessionId);
       onSettled();
     },
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      setFailure(personError(err));
+    },
+  });
+  const regrade = trpc.focusSessions.evaluate.useMutation({
+    onSuccess: () => refreshAfterAnswer(utils, sessionId),
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
       setFailure(personError(err));
@@ -788,20 +853,37 @@ function CriterionVerdict({
   };
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-[length:var(--synap-text-xs)] text-foreground/65">
-        {t("act.grade.ask")}
-      </span>
+      {asked && (
+        <span className="text-[length:var(--synap-text-xs)] text-foreground/65">
+          {t("act.grade.ask")}
+        </span>
+      )}
       <GradeButtons
         options={[
           { key: "pass", label: t("act.grade.pass") },
           { key: "fail", label: t("act.grade.fail") },
         ]}
-        busy={grade.isPending}
+        busy={grade.isPending || regrade.isPending}
         note={note}
         onNote={setNote}
         onGrade={(key) => send(key === "pass" ? "pass" : "fail")}
         failure={failure}
       />
+      {again && (
+        <Button
+          size="sm"
+          radius="md"
+          variant="flat"
+          className="self-start max-sm:h-10"
+          isLoading={regrade.isPending}
+          onPress={() => {
+            setFailure(null);
+            regrade.mutate({ sessionId });
+          }}
+        >
+          {t("act.grade.again")}
+        </Button>
+      )}
     </div>
   );
 }
@@ -1010,7 +1092,13 @@ export function ProposedChangesSection({
               <ProposedRow
                 key={row.id}
                 proposal={row}
-                note={t(`sweep.hold.${reason}`)}
+                note={
+                  reason === "undecidable" && cannotDecide(row) ? (
+                    <CannotDecideText request={row} />
+                  ) : (
+                    t(`sweep.hold.${reason}`)
+                  )
+                }
               />
             ))}
           </ul>
@@ -1040,7 +1128,7 @@ function ProposedRow({
 }: {
   proposal: ListedProposal;
   /** Why it is not in Approve all. */
-  note?: string;
+  note?: ReactNode;
 }) {
   const viewerUserId = useViewerId();
   const payload = p.request?.data ?? p.data;
@@ -1074,10 +1162,10 @@ function ProposedRow({
             kindLabel(kind),
             proposalRequester(p, { viewerUserId }),
             formatRelative(p.createdAt, { empty: "" }),
-            note,
           ]
             .filter(Boolean)
             .join(" · ")}
+          {note && <span data-row-note=""> · {note}</span>}
         </span>
       </div>
       {failed && (

@@ -78,11 +78,19 @@ import {
   type EditBase,
 } from "../services/proposals/edit-base.js";
 import { parseBoxDeclaration } from "../services/box-runs/box-spec.js";
+import { noteBuiltInRemoved } from "../services/capabilities/built-in-tools-seeded.js";
 import { declaredReadOnly } from "../services/capabilities/capability-drift.js";
 import { checkPodFilesAtAsk } from "../services/capabilities/file-parameters.js";
 import { describeParameterRepair } from "../services/capabilities/validate-verb-parameters.js";
 import { isQueuedBoxRunResult } from "../services/box-runs/box-runs.js";
 import { auditLog } from "../utils/audit-log.js";
+import {
+  readSkillOpening,
+  type SkillOpening,
+} from "../services/capabilities/skill-opened-record.js";
+import { undoSkillOpening } from "../services/capabilities/open-skill-everywhere.js";
+import { assertHumanSession } from "../services/sharing/share-service.js";
+import { shareActorFromCtx } from "./shares.js";
 import { setSkillApproved } from "../services/capabilities/set-skill-approved.js";
 import {
   leaveGuidesOff,
@@ -2391,6 +2399,9 @@ export const skillsRouter = router({
       //    (durable events W-d2).
       const owed = await db.transaction(async (tx) => {
         await tx.delete(skills).where(eq(skills.id, input.id));
+        // A removed built-in tool stays away: the next seed reads this.
+        if (existingSkill.kind === "builtin" && !existingSkill.workspaceId)
+          await noteBuiltInRemoved(tx, existingSkill.name);
         return oweEvent(tx, {
           subjectType: "skill",
           action: "delete",
@@ -2718,6 +2729,34 @@ export const skillsRouter = router({
         agentUserId: ctx.agentUserId,
       })
     ),
+
+  /**
+   * Who opened this skill to every space, when and from where; null when
+   * nobody did, or the caller may not know (`readSkillOpening`).
+   */
+  opening: protectedProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .query(({ ctx, input }): Promise<SkillOpening | null> =>
+      readSkillOpening({
+        skillId: input.id,
+        userId: requireUserId(ctx.userId),
+      })
+    ),
+
+  /** Undo that opening: a person's act, as opening it is. */
+  undoOpening: protectedProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      assertHumanSession(
+        shareActorFromCtx({ ...ctx, userId: requireUserId(ctx.userId) }),
+        "Undoing a skill's opening to every space"
+      );
+      await undoSkillOpening({
+        skillId: input.id,
+        userId: requireUserId(ctx.userId),
+      });
+      return { undone: true as const };
+    }),
 
   /**
    * Install a skill from a URL (SKILL.md or SKILL.toml format)

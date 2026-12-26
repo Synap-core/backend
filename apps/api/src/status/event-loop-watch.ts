@@ -68,7 +68,7 @@ const BOUNDS: Record<
   SYNAP_EVENT_LOOP_WINDOW_MS: { default: 60_000, min: 1_000, max: 3_600_000 },
 };
 
-/** The `envInt` rule (`@synap/shared-utils`, not a dependency of this app). */
+/** Mirrors `envInt` (`@synap/shared-utils`). */
 function intFromEnv(
   env: Record<string, string | undefined>,
   name: (typeof EVENT_LOOP_WATCH_KEYS)[number]
