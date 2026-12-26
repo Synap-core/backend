@@ -157,7 +157,7 @@ function SkillsInner() {
             <span className="flex items-center gap-1">
               {row.causes.slice(0, CAUSES_SHOWN).map(cause)}
               {row.causes.length > CAUSES_SHOWN && (
-                <span className="text-[12px] text-foreground/65">
+                <span className="type-meta text-foreground/65">
                   +{row.causes.length - CAUSES_SHOWN}
                 </span>
               )}
@@ -303,7 +303,7 @@ function SkillsInner() {
           {body()}
 
           {(overview.data?.unreadAgents ?? 0) > 0 && (
-            <p className="px-1 pt-3 text-[12px] text-foreground/65">
+            <p className="px-1 pt-3 type-meta text-foreground/65">
               {t("reaches.unread", { n: overview.data!.unreadAgents })}
             </p>
           )}
