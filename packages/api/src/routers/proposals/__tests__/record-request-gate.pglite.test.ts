@@ -888,39 +888,60 @@ describe("the record's owner, with no seat in the request's space", () => {
       await record(KEEPER),
       await record(EDITOR, { space: read }),
     ];
-    const agent = await keepersAgent();
-    const asked = [
-      await request(
-        "entity/update",
-        mine,
-        { id: theirs, description: ASKED },
-        { agent }
-      ),
-      await request("entity/delete", mine, { id: theirs }, { agent }),
-      await request(
+    const own = await keepersAgent();
+    const changes: Array<[string, Record<string, unknown>]> = [
+      ["entity/update", { id: theirs, description: ASKED }],
+      ["entity/update", { id: "not an id", description: ASKED }],
+      ["entity/delete", { id: theirs }],
+      [
         "facet/attach",
-        mine,
         { entityId: theirs, profileSlug: "supplier", workspaceId: null },
-        { agent }
-      ),
-      await request(
+      ],
+      [
         "entity/update_pack",
-        mine,
         {
           operations: [
             { id: mine, description: ASKED },
             { id: theirs, description: ASKED },
           ],
         },
-        { agent }
-      ),
+      ],
     ];
-    for (const id of asked) {
-      expect((await listed(KEEPER)).map((r) => r.id)).not.toContain(id);
-      await expect(
-        as(KEEPER).approve({ proposalId: id })
-      ).rejects.toMatchObject({ code: "FORBIDDEN" });
-      expect(await statusOf(id)).toBe("pending");
+    for (const [kind, data] of changes)
+      for (const agent of [AGENT, own]) {
+        const id = await request(kind, mine, data, { agent });
+        // What their own agent asked they see, as whoever asked does; they
+        // are not offered to decide it. What another asked is not shown.
+        const row = (await listed(KEEPER)).find((r) => r.id === id);
+        expect(row?.viewerCanReview, `${kind} ${agent === own}`).toBe(
+          agent === own ? false : undefined
+        );
+        await expect(
+          as(KEEPER).approve({ proposalId: id })
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(await statusOf(id)).toBe("pending");
+      }
+    // Where a yes to one's own request is let in, it still does not reach it.
+    const [before] = (
+      await q<{ settings: unknown }>(
+        `select settings from workspaces where id = $1`,
+        [W]
+      )
+    ).rows;
+    await q(`update workspaces set settings = '{}'::jsonb where id = $1`, [W]);
+    try {
+      for (const [kind, data] of changes) {
+        const id = await request(kind, mine, data, { agent: own });
+        await expect(
+          as(KEEPER).approve({ proposalId: id })
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(await statusOf(id)).toBe("pending");
+      }
+    } finally {
+      await q(`update workspaces set settings = $2::jsonb where id = $1`, [
+        W,
+        JSON.stringify(before!.settings),
+      ]);
     }
     const { rows } = await q(
       `select e.preview, e.deleted_at, (select count(*)::int from entity_facets f where f.entity_id = e.id) as roles

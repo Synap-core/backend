@@ -1113,7 +1113,10 @@ export function reviewRefusalMessage(
     return `This request holds something that cannot be shown to you here, so you cannot ${action} it`;
   }
   if (reason === "record-only") {
-    return `This request is about a record you cannot open: its owner, or somebody who may open it, can ${action} it`;
+    const who = "the record's owner, or somebody who may open it";
+    return action === "approve" || action === "reject"
+      ? `This request is about a record you cannot open. It stays open for somebody who may decide it: ${who}`
+      : `This request is about a record you cannot open. Only ${who} can ${action} it`;
   }
   return reason === "session-only"
     ? `Only people in this session can ${action} this proposal`

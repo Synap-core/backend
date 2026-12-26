@@ -481,8 +481,9 @@ function ownerCouldDoIt(person: SQL): SQL {
         or (${field("profileId")} is null and rp.slug = ${field("profileSlug")}
           and rp.workspace_id::text in (${proposals.workspaceId}, coalesce(${field("workspaceId")}, ''))))
       and not ${writes(drizzleSql`rp.workspace_id::text`)})`;
+  // Never null: a value that is no id is not this record.
   const isIt = (key: string) =>
-    drizzleSql`(${field(key)} is null or lower(${field(key)}) = e.id::text)`;
+    drizzleSql`(${field(key)} is null or coalesce(${idField(key)} = e.id, false))`;
   return drizzleSql`(case
     when not (${isIt("id")} and ${isIt("entityId")}) then false
     when ${proposals.targetType} = 'entity' and ${proposals.proposalType} = 'update' then
