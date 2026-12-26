@@ -502,6 +502,76 @@ describe("a goal's check counts the project, whatever space the run is in", () =
   });
 });
 
+describe("none left of nothing is not met", () => {
+  const nothing =
+    /Nothing to count yet: this goal's project holds no "invoice" record/;
+
+  it("an empty project: not measured, and it says what to do; one record that is done: met; one open: not met", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    // Of the job, but filed in another project.
+    const other = await work(() => []);
+    await record(other.projectId, B, "overdue");
+    const empty = (await evaluate(w)).overdue!;
+    expect(empty.verdict).toBe("unmeasured");
+    expect(empty.rationale).toMatch(nothing);
+
+    const done = await work((t) => [noneOverdue(t)]);
+    await record(done.projectId, B, "paid");
+    expect((await evaluate(done)).overdue!.verdict).toBe("pass");
+
+    const open = await work((t) => [noneOverdue(t)]);
+    await record(open.projectId, B, "overdue");
+    expect((await evaluate(open)).overdue!.verdict).toBe("fail");
+  });
+
+  it("filed later: the hour counts it, and nobody is told of a check that was never met", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    await evaluate(w);
+    await recheckGoalCounts();
+    expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+      "unmeasured",
+    ]);
+    const id = await record(w.projectId, B, "overdue");
+    await recheckGoalCounts();
+    await q(`update entities set status = 'paid' where id = $1`, [id]);
+    await recheckGoalCounts();
+    await deliver();
+    expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+      "unmeasured",
+      "fail",
+      "pass",
+    ]);
+    expect(h.notices).toEqual([]);
+  });
+
+  it("one that already reads as met stays met, and nobody is told", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    const id = await record(w.projectId, B, "paid");
+    await evaluate(w);
+    await q(`delete from relations where source_entity_id = $1`, [id]);
+    await recheckGoalCounts();
+    await deliver();
+    expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+      "pass",
+    ]);
+    expect(h.notices).toEqual([]);
+  });
+
+  it("'at least one' of an empty project is still a plain no, and a check that names no goal is as it was", async () => {
+    const w = await work((t) => [atLeastPaid(t, 1)]);
+    const paid = (await evaluate(w)).paid!;
+    expect(paid.verdict).toBe("fail");
+    const { trackId: _goal, ...params } = noneOverdue("x").check.params.params;
+    const free = await work(() => [
+      measure("overdue", "No invoice is overdue", params, 0, "lte"),
+    ]);
+    expect((await evaluate(free)).overdue!.verdict).not.toBe("fail");
+    expect((await evaluate(free)).overdue!.rationale ?? "").not.toMatch(
+      nothing
+    );
+  });
+});
+
 describe("records the reader may not read are not counted, and never read as none", () => {
   it("'none left' is not measured; 'at least' holds when met, and is not measured when short", async () => {
     const w = await work((t) => [
