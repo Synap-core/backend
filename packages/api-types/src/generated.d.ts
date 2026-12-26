@@ -39309,10 +39309,19 @@ export type ImportQualityReport = {
 		 * under-filled a profile's required properties.
 		 */
 		degradedToNote?: number;
+		/**
+		 * Records the AI drew out of notes (`accountDrawnRecords`): each is made,
+		 * merged into another record of the run, or folded into its note and
+		 * listed. Present when the caller passed `drawn`.
+		 */
+		drawn?: number;
 		/** Records that only repeated an older copy of their note: not made. */
 		drawnBeforeFolded?: number;
 		/** Records an earlier import drew from a note: linked, not made again. */
 		drawnBeforeLinked?: number;
+		drawnFolded?: number;
+		drawnMade?: number;
+		drawnMerged?: number;
 		/** Links the pod already holds: not filed again. */
 		existingEdgesSkipped?: number;
 		/** Records drawn out of notes (not a file's own note). */
