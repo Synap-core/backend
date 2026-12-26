@@ -39770,6 +39770,8 @@ export interface FeedLanding {
 	id: string;
 	title: string | null;
 	profileSlug: string | null;
+	/** The record kind's own name ("Track"): a slug is not an object noun. */
+	kindName?: string | null;
 	workspaceId: string | null;
 	/** The record is no longer in the pod (deleted, or not visible to you). */
 	gone?: true;
@@ -55787,6 +55789,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				spaceId: string | null;
 			};
 		}>;
+		setPaused: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				paused: boolean;
+			};
+			meta: object;
+			output: {
+				paused: boolean;
+			};
+		}>;
 		sourceFeed: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				connectionId: string;
@@ -55936,6 +55948,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					retryAt?: string | undefined;
 					setupUrl?: string | undefined;
 				} | undefined;
+				firstImportContinues?: boolean | undefined;
 				firstImportTruncated?: {
 					itemLimit: number;
 					windowDays: number;
@@ -55954,6 +55967,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lastRunAt?: string | undefined;
 				lastSyncedAt: Date | null;
 				openableProfileSlugs: string[];
+				paused?: boolean | undefined;
 				phase?: "failed" | "fetching" | "mapping" | "not_connected" | "review_ready" | "synced" | undefined;
 				profileSlugs: string[];
 				proposalId?: string | undefined;

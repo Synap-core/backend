@@ -125,6 +125,14 @@ export interface KindSyncState {
    * says the kind lands. Absent for a kind homed on the tool row.
    */
   landedIn?: string | null;
+  /**
+   * The person paused this connection's sync of the kind
+   * (`connectors.setPaused`): the scheduled run reads nothing and writes
+   * nothing, the cursor and the page token stay where they are. Set apart
+   * from every run's own patch, so a run never clears it; cleared with the
+   * run state on a disconnect. Absent / false = not paused.
+   */
+  paused?: boolean | null;
 }
 
 export interface KindStateKey {
@@ -234,9 +242,17 @@ export async function patchKindState(
   key: KindStateKey,
   patch: KindSyncState
 ): Promise<boolean> {
+  return (await writeKindState(key, patch)) !== null;
+}
+
+/** `patchKindState`'s one statement: the stored `paused` flag after the write, null = nothing written. */
+async function writeKindState(
+  key: KindStateKey,
+  patch: KindSyncState
+): Promise<{ paused: boolean } | null> {
   const normalized = normalizeKindStatePatch(patch);
   const json = JSON.stringify(normalized);
-  const written = rowsOf<{ connectionId: string }>(
+  const written = rowsOf<{ connectionId: string; paused: string | null }>(
     await db.execute(drizzleSql`
       INSERT INTO ${S} (tool_id, kind, connection_id, state, updated_at)
       SELECT ${key.toolId}::uuid, ${key.kind}, ${key.connectionId}::uuid, ${json}::jsonb, now()
@@ -248,9 +264,9 @@ export async function patchKindState(
       ON CONFLICT (tool_id, kind, connection_id) DO UPDATE
         SET state = COALESCE(${S}.state, '{}'::jsonb) || EXCLUDED.state,
             updated_at = now()
-      RETURNING connection_id AS "connectionId"`)
+      RETURNING connection_id AS "connectionId", ${S.state} ->> 'paused' AS paused`)
   );
-  return written.length > 0;
+  return written[0] ? { paused: written[0].paused === "true" } : null;
 }
 
 /**
@@ -365,11 +381,17 @@ export async function acquireLease(
 /**
  * Extend a held lease, so a long run is not taken over while it is still
  * working. False = the connection is gone (nothing written): stop the run.
+ * "paused" = the person paused the source since the run began: stop at this
+ * page (the lease is renewed; the run lets it go).
  */
-export async function renewLease(key: KindStateKey): Promise<boolean> {
-  return patchKindState(key, {
+export async function renewLease(
+  key: KindStateKey
+): Promise<boolean | "paused"> {
+  const written = await writeKindState(key, {
     leaseUntil: new Date(Date.now() + LEASE_MS).toISOString(),
   });
+  if (written === null) return false;
+  return written.paused ? "paused" : true;
 }
 
 /**

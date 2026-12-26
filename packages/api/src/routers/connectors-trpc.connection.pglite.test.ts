@@ -173,7 +173,7 @@ describe("connectors.connection: one read for every kind", () => {
     const r = await caller(MEMBER).connection({ id: ACCT });
     expect(r.connection.kind).toBe("account");
     expect(r.connection.account).toBe("me@x.test");
-    expect(r.actions).toEqual(["refresh", "disconnect"]);
+    expect(r.actions).toEqual(["refresh", "pause", "disconnect"]);
     expect(r.usedBy).toEqual({
       status: "ok",
       items: expect.arrayContaining([
