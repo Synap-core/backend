@@ -993,14 +993,11 @@ describe("notes, texts, sections and arrows", () => {
     ["a labelled arrow", { label: "enables" }, "ref:b", 180],
     ["a very long label", { label: "x".repeat(100) }, "ref:b", 400],
     ["an arrow to a shape of the board", { label: "e" }, "shape:a", 32],
-  ])(
-    "spaces a section's pieces for %s",
-    (_case, arrow, to, gap) => {
-      const [a, b, c] = threeStickies(arrow, to);
-      expect((b!.x as number) - (a!.x as number)).toBe(240 + gap);
-      expect((c!.y as number) - (a!.y as number)).toBe(160 + gap);
-    }
-  );
+  ])("spaces a section's pieces for %s", (_case, arrow, to, gap) => {
+    const [a, b, c] = threeStickies(arrow, to);
+    expect((b!.x as number) - (a!.x as number)).toBe(240 + gap);
+    expect((c!.y as number) - (a!.y as number)).toBe(160 + gap);
+  });
 
   it("lays loose pieces side by side when an arrow joins them", () => {
     const [a, b] = build([
