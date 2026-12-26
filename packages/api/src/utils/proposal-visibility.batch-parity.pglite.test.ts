@@ -168,6 +168,17 @@ describe("batch proposal visibility ≡ the single gate", () => {
     expect((await visibleProposalIds(ids, "stranger")).has(ownersRequest)).toBe(
       true
     );
+    // A request in a space, asked by a person's own agent: theirs on the page
+    // as on the list, with no seat there; nobody else's.
+    const ownAgents = ids[0]!;
+    expect(
+      (await visibleProposalIds([ownAgents], "creator")).has(ownAgents)
+    ).toBe(true);
+    await expect(
+      assertProposalVisibleTo(ownAgents, "creator")
+    ).resolves.toBeUndefined();
+    for (const other of ["stranger", "proposer", "viewer"])
+      await expect(assertProposalVisibleTo(ownAgents, other)).rejects.toThrow();
     expect(seen).toBeGreaterThan(5);
     expect(hidden).toBeGreaterThan(5);
   });
