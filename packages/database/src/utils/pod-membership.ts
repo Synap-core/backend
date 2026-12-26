@@ -53,16 +53,21 @@ export const GUEST_PROJECT_ROLE = "guest";
 // `"<t>"."user_id"` there. Builder subqueries keep their own qualification.
 const ONE = drizzleSql`1`;
 
-function hasGuestProjectRole(userId: string | AnyColumn) {
+/** The person's own project seats, of one `role` when given. */
+function projectSeats(userId: string | AnyColumn, role?: string) {
   return db
     .select({ one: ONE })
     .from(projectMembers)
     .where(
       and(
         eq(projectMembers.userId, userId),
-        eq(projectMembers.role, GUEST_PROJECT_ROLE)
+        role ? eq(projectMembers.role, role) : undefined
       )
     );
+}
+
+function hasGuestProjectRole(userId: string | AnyColumn) {
+  return projectSeats(userId, GUEST_PROJECT_ROLE);
 }
 
 /**
@@ -131,11 +136,15 @@ export function podGuestWhere(userId: string | AnyColumn): SQL {
  *
  *   participant                                   → reader
  *   not a participant, holds a guest role         → NOT a reader (a guest)
- *   not a participant, no guest role, KNOWN user  → reader (today's behaviour
- *                                                    for project-only viewer /
- *                                                    editor members and for a
- *                                                    signed-in user who has
- *                                                    joined nothing yet)
+ *   project-only viewer / editor, no guest role   → reader
+ *   a PERSON with no seat at all                  → NOT a reader: an account
+ *                                                    says who someone is, not
+ *                                                    that they belong here
+ *                                                    (founder, 26 Dec 2026)
+ *   an AGENT                                      → reader (it holds no seat of
+ *                                                    its own by design; its
+ *                                                    key's grant and its
+ *                                                    person's seats bound it)
  *   an id with no `users` row at all              → NOT a reader (an unknown /
  *                                                    anonymous principal reads
  *                                                    nothing)
@@ -147,7 +156,21 @@ export function podReaderWhere(userId: string): SQL {
     podParticipantWhere(userId),
     and(
       notExists(hasGuestProjectRole(userId)),
-      exists(db.select({ one: ONE }).from(users).where(eq(users.id, userId)))
+      or(
+        exists(projectSeats(userId)),
+        // `user_type` is NOT NULL, 'human' or 'agent'.
+        exists(
+          db
+            .select({ one: ONE })
+            .from(users)
+            .where(
+              and(
+                eq(users.id, userId),
+                drizzleSql`${users.userType} IS DISTINCT FROM 'human'`
+              )
+            )
+        )
+      )
     )
   )!;
 }

@@ -18,6 +18,7 @@ import {
   acceptInviteFor,
   ensureUserRow,
   findInviteByToken,
+  isKnownInviteType,
   normalizeIssuerUrl,
   syncUserFromKratos,
 } from "@synap/api";
@@ -111,7 +112,8 @@ kratosWebhookRouter.route(
       deleteKratosIdentity(kratosAdminUrl(), identityId),
     async findInvite(token) {
       const invite = await findInviteByToken(token);
-      return invite
+      // A type this version does not know opens no registration.
+      return invite && isKnownInviteType(invite.type)
         ? { email: invite.email, expiresAt: invite.expiresAt }
         : null;
     },

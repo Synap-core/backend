@@ -143,8 +143,8 @@ export function podVisibleSettingWhere(): SQL {
 
 /**
  * Workspaces readable by every pod READER (`podReaderWhere`): a participant, a
- * project-only non-guest member, or a known user who has joined nothing yet.
- * NEVER by a guest (Sites W2) and never by an unknown principal. A predicate
+ * project-only non-guest member, or an agent. NEVER by a guest (Sites W2), a
+ * person with no seat, or an unknown principal. A predicate
  * over `workspaces`, usable in any query/transaction.
  */
 export function podVisibleWorkspaceWhere(userId: string): SQL {
