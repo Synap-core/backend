@@ -257,4 +257,17 @@ describe("a request in no space", () => {
     expect((await hubList(GUEST)).total).toBe(0);
     expect(JSON.stringify(await doors["the list"]!(BEN))).toContain(IN_SHARED);
   });
+
+  it("in a space, its maker is not enough: the page asks for a seat there", async () => {
+    const [space, id] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1,'Ben alone',$2)`,
+      [space, BEN]
+    );
+    await request(id, space, { sourceId: ANA, createdBy: ANA, subject: ANA });
+    await expect(assertProposalVisibleTo(id, ANA)).rejects.toThrow(
+      "Editor or higher role required"
+    );
+    expect(await visibleProposalIds([id], ANA)).toEqual(new Set());
+  });
 });
