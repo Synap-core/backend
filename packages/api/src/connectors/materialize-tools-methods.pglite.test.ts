@@ -55,7 +55,6 @@ vi.mock("../services/capabilities/create-from-definition.js", () => ({
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { proposals, tools } from "@synap/database/schema";
 import {
   installedProviderRefs,
@@ -63,6 +62,7 @@ import {
   type MaterializableConnector,
 } from "./materialize-tools.js";
 import type { Context } from "../types/context.js";
+import { pgliteSchemaDdl } from "../__tests__/pglite-ddl.js";
 
 const REF = "nango://spotify";
 const ctx = { userId: "user-1", authenticated: true } as unknown as Context;
@@ -74,24 +74,12 @@ const connector: MaterializableConnector = {
   listIntegrationsResult: async () => ({ ok: true as const, integrations: [] }),
 };
 
-/** Columns only: these reads need no default, key or constraint. */
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const columns = cfg.columns.map((c) => {
-    const type = c.getSQLType();
-    const plain = /vector/.test(type) || c.columnType === "PgEnumColumn";
-    return `"${c.name}" ${plain ? "text" : type}`;
-  });
-  return `create table "${cfg.name}" (${columns.join(", ")});`;
-}
-
 let client: PGlite;
 
 beforeEach(async () => {
   holder.applies = 0;
   client = new PGlite();
-  for (const table of [tools, proposals])
-    await client.exec(ddlFor(table as unknown as PgTable));
+  await client.exec(pgliteSchemaDdl([tools, proposals]));
   holder.db = drizzle(client);
 });
 
