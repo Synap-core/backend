@@ -2149,6 +2149,9 @@ export async function materializeCompositeGraph(
             ...(opTargetWorkspaceId
               ? { targetWorkspaceId: opTargetWorkspaceId }
               : {}),
+            ...(op.homeWorkspaceId
+              ? { homeWorkspaceId: op.homeWorkspaceId }
+              : {}),
             source: materializeSource,
             // Explicit workspace-scope request: pin to the target (or ambient)
             // workspace even for pod-default profiles. Per-op pin forces true;

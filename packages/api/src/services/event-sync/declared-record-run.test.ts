@@ -498,6 +498,7 @@ beforeEach(() => {
   recordKindLookup.properties = lookup;
   recordKindLookup.canWrite = canWrite;
   recordKindLookup.writableSpaces = writableSpaces;
+  recordKindLookup.homeSpaces = vi.fn(async () => []);
 });
 
 describe("first run: proposed for review, as every source is", () => {
