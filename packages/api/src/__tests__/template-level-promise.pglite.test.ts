@@ -760,6 +760,15 @@ const GOAL_IS_WORKED: Proven = [
     ],
   ],
   [
+    "a graded run is told what holds its close: a failed check, a question owed, never the person's own check",
+    "packages/api/src/services/focus-sessions/__tests__/person-check.pglite.test.ts",
+    [
+      "nothing does once only the person's own check is left",
+      "a failed check does, by name",
+      "so does a question the person still owes",
+    ],
+  ],
+  [
     "a check reads the documents the run made",
     "packages/api/src/services/focus-sessions/evaluations/judge-material.test.ts",
     [

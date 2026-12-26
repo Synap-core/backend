@@ -16,8 +16,10 @@
  *      check, only a start this pod takes, or says which record to make first;
  *      a run gets the playbook's main text and starts where its record stands;
  *      an agent finishes no record over an unproven step; and its checks read
- *      the record, what the run made and what it closed with". Also: a template
- *      that is sent is what is applied, the second time too.
+ *      the record, what the run made and what it closed with; graded, a run is
+ *      told which check or question still holds its close, and a check only a
+ *      person can do holds none". Also: a template that is sent is what is
+ *      applied, the second time too.
  * The catalog sends templates that count on it, so each protection a level
  * rests on is named and held by `template-level-promise.pglite.test.ts`
  * (@synap/api). Never raise this line ahead of the code.
