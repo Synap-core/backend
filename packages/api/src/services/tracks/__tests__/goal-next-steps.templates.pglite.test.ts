@@ -214,7 +214,7 @@ beforeAll(async () => {
   for (const p of offered) idOf.set(p.name, await insertPlaybook(p));
   // A record of another kind, for a playbook that asks for one besides its own.
   await q(
-    `insert into entities (id, user_id, workspace_id, type, title, properties, created_at) values ($1, $2, $3, 'note', 'Another', '{}'::jsonb, now())`,
+    `insert into entities (id, user_id, workspace_id, type, title, properties, created_at) values ($1, $2, $3, 'another-kind', 'Another', '{}'::jsonb, now())`,
     [OTHER, OWNER, HOME]
   );
 }, 180_000);
