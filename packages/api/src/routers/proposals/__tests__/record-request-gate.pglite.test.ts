@@ -240,6 +240,14 @@ const requestsNotNamedTo = async (ids: string[], userId: string) =>
       .map((r) => r.id)
   );
 
+const keepersAgent = async () => {
+  const id = randomUUID();
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1, $2, 'agent', $3)`,
+    [id, `${id}@example.test`, KEEPER]
+  );
+  return id;
+};
 const update = (id: string) =>
   request("entity/update", id, { id, description: ASKED });
 const statusOf = async (id: string) =>
@@ -324,9 +332,13 @@ beforeAll(async () => {
        ($1, 'company', 'Company', 'kind', 'pod', 'system', null, null, true),
        ($2, 'supplier', 'Supplier', 'role', 'pod', 'system', null, '{company}', true),
        ($3, 'w-only', 'W only', 'role', 'pod', 'workspace', $4, '{company}', true),
+       (gen_random_uuid(), 'w-seat', 'W seat', 'role', 'pod', 'shared', $4, '{company}', true),
        ($5, 'bookmark', 'Bookmark', 'kind', 'pod', 'system', null, null, true),
        ($6, 'note', 'Note', 'kind', 'pod', 'system', null, null, true)`,
     [KIND, SHARED_ROLE, ROLE_OF_W, W, randomUUID(), randomUUID()]
+  );
+  await q(
+    `update profiles set role_category = 'workspace-membership' where slug = 'w-seat'`
   );
   await q(
     `insert into relation_defs (slug, display_name, workspace_id, user_id) values ('related_to', 'Related to', null, $1)`,
@@ -675,16 +687,11 @@ describe("the record's owner, with no seat in the request's space", () => {
   // record is theirs: no seat in the request's space is asked for.
   it("decides what their own agent asked for in that space", async () => {
     const company = await record(KEEPER);
-    const own = randomUUID();
-    await q(
-      `insert into users (id, email, user_type, created_by_user_id) values ($1, 'k@example.test', 'agent', $2)`,
-      [own, KEEPER]
-    );
     const id = await request(
       "entity/update",
       company,
       { id: company, description: ASKED },
-      { agent: own }
+      { agent: await keepersAgent() }
     );
     await as(KEEPER).approve({ proposalId: id });
     expect(await statusOf(id)).toBe("approved");
@@ -828,6 +835,15 @@ describe("the record's owner, with no seat in the request's space", () => {
         }),
     ],
     [
+      "a role that gives a seat in the space",
+      (e) =>
+        request("facet/attach", e, {
+          entityId: e,
+          profileSlug: "w-seat",
+          workspaceId: null,
+        }),
+    ],
+    [
       "filing the record for the space",
       (e) => request("entity/update", e, { id: e, homeWorkspaceId: W }),
     ],
@@ -851,6 +867,87 @@ describe("the record's owner, with no seat in the request's space", () => {
     const waits = (await listed(ADMIN)).find((r) => r.id === id)!;
     expect(waits.viewerCanReviewReason).toBe("record-only");
     expect(JSON.stringify(waits)).not.toContain("Quillfeather");
+  });
+
+  // The owner reads both records, so it is the owner's right that must stop.
+  it("does not decide a change that names a second record, not theirs", async () => {
+    const read = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Read', $2, '{}'::jsonb)`,
+      [read, EDITOR]
+    );
+    for (const [user, role] of [
+      [EDITOR, "owner"],
+      [KEEPER, "viewer"],
+    ])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+        [randomUUID(), read, user, role]
+      );
+    const [mine, theirs] = [
+      await record(KEEPER),
+      await record(EDITOR, { space: read }),
+    ];
+    const agent = await keepersAgent();
+    const asked = [
+      await request(
+        "entity/update",
+        mine,
+        { id: theirs, description: ASKED },
+        { agent }
+      ),
+      await request("entity/delete", mine, { id: theirs }, { agent }),
+      await request(
+        "facet/attach",
+        mine,
+        { entityId: theirs, profileSlug: "supplier", workspaceId: null },
+        { agent }
+      ),
+      await request(
+        "entity/update_pack",
+        mine,
+        {
+          operations: [
+            { id: mine, description: ASKED },
+            { id: theirs, description: ASKED },
+          ],
+        },
+        { agent }
+      ),
+    ];
+    for (const id of asked) {
+      expect((await listed(KEEPER)).map((r) => r.id)).not.toContain(id);
+      await expect(
+        as(KEEPER).approve({ proposalId: id })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(await statusOf(id)).toBe("pending");
+    }
+    const { rows } = await q(
+      `select e.preview, e.deleted_at, (select count(*)::int from entity_facets f where f.entity_id = e.id) as roles
+         from entities e where e.id = any($1::uuid[])`,
+      [[mine, theirs]]
+    );
+    expect(rows).toEqual(
+      [mine, theirs].map(() => ({ preview: null, deleted_at: null, roles: 0 }))
+    );
+  });
+
+  it("does not decide a change to the space itself, though it names their record", async () => {
+    const mine = await record(KEEPER);
+    const agent = await keepersAgent();
+    for (const [kind, data] of [
+      ["workspace/update", { id: W, settings: { subjectEntityId: mine } }],
+      [
+        "workspace_member/create",
+        { workspaceId: W, userId: KEEPER, role: "owner", entityId: mine },
+      ],
+    ] as const) {
+      const id = await request(kind, mine, data, { agent });
+      await expect(
+        as(KEEPER).approve({ proposalId: id })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(await statusOf(id)).toBe("pending");
+    }
   });
 
   it("has no say over a record the space holds: its people decide", async () => {

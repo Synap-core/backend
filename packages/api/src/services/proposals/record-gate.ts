@@ -454,7 +454,8 @@ function mayIn(space: SQL, person: SQL, roles: readonly string[]): SQL {
  * doors with `canWriteFacet`): their own record, and a writer's seat in every
  * space the change writes to. An approval still runs through those doors, so a
  * change they refuse is refused there. A kind not named here is not the
- * owner's to decide.
+ * owner's to decide, nor is a request whose payload names another record than
+ * the one it is about: an approval changes the one in the payload.
  */
 function ownerCouldDoIt(person: SQL): SQL {
   const writes = (space: SQL) => mayIn(space, person, SPACE_WRITE_ROLES);
@@ -480,7 +481,10 @@ function ownerCouldDoIt(person: SQL): SQL {
         or (${field("profileId")} is null and rp.slug = ${field("profileSlug")}
           and rp.workspace_id::text in (${proposals.workspaceId}, coalesce(${field("workspaceId")}, ''))))
       and not ${writes(drizzleSql`rp.workspace_id::text`)})`;
+  const isIt = (key: string) =>
+    drizzleSql`(${field(key)} is null or lower(${field(key)}) = e.id::text)`;
   return drizzleSql`(case
+    when not (${isIt("id")} and ${isIt("entityId")}) then false
     when ${proposals.targetType} = 'entity' and ${proposals.proposalType} = 'update' then
       ${writes(recordSpace)}
       and ${writes(field("homeWorkspaceId"))}
