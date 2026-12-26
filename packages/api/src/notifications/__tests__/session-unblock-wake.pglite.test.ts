@@ -47,7 +47,7 @@ vi.mock("../NotificationService.js", () => ({
 }));
 
 import { allSchemaTables, pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
-import { sessionUnblockNotifyReactor } from "../session-unblock-reactor.js";
+import { hearUnblock, unblockHears } from "../../__tests__/hear-unblock.js";
 import {
   PLANNED_WAKE_SETTLE_MINUTES,
   sweepPlannedSessions,
@@ -140,8 +140,8 @@ async function decisionAccepted(entityId: string) {
       category: "done",
     },
   } as never;
-  expect(sessionUnblockNotifyReactor.match!(ev)).toBe(true);
-  await sessionUnblockNotifyReactor.handler(ev, {} as never);
+  expect(unblockHears(ev)).toBe(true);
+  await hearUnblock(ev);
 }
 
 async function sessionClosed(sessionId: string) {
@@ -153,8 +153,8 @@ async function sessionClosed(sessionId: string) {
     workspaceId: null,
     data: { sessionId },
   } as never;
-  expect(sessionUnblockNotifyReactor.match!(ev)).toBe(true);
-  await sessionUnblockNotifyReactor.handler(ev, {} as never);
+  expect(unblockHears(ev)).toBe(true);
+  await hearUnblock(ev);
 }
 
 beforeAll(async () => {

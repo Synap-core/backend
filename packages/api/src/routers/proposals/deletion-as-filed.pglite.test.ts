@@ -5,7 +5,7 @@
  * `mergeProposalRevision` and approved through the real dispatch. What its
  * page names is what its approval deletes, and neither moves after filing.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
@@ -73,23 +73,29 @@ vi.mock("@synap/events", async (importOriginal) => ({
   dispatchOwed: async () => 0,
   getBoss: () => ({ send: async () => null }),
 }));
-vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
+vi.mock("@synap/storage", () => ({ storage: {} }));
+vi.mock("../../utils/chat-realtime-broadcast.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   emitChatEvent: () => undefined,
 }));
-vi.mock("../../utils/audit-log.js", () => ({
+vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   auditLog: vi.fn(async () => null),
 }));
-vi.mock("../../utils/domain-mutation.js", () => ({
+vi.mock("../../utils/domain-mutation.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   recordDomainMutation: vi.fn(async () => undefined),
 }));
-vi.mock("../../utils/split-brain-service.js", () => ({
+vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
 
 import { eq, proposals, runWithActingAgent } from "@synap/database";
+import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { mergeProposalRevision } from "../../services/proposals/proposals-service.js";
-import "./approve-executors.js";
+import { registerApproveExecutors } from "./approve-executors.js";
 import { enrichProposalsForDisplay } from "./display.js";
 import { dispatchProposalApproval } from "./execution-registry.js";
 
@@ -171,31 +177,37 @@ const shownOf = async (row: Row) => {
 };
 const envelope = () => filed.data as Record<string, unknown>;
 
-describe("a deletion an agent asks for", () => {
-  beforeAll(async () => {
-    await q(
-      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties)
-       values ($1, $2, $3, $4, 'person', 'Rivemont', '{}')`,
-      [OTHER, OWNER, WS, KIND]
-    );
-    const { entitiesRouter } = await import("../entities.js");
-    const caller = entitiesRouter.createCaller({
-      db: await h.init(),
-      authenticated: true,
-      userId: OWNER,
-      workspaceId: WS,
-    } as never);
-    const out = (await runWithActingAgent(AGENT, () =>
-      caller.delete({ id: DRAWN.targetId, agentUserId: AGENT, source: "agent" })
-    )) as { status?: string; proposalId?: string };
-    expect(out).toMatchObject({
-      status: "proposed",
-      proposalId: expect.any(String),
-    });
-    filed = { id: out.proposalId! } as Row;
-    filed = await stored();
-  }, 120_000);
+/** The same request with one of its two stored ids naming another record. */
+const TWO_RECORDS: Array<[string, () => Record<string, unknown>]> = [
+  ["payload", () => ({ ...envelope(), data: { id: OTHER } })],
+  ["envelope", () => ({ ...envelope(), targetId: OTHER })],
+];
 
+beforeAll(async () => {
+  await q(
+    `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties)
+       values ($1, $2, $3, $4, 'person', 'Rivemont', '{}')`,
+    [OTHER, OWNER, WS, KIND]
+  );
+  const { entitiesRouter } = await import("../entities.js");
+  const caller = entitiesRouter.createCaller({
+    db: await h.init(),
+    authenticated: true,
+    userId: OWNER,
+    workspaceId: WS,
+  } as never);
+  const out = (await runWithActingAgent(AGENT, () =>
+    caller.delete({ id: DRAWN.targetId, agentUserId: AGENT, source: "agent" })
+  )) as { status?: string; proposalId?: string };
+  expect(out).toMatchObject({
+    status: "proposed",
+    proposalId: expect.any(String),
+  });
+  filed = { id: out.proposalId! } as Row;
+  filed = await stored();
+}, 120_000);
+
+describe("a deletion an agent asks for", () => {
   it("reaches the request page with no change row, and what goes in `removal`", async () => {
     const { proposalType, targetType, targetId, review } = await shownOf(filed);
     expect({
@@ -266,12 +278,6 @@ describe("a deletion an agent asks for", () => {
     expect(shown.review.removal?.name).toBe("Ada Lovelace");
   });
 
-  /** The same request with one of its two stored ids naming another record. */
-  const TWO_RECORDS: Array<[string, () => Record<string, unknown>]> = [
-    ["payload", () => ({ ...envelope(), data: { id: OTHER } })],
-    ["envelope", () => ({ ...envelope(), targetId: OTHER })],
-  ];
-
   it.each(TWO_RECORDS)(
     "says nothing of its target when its %s names another record",
     async (_where, data) => {
@@ -300,7 +306,9 @@ describe("a deletion an agent asks for", () => {
     expect(shown.review.removal).toBeDefined();
     expect(shown.review.removal).not.toHaveProperty("name");
   });
+});
 
+describe("approving a deletion", () => {
   /** Approve this stored row through the one dispatch both approve doors use. */
   const approve = async (row: Row) => {
     const failures: string[] = [];
@@ -330,6 +338,43 @@ describe("a deletion an agent asks for", () => {
       )
     ).rows.map((r) => r.title);
 
+  /* Each row starts from both records alive and the request waiting, so one
+     that deletes too much fails alone and never the next one. */
+  beforeAll(async () => {
+    registerApproveExecutors();
+    // A delete for good is a pod admin's to approve.
+    const admin = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, system_slug) values ($1, 'Pod Admin', $2, $3)`,
+      [admin, OWNER, POD_ADMIN_SYSTEM_SLUG]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), admin, OWNER]
+    );
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'owner')`,
+      [randomUUID(), OWNER]
+    );
+  });
+  beforeEach(async () => {
+    await q(`delete from entities where id = any($1::uuid[])`, [
+      [DRAWN.targetId, OTHER],
+    ]);
+    for (const [id, title] of [
+      [DRAWN.targetId, "Ada Lovelace"],
+      [OTHER, "Rivemont"],
+    ])
+      await q(
+        `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties)
+         values ($1, $2, $3, $4, 'person', $5, '{}')`,
+        [id, OWNER, WS, KIND, title]
+      );
+    await q(`update proposals set status = 'pending' where id = $1`, [
+      filed.id,
+    ]);
+  });
+
   it.each(
     ["delete", "purge"].flatMap((type) =>
       TWO_RECORDS.map(([where, data]) => [type, where, data] as const)
@@ -342,18 +387,29 @@ describe("a deletion an agent asks for", () => {
         proposalType,
         data: data(),
       } as Row);
-      await expect(result).rejects.toThrow(/nothing was deleted/);
+      const [outcome] = await Promise.allSettled([result]);
+      // The records first: a red here says which one is gone.
+      expect(await alive()).toEqual(["Ada Lovelace", "Rivemont"]);
+      expect(outcome).toMatchObject({
+        status: "rejected",
+        reason: { message: expect.stringContaining("nothing was deleted") },
+      });
       expect(failures).toEqual([
         expect.stringContaining("names two different records"),
       ]);
-      expect(await alive()).toEqual(["Ada Lovelace", "Rivemont"]);
     }
   );
 
-  it("as filed, it deletes the record its page names, and only that one", async () => {
-    const { result, failures } = await approve(filed);
-    await expect(result).resolves.toMatchObject({ success: true });
-    expect(failures).toEqual([]);
-    expect(await alive()).toEqual(["Rivemont"]);
-  });
+  it.each(["delete", "purge"])(
+    "as filed, a %s deletes the record its page names, and only that one",
+    async (proposalType) => {
+      const { result, failures } = await approve({
+        ...filed,
+        proposalType,
+      } as Row);
+      await expect(result).resolves.toMatchObject({ success: true });
+      expect(failures).toEqual([]);
+      expect(await alive()).toEqual(["Rivemont"]);
+    }
+  );
 });

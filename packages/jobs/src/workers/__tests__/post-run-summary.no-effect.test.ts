@@ -207,4 +207,40 @@ describe("postRunSummary: a run that did nothing posts nothing", () => {
     await postRunSummary("run-1");
     expect(h.transaction).toHaveBeenCalledTimes(1);
   });
+
+  it("tells the channel that triggered it no error text and no record's name; its owner's feed keeps both", async () => {
+    const posted: string[] = [];
+    h.transaction = (async (write: (tx: unknown) => Promise<unknown>) =>
+      write({
+        update: () => ({
+          set: () => ({
+            where: () => ({ returning: async () => [{ id: "run-1" }] }),
+          }),
+        }),
+        insert: () => ({
+          values: async (v: unknown) => void posted.push(JSON.stringify(v)),
+        }),
+      })) as never;
+    const post = async (channelId?: string) => {
+      h.reads = 0;
+      (h.automation as Automation).triggerConfig = (
+        channelId ? { channelId } : null
+      ) as never;
+      h.run = { ...runWith("failed"), errorMessage: "Dupin has no address" };
+      h.steps = [
+        {
+          ...step("write", "completed"),
+          output: { status: "created", entityId: "e-1", title: "Dupin" },
+        },
+        { ...step("call", "failed"), errorMessage: "Dupin has no address" },
+      ];
+      await postRunSummary("run-1");
+    };
+    await post("shared-room");
+    await post();
+    expect(posted).toHaveLength(2);
+    expect(posted[0]).toContain("failed at step");
+    expect(posted[0]).not.toContain("Dupin");
+    expect(posted[1]).toContain("Dupin has no address");
+  });
 });

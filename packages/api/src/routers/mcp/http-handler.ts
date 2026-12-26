@@ -76,6 +76,7 @@ import {
   runWithCallingKey,
   runWithGrant,
   runWithClientKey,
+  runWithClientName,
   runWithRunReport,
   getRequestRunReport,
   clientKeyForApiKey,
@@ -95,6 +96,7 @@ import {
   MODEL_PROVIDER_META_KEY,
   isProbeApiKey,
 } from "@synap/database";
+import { CLIENT_HEADER } from "@synap-core/types/agents";
 import { reportRunnerState } from "../../services/focus-sessions/session-runners.js";
 import {
   fencedProcessesAmong,
@@ -185,7 +187,9 @@ export function formatGrounding(
 export async function buildGrounding(
   userId: string,
   /** The pod's purpose line, which leads the instructions and so takes room. */
-  scopeLine?: string
+  scopeLine?: string,
+  /** The standing-rules pointer line, which comes before the grounding. */
+  pointerLine?: string
 ): Promise<string | undefined> {
   try {
     const memberRows = await db
@@ -235,7 +239,7 @@ export async function buildGrounding(
       formatGrounding(
         projPart,
         named.map((w) => ({ ...w, n: counts.get(w.id)?.count ?? 0 })),
-        groundingBudgetBytes(undefined, scopeLine)
+        groundingBudgetBytes(undefined, scopeLine, pointerLine)
       ) || undefined
     );
   } catch {
@@ -678,8 +682,22 @@ mcpHttpApp.post("/", async (c) => {
   const scopeLine = isInitialize
     ? (await podScopeForInstructions()).line
     : undefined;
+  // "N standing rules apply to you", for an agent the pod sends rules to: the
+  // standing read, under the key's grant. It never throws (a failed or refused
+  // read says nothing), so it never fails the handshake.
+  const pointerLine = isInitialize
+    ? await runWithGrant(grant, async () => {
+        const { standingPointerFor } =
+          await import("../../services/knowhow/standing-delivery.js");
+        return standingPointerFor({
+          agentUserId,
+          personUserId: effectiveUserId,
+          workspaceId: defaultWorkspaceId,
+        });
+      })
+    : undefined;
   const grounding = isInitialize
-    ? await buildGrounding(effectiveUserId, scopeLine)
+    ? await buildGrounding(effectiveUserId, scopeLine, pointerLine)
     : undefined;
   // An ENTRY key's instructions name only the tools it lists (V1 D4). Read at
   // initialize only — the one request whose `instructions` a client reads.
@@ -719,7 +737,8 @@ mcpHttpApp.post("/", async (c) => {
       isAgent,
     },
     // R4: what this pod is for, first in the instructions.
-    scopeLine
+    scopeLine,
+    pointerLine
   );
   await server.connect(transport);
 
@@ -757,7 +776,10 @@ mcpHttpApp.post("/", async (c) => {
                       );
                       // W1: the key's grant bounds every write gate and scoped read below.
                       const res = await runWithGrant(grant, () =>
-                        transport.handleRequest(c.req.raw, { parsedBody })
+                        // K2 W3b: which client this is, for the standing stamp.
+                        runWithClientName(c.req.header(CLIENT_HEADER), () =>
+                          transport.handleRequest(c.req.raw, { parsedBody })
+                        )
                       );
                       return withFencedHeader(res, await fenced);
                     }

@@ -1903,7 +1903,7 @@ interface SyncSetupClaims {
 }
 
 function trimUrl(u: string): string {
-  return u.replace(/\/+$/, "");
+  return u.replace(/(?<!\/)\/+$/, "");
 }
 
 /**

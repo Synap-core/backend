@@ -466,7 +466,7 @@ async function spaceChanges(
         workspaceId: ws.id,
         name: PRIVATE_SPACE,
         // Nothing to tick here. An empty list, not none: none would say its
-        // boxes could not be read, and the page then sends no tick at all.
+        // boxes could not be read.
         choices: [],
         changes: [
           {
@@ -495,7 +495,7 @@ async function spaceChanges(
     });
     forAdmin?.push(...(preview.forAdmin ?? []));
     const rows = spaceUpdatePreviewRows(preview);
-    // Not read is not "none": then the page has no boxes, sends no list, and
+    // Not read is not "none": then the page says so, sends no box of it, and
     // the update stays offered.
     const choices = await (
       p.slug === BASE_DEFAULTS_SLUG // they name nothing a space holds
@@ -548,7 +548,7 @@ export async function wholePackagePlan(
     throw new TRPCError({
       code: "NOT_FOUND",
       message:
-        p.off && p.reason
+        (p.off || p.hasUpdate === false) && p.reason
           ? `"${p.slug}": ${p.reason}`
           : p.hasUpdate === false
             ? `"${p.slug}" is up to date: no update waits for it.`
@@ -600,6 +600,7 @@ export async function wholePackagePlan(
     ...(actions ? { actions } : {}),
     ...(choices ? { choices } : {}),
     ...(p.kind === "workspace" ? { spaces } : {}),
+    ...(p.unfinished && p.reason ? { unfinished: p.reason } : {}),
     ...(forAdmin ? { forAdmin: [...new Set(forAdmin)] } : {}),
     rows: [],
     ...(items.length > 0

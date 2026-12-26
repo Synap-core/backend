@@ -42,6 +42,11 @@ import type {
   ImportStatusLabelRows,
 } from "./index.js";
 import type { ObjectKindRows } from "./object-kinds.js";
+import type {
+  ToolLabelMood,
+  TOOL_LABEL_ROWS,
+  TOOL_VERB_ROWS,
+} from "./tool-label-rows.js";
 
 /** Every slug the noun catalog holds: the registry's kinds and the backend-only nouns. */
 export type NounSlug = (keyof ObjectKindRows | keyof ObjectNounRows) & string;
@@ -78,6 +83,13 @@ type AgentWakeRefusalKey =
   | `agentWake.fix.${keyof AgentWakeRefusalFixRows & string}`;
 type AgentRunsOnKey = `agentRunsOn.${keyof AgentRunsOnLabelRows & string}`;
 type ImportStatusKey = `importStatus.${keyof ImportStatusLabelRows & string}`;
+
+/** A tool's whole-name words, per mood: `toolLabel.<tool>.<mood>`. */
+type ToolLabelKey =
+  `toolLabel.${keyof typeof TOOL_LABEL_ROWS & string}.${ToolLabelMood}`;
+/** A tool verb's phrase over a kind's noun bundle: `toolVerb.<verb>.<mood>`. */
+type ToolVerbKey =
+  `toolVerb.${keyof typeof TOOL_VERB_ROWS & string}.${ToolLabelMood}`;
 
 /**
  * The door's sentences. Each English text reproduces what the door returned
@@ -304,6 +316,15 @@ export const vocabularySentencesEn = {
   "vocabulary.memberRole.admin": "Admin",
   "vocabulary.memberRole.editor": "Editor",
   "vocabulary.memberRole.viewer": "Viewer",
+  // The working line (`deriveTurnActivity`): what the assistant is doing
+  // while a reply streams, and the words of a tool nobody named.
+  "vocabulary.working.starting": "Getting ready",
+  "vocabulary.working.reading": "Reading your records",
+  "vocabulary.working.thinking": "Thinking",
+  "vocabulary.working.writing": "Writing",
+  "vocabulary.workingOnIt.progressive": "Working on it",
+  "vocabulary.workingOnIt.past": "Worked on it",
+  "vocabulary.workingOnIt.imperative": "Work on it",
   "vocabulary.list.and": "{head} and {last}",
   "vocabulary.list.comma": ", ",
   "vocabulary.list.semicolon": "; ",
@@ -311,6 +332,8 @@ export const vocabularySentencesEn = {
   // or chip, and after a verb in a sentence.
   "vocabulary.place.pod.heading": "Everywhere in your pod",
   "vocabulary.place.pod.phrase": "everywhere in your pod",
+  "vocabulary.place.podPlace.heading": "Your pod (outside any space)",
+  "vocabulary.place.podPlace.phrase": "in your pod, outside any space",
   "vocabulary.place.unbounded.heading": "Anywhere you can reach",
   "vocabulary.place.unbounded.phrase": "anywhere you can reach",
   "vocabulary.place.in": "in {where}",
@@ -364,7 +387,9 @@ export type VocabularyEn = Readonly<
     | IntentKey
     | AgentWakeRefusalKey
     | AgentRunsOnKey
-    | ImportStatusKey,
+    | ImportStatusKey
+    | ToolLabelKey
+    | ToolVerbKey,
     string
   >
 > &
@@ -392,7 +417,15 @@ export interface VocabularyTables {
   readonly agentWakeRefusalFixes: Readonly<Record<string, string>>;
   readonly agentRunsOn: Readonly<Record<string, string>>;
   readonly importStatuses: Readonly<Record<string, string>>;
+  readonly toolLabels: Readonly<
+    Record<string, Readonly<Record<ToolLabelMood, string>>>
+  >;
+  readonly toolVerbs: Readonly<
+    Record<string, Readonly<Record<ToolLabelMood, string>>>
+  >;
 }
+
+const TOOL_MOODS = ["progressive", "past", "imperative"] as const;
 
 /**
  * The English catalog, derived from the tables. A needs-you count becomes a
@@ -461,6 +494,17 @@ export function buildVocabularyEn(tables: VocabularyTables): VocabularyEn {
   }
   for (const [token, label] of Object.entries(tables.importStatuses)) {
     words[`importStatus.${token}`] = label;
+  }
+  for (const [tool, row] of Object.entries(tables.toolLabels)) {
+    for (const mood of TOOL_MOODS)
+      words[`toolLabel.${tool}.${mood}`] = row[mood];
+  }
+  // A verb over a noun: the message reads the noun bundle (`list` takes the plural).
+  for (const [verb, row] of Object.entries(tables.toolVerbs)) {
+    for (const mood of TOOL_MOODS) {
+      words[`toolVerb.${verb}.${mood}`] =
+        `${row[mood]} ${verb === "list" ? "{objs}" : "{obj}"}`;
+    }
   }
   return { ...words, ...vocabularySentencesEn } as VocabularyEn;
 }

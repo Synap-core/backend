@@ -246,7 +246,7 @@ export function emitProposalReviewed(
     void deliverOwedReview(proposalId, status);
   }
   // The bell settle and the waiting channel's message are reactions on the
-  // move itself (`proposal-settle-reactor.ts`), owed with it for every door;
+  // move itself (`settle-proposal-effect.ts`), owed with it for every door;
   // this only delivers them now. A pause that waits on this decision is
   // checked by hold-resume on the same move.
   void deliverOwedProposalMove(proposalId);
@@ -362,27 +362,42 @@ export function reportProposalOutcome(params: {
  * whatsapp / telegram / slack). Reads the `messaging_accounts` table. Returns
  * null when no account is connected for that platform.
  *
+ * `named` is the account the request was filed for: that one of the user's, or
+ * null, never another. With none named and several on the platform it refuses:
+ * the pod does not choose which mailbox speaks.
+ *
  * `externalId` is the PROVIDER's account id (e.g. the Unipile `account_id`) —
  * the one a connector sends with; `id` is only the pod's row id.
  */
 export async function resolveMessagingAccountForPlatform(
   database: typeof db,
   userId: string,
-  platform?: string
+  platform?: string,
+  named?: string | null
 ): Promise<{ id: string; externalId: string } | null> {
-  if (!platform) return null;
+  if (!platform && !named) return null;
   await import("@synap/database/schema");
-  const acct = await database.query.messagingAccounts.findFirst({
+  const accounts = await database.query.messagingAccounts.findMany({
     where: (fields, { and, eq }) =>
       and(
         eq(fields.userId, userId),
         // The column is 'provider' (e.g. 'linkedin', 'gmail'); we resolve from
         // the proposal's `data.platform` which matches the same value.
-        eq(fields.provider, platform)
+        named
+          ? eq(fields.externalId, named)
+          : eq(fields.provider, platform as string)
       ),
     columns: { id: true, externalId: true },
+    limit: 2,
   });
-  return acct ?? null;
+  if (!named && accounts.length > 1) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        "Couldn't apply — several accounts of yours are connected and this message names none. Nothing was sent; ask for it again, naming the account to send from.",
+    });
+  }
+  return accounts[0] ?? null;
 }
 
 /**
@@ -2699,8 +2714,8 @@ async function applyProposalApprovalInner(
     emitProposalReviewed,
     reportProposalOutcome,
     stampProjectMembership,
-    resolveMessagingAccountForPlatform: (uid, platform) =>
-      resolveMessagingAccountForPlatform(db, uid, platform),
+    resolveMessagingAccountForPlatform: (uid, platform, named) =>
+      resolveMessagingAccountForPlatform(db, uid, platform, named),
     isRequestShapedProposalData,
   };
 

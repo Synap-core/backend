@@ -103,7 +103,10 @@ import type {
   CatalogListing,
   PackageCellRendererType,
 } from "@synap/database/schema";
-import type { CatalogSource } from "@synap/jobs/workers/cp-catalog-sync.js";
+import {
+  officialCatalogToAsk,
+  type CatalogSource,
+} from "@synap/jobs/workers/cp-catalog-sync.js";
 import {
   decideMarketInstall,
   qualifiedPackageId,
@@ -199,7 +202,6 @@ import {
   installAgentTemplate,
   isOfficialAgentTemplate,
 } from "../agent-templates/install.js";
-import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import {
@@ -388,18 +390,18 @@ async function resolveDefinition(
  * package never enters the cache, but the CP still serves it by slug at
  * `GET {CP}/api/packages/:slug` — so a cache miss RE-RESOLVES from the CP instead
  * of dead-ending in NOT_FOUND (the gap this wave closes). Throws a clear NOT_FOUND
- * only when no CP is configured to resolve from; a reachable-but-failing CP
+ * only when the catalog is switched off; a reachable-but-failing CP
  * surfaces `fetchFullPackageDefinition`'s retryable INTERNAL_SERVER_ERROR.
  */
 async function resolveDefinitionByKey(
   slug: string,
   version?: string | null
 ): Promise<Record<string, unknown>> {
-  const source = controlPlaneBaseUrl();
+  const source = await officialCatalogToAsk();
   if (!source) {
     throw new TRPCError({
       code: "NOT_FOUND",
-      message: `Marketplace entry "${slug}" isn't in the catalog cache and no Control Plane is configured to re-resolve it — search first with market.search.`,
+      message: `Marketplace entry "${slug}" isn't in the pod's copy of the catalog, and Synap's catalog is switched off on this pod. Nothing was installed.`,
     });
   }
   return fetchFullPackageDefinition(source, slug, version, false);
@@ -465,7 +467,7 @@ interface CellCatalogDef {
  * with no package segment is matched on cellKey alone, same fallback
  * `cells.ts` uses.
  *
- * Throws NOT_FOUND when no CP is configured, or when the CP is reachable but
+ * Throws NOT_FOUND when the catalog is switched off, or when the CP is reachable but
  * genuinely has no matching cell — an absent cell must never resolve to a
  * silent skip. A reachable-but-failing CP surfaces
  * `fetchFullPackageDefinition`-style retryable INTERNAL_SERVER_ERROR.
@@ -477,11 +479,11 @@ async function resolveCellDefinitionByKey(slug: string): Promise<{
   def: CellCatalogDef;
   packageVersion: string | null;
 }> {
-  const source = controlPlaneBaseUrl();
+  const source = await officialCatalogToAsk();
   if (!source) {
     throw new TRPCError({
       code: "NOT_FOUND",
-      message: `Marketplace entry "${slug}" (cell) isn't in the catalog cache and no Control Plane is configured to re-resolve it — search first with market.search({query, kind:"cell"}).`,
+      message: `Marketplace entry "${slug}" (cell) isn't in the pod's copy of the catalog, and Synap's catalog is switched off on this pod. Nothing was installed.`,
     });
   }
   const [packageSlug, cellKey] = slug.includes("/")
@@ -1945,8 +1947,15 @@ async function installOne(
         // body the CALLER sent (RC4) is versioned by the hash of what it sent
         // (`applyTemplate`).
         ...(input.definition
-          ? { sentDefinition: input.definition }
-          : { catalogVersion: entry?.version ?? input.version ?? undefined }),
+          ? {
+              sentDefinition: input.definition,
+              applySentBody: true,
+              sentLabel: input.version ?? undefined,
+            }
+          : {
+              catalogVersion: entry?.version ?? input.version ?? undefined,
+              fromCatalog: true,
+            }),
         identity: {
           packageSlug: pslug,
           ...(input.definition && input.version

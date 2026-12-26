@@ -32,6 +32,10 @@ import {
   type EntityProfileRef,
 } from "../services/profiles/entity-profile-refs.js";
 import { isUuid } from "@synap-core/types/property-render";
+import {
+  propsHoldReservedLabel,
+  RESERVED_OUTPUT_LABEL_REFUSAL,
+} from "../services/session-document/label.js";
 
 // ── Shared input schemas ────────────────────────────────────────────────────
 
@@ -204,6 +208,12 @@ export const artifactsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      if (propsHoldReservedLabel(input.props)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: RESERVED_OUTPUT_LABEL_REFUSAL,
+        });
+      }
       const database = await getDb();
       const [created] = await database
         .insert(artifacts)

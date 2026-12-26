@@ -142,16 +142,10 @@ describe("never-worked breaker", () => {
     }
   });
 
-  it("explains itself in a sentence that names the cause AND the way back", () => {
-    const msg = breakerErrorMessage(10, theIncidentReason);
+  it("explains itself in a sentence that says where the cause is AND the way back", () => {
+    const msg = breakerErrorMessage(10);
     expect(msg).toContain("10 failed runs");
-    expect(msg).toContain("HTTP 404 Not Found");
+    expect(msg).toContain("Open its last run to see why");
     expect(msg).toMatch(/resume the rule/i);
-  });
-
-  it("still explains itself when no step reason was captured", () => {
-    const msg = breakerErrorMessage(10, null);
-    expect(msg).toContain("10 failed runs");
-    expect(msg).not.toContain("Last failure:");
   });
 });

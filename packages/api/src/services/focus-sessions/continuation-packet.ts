@@ -147,7 +147,7 @@ import {
   PLAYBOOK_LEARNING_WINDOW_DAYS,
   type CompactPlaybookScorecard,
 } from "@synap/jobs/utils/playbook-scorecard.js";
-import { loadSessionEvaluationSummary } from "./evaluations/record.js";
+import { loadSessionEvaluation } from "./evaluations/record.js";
 import { readCapturePart } from "@synap-core/types/capture";
 import type {
   ExpectedOutput,
@@ -176,6 +176,7 @@ import {
 } from "@synap-core/types/units";
 import { getTrack, toTrackView } from "../tracks/tracks-service.js";
 import { loadTrackGoalFacts } from "../tracks/goal-content.js";
+import { gradesForReader } from "../tracks/goal-count-reader.js";
 import {
   prFactsSinceFor,
   pullRequestKey,
@@ -1223,6 +1224,8 @@ export interface PacketEvaluationItem {
   attempt: number;
   rationale: string | null;
   createdAt: string;
+  /** Its automatic checks are spent: only the owner's grade still moves it. */
+  checksSpent?: true;
 }
 
 type SessionRow = typeof focusSessions.$inferSelect;
@@ -3810,8 +3813,19 @@ export async function projectContinuationPacket(
           ),
       packetSectionNotRead
     ),
-    loadSessionEvaluationSummary(row)
-      .then((summary): ContinuationPacket["evaluation"] => ({
+    loadSessionEvaluation(row)
+      .then(async ({ summary, spent }) => ({
+        spent,
+        summary: {
+          ...summary,
+          evaluations: await gradesForReader(
+            summary.evaluations,
+            summary.criteria,
+            reader.userId
+          ),
+        },
+      }))
+      .then(({ summary, spent }): ContinuationPacket["evaluation"] => ({
         status: "ok",
         criteria: summary.criteria,
         verdict: summary.verdict,
@@ -3823,6 +3837,9 @@ export async function projectContinuationPacket(
           attempt: e.attempt,
           rationale: e.rationale,
           createdAt: e.createdAt.toISOString(),
+          ...(spent.includes(e.criterionKey)
+            ? { checksSpent: true as const }
+            : {}),
         })),
       }))
       .catch(

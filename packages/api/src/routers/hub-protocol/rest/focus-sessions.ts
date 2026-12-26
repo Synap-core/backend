@@ -22,6 +22,10 @@
  * so getCaller() (which creates a hubProtocolRouter caller) cannot reach it.
  */
 
+import {
+  isReservedOutputLabel,
+  RESERVED_OUTPUT_LABEL_REFUSAL,
+} from "../../../services/session-document/label.js";
 import type { OwedEvent } from "@synap/events";
 import { isDeepStrictEqual } from "node:util";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
@@ -1378,7 +1382,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "question it asked is open, unless questionDispositions settles each. " +
       "An agent's closed close is refused (409 NOT_DONE: unmetCriteria[], " +
       "openOutcomes[], owedByPerson[], unreadMessages[], waiting) while a " +
-      "required criterion it can still check is not passing, a required " +
+      "required criterion of its own is not passing, a required " +
       "outcome (an agent's or the person's) is open, or a blocked_on_you / " +
       "handoff another session sent it was never read, unless `reason` says " +
       "why it is done anyway " +
@@ -4052,10 +4056,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       if (!row) return c.json({ error: `Focus session ${id} not found` }, 404);
       const { listSessionEvaluations, summarizeEvaluations } =
         await import("../../../services/focus-sessions/evaluations/record.js");
-      const history = await listSessionEvaluations({
-        sessionId: id,
-        userId: acting.userId,
-      });
+      const { gradesForReader } =
+        await import("../../../services/tracks/goal-count-reader.js");
+      const history = await gradesForReader(
+        await listSessionEvaluations({
+          sessionId: id,
+          userId: acting.userId,
+        }),
+        readCriteria(row.criteria),
+        acting.userId
+      );
       return c.json({
         ...summarizeEvaluations(row.criteria, history),
         history,
@@ -4122,12 +4132,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           userId: acting.userId,
           agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
           evidence: parsed.data.evidence,
-          // The evidence door is a mid-session self-grade: a spent criterion
-          // stays the agent's work. `/evaluate` (evaluate_session) hands the
-          // person what the agent could not pass (E3).
-          ...(onlyEvidence
-            ? { kinds: ["evidence"] as const }
-            : { escalate: true }),
+          ...(onlyEvidence ? { kinds: ["evidence"] as const } : {}),
         });
         if (result.status === "not_found") {
           return c.json({ error: `Focus session ${id} not found` }, 404);
@@ -5863,6 +5868,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       expectedLabel,
       workspaceId: fallbackWorkspaceId,
     } = parsed.data;
+    if (isReservedOutputLabel(expectedLabel)) {
+      return c.json({ error: RESERVED_OUTPUT_LABEL_REFUSAL }, 400);
+    }
     try {
       // Load by id, bind to the row's workspace (membership check) — the same
       // two steps `/used` and the PATCH door take.

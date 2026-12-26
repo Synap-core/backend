@@ -7,7 +7,10 @@ import {
   SESSION_WORKSPACE_PLACEMENT_KEY,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
-import { CHECK_GATE_METADATA_KEY } from "@synap-core/types/focus-sessions";
+import {
+  CHECK_GATE_METADATA_KEY,
+  HELD_GRADE_METADATA_KEY,
+} from "@synap-core/types/focus-sessions";
 
 /**
  * Merge a sub-object into `focus_sessions.metadata` without clobbering the
@@ -50,6 +53,12 @@ export const RUN_TURNS_META_KEY = "runTurns";
  * the person's acceptance runs.
  */
 export const HELD_RUN_META_KEY = "heldRun";
+/**
+ * Where the subject stood when the run left it there: at the start, past its
+ * first stage, or at a step a person's answer no longer covered
+ * (`keepHeldMove`). A sentence the next kickoff renders.
+ */
+export const START_STANDING_META_KEY = "startStanding";
 
 /**
  * When the owner's message last woke the session's agent (`session-answer.ts`
@@ -64,6 +73,13 @@ export const MESSAGE_WAKE_META_KEY = "messageWake";
  * count would mute the holder, a forged window would lift the cap.
  */
 export const HOLDER_WAKE_META_KEY = "holderWake";
+
+/**
+ * The answers the slot's agent already has (`session-wake-waits.ts`
+ * `recordAnswerReached`): `{ [slot name]: answeredAt }`. Server-owned: a
+ * forged one would keep a blocked run from being woken on the answer.
+ */
+export const ANSWER_REACHED_META_KEY = "answerReached";
 
 /**
  * The `focus_sessions.metadata` keys ONLY the server writes, because the
@@ -106,11 +122,15 @@ export const SERVER_OWNED_SESSION_METADATA_KEYS = [
   "automationChainContext",
   RUN_TURNS_META_KEY,
   HELD_RUN_META_KEY,
+  START_STANDING_META_KEY,
   MESSAGE_WAKE_META_KEY,
   HOLDER_WAKE_META_KEY,
+  ANSWER_REACHED_META_KEY,
   "run",
   DEV_LOOP_METADATA_KEY,
   CHECK_GATE_METADATA_KEY,
+  // A forged one would take a check off the agent's close.
+  HELD_GRADE_METADATA_KEY,
   "triage",
   "conversion",
   "recalled",

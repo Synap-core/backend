@@ -857,6 +857,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/routing/start-work-offers.ts":
     "the subject of the work an applied request offers: the entities it landed, by id",
   "services/runs/index.ts": "one run's produced records, by id",
+  "services/playbooks/record-state.ts":
+    "the record an offer is about, by id, under the person's floor: read for whether a playbook fits its state; its row and title go to nobody, only which playbooks are offered",
   "services/runs/run-record-for-key.ts":
     "a one-shot run's subject, by id: may the key read the run's record",
   "services/status/status-facts.ts":
@@ -873,6 +875,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "move: a bound key's write targets' spaces, by id (TF-1)",
   "utils/identity-resolve-response.ts": "strong-match recheck, by id (dedup)",
   "utils/project-subject.ts": "a project's subject name + bind gate",
+  "utils/record-write-rule.ts":
+    "write target: may somebody note on this one person that they want no contact, by id",
 };
 
 const API_SRC = join(__dirname, "..");
@@ -950,6 +954,8 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
     "entity_read by id + related_entities: a focal record's neighbourhood",
   "workers/steps/messages-query.ts": "names entities messages reference, by id",
   "workers/steps/output.ts": "write target: dedupe-by + existence by id",
+  "workers/steps/playbook-run.ts":
+    "a run's subject, by id: read for whether the run may use it; its row and title go to nobody, only a reason without its name goes on the run",
   "workers/tool-demand-forward.ts":
     "tool-request bookkeeping rows, not a listing of the person's data",
 };

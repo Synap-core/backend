@@ -64,8 +64,8 @@ export interface ReactionMoveWhen {
   /**
    * What moved. `"*"`: any subject's move (a rule that reacts to whatever
    * moved, its effect deciding from the rows whether there is anything to
-   * do: retiring the proposals a move made moot). The other filters still
-   * apply on top of it.
+   * do). The other filters still apply on top of it. A built-in names the
+   * subject types it needs: a `"*"` queues a job for every move there is.
    */
   subjectType: TransitionSubjectType | "*";
   /** The move lands on one of these statuses. */
@@ -310,6 +310,53 @@ export type ReactionDo =
    * asks' own doors move them.
    */
   | { effect: "settle_merged_asks" }
+  // ── Areas `proposals`, `imports`: what a decision settles and a move makes
+  // moot. Each is an act: what it moves goes through that thing's own door.
+  /**
+   * A decided proposal settles (api `settle-proposal-effect.ts`): its bell
+   * rows are actioned (THE bell-settle door) and, for an approval, a
+   * rejection or a withdrawal, the room it came from is told (one
+   * `proposal-reviewed-notify` job, its id derived from the move).
+   */
+  | { effect: "settle_proposal" }
+  /**
+   * The undecided proposals the move made moot are retired, with their
+   * reason (`retireProposalsSatisfiedBy`, through the proposal door), and
+   * leave the bell (api `retire-moot-effect.ts`). Its target is the
+   * thing that moved (an entity, or a session's slot); the proposals' own door
+   * moves them.
+   */
+  | { effect: "retire_moot" }
+  /**
+   * An import run closes when none of its proposals is left to decide, or
+   * reaches `commit` when one was applied (api
+   * `close-declined-import-run-effect.ts`): the run's own rules, through the
+   * close door and the run's stage door.
+   */
+  | { effect: "close_declined_import_run" }
+  // ── Notices and access: a push, a lift, a telling, a re-check. All ACTS.
+  /** Push the hand-over an agent owed the person (`needs_you_raised` fact). */
+  | { effect: "push_needs_you" }
+  /** A decided access request lifts the blocks that named it (the blocks door). */
+  | { effect: "lift_access_block" }
+  /**
+   * The subject (a session closed, a thing delivered) no longer holds what
+   * waited on it: whoever has nothing else open is woken and told (api
+   * `notifications/session-unblock-reactor.ts`).
+   */
+  | { effect: "tell_unblocked" }
+  /** Re-check the output or criterion a person's answer named. */
+  | { effect: "recheck_answer" }
+  // ── What a session's end owes. All acts (none moves a status),
+  // each safe on a second job.
+  /** Queue the ONE grading of an ended run the pod ran. */
+  | { effect: "grade_ended_run" }
+  /** Write the closing report into the session's document. */
+  | { effect: "write_closing_report" }
+  /** Bind the wake Waits a run's end or a close owes (`createWait`). */
+  | { effect: "wake_session_news" }
+  /** The goal the session was filed into looks again (propose, never start). */
+  | { effect: "run_goal_loop" }
   /**
    * A proposal filed with no session while its person had no Pod care yet
    * (`data.sessionBindPending`): open that session and bind the row to it,
@@ -376,9 +423,17 @@ export interface ReactionDeclaration {
    * for the system finishing a structure something DECLARED (a playbook's
    * lanes), never for a rule reacting: the cap stops rules from looping, and
    * such a rule's loop must be bounded by the structure itself. The same
-   * exemption as the stage-child settle (#2004, `moves: false`).
+   * exemption as the stage-child settle (#2004, `moves: false`). Also for
+   * an ACT that replaced a reactor which heard every close whatever its
+   * depth: it moves no status, so it cannot extend a chain.
    */
   underChainGuard?: false;
+  /**
+   * `true`: plumbing with nothing to tell a person about one subject (the retire
+   * rules). It still runs and is still listed in the rules; a subject's status
+   * panel leaves it out.
+   */
+  quiet?: true;
   /**
    * D3: a move into done or lost is PROPOSED unless this says `apply`. The
    * reason it is safe to apply goes in `terminalWhy`.
@@ -451,7 +506,7 @@ export const ANSWER_ROUTER_REACTION_ID = "builtin:answer-reaches-its-question";
 /** Pod rule: a repeating item that is closed makes its next one. */
 export const REPEAT_NEXT_REACTION_ID = "builtin:closed-repeat-makes-next";
 
-/** Pod rule: an ended session with required criteria unmet tells its owner. */
+/** Pod rule: a session ended (or stopped) on unmet criteria tells its owner. */
 export const CRITERIA_UNMET_REACTION_ID =
   "builtin:ended-with-criteria-unmet-told";
 

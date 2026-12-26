@@ -80,6 +80,22 @@ const EFFECT_TARGET: Record<
   route_answer: null,
   // S4's act: the merged asks' own doors move them.
   settle_merged_asks: null,
+  // A bell settled and a room told; the moot proposals' own
+  // door retires them; an import run's own doors close or commit it.
+  settle_proposal: null,
+  retire_moot: null,
+  close_declined_import_run: null,
+  // A push, a lift, a telling, a re-check. None moves the
+  // subject through its status door.
+  push_needs_you: null,
+  lift_access_block: null,
+  tell_unblocked: null,
+  recheck_answer: null,
+  // What a session's end owes: none moves a status.
+  grade_ended_run: null,
+  write_closing_report: null,
+  wake_session_news: null,
+  run_goal_loop: null,
   // Files a proposal in a session; it moves no status.
   bind_session: null,
   // The room's cards; no status.
@@ -91,6 +107,9 @@ export function ruleFiresOn(
   r: ReactionDeclaration,
   s: ReactionSubject
 ): boolean {
+  // Acts only when something waits on the subject; nothing here reads that,
+  // so it is not listed on every thing (as D2's rule, `ruleMoves`).
+  if (r.do.effect === "tell_unblocked") return false;
   // A durable fact (R4) fires on what its type is about
   // (`<subjectType>.<action>.completed`).
   if (isFactWhen(r.when)) {
@@ -200,7 +219,10 @@ export async function readStatusReactions(
           asked.profileSlug ??
           (asked.profileId ? (slugOf.get(asked.profileId) ?? null) : null),
       };
-      const fires = views.filter((v) => ruleFiresOn(v.declaration, s));
+      // A quiet rule (one that hears every move) has nothing to say on a panel.
+      const fires = views.filter(
+        (v) => ruleFiresOn(v.declaration, s) && !v.declaration.quiet
+      );
       const moves = views.filter((v) => ruleMoves(v.declaration, s));
       if (fires.length === 0 && moves.length === 0) {
         out.set(s.id, []);

@@ -15,7 +15,7 @@
  *     its conversation is replied to in place, a check handed to the reader
  *     is graded, the work's own next move is offered; only what belongs to
  *     ANOTHER object opens that object's page.
- *   • A criterion's grade (`CriterionGrade`) — an escalated criterion's slot
+ *   • A criterion's grade (`CriterionGrade`) — a criterion's grade slot
  *     is graded under the criterion in the page's rail, through that same
  *     `AskAnswer`, and Needs you then leaves it out (`gradedInRail`), so the
  *     reader meets each grade once.
@@ -103,7 +103,11 @@ import { NotRunningReason, WithWakeReason } from "./session-run";
 import { DoorActs } from "../../needs-you/door-acts";
 import { sessionRunAnchor } from "../../needs-you/door-route";
 import { focusAnchor } from "../fix-anchor";
-import type { SessionMove, SessionMoveKey } from "../session-status";
+import type {
+  CriterionRow,
+  SessionMove,
+  SessionMoveKey,
+} from "../session-status";
 import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
 import { NEEDS_YOU_POLL_MS } from "../../../(admin)/components/attention-live";
 import {
@@ -140,7 +144,7 @@ export function sessionAskRows(signals: SessionSignals): ReviewRow[] {
 }
 
 /**
- * Each escalated criterion the person grades in place: criterion key → the
+ * Each criterion the person was asked to grade, graded in place: criterion key → the
  * signal id of its owed slot. Only a slot whose ask IS the grade
  * (`isCriterionGradeAsk`) — the one `askSlotOf` lets the answer door take;
  * any other ask on a criterion slot stays a Needs you row that opens where it
@@ -341,13 +345,24 @@ export function NeedsYouSection({
  * stale. Drawn only for a slot whose ask IS the grade (`criterionGradeSignals`,
  * `isCriterionGradeAsk`); nothing when no grade waits on the person. Its read
  * is Needs you's own (one query key, one request).
+ *
+ * `spent`: the AI's automatic checks of it are used up and nobody graded it
+ * (`PacketEvaluationItem.checksSpent`). Nobody ASKS the owner then (decision
+ * 472bad3b: no card), but their grade is what still moves it, a run held at a
+ * check gate included, so the owner's own verdict (`CriterionVerdict`) is
+ * offered here, on the session's page only.
  */
 export function CriterionGrade({
   sessionId,
   criterionKey,
+  held,
+  spent = false,
 }: {
   sessionId: string;
   criterionKey: string;
+  /** Its AI judge could not run: the owner may grade it with no ask filed. */
+  held?: CriterionRow["held"];
+  spent?: boolean;
 }) {
   const signals = useSessionSignals(sessionId);
   const [answeredAt, setAnsweredAt] = useState<number | null>(null);
@@ -356,7 +371,24 @@ export function CriterionGrade({
   const row = signalId
     ? sessionAskRows(read).find((r) => r.key === signalId)
     : undefined;
-  if (!row || row.detail?.kind !== "ask") return null;
+  // Only once the read says no ask of it waits: one set of buttons, never two.
+  if (!row && held && signals.data)
+    return (
+      <HeldGradeDoor
+        sessionId={sessionId}
+        criterionKey={criterionKey}
+        stopped={held === "stopped"}
+      />
+    );
+  if (!row || row.detail?.kind !== "ask") {
+    return spent && answeredAt === null ? (
+      <CriterionVerdict
+        sessionId={sessionId}
+        criterionKey={criterionKey}
+        onSettled={() => setAnsweredAt(Date.now())}
+      />
+    ) : null;
+  }
   // Answered here: gone until a read newer than the answer says otherwise.
   if (answeredAt !== null && answeredAt >= signals.dataUpdatedAt) return null;
   return (
@@ -364,6 +396,41 @@ export function CriterionGrade({
       key={`${row.detail.sessionId}:${row.detail.label}`}
       slot={row.detail.slot}
       onSettled={() => setAnsweredAt(Date.now())}
+    />
+  );
+}
+
+/** Folded at rest: several checks can wait at once, and none is owed. */
+function HeldGradeDoor({
+  sessionId,
+  criterionKey,
+  stopped,
+}: {
+  sessionId: string;
+  criterionKey: string;
+  stopped: boolean;
+}) {
+  const t = objectViewsT();
+  const [open, setOpen] = useState(false);
+  if (!open)
+    return (
+      <Button
+        size="sm"
+        radius="md"
+        variant="flat"
+        className="mt-1 self-start max-sm:h-10"
+        onPress={() => setOpen(true)}
+      >
+        {t(stopped ? "act.grade.openStopped" : "act.grade.open")}
+      </Button>
+    );
+  return (
+    <CriterionVerdict
+      sessionId={sessionId}
+      criterionKey={criterionKey}
+      again={stopped}
+      asked={false}
+      onSettled={() => setOpen(false)}
     />
   );
 }
@@ -434,7 +501,7 @@ function CriterionVerdictButtons({
 
 /**
  * The ONE look of a Pass / Fail grade: its two buttons, a note on demand,
- * and the failure. The two grade doors stay apart (an escalated slot's
+ * and the failure. The two grade doors stay apart (a grade slot's
  * answer, `answerOutput`; the owner's own verdict, `grade`): only the UI and
  * its words are shared.
  */
@@ -733,17 +800,24 @@ function RoomReply({
 
 /**
  * A check handed to the reader whose ask is not the plain Pass / Fail the
- * rail grades: the owner's verdict through `focusSessions.grade`, the door
- * that records it as final and discharges the escalation slot. Never the
+ * rail grades, or one whose automatic checks are spent: the owner's verdict
+ * through `focusSessions.grade`, the door that records it as final and
+ * discharges its grade slot, if it has one. Never the
  * answer door: that would mark the slot done while the verdict never moved.
  */
-function CriterionVerdict({
+export function CriterionVerdict({
   sessionId,
   criterionKey,
+  again = false,
+  asked = true,
   onSettled,
 }: {
   sessionId: string;
   criterionKey: string;
+  /** The pod stopped asking its AI judge: the person may have it asked again. */
+  again?: boolean;
+  /** False where the control that opened this already said it. */
+  asked?: boolean;
   onSettled: () => void;
 }) {
   const t = objectViewsT();
@@ -755,6 +829,13 @@ function CriterionVerdict({
       refreshAfterAnswer(utils, sessionId);
       onSettled();
     },
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      setFailure(personError(err));
+    },
+  });
+  const regrade = trpc.focusSessions.evaluate.useMutation({
+    onSuccess: () => refreshAfterAnswer(utils, sessionId),
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
       setFailure(personError(err));
@@ -772,20 +853,37 @@ function CriterionVerdict({
   };
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-[length:var(--synap-text-xs)] text-foreground/65">
-        {t("act.grade.ask")}
-      </span>
+      {asked && (
+        <span className="text-[length:var(--synap-text-xs)] text-foreground/65">
+          {t("act.grade.ask")}
+        </span>
+      )}
       <GradeButtons
         options={[
           { key: "pass", label: t("act.grade.pass") },
           { key: "fail", label: t("act.grade.fail") },
         ]}
-        busy={grade.isPending}
+        busy={grade.isPending || regrade.isPending}
         note={note}
         onNote={setNote}
         onGrade={(key) => send(key === "pass" ? "pass" : "fail")}
         failure={failure}
       />
+      {again && (
+        <Button
+          size="sm"
+          radius="md"
+          variant="flat"
+          className="self-start max-sm:h-10"
+          isLoading={regrade.isPending}
+          onPress={() => {
+            setFailure(null);
+            regrade.mutate({ sessionId });
+          }}
+        >
+          {t("act.grade.again")}
+        </Button>
+      )}
     </div>
   );
 }

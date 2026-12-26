@@ -55,6 +55,7 @@ import {
   entities,
   resolveStatusMoveTarget,
   classifyStatusMove,
+  reopensFinished,
   type StatusMoveTarget,
   type UnmodeledProperty,
 } from "@synap/database";
@@ -69,8 +70,16 @@ import {
   previewPermissionDecision,
   type PermissionDecisionPreview,
 } from "../../utils/permission-check.js";
+import { isDoNotContactSetWrite } from "../channels/do-not-contact-fields.js";
+import {
+  isOthersUnplacedRecord,
+  ownerDecidesMessage,
+} from "../../utils/record-write-rule.js";
 import { statusMoveActorFor } from "../lifecycle/move-status.js";
-import { ownWorkOrganiseForTaskClose } from "../governance/own-organise.js";
+import {
+  ownWorkOrganiseForTaskClose,
+  reopensOwnClose,
+} from "../governance/own-organise.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
 import { moveHoldInputShape } from "../lifecycle/hold-input.js";
 
@@ -212,6 +221,8 @@ interface PlannedItem {
   id: string;
   verdict: UpdateEntitiesVerdict;
   reason?: string;
+  /** Asked through its own door, never in the pack. */
+  alone?: true;
   /** Set for `propose`: what the pack carries. */
   packItem?: UpdatePackItem;
   patch: EntityUpdatePatch;
@@ -270,7 +281,7 @@ export async function updateEntities(
       ...(agentUserId ? { agentUserId } : {}),
       batchId,
     });
-  for (const item of plan.filter((p) => p.verdict === "execute")) {
+  for (const item of plan.filter((p) => p.verdict === "execute" || p.alone)) {
     try {
       const written = await writeThroughDoor(item);
       if (written.status === "proposed" && written.proposalId) {
@@ -337,6 +348,7 @@ async function planItems(
       preview: entities.preview,
       properties: entities.properties,
       type: entities.type,
+      userId: entities.userId,
       workspaceId: entities.workspaceId,
     })
     .from(entities)
@@ -452,6 +464,22 @@ async function planItems(
       continue;
     }
 
+    // Somebody else's record in no space goes through the update door by
+    // itself, where it is refused in words or, for "do not contact", holds.
+    if (hasChange(fieldPatch) && (await isOthersUnplacedRecord(row, userId))) {
+      planned.push(
+        isDoNotContactSetWrite({ id, ...patch })
+          ? { id, verdict: "propose", alone: true, patch }
+          : {
+              id,
+              verdict: "deny",
+              reason: await ownerDecidesMessage(row, userId),
+              patch,
+            }
+      );
+      continue;
+    }
+
     const governanceWorkspaceId = row.workspaceId ?? ctx.workspaceId ?? null;
     let verdict: PermissionDecisionPreview = { decision: "execute" };
     if (hasChange(fieldPatch)) {
@@ -499,7 +527,21 @@ async function planItems(
               ? "agent"
               : "intelligence"
             : "user",
-          lifecycleMove: move.lifecycleMove,
+          lifecycleMove: {
+            ...move.lifecycleMove,
+            // The status door's own rule: a reopen asks, unless the agent
+            // takes back its own close.
+            outOfTerminal:
+              reopensFinished(move.target.lifecycle, move.from, move.to) &&
+              !(
+                agent &&
+                (await reopensOwnClose({
+                  agentUserId: mover.actor.agentUserId,
+                  sessionId: ctx.sessionId,
+                  target: move.target,
+                }))
+              ),
+          },
           ...(ownWorkOrganise ? { ownWorkOrganise: true } : {}),
           sessionId: ctx.sessionId ?? undefined,
           data: { id, entityId: id, expectedFrom: move.from, to: move.to },

@@ -43,7 +43,7 @@
  * room (the session channel, from the continuation packet's `room`), read
  * beside the page (the beside panel, `?beside=channel:<id>`) or on
  * `/open/channel/:id`. The rail: its
- * criteria, an escalated one graded right there (and so not again in Needs
+ * criteria, one the owner grades graded right there (and so not again in Needs
  * you), what it owes (declared deliverables), then the facts.
  * Every section with nothing in it is OMITTED; a section whose read failed
  * says so. All doors read through the same session floor as `get`.
@@ -417,11 +417,24 @@ export function SessionBody({
   const evaluation = session.continuation.evaluation;
   const criteria =
     evaluation.status === "ok"
-      ? criterionRows(evaluation.criteria, evaluation.evaluations)
+      ? criterionRows(
+          evaluation.criteria,
+          evaluation.evaluations,
+          session.metadata
+        )
       : [];
   // The criteria the rail grades: those it shows before "Show all". Any
   // further one keeps its grade in Needs you, so no grade is hidden.
   const railGraded = railGradedKeys(criteria, LIST_CAP);
+  // The checks the AI used up: no card asks for them, so the rail offers the
+  // owner's grade on each, past the cap too.
+  const spentChecks = new Set(
+    evaluation.status === "ok"
+      ? evaluation.evaluations
+          .filter((e) => e.checksSpent)
+          .map((e) => e.criterionKey)
+      : []
+  );
   const deliverables = deliverableRows(session.expectedOutputs);
   const project =
     session.continuation.project.status === "ok"
@@ -592,6 +605,7 @@ export function SessionBody({
           onRetry={() => void query.refetch()}
           gradeIn={owner ? id : null}
           graded={railGraded}
+          spent={spentChecks}
         />
         <DeliverablesSection
           rows={deliverables}
@@ -1442,15 +1456,17 @@ const VERDICT_MARK: Record<
  * What "done" means for this session, criterion by criterion, with the
  * current verdict. OMITTED when it declares none; a failed read says so.
  * For the owner (`gradeIn`), a criterion handed to them to grade is graded
- * right under it (`CriterionGrade`), and Needs you leaves it out.
+ * right under it (`CriterionGrade`), and Needs you leaves it out. So is one
+ * the AI's automatic checks are spent on (`spent`), which nobody asks them.
  */
-function CriteriaSection({
+export function CriteriaSection({
   rows,
   verdict,
   failed,
   onRetry,
   gradeIn,
   graded,
+  spent,
 }: {
   rows: CriterionRow[];
   /** The ONE verdict mark (`criteriaVerdictMark`) — the strip and the list draw it too. */
@@ -1461,6 +1477,8 @@ function CriteriaSection({
   gradeIn: string | null;
   /** The criteria graded here (`railGradedKeys`); Needs you grades the rest. */
   graded: ReadonlySet<string>;
+  /** The criteria whose automatic checks are spent (`checksSpent`). */
+  spent: ReadonlySet<string>;
 }) {
   if (failed) {
     return (
@@ -1492,7 +1510,9 @@ function CriteriaSection({
           const mark = r.verdict
             ? VERDICT_MARK[r.verdict]
             : { icon: CircleDashed, tone: "text-foreground/45" };
-          const word = resolveStatusLabel(r.verdict ?? "pending");
+          const word = r.held
+            ? objectViewsT()(`criterion.held.${r.held}`)
+            : resolveStatusLabel(r.verdict ?? "pending");
           return (
             <>
               <RowMark icon={mark.icon} tone={mark.tone} />
@@ -1504,13 +1524,26 @@ function CriteriaSection({
                       <span className="text-foreground/55"> · optional</span>
                     )}
                   </span>
-                  <span className="shrink-0 text-[12px] text-foreground/65">
-                    {word}
-                  </span>
+                  {!r.held && (
+                    <span className="shrink-0 text-[12px] text-foreground/65">
+                      {word}
+                    </span>
+                  )}
                 </p>
-                {gradeIn && graded.has(r.key) && r.verdict !== "pass" && (
-                  <CriterionGrade sessionId={gradeIn} criterionKey={r.key} />
+                {/* A reason, not one word: its own line, or it squeezes the statement. */}
+                {r.held && (
+                  <p className="text-[12px] text-foreground/65">{word}</p>
                 )}
+                {gradeIn &&
+                  (graded.has(r.key) || spent.has(r.key)) &&
+                  r.verdict !== "pass" && (
+                    <CriterionGrade
+                      sessionId={gradeIn}
+                      criterionKey={r.key}
+                      held={r.held}
+                      spent={spent.has(r.key)}
+                    />
+                  )}
               </div>
             </>
           );

@@ -568,6 +568,8 @@ export {
   STUCK_AFTER_DAYS_MAX,
   parseLifecycleOptions,
   findLifecycleOption,
+  reopensFinished,
+  reopensSentence,
   canonicalLifecycleOptionKey,
   classifyLifecycleMove,
   type LifecycleCategory,
@@ -824,7 +826,7 @@ export {
   type StageChildWaitBackfillCounts,
   type StageChildWaitSubject,
 } from "./services/waits/stage-child-waits.js";
-// A cron automation's slot is a Wait (W1-S5b): armed by the doors that move
+// A cron automation's slot is a Wait: armed by the doors that move
 // its schedule, fired by @synap/jobs' `run_flow` effect.
 export {
   SCHEDULE_WAIT_ORIGIN,
@@ -953,6 +955,11 @@ export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";
 export * from "./utils/person-time-zone.js";
 export * from "./utils/usable-in-space.js";
+export {
+  subjectKeptPrivate,
+  subjectReachInSpace,
+  type SubjectReach,
+} from "./utils/subject-reach.js";
 export * from "./utils/preferences.js";
 
 // Export sync materializer (shared between API receive + pull worker)

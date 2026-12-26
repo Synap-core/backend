@@ -117,6 +117,11 @@ export const oauthClients = pgTable("oauth_clients", {
   // = "pod"`, 0379, decision e1b59d38): a subset of `requested_permissions`,
   // each a read of one named kind. Empty for DCR rows.
   requestedPodWide: text("requested_pod_wide").array().notNull().default([]),
+  // The writes the document declares at the POD PLACE (`synap_requests[]
+  // .podPlace: true`, 0582, decision 097415a5): a subset of
+  // `requested_permissions`, each an `isPodPlaceWritePermission`, offered as
+  // "Your pod (outside any space)" beside the spaces. Empty for DCR rows.
+  requestedPodPlace: text("requested_pod_place").array().notNull().default([]),
   // The entries that list their kinds (`synap_requests[] = {permission:
   // "entity.read", kinds: [...]}`, 0437, decision 51ad8d1e F4), as declared:
   // `requested_permissions` holds them expanded per kind (D4); this keeps the

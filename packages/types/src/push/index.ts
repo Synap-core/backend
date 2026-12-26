@@ -32,6 +32,7 @@ import {
   askFingerprint,
   askTextRestates,
   resolveAskResolution,
+  askPromptOf,
   stripAskVerbPrefix,
   type Ask,
   type AskAnswerValue,
@@ -732,7 +733,7 @@ function clipLine(s: string): string {
  *   confirm → the card's question (`askCardView`): "<label>: <prompt>", the
  *             label dropped when the prompt restates it; with no prompt,
  *             "<label>: <why>". A recommended answer adds "Recommended: …".
- *   choose  → "<label>: <why>" + a line "Recommended: <option>".
+ *   choose  → its question, else "<label>: <why>", + a line "Recommended: <option>".
  *   act     → "<label>: <why, else the first step>".
  */
 export function quickAnswerPushBody(
@@ -762,7 +763,8 @@ export function quickAnswerPushBody(
   if (ask.mode === "choose") {
     const chip = q.actions[0]?.value;
     const rec = chip?.type === "chip" ? chip.chip.label : "";
-    return `${head(why)}\n${clipLine(`Recommended: ${rec}`)}`;
+    const question = askPromptOf(ask);
+    return `${question ? clipLine(question) : head(why)}\n${clipLine(`Recommended: ${rec}`)}`;
   }
   if (ask.mode === "act") return head(why || ask.steps?.[0]?.trim() || "");
   return null;
