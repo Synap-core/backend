@@ -138,6 +138,11 @@ describe("the built-in rules", () => {
         55,
       ],
       [
+        "builtin:run-without-its-subject-told",
+        "A playbook that cannot start for its record tells you",
+        55,
+      ],
+      [
         "builtin:approved-change-is-counted",
         "What you approve is counted in its goal",
         56,
@@ -362,7 +367,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, slots, sessions, things and a goal's update only", () => {
+  it("the built-ins listen to proposals, runs, a run that could not start, slots, sessions, things and a goal's update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -371,6 +376,7 @@ describe("the built-in rules", () => {
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
       "fact:access_request.decided.completed",
+      "fact:automation_run.subject_refused.completed",
       "fact:focus_session.closed.completed",
       "fact:focus_session.needs_you_raised.completed",
       // The wake rule hears a run's end too.
@@ -484,6 +490,7 @@ describe("the one list", () => {
       "builtin:answer-rechecks-what-it-named",
       CRITERIA_UNMET_REACTION_ID,
       "builtin:recounted-goal-told",
+      "builtin:run-without-its-subject-told",
       "builtin:approved-change-is-counted",
       REPEAT_NEXT_REACTION_ID,
       LANE_ROLLUP_REACTION_ID,
@@ -848,6 +855,7 @@ describe("the guards", () => {
       "builtin:closed-session-unblocks-waiting",
       "builtin:delivered-thing-unblocks-waiting",
       "builtin:answer-rechecks-what-it-named",
+      "builtin:run-without-its-subject-told",
       LANE_ROLLUP_REACTION_ID,
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",

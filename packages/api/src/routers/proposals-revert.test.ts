@@ -15,6 +15,11 @@ import { describe, it, expect, vi } from "vitest";
 // proposals.ts imports many DB-backed routers at module load. Stub the ones that
 // would otherwise pull in postgres/storage so the pure planner is importable in
 // isolation. The planner itself touches none of these.
+vi.mock("../services/proposals/record-gate.js", (importOriginal) =>
+  import("../__tests__/open-record-gate.js").then((m) =>
+    m.openRecordGate(importOriginal)
+  )
+);
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {

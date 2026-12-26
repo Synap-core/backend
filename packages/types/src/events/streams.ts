@@ -74,6 +74,7 @@ export const EVENT_STREAM_BY_SUBJECT: Readonly<Record<string, EventStream>> = {
   focus_session: "work",
   slot: "work",
   playbook_run: "work",
+  automation_run: "work",
   wait: "work",
   track: "work",
   inbox_item: "work",

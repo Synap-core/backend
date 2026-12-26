@@ -34,7 +34,16 @@ export class PropertyValidationError extends Error {
      */
     public readonly refusedOptions: RefusedOption[] = [],
     /** The space whose lens the write was checked through; null = pod-wide. */
-    public readonly workspaceId: string | null = null
+    public readonly workspaceId: string | null = null,
+    /**
+     * The same refusals by the property's KEY (`errors[].field` is only a
+     * position): what lets a door write the rest without the refused value.
+     * Empty when the caller of this constructor knows no keys.
+     */
+    public readonly issues: ReadonlyArray<{
+      key: string;
+      message: string;
+    }> = []
   ) {
     const errorMessages = errors
       .map((e) => `${e.field}: ${e.message}`)

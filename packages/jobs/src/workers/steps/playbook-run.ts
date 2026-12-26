@@ -369,6 +369,9 @@ export async function executePlaybookRun(
         status: "skipped",
         reason: WORKER_SKIP_REASONS.subjectNotUsable,
         message: other.why,
+        // Whether it is the run's own record, never which one: the whole space
+        // reads this.
+        ownSubject: candidateSubjectId === context.trigger.subject,
       };
     }
     const subj = here ?? (other && "usable" in other ? other.usable : null);

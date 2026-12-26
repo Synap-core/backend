@@ -14,6 +14,7 @@ import {
   CRITERIA_UNMET_NOTIFICATION_TYPE,
   criteriaUnmetNotice,
 } from "../../../notifications/session-criteria-unmet-notice.js";
+import { runSubjectRefusedNotice } from "../../../notifications/run-subject-refused-notice.js";
 import type { ReactionNoticeDeclaration } from "../notify-effect.js";
 import { closingReportReactionEffect } from "../closing-report-effect.js";
 import { goalLoopReactionEffect } from "../goal-loop-effect.js";
@@ -46,4 +47,7 @@ export const SESSIONS_REACTION_NOTICES: readonly ReactionNoticeDeclaration[] = [
   // R5d: a session that ENDED with required criteria still unmet. The notice
   // re-derives the verdict from `session_evaluations`.
   { type: CRITERIA_UNMET_NOTIFICATION_TYPE, build: criteriaUnmetNotice },
+  // A run that could not start for its record
+  // (`builtin:run-without-its-subject-told`): its owner is told.
+  { type: "automation.notification", build: runSubjectRefusedNotice },
 ];

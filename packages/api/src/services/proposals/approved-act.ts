@@ -19,6 +19,7 @@ const RECORD_TARGETS = ["entity", "facet", "relation"];
 const OWN_RULE = ["merge", "purge"];
 
 interface AskedAct {
+  id: string;
   sessionId: string | null;
   targetType: string;
   targetId: string;
@@ -114,6 +115,13 @@ export async function runApprovedAct<T>(
       action === "update_pack" ? "update" : action
     ),
   });
+  // The record's owner decides by their own right, with no seat in the
+  // request's space: the act replays outside it (`approverSeat`), and the door
+  // that applies it asks what they may do themselves.
+  if (!own.allowed) {
+    const { decidesAsRecordOwner } = await import("./record-gate.js");
+    if (await decidesAsRecordOwner(proposal, userId)) return run();
+  }
   if (!own.allowed && (await askedBy(proposal, userId))) {
     // People are named to a member of the space only: whoever asked may have
     // left it since.

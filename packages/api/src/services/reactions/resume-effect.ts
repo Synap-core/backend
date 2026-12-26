@@ -26,7 +26,7 @@ import {
 import { resumeHeldThing } from "@synap/jobs/workers/hold-resume.js";
 import {
   targetedReactionEffect,
-  type EffectTarget,
+  type MovableTarget,
   type TargetedEffect,
 } from "@synap/jobs/utils/reaction-effects.js";
 import type { LifecycleCategory } from "@synap-core/types/lifecycle";
@@ -38,7 +38,7 @@ type Executor = Parameters<typeof listHolds>[0];
 /** The pause standing on the target (its kind's own lifecycle), or null. */
 export async function holdOfTarget(
   executor: Executor,
-  target: EffectTarget
+  target: MovableTarget
 ): Promise<CurrentHold | null> {
   const [h] = await listHolds(executor, {
     subjects: [
@@ -78,6 +78,7 @@ async function resumeCategory(
 export const resumeEffect: TargetedEffect<"resume"> = {
   key: "resume",
   async planFor(target) {
+    if (target.subjectType === "automation_run") return null;
     const hold = await holdOfTarget(db, target);
     const to = hold?.hold.resumeTo;
     if (!hold || !to) return null;

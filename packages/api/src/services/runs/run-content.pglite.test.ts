@@ -35,6 +35,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   h.db = db as unknown as typeof h.db;
   return { ...actual, db, getDb: async () => db };
 });
+// A start by hand is queued for a worker; this suite plays the worker.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({ send: async () => null }),
+}));
 vi.mock("../../middleware/read-only-guard.js", async () => {
   const { t } = await import("../../init-trpc.js");
   return { readOnlyGuardMiddleware: t.middleware(({ next }) => next()) };
@@ -58,6 +63,8 @@ import {
   OPEN_THE_RUN,
   readRunContent,
   RUN_CONTENT_MAX,
+  ASK_THE_OWNER,
+  MAY_QUOTE,
 } from "./run-content.js";
 
 const OWNER = randomUUID();
@@ -70,11 +77,15 @@ const RULE = randomUUID();
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
-async function record(space: string, title: string): Promise<string> {
+async function record(
+  space: string,
+  title: string,
+  owner = OWNER
+): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,$3,'company',$4,'{}'::jsonb)`,
-    [id, OWNER, space, title]
+    [id, owner, space, title]
   );
   return id;
 }
@@ -609,6 +620,144 @@ describe("a step", () => {
   });
 });
 
+describe("why it stopped, for the rule's owner", () => {
+  /** What an outside system sent: nobody can say whose words these are. */
+  const WEBHOOK = {
+    type: "webhook",
+    webhookSubscriptionId: "sub",
+    body: { note: "from outside" },
+  };
+  const failed = (start: object, error: string, by = "system") =>
+    run(start as never, [{ type: "command", output: { text: "x" }, error }], {
+      error,
+      by,
+    });
+
+  it("is theirs to read whatever started it, the error only; a colleague is told whom to ask", async () => {
+    const { id } = await failed(WEBHOOK, "The mailbox refused the message");
+    const mine = await getRun(OWNER, id);
+    expect(mine.run.errorMessage).toBe("The mailbox refused the message");
+    expect(mine.steps[0]!.errorMessage).toBe("The mailbox refused the message");
+    expect(mine.steps[0]!.output).toEqual({ note: CONTENT_NOT_SHOWN });
+    expect(mine.steps[0]!.resolvedInputs).toEqual({ note: CONTENT_NOT_SHOWN });
+    expect(JSON.stringify(mine)).not.toContain("from outside");
+    const theirs = await getRun(COLLEAGUE, id);
+    for (const said of [theirs.run.errorMessage, theirs.steps[0]!.errorMessage])
+      expect(said).toBe(ASK_THE_OWNER);
+  });
+
+  it("not when the run names a record they may not read, or one that is gone", async () => {
+    await q(
+      `delete from workspace_members where user_id = $1 and workspace_id = $2`,
+      [OWNER, PRIVATE]
+    );
+    await q(`update workspaces set owner_id = $1 where id = $2`, [
+      READER,
+      PRIVATE,
+    ]);
+    try {
+      const hidden = await record(PRIVATE, "Dupin", READER);
+      for (const entityId of [hidden, randomUUID()]) {
+        const { id } = await failed(
+          { ...WEBHOOK, body: { entityId } },
+          "Dupin has no address"
+        );
+        const mine = await getRun(OWNER, id);
+        expect(mine.run.errorMessage).toBe(MAY_QUOTE);
+        expect(JSON.stringify(mine)).not.toContain("Dupin");
+      }
+    } finally {
+      await q(`update workspaces set owner_id = $1 where id = $2`, [
+        OWNER,
+        PRIVATE,
+      ]);
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+        [randomUUID(), PRIVATE, OWNER]
+      );
+    }
+  });
+
+  // An error can repeat a name nobody gave an id for.
+  it("not when the start holds words of somebody else on the pod", async () => {
+    const typed = { triggeredBy: COLLEAGUE, note: "Dupin" };
+    for (const [start, by] of [
+      [{ type: "manual", ...typed }, COLLEAGUE],
+      // Typed so that it looks like it came from outside.
+      [{ ...WEBHOOK, ...typed }, COLLEAGUE],
+      // Another automation passed it on.
+      [{ ...WEBHOOK, note: "Dupin" }, "automation"],
+      [{ note: "Dupin" }, "automation"],
+      [{ eventType: "command.run.completed", note: "Dupin" }, "system"],
+      // A fact anybody on the pod can write, by key or by an automation.
+      [{ eventType: "dev.note", data: { text: "Dupin" } }, COLLEAGUE],
+      [{ eventType: "ci.run_failed", data: { job: "Dupin" } }, "system"],
+    ] as const) {
+      const { id } = await failed(start, "Dupin has no address", by);
+      const mine = await getRun(OWNER, id);
+      expect(mine.run.errorMessage, JSON.stringify(start)).toBe(MAY_QUOTE);
+      expect(JSON.stringify(mine)).not.toContain("Dupin");
+    }
+    // Their own words, their own fact and an outside delivery are no such thing.
+    for (const [start, by] of [
+      [{ type: "manual", triggeredBy: OWNER, note: "mine" }, OWNER],
+      [{ eventType: "dev.note", data: { text: "mine" } }, OWNER],
+      [{ eventType: "external_webhook.received.completed" }, "system"],
+    ] as const) {
+      const { id } = await failed(start, "The mailbox refused it", by);
+      expect((await getRun(OWNER, id)).run.errorMessage).toBe(
+        "The mailbox refused it"
+      );
+    }
+  });
+
+  it("a start by hand keeps who started it, whatever they typed", async () => {
+    for (const triggeredBy of [undefined, OWNER]) {
+      const { runId } = await automationsRouter
+        .createCaller({
+          ...ctxOf(COLLEAGUE),
+          workspaceRole: "editor",
+        } as unknown as Context)
+        .trigger({
+          id: RULE,
+          payload: { ...WEBHOOK, triggeredBy, note: "Dupin" },
+        });
+      const { rows } = await q(
+        `update automation_runs set status = 'failed', error_message = 'Dupin has no address'
+          where id = $1 returning trigger_payload ->> 'triggeredBy' as by, trigger_payload ->> 'type' as type`,
+        [runId]
+      );
+      // The rest is as typed: it does look like a webhook's delivery.
+      expect(rows).toEqual([{ by: COLLEAGUE, type: "webhook" }]);
+      const mine = await getRun(OWNER, runId!);
+      expect(mine.run.errorMessage).toBe(MAY_QUOTE);
+      expect(JSON.stringify(mine)).not.toContain("Dupin");
+    }
+  });
+
+  it("short, on one line, and with nothing a page could turn into a link", async () => {
+    const { id } = await failed(
+      WEBHOOK,
+      `Refused:\n  see https://elsewhere.example/pay ${"x".repeat(400)}`
+    );
+    const said = (await getRun(OWNER, id)).run.errorMessage!;
+    expect(said).toMatch(/^Refused: see elsewhere\.example\/pay x+…$/);
+    expect(said.length).toBe(300);
+  });
+
+  it("a limited key is not the owner", async () => {
+    const { id } = await failed(WEBHOOK, "The mailbox refused the message");
+    const said = await runWithGrant(
+      grantOfScope({
+        permissions: ["entity.read", "automation.read"],
+        workspaceIds: [TEAM],
+      }),
+      () => read(OWNER, id)
+    );
+    expect(said).not.toContain("mailbox");
+  });
+});
+
 describe("the reader is the person and the key", () => {
   const under = (workspaceIds: string[], runId: string) =>
     runWithGrant(
@@ -639,10 +788,13 @@ describe("what is not looked through is not shown", () => {
       {
         type: "transform",
         output: { result: "x".repeat(RUN_CONTENT_MAX + 1) },
+        error: "It took too long",
       },
     ]);
     const { steps } = await getRun(OWNER, id);
     expect(steps[0]!.output).toEqual({ note: CONTENT_NOT_SHOWN });
+    // Not judged: nobody is sent to the owner, who may be the reader.
+    expect(steps[0]!.errorMessage).toBe(CONTENT_NOT_SHOWN);
   });
 
   it("a lookup that fails", async () => {

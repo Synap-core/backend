@@ -213,11 +213,12 @@ describe("a message sent outside reads where it lands", () => {
     });
   });
 
-  it("a viewer outside the floor gets no account and no recipient", async () => {
+  // The recipient is a record they cannot read: the request says nothing of it.
+  it("a viewer outside the floor gets no service, no account and no recipient", async () => {
     const out = await outboundOf(send(), OTHER);
-    expect(out?.serviceId).toBe("whatsapp");
-    expect(out?.account).toBeNull();
-    expect(out?.recipient).toBeNull();
+    expect(out?.serviceId ?? null).toBeNull();
+    expect(out?.account ?? null).toBeNull();
+    expect(out?.recipient ?? null).toBeNull();
     expect(JSON.stringify(out)).not.toContain("Antoine");
     expect(JSON.stringify(out)).not.toContain("Léa");
   });

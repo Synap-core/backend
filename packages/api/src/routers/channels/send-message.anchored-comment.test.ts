@@ -210,6 +210,8 @@ describe("chat.sendMessage anchored comment", () => {
     expect(m.plan).toHaveBeenCalledWith({
       anchor,
       channelId: CHANNEL,
+      // Who comments: the AI is quoted no line they may not read.
+      userId: "user-1",
       comment: "this mixer position means a transition",
     });
     expect(m.trigger).toHaveBeenCalledTimes(1);

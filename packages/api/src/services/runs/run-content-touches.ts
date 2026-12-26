@@ -299,6 +299,8 @@ export const EVENT_TOUCHES: Readonly<
   track: { table: projectTracks, at: "subjectId" },
   proposal: { table: proposals, at: "subjectId" },
   playbook_run: { table: playbookRuns, at: "subjectId" },
+  // It carries the rule, the run and a reason code.
+  automation_run: { table: automationRuns, at: "subjectId" },
   focus_session: { table: focusSessions, at: "subjectId" },
   // Its id is `<session id>/<slot key>`.
   slot: { table: focusSessions, at: "sessionId" },
@@ -367,6 +369,24 @@ export const START_TOUCHES: Readonly<
     "timestamp",
   ]),
 };
+
+/**
+ * Did an outside system start this run, as the pod itself stored it? A start by
+ * hand always carries `triggeredBy` beside whatever was typed, and a run
+ * another automation started says so on its row: neither can pass for one.
+ */
+export function sentFromOutside(run: {
+  triggeredBy: string | null;
+  triggerPayload: unknown;
+}): boolean {
+  const p = object(run.triggerPayload);
+  if (run.triggeredBy === "automation" || "triggeredBy" in p) return false;
+  return typeof p.eventType === "string"
+    ? // Only the signed ingress sends it. Not `ci` or `dev`: any key on the
+      // pod, and any automation, can write those facts in its own words.
+      p.eventType.startsWith("external_webhook.")
+    : p.type === "webhook" && typeof p.webhookSubscriptionId === "string";
+}
 
 /** The records a run's start is made of; null = it cannot be told. */
 export function recordsOfStart(payload: unknown): Records {
