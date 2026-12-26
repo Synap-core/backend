@@ -324,7 +324,7 @@ const ROWS: ReadonlyArray<{
   {
     rulesOut: "an open slot with no owner counted as owed (NOT NULL is NULL)",
     session: LIVE,
-    slot: { label: "Landing copy", key: "landing-copy" },
+    slot: { label: "Landing copy", key: "landing-copy" } as NeedsYouSlotFacts,
   },
   {
     rulesOut: "an open slot with a null owner counted as owed",
