@@ -118,6 +118,34 @@ describe("the order", () => {
     expect(file.type).toBe("audio/webm");
     expect(await file.text()).toBe("opus");
     expect(form.get("language")).toBe("fr");
+    expect(form.get("mode")).toBe("fast"); // the default lane is instant
+  });
+
+  it("the pack lane asks for the accurate mode, the instant lane for the fast one", async () => {
+    podEngine(heard);
+    await transcribeSpeech({ userId: "u1" }, CLIP, { lane: "pack" });
+    await transcribeSpeech({ userId: "u1" }, CLIP, { lane: "instant" });
+    const modes = clipsToPod().map(([, init]) =>
+      (init.body as FormData).get("mode")
+    );
+    expect(modes).toEqual(["best", "fast"]);
+  });
+
+  it("an engine answer with mode and timingsMs still parses, and they are not handed on", async () => {
+    podEngine(() =>
+      json(200, {
+        text: "bonjour",
+        language: "fr",
+        durationMs: 900,
+        model: "small",
+        mode: "fast",
+        timingsMs: { decode: 10, voice: 20, language: 30, transcribe: 40 },
+      })
+    );
+    const outcome = await run();
+    expect(outcome).toMatchObject({ ok: true, text: "bonjour", engineId: POD });
+    expect(outcome).not.toHaveProperty("timingsMs");
+    expect(outcome).not.toHaveProperty("mode");
   });
 
   it("the cloud ahead of it: the cloud first, the pod's engine when it fails", async () => {

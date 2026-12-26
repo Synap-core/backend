@@ -283,8 +283,10 @@ export function stirlingCallFor<V extends PdfVerb>(
     case "pdf.info":
       return std("/api/v1/security/get-info-on-pdf", {}, "json");
     case "pdf.from_document":
-      // A document is sent as its readable Markdown (`run-pdf-verb.ts`).
-      return std(toPdfRouteFor("text/markdown")!.path);
+      // A document is sent as its readable Markdown, a page as its HTML
+      // (`run-pdf-verb.ts` picks the route).
+      if (!toPdf) throw new Error("pdf.from_document needs its route");
+      return std(toPdf.path, toPdf.fields);
   }
   throw new Error(`No engine call for ${String(verb)}`);
 }

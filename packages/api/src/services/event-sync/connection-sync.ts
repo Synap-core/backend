@@ -361,6 +361,22 @@ class ConnectionGoneError extends Error {
   }
 }
 
+/** Whether any kind of the connection carries the person's pause. */
+function pausedConnection(
+  states: Map<string, Map<string, KindSyncState>>,
+  connectionId: string
+): boolean {
+  return [...states.values()].some((m) => m.get(connectionId)?.paused === true);
+}
+
+/** The person paused the source while its run was reading: stop at this page. */
+class SourcePausedError extends Error {
+  constructor() {
+    super("The source was paused during the run");
+    this.name = "SourcePausedError";
+  }
+}
+
 /** One connection × kind inside a run: its context, state, and phase reporter. */
 class KindRun {
   phase: SyncPhase | undefined;
@@ -421,7 +437,9 @@ class KindRun {
    * quietly (`ConnectionGoneError`), never leaving a ghost row behind.
    */
   async renew(): Promise<void> {
-    if (!(await renewLease(this.ctx))) throw new ConnectionGoneError();
+    const renewed = await renewLease(this.ctx);
+    if (!renewed) throw new ConnectionGoneError();
+    if (renewed === "paused") throw new SourcePausedError();
   }
 
   /**
@@ -460,6 +478,12 @@ class KindRun {
         },
         "connection sync: the connection was removed during the run; stopped"
       );
+      return;
+    }
+    if (err instanceof SourcePausedError) {
+      // Paused mid-run: not a failure. What a page checkpointed stays (the
+      // resume reads on from it); only the lease is let go.
+      await patchKindState(this.ctx, { leaseUntil: null });
       return;
     }
     const { message, failure } = classifyKindFailure(err);
@@ -743,7 +767,10 @@ function linkIdempotency(owner: string, source: string) {
 export async function buildSyncGraphOperations(
   input: SyncGraph,
   handlers: SyncKindHandler[],
-  ctx: SyncKindContext
+  ctx: SyncKindContext,
+  /** The space a pod-level record is filed for, by entity (creates only). */
+  homeOf: (e: SyncGraphEntity) => string | null | undefined = () =>
+    ctx.landing?.homeWorkspaceId
 ): Promise<{
   operations: CompositeProposalOperation[];
   /** ref → the entity it already matches in the pod. */
@@ -787,6 +814,8 @@ export async function buildSyncGraphOperations(
         };
       }),
       ...(existingId ? { existingEntityId: existingId } : {}),
+      // Only a record this approval CREATES is filed: a matched one keeps its home.
+      ...(!existingId && homeOf(e) ? { homeWorkspaceId: homeOf(e)! } : {}),
     });
   }
   for (const r of graph.relations) {
@@ -1099,6 +1128,9 @@ async function landSyncEntity(
         connectionId: ctx.connectionId,
         signals: extractSignalsFromProperties(e.properties, e.identity.source),
         workspaceId: ctx.workspaceId,
+        // A pod-level kind's record is filed for its home space on CREATE
+        // only (a matched record keeps its own).
+        homeWorkspaceId: ctx.landing?.homeWorkspaceId ?? null,
         userId: ctx.owner,
         provenance: { createdByKind: "system", createdByUserId: ctx.owner },
         // A role this mirror attaches is announced as sync, like every other
@@ -1746,7 +1778,12 @@ async function runGroupedProposal(
   const handlers = read.map((r) => r.handler);
 
   try {
-    const built = await buildSyncGraphOperations(graph, handlers, ctx);
+    const built = await buildSyncGraphOperations(
+      graph,
+      handlers,
+      ctx,
+      (e) => refKind.get(e.ref)?.ctx.landing?.homeWorkspaceId
+    );
     const { operations, existingIds } = built;
     for (const e of built.graph.entities) {
       const owner = refKind.get(e.ref);
@@ -1993,7 +2030,12 @@ export async function runConnectionSync(opts: {
   const workspaceId = tool.workspaceId ?? opts.workspaceId ?? null;
   const out: NonNullable<RunConnectionSyncResult["connections"]> = [];
 
+  // The person's pause is read before any lease or provider call.
+  const toolStates = await readToolKindStates(tool.id);
   for (const conn of connections) {
+    // Paused is the connection's: a kind a package update adds later is
+    // paused with it.
+    const paused = pausedConnection(toolStates, conn.id);
     const kinds: Record<string, KindSyncResult> = {};
     const initial: KindRun[] = [];
     const steady: KindRun[] = [];
@@ -2004,6 +2046,10 @@ export async function runConnectionSync(opts: {
       const kindConfig = resolveKindConfig(handler, syncCfg);
       if (!kindConfig.enabled) {
         kinds[handler.kind] = { skipped: true, reason: "kind_disabled" };
+        continue;
+      }
+      if (paused) {
+        kinds[handler.kind] = { skipped: true, reason: "paused" };
         continue;
       }
       const leased = await acquireLease({
@@ -2426,6 +2472,8 @@ async function markQueued(
     )) {
       if (!resolveKindConfig(handler, syncCfg).enabled) continue;
       const state: KindSyncState = states.get(handler.kind)?.get(conn.id) ?? {};
+      // A paused connection runs nothing, so it is never marked as queued.
+      if (pausedConnection(states, conn.id)) continue;
       if (
         state.phase === "review_ready" &&
         state.proposalId &&
@@ -2489,6 +2537,11 @@ export const ConnectionSyncStatusSchema = z.object({
   firstImportTruncated: z
     .object({ itemLimit: z.number(), windowDays: z.number() })
     .optional(),
+  /**
+   * With `firstImportTruncated`: the kind reads its list on in every later
+   * run, so what the first import left arrives by itself.
+   */
+  firstImportContinues: z.boolean().optional(),
   connectionId: z.string().optional(),
   /**
    * The tool row's workspace — the scope this connection's runs resolve their
@@ -2497,6 +2550,11 @@ export const ConnectionSyncStatusSchema = z.object({
   workspaceId: z.string().nullable(),
   kind: z.string(),
   enabled: z.boolean(),
+  /**
+   * The person paused this connection's sync of the kind: nothing is read or
+   * written until they resume. Absent = not paused.
+   */
+  paused: z.boolean().optional(),
   /** Profile slugs this kind writes. */
   profileSlugs: z.array(z.string()),
   /** Slugs whose entities carry a source-app url ("open where it lives"). */
@@ -2723,8 +2781,14 @@ export async function getConnectionSyncStatus(input: {
             ? { failure: statusFailure(state.failure ?? null) }
             : {}),
           ...(state.firstImportTruncated
-            ? { firstImportTruncated: state.firstImportTruncated }
+            ? {
+                firstImportTruncated: state.firstImportTruncated,
+                ...(handler.continuesAfterFirstImport
+                  ? { firstImportContinues: true }
+                  : {}),
+              }
             : {}),
+          ...(state.paused === true ? { paused: true } : {}),
         });
       }
     }

@@ -149,6 +149,7 @@ const placed = async (landing: Promise<{ workspaceId: string | null }>) =>
 const lookup = vi.fn();
 const canWrite = vi.fn();
 const writableSpaces = vi.fn();
+const homeSpaces = vi.fn();
 
 const PROPS = [
   { slug: "description", valueType: "string" },
@@ -167,9 +168,12 @@ beforeEach(() => {
   canWrite.mockResolvedValue(true);
   writableSpaces.mockReset();
   writableSpaces.mockResolvedValue([]);
+  homeSpaces.mockReset();
+  homeSpaces.mockResolvedValue([]);
   recordKindLookup.properties = lookup;
   recordKindLookup.canWrite = canWrite;
   recordKindLookup.writableSpaces = writableSpaces;
+  recordKindLookup.homeSpaces = homeSpaces;
 });
 
 describe("a declared record kind lands records with their mapped properties", () => {
@@ -542,6 +546,47 @@ describe("where the records land, per connection and kind", () => {
     );
     expect(await placed(handlerFor().landing!(podWide()))).toBeNull();
     expect(writableSpaces).not.toHaveBeenCalled();
+  });
+
+  describe("a pod-level kind is filed for the one space that homes it", () => {
+    const podLevel = () =>
+      lookup.mockImplementation(async (_k: string, space: string | null) =>
+        space === null ? PROPS : null
+      );
+
+    it("one home space: filed for it, records stay pod-wide", async () => {
+      podLevel();
+      homeSpaces.mockResolvedValue([SPACE_B]);
+      const landing = await handlerFor().landing!(podWide());
+      expect(landing.workspaceId).toBeNull();
+      expect(landing.homeWorkspaceId).toBe(SPACE_B);
+    });
+
+    it("two home spaces, or none: no home, nothing fails", async () => {
+      podLevel();
+      homeSpaces.mockResolvedValue([SPACE_A, SPACE_B]);
+      const home = async () =>
+        (await handlerFor().landing!(podWide())).homeWorkspaceId;
+      expect(await home()).toBeNull();
+      homeSpaces.mockResolvedValue([]);
+      expect(await home()).toBeNull();
+    });
+
+    it("a named space (chosen) is untouched: no separate home", async () => {
+      kindIn(SPACE_A);
+      writableSpaces.mockResolvedValue([SPACE_A]);
+      homeSpaces.mockResolvedValue([SPACE_B]);
+      const landing = await handlerFor().landing!(
+        podWide({
+          connectionSync: {
+            state: {},
+            intake: { exclude: [], space: SPACE_A },
+          },
+        })
+      );
+      expect(landing.workspaceId).toBe(SPACE_A);
+      expect(landing.homeWorkspaceId).toBeUndefined();
+    });
   });
 
   it("two spaces have the kind and none was chosen: fails clearly, reads and writes nothing", async () => {

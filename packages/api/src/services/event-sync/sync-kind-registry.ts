@@ -140,6 +140,13 @@ export interface SyncKindContext {
 export interface KindLanding {
   /** The space the records land in (null: a pod-level kind). */
   workspaceId: string | null;
+  /**
+   * The space a record of a POD-LEVEL kind is filed for (`home_workspace_id`):
+   * the one space the owner can write in that homes the kind. Only for filing:
+   * `workspaceId` stays null, it scopes the connection's rule, the proposal and
+   * the dedup. Null/absent = the kind has no single home space.
+   */
+  homeWorkspaceId?: string | null;
   /** The declared type of each property the mapping fills, by slug. */
   valueTypes: ReadonlyMap<string, DeclaredValueType>;
 }
@@ -270,6 +277,13 @@ export interface SyncKindHandler {
    * keeps `recordsSince` (the earliest time whose records are not stored).
    */
   writesRecords?: boolean;
+  /**
+   * The kind reads a list by offset: a first import that stopped at its item
+   * limit is not final, every later run reads on from where it stopped. The
+   * Source page then says the rest arrives in the next runs, not that it was
+   * left out.
+   */
+  continuesAfterFirstImport?: boolean;
   /**
    * Whether the provider's connections live with the connection broker (Nango):
    * a failed run is then reported to the broker's operator as well as recorded

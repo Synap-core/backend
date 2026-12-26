@@ -137,9 +137,15 @@ async function onPodInLine(
   input: { content: string; mimeType: string; language?: string },
   options: { signal?: AbortSignal; lane?: SpeechLane }
 ): Promise<TranscribeOutcome> {
+  const lane = options.lane ?? "instant";
   const turn = await podSpeechQueue.run(
-    options.lane ?? "instant",
-    () => transcribeOnPod(input, { signal: options.signal }),
+    lane,
+    () =>
+      transcribeOnPod(
+        // The instant lane decodes greedily (fast); packs keep the beam search.
+        { ...input, mode: lane === "pack" ? "best" : "fast" },
+        { signal: options.signal }
+      ),
     { signal: options.signal }
   );
   return turn.ran ? turn.value : engineBusy();

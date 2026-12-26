@@ -7,6 +7,9 @@
  * wherever another Know-how page names them; a section is a capped card with
  * "Show all N" (`rules/ui-composition` §4).
  *
+ * How an object is delivered is ONE mark, `DeliveryMeter`: three bars, its
+ * word in the tooltip and for a screen reader.
+ *
  * Marks name the exception only: Ended, Off, Draft and "Its skill is off" are
  * the row's one state mark (a pill); Must is a strength, an outlined word in
  * its second line beside the date it stops; "On" and "Guidance" are never
@@ -19,7 +22,7 @@ import { Button } from "@heroui/react";
 import { AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import { formatDate } from "../../../lib/format";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { HolderStack, type StackHolder } from "../access/holder-stack";
@@ -31,11 +34,12 @@ import { KNOWHOW_CATALOGS } from "./copy";
 import { RenewRuleButton } from "./renew-rule";
 import {
   whereLabel,
+  type Delivery,
   type KnowhowSkillRow,
   type KnowhowSpaceLike,
   type PersonalityLike,
 } from "./knowhow-model";
-import { isMust, ruleMarkOf, type RuleRow } from "./rules-model";
+import { isMust, ruleDaysLeft, ruleMarkOf, type RuleRow } from "./rules-model";
 
 /** Each object draws its registry mark, as its page header does (`kindIcon`). */
 export const SkillIcon = kindIcon("instruction_skill");
@@ -73,40 +77,169 @@ interface RowExtras {
   status?: { kind: StatusKind; label: string };
 }
 
+/** The meter's bars and word per delivery. Enforced: exceptions only. */
+const METER = {
+  "when-it-fits": { bars: 1, word: "reach.fits" },
+  "every-turn": { bars: 2, word: "reach.always" },
+  enforced: { bars: 3, word: "reach.enforced" },
+  off: { bars: 0, word: "mark.off" },
+  draft: { bars: 0, word: "mark.draft" },
+  ended: { bars: 0, word: "mark.ended" },
+} as const;
+
+/**
+ * How something reaches an agent: three small bars. Its word is the tooltip
+ * and what a screen reader says; `withWord` also draws it (a group's header,
+ * and a row whose meter is empty: Off, Draft, Ended).
+ */
+export function DeliveryMeter({
+  delivery,
+  withWord = false,
+}: {
+  delivery: Delivery | "enforced";
+  withWord?: boolean;
+}) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const { bars, word } = METER[delivery];
+  const label = t(word);
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      data-delivery={delivery}
+      className="inline-flex shrink-0 items-center gap-1.5 align-middle"
+    >
+      <span aria-hidden className="inline-flex gap-px">
+        {[1, 2, 3].map((n) => (
+          <span
+            key={n}
+            data-bar={n <= bars ? "on" : "off"}
+            className={`h-2.5 w-[3px] rounded-sm ${n <= bars ? "bg-foreground/80" : "bg-foreground/20"}`}
+          />
+        ))}
+      </span>
+      {withWord && <span>{label}</span>}
+    </span>
+  );
+}
+
+/** Above this share of the per-turn room, the bar takes a colour and a word. */
+const ROOM_WARN = 0.8;
+
+/**
+ * How full the per-turn room is (`knowhow.overview`'s `lenses[].roomUsed`): a
+ * thin bar. Neutral until it is nearly full; its words are for a screen reader
+ * and the tooltip.
+ */
+export function RoomBar({ used }: { used: number }) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const n = Math.min(100, Math.round(used * 100));
+  const high = used > ROOM_WARN;
+  const words = t("room.full", { n });
+  return (
+    <span className="inline-flex shrink-0 items-center gap-2">
+      {high && (
+        <span className="type-meta text-status-stale">
+          {t("room.almostFull")}
+        </span>
+      )}
+      <span
+        role="meter"
+        aria-label={t("room.label")}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={n}
+        aria-valuetext={words}
+        title={`${t("room.label")}: ${words}`}
+        className="block h-1 w-24 overflow-hidden rounded-full bg-foreground/10"
+      >
+        <span
+          aria-hidden
+          className={`block h-full ${high ? "bg-status-stale" : "bg-foreground/40"}`}
+          style={{ width: `${n}%` }}
+        />
+      </span>
+    </span>
+  );
+}
+
+/**
+ * What the overview could not read, in one quiet line: an agent it failed to
+ * read, or more agents than it walked. Absent when all was read.
+ */
+export function ReachGapLine({
+  unread = 0,
+  capped = false,
+}: {
+  unread?: number;
+  capped?: boolean;
+}) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const words = [
+    unread > 0 ? t("reaches.unread", { n: unread }) : null,
+    capped ? t("reaches.capped") : null,
+  ].filter(Boolean);
+  if (words.length === 0) return null;
+  return (
+    <p className="px-1 pt-3 type-meta text-foreground/65">{words.join(" ")}</p>
+  );
+}
+
 /** One skill, as every Know-how list draws it. */
 export function SkillLine({
   row,
-  where,
+  where = null,
   href,
   notes = [],
   status,
+  marks,
   actions,
 }: RowExtras & {
-  row: Pick<KnowhowSkillRow, "id" | "name" | "on"> & {
-    /** Null: how it reaches is not said (it does not, or `notes` says it). */
-    reach: { how: "every-turn" | "fits"; when: string | null } | null;
+  row: Pick<KnowhowSkillRow, "id" | "name"> & {
+    /** Null: not said here (the group says it, or it does not reach). */
+    delivery: Delivery | null;
+    /** The "when" line, verbatim. */
+    when: string | null;
   };
-  where: string;
+  /** Null: not said on this list. */
+  where?: string | null;
   href: string | null;
+  /** Read-only marks at the row's end (why it is in every turn). */
+  marks?: ReactNode;
   /** A door of its own at the row's end. */
   actions?: ReactNode;
 }) {
-  const t = useT(KNOWHOW_CATALOGS);
   const router = useRouter();
-  const reach = !row.reach
-    ? null
-    : row.reach.how === "every-turn"
-      ? t("reach.always")
-      : t("reach.fits");
+  const d = row.delivery;
+  const line = [
+    where,
+    d && (
+      <DeliveryMeter
+        delivery={d}
+        withWord={d !== "every-turn" && d !== "when-it-fits"}
+      />
+    ),
+    row.when,
+    ...notes,
+  ].filter(Boolean);
   return (
     <div data-row-id={row.id} className="rounded-md transition-shadow">
       <ResourceRow
         Icon={SkillIcon}
         primary={row.name}
-        secondary={[where, reach, row.reach?.when, ...notes]
-          .filter(Boolean)
-          .join(" · ")}
-        status={status ?? (row.on ? undefined : mark("stale", t("mark.off")))}
+        secondary={
+          line.length > 0
+            ? line.map((part, i) => (
+                <Fragment key={i}>
+                  {i > 0 && " · "}
+                  {part}
+                </Fragment>
+              ))
+            : undefined
+        }
+        status={status}
+        marks={marks}
         onSelect={href ? () => router.push(href) : undefined}
         actions={actions}
         wrap
@@ -114,6 +247,12 @@ export function SkillLine({
     </div>
   );
 }
+
+/** The words key of a skip: every turn leaves the words out. */
+export const SKIP_WORD = {
+  "too-long": "mark.tooLong",
+  "no-room": "mark.noRoom",
+} as const;
 
 /**
  * A rule's strength when it is Must: a word in a quiet outlined chip, never a
@@ -137,6 +276,8 @@ export function RuleLine({
   skillOff = false,
   renewable = false,
   actions,
+  delivery,
+  skipped = null,
   notes = [],
   status,
 }: RowExtras & {
@@ -144,25 +285,42 @@ export function RuleLine({
     RuleRow,
     "id" | "name" | "workspaceId" | "approved" | "draft" | "until" | "strength"
   >;
-  where: string;
+  /** Null: not said here (the group says it). */
+  where: string | null;
   href: string | null;
+  /** The turns leave its words out (`knowhow.overview`). */
+  skipped?: "too-long" | "no-room" | null;
   /** It joins a skill that is off (`ruleSkillIsOff`). */
   skillOff?: boolean;
   /** The viewer may renew it (a pod admin): an ended rule offers Renew. */
   renewable?: boolean;
   /** A door of its own at the row's end (the automation it came with). */
   actions?: ReactNode;
+  /** How it reaches, where that differs from a rule's every turn. */
+  delivery?: Delivery | null;
 }) {
   const t = useT(KNOWHOW_CATALOGS);
   const router = useRouter();
   const m = ruleMarkOf(rule, skillOff);
-  const line = [
+  // A skip outranks "ends soon": it is not reaching anyone now.
+  const skip = m === null || m === "ending" ? skipped : null;
+  const ending = m === "ending" && !skip ? ruleDaysLeft(rule) : null;
+  const words = [
     where,
-    rule.until ? t("mark.until", { date: formatDate(rule.until) }) : null,
+    rule.until && ending === null
+      ? t("mark.until", { date: formatDate(rule.until) })
+      : null,
     ...notes,
   ]
     .filter(Boolean)
     .join(" · ");
+  const line = delivery ? (
+    <>
+      <DeliveryMeter delivery={delivery} /> {words}
+    </>
+  ) : (
+    words
+  );
   const renew =
     m === "ended" && renewable ? (
       <RenewRuleButton ruleId={rule.id} workspaceId={rule.workspaceId} />
@@ -192,7 +350,11 @@ export function RuleLine({
                 ? mark("unknown", t("mark.draft"))
                 : m === "skill-off"
                   ? mark("stale", t("mark.skillOff"))
-                  : undefined)
+                  : skip
+                    ? mark("stale", t(SKIP_WORD[skip]))
+                    : ending !== null
+                      ? mark("stale", t("mark.endsIn", { n: ending }))
+                      : undefined)
         }
         onSelect={href ? () => router.push(href) : undefined}
         actions={
@@ -251,7 +413,7 @@ export function PersonalityLine({
  * Something off that stops know-how from reaching an agent: ONE warning band
  * with its cause and the one action that fixes it ("Read and turn on", which
  * opens the skill's page with its confirmation: its words are read whole
- * before it is turned on). Drawn on Skills (an off skill) and on a rule whose
+ * before it is turned on). Drawn on a rule whose
  * skill is off, where the cause is the first thing on the page.
  */
 export function OffBanner({
