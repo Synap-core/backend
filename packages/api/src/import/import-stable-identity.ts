@@ -955,18 +955,26 @@ export function matchedNoteIds(
  * record drawn again from one of them is linked to the older record
  * (`extracted-records.ts` rule 10), and an edge the pod already has is not
  * filed again. A record that only matches an older copy of its note
- * (`isNoteStandIn`) is not made: its links go to the note. Returns a new array.
+ * (`isNoteStandIn`) is not made: its links go to the note, and the next record
+ * of its section (`runnersUp`: its ref → their rows, best first) is made in its
+ * place, settled the same way, unless it folds too or the run already holds a
+ * record of its kind and name. Returns a new array.
  */
-export function settleAgainstPod(
+export function settleAgainstPod<
+  T extends { operations: ReadonlyArray<CompositeProposalOperation> },
+>(
   operations: ReadonlyArray<CompositeProposalOperation>,
   { drawnBefore, edges }: MatchedRecordEdges,
-  titleKey: (title: string) => string
+  titleKey: (title: string) => string,
+  runnersUp: ReadonlyMap<string, ReadonlyArray<T>> = new Map()
 ): {
   operations: CompositeProposalOperation[];
   /** Refs of the drawn records now linked to an older one. */
   linkedRefs: Set<string>;
   /** The drawn records folded into their note: ref → title. */
   folded: Map<string, string>;
+  /** The runners-up made in a folded record's place. */
+  promoted: T[];
   existingEdgesSkipped: number;
 } {
   const idOf = podIdsByRef(operations);
@@ -981,7 +989,8 @@ export function settleAgainstPod(
   }
   // Record ref → the matched notes it is drawn from.
   const drawnFrom = new Map<string, string[]>();
-  for (const op of operations) {
+  const heldAside = [...runnersUp.values()].flat();
+  for (const op of [...operations, ...heldAside.flatMap((r) => r.operations)]) {
     if (op.op !== "create_relation" || op.type !== DRAWN_FROM_NOTE_RELATION)
       continue;
     const noteId = idOf(op.targetRef);
@@ -997,8 +1006,12 @@ export function settleAgainstPod(
   /** Record ref → the ref of the note it is folded into. */
   const foldedInto = new Map<string, string>();
   const folded = new Map<string, string>();
-  const settled = operations.map((op): CompositeProposalOperation => {
-    if (op.op !== "create_entity" || !op.ref || op.existingEntityId) return op;
+  const promoted: T[] = [];
+  /** The older record a drawn record is, or the ref of the note it folds into. */
+  const settle = (
+    op: Extract<CompositeProposalOperation, { op: "create_entity" }>
+  ): { older: DrawnBeforeEntity } | { into: string } | undefined => {
+    if (!op.ref || op.existingEntityId) return undefined;
     const excerpt = op.content ?? op.properties?.content;
     for (const noteId of drawnFrom.get(op.ref) ?? []) {
       const row = noteRows.get(noteId);
@@ -1018,31 +1031,76 @@ export function settleAgainstPod(
         // A copy is told by the note's text, so only a run that holds the
         // note's row folds into it.
         if (!row || !match(standIns)) continue;
-        foldedInto.set(op.ref, row.ref);
-        folded.set(op.ref, record.title);
-        return op;
+        return { into: row.ref };
       }
-      linked.set(op.ref, {
-        id: older.id,
-        notes: new Set(
-          [...drawnBefore]
-            .filter(([, list]) => list.some((r) => r.id === older.id))
-            .map(([note]) => note)
-        ),
-      });
-      return {
-        op: "create_entity",
-        ref: op.ref,
-        profileSlug: older.kind,
-        title: older.title ?? op.title,
-        existingEntityId: older.id,
-        ...(op.targetWorkspaceId
-          ? { targetWorkspaceId: op.targetWorkspaceId }
-          : {}),
-        ...(op.projectId ? { projectId: op.projectId } : {}),
-      };
+      return { older };
     }
-    return op;
+    return undefined;
+  };
+  /** The row of a record linked to the older one it is. */
+  const linkOlder = (
+    op: Extract<CompositeProposalOperation, { op: "create_entity" }> & {
+      ref: string;
+    },
+    older: DrawnBeforeEntity
+  ): CompositeProposalOperation => {
+    linked.set(op.ref, {
+      id: older.id,
+      notes: new Set(
+        [...drawnBefore]
+          .filter(([, list]) => list.some((r) => r.id === older.id))
+          .map(([note]) => note)
+      ),
+    });
+    return {
+      op: "create_entity",
+      ref: op.ref,
+      profileSlug: older.kind,
+      title: older.title ?? op.title,
+      existingEntityId: older.id,
+      ...(op.targetWorkspaceId
+        ? { targetWorkspaceId: op.targetWorkspaceId }
+        : {}),
+      ...(op.projectId ? { projectId: op.projectId } : {}),
+    };
+  };
+  // A runner-up of the kind and name of a row the run holds would be a twin.
+  const rowKeys = new Set(
+    operations.flatMap((op) =>
+      op.op === "create_entity" && op.title
+        ? [`${op.profileSlug}|${titleKey(op.title)}`]
+        : []
+    )
+  );
+  const settled = operations.flatMap((op): CompositeProposalOperation[] => {
+    if (op.op !== "create_entity" || !op.ref) return [op];
+    const ref = op.ref;
+    const verdict = settle(op);
+    if (!verdict) return [op];
+    if ("older" in verdict) return [linkOlder({ ...op, ref }, verdict.older)];
+    foldedInto.set(ref, verdict.into);
+    folded.set(ref, op.title ?? "");
+    // Its section's next record takes its place, unless that one folds too.
+    for (const next of runnersUp.get(ref) ?? []) {
+      const record = next.operations.find(
+        (
+          o
+        ): o is Extract<CompositeProposalOperation, { op: "create_entity" }> =>
+          o.op === "create_entity"
+      );
+      if (!record?.ref || !record.title) continue;
+      if (rowKeys.has(`${record.profileSlug}|${titleKey(record.title)}`))
+        continue;
+      const its = settle(record);
+      if (its && "into" in its) continue;
+      promoted.push(next);
+      const made =
+        its && "older" in its
+          ? linkOlder({ ...record, ref: record.ref }, its.older)
+          : record;
+      return [op, ...next.operations.map((o) => (o === record ? made : o))];
+    }
+    return [op];
   });
 
   const held = new Set(
@@ -1095,6 +1153,7 @@ export function settleAgainstPod(
     operations: kept,
     linkedRefs: new Set(linked.keys()),
     folded,
+    promoted,
     existingEdgesSkipped,
   };
 }
