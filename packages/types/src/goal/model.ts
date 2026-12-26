@@ -361,8 +361,9 @@ export interface GoalCriterionRow extends Pick<
   currentValue: string | null;
   /**
    * The judge's decision WHEN it is worth saying — sent back or rejected,
-   * with the note. `null` when accepted (the mark already says Met), while a
-   * claim waits (the mark says Claimed), or when nothing was claimed: the
+   * with the note, or their own answer's note (`answered`: no run says it).
+   * `null` when otherwise accepted (the mark already says Met), while a claim
+   * waits (the mark says Claimed), or when nothing was claimed: the
    * ONE "which acceptance shows" rule, so no row re-decides it.
    */
   acceptance: GoalCriterionAcceptanceView | null;
@@ -385,6 +386,11 @@ export interface GoalCriterionRow extends Pick<
    * it (`isPersonsOwnCheck`). The judge's word answers it, a note or none.
    */
   acceptOwn: boolean;
+  /**
+   * Offer "Take back…": the judge answered their own check here, with no run
+   * behind it, and may say it was not so. Their word is all it stands on.
+   */
+  takeBackOwn: boolean;
   /**
    * WHO WORKS IT: the open sessions serving this criterion, as the pod read
    * them (`GoalCriterionView.servedBy`, oldest first). `[]` = read, and
@@ -484,6 +490,15 @@ export function goalCriterionRows(
     const outside = (OUTSIDE_DECIDED_MEANINGS as readonly string[]).includes(
       c.meaning
     );
+    const own =
+      !outside && !isTrackClosed(goal) && isPersonsOwnCheck(c, goal.workKind);
+    // Answered on the goal itself: their word, no run's.
+    const answered =
+      c.check.kind === "human" &&
+      c.mark === "met" &&
+      decision?.decision === "accepted" &&
+      !c.claim;
+    const said = state ?? (answered && decision?.note?.trim() ? raw : null);
     return {
       key: c.key,
       statement: c.statement,
@@ -492,10 +507,10 @@ export function goalCriterionRows(
       meaning: checkMeaningMark(c.meaning),
       aboutMethod: c.about === "method" || c.meaning === "learning",
       currentValue: c.currentValue?.trim() || null,
-      acceptance: state
+      acceptance: said
         ? {
-            state,
-            label: resolveGoalAcceptanceLabel(state),
+            state: said,
+            label: resolveGoalAcceptanceLabel(said),
             note: decision?.note?.trim() || null,
             at: decision?.at ?? null,
           }
@@ -506,11 +521,8 @@ export function goalCriterionRows(
           : null,
       judgeable: judge && c.mark === "claimed",
       acceptWithSource: unclaimed && outside,
-      acceptOwn:
-        unclaimed &&
-        !outside &&
-        !isTrackClosed(goal) &&
-        isPersonsOwnCheck(c, goal.workKind),
+      acceptOwn: unclaimed && own,
+      takeBackOwn: judge && own && answered,
       servedBy,
       servedByLabel: servedByLabel(servedBy, locale),
     };

@@ -68,6 +68,9 @@ export const GOAL_VIEW_COPY = {
   /** Accept a check that is the judge's own to answer; the note is theirs to give. */
   acceptOwn: "Accept…",
   acceptOwnAsk: "How do you know? (optional)",
+  /** Take that answer back; the pod asks why. */
+  takeBackOwn: "Take back…",
+  takeBackOwnAsk: "Why is it not so?",
   /** An operation's period (R6): the pod reads it Monday to Monday. */
   period: "This week",
 } as const;

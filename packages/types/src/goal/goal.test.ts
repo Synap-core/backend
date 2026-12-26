@@ -375,6 +375,47 @@ describe("Done when", () => {
     expect(offered({ status: "completed" }, person(JUDGE))).toEqual([]);
   });
 
+  it("their own answer shows its note and may be taken back; a run's pass and a weekly or closed goal's may not", () => {
+    const yes = {
+      decision: "accepted",
+      by: JUDGE,
+      at: "2026-12-26T09:00:00.000Z",
+      note: "Her mail",
+    } as const;
+    const claim = {
+      by: OWNER,
+      sessionId: "s1",
+    } as unknown as GoalCriterionView["claim"];
+    const criteria = [
+      crit("answered", "met", { acceptance: yes }),
+      crit("graded", "met", { acceptance: yes, claim }),
+      crit("ai", "met", { acceptance: yes, check: { kind: "judge" } }),
+      crit("back", "not_started", {
+        acceptance: { ...yes, decision: "changes_asked", note: "Not yet" },
+        acceptanceState: "changes_asked",
+      }),
+    ];
+    const rows = (over: Partial<GoalLike>, viewer: GoalViewer) =>
+      goalCriterionRows(goal({ criteria, ...over }), viewer);
+    const back = (over: Partial<GoalLike>, viewer: GoalViewer) =>
+      rows(over, viewer)
+        .filter((r) => r.takeBackOwn)
+        .map((r) => r.key);
+    expect(back({}, person(JUDGE))).toEqual(["answered"]);
+    expect(back({}, person(OWNER))).toEqual([]);
+    expect(back({}, agent)).toEqual([]);
+    expect(back({ status: "completed" }, person(JUDGE))).toEqual([]);
+    expect(back({ workKind: "operation" }, person(JUDGE))).toEqual([]);
+    expect(rows({}, person(OWNER)).map((r) => r.acceptance?.note)).toEqual([
+      "Her mail",
+      undefined,
+      undefined,
+      "Not yet",
+    ]);
+    // Taken back: it is theirs to answer again.
+    expect(rows({}, person(JUDGE))[3]!.acceptOwn).toBe(true);
+  });
+
   it("an agent holding the judge id is still never offered a judgement (R9)", () => {
     const g = goal({
       participants: [part("p1", OWNER, "owner"), part("p2", AGENT, "judge")],

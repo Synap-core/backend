@@ -321,6 +321,58 @@ describe("a goal's page over the real React Query", () => {
     ]);
   });
 
+  it("their answer is shown with its note and can be taken back, with a reason; a run's pass cannot", async () => {
+    const buttons = (label: string) =>
+      [...host.querySelectorAll("button")].filter(
+        (b) => b.textContent === label
+      );
+    const accepted = {
+      decision: "accepted",
+      by: h.ME,
+      at: "2026-12-26T09:00:00.000Z",
+      note: "Her mail of 3 Dec",
+    };
+    const met = (key: string, over: object) => ({
+      ...criterion(key, "met"),
+      acceptanceState: "accepted",
+      ...over,
+    });
+    h.criteria = [
+      met("a", { acceptance: accepted }),
+      met("b", { claim: { by: h.ME, sessionId: "run", at: accepted.at } }),
+    ];
+    await open();
+    expect(host.textContent).toContain("Her mail of 3 Dec");
+    expect(buttons("Take back…")).toHaveLength(1);
+    await act(async () => buttons("Take back…")[0]!.click());
+    await settle(20);
+    expect(host.textContent).toContain("Why is it not so?");
+    // No reason, no take-back: the pod would refuse it.
+    expect(buttons("Take back")[0]!.disabled).toBe(true);
+    const box = host.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value"
+      )!.set!.call(box, "She meant the first draft");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle(20);
+    await act(async () => buttons("Take back")[0]!.click());
+    await settle(20);
+    expect(h.sent).toEqual([
+      {
+        path: "tracks.acceptCriterion",
+        input: {
+          id: h.GOAL,
+          criterionKey: "a",
+          decision: "changes_asked",
+          note: "She meant the first draft",
+        },
+      },
+    ]);
+  });
+
   it("whether its move can be undone was not read: said, with Try again; never on a goal that did not move", async () => {
     h.criteria = [criterion("a", "claimed")];
     h.moveUnread = true;

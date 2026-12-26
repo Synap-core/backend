@@ -2784,9 +2784,26 @@ describe("what a goal holds (W2) — content, derived marks, acceptance, the clo
       later
     );
     expect((await of("client-confirmed")).mark).toBe("met");
-    // Everything met: the goal closes as met.
+
+    // Taken back, with why: open again, and answered again.
+    await expect(say({ decision: "changes_asked" })).rejects.toMatchObject({
+      message: expect.stringMatching(/needs a note/),
+    });
+    await say({ decision: "changes_asked", note: "She meant the first draft" });
+    expect(await of("client-confirmed")).toMatchObject({
+      acceptanceState: "changes_asked",
+      acceptance: { note: "She meant the first draft" },
+    });
+    expect((await of("client-confirmed")).mark).not.toBe("met");
+
+    // Every other check met, and this answer last: the goal waits for its
+    // verdict, it does not close by itself.
     await grade(run, "ours", "pass", "judge", "model-x", later);
     await say({ criterionKey: "ours" });
+    await say();
+    const all = await view(id);
+    expect(all.criteria.map((c) => c.mark)).toEqual(["met", "met", "met"]);
+    expect(all).toMatchObject({ status: "active", verdict: null });
     await expect(
       setTrackStatus({
         trackId: id,

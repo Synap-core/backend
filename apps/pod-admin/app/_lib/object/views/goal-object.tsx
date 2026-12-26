@@ -967,6 +967,34 @@ function DoneWhen({
   );
 }
 
+/** What the judge is asked before a decision that carries their words. */
+const NOTE_ASKS = {
+  send_back: {
+    label: GOAL_VIEW_COPY.sendBackAsk,
+    decision: "changes_asked",
+    act: "Send back",
+    optional: false,
+  },
+  source: {
+    label: GOAL_VIEW_COPY.sourceAsk,
+    decision: "accepted",
+    act: "Accept",
+    optional: false,
+  },
+  own: {
+    label: GOAL_VIEW_COPY.acceptOwnAsk,
+    decision: "accepted",
+    act: "Accept",
+    optional: true,
+  },
+  take_back: {
+    label: GOAL_VIEW_COPY.takeBackOwnAsk,
+    decision: "changes_asked",
+    act: "Take back",
+    optional: false,
+  },
+} as const;
+
 function CriterionItem({
   row,
   onJudge,
@@ -1006,10 +1034,9 @@ function CriterionItem({
   );
   // The note the judge is writing: sending back (what should change) or
   // accepting an outside decision (who or what decided it) or their own check
-  // (how they know, if they want to say).
-  const [asking, setAsking] = useState<"send_back" | "source" | "own" | null>(
-    null
-  );
+  // (how they know, if they want to say), or taking that answer back (why).
+  const [asking, setAsking] = useState<keyof typeof NOTE_ASKS | null>(null);
+  const ask = asking && NOTE_ASKS[asking];
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const run = async (decision: "accepted" | "changes_asked", text?: string) => {
@@ -1126,6 +1153,7 @@ function CriterionItem({
         </div>
       )}
       {(row.judgeable ||
+        row.takeBackOwn ||
         ((row.acceptWithSource || row.acceptOwn) &&
           !steppedBack &&
           !(work && open))) &&
@@ -1174,19 +1202,23 @@ function CriterionItem({
                 {GOAL_VIEW_COPY.acceptOwn}
               </Button>
             )}
+            {row.takeBackOwn && (
+              <Button
+                size="sm"
+                radius="md"
+                variant="light"
+                onPress={() => setAsking("take_back")}
+              >
+                {GOAL_VIEW_COPY.takeBackOwn}
+              </Button>
+            )}
           </div>
         )}
-      {asking && (
+      {ask && (
         <div className="flex flex-col gap-2">
           <Textarea
             minRows={1}
-            label={
-              asking === "send_back"
-                ? GOAL_VIEW_COPY.sendBackAsk
-                : asking === "own"
-                  ? GOAL_VIEW_COPY.acceptOwnAsk
-                  : GOAL_VIEW_COPY.sourceAsk
-            }
+            label={ask.label}
             value={note}
             onValueChange={setNote}
             autoFocus
@@ -1198,16 +1230,11 @@ function CriterionItem({
               {...(filled
                 ? { color: "primary" as const }
                 : { variant: "flat" as const })}
-              isDisabled={asking !== "own" && !note.trim()}
+              isDisabled={!ask.optional && !note.trim()}
               isLoading={busy}
-              onPress={() =>
-                void run(
-                  asking === "send_back" ? "changes_asked" : "accepted",
-                  note
-                )
-              }
+              onPress={() => void run(ask.decision, note)}
             >
-              {asking === "send_back" ? "Send back" : "Accept"}
+              {ask.act}
             </Button>
             <Button
               size="sm"

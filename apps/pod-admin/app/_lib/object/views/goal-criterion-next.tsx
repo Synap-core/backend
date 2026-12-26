@@ -529,11 +529,11 @@ export function CriterionNext({
         {lead && !settled && act(lead, primary)}
         {source}
         {own}
-        {!lead && !source && !settled && (
+        {!lead && !source && !own && !settled && (
           <Button
             size="sm"
             radius="md"
-            {...look(primary && !own)}
+            {...look(primary)}
             isLoading={pending}
             onPress={() => void startPlain()}
           >
