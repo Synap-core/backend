@@ -3098,6 +3098,7 @@ ALTER TABLE "api_keys" ADD COLUMN IF NOT EXISTS "tool_groups" text[] NOT NULL DE
 ALTER TABLE "api_keys" ADD COLUMN IF NOT EXISTS "worker_served_at" timestamp with time zone;
 ALTER TABLE "api_keys" ADD COLUMN IF NOT EXISTS "worker_served_version" text;
 ALTER TABLE "api_keys" ADD COLUMN IF NOT EXISTS "origin" text;
+ALTER TABLE "api_keys" ADD COLUMN IF NOT EXISTS "oauth_family_id" uuid;
 DO $$ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint WHERE conname = 'api_keys_tool_profile_check'

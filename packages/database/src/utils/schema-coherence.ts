@@ -688,6 +688,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "origin",
     addedBy: "0400_synap_account_key_origin.sql",
   },
+  // Which signed-in browser a pod app's key belongs to (0586): every mint,
+  // refresh and sign-out of a pod app reads it.
+  {
+    table: "api_keys",
+    column: "oauth_family_id",
+    addedBy: "0586_api_keys_oauth_family.sql",
+  },
 
   // api_key_external_users — sub-token mappings (0018)
   {

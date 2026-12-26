@@ -89,6 +89,7 @@ beforeAll(async () => {
       key_type text NOT NULL,
       workspace_id uuid,
       instance_id text,
+      oauth_family_id uuid,
       is_active boolean NOT NULL DEFAULT true,
       revoked_at timestamptz,
       expires_at timestamptz
@@ -382,13 +383,14 @@ describe("which connections still stand", () => {
     userId?: string;
     keyType?: string;
     instanceId?: string | null;
+    familyId?: string | null;
     isActive?: boolean;
     expiresAt?: Date | null;
   }) => {
     const id = randomUUID();
     await pg.query(
-      `INSERT INTO api_keys (id, user_id, key_type, instance_id, is_active, expires_at, revoked_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      `INSERT INTO api_keys (id, user_id, key_type, instance_id, is_active, expires_at, revoked_at, oauth_family_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [
         id,
         over.userId ?? "person-1",
@@ -397,6 +399,7 @@ describe("which connections still stand", () => {
         over.isActive ?? true,
         over.expiresAt ?? null,
         over.isActive === false ? new Date() : null,
+        over.familyId ?? null,
       ]
     );
     return id;
@@ -433,6 +436,31 @@ describe("which connections still stand", () => {
     const live = await liveTicketConnections(db, [rotated, otherSlot, mine], {
       holdsAccess: everyone,
     });
+    expect([...live]).toEqual([rotated]);
+  });
+
+  it("a signed-out browser's key is not kept by the person's other browser (0586)", async () => {
+    const slot = `oauth:https://app.example/client:${randomUUID()}`;
+    const [a, b] = [randomUUID(), randomUUID()];
+    // A signed out: its key is revoked, no successor. B refreshed: a successor.
+    const signedOut = await key({
+      instanceId: slot,
+      familyId: a,
+      isActive: false,
+    });
+    const rotated = await key({
+      instanceId: slot,
+      familyId: b,
+      isActive: false,
+    });
+    await key({ instanceId: slot, familyId: b, expiresAt: hour() });
+    // From before 0586: no family, so no successor can be told to be its own.
+    const unmarked = await key({ instanceId: slot, isActive: false });
+    const live = await liveTicketConnections(
+      db,
+      [signedOut, rotated, unmarked],
+      { holdsAccess: everyone }
+    );
     expect([...live]).toEqual([rotated]);
   });
 
