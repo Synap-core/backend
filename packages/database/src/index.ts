@@ -65,6 +65,7 @@ export * from "./utils/document-content-replaced.js";
 export * from "./utils/document-body-text.js";
 export * from "./utils/entity-project-membership.js";
 export * from "./utils/project-guardrails.js";
+export * from "./utils/place-double.js";
 export * from "./utils/reserved-profile-slugs.js";
 export * from "./utils/agent-place-index.js";
 export * from "./utils/project-twins.js";

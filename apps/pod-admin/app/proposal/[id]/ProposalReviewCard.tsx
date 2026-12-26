@@ -56,6 +56,7 @@ import {
   isItemPackProposal,
   needsIdentityChoice,
   proposalRequesterParts,
+  readPlaceDoubles,
   type ProposalPrincipalView,
   resolveProposalAction,
   type DuplicateItemChoice,
@@ -2018,8 +2019,34 @@ export function ProposalReviewBody({
      object it landed on, live, with the change folded under it), then what
      it turns on, the parts' edges and any record twin still owing a
      choice. The request page and the object page draw the same one. */
+  /* A new project that is the twin of a space, or a space with a project's
+     name: said above the change, while it can still be decided, and only to
+     a person who can see that space (the pod answers per reader). */
+  const doubles = actionable ? readPlaceDoubles(p) : [];
   const nowChange = (
     <>
+      {doubles.map((d) => (
+        <p
+          key={`${d.newName ?? ""}:${d.id}`}
+          role="note"
+          data-place-double={d.why}
+          className="flex items-start gap-2 text-[13px] text-foreground"
+        >
+          <ShieldAlert
+            className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+            aria-hidden
+          />
+          <span>
+            {doubles.length > 1 && d.newName ? `“${d.newName}”: ` : null}
+            {pt(
+              d.why === "doubles_space"
+                ? "review.doublesSpace"
+                : "review.doublesProject",
+              { name: d.name }
+            )}
+          </span>
+        </p>
+      ))}
       <LiveOrChange live={live} hasChange={hasChange}>
         {changeView}
       </LiveOrChange>

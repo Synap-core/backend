@@ -8,7 +8,7 @@
  * every caller THROWS on anything but a clean apply — inside a plan a skipped
  * step is a failed plan.
  *
- *   project  → `projectsRouter.create` / `.update` (as the approver, exactly
+ *   project  → `createProjectGoverned` / `projectsRouter.update` (as the approver, exactly
  *              like the `project/create` executor — the approval IS the human
  *              decision, so the agent gravity gate does not re-run here; it
  *              was surfaced to the reviewer at propose time instead)
@@ -153,23 +153,28 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
 
   return {
     projectCaller: {
-      create: async ({ name, description }) => {
-        const { projectsRouter } = await import("../routers/projects.js");
-        const out = (await projectsRouter.createCaller(routerCtx()).create({
+      create: async ({ name, description, evidenceEntityIds }) => {
+        const { createProjectGoverned } =
+          await import("../services/projects/create-project.js");
+        const out = await createProjectGoverned({
+          userId,
+          workspaceId,
+          door: "trpc",
           name,
           ...(description ? { description } : {}),
-        })) as { status?: string; projectId?: string };
-        if (out.status === "created" && out.projectId) {
+          ...(evidenceEntityIds ? { evidenceEntityIds } : {}),
+          // Who asked stays on the project; the approval already decided.
+          askedByAgentUserId: ctx.proposal.agentUserId,
+        });
+        if (out.status === "created") {
           return { id: out.projectId, linked: false };
         }
         // The door reuses an ACTIVE project of the exact same name. Not this
         // run's row: it is reported `linked` and never compensated.
-        if (out.status === "deduped" && out.projectId) {
+        if (out.status === "deduped") {
           return { id: out.projectId, linked: true };
         }
-        throw new Error(
-          `project "${name}" did not apply (${out.status ?? "no status"})`
-        );
+        throw new Error(`project "${name}" did not apply (${out.status})`);
       },
       setSubject: async ({ projectId, subjectEntityId }) => {
         const { projectsRouter } = await import("../routers/projects.js");

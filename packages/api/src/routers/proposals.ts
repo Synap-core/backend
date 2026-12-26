@@ -213,6 +213,7 @@ import {
   sessionReadableWhere,
 } from "../access/session-visibility.js";
 import { redactUnreadableSessionTargets } from "../services/proposals/session-content-redaction.js";
+import { placeDoublesOf } from "../services/projects/place-double.js";
 import { roleUndoRefusal } from "../services/proposals/role-content-redaction.js";
 import {
   REVIEW_PACKAGES,
@@ -893,7 +894,19 @@ async function approveOneOfMany(args: {
     // whose verb the caller sends (`resolutions`) was chosen, so it
     // may pass.
     const resolution = args.resolution;
-    const pageOnly = proposalPageOnlyReason(proposal);
+    // Asked for THIS person: the request itself never says it. Not checked is
+    // not "no twin": this one item waits, and the sentence tells nothing.
+    const placeDoubles = await placeDoublesOf(db, proposal, userId).catch(
+      (err: unknown) => {
+        logger.warn({ err, proposalId }, "batch approve: twin NOT checked");
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This could not be checked just now. Open it to approve it.",
+          cause: { reasonCode: PAGE_ONLY_REASON_CODE },
+        });
+      }
+    );
+    const pageOnly = proposalPageOnlyReason({ ...proposal, placeDoubles });
     // An item that acts on its own may pass when bound to the revision the
     // person saw (session page, "Approve all": decision d3bf0b7b). A twin
     // still waits for the person's choice: that is input, not an approval.
