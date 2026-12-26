@@ -8,6 +8,7 @@ import {
   and,
   isNull,
   entities,
+  entityFacets,
   links,
   workspaces,
   getWorkspaceMembership,
@@ -40,6 +41,7 @@ import { completeKnowledgeProposalProperties } from "../../../services/proposals
 import {
   readEntityUndoSnapshot,
   stampEntityUpdate,
+  stampFacetUpdate,
 } from "../../../services/proposals/stamp-materialized.js";
 import {
   applyEntityMerge,
@@ -1423,7 +1425,13 @@ export function registerEntityExecutors(): void {
         ...(wsId ? { workspaceId: wsId } : {}),
         workspaceRole,
       } as unknown as Context);
-      await entityCaller.updateFacet({
+      const readRole = () =>
+        db.query.entityFacets.findFirst({
+          where: eq(entityFacets.id, facetId),
+          columns: { entityId: true, properties: true },
+        });
+      const undoBefore = await readRole();
+      const done = await entityCaller.updateFacet({
         facetId,
         status: innerData.status as string | undefined,
         properties: innerData.properties as Record<string, unknown> | undefined,
@@ -1432,15 +1440,35 @@ export function registerEntityExecutors(): void {
         source: "system",
       });
 
-      await transitionProposal(db, {
+      const approved = {
         to: ProposalStatus.APPROVED,
         set: {
           reviewedBy: userId,
           reviewedAt: new Date(),
           updatedAt: new Date(),
         },
-        where: eq(proposals.id, input.proposalId),
-      });
+      };
+      const undoAfter =
+        done.status === "updated" && innerData.status == null
+          ? await readRole()
+          : undefined;
+      if (undoBefore && undoAfter) {
+        // One statement: the status flip and the undo record land together.
+        await stampFacetUpdate({
+          proposalId: input.proposalId,
+          entityId: undoAfter.entityId,
+          facetId,
+          before: undoBefore.properties,
+          after: undoAfter.properties,
+          baseData: (proposal.data ?? null) as Record<string, unknown> | null,
+          transition: approved,
+        });
+      } else {
+        await transitionProposal(db, {
+          ...approved,
+          where: eq(proposals.id, input.proposalId),
+        });
+      }
 
       // Report to IS telemetry (fire-and-forget — never blocks)
       reportApproved(deps, proposal, input.proposalId);

@@ -19419,6 +19419,11 @@ export interface CurrentHold extends Required<HoldSubjectRef> {
  */
 export interface EntityPropertyDiff {
 	entityId: string;
+	/**
+	 * The keys are a ROLE's (this `entity_facets` row, worn by `entityId`), not
+	 * the record's own. Such a diff carries properties only.
+	 */
+	facetId?: string;
 	/** Prior value of every changed key that EXISTED before the merge. */
 	before: Record<string, unknown>;
 	/** Value the merge wrote, for every changed key. */
@@ -25161,6 +25166,8 @@ export type RevertTarget = {
 	/** Prior value (ignored when `absentBefore`). */
 	before: unknown;
 	entityId: string;
+	/** The key is this role's (`entity_facets`), not the record's own. */
+	facetId?: string;
 	key: string;
 	kind: "property";
 }
@@ -57249,6 +57256,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					bodyDocumentId?: string;
 					bodyDocumentIdBefore?: string | null;
 					entityId: string;
+					facetId?: string;
 					fields?: {
 						after: Partial<Record<EntityDiffField, string | null>>;
 						before: Partial<Record<EntityDiffField, string | null>>;

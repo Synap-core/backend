@@ -48,6 +48,8 @@ import {
   moveHoldInputShape,
 } from "../../services/lifecycle/hold-input.js";
 import { moveFactsWithoutMoveMessage } from "@synap-core/types/lifecycle";
+import { createLogger } from "@synap-core/core";
+import { stampFacetUpdate } from "../../services/proposals/stamp-materialized.js";
 import { canWriteFacet } from "../../utils/facet-write-gate.js";
 import { mayWorkOnRecord } from "../../utils/record-write-rule.js";
 import { readOnlyRoleReason } from "../../utils/read-only-words.js";
@@ -58,6 +60,8 @@ import {
   FACET_SOURCE_ENUM,
   AUTOMATION_CONTEXT_INPUT,
 } from "./helpers.js";
+
+const logger = createLogger({ module: "entities-facets" });
 
 /**
  * A role write is bounded by the calling key's grant where the ROLE lives,
@@ -763,7 +767,13 @@ export const facetProcs = {
         };
       }
 
-      // 3. Write
+      // 3. Write. Read around it for the undo record: `existing` was read
+      // before the gate, so another change could have landed since.
+      const receiptId =
+        "granted" in perm ? perm.autoApprovedProposalId : undefined;
+      const undoBefore = receiptId
+        ? await facetRepo.getById(input.facetId)
+        : null;
       const facet = await facetRepo.update(
         input.facetId,
         {
@@ -774,6 +784,30 @@ export const facetProcs = {
         ctx.userId,
         existing.userId
       );
+
+      // Only a change of fields: undo does not restore a role's status. A role
+      // with a lifecycle had its status moved above, under a record of its own,
+      // and `undoBefore` is read after that; without one, a write that set a
+      // status too stays unstamped, and revert says so.
+      if (receiptId && undoBefore && input.status === undefined) {
+        // Best-effort: the write is committed; a failed stamp leaves the
+        // receipt unstamped (revert then fails loud), never fails the write.
+        try {
+          await stampFacetUpdate({
+            proposalId: receiptId,
+            entityId: existing.entityId,
+            facetId: facet.id,
+            before: undoBefore.properties,
+            after: facet.properties,
+            database: await getDb(),
+          });
+        } catch (err) {
+          logger.error(
+            { err, proposalId: receiptId, facetId: facet.id },
+            "[entities.updateFacet] undo record NOT stamped: this change cannot be undone"
+          );
+        }
+      }
 
       // 4. .completed + emit
       await auditLog({
