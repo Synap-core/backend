@@ -1,0 +1,41 @@
+/**
+ * The same trial on a pod made before the pod kept what a template gave: Client work, Money and Brand.
+ * See `madeBefore` in `template-edits/trial.ts`.
+ */
+import { vi } from "vitest";
+
+vi.mock("../../../../packages/database/dist/client-pg.js", async () =>
+  (await import("./template-edits/pod-database.js")).clientPgModule()
+);
+vi.mock("../../../../packages/database/src/client-pg.js", async () =>
+  (await import("./template-edits/pod-database.js")).clientPgModule()
+);
+vi.mock("@synap/api", () => import("../../../../packages/api/src/index.js"));
+vi.mock("@synap/jobs", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({ send: async () => undefined }),
+}));
+// The queue itself: every worker's `getBoss` is this one.
+vi.mock("../../../../packages/events/dist/boss.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () =>
+    new Proxy(
+      {},
+      { get: (_t, k) => (k === "then" ? undefined : async () => null) }
+    ),
+}));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => undefined,
+}));
+vi.mock(
+  "../../../../packages/api/src/utils/chat-realtime-broadcast.js",
+  () => ({
+    emitChatEvent: () => undefined,
+  })
+);
+
+import { ROWS_WORK, WHOLE_SPACE_RED_WORK } from "./template-edits/edits.js";
+import { trial } from "./template-edits/trial.js";
+
+trial(ROWS_WORK, WHOLE_SPACE_RED_WORK, { madeBefore: true });
