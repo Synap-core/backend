@@ -1472,6 +1472,212 @@ describe("an open goal's counts are measured again, and only a change is written
 const verdictsOf = async (w: { sessionId: string }) =>
   (await gradesOf(w.sessionId)).map((g) => g.verdict);
 
+describe("time alone never makes a met check fall", () => {
+  /** "2 invoices are paid", with no period of its own unless `days`. */
+  const twoPaid = (t: string, days?: number) => {
+    const c = atLeastPaid(t, 2);
+    const { windowDays: _asked, ...params } = c.check.params.params;
+    return {
+      ...c,
+      check: {
+        ...c.check,
+        params: {
+          ...c.check.params,
+          params: days ? { ...params, windowDays: days } : params,
+        },
+      },
+    } as Check;
+  };
+  const daysBack = (n: number) =>
+    new Date(Date.now() - n * 86_400_000).toISOString();
+  /** Two paid 5 days before the check was met, `metDaysAgo` days ago. */
+  async function metGoal(
+    metDaysAgo: number,
+    o: { days?: number; oneSpace?: boolean; status?: string } = {}
+  ) {
+    const w = await work(
+      (t) => [twoPaid(t, o.days)],
+      o.status ? { status: o.status, runStatus: "closed" } : {}
+    );
+    const paid = [
+      await record(w.projectId, B, "paid"),
+      await record(w.projectId, B, "paid"),
+    ];
+    await q(`update entities set created_at = $3 where id in ($1, $2)`, [
+      ...paid,
+      daysBack(metDaysAgo + 5),
+    ]);
+    const check = twoPaid(w.trackId, o.days);
+    await q(
+      `insert into session_evaluations (id, session_id, user_id, workspace_id, criterion_key, criterion, attempt, verdict, evaluator_kind, evaluator_id, evidence, created_at)
+       values (gen_random_uuid(), $1, $2, $3, 'paid', $4::jsonb, 1, 'pass', 'capability', 'measure.check', $5::jsonb, $6)`,
+      [
+        w.sessionId,
+        OWNER,
+        A,
+        JSON.stringify({ statement: check.statement, check: check.check }),
+        JSON.stringify({
+          result: {
+            value: 2,
+            threshold: 2,
+            comparator: "gte",
+            op: "lifecycle.board",
+            ...(o.oneSpace ? {} : { scope: "project" }),
+          },
+        }),
+        daysBack(metDaysAgo),
+      ]
+    );
+    return { ...w, paid };
+  }
+  const hour = async () => {
+    const out = await sweepGoalLoops();
+    await deliver();
+    return out.failed;
+  };
+  const told = () => h.notices.filter((n) => n.type === "track.recounted");
+  /** Two hours more change nothing: a pass the sweep wrote moves no window. */
+  async function staysSo(w: { sessionId: string }) {
+    const [grades, notices] = [await verdictsOf(w), told().length];
+    expect(await hour()).toBe(0);
+    expect(await hour()).toBe(0);
+    expect(await verdictsOf(w)).toEqual(grades);
+    expect(told()).toHaveLength(notices);
+  }
+
+  it.each([60, 400])(
+    "met %i days ago, nothing changed: no grade, nobody told",
+    async (days) => {
+      const w = await metGoal(days);
+      expect(await hour()).toBe(0);
+      expect(await verdictsOf(w)).toEqual(["pass"]);
+      expect(told()).toEqual([]);
+      await staysSo(w);
+    }
+  );
+
+  it("met 60 days ago by an older pod's count: counted again, still met, nobody told", async () => {
+    const w = await metGoal(60, { oneSpace: true });
+    expect(await hour()).toBe(0);
+    expect(await verdictsOf(w)).toEqual(["pass", "pass"]);
+    expect(told()).toEqual([]);
+    await staysSo(w);
+  });
+
+  it("a run graded it not met only because the 30 days were over: met again, nobody told", async () => {
+    const w = await metGoal(60);
+    await q(
+      `insert into session_evaluations (id, session_id, user_id, workspace_id, criterion_key, criterion, attempt, verdict, evaluator_kind, evaluator_id, evidence, created_at)
+       select gen_random_uuid(), session_id, user_id, workspace_id, criterion_key, criterion, 2, 'fail', evaluator_kind, evaluator_id, evidence, $2 from session_evaluations where session_id = $1`,
+      [w.sessionId, daysBack(1)]
+    );
+    expect(await hour()).toBe(0);
+    expect(await verdictsOf(w)).toEqual(["pass", "fail", "pass"]);
+    expect(told()).toEqual([]);
+    await staysSo(w);
+  });
+
+  it("a paid one the run's owner may not read does not turn it into 'not measured' by time", async () => {
+    const w = await metGoal(60);
+    await record(w.projectId, C, "paid");
+    expect(await hour()).toBe(0);
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    expect(told()).toEqual([]);
+    await staysSo(w);
+  });
+
+  it("'at most' is never counted over a longer time", async () => {
+    const atMost = (t: string) => {
+      const c = twoPaid(t);
+      return {
+        ...c,
+        check: {
+          ...c.check,
+          params: { ...c.check.params, threshold: 1, comparator: "lte" },
+        },
+      } as Check;
+    };
+    const w = await work((t) => [atMost(t)]);
+    await evaluate(w);
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    await q(
+      `update session_evaluations set created_at = $2 where session_id = $1`,
+      [w.sessionId, daysBack(60)]
+    );
+    const older = await record(w.projectId, B, "paid");
+    await q(`update entities set created_at = $2 where id = $1`, [
+      older,
+      daysBack(50),
+    ]);
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, B, "paid");
+    expect(await hour()).toBe(0);
+    expect((told()[0]!.data as { lines: string }).lines).toContain("now 2;");
+  });
+
+  it("a goal reached 60 days ago by an older pod's count: nobody told", async () => {
+    const w = await metGoal(60, { oneSpace: true, status: "completed" });
+    expect(await hour()).toBe(0);
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    expect(told()).toEqual([]);
+    await staysSo(w);
+  });
+
+  it.each([
+    [3, "moved back"],
+    [40, "moved back"],
+    [3, "deleted"],
+    [40, "deleted"],
+  ] as const)(
+    "%i days after, one is %s: it falls, told once with what still stands; paid again: met again",
+    async (days, how) => {
+      const w = await metGoal(days);
+      // From before the goal's window: it never fills the empty place.
+      const old = await record(w.projectId, B, "paid");
+      await q(`update entities set created_at = $2 where id = $1`, [
+        old,
+        daysBack(days + 200),
+      ]);
+      const lost = w.paid[0]!;
+      await q(
+        how === "deleted"
+          ? `update entities set deleted_at = now() where id = $1`
+          : `update entities set status = 'sent' where id = $1`,
+        [lost]
+      );
+      expect(await hour()).toBe(0);
+      expect(await verdictsOf(w)).toEqual(["pass", "fail"]);
+      expect(told()).toHaveLength(1);
+      expect((told()[0]!.data as { lines: string }).lines).toContain("now 1;");
+      expect(await hour()).toBe(0);
+      expect(told()).toHaveLength(1);
+
+      await q(
+        `update entities set status = 'paid', deleted_at = null where id = $1`,
+        [lost]
+      );
+      expect(await hour()).toBe(0);
+      expect(await verdictsOf(w)).toEqual(["pass", "fail", "pass"]);
+      expect(told()).toHaveLength(1);
+      await staysSo(w);
+    }
+  );
+
+  it("a check that names its own period falls with it", async () => {
+    const w = await metGoal(10, { days: 7 });
+    expect(await hour()).toBe(0);
+    expect(await verdictsOf(w)).toEqual(["pass", "fail"]);
+    expect(told()).toHaveLength(1);
+  });
+
+  it("a goal already reached is left alone, however long ago", async () => {
+    const w = await metGoal(400, { status: "completed" });
+    expect(await hour()).toBe(0);
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    expect(told()).toEqual([]);
+  });
+});
+
 describe("what a person decided on the goal is not changed by the recount", () => {
   /** The goal asks it in other words than the run did: a pass is a claim. */
   async function goalWith(

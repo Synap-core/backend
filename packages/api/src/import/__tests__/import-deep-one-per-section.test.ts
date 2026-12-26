@@ -44,7 +44,7 @@ const run = async (body: string, entities: unknown[]) => {
   const made = (out.operations as unknown as Op[])
     .filter((o) => o.op === "create_entity" && o.ref !== "src0")
     .map((o) => o.title);
-  return { made, folded: out.stats.extractedDropped["restates-note"] };
+  return { made, folded: out.stats.extractedDropped["section-limit"] };
 };
 
 const FORCES = [

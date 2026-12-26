@@ -83,6 +83,8 @@ export interface UnmetCriterionAtClose {
   verdict: "fail" | "unmeasured";
   /** Its automatic checks are spent: only a `reason` closes over it. */
   checksSpent?: true;
+  /** The name its evidence goes under, when that is not its key. */
+  evidenceName?: string;
 }
 
 /** A required deliverable that is not done. */
@@ -215,7 +217,7 @@ export function openRequiredWork(args: {
     key: string;
     statement: string;
     required?: boolean;
-    check?: { kind?: string };
+    check?: { kind?: string; evidenceKey?: string };
     outputKey?: string;
   }>;
   latest: ReadonlyArray<{
@@ -277,7 +279,13 @@ export function openRequiredWork(args: {
       key: c.key,
       statement: c.statement,
       verdict: current?.verdict === "fail" ? "fail" : "unmeasured",
-      ...(args.agentMovable.has(c.key) ? {} : { checksSpent: true as const }),
+      ...(!args.agentMovable.has(c.key)
+        ? { checksSpent: true as const }
+        : c.check?.kind === "evidence" &&
+            c.check.evidenceKey &&
+            c.check.evidenceKey !== c.key
+          ? { evidenceName: c.check.evidenceKey }
+          : {}),
     });
   }
 
@@ -345,6 +353,9 @@ export function hasWaiting(w: NotDoneAtClose): boolean {
   return w.waiting.criteria.length > 0 || w.waiting.outcomes.length > 0;
 }
 
+const keyWithEvidenceName = (c: UnmetCriterionAtClose): string =>
+  c.evidenceName ? `${c.key} (evidence: "${c.evidenceName}")` : c.key;
+
 /**
  * What an agent that just had its work graded is told about the close. An
  * agent read "required unmet: 1", the person's own check, and left five
@@ -352,7 +363,10 @@ export function hasWaiting(w: NotDoneAtClose): boolean {
  */
 export function closeLine(w: NotDoneAtClose): string {
   const waiting = describeWaiting(w.waiting);
-  const held = closedNotDoneItems(w);
+  const held = closedNotDoneItems({
+    ...w,
+    criteria: w.criteria.map((c) => ({ ...c, key: keyWithEvidenceName(c) })),
+  });
   return (
     (held
       ? `Holds your close: ${held}.`
@@ -547,7 +561,7 @@ export function notDoneAtCloseError(
     items
       .map(
         (c) =>
-          `${c.key} (${c.verdict === "fail" ? "failed" : "not graded"}): "${clip(c.statement)}"`
+          `${keyWithEvidenceName(c)} (${c.verdict === "fail" ? "failed" : "not graded"}): "${clip(c.statement)}"`
       )
       .join("; ");
   const checkable = work.criteria.filter((c) => !c.checksSpent);

@@ -67,6 +67,31 @@ describe("openRequiredWork", () => {
     expect(w.outcomes.map((o) => o.key)).toEqual(["tests"]);
   });
 
+  it("the refusal names what a check's evidence goes under, where it is not its key", () => {
+    const evidence = (key: string, evidenceKey: string) => ({
+      key,
+      statement: key,
+      check: { kind: "evidence", evidenceKey },
+    });
+    const work = openRequiredWork({
+      criteria: [
+        evidence("payment-matched", "payment-reference"),
+        evidence("invoice", "invoice"),
+        evidence("spent", "other-name"),
+      ],
+      latest: [],
+      agentMovable: new Set(["payment-matched", "invoice"]),
+      expectedOutputs: [],
+    });
+    const { message } = notDoneAtCloseError(work);
+    expect(message).toContain(
+      'payment-matched (evidence: "payment-reference") (not graded)'
+    );
+    expect(message).toContain("invoice (not graded)");
+    // Its tries are spent: no evidence is asked for any more.
+    expect(message).not.toContain("other-name");
+  });
+
   it("a check's grade card is that check: it waits on the person, never holds", () => {
     const work = openRequiredWork({
       criteria: [{ ...criterion, check: { kind: "human" } }],

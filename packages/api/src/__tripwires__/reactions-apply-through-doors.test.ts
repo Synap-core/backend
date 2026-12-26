@@ -21,6 +21,10 @@
  * file that declares one, and the reactor's worker, must hold no raw
  * write (`.update(`, `.delete(`, `UPDATE …`, `DELETE FROM`) and its effect
  * must call one of the status doors. Comments are stripped first.
+ *
+ * NOT covered: an INSERT. Effects legitimately insert (a document section, a
+ * wait, a notification), so the scan does not look for `.insert(` or
+ * `INSERT INTO`: an effect that inserts a row is not flagged.
  */
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -93,7 +97,17 @@ const DOORS = [
   // S4's act: the asks merged into one that ended, through the answer doors
   // (`answerSessionSlot`, `attestSessionSlot`) and the slot door.
   "settleMergedAsks",
-  // ── W1 S4 ──
+  // ── The proposal acts ──
+  // A decided proposal's bell rows: THE bell-settle door (tripwire
+  // `proposal-settle-one-caller`, `mark-proposal-notifications-actioned.ts`).
+  "markProposalNotificationsActioned",
+  // The proposals a move made moot: THE retire rule, which expires them
+  // through the proposal door (`transitionProposal`).
+  "retireProposalsSatisfiedBy",
+  // A declined import run: its close through the close door
+  // (`completeFocusSession` → `setSessionStatus`).
+  "closeDeclinedImportRun",
+  // ── The notice and access acts ──
   // The needs-you push: the producer, then THE notification door.
   "pushNeedsYouRaised",
   // THE blocks door (`session-blocks.ts`).
@@ -103,7 +117,7 @@ const DOORS = [
   "unblockAfterEntityDelivered",
   // The criteria, grade-card and evidence doors (never a verdict).
   "recheckAnsweredTarget",
-  // W1 S3. Grade an ended run: a pg-boss job send, nothing written here.
+  // What a session's end owes. Grade an ended run: a pg-boss job send, nothing written here.
   "enqueueEndedRunGrade",
   // A goal counted again after an approval: a pg-boss job send too.
   "enqueueGoalCount",

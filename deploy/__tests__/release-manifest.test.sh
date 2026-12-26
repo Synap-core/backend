@@ -174,7 +174,7 @@ PY
 # it. These are the promises that make that safe for every OTHER pod. What it
 # reads is the workflow's text and expressions, not a run: it cannot tell
 # whether GitHub evaluates them as intended (that is the first real run's job).
-python3 - "$HERE/.github/workflows/docker-publish.yml" <<'PY' && ok "docker-publish.yml: per-commit fast release = CI's main push runs only, nightly-fast (no reviewer), never the Control Plane, one at a time" || { bad "docker-publish.yml broke a per-commit release promise (see above)"; }
+python3 - "$HERE/.github/workflows/docker-publish.yml" <<'PY' && ok "docker-publish.yml: per-commit fast release = CI's main push runs only, nightly-fast (no reviewer), only the Control Plane's fast door, one at a time" || { bad "docker-publish.yml broke a per-commit release promise (see above)"; }
 import sys, re, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
 jobs = wf["jobs"]; on = wf.get("on", wf.get(True, {})); fails = []
@@ -194,6 +194,20 @@ need(pick and "--commit" in str(pick[0].get("run", "")) and "workflow_run" in st
 cp_if = str(jobs.get("notify-control-plane", {}).get("if", ""))
 need("github.event_name != 'workflow_run'" in cp_if and "github.event_name != 'schedule'" in cp_if,
      f"notify-control-plane can run for an automatic fast release (if: {cp_if!r})")
+# The fast-only door (lab pods, never isLatest): automatic releases only.
+fast = jobs.get("notify-control-plane-fast", {})
+fast_if = " ".join(str(fast.get("if", "")).split())
+need(fast_if == "(github.event_name == 'workflow_run' || github.event_name == 'schedule') && needs.publish-release.outputs.release_id != ''",
+     f"notify-control-plane-fast is not limited to a published automatic release (if: {fast_if!r})")
+fast_run = " ".join(str(s.get("run", "")) for s in fast.get("steps", []))
+need(re.findall(r"/webhooks/[a-z-]+", fast_run) == ["/webhooks/github-fast"],
+     "notify-control-plane-fast does not post to /webhooks/github-fast only")
+need(fast.get("steps") and all(s.get("continue-on-error") is True for s in fast["steps"]),
+     "a failed fast notice would fail the publish run")
+need("publish-release" in (fast.get("needs") or []),
+     "notify-control-plane-fast does not wait for publish-release (its release_id would be empty: it never runs)")
+need(any("needs.publish-release.outputs.release_id" in str((st.get("env") or {}).get("RELEASE_ID", "")) for st in fast.get("steps", [])),
+     "notify-control-plane-fast does not send the published release's tag (RELEASE_ID)")
 auto = "(github.event_name == 'schedule' || github.event_name == 'workflow_run')"
 for j in ("release-checks", "build-and-push-backend-api", "build-and-push-pod-agent", "build-and-push-pod-admin"):
     need(f"{auto} && needs.ci-gate.outputs.build == 'true'" in str(jobs.get(j, {}).get("if", "")),

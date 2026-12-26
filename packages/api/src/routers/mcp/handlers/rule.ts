@@ -344,7 +344,9 @@ export const ruleHandlers = {
       await stampStandingServed({
         agentUserId,
         channel: standingChannelOf(getRequestClientName()),
-        version: standing.version,
+        // A block straight from standingBlockFor always carries its version;
+        // only withoutPersonalityWords drops it.
+        version: standing.version!,
       });
     }
     return ok({ standing });

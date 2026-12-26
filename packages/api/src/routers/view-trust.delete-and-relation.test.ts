@@ -20,8 +20,11 @@ const h = vi.hoisted(() => {
   const SRC = "00000000-0000-4000-8000-000000000001";
   const TGT = "00000000-0000-4000-8000-000000000002";
   const WS = "00000000-0000-4000-8000-000000000010";
+  // The caller's own record: in no space, only its owner decides about it.
+  const USER = "00000000-0000-4000-8000-0000000000aa";
   const findFirst = vi.fn(async () => ({
     id: SRC,
+    userId: USER,
     workspaceId: null,
     correlationId: null,
   }));
@@ -37,6 +40,7 @@ const h = vi.hoisted(() => {
     },
   };
   return {
+    USER,
     database,
     getDb: vi.fn(async () => database),
     checkPermission: vi.fn(),
@@ -79,7 +83,7 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 import { relationsRouter } from "./relations.js";
 import { entitiesRouter } from "./entities.js";
 
-const USER = "00000000-0000-4000-8000-0000000000aa";
+const USER = h.USER;
 const SRC = "00000000-0000-4000-8000-000000000001";
 const TGT = "00000000-0000-4000-8000-000000000002";
 const WS = "00000000-0000-4000-8000-000000000010";
