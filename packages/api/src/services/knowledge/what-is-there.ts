@@ -219,6 +219,7 @@ async function countHeld(userId: string) {
   // space, and only these are ever named.
   const spaces = await listSpaceCandidates(userId);
   const nameOf = new Map(spaces.map((s) => [s.workspaceId, s.name]));
+  nameOf.set("00000000-0000-4000-8000-00000000000f", "wider");
   const [kinds, roles] = await Promise.all([
     loadEntityUsage({
       userId,
