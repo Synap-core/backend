@@ -82,6 +82,7 @@ import {
 } from "../../../_lib/object/views/proposed-sweep";
 import type { UndecidableRequest } from "../../../_lib/request/cannot-decide";
 import { readableError } from "../../../../lib/format";
+import { releaseFactsOf, type ReleaseFacts } from "./review-release";
 import type { DoorContext } from "../../../_lib/needs-you/door-route";
 
 export { isRemoval };
@@ -204,6 +205,8 @@ export interface ProposalFacts {
   subjectUserId?: string | null;
   workspaceName?: string | null;
   data?: unknown;
+  /** What it is the twin of, as the pod answers this reader. */
+  placeDoubles?: readonly unknown[] | null;
   /** The request payload (`request.data`), where an entity proposal names its kind. */
   requestData?: unknown;
   /** Its fate on silence, as the pod stamps it: when it ends unanswered. */
@@ -274,6 +277,23 @@ export interface ReviewRow {
   sessionId: string | null;
   /** That session's name. */
   sessionTitle: string | null;
+  /**
+   * The project the row's work belongs to: the session's project, or a
+   * project source the pod named. Null when it has none (or the pod did not
+   * say): "No project".
+   */
+  projectId: string | null;
+  /**
+   * That project's name as the POD named it on the signal (a source it only
+   * sets for a project the viewer can read), else null: the page names it
+   * from the viewer's own projects read, or not at all.
+   */
+  projectName: string | null;
+  /**
+   * A Releases row's facts (`review-release.ts`): step, repo, branch or
+   * target, commit and its link, the gate result. Absent on any other row.
+   */
+  release?: ReleaseFacts | null;
   /** The ONE agent that asked (the pod's `by`), when there is one. */
   agent: { id: string; label: string } | null;
   /** Object kind for the noun chip + icon (`agent`, `issuer`, `track`…). */
@@ -444,6 +464,8 @@ type RowShape = Omit<
   | "package"
   | "sessionId"
   | "sessionTitle"
+  | "projectId"
+  | "projectName"
   | "agent"
   | "title"
   | "occurredAt"
@@ -528,6 +550,7 @@ function proposalRow(
       )
     ),
     detail: sampleId ? { kind: "proposal", proposalId: sampleId } : null,
+    release: sample ? releaseFactsOf(sample) : null,
     // One request (never a cluster: its members may be about other objects).
     objectHref:
       sample && members?.length === 1 && members[0] === sampleId
@@ -666,6 +689,8 @@ export function reviewRows(
     const expiresAt =
       proposalExpiresAt(occurredAt, s.lifetimeHours) ?? shape.expiresAt;
     const expired = proposalLapsed(expiresAt, now);
+    const projectSource = s.source?.kind === "project" ? s.source : null;
+    const projectId = s.sessionProjectId || projectSource?.id || null;
     return {
       ...shape,
       ...(expired
@@ -682,6 +707,11 @@ export function reviewRows(
       package: packageOf(s, facts),
       sessionId,
       sessionTitle,
+      projectId,
+      projectName:
+        projectId && projectSource?.id === projectId
+          ? projectSource.label.trim() || null
+          : null,
       agent: s.by?.id && s.by.label ? { id: s.by.id, label: s.by.label } : null,
       title: shape.title ?? s.title,
       occurredAt,
@@ -824,6 +854,57 @@ export function agentGroups(rows: readonly ReviewRow[]): RowGroup[] {
   return groupBy(rows, (r) =>
     r.agent ? { id: r.agent.id, title: r.agent.label } : null
   );
+}
+
+/** A block of rows under one project (or none). */
+export interface ProjectGroup extends RowGroup {
+  /**
+   * The name is one this viewer may read: a section with an id and no
+   * readable name is drawn as "Another project", with no name and no door.
+   */
+  named: boolean;
+}
+
+/**
+ * Rows by PROJECT ("Group by Project"): one block per project, in the
+ * server's newest-first order, the rows with no project LAST. `names` is the
+ * viewer's own projects read (`projects.list`, their visibility): a project
+ * the viewer cannot read is never named here, whatever a row carries; a
+ * name the pod itself put on the signal (a source it only sets for a project
+ * the viewer can read) is used when the read lacks it. `null` = the read has
+ * not answered (loading or failed): no project is named from it.
+ */
+export function projectGroups(
+  rows: readonly ReviewRow[],
+  names: ReadonlyMap<string, string> | null
+): ProjectGroup[] {
+  return groupBy(rows, (r) =>
+    r.projectId
+      ? {
+          id: r.projectId,
+          title: names?.get(r.projectId)?.trim() || r.projectName || null,
+        }
+      : null
+  ).map((g) => ({ ...g, named: g.id === null || g.title !== null }));
+}
+
+/**
+ * What a page-level or per-project "Approve all" takes: every row the sweep
+ * rule takes (`sweep` + `batchIds`), with NO cap of its own: the sweep sends
+ * them in calls of `PROPOSAL_BATCH_MAX` (`runSweep`), each id bound to its
+ * revision. `left` is how many rows it does not take.
+ */
+export function sweepAllOf(rows: readonly ReviewRow[]): {
+  rows: ReviewRow[];
+  proposalIds: string[];
+  left: number;
+} {
+  const picked = rows.filter((r) => r.sweep && r.batchIds);
+  return {
+    rows: picked,
+    proposalIds: picked.flatMap((r) => r.batchIds ?? []),
+    left: rows.length - picked.length,
+  };
 }
 
 /**

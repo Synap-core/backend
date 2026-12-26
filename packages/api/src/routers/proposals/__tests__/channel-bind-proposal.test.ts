@@ -227,7 +227,8 @@ describe("(c) client-comms immutability is preserved through the bind path", () 
 describe("(d) POST /channels eager mint: null context is unbound + idempotent", () => {
   const src = readSrc("routers/hub-protocol/rest/channels.ts");
   const start = src.indexOf('app.post("/channels"');
-  const handler = src.slice(start, start + 3600);
+  // The whole handler, up to the next route.
+  const handler = src.slice(start, src.indexOf("\n  app.", start + 1));
 
   it("does NOT require contextObjectId (only externalSource + externalChannelId)", () => {
     expect(start).toBeGreaterThan(-1);

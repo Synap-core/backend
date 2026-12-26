@@ -11,6 +11,20 @@
  * So a comment always shows in the channel, and the rail is a filtered view of
  * that channel (`listObjectComments`).
  *
+ * SESSION SCREEN COMMENTS (founder decision a918b09c, 26 Dec 2026): a comment
+ * the person makes on a SCREEN (a local-pack render, a preview) while a work
+ * session runs carries a `session` anchor (`SessionAnchorSchema`: the session
+ * and what was on screen) and lives in THAT SESSION'S OWN ROOM, never a second
+ * room. Its floors are the session's: writing and listing need READ access to
+ * the session (`sessionReadableWhere`: the owner, a human roster seat on a
+ * human door, a scoped key's grant ANDed in) and the room's visibility; the
+ * room is minted only for the session's owner; resolving is the thread's
+ * author's or the session owner's act. The session room also holds proposal
+ * and slot threads: the listing filters on `anchor->>'kind' = 'session'`. An
+ * owner's comment wakes the session's agent through the change feed
+ * (`owner_message` + `comment`, session-changes.ts); `postComment` never
+ * starts an intelligence-service turn.
+ *
  * Floors (founder decision V2): WRITING a comment needs READ access to the
  * object (the Google model: a viewer may comment). RESOLVING needs the root's
  * author or a person who may EDIT the object — and it is a human act: an
@@ -79,7 +93,10 @@ import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import {
   canUserSeeChannel,
   isObjectRoomType,
+  SESSION_ROOM_CONTEXT_TYPE,
 } from "../../utils/channel-visibility.js";
+import { sessionReadableWhere } from "../../access/session-visibility.js";
+import { ensureSessionChannel } from "../focus-sessions/ensure-session-channel.js";
 import {
   canEditDocument,
   loadReadableDocument,
@@ -89,9 +106,12 @@ import { extractHumanMentionHandles } from "../../utils/agent-handles.js";
 import { handleCandidatesFor } from "../../routers/channels/helpers.js";
 import {
   anchorObjectRef,
+  CommentDoorAnchorSchema,
   ObjectCommentAnchorSchema,
+  readCommentAnchor,
+  type CommentDoorAnchor,
   type ObjectCommentAnchor,
-} from "../../utils/message-anchor.js";
+} from "@synap-core/types/comment-anchor";
 import {
   assertObjectReadable,
   ensureObjectChannelFor,
@@ -115,13 +135,85 @@ const PREVIEW_MAX = 140;
 
 type MessageRow = typeof messages.$inferSelect;
 
+/** What a thread is about: an object (its room), or a work session (its room). */
+export type CommentTarget = ObjectRef | { type: "session"; id: string };
+
+/** A session refusal: missing and not-yours are the same NOT_FOUND. */
+const sessionNotFound = (reasonCode: string, message = "Session not found") =>
+  new TRPCError({ code: "NOT_FOUND", message, cause: { reasonCode } });
+
+interface ReadableSession {
+  id: string;
+  userId: string;
+  channelId: string | null;
+  workspaceId: string | null;
+}
+
+/**
+ * The session as `userId` may READ it — the one session read predicate
+ * (`sessionReadableWhere`: the owner; with `roster`, a human roster seat; a
+ * scoped key's grant ANDed in) — or null.
+ */
+async function findReadableSession(
+  userId: string,
+  sessionId: string,
+  roster: boolean
+): Promise<ReadableSession | null> {
+  const [row] = await db
+    .select({
+      id: focusSessions.id,
+      userId: focusSessions.userId,
+      channelId: focusSessions.channelId,
+      workspaceId: focusSessions.workspaceId,
+    })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.id, sessionId),
+        sessionReadableWhere({ userId, roster })
+      )
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * The session's OWN room for a comment: the room it has, or (only for the
+ * session's owner, only when `mint`) the room `ensureSessionChannel` mints.
+ * The caller must also see the room (its roster read rule).
+ */
+async function sessionRoomFor(
+  userId: string,
+  session: ReadableSession,
+  mint: boolean
+): Promise<string> {
+  let channelId = session.channelId;
+  if (!channelId && mint && session.userId === userId) {
+    channelId = await ensureSessionChannel({ sessionId: session.id, userId });
+    // The mint is best-effort and logs its own failure: a failed mint is a
+    // failure, never "this session has no room".
+    if (!channelId) {
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "The session's room could not be opened. Try again.",
+        cause: { reasonCode: "session_room_mint_failed" },
+      });
+    }
+  }
+  if (!channelId) throw sessionNotFound("session_has_no_room");
+  if (!(await canUserSeeChannel(db, channelId, userId))) {
+    throw sessionNotFound("session_room_not_visible");
+  }
+  return channelId;
+}
+
 export interface PostCommentParams {
   /** The authenticated principal (an agent key: its human OWNER). */
   userId: string;
   /** The acting agent, when an agent key wrote it. */
   agentUserId?: string;
   /** A thread ROOT: what it is about. Exactly one of `anchor` / `parentId`. */
-  anchor?: ObjectCommentAnchor;
+  anchor?: CommentDoorAnchor;
   /** A REPLY: any message of the thread (its root is resolved here). */
   parentId?: string;
   content: string;
@@ -145,7 +237,7 @@ export interface PostCommentResult {
   messageId: string;
   rootId: string;
   channelId: string;
-  object: ObjectRef;
+  object: CommentTarget;
   ackState: "applied" | "duplicate-ignored";
   /** A reply to a thread that asks, by the asking session's owner: what became of the question. */
   answered?: AnswerSessionSlotResult["status"];
@@ -160,18 +252,28 @@ export function readAskRef(
   return raw?.sessionId && raw.slotKey ? (raw as CommentAskRef) : null;
 }
 
-/** The thread root a reply answers, with its room's object. */
+/**
+ * The thread root a reply answers, with what its room is about. `roster`: the
+ * door's session-roster semantics (false on an agent door).
+ */
 async function loadThread(
   userId: string,
-  messageId: string
+  messageId: string,
+  roster: boolean
 ): Promise<{
   root: MessageRow;
-  object: ObjectRef;
+  object: CommentTarget;
   channelId: string;
   workspaceId: string | null;
+  /** The session's owner, when the thread is in a session room. */
+  sessionOwnerId: string | null;
 }> {
-  const notFound = () =>
-    new TRPCError({ code: "NOT_FOUND", message: "Comment not found" });
+  const notFound = (reasonCode = "comment_not_found") =>
+    new TRPCError({
+      code: "NOT_FOUND",
+      message: "Comment not found",
+      cause: { reasonCode },
+    });
   const parent = await db.query.messages.findFirst({
     where: and(eq(messages.id, messageId), isNull(messages.deletedAt)),
   });
@@ -184,7 +286,8 @@ async function loadThread(
         ),
       })
     : parent;
-  if (!root || root.parentId || !readAnchor(root)) throw notFound();
+  const anchor = root ? readThreadAnchor(root) : null;
+  if (!root || root.parentId || !anchor) throw notFound();
 
   const room = await db.query.channels.findFirst({
     where: eq(channels.id, root.channelId),
@@ -196,12 +299,38 @@ async function loadThread(
       contextObjectId: true,
     },
   });
-  if (
-    !room ||
-    room.channelType !== ChannelType.GROUP ||
-    !isObjectRoomType(room.contextObjectType) ||
-    !room.contextObjectId
-  ) {
+  if (!room || room.channelType !== ChannelType.GROUP || !room.contextObjectId)
+    throw notFound();
+
+  if (room.contextObjectType === SESSION_ROOM_CONTEXT_TYPE) {
+    // A session thread: its anchor names THIS room's session, the caller
+    // reads the session, and the room is still the session's own.
+    if (
+      anchor.kind !== "session" ||
+      anchor.sessionId !== room.contextObjectId
+    ) {
+      throw notFound();
+    }
+    const session = await findReadableSession(
+      userId,
+      room.contextObjectId,
+      roster
+    );
+    if (!session) throw notFound("session_not_readable");
+    if (session.channelId !== room.id) throw notFound("session_room_moved");
+    if (!(await canUserSeeChannel(db, room.id, userId))) {
+      throw notFound("session_room_not_visible");
+    }
+    return {
+      root,
+      object: { type: "session", id: session.id },
+      channelId: room.id,
+      workspaceId: room.workspaceId ?? null,
+      sessionOwnerId: session.userId,
+    };
+  }
+
+  if (!isObjectRoomType(room.contextObjectType) || anchor.kind === "session") {
     throw notFound();
   }
   const object: ObjectRef = {
@@ -216,16 +345,32 @@ async function loadThread(
     object,
     channelId: room.id,
     workspaceId: room.workspaceId ?? null,
+    sessionOwnerId: null,
   };
 }
 
-/** The anchor a stored root carries, or null (strict: the same schema). */
-export function readAnchor(
+/**
+ * The anchor a stored thread root carries, or null: read through the ONE
+ * parser (`readCommentAnchor`), and only the kinds the comments door writes
+ * (document, entity, session). A proposal or slot anchor in a session room is
+ * another door's thread, never a comment thread here.
+ */
+export function readThreadAnchor(
   row: Pick<MessageRow, "metadata">
-): ObjectCommentAnchor | null {
-  const raw = (row.metadata as { anchor?: unknown } | null)?.anchor;
-  const parsed = ObjectCommentAnchorSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
+): CommentDoorAnchor | null {
+  const read = readCommentAnchor(
+    (row.metadata as { anchor?: unknown } | null)?.anchor
+  );
+  if (!read) return null;
+  switch (read.kind) {
+    case "document":
+    case "entity":
+    case "session":
+      return read.anchor;
+    case "proposal":
+    case "session_slot":
+      return null;
+  }
 }
 
 /**
@@ -440,26 +585,79 @@ export async function postComment(
     });
   }
 
-  let object: ObjectRef;
+  // The door's session-roster semantics: a human door honours a roster seat,
+  // an agent's key reads owner-only (`SessionReader.roster`).
+  const roster = !params.agentUserId;
+  let object: CommentTarget;
   let channelId: string;
+  let roomWorkspaceId: string | null;
   let root: MessageRow | null = null;
   if (params.anchor) {
-    const opened = await openAnchoredRoom(params.userId, params.anchor);
-    object = opened.object;
-    channelId = opened.room.id;
-    params = { ...params, anchor: opened.anchor };
+    // Validate here too: the MCP door hands a JSON object straight in. A
+    // refusal names every bad field (`locator.point.x: …`), on every door.
+    const parsed = CommentDoorAnchorSchema.safeParse(params.anchor);
+    if (!parsed.success) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `Invalid comment anchor: ${zodIssuesSentence(parsed.error.issues)}`,
+        cause: parsed.error,
+      });
+    }
+    const anchor = parsed.data;
+    if (anchor.kind === "session") {
+      // Write floor = READ access to the session; the room is the session's
+      // own (minted only for its owner).
+      const session = await findReadableSession(
+        params.userId,
+        anchor.sessionId,
+        roster
+      );
+      if (!session) throw sessionNotFound("session_not_readable");
+      channelId = await sessionRoomFor(params.userId, session, true);
+      object = { type: "session", id: session.id };
+      roomWorkspaceId = session.workspaceId;
+    } else {
+      const ref = anchorObjectRef(anchor);
+      object = ref;
+      // Write floor = READ access to the object (V2); mints the room if absent.
+      const room = await ensureObjectChannelFor(params.userId, ref);
+      channelId = room.id;
+      roomWorkspaceId = room.workspaceId ?? null;
+    }
+    params = { ...params, anchor };
   } else {
-    const thread = await loadThread(params.userId, params.parentId!);
+    const thread = await loadThread(params.userId, params.parentId!, roster);
     root = thread.root;
     object = thread.object;
-    // The room must still be THE object's room (an archived room takes no
-    // replies — its object was deleted).
-    const current = await ensureObjectChannelFor(params.userId, object);
-    if (current.id !== thread.channelId) {
-      throw new TRPCError({ code: "NOT_FOUND", message: "Comment not found" });
-    }
     channelId = thread.channelId;
-    await assertMayComment(object, current.workspaceId ?? null);
+    roomWorkspaceId = thread.workspaceId;
+    if (thread.object.type !== "session") {
+      // The room must still be THE object's room (an archived room takes no
+      // replies — its object was deleted). A session thread's room was
+      // checked against the session in `loadThread`.
+      const current = await ensureObjectChannelFor(
+        params.userId,
+        thread.object
+      );
+      if (current.id !== thread.channelId) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Comment not found",
+        });
+      }
+      roomWorkspaceId = current.workspaceId ?? null;
+    }
+  }
+
+  // A scoped key (a person's app token, an agent's key) takes part in an
+  // object's conversation only as its grant allows (`objectCommentGrant`). A
+  // session's read predicate already ANDs the key's grant (`session`
+  // subject), so a session thread needs no second check.
+  if (object.type !== "session") {
+    const denial = await grantWriteDenial(
+      objectCommentGrant(object, roomWorkspaceId)
+    );
+    if (denial) throw new TRPCError({ code: "FORBIDDEN", message: denial });
   }
 
   const posted = await postChannelMessage({
@@ -564,7 +762,7 @@ async function notifyThreadAuthor(p: {
  */
 export function broadcastComment(p: {
   channelId: string;
-  object: ObjectRef;
+  object: CommentTarget;
   rootId: string;
   messageId?: string;
   userId: string;
@@ -631,16 +829,20 @@ function isAuthor(
 }
 
 /**
- * May `userId` resolve this thread? Its author, or an editor of the object —
- * the ONE rule: `setCommentResolved` enforces it and the listing reports it
- * (`canResolve`), so the rail never offers a resolve the door would refuse.
+ * May `userId` resolve this thread? Its author, or an editor of the object
+ * (in a session room: the session's owner) — the ONE rule:
+ * `setCommentResolved` enforces it and the listing reports it (`canResolve`),
+ * so the rail never offers a resolve the door would refuse.
  */
 async function mayResolve(
   userId: string,
   root: MessageRow,
-  object: ObjectRef
+  object: CommentTarget,
+  sessionOwnerId: string | null
 ): Promise<boolean> {
-  return isAuthor(userId, root) || (await isObjectEditor(userId, object));
+  if (isAuthor(userId, root)) return true;
+  if (object.type === "session") return sessionOwnerId === userId;
+  return isObjectEditor(userId, object);
 }
 
 /**
@@ -661,20 +863,24 @@ export async function setCommentResolved(params: {
         "Resolving a comment is the person's act: reply in the thread with what you did, and the person resolves it.",
     });
   }
-  const { root, object, channelId, workspaceId } = await loadThread(
-    params.userId,
-    params.messageId
-  );
+  const { root, object, channelId, workspaceId, sessionOwnerId } =
+    await loadThread(params.userId, params.messageId, true);
   // A scoped key acting for a person (an app token) resolves on that
-  // person's floor, capped by its grant (`objectCommentGrant`).
-  const denial = await grantWriteDenial(
-    objectCommentGrant(object, workspaceId)
-  );
-  if (denial) throw new TRPCError({ code: "FORBIDDEN", message: denial });
-  if (!(await mayResolve(params.userId, root, object))) {
+  // person's floor, capped by its grant (`objectCommentGrant`; a session's
+  // read predicate already carries it).
+  if (object.type !== "session") {
+    const denial = await grantWriteDenial(
+      objectCommentGrant(object, workspaceId)
+    );
+    if (denial) throw new TRPCError({ code: "FORBIDDEN", message: denial });
+  }
+  if (!(await mayResolve(params.userId, root, object, sessionOwnerId))) {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: "Only the comment's author or an editor can resolve it.",
+      message:
+        object.type === "session"
+          ? "Only the comment's author or the session's owner can resolve it."
+          : "Only the comment's author or an editor can resolve it.",
     });
   }
   const isResolved = root.resolvedAt !== null;
@@ -715,7 +921,7 @@ export interface CommentReply {
 }
 
 export interface CommentThread extends CommentReply {
-  anchor: ObjectCommentAnchor;
+  anchor: CommentDoorAnchor;
   /** May the VIEWER resolve / re-open it (the same rule the door enforces)? */
   canResolve: boolean;
   resolvedAt: Date | null;
@@ -739,7 +945,8 @@ export interface CommentThreadAsk {
 }
 
 export interface ObjectCommentsListing {
-  /** The object room, or null when nobody has spoken about the object yet. */
+  /** The room, or null when nobody has spoken about the object yet (a
+   *  session with no room yet). */
   channelId: string | null;
   counts: { open: number; resolved: number };
   threads: CommentThread[];
@@ -757,31 +964,56 @@ function toReply(m: MessageRow): CommentReply {
 }
 
 /**
- * THE listing door: an object's comment threads in one state, with both
- * counts. Floored by the object's read floor AND the room's channel
- * visibility. Never mints a room (a read does not write).
+ * THE listing door: an object's (or a session's) comment threads in one
+ * state, with both counts. Floored by the object's read floor (a session's:
+ * `sessionReadableWhere`) AND the room's channel visibility. Never mints a
+ * room (a read does not write).
  */
 export async function listObjectComments(params: {
   userId: string;
   /** The acting agent, when an agent reads: it may resolve nothing. */
   agentUserId?: string;
-  object: ObjectRef;
+  object: CommentTarget;
   state: CommentState;
 }): Promise<ObjectCommentsListing> {
-  await assertObjectReadable(params.userId, params.object);
-  const room = await findObjectChannel(params.object);
-  if (!room)
-    return { channelId: null, counts: { open: 0, resolved: 0 }, threads: [] };
-  if (!(await canUserSeeChannel(db, room.id, params.userId))) {
-    throw new TRPCError({ code: "NOT_FOUND", message: "Object not found" });
+  const empty = {
+    channelId: null,
+    counts: { open: 0, resolved: 0 },
+    threads: [],
+  };
+  const agent = Boolean(params.agentUserId);
+  let roomId: string;
+  let sessionOwnerId: string | null = null;
+  if (params.object.type === "session") {
+    const session = await findReadableSession(
+      params.userId,
+      params.object.id,
+      !agent
+    );
+    if (!session) throw sessionNotFound("session_not_readable");
+    if (!session.channelId) return empty;
+    roomId = await sessionRoomFor(params.userId, session, false);
+    sessionOwnerId = session.userId;
+  } else {
+    await assertObjectReadable(params.userId, params.object);
+    const room = await findObjectChannel(params.object);
+    if (!room) return empty;
+    if (!(await canUserSeeChannel(db, room.id, params.userId))) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Object not found" });
+    }
+    roomId = room.id;
   }
 
   const isRoot = and(
-    eq(messages.channelId, room.id),
+    eq(messages.channelId, roomId),
     isNull(messages.parentId),
     isNull(messages.deletedAt),
     eq(messages.ephemeral, false),
-    drizzleSql`(${messages.metadata} -> 'anchor') IS NOT NULL`
+    // A session room also holds proposal and slot threads (other doors'):
+    // only screen comments are its comment threads.
+    params.object.type === "session"
+      ? drizzleSql`(${messages.metadata} -> 'anchor' ->> 'kind') = 'session'`
+      : drizzleSql`(${messages.metadata} -> 'anchor') IS NOT NULL`
   );
   const [counts] = await db
     .select({
@@ -808,11 +1040,13 @@ export async function listObjectComments(params: {
   const threads: CommentThread[] = [];
   // An agent resolves nothing (`setCommentResolved` refuses it), so the
   // listing never offers it a resolve.
-  const agent = Boolean(params.agentUserId);
+  const target = params.object;
   const editor =
     !agent &&
     roots.length > 0 &&
-    (await isObjectEditor(params.userId, params.object));
+    (target.type === "session"
+      ? sessionOwnerId === params.userId
+      : await isObjectEditor(params.userId, target));
   const askSessions = [
     ...new Set(roots.flatMap((r) => readAskRef(r)?.sessionId ?? [])),
   ];
@@ -861,7 +1095,7 @@ export async function listObjectComments(params: {
         .from(messages)
         .where(
           and(
-            eq(messages.channelId, room.id),
+            eq(messages.channelId, roomId),
             inArray(messages.parentId, rootIds),
             isNull(messages.deletedAt),
             eq(messages.ephemeral, false)
@@ -870,8 +1104,10 @@ export async function listObjectComments(params: {
         .orderBy(asc(messages.timestamp))
     : [];
   for (const root of roots) {
-    const anchor = readAnchor(root);
-    if (!anchor) continue; // a malformed anchor is not a comment thread
+    const anchor = readThreadAnchor(root);
+    // A malformed anchor (or another door's kind) is not a comment thread.
+    if (!anchor) continue;
+    if ((anchor.kind === "session") !== (target.type === "session")) continue;
     const mine = replies.filter((r) => r.parentId === root.id).map(toReply);
     threads.push({
       ...toReply(root),
@@ -886,7 +1122,7 @@ export async function listObjectComments(params: {
   }
 
   return {
-    channelId: room.id,
+    channelId: roomId,
     counts: { open: counts?.open ?? 0, resolved: counts?.resolved ?? 0 },
     threads,
   };

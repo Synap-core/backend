@@ -38,6 +38,10 @@ interface SectionCardProps {
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** Card only: drawn in the title's words' place (`SectionTitle`). */
+  titleMark?: ReactNode;
+  /** Card only: folded, its header alone. */
+  collapsed?: boolean;
   variant?: "card" | "flat";
   /**
    * `flat` only: keep `title` as the section's accessible name but draw no
@@ -56,6 +60,8 @@ export function SectionCard({
   className,
   variant = "card",
   hideTitle = false,
+  titleMark,
+  collapsed = false,
 }: SectionCardProps) {
   if (variant === "flat") {
     const heading = !hideTitle;
@@ -100,9 +106,16 @@ export function SectionCard({
           title keeps at least 10rem: on a narrow card the actions wrap under
           it instead of squeezing it to an ellipsis. */}
       {header ? (
-        <CardHeader className="flex flex-wrap items-baseline justify-between gap-3 px-5 pt-4 pb-2">
+        <CardHeader
+          className={`flex flex-wrap items-baseline justify-between gap-3 px-5 pt-4 ${collapsed ? "pb-4" : "pb-2"}`}
+        >
           <div className="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
-            <SectionTitle title={title} count={count} truncate />
+            <SectionTitle
+              title={title}
+              count={count}
+              mark={titleMark}
+              truncate
+            />
             {hint && (
               <p className="text-[11.5px] text-foreground/65 truncate">
                 {hint}
@@ -114,9 +127,11 @@ export function SectionCard({
           )}
         </CardHeader>
       ) : null}
-      <CardBody className={`px-5 pb-5 ${header ? "pt-0" : "pt-4"}`}>
-        {children}
-      </CardBody>
+      {!collapsed && (
+        <CardBody className={`px-5 pb-5 ${header ? "pt-0" : "pt-4"}`}>
+          {children}
+        </CardBody>
+      )}
     </Card>
   );
 }

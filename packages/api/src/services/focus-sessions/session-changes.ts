@@ -27,7 +27,11 @@
  *                          NOT the pod's recall notices (role `assistant`,
  *                          author `human`), NOT agent posts, NOT a teammate.
  *                          A reply that IS an answer is reported once, as
- *                          `answer`, when both kinds are asked for.
+ *                          `answer`, when both kinds are asked for. When the
+ *                          message is a SCREEN COMMENT (the root of a
+ *                          `session` comment thread) or the owner's reply in
+ *                          one, it carries `comment` (`SessionCommentWake`):
+ *                          the thread, what was on screen, how to reply IN it.
  *   - `session_message`  — a COORDINATION POST another session's agent
  *                          addressed to this session (`sessionPost`, the
  *                          inbox predicate in `session-inbox.ts`): `intent`,
@@ -202,6 +206,12 @@ import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 import { fenceUntrustedData } from "../agent-dispatch/binding-call.js";
 import { stageLedgerEventId } from "./stage-ledger-event.js";
+import {
+  readCommentAnchor,
+  sessionCommentWake,
+  type ScreenLocator,
+  type SessionCommentWake,
+} from "@synap-core/types/comment-anchor";
 import type {
   SessionPostIntent,
   SessionPostMeta,
@@ -314,6 +324,8 @@ type SessionChangeEventBody =
       untrusted: true;
       fenced: string;
       message: { id: string; text: string; authorId: string };
+      /** The message opens, or replies in, a screen-comment thread. */
+      comment?: SessionCommentWake;
     })
   | (EventBase & {
       kind: "session_message";
@@ -993,6 +1005,8 @@ export async function listSessionChanges(p: {
         id: messages.id,
         content: messages.content,
         userId: messages.userId,
+        metadata: messages.metadata,
+        parentId: messages.parentId,
         at: sentAt,
       })
       .from(messages)
@@ -1024,8 +1038,56 @@ export async function listSessionChanges(p: {
         e.kind === "answer" && e.answer.messageId ? [e.answer.messageId] : []
       )
     );
-    for (const r of rows.slice(0, limit)) {
+    const page = rows.slice(0, limit);
+    // A SCREEN COMMENT (a `session` thread root, read through the ONE
+    // parser) wakes with what was on screen; the owner's reply in one, with
+    // its root's screen. One read for the page's reply roots.
+    const sessionScreen = (metadata: unknown): ScreenLocator | null => {
+      const read = readCommentAnchor(
+        (metadata as { anchor?: unknown } | null)?.anchor
+      );
+      return read?.kind === "session" && read.anchor.sessionId === session.id
+        ? read.anchor.screen
+        : null;
+    };
+    const rootIds = [
+      ...new Set(page.flatMap((r) => (r.parentId ? [r.parentId] : []))),
+    ];
+    const rootScreens = new Map<string, ScreenLocator>();
+    if (rootIds.length > 0) {
+      const roots = await db
+        .select({ id: messages.id, metadata: messages.metadata })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.channelId, session.channelId),
+            inArray(messages.id, rootIds),
+            isNull(messages.parentId),
+            isNull(messages.deletedAt)
+          )
+        );
+      for (const root of roots) {
+        const screen = sessionScreen(root.metadata);
+        if (screen) rootScreens.set(root.id, screen);
+      }
+    }
+    for (const r of page) {
       if (answerIds.has(r.id)) continue; // reported once, as its answer
+      const ownScreen = r.parentId ? null : sessionScreen(r.metadata);
+      const replyScreen = r.parentId ? rootScreens.get(r.parentId) : undefined;
+      const comment = ownScreen
+        ? sessionCommentWake({
+            threadId: r.id,
+            reply: false,
+            screen: ownScreen,
+          })
+        : replyScreen && r.parentId
+          ? sessionCommentWake({
+              threadId: r.parentId,
+              reply: true,
+              screen: replyScreen,
+            })
+          : null;
       cursored.push({
         kind: "owner_message",
         id: r.id,
@@ -1033,6 +1095,7 @@ export async function listSessionChanges(p: {
         untrusted: true,
         fenced: fenceUntrustedData(r.content, "synap session owner message"),
         message: { id: r.id, text: r.content, authorId: r.userId },
+        ...(comment ? { comment } : {}),
       });
     }
   }

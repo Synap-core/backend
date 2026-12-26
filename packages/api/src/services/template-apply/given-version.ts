@@ -23,6 +23,7 @@ import {
 import { cpCatalogCache } from "@synap/database/schema";
 
 import { officialCatalogCondition } from "../capabilities/catalog-cache-query.js";
+import { waitsForSetup } from "./waits-for-setup.js";
 
 const logger = createLogger({ module: "template-apply/given-version" });
 
@@ -172,6 +173,8 @@ export function isFinishedHere(
   slug: string
 ): boolean {
   if (!state) return false;
+  // All there but for a key or an account: its person's to give.
+  if (waitsForSetup(state, slug)) return true;
   if (state.slug === slug) return state.state === "active" || !!state.version;
   return !!state.packs?.find((p) => p.slug === slug)?.version;
 }

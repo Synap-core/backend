@@ -32,6 +32,7 @@ const row: ResolvedSkillRow = {
   executionMode: "sync",
   intent: null,
   inputMap: null,
+  liveSource: false,
 };
 
 describe("a builtin refusal's code is a field", () => {

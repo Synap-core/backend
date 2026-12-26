@@ -22,6 +22,17 @@ export type QualityFinding = {
   metric?: number;
 };
 
+/** A record folded into its note, as a reviewer reads it. */
+export type QualityFoldedRecord = {
+  title: string;
+  /** The file of its note. */
+  file: string;
+  /** The one condition that folded it, in plain words. */
+  reason: string;
+  /** The record its section gave instead, when there is one. */
+  keptTitle?: string;
+};
+
 export type ImportQualityReport = {
   /** 0–100 composite score (heuristic, not academic) */
   score: number;
@@ -79,6 +90,15 @@ export type ImportQualityReport = {
     drawnBeforeFolded?: number;
     /** Links the pod already holds: not filed again. */
     existingEdgesSkipped?: number;
+    /**
+     * Records the AI drew out of notes (`accountDrawnRecords`): each is made,
+     * merged into another record of the run, or folded into its note and
+     * listed. Present when the caller passed `drawn`.
+     */
+    drawn?: number;
+    drawnMade?: number;
+    drawnMerged?: number;
+    drawnFolded?: number;
   };
   hierarchy: {
     containerCount: number;
@@ -94,6 +114,11 @@ export type ImportQualityReport = {
     byProject: Record<string, number>;
   };
   findings: QualityFinding[];
+  /**
+   * Every record folded into its note, none left out (the `folded-records`
+   * finding names the first ones only).
+   */
+  foldedRecords?: QualityFoldedRecord[];
   /** Ordered upgrade suggestions for the refuse→improve loop */
   nextUpgrades: string[];
 };
@@ -126,6 +151,13 @@ export type QualityReportInput = {
    * record was drawn out of a note, and is measured as such.
    */
   fileRefs?: ReadonlySet<string>;
+  /**
+   * The rows given to records drawn out of notes (`refs`, runners-up held
+   * aside included) and those later folded into another row of the run
+   * (`mergedRows`: same identity, same pod record). With
+   * `stats.extractedDrawn`, every drawn record is accounted for.
+   */
+  drawn?: { refs: ReadonlySet<string>; mergedRows: Iterable<string> };
 };
 
 /** What a run would lose or blur, by name (lists capped, counts complete). */
@@ -263,10 +295,76 @@ function isCreate(
 /** Why a record was folded into its note, in the review's words (`extractedFolded`). */
 const FOLD_REASON_LABELS: Record<string, string> = {
   "restates-note": "it restates the note",
-  "section-limit":
-    "another record of its section was kept, or its section is too short",
   "over-note-cap": "past the note's record limit",
+  "section-copy": "it only copied the note's text, nothing of its own was left",
+  "no-own-content":
+    "no passage of the note carries it and it has no field of its own",
+  "older-copy": "it only repeats an older copy of the note",
 };
+
+/** Where every record drawn out of a note ended (`accountDrawnRecords`). */
+export type DrawnRecordAccount = {
+  drawn: number;
+  /** Still a row of the run: made, or linked to an older record. */
+  made: number;
+  /** One record with another of the run: a same-run duplicate, or a row folded into another. */
+  merged: number;
+  /** Folded into its note and listed (`foldedRecords`). */
+  folded: number;
+};
+
+/**
+ * Every record the AI drew ends made, merged or listed: `made` is counted on
+ * the final rows (the drawn refs still there), so a stage that drops a row
+ * without saying so leaves `drawn` above the sum. Pure.
+ */
+export function accountDrawnRecords(args: {
+  drawn: number;
+  operations: ReadonlyArray<CompositeProposalOperation>;
+  refs: ReadonlySet<string>;
+  /** Same-run duplicates, never given a row. */
+  duplicates: number;
+  mergedRows: Iterable<string>;
+  folded: number;
+}): DrawnRecordAccount {
+  const made = new Set(
+    args.operations.flatMap((op) =>
+      op.op === "create_entity" && op.ref && args.refs.has(op.ref)
+        ? [op.ref]
+        : []
+    )
+  ).size;
+  const mergedRows = new Set(
+    [...args.mergedRows].filter((ref) => args.refs.has(ref))
+  ).size;
+  return {
+    drawn: args.drawn,
+    made,
+    merged: args.duplicates + mergedRows,
+    folded: args.folded,
+  };
+}
+
+/**
+ * The one condition that folded a record. Under "section-limit", a kept title
+ * says another record of its section was preferred; none says the section is
+ * too short to give any.
+ */
+function foldReason(f: {
+  reason: string;
+  keptTitle?: string;
+  keptPastCap?: boolean;
+}): string {
+  if (f.reason !== "section-limit")
+    return FOLD_REASON_LABELS[f.reason] ?? f.reason;
+  if (!f.keptTitle) return "its section is too short to give a record";
+  return f.keptPastCap
+    ? `its section gives one record, and "${f.keptTitle}" was preferred, itself past the note's record limit`
+    : `its section gives one record, and "${f.keptTitle}" was kept`;
+}
+
+/** A finding's message names this many; the rest are counted. */
+const LISTED_MAX = 20;
 
 /**
  * Build a quality report from a proposed import graph.
@@ -502,7 +600,7 @@ export function buildImportQualityReport(
 
   const integrity = input.integrity ?? null;
   const listed = (names: string[]) =>
-    `${names.slice(0, 20).join(", ")}${names.length > 20 ? ` and ${names.length - 20} more` : ""}`;
+    `${names.slice(0, LISTED_MAX).join(", ")}${names.length > LISTED_MAX ? ` and ${names.length - LISTED_MAX} more` : ""}`;
   if (integrity && integrity.lostBodies.length > 0) {
     findings.push({
       id: "lost-bodies",
@@ -594,7 +692,15 @@ export function buildImportQualityReport(
   // were lost in "34 record(s) restated their file's note").
   const folded = Array.isArray(stats.extractedFolded)
     ? stats.extractedFolded.filter(
-        (f): f is { title: string; file: string; reason: string } =>
+        (
+          f
+        ): f is {
+          title: string;
+          file: string;
+          reason: string;
+          keptTitle?: string;
+          keptPastCap?: boolean;
+        } =>
           typeof f === "object" &&
           f !== null &&
           typeof (f as { title?: unknown }).title === "string" &&
@@ -602,17 +708,47 @@ export function buildImportQualityReport(
           typeof (f as { reason?: unknown }).reason === "string"
       )
     : [];
-  if (folded.length > 0) {
+  const foldedRecords: QualityFoldedRecord[] = folded.map((f) => ({
+    title: f.title,
+    file: f.file,
+    reason: foldReason(f),
+    // Named as kept only when it is made.
+    ...(f.keptTitle && !f.keptPastCap ? { keptTitle: f.keptTitle } : {}),
+  }));
+  if (foldedRecords.length > 0) {
     findings.push({
       id: "folded-records",
       severity: "info",
-      message: `${folded.length} record(s) drawn out of notes were folded into their note: ${listed(
-        folded.map(
-          (f) =>
-            `"${f.title}" (${f.file}: ${FOLD_REASON_LABELS[f.reason] ?? f.reason})`
-        )
-      )}.`,
-      metric: folded.length,
+      message: `${foldedRecords.length} record(s) drawn out of notes were folded into their note: ${listed(
+        foldedRecords.map((f) => `"${f.title}" (${f.file}: ${f.reason})`)
+      )}.${foldedRecords.length > LISTED_MAX ? " This report's folded records list every one of them." : ""}`,
+      metric: foldedRecords.length,
+    });
+  }
+
+  // Drawn = made + merged + listed (round 29: three records of the founder's
+  // vault were neither made nor listed).
+  const drawnCount = num(stats.extractedDrawn);
+  const account =
+    input.drawn && drawnCount !== undefined
+      ? accountDrawnRecords({
+          drawn: drawnCount,
+          operations: ops,
+          refs: input.drawn.refs,
+          duplicates: num(stats.duplicatesMerged) ?? 0,
+          mergedRows: input.drawn.mergedRows,
+          folded: foldedRecords.length,
+        })
+      : undefined;
+  const accounted = account
+    ? account.made + account.merged + account.folded
+    : 0;
+  if (account && accounted !== account.drawn) {
+    findings.push({
+      id: "drawn-unaccounted",
+      severity: "warn",
+      message: `The records drawn out of notes do not add up: ${account.drawn} drawn, ${account.made} made, ${account.merged} merged into another record of the run, ${account.folded} folded into their note. ${Math.abs(account.drawn - accounted)} record(s) ${accounted < account.drawn ? "were neither made nor listed" : "were counted twice"}.`,
+      metric: Math.abs(account.drawn - accounted),
     });
   }
 
@@ -759,6 +895,14 @@ export function buildImportQualityReport(
         ? { drawnBeforeFolded: foldedTitles.length }
         : {}),
       ...(existingEdgesSkipped !== undefined ? { existingEdgesSkipped } : {}),
+      ...(account
+        ? {
+            drawn: account.drawn,
+            drawnMade: account.made,
+            drawnMerged: account.merged,
+            drawnFolded: account.folded,
+          }
+        : {}),
     },
     hierarchy: {
       containerCount: containers,
@@ -773,6 +917,7 @@ export function buildImportQualityReport(
       byProject: homes.byProject,
     },
     findings,
+    ...(foldedRecords.length > 0 ? { foldedRecords } : {}),
     nextUpgrades,
   };
 }

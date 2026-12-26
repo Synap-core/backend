@@ -138,6 +138,11 @@ describe("the built-in rules", () => {
         55,
       ],
       [
+        "builtin:approved-change-is-counted",
+        "What you approve is counted in its goal",
+        56,
+      ],
+      [
         REPEAT_NEXT_REACTION_ID,
         "A repeating item that is closed makes its next one",
         60,
@@ -381,6 +386,7 @@ describe("the built-in rules", () => {
         "focus_session.relay_corrected.completed",
         "focus_session.needs_you_raised.completed",
       ].join(","),
+      "fact:proposal.approved.completed",
       "fact:proposal.created.completed",
       "fact:track.update.completed",
       "focus_session",
@@ -478,6 +484,7 @@ describe("the one list", () => {
       "builtin:answer-rechecks-what-it-named",
       CRITERIA_UNMET_REACTION_ID,
       "builtin:recounted-goal-told",
+      "builtin:approved-change-is-counted",
       REPEAT_NEXT_REACTION_ID,
       LANE_ROLLUP_REACTION_ID,
       ANSWER_ROUTER_REACTION_ID,

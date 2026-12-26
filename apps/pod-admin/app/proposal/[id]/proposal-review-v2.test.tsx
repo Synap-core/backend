@@ -22,7 +22,10 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { GOVERNANCE_POLICY_SENTENCES } from "@synap-core/types/proposals";
+import {
+  GOVERNANCE_POLICY_SENTENCES,
+  placeDoubleSentence,
+} from "@synap-core/types/proposals";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 
 vi.mock("../../(admin)/components/side-nav-role", () => ({
@@ -513,6 +516,54 @@ describe("a capture graph with a twin", () => {
         },
       },
     ]);
+  });
+});
+
+describe("a plan with a project that is the twin of a space", () => {
+  const plan = (doubles?: unknown) => {
+    const data = {
+      operations: [
+        {
+          op: "create_project",
+          ref: "p",
+          name: "Plongée & océan",
+        },
+      ],
+    };
+    return {
+      ...personCreate(null),
+      proposalType: "import.graph",
+      targetName: "Plongée & océan",
+      data,
+      // The pod's answer for this reader, beside the request.
+      ...(doubles ? { placeDoubles: [doubles] } : {}),
+      request: { targetType: "entity", changeType: "create", data },
+      // The pod's projection of the steps (`routers/proposals/display.ts`).
+      review: {
+        reasoning: undefined,
+        changes: [],
+        graph: {
+          isPlan: true,
+          planStepCount: 1,
+          entities: [],
+          relations: [],
+          projects: [{ ref: "p", name: "Plongée & océan" }],
+        },
+      },
+    };
+  };
+  const space = { why: "doubles_space", id: "s1", name: "Voile & océan" };
+
+  it("says so where the person approves, in the pod's words", () => {
+    state.proposal = plan(space);
+    expect(text(render())).toContain(
+      placeDoubleSentence(space as Parameters<typeof placeDoubleSentence>[0])
+    );
+  });
+
+  it("a plan with none says nothing", () => {
+    state.proposal = plan();
+    expect(render()).not.toContain("data-place-double");
   });
 });
 

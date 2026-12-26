@@ -3,7 +3,7 @@
  * ask block in its body). SERVER-STAMPED on the slot (`ExpectedOutput.anchor`),
  * never authored by a client: the same shape a comment thread's anchor has.
  */
-import type { CommentLocator } from "./comment-locator.js";
+import type { CommentLocator } from "../comment-anchor/index.js";
 
 export type SlotAnchor =
   | {

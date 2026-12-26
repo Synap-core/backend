@@ -46,6 +46,26 @@ export const en = {
     "The pod cannot tell, so it offers no update. Your answer changes nothing in the space",
   "toName.ask": "{name} comes from",
   "toName.failed": "Your answer was not saved.",
+  "setup.fold": "Waits for your setup ({n})",
+  "setup.needs": "Waits for: {needs}",
+  "setup.finish":
+    "Once {n, plural, one {it is} other {they are}} there, update here to finish.",
+  "setup.mark": "Waits for your setup",
+  "setup.readyMark": "Ready to finish",
+  "setup.readySummary": "Everything it needed is set up.",
+  "setup.summary":
+    "Everything is installed except what needs {n, plural, one {this account} other {these accounts}}.",
+  "setup.heading": "Finish the setup",
+  "setup.rail": "Finishing {name}",
+  "setup.done": "Finished",
+  "setup.waits": "Waits for:",
+  "setup.unchecked":
+    "The pod could not check whether {n, plural, one {this is there; if it is} other {these are there; if they are}}, update here to finish:",
+  "setup.open": "Set up {name}",
+  "setup.there": "What it waited for is there now: update to finish.",
+  "stopped.mark": "Not finished",
+  "stopped.summary":
+    "Updating again finishes it {edits, select, replaced {and keeps your edits, except in what is listed as replaced or as following the template} unread {but may replace some of your edits: a space could not be read, so what it replaces there is not known} other {and keeps your edits}}.",
   "mark.choice": "Your edit and a catalog change",
   "mark.consent": "Changes your records",
   "mark.review": "Ready",
@@ -206,13 +226,13 @@ export const en = {
     "Records the catalog’s version as the new starting point: the update leaves the list, and the next catalog change is compared with it.",
   "after.undo": "Keeps what it replaced: Undo puts it back for 30 days.",
   "after.package.add":
-    "Applies the new version as you, through the {kind}’s own update: it adds what is new and {edits, select, replaced {keeps what you edited (a playbook or a rule you changed is merged, never overwritten), except in what is listed as replaced or as following the template} unread {merges a playbook or a rule you changed, but may replace other edits: a space could not be read, so what it replaces there is not known} other {keeps what you edited (a playbook or a rule you changed is merged, never overwritten)}}.",
+    "Applies this version as you, through the {kind}’s own update: it adds what is new and {edits, select, replaced {keeps what you edited (a playbook or a rule you changed is merged, never overwritten), except in what is listed as replaced or as following the template} unread {merges a playbook or a rule you changed, but may replace other edits: a space could not be read, so what it replaces there is not known} other {keeps what you edited (a playbook or a rule you changed is merged, never overwritten)}}.",
   "after.package.stamp":
-    "Records the new version once all of it applied: the update leaves the list.",
+    "Records this version once all of it applied: the update leaves the list.",
   "after.package.noUndo":
     "There is no Undo: {edits, select, replaced {what you changed in what is listed as replaced or as following the template is lost} unread {a space could not be read, so what it replaces there is not known} other {nothing you edited is replaced}}.",
   "after.agents":
-    "Agents get the new version the next time they load it; a run already going keeps what it loaded.",
+    "Agents get it the next time they load it; a run already going keeps what it loaded.",
   "bar.update":
     "{changing, plural, one {# field changes} other {# fields change}}",
   "bar.keep":
@@ -232,7 +252,7 @@ export const en = {
   "bar.version": "The catalog named no version: reload the update.",
   "bar.applying": "Applying…",
   "bar.package":
-    "Applies the catalog’s new version; {edits, select, replaced {your edits are kept, except in what is listed as replaced or as following the template} unread {some of your edits may be replaced: a space could not be read, so what it replaces there is not known} other {your edits are kept}}.",
+    "Applies the catalog’s version; {edits, select, replaced {your edits are kept, except in what is listed as replaced or as following the template} unread {some of your edits may be replaced: a space could not be read, so what it replaces there is not known} other {your edits are kept}}.",
   "bar.ticked":
     "Adds what is new {edits, select, replaced {and keeps your edits, except in what is listed as replaced or as following the template} unread {but may replace some of your edits: a space could not be read, so what it replaces there is not known} other {and keeps your edits}}. Only what you tick is renamed, moved or archived.",
   "bar.records": "Agree to each change to your records first.",
@@ -349,6 +369,26 @@ export const fr: Catalog<typeof en> = {
     "Le pod ne peut pas le savoir, il ne propose donc aucune mise à jour. Votre réponse ne change rien dans l’espace",
   "toName.ask": "{name} vient de",
   "toName.failed": "Votre réponse n’a pas été enregistrée.",
+  "setup.fold": "En attente de votre configuration ({n})",
+  "setup.needs": "En attente de : {needs}",
+  "setup.finish":
+    "Une fois {n, plural, one {qu’il est là} other {qu’ils sont là}}, mettez à jour ici pour terminer.",
+  "setup.mark": "En attente de votre configuration",
+  "setup.readyMark": "Prêt à terminer",
+  "setup.readySummary": "Tout ce qu’il lui fallait est configuré.",
+  "setup.summary":
+    "Tout est installé, sauf ce qui a besoin de {n, plural, one {ce compte} other {ces comptes}}.",
+  "setup.heading": "Terminer la configuration",
+  "setup.rail": "Terminer {name}",
+  "setup.done": "Terminé",
+  "setup.waits": "En attente de :",
+  "setup.unchecked":
+    "Le pod n’a pas pu vérifier {n, plural, one {s’il est déjà là} other {s’ils sont déjà là}} ; si oui, mettez à jour ici pour terminer :",
+  "setup.open": "Configurer {name}",
+  "setup.there": "Ce qu’il attendait est là : mettez à jour pour terminer.",
+  "stopped.mark": "Pas terminé",
+  "stopped.summary":
+    "Une nouvelle mise à jour le termine {edits, select, replaced {et garde vos modifications, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {mais peut remplacer certaines de vos modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {et garde vos modifications}}.",
   "mark.unreadable": "Vérification impossible",
   "mark.current": "À jour",
   "count.both": "{n, plural, one {# à choisir} other {# à choisir}}",
@@ -511,13 +551,13 @@ export const fr: Catalog<typeof en> = {
   "after.undo":
     "Garde ce qu’elle remplace : Annuler le remet en place pendant 30 jours.",
   "after.package.add":
-    "Applique la nouvelle version en votre nom, par la mise à jour propre à l’élément ({kind}) : elle ajoute ce qui est nouveau et {edits, select, replaced {garde ce que vous avez modifié (un playbook ou une règle que vous avez changé est fusionné, jamais écrasé), sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {fusionne un playbook ou une règle que vous avez changé, mais peut remplacer d’autres modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {garde ce que vous avez modifié (un playbook ou une règle que vous avez changé est fusionné, jamais écrasé)}}.",
+    "Applique cette version en votre nom, par la mise à jour propre à l’élément ({kind}) : elle ajoute ce qui est nouveau et {edits, select, replaced {garde ce que vous avez modifié (un playbook ou une règle que vous avez changé est fusionné, jamais écrasé), sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {fusionne un playbook ou une règle que vous avez changé, mais peut remplacer d’autres modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {garde ce que vous avez modifié (un playbook ou une règle que vous avez changé est fusionné, jamais écrasé)}}.",
   "after.package.stamp":
-    "Enregistre la nouvelle version une fois tout appliqué : la mise à jour quitte la liste.",
+    "Enregistre cette version une fois tout appliqué : la mise à jour quitte la liste.",
   "after.package.noUndo":
     "Pas d’annulation : {edits, select, replaced {ce que vous avez changé dans ce qui est indiqué comme remplacé ou comme suivant le modèle est perdu} unread {un espace n’a pas pu être lu, on ne sait donc pas ce qui y est remplacé} other {rien de ce que vous avez modifié n’est remplacé}}.",
   "after.agents":
-    "Les agents reçoivent la nouvelle version au prochain chargement ; une exécution en cours garde ce qu’elle a chargé.",
+    "Les agents la reçoivent au prochain chargement ; une exécution en cours garde ce qu’elle a chargé.",
   "bar.update":
     "{changing, plural, one {# champ change} other {# champs changent}}",
   "bar.keep":
@@ -538,7 +578,7 @@ export const fr: Catalog<typeof en> = {
     "Le catalogue n’a pas donné de version : rechargez la mise à jour.",
   "bar.applying": "Application…",
   "bar.package":
-    "Applique la nouvelle version du catalogue ; {edits, select, replaced {vos modifications sont gardées, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {certaines de vos modifications peuvent être remplacées : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {vos modifications sont gardées}}.",
+    "Applique la version du catalogue ; {edits, select, replaced {vos modifications sont gardées, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {certaines de vos modifications peuvent être remplacées : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {vos modifications sont gardées}}.",
   "bar.ticked":
     "Ajoute ce qui est nouveau {edits, select, replaced {et garde vos modifications, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {mais peut remplacer certaines de vos modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {et garde vos modifications}}. Seul ce que vous cochez est renommé, déplacé ou archivé.",
   "bar.records":

@@ -172,6 +172,10 @@ export const en = {
   "review.asksFor": "What it asks for",
   "review.keyAfterApprove":
     "It gets a key only after you approve, and its writes still follow your review rules.",
+  "review.doublesSpace":
+    'This doubles your space "{name}", which is already the home of this. Something that should become true is a goal; one piece of work is a job.',
+  "review.doublesProject":
+    'This has the name of your project "{name}". A space is the home of one main thing and never ends; the work on something stays in its project.',
   "review.turnsOnUnread":
     "{n, plural, one {It also turns on # skill you cannot read.} other {It also turns on # skills you cannot read.}}",
   "review.why": "Why",
@@ -308,9 +312,23 @@ export const en = {
   "record.otherItem": "Another item (not named here)",
   // On the object, a request whose change draws nothing: its rows by name,
   // and its own page, never the verbs over an empty view.
-  "emptyChange.text": "This change can’t be shown here.",
+  "emptyChange.text": "The details can’t be shown here.",
   "emptyChange.fields": "It changes: {fields}",
   "emptyChange.door": "See the request",
+  // An install request's own two rows (`install-request-model.ts`).
+  "install.what": "What it is",
+  "install.appliesTo": "Applies to",
+  // A waiting deletion, from what the pod measured of it (`RemovalView`).
+  "removal.goes": "Goes with it: {parts}",
+  "removal.fields":
+    "{n, plural, =0 {no filled-in field} one {# filled-in field} other {# filled-in fields}}",
+  "removal.links":
+    "{n, plural, =0 {no links you can see} one {# link you can see} other {# links you can see}}",
+  "removal.document": "its document",
+  "removal.noDocument": "no document",
+  "removal.roles": "{n, plural, one {role: {names}} other {roles: {names}}}",
+  "removal.canUndo": "The deletion can be undone afterwards.",
+  "removal.cannotUndo": "The deletion can’t be undone.",
   "live.changed": "What changed",
   "live.previewNote": "The change as it was asked. It reads none of your data.",
   // Once it applied, one door to start work from it (plan 1fb5ec9a §3.3, D6):
@@ -534,6 +552,10 @@ export const fr: Catalog<typeof en> = {
   "review.asksFor": "Ce qu’elle demande",
   "review.keyAfterApprove":
     "Elle ne reçoit une clé qu’après votre approbation, et ses écritures suivent toujours vos règles de revue.",
+  "review.doublesSpace":
+    "Ceci fait doublon avec votre espace « {name} », qui en est déjà la maison. Ce qui doit devenir vrai est un objectif ; une seule chose à faire est un travail.",
+  "review.doublesProject":
+    "Ceci porte le nom de votre projet « {name} ». Un espace est la maison d’une seule grande chose et ne finit jamais ; le travail reste dans son projet.",
   "review.turnsOnUnread":
     "{n, plural, one {Elle active aussi # compétence que vous ne pouvez pas lire.} other {Elle active aussi # compétences que vous ne pouvez pas lire.}}",
   "review.why": "Pourquoi",
@@ -660,9 +682,21 @@ export const fr: Catalog<typeof en> = {
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : {objG, select, f {elle n’est pas affichée} other {il n’est pas affiché}} ici.",
   "live.failed": "Le chargement a échoué.",
   "record.otherItem": "Un autre élément (non nommé ici)",
-  "emptyChange.text": "Ce changement ne peut pas être affiché ici.",
+  "emptyChange.text": "Les détails ne peuvent pas être affichés ici.",
   "emptyChange.fields": "Il modifie : {fields}",
   "emptyChange.door": "Voir la demande",
+  "install.what": "Ce que c’est",
+  "install.appliesTo": "S’applique à",
+  "removal.goes": "Disparaît aussi : {parts}",
+  "removal.fields":
+    "{n, plural, =0 {aucun champ rempli} one {# champ rempli} other {# champs remplis}}",
+  "removal.links":
+    "{n, plural, =0 {aucun lien que vous pouvez voir} one {# lien que vous pouvez voir} other {# liens que vous pouvez voir}}",
+  "removal.document": "son document",
+  "removal.noDocument": "aucun document",
+  "removal.roles": "{n, plural, one {rôle : {names}} other {rôles : {names}}}",
+  "removal.canUndo": "La suppression pourra être annulée ensuite.",
+  "removal.cannotUndo": "La suppression ne pourra pas être annulée.",
   "live.changed": "Ce qui a changé",
   "live.previewNote":
     "Le changement tel qu’il a été demandé. Il ne lit aucune de vos données.",

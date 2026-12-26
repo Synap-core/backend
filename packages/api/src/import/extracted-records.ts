@@ -82,7 +82,10 @@
  *      A note of ATOMIC_NOTE_MAX_CHARS or less IS the atomic idea: every
  *      record of it that would be made is folded the same way, but a named
  *      one and an act (a task, an event, a decision: each has its own lifecycle),
- *      which restates nothing.
+ *      which restates nothing. Nor is a record the model drew as a person or
+ *      an organisation (`IDENTITY_KINDS`, even retyped by rule 4), or whose
+ *      passage leaves a question open (`asksOpenQuestion`: "tool : ??"),
+ *      ever folded as a restatement (round 29).
  *      ONE RECORD PER SECTION (round 24, founder: "one note, one idea"; a
  *      670-character note of five one-sentence sections gave five records).
  *      Of the records of rule 6's kinds (not a named one, a link or an act),
@@ -239,6 +242,8 @@ export interface ExtractedRecordVerdict {
   excerptRejected: boolean;
   /** Fields dropped as invented (rule 8), by name. */
   inventedFields: string[];
+  /** Fields left out because the record says them already, by name. */
+  repeatedFields?: string[];
   properties: Record<string, unknown>;
   /** A URL-only record: the key that makes one record per link. */
   urlKey?: string;
@@ -251,6 +256,11 @@ export interface ExtractedRecordVerdict {
   describedOnly?: boolean;
   /** A folded record's description may go to the note (rule 6). */
   summarisesNote?: boolean;
+  /**
+   * The model drew it as a person or an organisation (`IDENTITY_KINDS`),
+   * whatever kind it is made as: rule 6 never folds it.
+   */
+  drawnAsIdentity?: boolean;
   /** Its body or description copied a section of the source (dropped). */
   copiedSection: boolean;
 }
@@ -288,6 +298,13 @@ const URL_KINDS = new Set([
 ]);
 
 const ORGANISATION_KINDS = new Set(["company", "organization", "organisation"]);
+
+/**
+ * Kinds that name someone or an organisation (rule 6): a record the model
+ * drew as one is never folded as a restatement of its note, nor limited to
+ * one per section, even when rule 4 retyped it for want of evidence.
+ */
+const IDENTITY_KINDS = new Set(["person", ...ORGANISATION_KINDS]);
 
 /** Bookkeeping fields: a record holding only these has nothing of its own. */
 const BOOKKEEPING_KEYS = new Set([
@@ -543,7 +560,8 @@ export function isInNote(text: string, source: SourceText): boolean {
 /**
  * The model's quoted passage when it IS in the note (whitespace collapsed,
  * otherwise verbatim), else undefined (rule 7). Never repaired: a passage
- * the model changed is not the note's. Returns the passage as written, line
+ * the model changed is not the note's (a decision may still get the note's
+ * own sentence, `quotedSentence`). Returns the passage as written, line
  * breaks and markdown kept. Pure.
  */
 export function verifiedExcerpt(
@@ -593,6 +611,37 @@ export function wholeSentence(passage: string, source: SourceText): string {
   const added =
     source.body.slice(start, span.start) + source.body.slice(span.end, end);
   return /\p{L}/u.test(added) ? source.body.slice(start, end).trim() : passage;
+}
+
+/** A run of this many words in a row, found in a sentence, quotes it. */
+export const QUOTED_SENTENCE_MIN_WORDS = 8;
+
+/**
+ * The sentence of the note a passage quotes without being verbatim: a curly
+ * apostrophe for a straight one, a full stop added where the model cut, an
+ * ellipsis, two sentences joined over the heading between them. What comes
+ * back is the NOTE's sentence, never the model's text: the one holding the
+ * most of the passage's runs of QUOTED_SENTENCE_MIN_WORDS words. A reworded
+ * or translated passage has no such run and gets none. Pure.
+ */
+export function quotedSentence(
+  excerpt: unknown,
+  source: SourceText
+): string | undefined {
+  if (typeof excerpt !== "string") return undefined;
+  const runsOf = (text: string) =>
+    wordRuns(wordsOf(text), QUOTED_SENTENCE_MIN_WORDS);
+  const quoted = new Set(runsOf(excerpt));
+  let best: string | undefined;
+  let most = 0;
+  for (const sentence of source.body.split(/\n|(?<=[.!?\u2026])\s+/)) {
+    const shared = runsOf(sentence).filter((run) => quoted.has(run)).length;
+    if (shared > most) {
+      most = shared;
+      best = sentence.trim();
+    }
+  }
+  return best;
 }
 
 /**
@@ -694,6 +743,10 @@ const sentencesOfLine = (line: string): number =>
 
 /** A list line at the note's top level (column 0): "2. Paymaster", "- Paymaster". */
 const OUTLINE_ITEM = /^(?:\d{1,3}[.)]|[-*+])[ \t]/;
+/** A numbered title line, up to 3 spaces in (a deeper indent is a nested item). */
+const NUMBERED_TITLE = /^ {0,3}\d{1,3}[.)][ \t]/;
+/** A bullet line ("-", "*", "+"), up to 3 spaces in. */
+const BULLET_LINE = /^ {0,3}[-*+][ \t]/;
 /** An outline line of at most this many words, with no sentence end, is a title. */
 export const OUTLINE_TITLE_MAX_WORDS = 8;
 
@@ -703,11 +756,14 @@ export const OUTLINE_TITLE_MAX_WORDS = 8;
  * sentence end, not a task) and has text under it: its next line with words
  * is not another top-level list line or a heading. A flat list ("- Electron",
  * "- Quarks") is items of one section, not sections: no line has text of
- * its own under it. Pure.
+ * its own under it. A numbered title ("2. Paymaster", up to 3 spaces in)
+ * followed by bullet lines of the other marker kind opens a section too: the
+ * bullets are its text. Pure.
  */
 function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
   const line = lines[i]!;
-  const marker = OUTLINE_ITEM.exec(line);
+  const numbered = NUMBERED_TITLE.exec(line);
+  const marker = numbered ?? OUTLINE_ITEM.exec(line);
   if (!marker) return false;
   const text = line.slice(marker[0].length).trim();
   if (/^\[[ xX]\]/.test(text)) return false;
@@ -718,7 +774,12 @@ function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
   for (let j = i + 1; j < lines.length; j++) {
     const next = lines[j]!;
     if (!next.trim()) continue;
-    return !OUTLINE_ITEM.test(next) && !HEADING.test(next);
+    if (numbered && BULLET_LINE.test(next)) return true;
+    return (
+      !OUTLINE_ITEM.test(next) &&
+      !NUMBERED_TITLE.test(next) &&
+      !HEADING.test(next)
+    );
   }
   return false;
 }
@@ -754,8 +815,11 @@ export function noteSections(
 }
 
 /**
- * The indices of a note's records past the one-per-section rule (rule 6).
- * Only a kept record of rule 6's kinds is limited. Its section is the one
+ * The records of a note past the one-per-section rule (rule 6): the index of
+ * each → the index of the record kept in its place, or null when its section
+ * is too short to give any.
+ * Only a kept record of rule 6's kinds is limited, never one drawn as a
+ * person or an organisation (`drawnAsIdentity`). Its section is the one
  * holding most of its verified passage; a record with no such passage is
  * placed only in a note of one section (elsewhere nothing says where it is
  * from, so it stays). The record whose passage carries the most signal
@@ -769,9 +833,10 @@ export function recordsPastSectionLimit(
     slug: string;
     urlKey?: string;
     excerpt?: unknown;
+    drawnAsIdentity?: boolean;
   }>,
   body: string
-): Set<number> {
+): Map<number, number | null> {
   const source = sourceText(body);
   const sections = noteSections(body).filter((s) => s.collapsed);
   // The sections joined by one space are the collapsed note.
@@ -781,13 +846,15 @@ export function recordsPastSectionLimit(
     end = start + s.collapsed.length;
     return { start, end, sentences: s.sentences };
   });
-  const past = new Set<number>();
+  const short = new Set<number>();
+  // Past the section's one record: the record's index → its section.
+  const outranked = new Map<number, number>();
   const best = new Map<
     number,
     { index: number; covered: number; signal: number }
   >();
   records.forEach((record, index) => {
-    if (!record.keep || record.urlKey) return;
+    if (!record.keep || record.urlKey || record.drawnAsIdentity) return;
     if (NAMED_KINDS.has(record.slug) || ACT_KINDS.has(record.slug)) return;
     const passage = verifiedExcerpt(record.excerpt, source);
     const signal = passageSignal(passage);
@@ -807,7 +874,7 @@ export function recordsPastSectionLimit(
     }
     if (section < 0) return;
     if (spans[section]!.sentences <= SECTION_FOLD_MAX_SENTENCES && !signal) {
-      past.add(index);
+      short.add(index);
       return;
     }
     const held = best.get(section);
@@ -816,37 +883,114 @@ export function recordsPastSectionLimit(
       signal > held.signal ||
       (signal === held.signal && covered > held.covered)
     ) {
-      past.add(held.index);
+      outranked.set(held.index, section);
       best.set(section, { index, covered, signal });
-    } else past.add(index);
+    } else outranked.set(index, section);
+  });
+  // Read once every record is in: a record kept early may be outranked later.
+  const past = new Map<number, number | null>();
+  records.forEach((_, index) => {
+    const section = outranked.get(index);
+    if (section !== undefined) past.set(index, best.get(section)!.index);
+    else if (short.has(index)) past.set(index, null);
   });
   return past;
+}
+
+/** A pattern of whole words; a cue ending in "*" matches any ending. */
+const wordCues = (cues: string): string =>
+  `(?<![\\p{L}\\p{N}])(?:${cues.replace(/\*/g, "\\p{L}*")})(?![\\p{L}\\p{N}])`;
+
+/**
+ * A sentence that ends in "?", with or without the French space before it.
+ * A "?" inside an address or alone in a table cell is not one.
+ */
+const QUESTION_ASKED =
+  /(?<=[\p{L}\p{N})\]"'»”*_%]\s?)\?+(?=["'»”)\]*_]*(?:\s|$))/u;
+
+/** An open question said in words: named as one, or an avowed unknown. */
+const OPEN_QUESTION_CUES =
+  "open question*|question*|unclear|to be confirmed|tbd|à voir|à confirmer|à clarifier|à définir|à creuser|we don['’]t know|we do not know|no idea|on ne sait pas|je ne sais pas";
+
+/**
+ * A slot left open with question marks (round 29: "for the gate : ??
+ * (try Elm)"): "??" standing alone, or "?" right after a label's ":" or "=".
+ * One "?" alone in a table cell is not one.
+ */
+const OPEN_SLOT = /(?<![\p{L}\p{N}?])\?{2,}(?!\S)|[:=][ \t]*\?+(?=\s|$)/u;
+
+/** An open question: said in words, asked, or a slot left open. */
+const OPEN_QUESTION = new RegExp(
+  `${wordCues(OPEN_QUESTION_CUES)}|${QUESTION_ASKED.source}|${OPEN_SLOT.source}`,
+  "iu"
+);
+
+/**
+ * Does a passage leave a question open (`OPEN_QUESTION`)? Such a record is
+ * never a restatement of its note (rule 6): the note does not answer it. Pure.
+ */
+export function asksOpenQuestion(passage: string | undefined): boolean {
+  return (
+    Boolean(passage) && OPEN_QUESTION.test(collapse(passage!).normalize("NFC"))
+  );
+}
+
+/**
+ * The records of `kept`'s section that would take its place, best first, as
+ * `recordsPastSectionLimit` ranks them: each is the one kept when every record
+ * before it is set aside. Empty for a record that rule does not limit. A
+ * section too short to give a record without signal still gives none. Pure.
+ */
+export function sectionRunnersUp(
+  records: Parameters<typeof recordsPastSectionLimit>[0],
+  body: string,
+  kept: number
+): number[] {
+  const first = recordsPastSectionLimit(records, body);
+  const aside = new Set([kept]);
+  const order: number[] = [];
+  for (;;) {
+    const past = recordsPastSectionLimit(
+      records.map((r, i) => (aside.has(i) ? { ...r, keep: false } : r)),
+      body
+    );
+    // Only the section of what was set aside can give a record back.
+    const next = records.findIndex(
+      (r, i) => r.keep && first.has(i) && !past.has(i) && !aside.has(i)
+    );
+    if (next < 0) return order;
+    order.push(next);
+    aside.add(next);
+  }
 }
 
 /**
  * What makes a passage a point of its own (round 27, founder default:
  * English and French word lists): a need, options or possible solutions, a
  * decision, an open question, a strategy point. Each matches whole words,
- * any case; a cue ending in "*" matches any ending.
+ * any case; a cue ending in "*" matches any ending. A question the note
+ * itself asks is an open question too (round 28: "What about gravity, and how
+ * to link it to the quantum theory ?" had no cue word).
  */
 const SIGNAL_CUES: ReadonlyArray<RegExp> = [
   // A need.
-  "need|needs|needed|require|requires|required|requirement*|besoin*|nécessaire*|nécessite*|il faut|requis",
+  wordCues(
+    "need|needs|needed|require|requires|required|requirement*|besoin*|nécessaire*|nécessite*|il faut|requis"
+  ),
   // Options or possible solutions.
-  "option*|alternative*|solution*|piste*|possibilité*",
+  wordCues("option*|alternative*|solution*|piste*|possibilité*"),
   // A decision.
-  "decide|decided|decision*|agreed|we chose|décid*|décision*|validé*|retenu*",
-  // An open question.
-  "open question*|question*|unclear|to be confirmed|tbd|à voir|à confirmer|à clarifier|à définir|à creuser",
+  wordCues(
+    "decide|decided|decision*|agreed|we chose|décid*|décision*|validé*|retenu*"
+  ),
+  // An open question: in words, asked, or a slot left open. One kind,
+  // counted once.
+  OPEN_QUESTION.source,
   // A strategy point.
-  "strategy|strategies|strategic|priority|priorities|roadmap|stratégi*|priorité*",
-].map(
-  (cues) =>
-    new RegExp(
-      `(?<![\\p{L}\\p{N}])(?:${cues.replace(/\*/g, "\\p{L}*")})(?![\\p{L}\\p{N}])`,
-      "iu"
-    )
-);
+  wordCues(
+    "strategy|strategies|strategic|priority|priorities|roadmap|stratégi*|priorité*"
+  ),
+].map((pattern) => new RegExp(pattern, "iu"));
 
 /**
  * How many kinds of point a passage states (`SIGNAL_CUES`): 0 for none or no
@@ -964,10 +1108,47 @@ function statedNumbers(text: string): string[] {
   ];
 }
 
-/** `noteWords` are folded and singular. Pure. */
-function mostlyStated(value: unknown, noteWords: Set<string>): boolean {
+/**
+ * Words that frame a `description` and assert nothing of their own: "these",
+ * "their", "working on". Folded.
+ */
+const FRAMING_WORDS = new Set(
+  (
+    "their its these those they them " +
+    "doing work works working offer offers offering provide provides providing " +
+    "develop develops developing focus focuses focused focusing " +
+    "aim aims aiming specialised specialized specialises specializes " +
+    "specialising specializing " +
+    "leur leurs propose proposant developpe developpant travaille travaillant " +
+    "specialise specialisee"
+  ).split(" ")
+);
+
+/** On an organisation's record these only say its kind again. Folded. */
+const ORGANISATION_KIND_WORDS = new Set(
+  "company startup firm organisation organization entreprise societe".split(" ")
+);
+
+/**
+ * `noteWords` are folded and singular. With `kind` (a `description` of a
+ * record of that kind), a framing word the note does not have counts neither
+ * for nor against: a note of three words is not outvoted by the sentence put
+ * around them ("A company working on hydrogen"). Pure.
+ */
+function mostlyStated(
+  value: unknown,
+  noteWords: Set<string>,
+  kind?: string
+): boolean {
+  const frames = (w: string): boolean =>
+    kind !== undefined &&
+    (FRAMING_WORDS.has(w) ||
+      (ORGANISATION_KINDS.has(kind) && ORGANISATION_KIND_WORDS.has(w)));
   const words = foldedWords(String(value)).filter(
-    (w) => w.length > 1 && !isGlueWord(w)
+    (w) =>
+      w.length > 1 &&
+      !isGlueWord(w) &&
+      (noteWords.has(singular(w)) || !frames(w))
   );
   const said = words.filter((w) => noteWords.has(singular(w)));
   return (
@@ -1004,15 +1185,23 @@ export function withoutInvention(
     text: string;
     fields: ReadonlyArray<KindField>;
     tags?: ReadonlyArray<string>;
+    /** The record's kind. */
+    kind?: string;
     /** The record has a body of its own: a `description` is then extra. */
     hasBody?: boolean;
     /** What the record already says: its title, body and description. */
     says?: ReadonlyArray<string | undefined>;
   }
-): { properties: Record<string, unknown>; dropped: string[] } {
+): {
+  properties: Record<string, unknown>;
+  dropped: string[];
+  /** Fields left out because the record says them already. */
+  repeated: string[];
+} {
   const stated = new Set(foldedWords(excerpt ?? ""));
   const kept: Record<string, unknown> = {};
   const dropped: string[] = [];
+  const repeated: string[] = [];
   const noteWords = new Set(foldedWords(note?.text ?? "").map(singular));
   const noteDates = new Set(statedDates(note?.text ?? ""));
   const passageNumbers = new Set(statedNumbers(excerpt ?? ""));
@@ -1077,7 +1266,11 @@ export function withoutInvention(
       note &&
       isExplanationKey(k) &&
       (k.toLowerCase() !== "description" || note.hasBody) &&
-      !mostlyStated(v, noteWords)
+      !mostlyStated(
+        v,
+        noteWords,
+        k.toLowerCase() === "description" ? note.kind : undefined
+      )
     ) {
       dropped.push(k);
       continue;
@@ -1100,9 +1293,20 @@ export function withoutInvention(
     }
     kept[k] = v;
   }
+  // A `statement` beside a claim is a second wording of it, whatever its
+  // words and whether or not the kind (or its field list) declares it.
+  if (
+    note &&
+    Object.entries(kept).some(([k, v]) => isClaimKey(k) && hasText(v))
+  ) {
+    for (const k of Object.keys(kept)) {
+      if (!/^(ek_)?statement$/i.test(k)) continue;
+      delete kept[k];
+      repeated.push(k);
+    }
+  }
   // An alias: a field the kind does not declare that only says again what the
-  // record already says ("statement" beside the claim). Declared fields, the
-  // claim among them, always stay.
+  // record already says. Declared fields, the claim among them, always stay.
   if (note && fieldsBySlug.size > 0) {
     const isUndeclared = (k: string) =>
       !fieldsBySlug.has(k.toLowerCase()) && !isBookkeepingKey(k);
@@ -1122,11 +1326,11 @@ export function withoutInvention(
       if (!said.has(key)) said.add(key);
       else {
         delete kept[k];
-        dropped.push(k);
+        repeated.push(k);
       }
     }
   }
-  return { properties: kept, dropped };
+  return { properties: kept, dropped, repeated };
 }
 
 /**
@@ -1255,10 +1459,10 @@ export const NEAR_COPY_MIN_RUNS = 8;
 /** From this share of runs found in the note, the text is mostly a copy. */
 export const NEAR_COPY_SHARE = 0.5;
 
-function wordRuns(words: string[]): string[] {
+function wordRuns(words: string[], size = NEAR_COPY_RUN): string[] {
   const runs: string[] = [];
-  for (let i = 0; i + NEAR_COPY_RUN <= words.length; i++)
-    runs.push(words.slice(i, i + NEAR_COPY_RUN).join(" "));
+  for (let i = 0; i + size <= words.length; i++)
+    runs.push(words.slice(i, i + size).join(" "));
   return runs;
 }
 
@@ -1863,6 +2067,50 @@ const REASON =
   /(?<!\p{L})(?:because|so that|in order to|so as to|to (?:allow|let|enable|avoid)|afin (?:de|d'|que|qu')|parce qu|pour (?:permettre|éviter|que)|dans le but)/iu;
 
 /**
+ * A sentence that states the reason of what is decided, by an explicit cue
+ * (English and French); a looser verb is not one. "since" (a time word) and
+ * "car" (an English noun) are left out: a wrong reason is worse than none.
+ */
+const STATED_REASON =
+  /(?<!\p{L})(?:the problem is|le probl[èe]me|because|so that|afin (?:de|d'|que|qu')|parce qu|pour que)(?!\p{L})/iu;
+
+/**
+ * The reason the note itself states next to a decision's passage: the nearest
+ * block before it, else the nearest after it (a heading is no reason), read
+ * for the first sentence with a reason cue, taken with the sentence that
+ * follows it. The NOTE's words, never the model's; undefined when no such
+ * sentence is there. Pure.
+ */
+export function statedReason(
+  passage: string,
+  source: SourceText
+): string | undefined {
+  const span = passageSpan(passage, source);
+  if (!span) return undefined;
+  const blocks = [
+    source.body
+      .slice(0, span.start)
+      .trimEnd()
+      .split(/\n\s*\n/)
+      .pop(),
+    source.body
+      .slice(span.end)
+      .trimStart()
+      .split(/\n\s*\n/)[0],
+  ];
+  for (const block of blocks) {
+    if (!block || /^\s*#/.test(block)) continue;
+    const sentences = block
+      .split(/(?<=[.!?\u2026])\s+|\n/)
+      .map(normLine)
+      .filter((x) => x.length > 0);
+    const at = sentences.findIndex((x) => STATED_REASON.test(x));
+    if (at >= 0) return sentences.slice(at, at + 2).join(" ");
+  }
+  return undefined;
+}
+
+/**
  * Does the note bear out the model's `decision`, `task` or `research` (rule
  * 9)? A record with no passage is not judged, nor is any other kind. A
  * decision or task is read in its passage; a research in the whole note and
@@ -1982,7 +2230,13 @@ export function reviewExtractedRecord(
     .filter(hasText)
     .join(" ");
   const carries = (passage: string) => carriesRecord(passage, said, source);
-  const found = verifiedExcerpt(claimedExcerpt, source);
+  // A decision whose quote is not verbatim gets the note's sentence it
+  // quotes: without it, its body and its stated reason are both lost.
+  const found =
+    verifiedExcerpt(claimedExcerpt, source) ??
+    (record.slug === "decision"
+      ? quotedSentence(claimedExcerpt, source)
+      : undefined);
   const carried = found && carries(found) ? found : undefined;
   const excerpt =
     carried && record.slug === "decision"
@@ -2115,10 +2369,12 @@ export function reviewExtractedRecord(
     fields: context.kinds?.get(slug)?.fields ?? [],
     tags: context.noteTags ?? [],
     hasBody: Boolean(content),
+    kind: slug,
     says: [record.title, content, description],
   });
   properties = invention.properties;
   let inventedFields = invention.dropped;
+  const repeatedFields = invention.repeated;
   // The model's wording of a reason is dropped, yet the decision's own
   // sentence states one: the note's words are the rationale.
   const reason = slug === "decision" && excerpt ? REASON.exec(excerpt) : null;
@@ -2128,12 +2384,29 @@ export function reviewExtractedRecord(
       properties[k] = collapse(excerpt!.slice(reason.index));
     inventedFields = inventedFields.filter((k) => !isRationale(k));
   }
+  const declaredFields: ReadonlyArray<{ slug: string }> = context.kinds?.get(
+    slug
+  )?.fields ?? [{ slug: "rationale" }];
+  const declaresRationale = declaredFields.some((f) => f.slug === "rationale");
+  // No reason of the model's in the note, none in the passage: the note may
+  // state it in the sentences beside the passage.
+  if (
+    slug === "decision" &&
+    excerpt &&
+    !Object.entries(properties).some(
+      ([k, v]) => /^(ek_why|why|rationale)$/i.test(k) && hasText(v)
+    ) &&
+    declaresRationale
+  ) {
+    const beside = statedReason(excerpt, source);
+    if (beside) properties.rationale = beside;
+  }
   // A `description` field lifted off the properties by a retype meets the same
   // rule as one that stayed: beside a body, only when the note states it.
   if (
     lifted &&
     content &&
-    !mostlyStated(lifted, new Set(foldedWords(noteText).map(singular)))
+    !mostlyStated(lifted, new Set(foldedWords(noteText).map(singular)), slug)
   ) {
     description = undefined;
     inventedFields.push("description");
@@ -2161,26 +2434,34 @@ export function reviewExtractedRecord(
   // section copy, dropped and counted as such, which stays the more specific
   // verdict).
   const passage = excerpt;
+  // Never a restatement (round 29): a person or an organisation the model
+  // drew, even retyped (a company of four in a contact note was folded as
+  // the note), nor a record whose passage leaves a question open ("for the
+  // gate : ?? (try Elm)"): the note does not answer it.
+  const drawnAsIdentity =
+    IDENTITY_KINDS.has(record.slug) || IDENTITY_KINDS.has(slug);
+  const restatable = !drawnAsIdentity && !asksOpenQuestion(passage);
   if (
-    (context.sourceTitle !== undefined &&
+    restatable &&
+    ((context.sourceTitle !== undefined &&
       restatesShortFileNote({
         slug,
         ...(urlKey ? { urlKey } : {}),
         ...(passage ? { passage } : {}),
         source,
       })) ||
-    restatesSourceNote({
-      slug,
-      title: record.title,
-      // The quoted passage is not a body of its own: a stand-in has one too.
-      hasOwnBody: Boolean(content) && content !== excerpt,
-      ...(context.linkedFromRecords !== undefined
-        ? { linkedFromRecords: context.linkedFromRecords }
-        : {}),
-      ...(context.sourceTitle !== undefined
-        ? { sourceTitle: context.sourceTitle }
-        : {}),
-    })
+      restatesSourceNote({
+        slug,
+        title: record.title,
+        // The quoted passage is not a body of its own: a stand-in has one too.
+        hasOwnBody: Boolean(content) && content !== excerpt,
+        ...(context.linkedFromRecords !== undefined
+          ? { linkedFromRecords: context.linkedFromRecords }
+          : {}),
+        ...(context.sourceTitle !== undefined
+          ? { sourceTitle: context.sourceTitle }
+          : {}),
+      }))
   ) {
     return {
       slug,
@@ -2189,6 +2470,7 @@ export function reviewExtractedRecord(
       ...(speaksForNote(passage, source) ? { summarisesNote: true } : {}),
       excerptRejected,
       inventedFields,
+      repeatedFields,
       properties,
       copiedSection,
       keep: false,
@@ -2223,14 +2505,17 @@ export function reviewExtractedRecord(
     ...(excerpt && content === excerpt ? { excerpt } : {}),
     excerptRejected,
     inventedFields,
+    repeatedFields,
     properties,
     ...(urlKey ? { urlKey } : {}),
+    ...(drawnAsIdentity ? { drawnAsIdentity } : {}),
     copiedSection,
   };
   // 6, atomic note: asked of a record that would be kept, a description alone
   // included (it folds into the note, it is not "nothing of its own"), so a
   // section copy stays a section copy.
   if (
+    restatable &&
     (own || (describedOnly && !copiedSection)) &&
     context.sourceTitle !== undefined &&
     restatesAtomicNote({ slug, ...(urlKey ? { urlKey } : {}), source })

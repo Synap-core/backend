@@ -80,6 +80,7 @@ import {
   replacingHref,
   connectionRows,
   lastRunSkippedLine,
+  landedNoun,
   landsIn,
   localDate,
   outcomeTone,
@@ -219,6 +220,7 @@ function SourceBody({
     retry: false,
   });
   const syncNow = trpc.connectors.syncNow.useMutation();
+  const setPaused = trpc.connectors.setPaused.useMutation();
   const utils = trpc.useUtils();
   const router = useRouter();
   const [disconnecting, setDisconnecting] = useState(false);
@@ -287,6 +289,23 @@ function SourceBody({
           void utils.connectors.sources.invalidate();
         },
         onError: () => addToast({ title: t("sync.failed"), color: "danger" }),
+      }
+    );
+
+  const togglePause = (paused: boolean) =>
+    setPaused.mutate(
+      { connectionId, paused },
+      {
+        onSuccess: () => {
+          void utils.connectors.syncStatus.invalidate();
+          void utils.connectors.sources.invalidate();
+          void utils.connectors.connection.invalidate();
+        },
+        onError: () =>
+          addToast({
+            title: t(paused ? "pause.failed" : "resume.failed"),
+            color: "danger",
+          }),
       }
     );
 
@@ -396,6 +415,8 @@ function SourceBody({
               controls={controls}
               handlers={{
                 refresh: runSync,
+                pause: () => togglePause(true),
+                resume: () => togglePause(false),
                 disconnect: disconnectId
                   ? () => setDisconnecting(true)
                   : undefined,
@@ -900,17 +921,24 @@ function IntakeSection({
                   kinds,
                   windowDays: invitation.windowDays,
                 })
-              : t("in.rateLimited", { service: toolName })}
+              : invitation.reason === "continues"
+                ? t("in.continues", {
+                    itemLimit: invitation.itemLimit,
+                    kinds,
+                  })
+                : t("in.rateLimited", { service: toolName })}
           </span>
-          <Button
-            size="sm"
-            variant="light"
-            radius="md"
-            className="-my-1"
-            onPress={() => setRereading(true)}
-          >
-            {t("reread.open")}
-          </Button>
+          {invitation.reason !== "continues" && (
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              className="-my-1"
+              onPress={() => setRereading(true)}
+            >
+              {t("reread.open")}
+            </Button>
+          )}
         </p>
       )}
       {rereading && (
@@ -1183,7 +1211,7 @@ function FeedRowLine({
   return (
     <span>
       {t("feed.landedIn", {
-        noun: resolveObjectNoun(row.landed.profileSlug ?? row.landed.type),
+        noun: landedNoun(row.landed),
         space: spaceName(row.landed.workspaceId),
       })}
       {repeats

@@ -18,7 +18,7 @@ const h = vi.hoisted(() => ({
   emit: vi.fn(),
   actioned: vi.fn(),
   current: "negotiating" as string | null,
-  mayWrite: vi.fn(async () => true),
+  mayWrite: vi.fn(async (_target: unknown, _userId: string) => true),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({
@@ -92,7 +92,8 @@ vi.mock("../../governance/own-organise.js", () => ({
   reopensOwnClose: own.reopen,
 }));
 vi.mock("../status-write-floor.js", () => ({
-  mayWriteStatusTarget: h.mayWrite,
+  statusWriteFrom: async (target: unknown, userId: string) =>
+    (await h.mayWrite(target, userId)) ? { space: null } : null,
 }));
 // Whether a refused mover may read the thing is proven on PGlite in
 // utils/read-only-words.pglite.test.ts; here they may not.

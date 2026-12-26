@@ -69,6 +69,7 @@ function row(overrides: Partial<ResolvedSkillRow>): ResolvedSkillRow {
     executionMode: "sync",
     intent: null,
     inputMap: null,
+    liveSource: false,
     ...overrides,
   };
 }

@@ -41,6 +41,9 @@
  * its row still holds the text (a hard-deleted document's old edit, a create's
  * body), so it is withheld from everyone the gate does not admit.
  *
+ * A change to a ROLE's fields is withheld from who may not read the role now
+ * (`role-content-redaction.ts`): its receipt holds the words before and after.
+ *
  * A PROJECT proposal that names a parent the viewer may not see keeps all but
  * the parent's id (`withoutHiddenParents`, `services/projects/project-parent.ts`).
  *
@@ -334,11 +337,23 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
     const { goalMovesInWords } = await import("../tracks/goal-move-words.js");
     rows = await goalMovesInWords(rows, reader.userId);
   }
-  const [hidden, hiddenDocumentRows] = await Promise.all([
+  // Loaded here, as the document floor: it brings the access layer.
+  const roles = rows.some(
+    (r) => r.targetType === "facet" || r.targetType === "entity_facet"
+  )
+    ? await import("./role-content-redaction.js")
+    : null;
+  const [hidden, hiddenDocumentRows, hiddenRoleRows] = await Promise.all([
     unreadableTargetSessionIds(rows, reader),
     withheldDocumentTargetRows(rows, reader.userId),
+    roles?.rowsOfUnreadableRoles(rows, reader.userId) ?? new Set<R>(),
   ]);
-  if (hidden.size === 0 && hiddenDocumentRows.size === 0) return rows;
+  if (
+    hidden.size === 0 &&
+    hiddenDocumentRows.size === 0 &&
+    hiddenRoleRows.size === 0
+  )
+    return rows;
   const redact = (row: R, kind: "session" | "document"): R => ({
     ...row,
     data: redactData(row.data, kind),
@@ -351,6 +366,16 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
       ? redact(row, "session")
       : hiddenDocumentRows.has(row)
         ? redact(row, "document")
-        : row
+        : roles && hiddenRoleRows.has(row)
+          ? {
+              ...row,
+              data: roles.withoutRoleWords(row.data, (r) =>
+                pick(r, ENVELOPE_KEEP)
+              ),
+              ...("revisionHistory" in row
+                ? { revisionHistory: redactHistory(row.revisionHistory) }
+                : {}),
+            }
+          : row
   );
 }

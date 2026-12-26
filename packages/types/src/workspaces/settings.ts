@@ -97,6 +97,11 @@ export interface TemplatePackNotAdded {
   /** Who ran that apply: the items were worded for them, and name things. */
   by: string;
   items: TemplatePackNotAddedItem[];
+  /**
+   * The version that apply brought, when all it could not add waits on the
+   * person's setup. Gone once another apply starts.
+   */
+  setupFor?: string;
 }
 
 export interface TemplatePackNotAddedItem {

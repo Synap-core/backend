@@ -33,6 +33,7 @@
  * IS the receipt (FK target of every row it creates), and it materializes
  * through `materializeAgentGraphUnderReceipt`, the auto path's own materializer.
  */
+import { doublesInPlan } from "../projects/place-double.js";
 import {
   db,
   proposals,
@@ -249,9 +250,18 @@ async function redecide(input: {
   }
   // 2. What the filing never auto-applies.
   const bindings = Array.isArray(data.bindings) ? data.bindings : [];
-  const planNeedsReview = operations.some(
-    (op) => op.op === "create_project" && op.evidence?.belowAgentFloor === true
-  );
+  const planNeedsReview =
+    operations.some(
+      (op) =>
+        op.op === "create_project" && op.evidence?.belowAgentFloor === true
+    ) ||
+    (
+      await doublesInPlan(db, {
+        userId,
+        workspaceId: row.workspaceId,
+        operations,
+      })
+    ).size > 0;
   if (bindings.length > 0 || planNeedsReview) {
     return { outcome: "pending", reason: storedReason };
   }

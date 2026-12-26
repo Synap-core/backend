@@ -154,6 +154,7 @@ describe("tripwire: the one skill door handles a box skill", () => {
       executionMode: "box",
       intent: null,
       inputMap: null,
+      liveSource: false,
     };
     const out = await runResolvedSkill(
       row,

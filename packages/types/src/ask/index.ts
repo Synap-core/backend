@@ -2038,8 +2038,3 @@ export {
 } from "./embed.js";
 export { askEmbedCopy } from "./embed-copy.js";
 export { askAboutOf, type AskAbout, type SlotAnchor } from "./slot-anchor.js";
-export {
-  COMMENT_LOCATOR_TOKEN_MAX,
-  CommentLocatorSchema,
-  type CommentLocator,
-} from "./comment-locator.js";

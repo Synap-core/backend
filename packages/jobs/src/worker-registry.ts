@@ -305,6 +305,15 @@ export const workerRegistry: WorkerMetadata[] = [
     outputs: ["session_evaluations.insert"],
     category: "ai",
   },
+  {
+    id: "goal-count",
+    name: "Goal Count After an Approval",
+    description:
+      "On-demand (enqueued when a person approves a proposal of a run filed in an open goal that has counted checks). About 30 seconds later the goal's counted checks are measured again, once for approvals in a row; a grade is written only when the answer changed, and the hourly sweep is the floor.",
+    triggers: ["queue:goal-count"],
+    outputs: ["session_evaluations.insert"],
+    category: "shared",
+  },
 
   // ============================================================================
   // Shared Workers (cross-cutting concerns)

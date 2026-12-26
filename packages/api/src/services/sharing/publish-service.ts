@@ -87,7 +87,7 @@ import {
 import { projectPublishedProperties } from "./public-read.js";
 import { isPublicationLive } from "./publication-live.js";
 import { isFramePage } from "../surfaces/frame-read.js";
-import { isPublicCopyText } from "@synap-core/types/documents";
+import { isPublicCopyDrawn } from "@synap-core/types/documents";
 import {
   PUBLISHED_PAGE_KEY,
   buildPublishedPage,
@@ -641,8 +641,8 @@ export async function applyPublish(
   });
 
   // The page link: a showcase site's for every body; pod admin's own only
-  // for a body its page draws (a text document), never one it would show
-  // as "can't be shown here" (the link is handed out once).
+  // for a body its page draws (a text document, a web page), never one it
+  // would only name (the link is handed out once).
   const pageUrl = minted
     ? sharePageUrl(minted, {
         podAdminDraws: await podAdminDrawsBody(database, plan.documentId),
@@ -695,8 +695,7 @@ async function isPageDocument(
 
 /**
  * Does pod admin's own public copy page draw this record's body? The ONE
- * rule (`isPublicCopyText`, `@synap-core/types/documents`) the Share popover
- * reads too: only then is pod admin's page handed out as the copy's link
+ * rule (`isPublicCopyDrawn`, `@synap-core/types/documents`): only then is pod admin's page handed out as the copy's link
  * (`sharePageUrl`).
  */
 export async function podAdminDrawsBody(
@@ -704,7 +703,7 @@ export async function podAdminDrawsBody(
   documentId: string | null
 ): Promise<boolean> {
   const doc = await bodyDocument(database, documentId);
-  return !!doc && isPublicCopyText(doc.type);
+  return !!doc && isPublicCopyDrawn(doc.type);
 }
 
 /**

@@ -85,6 +85,16 @@ vi.mock("../review-authority.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../review-authority.js")>()),
   computeCanReviewApproval: async () => ({ allowed: true, reason: "owner" }),
 }));
+// A project that doubles a space has its own suite (`place-double.pglite.test.ts`).
+vi.mock(
+  "../../../services/projects/place-double.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("../../../services/projects/place-double.js")
+    >()),
+    placeDoublesOf: async () => [],
+  })
+);
 // Everything AFTER the gates. A refused item must never reach it.
 vi.mock("../apply-approval.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../apply-approval.js")>()),

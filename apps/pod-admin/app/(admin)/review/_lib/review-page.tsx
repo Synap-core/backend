@@ -47,7 +47,6 @@ import { navHref } from "../../../../lib/console-nav";
 import { trpc } from "../../../../lib/trpc";
 import { useBatchApproveProposals } from "../../../_lib/presence/use-approve";
 import { needsPresence } from "../../../_lib/presence/presence-model";
-import { runSweep, sweepPlan } from "../../../_lib/object/views/proposed-sweep";
 import { usePodSensitivity } from "../../../_lib/presence/use-sensitivity";
 import { useCreateGovernanceRule } from "../../../_lib/presence/use-sensitive-actions";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
@@ -69,6 +68,7 @@ import {
   isReviewGroupBy,
   type ReviewGroupBy,
 } from "@synap-core/types/proposals/review-package";
+import { readPlaceDoubles } from "@synap-core/types/proposals";
 import { resolveReviewGroupByLabel } from "@synap-core/types/vocabulary";
 import {
   accessRequestPageOf,
@@ -99,7 +99,14 @@ import {
   type OpenReview,
   type ReviewViewer,
 } from "./review-drawer";
-import { ReviewGroups } from "./review-groups";
+import { ReviewGroups, type SweepScope } from "./review-groups";
+import {
+  runConfirmed,
+  runSweepOf,
+  sweepConfirmOf,
+  type SweepConfirm,
+} from "./review-sweep-confirm";
+import { SweepConfirmBody } from "./review-sweep-confirm-body";
 import { ReviewListRow } from "./review-list-row";
 import { useReviewPreferences } from "./review-preferences";
 import { handOffRuleFor } from "./hand-off-rule";
@@ -200,6 +207,20 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS }
   );
   const count = useNeedsYouCount();
+  // Group by Project names its sections from the viewer's OWN projects read
+  // (their visibility, ONE call, never one per row): a project they cannot
+  // read is never named. Read only when the grouping needs it.
+  const projectsRead = trpc.projects.list.useQuery(
+    { limit: 200 },
+    { enabled: groupBy === "project", retry: false, staleTime: 60_000 }
+  );
+  const projectNames = useMemo(
+    () =>
+      projectsRead.data
+        ? new Map(projectsRead.data.items.map((p) => [p.id, p.name]))
+        : null,
+    [projectsRead.data]
+  );
   // `summary`: the rows draw a heading and a verdict, never a body; the
   // drawer reads the whole request (`proposals.get`). One pending document
   // edit carried 1.3 MB of body here (finding 9b2f9d5f).
@@ -235,6 +256,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         subjectUserId: (p as { subjectUserId?: string | null }).subjectUserId,
         workspaceName: p.workspaceName,
         data: p.data,
+        placeDoubles: readPlaceDoubles(p),
         requestData: p.request?.data,
         ...(Array.isArray(p.revisionHistory)
           ? { revision: p.revisionHistory.length }
@@ -407,19 +429,27 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
    * (`sweepPlan` + `runSweep`): only what the sweep rule takes, structure
    * first, each id bound to the revision this page read.
    */
-  async function sweepRows(picked: ReviewRow[]) {
-    const ids = new Set(picked.flatMap((r) => r.batchIds ?? []));
-    const plan = sweepPlan(
-      (pending.data?.items ?? []).filter((p) => ids.has(p.id)),
-      sensitivity
-    );
-    if (plan.sweep.length === 0) return;
-    const results = await runSweep(plan, (input) =>
-      batchApprove.mutateAsync(input)
-    );
+  async function sweepRows(picked: ReviewRow[], confirmed?: SweepConfirm) {
+    const send = (input: Parameters<typeof batchApprove.mutateAsync>[0]) =>
+      batchApprove.mutateAsync(input);
+    const results = confirmed
+      ? await runConfirmed(confirmed, send)
+      : await runSweepOf(picked, pending.data?.items ?? [], sensitivity, send);
+    if (results.length === 0) return;
     const outcome = summarizeBatch(picked, results);
     setFailures(outcome.failures);
-    if (outcome.approved > 0 || outcome.failures.length === 0) {
+    if (confirmed) {
+      // The receipt of an "Approve everything": counted per item the pod
+      // answered, with what stays said (the refused ones remain listed).
+      const done = results.filter((r) => r.success).length;
+      showReceipt(
+        batchApproveReceipt({
+          approved: done,
+          failed: results.length - done,
+          needsInput: confirmed.stays,
+        })
+      );
+    } else if (outcome.approved > 0 || outcome.failures.length === 0) {
       showReceipt(
         batchApproveReceipt({
           approved: outcome.approved,
@@ -429,6 +459,27 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     }
     setSelected(new Set());
     refresh();
+  }
+
+  // ── "Approve everything" (the page's, or one project's): ONE confirm ─────
+  // Counted once, when the button is pressed: the words the person reads
+  // are the ones they confirm, and the plan they were counted from is the
+  // one sent, whatever the poll reads meanwhile.
+  const [confirmFor, setConfirmFor] = useState<{
+    confirm: SweepConfirm;
+    scope: SweepScope;
+  } | null>(null);
+  function askToSweep(picked: ReviewRow[], scope: SweepScope) {
+    setConfirmFor({
+      confirm: sweepConfirmOf(picked, pending.data?.items ?? [], sensitivity),
+      scope,
+    });
+  }
+  const confirm = confirmFor?.confirm ?? null;
+  async function confirmSweep() {
+    if (!confirm || confirm.total === 0) return;
+    setConfirmFor(null);
+    await sweepRows(confirm.rows, confirm);
   }
 
   async function rejectRows(picked: ReviewRow[], reason: string) {
@@ -817,6 +868,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
               groupBy={groupBy}
               layoutOf={reviewPrefs.layoutOf}
               onLayout={reviewPrefs.setLayout}
+              projectNames={projectNames}
+              projectNamesFailed={projectsRead.isError}
               actions={{
                 renderRow: (row, opts) => (
                   <ReviewListRow
@@ -844,6 +897,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                 ),
                 open: openRow,
                 keep: (picked) => void sweepRows(picked),
+                confirmKeep: askToSweep,
                 busy,
                 renderInline: (row) => {
                   const opened = openOf(row);
@@ -919,6 +973,22 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           onAskSettled={askSettled}
         />
       )}
+
+      <ConfirmModal
+        isOpen={confirmFor !== null}
+        onClose={() => setConfirmFor(null)}
+        onConfirm={() => void confirmSweep()}
+        title={t("sweep.confirm.title", { n: confirm?.total ?? 0 })}
+        consequence={
+          confirm && confirmFor ? (
+            <SweepConfirmBody confirm={confirm} scope={confirmFor.scope} />
+          ) : null
+        }
+        confirmLabel={t("sweep.confirm.label", { n: confirm?.total ?? 0 })}
+        confirmColor="primary"
+        isConfirmDisabled={!confirm || confirm.total === 0}
+        isPending={batchApprove.isPending}
+      />
 
       <ConfirmModal
         isOpen={alwaysFor !== null}
