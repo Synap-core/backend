@@ -176,8 +176,7 @@ import { reachStageStatusReactionEffect } from "../../reactions/reach-stage-stat
 
 // apps/api fills the effect's slot at boot; here, once.
 registerReactionEffect(reachStageStatusReactionEffect);
-// W1 S2's built-ins hear these moves too; their effects are not under
-// test here (`inert-proposal-rules.ts`).
+// The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
 registerInertProposalRules();
 const REACH = "builtin:approved-output-reaches-status";
 

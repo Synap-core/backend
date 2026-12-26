@@ -104,8 +104,9 @@ beforeAll(async () => {
   }
   // Every write of the record fails from here on.
   await h.client!.exec(`drop table "invite_acceptances"`);
+  // Open to the pod: a pod invite seats a person in such a space only.
   await q(
-    `insert into workspaces (id, name, owner_id, settings) values ($1, 'Studio', $2, '{}'::jsonb)`,
+    `insert into workspaces (id, name, owner_id, settings) values ($1, 'Studio', $2, '{"workspaceVisibility":"pod_visible"}'::jsonb)`,
     [WS, OWNER]
   );
   await q(

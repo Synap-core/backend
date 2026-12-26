@@ -40,6 +40,7 @@ import {
 } from "./reactions.js";
 import {
   MOOT_PROPOSALS_REACTION_ID,
+  MOOT_SLOT_PROPOSALS_REACTION_ID,
   PROPOSAL_SETTLE_REACTION_ID,
 } from "./reactions/built-ins/proposals.js";
 import { DECLINED_IMPORT_RUN_REACTION_ID } from "./reactions/built-ins/imports.js";
@@ -108,12 +109,12 @@ describe("the built-in rules", () => {
       ],
       [
         "builtin:handed-to-you-is-pushed",
-        "What an agent hands you is pushed to you",
+        "What an agent hands you notifies you",
         44,
       ],
       [
         "builtin:closed-session-unblocks-waiting",
-        "A session that closes tells whoever waited only on it",
+        "A session that closes frees what waited only on it",
         45,
       ],
       [
@@ -123,7 +124,7 @@ describe("the built-in rules", () => {
       ],
       [
         "builtin:answer-rechecks-what-it-named",
-        "An answer re-checks the work it was said to unblock",
+        "Your answer re-checks the work it unblocks",
         47,
       ],
       [
@@ -183,7 +184,7 @@ describe("the built-in rules", () => {
       ],
       [
         PROPOSAL_SETTLE_REACTION_ID,
-        "A decided proposal leaves your bell, and its room hears the decision",
+        "A decided proposal leaves your bell and tells its room",
         100,
       ],
       [
@@ -198,7 +199,7 @@ describe("the built-in rules", () => {
       ],
       [
         "builtin:session-news-wakes-who-waits",
-        "News of a run wakes the agent waiting on it",
+        "A run that ends wakes the agent waiting on it",
         102,
       ],
       [
@@ -208,12 +209,17 @@ describe("the built-in rules", () => {
       ],
       [
         MOOT_PROPOSALS_REACTION_ID,
-        "A request a change made unnecessary is closed",
+        "A proposal a change made unnecessary is closed",
+        110,
+      ],
+      [
+        MOOT_SLOT_PROPOSALS_REACTION_ID,
+        "A proposal to drop your question closes once it is answered",
         110,
       ],
       [
         DECLINED_IMPORT_RUN_REACTION_ID,
-        "An import whose every proposal you declined closes",
+        "An import with no proposal left to decide closes",
         120,
       ],
     ]);
@@ -358,13 +364,11 @@ describe("the built-in rules", () => {
       isFactWhen(r.when) ? `fact:${r.when.type.join(",")}` : r.when.subjectType
     );
     expect([...new Set(heard)].sort()).toEqual([
-      // W1 S2: the retire rule hears any subject's move.
-      "*",
       "entity",
       "fact:access_request.decided.completed",
       "fact:focus_session.closed.completed",
       "fact:focus_session.needs_you_raised.completed",
-      // W1 S3: the wake rule hears a run's end too.
+      // The wake rule hears a run's end too.
       "fact:focus_session.run_ended.completed,focus_session.closed.completed",
       "fact:focus_session.slot_answered.completed",
       "fact:focus_session.slot_answered.completed,focus_session.slot_attested.completed",
@@ -489,6 +493,7 @@ describe("the one list", () => {
       "builtin:session-news-wakes-who-waits",
       "builtin:ended-run-moves-its-goal",
       MOOT_PROPOSALS_REACTION_ID,
+      MOOT_SLOT_PROPOSALS_REACTION_ID,
       DECLINED_IMPORT_RUN_REACTION_ID,
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
@@ -552,6 +557,7 @@ describe("the one list", () => {
       "builtin:session-news-wakes-who-waits",
       "builtin:ended-run-moves-its-goal",
       MOOT_PROPOSALS_REACTION_ID,
+      MOOT_SLOT_PROPOSALS_REACTION_ID,
       DECLINED_IMPORT_RUN_REACTION_ID,
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
@@ -828,7 +834,7 @@ describe("the guards", () => {
         (r) => r.id
       )
     ).toEqual([
-      // W1 S4: converted reactors, which ran whatever the depth. Each is one
+      // Converted reactors, which ran whatever the depth. Each is one
       // finite act (a lift, a keyed push, a freeing, a re-check).
       "builtin:decided-access-lifts-block",
       "builtin:handed-to-you-is-pushed",
@@ -845,6 +851,7 @@ describe("the guards", () => {
       "builtin:session-news-wakes-who-waits",
       "builtin:ended-run-moves-its-goal",
       MOOT_PROPOSALS_REACTION_ID,
+      MOOT_SLOT_PROPOSALS_REACTION_ID,
       DECLINED_IMPORT_RUN_REACTION_ID,
     ]);
     const other = rule("other", { chains: true });

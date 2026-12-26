@@ -1,8 +1,8 @@
 /**
- * W1 S2 declared three built-in rules that hear moves other suites drive for
- * their own rule: a decided proposal settles (`settle_proposal`, any proposal
- * decided), a move retires what it made moot (`retire_moot`, ANY move), a
- * declined import run closes (`close_declined_import_run`). In a suite that
+ * Three built-in rules hear moves other suites drive for their own rule: a
+ * decided proposal settles (`settle_proposal`, any proposal decided), an
+ * entity's or a slot's move retires what it made moot (`retire_moot`), an
+ * import with nothing left to decide closes (`close_declined_import_run`). In a suite that
  * tests another rule, their effects are not under test: these stand-ins plan
  * nothing, so the suite's counts and reaction log stay its own rule's (an
  * unregistered effect would log `effect_unavailable` on every move).

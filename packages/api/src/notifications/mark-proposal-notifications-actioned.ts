@@ -17,7 +17,7 @@ const logger = createLogger({ module: "proposal-notifications" });
  * shrinks (tripwire `proposal-settle-one-caller`).
  *
  * Never rejects, so an un-awaited call cannot break a proposal flow; the
- * reactor passes `rethrow` so a failed write is retried. A row already
+ * settle effect passes `rethrow` so a failed write is retried. A row already
  * actioned is left as it is.
  */
 export function markProposalNotificationsActioned(

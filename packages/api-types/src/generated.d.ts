@@ -34821,8 +34821,8 @@ export interface ReactionMoveWhen {
 	/**
 	 * What moved. `"*"`: any subject's move (a rule that reacts to whatever
 	 * moved, its effect deciding from the rows whether there is anything to
-	 * do: retiring the proposals a move made moot). The other filters still
-	 * apply on top of it.
+	 * do). The other filters still apply on top of it. A built-in names the
+	 * subject types it needs: a `"*"` queues a job for every move there is.
 	 */
 	subjectType: TransitionSubjectType | "*";
 	/** The move lands on one of these statuses. */
@@ -35053,14 +35053,15 @@ export type ReactionDo =
  * The undecided proposals the move made moot are retired, with their
  * reason (`retireProposalsSatisfiedBy`, through the proposal door), and
  * leave the bell (api `retire-moot-effect.ts`). Its target is the
- * thing that moved; the proposals' own door moves them.
+ * thing that moved (an entity, or a session's slot); the proposals' own door
+ * moves them.
  */
  | {
 	effect: "retire_moot";
 }
 /**
- * A declined proposal's import run closes when every proposal of it was
- * declined, or reaches `commit` when another one was applied (api
+ * An import run closes when none of its proposals is left to decide, or
+ * reaches `commit` when one was applied (api
  * `close-declined-import-run-effect.ts`): the run's own rules, through the
  * close door and the run's stage door.
  */
@@ -35165,13 +35166,13 @@ export interface ReactionDeclaration {
 	 * such a rule's loop must be bounded by the structure itself. The same
 	 * exemption as the stage-child settle (#2004, `moves: false`). Also for
 	 * an ACT that replaced a reactor which heard every close whatever its
-	 * depth (W1 S3): it moves no status, so it cannot extend a chain.
+	 * depth: it moves no status, so it cannot extend a chain.
 	 */
 	underChainGuard?: false;
 	/**
-	 * `true`: plumbing with nothing to tell a person about one subject (a rule
-	 * that hears every move). It still runs and is still listed in the rules;
-	 * a subject's status panel leaves it out.
+	 * `true`: plumbing with nothing to tell a person about one subject (the retire
+	 * rules). It still runs and is still listed in the rules; a subject's status
+	 * panel leaves it out.
 	 */
 	quiet?: true;
 	/**
@@ -37107,8 +37108,14 @@ export type InviteAccepted = {
 } | {
 	/** An ownership invite: the person now owns the pod. */
 	becameOwner?: true;
+	/** The spaces open to the pod, which the person is now in. */
+	spaces?: Array<{
+		id: string;
+		name: string;
+	}>;
 	status: "accepted";
 	type: "pod";
+	/** The seats this accept made (one already held is not counted). */
 	workspacesJoined: number;
 } | {
 	projectId: string;
@@ -85256,6 +85263,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 			};
 		}>;
+		podInviteSpaces: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				id: string;
+				name: string;
+			}[];
+		}>;
 		preflightFromDefinition: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				definition: Record<string, unknown>;
@@ -85278,6 +85293,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resource?: undefined;
 				resourceTitle?: undefined;
 				role?: undefined;
+				spaceNames?: undefined;
 				type?: undefined;
 				workspaceName?: undefined;
 			} | {
@@ -85289,6 +85305,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resource?: undefined;
 				resourceTitle?: undefined;
 				role: string;
+				spaceNames?: undefined;
 				type: "workspace";
 				workspaceName: string;
 			} | {
@@ -85303,6 +85320,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				resourceTitle: string | null;
 				role: string;
+				spaceNames?: undefined;
 				type: "project";
 				workspaceName?: undefined;
 			} | {
@@ -85314,6 +85332,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resource?: undefined;
 				resourceTitle?: undefined;
 				role: string;
+				spaceNames: string[] | null;
 				type: "pod";
 				workspaceName?: undefined;
 			} | null;

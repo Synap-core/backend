@@ -173,8 +173,7 @@ import { quietRoomReactionEffect } from "../../../__tests__/quiet-room-effect.js
 
 // apps/api fills the effect's slot at boot; here, once.
 registerReactionEffect(advanceStageReactionEffect);
-// W1 S2's built-ins hear these moves too; their effects are not under
-// test here (`inert-proposal-rules.ts`).
+// The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
 registerInertProposalRules();
 registerReactionEffect(quietRoomReactionEffect);
 
