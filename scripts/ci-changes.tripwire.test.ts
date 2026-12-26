@@ -1400,7 +1400,13 @@ describe("ci-changes: the merge queue", () => {
     conclusion: string | null = "success",
     runId = 40776509345,
     status = "completed"
-  ) => ({ name, status, conclusion, details_url: url(runId) });
+  ) => ({
+    name,
+    status,
+    conclusion,
+    details_url: url(runId),
+    app: { slug: "github-actions", id: 15368 },
+  });
   const allGreen = () => QUEUE_REUSE_CHECKS.map((n: string) => check(n));
   const queued = (
     reuse: unknown,
@@ -1769,6 +1775,7 @@ describe("ci-changes: the merge queue", () => {
       suitesPassed(
         rows.map(([name, conclusion]) => ({
           name,
+          app: { slug: "github-actions" },
           conclusion,
           status: conclusion ? "completed" : "in_progress",
         }))
@@ -1793,6 +1800,31 @@ describe("ci-changes: the merge queue", () => {
     expect(reusableRun([...green, newerRed])).toBeNull();
     const running = { ...check("API e2e", null, 1, "in_progress"), id: 99 };
     expect(suitesPassed([...green, running])).toBe(false);
+  });
+
+  it("only GitHub Actions' own check runs decide: another app's run is invisible", () => {
+    const other = { slug: "some-other-app", id: 1 };
+    const forged = (n: string) => ({ ...check(n), app: other, id: 999 });
+    // A success from another app stands in for nothing.
+    expect(
+      reusableRun(allGreen().slice(1).concat(forged("Release gate")))
+    ).toBeNull();
+    const noApp = allGreen().map((r: object) => ({ ...r, app: undefined }));
+    expect(reusableRun(noApp)).toBeNull();
+    expect(suitesPassed(noApp)).toBe(false);
+    // Another app's newer green cannot mask the Actions run's red either way.
+    const red = { ...check("Full suite", "failure"), id: 5 };
+    const mixed = [
+      ...allGreen().filter((r: { name: string }) => r.name !== "Full suite"),
+      red,
+      forged("Full suite"),
+    ];
+    expect(reusableRun(mixed)).toBeNull();
+    expect(suitesPassed(mixed)).toBe(false);
+    // Mixed: the Actions run still wins when a forged one sits beside it.
+    expect(reusableRun([...allGreen(), forged("Full suite")])).toBe(
+      40776509345
+    );
   });
 
   it("all 4 required checks success on one run: that run", () => {

@@ -997,7 +997,10 @@ describe("Know-how overview", () => {
       delivery: "every-turn",
       everyTurnBecause: [{ kind: "space", workspaceId: SPACE }],
       when: "When writing in public",
+      description: "When writing in public",
     });
+    // The row's own words, or null: never left out.
+    expect(get(ids.mustProse).description).toBeNull();
     // Named by a personality, by its display name.
     expect(get(ids.persona)).toMatchObject({
       delivery: "every-turn",

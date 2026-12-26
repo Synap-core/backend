@@ -89,6 +89,7 @@ import {
 import {
   annotatePendingInstall,
   annotateProviderPendingInstall,
+  installedProviderRefs,
   materializeConnectorTools,
   type MaterializeResult,
 } from "../connectors/materialize-tools.js";
@@ -195,21 +196,9 @@ async function mirrorObservedConnections(
   let pendingInstall: MaterializeResult["pendingInstall"] = [];
   try {
     const refs = [...new Set(connections.map((c) => `nango://${c.provider}`))];
-    const existing = await db
-      .select({ ref: tools.credentialRef, capabilities: tools.capabilities })
-      .from(tools)
-      .where(
-        and(inArray(tools.credentialRef, refs), isNull(tools.workspaceId))
-      );
     // A tool without verbs is a template apply that has not landed (yet, or
     // pending approval): materialize again — the governed apply is idempotent.
-    const installed = new Set(
-      existing
-        .filter(
-          (t) => Array.isArray(t.capabilities) && t.capabilities.length > 0
-        )
-        .map((t) => t.ref)
-    );
+    const installed = await installedProviderRefs(refs);
     if (installed.size < refs.length) {
       pendingInstall = (await materializeConnectorTools(ctx, broker))
         .pendingInstall;

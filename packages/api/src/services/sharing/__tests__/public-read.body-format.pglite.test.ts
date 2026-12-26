@@ -263,5 +263,15 @@ describe("GET /public/shares/:token serves a body in its real format", () => {
     expect(status).toBe(200);
     expect(body.title).toBe("Record pdf");
     expect(body.body).toBeNull();
+    // It says what it is, so a reader never calls it a copy with no text.
+    expect(body.file).toBe("pdf");
+  });
+
+  it("a text or web page body names no file", async () => {
+    for (const key of ["markdown", "html"] as const) {
+      const { body } = await readPublic(tokens[key]);
+      expect(body.body).not.toBeNull();
+      expect(body).not.toHaveProperty("file");
+    }
   });
 });

@@ -3,7 +3,7 @@
  * keeps it opt-in and safe. It builds a PR's code with the repo's secrets, so:
  * only this repository's own PRs, only on the `preview` label or by hand,
  * packages: write in the build and prune jobs alone, the image in its own
- * package (never the released pod-admin one), one lab-swap group across PRs,
+ * package (never the released pod-admin one), one lab-swap group per slot,
  * every action pinned, event data through env only, never pull_request_target.
  * NOT COVERED: that GHCR accepts the push, that the control plane door
  * answers (a run on a labelled PR proves both).
@@ -68,10 +68,12 @@ describe("pod-admin-preview.yml", () => {
       "actions: read",
       "pull-requests: write",
     ]);
+    expect(grants(jobBlock("slot"))).toEqual([]);
+    expect(jobBlock("slot")).toMatch(/^ {4}permissions: \{\}$/m);
     expect(grants(jobBlock("swap"))).toEqual([]);
     expect(jobBlock("swap")).toMatch(/^ {4}permissions: \{\}$/m);
     expect(WF.match(/^ {6}packages: write$/gm)).toHaveLength(2);
-    // The secret is read by the swap job only; the job that runs PR code has none.
+    // The secret is read by the slot and swap jobs only; the job that runs PR code has none.
     expect(jobBlock("build")).not.toContain("secrets.");
     // No registry login (the only credential) before the render smoke, which
     // runs PR code from the checkout.
@@ -112,21 +114,33 @@ describe("pod-admin-preview.yml", () => {
     expect(swap).toContain("vars.UI_LAB_POD_ID");
     expect(swap).toContain("::notice::Lab swap skipped");
     expect(swap).toContain("/admin/lab-pods/${UI_LAB_POD_ID}/preview");
-    expect(swap).toContain(".adminUrl // empty");
+    expect(swap).toContain(".previewUrl // empty");
     expect(swap).not.toContain("podAdminUrl");
     expect(swap).not.toContain("|| true");
     expect(build.indexOf("pod-admin-smoke.mjs")).toBeGreaterThan(0);
     expect(build.indexOf("pod-admin-smoke.mjs")).toBeLessThan(
       build.indexOf("push: true")
     );
-    expect(swap).toMatch(/needs: \[resolve, build\]/);
+    expect(swap).toMatch(/needs: \[resolve, build, slot\]/);
   });
 
-  it("one concurrency group for the lab swap across PRs; a build in flight is never cancelled", () => {
+  it("one concurrency group per preview slot; a build in flight is never cancelled", () => {
     expect(WF).toMatch(/^ {2}cancel-in-progress: false$/m);
     const swap = jobBlock("swap");
-    expect(swap).toContain("group: pod-admin-preview-ui-lab-swap");
+    expect(swap).toContain(
+      "group: pod-admin-preview-ui-lab-slot-${{ needs.slot.outputs.slot }}"
+    );
     expect(swap).toMatch(/cancel-in-progress: false/);
+  });
+
+  it("the swap targets the picked slot, pinned by the digest CI smoked", () => {
+    expect(jobBlock("slot")).toContain(
+      "/admin/lab-pods/${UI_LAB_POD_ID}/preview-slot"
+    );
+    const swap = jobBlock("swap");
+    expect(swap).toContain("slot:$slot");
+    expect(swap).toContain("trustedDigest:$digest");
+    expect(swap).toContain("DIGEST: ${{ needs.build.outputs.digest }}");
   });
 
   it("one comment updated in place, a distinct state for building, live, failed, not connected", () => {
@@ -138,7 +152,7 @@ describe("pod-admin-preview.yml", () => {
     const c = jobBlock("comment");
     expect(c).toContain("if: always() && needs.resolve.result == 'success'");
     expect(c).toContain('echo "Preview: ${URL}"');
-    expect(c).toContain("the last build wins");
+    expect(c).toContain("in preview slot ${SLOT}");
     expect(c).toContain(
       "failed: ${REASON}. The UI lab still shows ${PREVIOUS}"
     );
@@ -146,7 +160,7 @@ describe("pod-admin-preview.yml", () => {
       "No preview yet: this repo is not connected to the UI lab"
     );
     expect(c).toContain("Reset: ask the founder");
-    expect(c).toContain("synap lab preview pod-admin --reset");
+    expect(c).toContain("synap lab preview pod-admin --reset --slot");
     expect(jobBlock("announce")).toContain("the UI lab still shows");
   });
 

@@ -26,6 +26,7 @@ import { useAllSkills } from "../tools/_lib/use-all-skills";
 import { KNOWHOW_CATALOGS } from "../../_lib/knowhow/copy";
 import {
   capped,
+  deliveryOfRow,
   knowhowHref,
   knowhowSkillsOf,
   livePersonalities,
@@ -131,7 +132,12 @@ export default function KnowhowHomePage() {
           {skillRows.shown.map((row) => (
             <SkillLine
               key={row.id}
-              row={row}
+              row={{
+                id: row.id,
+                name: row.name,
+                delivery: deliveryOfRow(row),
+                when: row.reach.when,
+              }}
               where={where(row.where)}
               href={knowhowHref(role, "skill", row.id)}
             />
