@@ -56767,6 +56767,22 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[];
 				};
 			}>;
+			preview: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					documentId: string;
+					versionId?: string | undefined;
+				};
+				meta: object;
+				output: {
+					current: boolean;
+					dataUrl: null;
+					previewId: null;
+				} | {
+					current: boolean;
+					dataUrl: string;
+					previewId: string;
+				};
+			}>;
 			promote: import("@trpc/server").TRPCMutationProcedure<{
 				input: {
 					documentId: string;

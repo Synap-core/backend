@@ -26,7 +26,13 @@
  * deleted bytes (unrecoverable).
  */
 
-import { db, eq, documents, documentVersions } from "@synap/database";
+import {
+  db,
+  eq,
+  documents,
+  documentVersions,
+  pagePreviewKeys,
+} from "@synap/database";
 import { storage } from "@synap/storage";
 import { archiveObjectChannels } from "../services/comments/object-channel.js";
 
@@ -36,7 +42,7 @@ export async function deleteDocumentAndBlobs(
   // Read the version keys BEFORE the row is deleted — the CASCADE removes them.
   const doc = await db.query.documents.findFirst({
     where: eq(documents.id, documentId),
-    columns: { id: true, storageKey: true },
+    columns: { id: true, storageKey: true, metadata: true },
   });
   if (!doc) return;
 
@@ -49,9 +55,11 @@ export async function deleteDocumentAndBlobs(
   // The document's conversation outlives it, archived (Documents v2).
   await archiveObjectChannels("document", [documentId]);
 
-  const keys = [doc.storageKey, ...versions.map((v) => v.storageKey)].filter(
-    (k): k is string => !!k
-  );
+  const keys = [
+    doc.storageKey,
+    ...versions.map((v) => v.storageKey),
+    ...pagePreviewKeys(doc.metadata),
+  ].filter((k): k is string => !!k);
 
   const results = await Promise.allSettled(keys.map((k) => storage.delete(k)));
   const failed = results.filter((r) => r.status === "rejected").length;
