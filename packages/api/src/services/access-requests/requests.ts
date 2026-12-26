@@ -18,7 +18,11 @@
  *  - a key its computer holds back: Allow raises the computer's limit in the
  *    same save only when the person said so (`raiseComputer`), and the
  *    preview says it first (decision 4, accepted default 3). Without it the
- *    facade refuses (PRECONDITION_FAILED) and nothing is written;
+ *    facade refuses (PRECONDITION_FAILED) and nothing is written. Reads
+ *    count: a hosted agent's key is written within its computer's keys;
+ *  - `allowed` is said only once the key holds what was allowed: it is read
+ *    back after the write, and an Allow that did not reach the key is refused
+ *    and leaves the request open;
  *  - nothing saved unseen: every read carries the preview (what Allow
  *    changes, in the editor's change keys, and whether the limit rises);
  *  - one approval widens EVERY gate it crosses (founder, 7 Dec 2026: "an
@@ -63,6 +67,7 @@ import {
   levelAbove,
   levelMapOf,
   levelsAbove,
+  missingPermissions,
   requestedAreaLevels,
   requestLines,
   type AccessAreaId,
@@ -76,6 +81,7 @@ import { sessionReadableWhere } from "../../access/session-visibility.js";
 import {
   agentLimitVerdict,
   changeHolderAccess,
+  keyGrantsAt,
   liveGrantsOf,
   toGrantInput,
   widenAgentLimit,
@@ -118,6 +124,11 @@ export interface AccessRequestPreview {
   readonly ceilingRaise: {
     readonly computer: AccessSource;
     readonly levels: AreaLevelInput;
+    /**
+     * The asked permissions its keys do not hold, exactly: `levels` cannot
+     * say one in an area it partly holds, or one no area names.
+     */
+    readonly permissions: readonly string[];
   } | null;
   /** The key's areas after Allow ("Allow less…" starts from these). */
   readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
@@ -214,7 +225,8 @@ async function widenedGrants(keyId: string, missing: readonly string[]) {
 /**
  * What Allow would change, for this reading of the key. The computer's limit
  * rises where the key's areas pass its keys (the ceiling) AND where the
- * request names a write the computer's own limit refuses (`gap.hostLimit`).
+ * request names a write the computer's own limit refuses (`gap.hostLimit`),
+ * and gains exactly what its keys lack of the request (`gap.hostKeys`).
  */
 async function previewOf(
   keyId: string,
@@ -234,8 +246,13 @@ async function previewOf(
       }
     : {};
   const ceilingRaise =
-    reading.ceiling && Object.keys(raise).length > 0
-      ? { computer: reading.ceiling.source, levels: raise }
+    reading.ceiling &&
+    (Object.keys(raise).length > 0 || gap.hostKeys.length > 0)
+      ? {
+          computer: reading.ceiling.source,
+          levels: raise,
+          permissions: gap.hostKeys,
+        }
       : null;
   return {
     described: describeAccessChange(before, after, {
@@ -545,6 +562,38 @@ function reachedAfter(
   };
 }
 
+/** What of the request the key holds once set to these levels ("Allow less…"). */
+async function promisedAtLevels(
+  row: AccessRequestRow,
+  levels: AreaLevelInput
+): Promise<string[]> {
+  const planned = keyGrantsAt(await liveGrantsOf(row.apiKeyId), levels).flatMap(
+    (g) => g.permissions
+  );
+  return row.permissions.filter(
+    (p) => missingPermissions([p], planned).length === 0
+  );
+}
+
+/**
+ * The key, read back after the write, holds what this Allow promised. Its
+ * computer's keys bound what a hosted agent's key may store, and they can
+ * change while the person decides: an Allow that did not reach the key is
+ * never recorded as allowed (the request stays open).
+ */
+async function assertKeyHolds(
+  keyId: string,
+  promised: readonly string[]
+): Promise<void> {
+  const gap = await keyAccessGap(keyId, promised);
+  if (gap && gap.key.length === 0) return;
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message:
+      "This did not reach its key, so it is not allowed yet. The request stays open: read it again, then allow it.",
+  });
+}
+
 /**
  * Widen the limits the request still crosses, for what the key now holds of
  * it (an "Allow less…" key holds less than was asked): the agent's own limit,
@@ -651,11 +700,19 @@ export async function allowAccessRequest(args: {
     return answer("already", null, null);
   }
   const reached = reachedAfter(gap, levelsChange ? args.levels : undefined);
-  // The computer's own limit refuses part of what the key will hold: the
-  // same consent as its keys' limit (`raiseComputer`), asked BEFORE anything
-  // is written. "Allow less…" that never reaches it asks nothing.
+  // What the key must hold of the request once this Allow has written it:
+  // all of it, or ("Allow less…") what the chosen levels give.
+  const promised = levelsChange
+    ? await promisedAtLevels(row, args.levels!)
+    : row.permissions;
+  const raisePermissions = gap.hostKeys.filter((p) => promised.includes(p));
+  // Its computer refuses part of what the key will hold, by its own limit or
+  // because its keys do not hold it: one consent (`raiseComputer`), asked
+  // BEFORE anything is written. "Allow less…" that never reaches it asks
+  // nothing.
   if (
-    (gap.hostLimit?.missing.filter(reached).length ?? 0) > 0 &&
+    ((gap.hostLimit?.missing.filter(reached).length ?? 0) > 0 ||
+      raisePermissions.length > 0) &&
     !args.raiseComputer
   )
     throw new TRPCError({
@@ -681,6 +738,7 @@ export async function allowAccessRequest(args: {
         kind: "areas",
         levels: args.levels!,
         raiseComputer: args.raiseComputer,
+        raisePermissions,
       },
       actorId: args.actorId,
       now,
@@ -699,6 +757,7 @@ export async function allowAccessRequest(args: {
         kind: "grants",
         grants,
         raiseComputer: args.raiseComputer,
+        raisePermissions,
       },
       actorId: args.actorId,
       now,
@@ -707,6 +766,7 @@ export async function allowAccessRequest(args: {
   }
   if (change?.status === "proposed")
     return answer("proposed", change, change.proposalId);
+  await assertKeyHolds(row.apiKeyId, promised);
   const limits = await widenRequestLimits(
     row,
     args.actorId,

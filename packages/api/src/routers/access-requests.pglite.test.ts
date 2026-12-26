@@ -815,6 +815,94 @@ describe("access.requests", () => {
     expect(await livePerms(w.agentKey)).toContain("agent.read");
   });
 
+  it("a read its computer's keys lack is asked for as such, and Allow raises exactly it, so the key keeps it", async () => {
+    // `perf.read`: no area names it. `tool.read`: its area is already at See
+    // on the computer (it holds `agent.read`), so no area level says it.
+    for (const permission of ["perf.read", "tool.read"]) {
+      const w = await world();
+      await grant(w.macKey, w.mac, [
+        "entity.read",
+        "entity.create",
+        "agent.read",
+      ]);
+      const id = await filed(w.agentKey, [permission]);
+      const read = await as(ADMIN).requests.get({ id });
+      expect(read.preview?.ceilingRaise).toMatchObject({
+        computer: { kind: "computer", id: w.mac },
+        permissions: [permission],
+      });
+      const macBefore = await livePerms(w.macKey);
+      await expect(as(ADMIN).requests.allow({ id })).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+      });
+      expect(await livePerms(w.macKey)).toEqual(macBefore);
+      expect((await as(ADMIN).requests.get({ id })).status).toBe("open");
+
+      const res = await as(ADMIN).requests.allow({ id, raiseComputer: true });
+      expect(res.request).toMatchObject({ status: "allowed", missing: [] });
+      expect(await livePerms(w.agentKey)).toContain(permission);
+      // The computer gains that permission and nothing else.
+      expect((await livePerms(w.macKey)).sort()).toEqual(
+        [...macBefore, permission].sort()
+      );
+    }
+  });
+
+  it("Allow less asks the same consent for a read its computer's keys lack", async () => {
+    const w = await world();
+    await grant(w.macKey, w.mac, [
+      "entity.read",
+      "entity.create",
+      "agent.read",
+    ]);
+    const id = await filed(w.agentKey, ["tool.read", "document.update"]);
+    const less = { id, levels: { agents: "see" as const } };
+    await expect(as(ADMIN).requests.allow(less)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    const res = await as(ADMIN).requests.allow({
+      ...less,
+      raiseComputer: true,
+    });
+    expect(res.request.status).toBe("allowed");
+    expect(await livePerms(w.agentKey)).toContain("tool.read");
+    expect(await livePerms(w.macKey)).not.toContain("document.update");
+  });
+
+  it("an Allow that did not reach the key is refused and stays open", async () => {
+    const w = await world();
+    await grant(w.macKey, w.mac, [
+      "entity.read",
+      "entity.create",
+      "agent.read",
+    ]);
+    const id = await filed(w.agentKey, ["agent.read"]);
+    // The computer's key loses it after the Allow read it (its first write).
+    const attachMany = GrantRepository.prototype.attachMany;
+    const spy = vi
+      .spyOn(GrantRepository.prototype, "attachMany")
+      .mockImplementationOnce(async function (this: GrantRepository, rows) {
+        spy.mockRestore();
+        await attachMany.call(this, [
+          {
+            apiKeyId: w.macKey,
+            principalUserId: w.mac,
+            onBehalfOf: OWNER,
+            permissions: ["entity.read"],
+            expiresAt: null,
+            createdBy: OWNER,
+          },
+        ]);
+        return attachMany.call(this, rows);
+      });
+    await expect(as(ADMIN).requests.allow({ id })).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: expect.stringContaining("did not reach its key"),
+    });
+    expect(await livePerms(w.agentKey)).not.toContain("agent.read");
+    expect((await as(ADMIN).requests.get({ id })).status).toBe("open");
+  });
+
   it("Allow is all-or-nothing: where the limit check would propose, the person's Allow still widens the limit in the same act, so the retried write passes (report 0a74701a)", async () => {
     const w = await world();
     const id = await filed(w.macKey, ["document.update"]);

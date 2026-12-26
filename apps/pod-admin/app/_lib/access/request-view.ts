@@ -24,6 +24,8 @@ import {
   areaLevelLabel,
   grantSubjectNoun,
   isKindQualifiedGrantSubject,
+  levelAbove,
+  requestLines,
   type AccessAreaId,
   type AccessChangeLine,
   type AccessLevelMark,
@@ -109,6 +111,8 @@ export interface AccessRequestLike {
     readonly ceilingRaise: {
       readonly computer: AccessSource;
       readonly levels: Readonly<Partial<Record<AccessAreaId, AreaLevel>>>;
+      /** What its keys lack of the request, permission by permission. */
+      readonly permissions?: readonly string[];
     } | null;
     readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
   } | null;
@@ -200,6 +204,63 @@ export function titleClauses(
   return `${clauses.slice(0, -1).join(t("list.comma"))}${t(
     "access.request.title.and"
   )}${clauses[clauses.length - 1]}`;
+}
+
+// ─── The computer's limit, permission by permission ──────────────────────
+
+type CeilingRaise = NonNullable<
+  NonNullable<AccessRequestLike["preview"]>["ceilingRaise"]
+>;
+
+/** One sentence per level: "Mac’s limit for its agents rises to See in …". */
+function exactRaiseSentences(
+  t: AccessT,
+  computer: AccessSource,
+  lines: readonly RequestLine[],
+  locale?: Locale
+): string[] {
+  return TITLE_LEVELS.flatMap((level) => {
+    const at = lines.filter((l) => l.level === level);
+    return at.length === 0
+      ? []
+      : [
+          t("access.editor.change.ceiling", {
+            computer: computer.name,
+            level: areaLevelLabel(level, locale),
+            things: thingsText(t, things(at, locale)),
+          }),
+        ];
+  });
+}
+
+/** Does an area rising to its level already say this permission's rise? */
+const saidByArea = (
+  line: RequestLine,
+  raise: Readonly<Partial<Record<AccessAreaId, AreaLevel>>>
+): boolean =>
+  !!line.area && !levelAbove(line.level, raise[line.area] ?? "none");
+
+/**
+ * "Allow less…": what the computer's keys must gain for the levels chosen,
+ * beyond the areas the dialog already says rise (one it partly holds). Empty
+ * = nothing more to say or to consent to.
+ */
+export function lessRaiseSentences(
+  t: AccessT,
+  raise: CeilingRaise | null,
+  changed: Readonly<Partial<Record<AccessAreaId, AreaLevel>>>,
+  areasRaised: Readonly<Partial<Record<AccessAreaId, AreaLevel>>>,
+  locale?: Locale
+): string[] {
+  if (!raise) return [];
+  return exactRaiseSentences(
+    t,
+    raise.computer,
+    requestLines(raise.permissions ?? []).filter(
+      (l) => saidByArea(l, changed) && !saidByArea(l, areasRaised)
+    ),
+    locale
+  );
 }
 
 // ─── The Review page (5A) ─────────────────────────────────────────────────
@@ -393,6 +454,20 @@ export function requestView(
         locale
       )
     );
+    // What no area sentence says: a permission no area names, or one in an
+    // area the computer partly holds. Allow raises it too, so it is said.
+    const raise = r.preview!.ceilingRaise;
+    if (raise)
+      effect.push(
+        ...exactRaiseSentences(
+          t,
+          raise.computer,
+          requestLines(raise.permissions ?? []).filter(
+            (l) => !saidByArea(l, raise.levels)
+          ),
+          locale
+        )
+      );
   }
 
   const outcome =

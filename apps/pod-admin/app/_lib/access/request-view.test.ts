@@ -24,6 +24,7 @@ import {
   allowAnswerOf,
   allowPendingProposalId,
   allowRefusal,
+  lessRaiseSentences,
   lineNoun,
   refusedRowsView,
   requestStatus,
@@ -156,6 +157,47 @@ describe("requestView — the Review page (5A)", () => {
     );
     // Not a computer itself: no "agents on it" line.
     expect(v.effect.some((s) => s.startsWith("Agents on"))).toBe(false);
+  });
+
+  it("a read its computer's keys lack that no area says: said by its noun, and Allow raises it", () => {
+    const held = levels({ agents: "see" });
+    const raise = (permissions: string[]) => ({
+      computer: MAC,
+      levels: {},
+      permissions,
+    });
+    const said = (permission: string) =>
+      `Mac’s limit for its agents rises to ${areaLevelLabel("see", "en")} in ${noun(permission)}.`;
+    for (const permission of ["perf.read", "tool.read"]) {
+      const v = requestView(
+        t,
+        mac({
+          holder: { kind: "agent", id: "a1", name: "claude-code" },
+          lines: requestLines([permission]),
+          missing: [permission],
+          preview: {
+            described: describeAccessChange(held, held, { sameKey: true }),
+            ceilingRaise: raise([permission]),
+            levels: held,
+          },
+        }),
+        "en",
+        NOW
+      );
+      expect(v.raiseComputer).toBe(true);
+      expect(v.effect).toContain(said(permission));
+    }
+    // "Allow less…": only what the chosen levels reach, once.
+    const both = raise(["perf.read", "tool.read"]);
+    expect(lessRaiseSentences(t, both, { agents: "see" }, {}, "en")).toEqual([
+      said("tool.read"),
+    ]);
+    expect(lessRaiseSentences(t, both, { content: "see" }, {}, "en")).toEqual(
+      []
+    );
+    expect(
+      lessRaiseSentences(t, both, { agents: "see" }, { agents: "see" }, "en")
+    ).toEqual([]);
   });
 
   it("already allowed (nothing missing): resolved, no bar at all", () => {

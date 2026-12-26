@@ -89,6 +89,7 @@ export function AccessEditor({
   onByKind,
   initialLevels,
   submit,
+  raisesToo,
   presets,
 }: {
   reading: AccessReadingLike;
@@ -110,6 +111,15 @@ export function AccessEditor({
    */
   submit?: (args: AccessEditorSubmit) => Promise<AccessChangeOutcome>;
   /**
+   * What the computer's limit gains with these levels that its area levels
+   * cannot say (an access request's own permissions), in sentences. Any
+   * sentence is said above Save, and Save then raises the limit.
+   */
+  raisesToo?: (
+    changed: Partial<LevelMap>,
+    areasRaised: Partial<LevelMap>
+  ) => readonly string[];
+  /**
    * The preset row above the areas ("Allow less…": what it asks for, Read &
    * suggest): only presets this door can store, i.e. levels. Absent = none.
    */
@@ -129,6 +139,7 @@ export function AccessEditor({
   const [submitting, setSubmitting] = useState(false);
   const pending = change.isPending || submitting;
   const summary = editorSummary(t, reading, levels, locale);
+  const alsoRaised = raisesToo?.(summary.changed, summary.raise) ?? [];
   const words = Object.fromEntries(
     AREA_LEVELS.map((l) => [l, areaLevelLabel(l, locale)])
   ) as Record<AreaLevel, string>;
@@ -151,7 +162,8 @@ export function AccessEditor({
   }, []);
 
   async function send(): Promise<AccessChangeOutcome> {
-    const raiseComputer = Object.keys(summary.raise).length > 0;
+    const raiseComputer =
+      Object.keys(summary.raise).length > 0 || alsoRaised.length > 0;
     if (submit) {
       setSubmitting(true);
       try {
@@ -330,7 +342,7 @@ export function AccessEditor({
             aria-live="polite"
             data-testid="access-change-sentence"
           >
-            {summary.sentences.map((s, i) => (
+            {[...alsoRaised, ...summary.sentences].map((s, i) => (
               <p key={i}>{s}</p>
             ))}
           </div>

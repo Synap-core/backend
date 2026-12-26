@@ -34,6 +34,8 @@ import {
   gt,
   GrantRepository,
   inArray,
+  isNull,
+  or,
   runOutsideRequestContext,
 } from "@synap/database";
 import {
@@ -51,6 +53,7 @@ import {
   requestLines,
   requestPermissionsKey,
 } from "@synap-core/types/grants";
+import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   readAgentLimit,
@@ -403,6 +406,14 @@ export interface KeyAccessGap {
     readonly source: AgentLimitSource;
     readonly missing: string[];
   } | null;
+  /**
+   * What the KEYS of the computer it runs on do not hold, reads included: a
+   * hosted agent's key is written within them (`clipHostedAgentGrants`), so
+   * widening the key needs them raised first (`raiseComputer`). Every asked
+   * permission counts, one the key holds too: the write re-clips them all.
+   * Empty = no computer, or the key lacks nothing (no write to clip).
+   */
+  readonly hostKeys: string[];
   /** Every permission one of the gates still refuses (key, then limits). */
   readonly all: string[];
 }
@@ -455,6 +466,38 @@ export interface KeyGates {
     readonly source: AgentLimitSource;
     readonly capabilities: readonly string[] | null;
   } | null;
+  /**
+   * What the computer's working keys hold together, the bound a hosted
+   * agent's key is written within; null = no computer bounds this key.
+   */
+  readonly hostHeld: readonly string[] | null;
+}
+
+/** What each computer's working keys hold together, read once for all. */
+async function heldByComputers(
+  hostIds: readonly string[]
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>(hostIds.map((id) => [id, []]));
+  if (hostIds.length === 0) return out;
+  const keys = await db
+    .select({ id: apiKeys.id, userId: apiKeys.userId })
+    .from(apiKeys)
+    .where(
+      and(
+        inArray(apiKeys.userId, [...hostIds]),
+        eq(apiKeys.isActive, true),
+        isNull(apiKeys.revokedAt),
+        or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, new Date()))
+      )
+    );
+  if (keys.length === 0) return out;
+  const reach = await new GrantRepository(db).reachForKeys(
+    keys.map((k) => k.id)
+  );
+  for (const k of keys)
+    for (const g of reach.get(k.id)?.grants ?? [])
+      out.get(k.userId)!.push(...g.permissions);
+  return out;
 }
 
 export async function loadKeyGates(keyId: string): Promise<KeyGates | null> {
@@ -463,7 +506,8 @@ export async function loadKeyGates(keyId: string): Promise<KeyGates | null> {
 
 /**
  * {@link loadKeyGates} for many keys, read together: one grant read, one
- * read of the keys' holders, one of their computers (never one per key).
+ * read of the keys' holders, one of their computers and one of those
+ * computers' keys (never one per key).
  */
 export async function loadKeyGatesMany(
   keyIds: readonly string[]
@@ -477,6 +521,7 @@ export async function loadKeyGatesMany(
       .select({
         keyId: apiKeys.id,
         userType: users.userType,
+        agentType: users.agentType,
         agentMetadata: users.agentMetadata,
         hostUserId: users.hostUserId,
         userId: users.id,
@@ -507,6 +552,7 @@ export async function loadKeyGatesMany(
           .from(users)
           .where(inArray(users.id, hostIds));
   const hostById = new Map(hosts.map((h) => [h.id, h]));
+  const hostHeld = await heldByComputers(hostIds);
   const holderByKey = new Map(holders.map((k) => [k.keyId, k]));
   // Rung 1's limit, read once per principal (the fold's stamp once).
   const mark = await readAgentLimitFold(db);
@@ -546,6 +592,11 @@ export async function loadKeyGatesMany(
         host?.userType === "agent"
           ? await limitOf(host.id, host.agentMetadata)
           : null,
+      // The clip's own rule: a computer is never bounded by another one.
+      hostHeld:
+        agent?.hostUserId && agent.agentType !== MACHINE_AGENT_TYPE
+          ? (hostHeld.get(agent.hostUserId) ?? null)
+          : null,
     });
   }
   return out;
@@ -576,7 +627,11 @@ export function accessGapOf(
     ...(limit?.missing ?? []),
     ...(hostLimit?.missing ?? []),
   ]);
-  return { key: keyMissing, limit, hostLimit, all };
+  const hostKeys =
+    gates.hostHeld && keyMissing.length > 0
+      ? missingPermissions(asked, gates.hostHeld)
+      : [];
+  return { key: keyMissing, limit, hostLimit, hostKeys, all };
 }
 
 /**

@@ -30150,6 +30150,11 @@ export interface AccessRequestPreview {
 	readonly ceilingRaise: {
 		readonly computer: AccessSource;
 		readonly levels: AreaLevelInput;
+		/**
+		 * The asked permissions its keys do not hold, exactly: `levels` cannot
+		 * say one in an area it partly holds, or one no area names.
+		 */
+		readonly permissions: readonly string[];
 	} | null;
 	/** The key's areas after Allow ("Allow less…" starts from these). */
 	readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;

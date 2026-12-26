@@ -65,6 +65,7 @@ import {
   draftToAgentCapabilities,
   isFullAccess,
   levelAbove,
+  missingPermissions,
   raiseAreaLevels,
   setAreaLevels,
   type AccessAreaId,
@@ -100,12 +101,21 @@ export type AccessChangeInput =
       readonly levels: AreaLevelInput;
       /** Raise the computer's limit too, where the change needs it. */
       readonly raiseComputer?: boolean;
+      /**
+       * The exact permissions the computer's keys must hold for the change to
+       * survive the clip, where an area level cannot say it (a partly held
+       * area, a permission no area names). An access request's Allow names
+       * them (`KeyAccessGap.hostKeys`); same consent, `raiseComputer`.
+       */
+      readonly raisePermissions?: readonly string[];
     }
   | {
       /** "By kind…": a key's exact grant set (the key editor's rows). */
       readonly kind: "grants";
       readonly grants: readonly GrantInput[];
       readonly raiseComputer?: boolean;
+      /** As for `areas`. */
+      readonly raisePermissions?: readonly string[];
     }
   | {
       /**
@@ -278,7 +288,7 @@ function keyIsLive(k: typeof apiKeys.$inferSelect, now: number): boolean {
  * A key's grants with these areas set. A key that holds nothing yet starts
  * from one grant with no narrowing; a grant left empty is dropped.
  */
-function keyGrantsAt(
+export function keyGrantsAt(
   grants: readonly KeyAccessGrant[] | null,
   levels: AreaLevelInput
 ): GrantInput[] {
@@ -354,12 +364,16 @@ export async function setAgentWholeAccess(args: {
   return keys.length;
 }
 
-/** Raise a computer's limit: every live key it holds, never lowered. */
+/**
+ * Raise a computer's limit: every live key it holds, never lowered, to these
+ * area levels and then to these exact permissions, where still missing.
+ */
 async function raiseComputerLimit(
   machineId: string,
   levels: AreaLevelInput,
   actorId: string,
-  now: number
+  now: number,
+  permissions: readonly string[] = []
 ): Promise<void> {
   const keys = await db
     .select()
@@ -375,7 +389,13 @@ async function raiseComputerLimit(
         ? grants
         : [{ permissions: [], expiresAt: null } as KeyAccessGrant]
     )
-      .map((g) => toGrantInput(g, raiseAreaLevels(g.permissions, levels)))
+      .map((g) => {
+        const raised = raiseAreaLevels(g.permissions, levels);
+        return toGrantInput(g, [
+          ...raised,
+          ...missingPermissions(permissions, raised),
+        ]);
+      })
       .filter((g) => g.permissions.length > 0);
     if (next.length === 0) continue;
     await replaceKeyGrants({ keyId: k.id, grants: next, actorId });
@@ -392,9 +412,10 @@ async function raiseComputerLimit(
 function assertMayRaise(
   needed: AreaLevelInput,
   raiseComputer: boolean | undefined,
-  computer: AccessSource | undefined
+  computer: AccessSource | undefined,
+  permissions: readonly string[] = []
 ): void {
-  if (Object.keys(needed).length === 0) return;
+  if (Object.keys(needed).length === 0 && permissions.length === 0) return;
   if (!raiseComputer)
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
@@ -635,9 +656,15 @@ export async function changeHolderAccess(args: {
   const raiseFirst = async (wanted: AreaLevelInput, hostId: string | null) => {
     if (!hostId) return;
     const needed = raiseNeeded(wanted, reading.ceiling?.levels);
-    assertMayRaise(needed, change.raiseComputer, reading.ceiling?.source);
-    if (Object.keys(needed).length === 0) return;
-    await raiseComputerLimit(hostId, needed, actorId, now);
+    const exact = change.kind === "role" ? [] : (change.raisePermissions ?? []);
+    assertMayRaise(
+      needed,
+      change.raiseComputer,
+      reading.ceiling?.source,
+      exact
+    );
+    if (Object.keys(needed).length === 0 && exact.length === 0) return;
+    await raiseComputerLimit(hostId, needed, actorId, now, exact);
     raised.value = { computer: reading.ceiling!.source, levels: needed };
   };
 

@@ -61,6 +61,7 @@ import type { AccessReadingLike } from "../../../_lib/access/access-view";
 import {
   allowAnswerOf,
   allowPendingProposalId,
+  lessRaiseSentences,
   requestView,
   type AccessRequestLike,
   type DoorSentence,
@@ -460,6 +461,15 @@ export function AccessRequestReview({
           reading={keyAccess.data as AccessReadingLike}
           initialLevels={{ ...data.preview.levels }}
           submit={(args) => allowWith(args)}
+          raisesToo={(changed, areasRaised) =>
+            lessRaiseSentences(
+              t,
+              data.preview?.ceilingRaise ?? null,
+              changed,
+              areasRaised,
+              locale
+            )
+          }
           onClose={() => setEditing(false)}
           presets={allowLessPresets(ta, data.preview.levels, {
             // An app's key (its reading says its access is changed on the
