@@ -27,7 +27,6 @@ import {
   inArray,
   isNull,
   membershipHolderIds,
-  ne,
   or,
   PlaceAnswerRefusedError,
   podRoleOf,
@@ -45,7 +44,6 @@ import {
   SPACE_ANSWERING_ROLES,
   type QuestionName,
 } from "@synap-core/types/place-answers";
-import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { router, protectedProcedure } from "../trpc.js";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
 
@@ -67,7 +65,7 @@ const questionInput = z
 const CHANGE_SIGNED_IN =
   "Only a person, signed in themselves, can change what a role may do. AIs have their own roles.";
 
-/** The live spaces a person can open: their seats, never the pod's own. */
+/** The live spaces a person can open: their seats, never a system space. */
 const seatsOf = (userId: string) =>
   db
     .select({
@@ -81,10 +79,8 @@ const seatsOf = (userId: string) =>
       and(
         inArray(workspaceMembers.userId, membershipHolderIds(userId)),
         isNull(workspaces.archivedAt),
-        or(
-          isNull(workspaces.systemSlug),
-          ne(workspaces.systemSlug, POD_ADMIN_SYSTEM_SLUG)
-        )
+        // A system space is the pod's own, never a place to set answers.
+        isNull(workspaces.systemSlug)
       )
     )
     .orderBy(workspaces.name);
@@ -241,10 +237,7 @@ export const placeAnswersRouter = router({
           .where(
             and(
               isNull(workspaces.archivedAt),
-              or(
-                isNull(workspaces.systemSlug),
-                ne(workspaces.systemSlug, POD_ADMIN_SYSTEM_SLUG)
-              )
+              isNull(workspaces.systemSlug)
             )
           ),
       ]);

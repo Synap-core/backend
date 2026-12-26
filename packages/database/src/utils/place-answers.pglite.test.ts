@@ -15,9 +15,11 @@ import {
   type StoredAnswer,
 } from "@synap-core/types/place-answers";
 import { sql } from "drizzle-orm";
-import { pgTable, text, uuid } from "drizzle-orm/pg-core";
+import { pgTable, text, uuid, type PgTable } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pglite";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { pgliteTableDdl } from "../../../api/src/__tests__/pglite-ddl.js";
+import * as schema from "../schema/index.js";
 import { answerOf, placeAnswerIs, roleAnswerOf } from "./place-answers.js";
 
 const M0589 = readFileSync(
@@ -56,11 +58,11 @@ const put = (
   );
 
 beforeAll(async () => {
-  await client.exec(`create table workspaces (id uuid primary key);
-     create table things (name text not null, workspace_id uuid);`);
+  for (const table of [schema.workspaces, things])
+    await client.exec(pgliteTableDdl(table as unknown as PgTable));
   await client.exec(M0589);
   await client.exec(M0589); // a second run changes nothing
-  await client.query(`insert into workspaces values ($1), ($2)`, [A, B]);
+  await client.query(`insert into workspaces (id) values ($1), ($2)`, [A, B]);
   await client.query(
     `insert into things values ('in A', $1), ('in B', $2), ('in none', null)`,
     [A, B]
@@ -228,7 +230,7 @@ describe("what is refused", () => {
 describe("a space that is deleted", () => {
   it("takes its answers with it, and leaves what was changed", async () => {
     const gone = "00000000-0000-4000-8000-0000000000ff";
-    await client.query(`insert into workspaces values ($1)`, [gone]);
+    await client.query(`insert into workspaces (id) values ($1)`, [gone]);
     await put("space", gone, SEAT, "never");
     await client.query(
       `insert into place_answer_changes (place, workspace_id, question, answer_after, changed_by)

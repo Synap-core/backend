@@ -56,6 +56,13 @@ const {
   mockPodAdminMemberFindFirst: vi.fn().mockResolvedValue(undefined),
 }));
 
+// The deletion answer reads the one table for answers; this file pins other
+// rungs, so its people's roles say nothing there (as on a pod where nobody
+// changed a default). The answer itself: record-delete-answer.real-gate.pglite.test.ts.
+vi.mock("./record-delete-answer.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  recordDeleteAnswer: async () => null,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const { randomUUID } = await import("crypto");
   mockDbInsert.mockImplementation(() => ({

@@ -47,7 +47,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("../utils/audit-log.js", () => ({ auditLog: async () => null }));
 
 import { is } from "drizzle-orm";
-import { PgTable } from "drizzle-orm/pg-core";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import { placeAnswersRouter } from "./place-answers.js";
@@ -80,8 +80,14 @@ const stored = async () =>
     .rows[0]!.n;
 
 beforeAll(async () => {
-  for (const value of Object.values(schema))
-    if (is(value, PgTable)) await h.client!.exec(pgliteTableDdl(value));
+  // One table per name: the schema exports some tables twice.
+  const tables = new Map(
+    Object.values(schema)
+      .filter((value): value is PgTable => is(value, PgTable))
+      .map((table) => [getTableConfig(table).name, table])
+  );
+  for (const table of tables.values())
+    await h.client!.exec(pgliteTableDdl(table));
   for (const [id, name] of [
     [OWNER, "Camille"],
     [ADMIN, "Noor"],
