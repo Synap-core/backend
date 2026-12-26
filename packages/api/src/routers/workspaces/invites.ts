@@ -1691,6 +1691,8 @@ export const inviteProcedures = {
         where: eq(users.id, invite.invitedBy),
         columns: { name: true, email: true },
       });
+      // The one place an address stands in for a name to somebody else: the
+      // person invited must recognise who writes to them.
       const inviterName = inviter?.name ?? inviter?.email ?? "A Synap user";
 
       // The token already grants the holder permission to consume this
