@@ -74,7 +74,7 @@ export function sweepConfirmOf<R extends SweepRow>(
     if (pkg) byPackage.set(pkg, (byPackage.get(pkg) ?? 0) + 1);
     const release = releaseFactsOf(p);
     if (release) {
-      if (release.step === "push") pushes += 1;
+      if (release.step === "push") deploys += 1;
       else if (release.step === "publish") publishes += 1;
       else if (release.step === "deploy") deploys += 1;
       else ships += 1;
