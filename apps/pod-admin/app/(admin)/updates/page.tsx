@@ -565,7 +565,7 @@ function LabCard({ view }: { view: PodUpdatesView }) {
               className="flex flex-wrap items-center gap-3"
             >
               <StatusPill kind={lab.kind} label={t(lab.statusKey)} />
-              <span className="text-[12.5px] text-foreground/65">
+              <span className="type-meta text-foreground/65">
                 {lab.at
                   ? t("lab.build", {
                       age: formatRelative(lab.at),
@@ -576,9 +576,9 @@ function LabCard({ view }: { view: PodUpdatesView }) {
             </div>
 
             <div className="flex flex-col gap-1">
-              <p className="text-[13px] text-foreground">{t(lab.summaryKey)}</p>
+              <p className="type-caption text-foreground">{t(lab.summaryKey)}</p>
               {lab.channelLine && (
-                <p className="text-[12.5px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t(`lab.channel.${lab.channelLine}`)}
                 </p>
               )}
@@ -596,17 +596,17 @@ function LabCard({ view }: { view: PodUpdatesView }) {
                 >
                   {t("now.run")}
                 </Button>
-                <p className="text-[12.5px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t("lab.now.hint")}
                 </p>
               </div>
             ) : (
-              <p className="text-[12.5px] text-foreground/65">
+              <p className="type-meta text-foreground/65">
                 {t("now.adminOnly")}
               </p>
             )}
             {now.line && (
-              <p className="text-[12.5px] text-foreground">{now.line}</p>
+              <p className="type-meta text-foreground">{now.line}</p>
             )}
 
             <div className="flex flex-col items-start gap-3">
