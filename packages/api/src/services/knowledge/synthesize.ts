@@ -14,6 +14,7 @@
 import type { AskAnswer } from "./ask.js";
 import { describeQueue, type AskQueueBlock } from "./queue-question.js";
 import { supersededByOf } from "./superseded.js";
+import { whatIsThere, type WhatIsThereInput } from "./what-is-there.js";
 import { createLogger } from "@synap-core/core";
 import { getDefaultActiveService } from "../../utils/intelligence-routing.js";
 import { isCallBudgetMs } from "@synap/intelligence-client";
@@ -380,14 +381,16 @@ export function degradedSentence(degraded: string[]): string {
 /**
  * The first line of a reply when part of the search did not run (`degraded`),
  * else undefined. For an agent: with no prose answer the tag alone was read as
- * "the pod has none". It names the list call that does not depend on search.
+ * "the pod has none". It names what can be read without search (`whatIsThere`),
+ * or the kind the caller itself asked for; never a kind guessed from the
+ * question, whose empty list read as "there is none".
  */
-export function partialSearchNotice(
+export async function partialSearchNotice(
   degraded: readonly string[] | undefined,
-  /** The kinds the question was understood to be about. */
-  kinds: readonly string[] | undefined,
+  /** Who asks what; `kind` only when the caller named one. */
+  asked: WhatIsThereInput & { kind?: string },
   door: "mcp" | "hub"
-): string | undefined {
+): Promise<string | undefined> {
   if (!degraded?.length) return undefined;
   const what = degraded.every((d) => d === "semantic:vector-down")
     ? "Search by meaning is not available on this pod right now."
@@ -396,10 +399,12 @@ export function partialSearchNotice(
     door === "mcp"
       ? `synap_get_entities({ profileSlug: "${kind}" })`
       : `GET /api/hub/entities?profileSlug=${encodeURIComponent(kind)}`;
-  const look = kinds?.length
-    ? kinds.slice(0, 2).map(list).join(" and ")
-    : `${list("<kind>")}, with a kind from ${door === "mcp" ? "synap_list_profiles" : "GET /api/hub/profiles"}`;
-  return `${what} An empty or short answer does not mean there is nothing: before you say so, look with ${look}.`;
+  const nothing = `${what} An empty or short answer does not mean there is nothing`;
+  if (asked.kind)
+    return `${nothing}: before you say so, look with ${list(asked.kind)}.`;
+  const there = await whatIsThere(asked, door);
+  if (there) return `${nothing}: before you say so, read it. ${there}`;
+  return `${nothing}: before you say so, look with ${list("<kind>")}, with a kind from ${door === "mcp" ? "synap_list_profiles" : "GET /api/hub/profiles"}.`;
 }
 
 function prependDegradedNotice(answer: string, degraded: string[]): string {
