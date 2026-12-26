@@ -32,6 +32,7 @@ import {
   personOfOwner,
   podSharedFacetForSpacesWhere,
   profiles,
+  PROVIDER_ID_PROPERTY_KEYS,
   projectMembers,
   relations,
   users,
@@ -41,6 +42,7 @@ import {
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
+import { DO_NOT_CONTACT_FIELDS } from "../services/channels/do-not-contact-fields.js";
 import { AccessContext } from "../access/context.js";
 import { scopedDb } from "../access/scoped-db.js";
 import { spacesWithinRequestGrant } from "./grant-spaces.js";
@@ -138,6 +140,15 @@ export const ownerDecidesError = async (record: Owned, readerId: string) =>
     code: "FORBIDDEN",
     message: await ownerDecidesMessage(record, readerId),
   });
+
+/** What somebody who corrects a lead or client is told about the rest of it. */
+export async function ownerKeepsMessage(
+  record: Owned,
+  readerId: string
+): Promise<string> {
+  const owner = (await ownerNameFor(record.userId, readerId)) ?? "its owner";
+  return `Only ${owner} can change this part of the record. You can correct its name, description and other fields. Nothing was changed.`;
+}
 
 /** May `userId` do this with anybody's record, by their role in the pod? */
 export async function podRoleMay(
@@ -268,11 +279,58 @@ export async function mayWorkOnRecord(
  * its owner" (decision cde0243f). Nobody was asked about other roles.
  */
 const WORKED_ON_ROLES = ["lead", "client"];
+/** Does this role bring a record to the people of the spaces that use it? */
+export const isWorkedOnRole = (slug: string) => WORKED_ON_ROLES.includes(slug);
 /**
  * Does a person or company count for its home space too, without such a role?
  * Not decided: the founder is asked. Until then only its owner changes it.
  */
 const HOME_COUNTS: boolean = false;
+
+/**
+ * What a correction may write, by name: anything else sent, also a key added to
+ * the door later, is not one. The rest of the call says who asks and why.
+ */
+const CORRECTED = ["title", "description", "properties", "deleteProperties"];
+const SAID_WITH_IT = [
+  "id",
+  "source",
+  "reasoning",
+  "agentUserId",
+  "batchId",
+  "viewContext",
+  "forcePropose",
+  "targetWorkspaceId",
+  "expectedStatus",
+  "hold",
+  "occurredAt",
+];
+/** Fields that are not a correction: consent, whose account it is, its body. */
+const OWNER_KEPT_FIELDS = new Set([
+  ...DO_NOT_CONTACT_FIELDS,
+  ...Object.keys(PROVIDER_ID_PROPERTY_KEYS),
+  "content",
+  "sourceFileDocumentId",
+]);
+
+/** Does this change only correct a record's name, description and fields? */
+export function isCorrection(change: {
+  properties?: Record<string, unknown>;
+  deleteProperties?: string[];
+}): boolean {
+  return (
+    Object.entries(change).every(
+      ([key, value]) =>
+        value === undefined ||
+        CORRECTED.includes(key) ||
+        SAID_WITH_IT.includes(key)
+    ) &&
+    ![
+      ...Object.keys(change.properties ?? {}),
+      ...(change.deleteProperties ?? []),
+    ].some((field) => OWNER_KEPT_FIELDS.has(field))
+  );
+}
 
 /** What the people of such a space may do; the rest stays its owner's. */
 export type WorkAct = Extract<
@@ -280,8 +338,11 @@ export type WorkAct = Extract<
   "record.correct" | "record.status" | "role.change"
 >;
 
-/** Of these spaces, one uses the record: the rule its readers read it by. */
-function usedInWhere(spaces: SpaceIds): SQL {
+/**
+ * Of these spaces, one uses the record: the rule its readers read it by. With
+ * `roleId`, uses it by that very role.
+ */
+function usedInWhere(spaces: SpaceIds, roleId?: string): SQL {
   const worn = db
     .select({ id: entityFacets.entityId })
     .from(entityFacets)
@@ -290,6 +351,7 @@ function usedInWhere(spaces: SpaceIds): SQL {
       and(
         isNull(entityFacets.deletedAt),
         inArray(profiles.slug, WORKED_ON_ROLES),
+        roleId ? eq(entityFacets.id, roleId) : undefined,
         or(
           inArray(entityFacets.workspaceId, spaces),
           podSharedFacetForSpacesWhere(spaces)
@@ -301,7 +363,7 @@ function usedInWhere(spaces: SpaceIds): SQL {
     isNull(entities.deletedAt),
     or(
       inArray(entities.id, worn),
-      HOME_COUNTS
+      HOME_COUNTS && !roleId
         ? and(
             inArray(entities.type, ["person", "company"]),
             inArray(entities.homeWorkspaceId, spaces)
@@ -312,9 +374,9 @@ function usedInWhere(spaces: SpaceIds): SQL {
 }
 
 /**
- * The live spaces where `userId` may do this, by their seat or because the space
- * is theirs (its owner may hold no seat row in it), and which the calling key
- * reaches. The oldest first.
+ * The live spaces where `userId`'s seat lets them do this and the calling key
+ * reaches, the oldest first. By the seat only, as the gate that decides there:
+ * a space's owner who holds none is refused by both.
  */
 async function spacesToWorkIn(userId: string, act: WorkAct): Promise<string[]> {
   const rows = await db
@@ -323,12 +385,7 @@ async function spacesToWorkIn(userId: string, act: WorkAct): Promise<string[]> {
     .where(
       and(
         isNull(workspaces.archivedAt),
-        or(
-          inArray(workspaces.id, spacesWhere(userId, act)),
-          roleMay("owner", act, "space")
-            ? inArray(workspaces.ownerId, membershipHolderIds(userId))
-            : undefined
-        )
+        inArray(workspaces.id, spacesWhere(userId, act))
       )
     )
     .orderBy(workspaces.createdAt, workspaces.id);
@@ -357,7 +414,8 @@ export async function workedOnWhere(
  * not theirs to work on. The gate decides there, and an AI's request is filed
  * there. Of several: the one they look from (`lookedFrom`: the request's
  * checked lens, never a raw input), else one whose own role it wears (a shared
- * role is kept in no space), else the oldest.
+ * role is kept in no space), else the oldest. To change one of its roles, name
+ * it (`roleId`): being a client somewhere lends nobody its other roles.
  *
  * Asked again when a request is approved, as whoever approves it. A role taken
  * off between this answer and the write is not seen: the window of one request.
@@ -366,7 +424,8 @@ export async function spaceToWorkFrom(
   recordId: string,
   userId: string,
   act: WorkAct,
-  lookedFrom: string | null
+  lookedFrom: string | null,
+  roleId?: string
 ): Promise<string | null> {
   const spaces = await spacesToWorkIn(userId, act);
   if (spaces.length === 0) return null;
@@ -392,7 +451,7 @@ export async function spaceToWorkFrom(
     .where(
       and(
         eq(entities.id, recordId),
-        usedInWhere(thisOne),
+        usedInWhere(thisOne, roleId),
         scopedDb(AccessContext.operator({ userId })).predicate(entities)
       )
     );

@@ -92,7 +92,8 @@ vi.mock("../../governance/own-organise.js", () => ({
   reopensOwnClose: own.reopen,
 }));
 vi.mock("../status-write-floor.js", () => ({
-  mayWriteStatusTarget: h.mayWrite,
+  statusWriteFrom: async (target: unknown, userId: string) =>
+    (await h.mayWrite(target, userId)) ? { space: null } : null,
 }));
 // Whether a refused mover may read the thing is proven on PGlite in
 // utils/read-only-words.pglite.test.ts; here they may not.

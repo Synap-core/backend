@@ -49,7 +49,13 @@ import {
 } from "../../services/lifecycle/hold-input.js";
 import { moveFactsWithoutMoveMessage } from "@synap-core/types/lifecycle";
 import { canWriteFacet } from "../../utils/facet-write-gate.js";
-import { mayWorkOnRecord } from "../../utils/record-write-rule.js";
+import { isAiWriteRequest } from "../../utils/ai-write.js";
+import {
+  isOthersUnplacedRecord,
+  isWorkedOnRole,
+  mayWorkOnRecord,
+  spaceToWorkFrom,
+} from "../../utils/record-write-rule.js";
 import { readOnlyRoleReason } from "../../utils/read-only-words.js";
 import {
   entityWriteVisibleWhere,
@@ -310,6 +316,18 @@ export const facetProcs = {
           if (target.profileKind !== "role") {
             throw new FacetProfileKindError(target.id, target.slug);
           }
+          // Such a role lets the people of the spaces that use it correct the
+          // record: a project's editors do not hand somebody else's out.
+          if (
+            isWorkedOnRole(target.slug) &&
+            (await isOthersUnplacedRecord(parent, ctx.userId))
+          ) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message:
+                "Only the person this record belongs to can make it a lead or a client. Nothing was changed.",
+            });
+          }
           const applicableKinds = target.applicableKinds ?? [];
           if (
             applicableKinds.length > 0 &&
@@ -569,13 +587,29 @@ export const facetProcs = {
       const mayWrite = existing
         ? await canWriteFacet(existing, ctx.userId, "role.change")
         : false;
-      const readOnly =
+      // A shared lead or client: also whoever may edit in a space that uses it,
+      // and that space decides.
+      const workedFrom =
         existing && !mayWrite
+          ? await spaceToWorkFrom(
+              existing.entityId,
+              ctx.userId,
+              "role.change",
+              ctx.workspaceId ?? null,
+              existing.id
+            )
+          : null;
+      const readOnly =
+        existing && !mayWrite && !workedFrom
           ? await readOnlyRoleReason(existing, ctx.userId)
           : null;
       if (readOnly)
         throw new TRPCError({ code: "FORBIDDEN", message: readOnly });
-      if (!existing || !mayWrite || !(await roleRowInKeyReach(existing.id))) {
+      if (
+        !existing ||
+        !(mayWrite || workedFrom) ||
+        !(await roleRowInKeyReach(existing.id))
+      ) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: `Facet not found: ${input.facetId}`,
@@ -596,11 +630,15 @@ export const facetProcs = {
       });
       // The gate decides where it always has: the row's space, else the lens.
       const governanceWorkspaceId =
-        existing.workspaceId ?? ctx.workspaceId ?? null;
+        existing.workspaceId ?? workedFrom ?? ctx.workspaceId ?? null;
       // A shared role's row names no space: its proposal and audit are filed in
       // the space the grant was checked in. Record only.
       const filedWorkspaceId =
-        existing.workspaceId ?? grantWorkspaceId ?? ctx.workspaceId ?? null;
+        existing.workspaceId ??
+        workedFrom ??
+        grantWorkspaceId ??
+        ctx.workspaceId ??
+        null;
 
       // LIFECYCLE SPLIT (work model L2): a ROLE's status — `status`, or its
       // lifecycle property — is MOVED through the one door (`moveStatus`:
@@ -730,6 +768,8 @@ export const facetProcs = {
         subjectType: "facet",
         action: "update",
         source: input.source,
+        // Somebody else's lead or client: an AI asks its person first.
+        forcePropose: workedFrom !== null && isAiWriteRequest(input),
         reasoning: input.reasoning,
         correlationId,
         requestedEventId: requestedEvent?.id,
