@@ -27,6 +27,8 @@ const LIVE_TOOL = {
   },
 };
 let toolRows: unknown[] = [LIVE_TOOL];
+/** Rows handed to the next reads, one list per read, before `toolRows`. */
+let queue: unknown[][] = [];
 const gate = vi.fn(async (_input: unknown) => ({ decision: "run" as const }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -37,7 +39,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       select: () => ({
         from: () => ({
           where: () => {
-            const rows = toolRows;
+            const rows = queue.shift() ?? toolRows;
             return {
               limit: async () => rows,
               then: (resolve: (v: unknown) => unknown) => resolve(rows),
@@ -77,6 +79,7 @@ describe("a raw call through a tool with a live kind", () => {
   beforeEach(() => {
     gate.mockClear();
     toolRows = [LIVE_TOOL];
+    queue = [];
   });
 
   it("is refused before the gate: the tool-execute door and a proposal replay carry no verb", async () => {
@@ -99,6 +102,27 @@ describe("a raw call through a tool with a live kind", () => {
       verbAct: { skillId: "skill-1", toolIds: [LIVE_TOOL.id] },
     });
     expect(out).toMatchObject({ success: false, status: 403 });
+    expect(gate).not.toHaveBeenCalled();
+  });
+
+  it("is refused when it names a WAY's row: `sync` sits on the anchor", async () => {
+    const way = {
+      ...LIVE_TOOL,
+      id: "tool-music-oauth",
+      name: "acme-music-oauth",
+      credentialRef: "nango://acme-music-oauth",
+      methodOf: LIVE_TOOL.id,
+      authMethod: "oauth",
+      metadata: {},
+    };
+    // reads: the way row by its name, its anchor, the anchor's ways.
+    queue = [[way], [LIVE_TOOL], [way]];
+    const out = await triggerProviderAction({
+      ...RAW,
+      provider: "acme-music-oauth",
+    });
+    expect(out).toMatchObject({ success: false, status: 403 });
+    expect(out.error).toMatch(/only the person/i);
     expect(gate).not.toHaveBeenCalled();
   });
 

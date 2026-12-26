@@ -57,14 +57,14 @@ export const liveSourceVerbColumn = drizzleSql<boolean>`exists (
 /**
  * The refusal for a run of a verb a live mapping names, unless the caller is
  * the live read itself (`liveRead`, internal only). `liveSource` is the
- * loader's column (`liveSourceVerbColumn`); a loader that does not select it
- * leaves the verb open, so every loader of `ResolvedSkillRow` selects it.
+ * loader's column (`liveSourceVerbColumn`), a REQUIRED field of `ResolvedSkillRow`:
+ * a loader that does not select it does not compile.
  */
 export function refuseLiveSourceVerb(
-  skill: { liveSource?: boolean | null },
+  skill: { liveSource: boolean },
   liveRead: boolean | undefined
 ): { kind: "error"; message: string; errorClass: "permission" } | null {
-  if (liveRead || skill.liveSource !== true) return null;
+  if (liveRead || !skill.liveSource) return null;
   return {
     kind: "error",
     message: LIVE_SOURCE_REFUSAL,

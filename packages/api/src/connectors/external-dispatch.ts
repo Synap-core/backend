@@ -3791,23 +3791,6 @@ export async function triggerProviderAction(
     credentialRef = tool.credentialRef ?? "";
   }
 
-  // ── A live source is read through its declared verbs only ───────────────────
-  // A tool that declares a `mode: "live"` kind keeps nothing of that service
-  // and hands none of it to an AI or a script. A raw call (the tool-execute
-  // door, a provider.action replay) and a code skill's bridge call (`verbAct`)
-  // would read it with the person's connection, so only a declarative verb
-  // (`verb`, never `verbAct`) reaches the provider; the verbs the live mapping
-  // names are held to the live read by the capability runner (`live-verbs.ts`).
-  if (toolHasLiveKind(tool.metadata) && (!input.verb || input.verbAct)) {
-    return {
-      success: false,
-      status: 403,
-      errorCode: "bad_request",
-      error: LIVE_SOURCE_REFUSAL,
-      errorClass: "permission",
-    };
-  }
-
   // ── Several ways to connect (design 26e884d9, slice M2) ────────────────────
   // From here `tool` is the row the call is MADE with (its credential, config,
   // kind, handler) and `govTool` the row it is GOVERNED by (approval, gate,
@@ -3819,6 +3802,29 @@ export async function triggerProviderAction(
   let usedWay: string | null = null;
   let accountHintOverride: string | null = null;
   const ways = await waysToConnectOf(tool, credentialRef);
+
+  // ── A live source is read through its declared verbs only ───────────────────
+  // A tool that declares a `mode: "live"` kind keeps nothing of that service
+  // and hands none of it to an AI or a script. A raw call (the tool-execute
+  // door, a provider.action replay) and a code skill's bridge call (`verbAct`)
+  // would read it with the person's connection, so only a declarative verb
+  // (`verb`, never `verbAct`) reaches the provider; the verbs the live mapping
+  // names are held to the live read by the capability runner (`live-verbs.ts`).
+  // `metadata.sync` sits on the ANCHOR of a tool with ways to connect: a call
+  // that names a way's row is tested on its anchor too.
+  const declaresLive =
+    toolHasLiveKind(tool.metadata) ||
+    (ways !== null && toolHasLiveKind(ways.anchor.metadata));
+  if (declaresLive && (!input.verb || input.verbAct)) {
+    return {
+      success: false,
+      status: 403,
+      errorCode: "bad_request",
+      error: LIVE_SOURCE_REFUSAL,
+      errorClass: "permission",
+    };
+  }
+
   if (!ways && !credentialRef) {
     return {
       success: false,

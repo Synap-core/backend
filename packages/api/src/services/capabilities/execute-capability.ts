@@ -2104,11 +2104,10 @@ export interface ResolvedSkillRow {
   inputMap: unknown;
   /**
    * Whether a live source is read through this verb (`liveSourceVerbColumn`):
-   * every loader selects it, and `runResolvedSkill` refuses the run unless it
-   * is the live read. Optional only so a test's row need not carry it; a loader
-   * that leaves it out leaves the verb open.
+   * REQUIRED so every loader must select it; `runResolvedSkill` refuses the
+   * run unless it is the live read.
    */
-  liveSource?: boolean | null;
+  liveSource: boolean;
 }
 
 /**

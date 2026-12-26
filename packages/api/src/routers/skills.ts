@@ -2619,8 +2619,15 @@ export const skillsRouter = router({
           .select({ live: liveSourceVerbColumn })
           .from(skills)
           .where(eq(skills.id, skill.id));
+        // No lock row (the skill vanished): the run is refused, never opened.
+        if (!lock) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Skill not found",
+          });
+        }
         outcome = await runResolvedSkill(
-          { ...skill, liveSource: lock?.live ?? null },
+          { ...skill, liveSource: lock.live },
           input.input,
           {
             userId,
