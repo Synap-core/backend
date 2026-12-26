@@ -1240,7 +1240,10 @@ export const sendMessageProcedure = protectedProcedure
       contextObjectType: channel.contextObjectType ?? undefined,
       contextObjectId: channel.contextObjectId ?? undefined,
       ...getPodCallback(),
-      channelKind,
+      // One person's own question in an app is neither their main conversation
+      // nor a group: saying "group" told the assistant that others take part
+      // and to keep its opinion to itself. Unsaid, it adds no tone of its own.
+      ...(isOwnAppThread ? {} : { channelKind }),
       focusSessionId: activeFocusSessionId,
       ...(agentTurnContext ? { turnContext: agentTurnContext } : {}),
       ...(input.onboardingSkill
