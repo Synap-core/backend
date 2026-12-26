@@ -964,10 +964,47 @@ function statedNumbers(text: string): string[] {
   ];
 }
 
-/** `noteWords` are folded and singular. Pure. */
-function mostlyStated(value: unknown, noteWords: Set<string>): boolean {
+/**
+ * Words that frame a `description` and assert nothing of their own: "these",
+ * "their", "working on". Folded.
+ */
+const FRAMING_WORDS = new Set(
+  (
+    "their its these those they them " +
+    "doing work works working offer offers offering provide provides providing " +
+    "develop develops developing focus focuses focused focusing " +
+    "aim aims aiming specialised specialized specialises specializes " +
+    "specialising specializing " +
+    "leur leurs propose proposant developpe developpant travaille travaillant " +
+    "specialise specialisee"
+  ).split(" ")
+);
+
+/** On an organisation's record these only say its kind again. Folded. */
+const ORGANISATION_KIND_WORDS = new Set(
+  "company startup firm organisation organization entreprise societe".split(" ")
+);
+
+/**
+ * `noteWords` are folded and singular. With `kind` (a `description` of a
+ * record of that kind), a framing word the note does not have counts neither
+ * for nor against: a note of three words is not outvoted by the sentence put
+ * around them ("A company working on hydrogen"). Pure.
+ */
+function mostlyStated(
+  value: unknown,
+  noteWords: Set<string>,
+  kind?: string
+): boolean {
+  const frames = (w: string): boolean =>
+    kind !== undefined &&
+    (FRAMING_WORDS.has(w) ||
+      (ORGANISATION_KINDS.has(kind) && ORGANISATION_KIND_WORDS.has(w)));
   const words = foldedWords(String(value)).filter(
-    (w) => w.length > 1 && !isGlueWord(w)
+    (w) =>
+      w.length > 1 &&
+      !isGlueWord(w) &&
+      (noteWords.has(singular(w)) || !frames(w))
   );
   const said = words.filter((w) => noteWords.has(singular(w)));
   return (
@@ -1004,6 +1041,8 @@ export function withoutInvention(
     text: string;
     fields: ReadonlyArray<KindField>;
     tags?: ReadonlyArray<string>;
+    /** The record's kind. */
+    kind?: string;
     /** The record has a body of its own: a `description` is then extra. */
     hasBody?: boolean;
     /** What the record already says: its title, body and description. */
@@ -1077,7 +1116,11 @@ export function withoutInvention(
       note &&
       isExplanationKey(k) &&
       (k.toLowerCase() !== "description" || note.hasBody) &&
-      !mostlyStated(v, noteWords)
+      !mostlyStated(
+        v,
+        noteWords,
+        k.toLowerCase() === "description" ? note.kind : undefined
+      )
     ) {
       dropped.push(k);
       continue;
@@ -1101,8 +1144,9 @@ export function withoutInvention(
     kept[k] = v;
   }
   // An alias: a field the kind does not declare that only says again what the
-  // record already says ("statement" beside the claim). Declared fields, the
-  // claim among them, always stay.
+  // record already says. A `statement` beside a claim is one whatever its
+  // words: the model rewords it. Declared fields, the claim among them, always
+  // stay.
   if (note && fieldsBySlug.size > 0) {
     const isUndeclared = (k: string) =>
       !fieldsBySlug.has(k.toLowerCase()) && !isBookkeepingKey(k);
@@ -1116,10 +1160,14 @@ export function withoutInvention(
         .filter(hasText)
         .map(aliasKey)
     );
+    const hasClaim = Object.entries(kept).some(
+      ([k, v]) => isClaimKey(k) && hasText(v)
+    );
     for (const [k, v] of Object.entries(kept)) {
       if (!isUndeclared(k) || !hasText(v)) continue;
       const key = aliasKey(v);
-      if (!said.has(key)) said.add(key);
+      const secondClaim = hasClaim && /^(ek_)?statement$/i.test(k);
+      if (!said.has(key) && !secondClaim) said.add(key);
       else {
         delete kept[k];
         dropped.push(k);
@@ -2115,6 +2163,7 @@ export function reviewExtractedRecord(
     fields: context.kinds?.get(slug)?.fields ?? [],
     tags: context.noteTags ?? [],
     hasBody: Boolean(content),
+    kind: slug,
     says: [record.title, content, description],
   });
   properties = invention.properties;
@@ -2133,7 +2182,7 @@ export function reviewExtractedRecord(
   if (
     lifted &&
     content &&
-    !mostlyStated(lifted, new Set(foldedWords(noteText).map(singular)))
+    !mostlyStated(lifted, new Set(foldedWords(noteText).map(singular)), slug)
   ) {
     description = undefined;
     inventedFields.push("description");
