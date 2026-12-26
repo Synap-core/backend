@@ -243,7 +243,7 @@ describe("restriction — a visible_to-only floor does NOT admit belongs_to_proj
       "user-A",
       "guest",
     ]);
-    expect(q.sql).toContain('"relations"."type" in ($21)');
+    expect(q.sql).toContain('"relations"."type" in ($22)');
     expect(q.params).not.toContain(BELONGS_TO_PROJECT);
   });
 
