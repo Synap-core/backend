@@ -19,8 +19,7 @@
  *      mint-time logic in setup.ts is a placeholder for now.
  *
  * Failure mode is explicit: lookup failures (DB outage, etc.) return null
- * and the caller falls back to single-user behavior. The auth middleware
- * MUST NOT fail closed on this path.
+ * and the caller answers `OUTSIDE_USER_UNAVAILABLE` (503, "try again").
  *
  * Auto-create flow: when no mapping exists, we provision a fresh Synap
  * user, optionally grant them workspace membership matching the parent
@@ -190,9 +189,8 @@ export function getWorkspaceStrategy(): WorkspaceStrategy {
 /**
  * Look up — or auto-create — a Synap user for `(parentKeyId, externalUserId)`.
  *
- * Returns null only on an unrecoverable error (e.g. DB outage). Callers MUST
- * treat null as "fall back to the parent key's user, log a warning" — never
- * as "fail the request".
+ * Returns null only when it could not tell (e.g. DB outage). Callers answer
+ * 503 then.
  */
 export async function resolveExternalUserMapping(
   parentKeyId: string,
@@ -212,15 +210,15 @@ export async function resolveExternalUserMapping(
 
   try {
     // 1. SELECT — does a mapping already exist?
-    const existing = await db.query.apiKeyExternalUsers.findFirst({
-      where: and(
-        eq(apiKeyExternalUsers.parentApiKeyId, parentKeyId),
-        eq(apiKeyExternalUsers.externalUserId, externalUserId)
-      ),
-      columns: { id: true, synapUserId: true },
-    });
-
-    if (existing) {
+    const known = async (): Promise<ExternalUserMappingResult | null> => {
+      const existing = await db.query.apiKeyExternalUsers.findFirst({
+        where: and(
+          eq(apiKeyExternalUsers.parentApiKeyId, parentKeyId),
+          eq(apiKeyExternalUsers.externalUserId, externalUserId)
+        ),
+        columns: { id: true, synapUserId: true },
+      });
+      if (!existing) return null;
       setCached(parentKeyId, externalUserId, existing.synapUserId, existing.id);
       bumpLastUsedAt(existing.id);
       return {
@@ -228,23 +226,25 @@ export async function resolveExternalUserMapping(
         mappingId: existing.id,
         created: false,
       };
-    }
+    };
+    const existing = await known();
+    if (existing) return existing;
 
     // 2. Auto-create — Synap user + mapping in one transaction.
     const created = await provisionMapping(parentKeyId, externalUserId, opts);
-    if (created) {
-      setCached(
-        parentKeyId,
-        externalUserId,
-        created.synapUserId,
-        created.mappingId
-      );
-    }
+    // Not made: another first request of the same user may just have made it.
+    if (!created) return await known();
+    setCached(
+      parentKeyId,
+      externalUserId,
+      created.synapUserId,
+      created.mappingId
+    );
     return created;
   } catch (err) {
     logger.warn(
       { err, parentKeyId, externalUserId },
-      "external-user-mapping: lookup/create failed — caller should fall back"
+      "external-user-mapping: lookup/create failed — the request is refused"
     );
     return null;
   }

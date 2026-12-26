@@ -36,7 +36,14 @@ const reimport: ReimportSummary = {
   moved: 0,
   deletedInPod: 0,
   missing: 0,
-  rows: { changed: [], moved: [], deletedInPod: [], missing: [] },
+  noLongerDrawn: 0,
+  rows: {
+    changed: [],
+    moved: [],
+    deletedInPod: [],
+    missing: [],
+    noLongerDrawn: [],
+  },
 };
 
 describe("runImportCorpusJob — a re-run with nothing to file", () => {

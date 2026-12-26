@@ -1,7 +1,8 @@
 /**
- * "This check was wrongly counted as met" — the words of the one notice about
- * a goal's recount, sent by the built-in rule `builtin:recounted-goal-told`
- * (`@synap/jobs` reactions) through the `notify` effect.
+ * "This check was wrongly counted as met", or "is no longer met" — the words
+ * of the one notice about a goal's count, sent by the built-in rule
+ * `builtin:recounted-goal-told` (`@synap/jobs` reactions) through the `notify`
+ * effect.
  *
  * READ FROM THE GOAL'S ROW, never from the fact: what was counted is what
  * `goal-recount.ts` wrote on the goal (`metadata.recounted`) in the same write
@@ -80,6 +81,9 @@ export const goalRecountedNotice: ReactionNoticeBuilder = async ({
     data: {
       trackId: goal.id,
       trackName: goal.name,
+      headline: recounted.lines.every((l) => l.turned)
+        ? "a check is no longer met"
+        : "a check was wrongly counted as met",
       lines: recounted.lines
         .map((l) =>
           lineFor(

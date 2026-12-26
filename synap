@@ -6391,6 +6391,8 @@ _ue_policy_effective() {
     if [ -n "$UEP_OP_CHANNEL" ]; then UEP_CHANNEL="$UEP_OP_CHANNEL"; UEP_CHANNEL_SRC=operator
     elif [ "$UEP_POD" = ok ] && [ "$UEP_POD_EXPLICIT" = true ]; then UEP_CHANNEL="$UEP_POD_CHANNEL"; UEP_CHANNEL_SRC=pod
     elif [ -n "$env_ch" ]; then UEP_CHANNEL="$env_ch"; UEP_CHANNEL_SRC=env
+    # A lab pod's default is fast, as the pod reports it (resolvePodUpdateSettings).
+    elif [ "$(_ue_env_get SYNAP_LAB_POD)" = 1 ]; then UEP_CHANNEL=fast; UEP_CHANNEL_SRC=default
     else UEP_CHANNEL=stable; UEP_CHANNEL_SRC=default; fi
     if [ -n "$UEP_OP_WINDOW" ]; then UEP_WINDOW="$UEP_OP_WINDOW"; UEP_WINDOW_SRC=operator
     else UEP_WINDOW=03:00-05:00; UEP_WINDOW_SRC=default; fi

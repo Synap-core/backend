@@ -22,7 +22,7 @@ import { wakeSessionNewsReactionEffect } from "../wake-session-news-effect.js";
 import { reachStageStatusReactionEffect } from "../reach-stage-status-effect.js";
 
 export const SESSIONS_REACTION_EFFECTS: readonly ReactionEffect[] = [
-  // W1 S4: an agent's hand-over is pushed; what a close, a delivered thing or
+  // An agent's hand-over is pushed; what a close, a delivered thing or
   // an answer unblocks is woken, told and re-checked.
   pushNeedsYouReactionEffect,
   tellUnblockedReactionEffect,
@@ -32,7 +32,7 @@ export const SESSIONS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   reachStageStatusReactionEffect,
   // W6: a step whose work is all met moves on, through THE advance door.
   advanceStageReactionEffect,
-  // W1 S3: what a session's end owes, in this order: the ended run graded,
+  // What a session's end owes, in this order: the ended run graded,
   // its closing report written, whoever waits on the news woken, its goal
   // moved on.
   gradeEndedRunReactionEffect,

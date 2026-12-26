@@ -181,8 +181,8 @@ beforeAll(async () => {
   await client.exec(RUNS_MIGRATION);
   holder.db = drizzle(client, { schema });
   holder.query = (text, params) => client.query(text, params);
-  // The approved row's bell settle is a rule on the move (W1 S2,
-  // `builtin:decided-proposal-settles`, its effect registered at boot): the
+  // The approved row's bell settle is a rule on the move
+  // (`builtin:decided-proposal-settles`, its effect registered at boot): the
   // move's delivery queues its reactions job, which this queue runs.
   const { REACTIONS_QUEUE, handleReactions, registerReactionsReactor } =
     await import("@synap/jobs/workers/reactions.js");
@@ -195,7 +195,10 @@ beforeAll(async () => {
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
     send: async (queue: string, data: unknown) => {
       if (queue === REACTIONS_QUEUE) {
-        void handleReactions(data as never).catch(() => undefined);
+        // Fire and forget, as a queue is, but a failed job is said.
+        void handleReactions(data as never).catch((err) =>
+          console.error("reactions job failed", err)
+        );
       }
       return randomUUID();
     },

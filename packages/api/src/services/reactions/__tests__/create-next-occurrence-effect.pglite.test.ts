@@ -259,10 +259,9 @@ beforeEach(async () => {
   resetReactionRegistryForTests();
   resetReactionEffectsForTests();
   registerReactionEffect(createNextOccurrenceReactionEffect);
-  // W1 S2's built-ins hear these moves too; their effects are not under
-  // test here (`inert-proposal-rules.ts`).
+  // The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
   registerInertProposalRules();
-  // A done move also reaches the unblock rule (W1 S4), as at boot.
+  // A done move also reaches the unblock rule, as at boot.
   registerReactionEffect(tellUnblockedReactionEffect);
 });
 
