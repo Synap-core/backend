@@ -113,7 +113,7 @@ export function chooseKinds(places: HeldPlace[]): {
       left -= 1;
     }
   };
-  if (ranked.length > 0) take(0, MAX_FIRST);
+  if (ranked.length > 0) take(0, Infinity);
   for (let before = -1; left > 0 && before !== left;) {
     before = left;
     for (let i = 1; i < ranked.length; i++) take(i, taken[i]! + 1);
