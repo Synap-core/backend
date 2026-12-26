@@ -79,6 +79,14 @@ const SIGNALS: ReviewSignal[] = [
   cluster("nope", { package: "data-changes" }),
 ];
 
+/** A re-import: the person ticks what comes in, so a sweep leaves it. */
+const IMPORT = {
+  source: "markdown",
+  sourceDocumentIds: ["d1"],
+  reimport: { files: 13 },
+  operations: [],
+};
+
 const FACTS = new Map<string, ProposalFacts>([
   ["a-p", fact("a", { revisionHistory: [1] })],
   ["b-p", fact("b", { revertable: false, revisionHistory: [1, 2, 3] })],
@@ -101,7 +109,11 @@ const FACTS = new Map<string, ProposalFacts>([
   ["gone-p", fact("gone", { proposalType: "delete", targetType: "entity" })],
   [
     "imp-p",
-    fact("imp", { proposalType: "import.graph", targetType: "entity" }),
+    fact("imp", {
+      proposalType: "capture.graph",
+      targetType: "entity",
+      data: IMPORT,
+    }),
   ],
   ["nope-p", fact("nope", { viewerCanReview: false })],
 ]);

@@ -728,7 +728,10 @@ function ProjectSections({
   return (
     <div className="flex flex-col gap-4">
       {namesFailed && groups.some((g) => !g.named) && (
-        <p role="status" className="px-1 text-[12px] text-foreground/65">
+        <p
+          role="status"
+          className="px-1 text-[length:var(--synap-text-xs)] text-foreground/65"
+        >
           {t("project.namesUnread")}
         </p>
       )}

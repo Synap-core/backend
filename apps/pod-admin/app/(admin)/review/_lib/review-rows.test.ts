@@ -1362,7 +1362,16 @@ describe("sweepAllOf: every row the sweep rule takes, uncapped", () => {
     const sigs = [...ids.map((id) => cluster(id)), cluster("imp", {})];
     const f = new Map([
       ...ids.map((id) => facts(`${id}-p1`)),
-      facts("imp-p1", { proposalType: "import.graph", targetType: "entity" }),
+      facts("imp-p1", {
+        proposalType: "capture.graph",
+        targetType: "entity",
+        data: {
+          source: "markdown",
+          sourceDocumentIds: ["d1"],
+          reimport: { files: 13 },
+          operations: [],
+        },
+      }),
     ]);
     const rows = reviewRows(sigs, f);
     const all = sweepAllOf(rows);

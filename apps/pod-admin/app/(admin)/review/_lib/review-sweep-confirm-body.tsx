@@ -15,20 +15,6 @@ import type { SweepConfirm } from "./review-sweep-confirm";
 
 const CATALOGS = { en, fr };
 
-/** The plain lines naming what is risky or outward, each only when present. */
-export function namedLines(
-  confirm: SweepConfirm
-): Array<{ key: string; n: number }> {
-  return [
-    { key: "sweep.confirm.pushes", n: confirm.pushes },
-    { key: "sweep.confirm.publishes", n: confirm.publishes },
-    { key: "sweep.confirm.deploys", n: confirm.deploys },
-    { key: "sweep.confirm.ships", n: confirm.ships },
-    { key: "sweep.confirm.irreversible", n: confirm.irreversible },
-    { key: "sweep.confirm.highRisk", n: confirm.highRisk },
-  ].filter((l) => l.n > 0);
-}
-
 export function SweepConfirmBody({
   confirm,
   scope,
@@ -48,11 +34,21 @@ export function SweepConfirmBody({
         : scope.name
           ? t("sweep.confirm.scope.project", { name: scope.name })
           : t("sweep.confirm.scope.another");
-  const named = namedLines(confirm);
+  const named = [
+    confirm.pushes > 0 && t("sweep.confirm.pushes", { n: confirm.pushes }),
+    confirm.publishes > 0 &&
+      t("sweep.confirm.publishes", { n: confirm.publishes }),
+    confirm.deploys > 0 && t("sweep.confirm.deploys", { n: confirm.deploys }),
+    confirm.ships > 0 && t("sweep.confirm.ships", { n: confirm.ships }),
+    confirm.irreversible > 0 &&
+      t("sweep.confirm.irreversible", { n: confirm.irreversible }),
+    confirm.highRisk > 0 &&
+      t("sweep.confirm.highRisk", { n: confirm.highRisk }),
+  ].filter((line): line is string => typeof line === "string");
   const hasRelease =
     confirm.pushes + confirm.publishes + confirm.deploys + confirm.ships > 0;
   return (
-    <div className="flex flex-col gap-3 text-[13px] text-foreground/85">
+    <div className="flex flex-col gap-3 text-foreground/85">
       <p>{scopeLine}</p>
       <div>
         <p className="font-medium text-foreground">
@@ -71,8 +67,8 @@ export function SweepConfirmBody({
       </div>
       {named.length > 0 && (
         <ul data-sweep-named="" className="flex flex-col gap-0.5 font-medium">
-          {named.map((l) => (
-            <li key={l.key}>{t(l.key as keyof typeof en, { n: l.n })}</li>
+          {named.map((line) => (
+            <li key={line}>{line}</li>
           ))}
         </ul>
       )}

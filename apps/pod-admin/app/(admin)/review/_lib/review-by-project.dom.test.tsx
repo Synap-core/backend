@@ -83,7 +83,16 @@ const FACTS = new Map(
 );
 FACTS.set(
   "q-p",
-  fact("q", { proposalType: "import.graph", targetType: "entity" })
+  fact("q", {
+    proposalType: "capture.graph",
+    targetType: "entity",
+    data: {
+      source: "markdown",
+      sourceDocumentIds: ["d1"],
+      reimport: { files: 13 },
+      operations: [],
+    },
+  })
 );
 
 const ROWS = reviewRows(
