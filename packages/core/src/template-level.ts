@@ -11,10 +11,13 @@
  *      edit". It says nothing of what is not the template's: a
  *      capability's own update, one whose definition the template itself
  *      carries, a skill built into Synap.
- *   3  level 2, and: "a goal says its next step from the playbooks its template
- *      names for each check, and offers only a start this pod takes, or which
- *      record to make first". Goals whose playbooks work on a record count on
- *      it: a pod below it sends an AI to starts it then refuses.
+ *   3  level 2, and a goal's template can be worked from its first step to its
+ *      checks: "a goal offers, from the playbooks its template names for each
+ *      check, only a start this pod takes, or says which record to make first;
+ *      a run gets the playbook's main text and starts where its record stands;
+ *      an agent finishes no record over an unproven step; and its checks read
+ *      the record, what the run made and what it closed with". Also: a template
+ *      that is sent is what is applied, the second time too.
  * The catalog sends templates that count on it, so each protection a level
  * rests on is named and held by `template-level-promise.pglite.test.ts`
  * (@synap/api). Never raise this line ahead of the code.

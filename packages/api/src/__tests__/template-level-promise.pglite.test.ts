@@ -699,8 +699,8 @@ const NO_EDIT_LOST: Proven = [
   ],
 ];
 
-/** Level 3: a goal's next step, and what proves each part of its promise. */
-const NEXT_STEP_STARTS: Proven = [
+/** Level 3: a goal is worked from its first step to its checks. */
+const GOAL_IS_WORKED: Proven = [
   [
     "the next step comes from the playbooks the goal names for a check",
     "packages/api/src/services/tracks/__tests__/goal-next-steps.pglite.test.ts",
@@ -724,28 +724,85 @@ const NEXT_STEP_STARTS: Proven = [
       "a role is given to a record, and what else is needed is said",
     ],
   ],
+  [
+    "an agent that starts a playbook gets its main text",
+    "packages/api/src/services/focus-sessions/__tests__/create-session.playbook-slots.pglite.test.ts",
+    [
+      "with %s, its rules and its values stand in the reply",
+      "one longer than its room says what is left out and how to read it",
+    ],
+  ],
+  [
+    "a run starts at the step its record has reached",
+    "packages/api/src/services/focus-sessions/__tests__/fitting-start.pglite.test.ts",
+    [
+      "says so: in the reply, and in what the run is told at its kickoff",
+      "a lead already qualified starts at the step that reaches it (a role)",
+      "never past a gate the status does not speak for: a scheduled post starts at Schedule",
+    ],
+  ],
+  [
+    "a step that finishes its record needs the proof of the steps skipped",
+    "packages/api/src/services/focus-sessions/__tests__/final-step-proof.pglite.test.ts",
+    [
+      "Send → Paid without proof is refused, and names the check of the skipped step",
+      "with the proof posted, Send → Paid opens",
+      "a person by hand is never held, by either door",
+    ],
+  ],
+  [
+    "a check reads the record as it stands, and what the run closed with as a claim beside it",
+    "packages/api/src/services/focus-sessions/__tests__/grade-ended-run.pglite.test.ts",
+    [
+      "is graded once, and the agent is told so, with what a fail means",
+      "a claim the record contradicts does not pass, and is shown as a claim",
+      "two rightly dropped leads pass, so a goal that starts its own runs goes on",
+    ],
+  ],
+  [
+    "a check reads the documents the run made",
+    "packages/api/src/services/focus-sessions/evaluations/judge-material.test.ts",
+    [
+      "the judge receives the produced document's body and the entity's text",
+      "the document an outcome points at reaches the judge, under its slot",
+    ],
+  ],
+  [
+    "a template that is sent is what is applied, the second time too",
+    "packages/api/src/services/template-apply/template-apply.contract.pglite.test.ts",
+    [
+      "an update sent before this pod's catalog has it lands, and a third send changes nothing",
+      "the preview says what the send will do, not what the catalog holds",
+    ],
+  ],
 ];
 
 /** What each level above 1 rests on. A level with no proof cannot be declared. */
 const PROVEN: Record<number, Proven> = {
   2: NO_EDIT_LOST,
-  3: NEXT_STEP_STARTS,
+  3: GOAL_IS_WORKED,
 };
 
 const ROOT = resolve(import.meta.dirname, "../../../..");
 /** Is a test of that title in `source`, and does it run? */
 function runs(file: string, title: string): boolean {
   const source = file.replace(/^\s*\/\/.*$/gm, "");
+  // One of these on a group, or an `only` anywhere, can silence any test here.
   if (
-    /\b(it|test|describe)(\.\w+)*\.(skip|only|todo|skipIf|runIf|fails)\b/.test(
-      source
-    )
+    /\bdescribe(\.\w+)*\.(skip|todo|skipIf|runIf)\b/.test(source) ||
+    /\b(it|test|describe)(\.\w+)*\.only\b/.test(source)
   )
     return false;
   return [`"${title}"`, `'${title}'`, `\`${title}\``].some((quoted) => {
-    const at = source.indexOf(quoted);
-    // `it("…"`, or `it.each([…])("…"`.
-    return at >= 0 && /(\bit|\))\(\s*$/.test(source.slice(0, at));
+    const before = source.slice(0, Math.max(0, source.indexOf(quoted)));
+    // `it("…"`, or `it.each([…])("…"`: this very test, held back by nothing.
+    const call = before.slice(
+      before.search(/\bit(\.\w+)*\((?![^]*\bit(\.\w+)*\()/)
+    );
+    return (
+      /(\bit|\))\(\s*$/.test(before) &&
+      !/^it(\.\w+)*\.(skip|todo|skipIf|runIf|fails)\b/.test(call)
+    );
   });
 }
 
@@ -777,6 +834,12 @@ describe("what other suites prove is still there", () => {
     expect(runs('it("other", fn)', "kept")).toBe(false);
     expect(runs('it.skip("kept", fn)', "kept")).toBe(false);
     expect(runs('it.skip.each([1])("kept", fn)', "kept")).toBe(false);
+    expect(runs('it.runIf(x)(\n  "kept", fn)', "kept")).toBe(false);
+    expect(runs('it.runIf(x)("other", fn); it("kept", fn)', "kept")).toBe(true);
+    expect(runs('it.only("other", fn); it("kept", fn)', "kept")).toBe(false);
+    expect(runs('describe.skip("d", () => { it("kept", fn) })', "kept")).toBe(
+      false
+    );
     expect(runs('  // it("kept", fn)', "kept")).toBe(false);
     expect(runs('const said = "kept";', "kept")).toBe(false);
   });
