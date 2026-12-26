@@ -87,19 +87,24 @@ let top: string;
 let own: string;
 let engagement: string;
 
-const goal = (over: object = {}) => ({
-  projectId: own,
-  metadata: { job: JOB },
-  playbookId: null,
-  definitionSnapshot: {},
-  ...over,
-});
-const read = (over: object = {}, profileSlug = "deliverable") =>
-  jobRecords({
-    goal: goal(over) as never,
-    profileSlug,
-    readerUserId: OWNER,
-  });
+const read = async (
+  over: { metadata?: object; definitionSnapshot?: object } = {},
+  profileSlug = "deliverable"
+) => {
+  const goalId = randomUUID();
+  await q(
+    `insert into project_tracks (id, project_id, user_id, name, definition_snapshot, method_version, status, params, stage_history, metadata, created_at, updated_at)
+     values ($1, $2, $3, $1::text, $4::jsonb, '1', 'active', '{}'::jsonb, '[]'::jsonb, $5::jsonb, now(), now())`,
+    [
+      goalId,
+      own,
+      OWNER,
+      JSON.stringify(over.definitionSnapshot ?? {}),
+      JSON.stringify(over.metadata ?? { job: JOB }),
+    ]
+  );
+  return jobRecords({ goalId, profileSlug, readerUserId: OWNER });
+};
 const NOTHING = { job: null, filed: [], outside: [], unseen: [] };
 
 beforeAll(async () => {
@@ -216,6 +221,16 @@ describe("what belongs to a goal's job", () => {
     await link(own, "targets", "entity", client);
     await entity("deliverable", { names: client });
     expect(await read()).toEqual(NOTHING);
+  });
+
+  it("a goal that is not there is a failure, never nothing missing", async () => {
+    await expect(
+      jobRecords({
+        goalId: randomUUID(),
+        profileSlug: "deliverable",
+        readerUserId: OWNER,
+      })
+    ).rejects.toThrow(/is not there/);
   });
 
   it("a goal that kept no list reads its template's as it stands now", async () => {

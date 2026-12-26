@@ -34,6 +34,7 @@ import {
   links,
   liveLinkWhere,
   playbooks,
+  projectTracks,
   relations,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
@@ -120,15 +121,26 @@ async function projectsAbove(db: Db, projectId: string): Promise<Set<string>> {
 
 /** THROWS on a failed read: "nothing is missing" is never a guess. */
 export async function jobRecords(p: {
-  goal: GoalOfJob;
+  goalId: string;
   /** The kind asked about. */
   profileSlug: string;
   readerUserId: string;
 }): Promise<JobRecords> {
   const none: JobRecords = { job: null, filed: [], outside: [], unseen: [] };
   const db = await getDb();
-  const { projectId } = p.goal;
-  const rule = await goalJobOf(db, p.goal);
+  const [goal] = await db
+    .select({
+      projectId: projectTracks.projectId,
+      metadata: projectTracks.metadata,
+      playbookId: projectTracks.playbookId,
+      definitionSnapshot: projectTracks.definitionSnapshot,
+    })
+    .from(projectTracks)
+    .where(eq(projectTracks.id, p.goalId))
+    .limit(1);
+  if (!goal) throw new Error(`goal ${p.goalId} is not there`);
+  const { projectId } = goal;
+  const rule = await goalJobOf(db, goal);
   if (!rule?.along.includes(p.profileSlug)) return none;
   const subject = (
     await loadProjectSubjects(db, [projectId], p.readerUserId)
