@@ -354,10 +354,9 @@ registerVisibility({
 // path. `relations` are shared when workspace-scoped, but a NULL-workspace edge
 // stays owner-private because it has no collaborative boundary. `proposals` has NO human-
 // owner column (its `createdBy` is the AGENT user id for AI-authored proposals),
-// so it CANNOT be floored by an owner column without hiding AI proposals from
-// the human reviewer; it stays on the flat `workspace` floor (pod-wide NULL OR a
-// member workspace) — the same predicate proposals.list reaches for via
-// userVisibleWhere — until a human-owner column exists to floor it on.
+// so it is not floored by one owner column; it stays on the `workspace` floor,
+// the same predicate proposals.list reaches for via userVisibleWhere, which
+// asks `unplacedRequestVisibleWhere` for a row in no space.
 
 registerVisibility({
   table: entities,
@@ -438,9 +437,8 @@ registerVisibility({
 registerVisibility({
   table: proposals,
   query: () => db.query.proposals,
-  // NO human-owner column yet (createdBy = AGENT id for AI proposals), so a
-  // NULL-workspace proposal is pod-wide TODAY — flagged podGlobalConfig to state
-  // the current behaviour; a subjectUserId column (D7) is the real owner floor.
+  // A NULL-workspace proposal follows `unplacedRequestVisibleWhere`, inside the
+  // workspace floor. The flag below is only the closest of the named meanings.
   rule: {
     kind: "workspace",
     workspaceColumn: proposals.workspaceId,

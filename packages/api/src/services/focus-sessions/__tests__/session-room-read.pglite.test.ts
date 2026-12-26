@@ -105,7 +105,7 @@ beforeAll(async () => {
   const q = (sql: string, params: unknown[] = []) =>
     h.client!.query(sql, params);
   await q(
-    `insert into users (id, user_type, name) values ($1, 'human', 'Owner'), ($2, 'human', 'Stranger'), ($3, 'ai_agent', 'Claude Code')`,
+    `insert into users (id, user_type, name, created_by_user_id) values ($1, 'human', 'Owner', null), ($2, 'human', 'Stranger', null), ($3, 'agent', 'Claude Code', $1)`,
     [OWNER, STRANGER, AGENT]
   );
   // The session, its room (stamped with it, and its FK), a child spawned from
@@ -156,9 +156,9 @@ beforeAll(async () => {
     [randomUUID(), CHILD_ROOM, AGENT]
   );
   await q(
-    `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, session_id, created_at)
-     values ($1, 'entity', $2, 'create', '{"name":"Pricing note"}'::jsonb, 'pending', $3, $4, now())`,
-    [PROPOSAL, randomUUID(), AGENT, SESSION]
+    `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, agent_user_id, subject_user_id, session_id, created_at)
+     values ($1, 'entity', $2, 'create', '{"name":"Pricing note"}'::jsonb, 'pending', $3, $3, $5, $4, now())`,
+    [PROPOSAL, randomUUID(), AGENT, SESSION, OWNER]
   );
 
   await q(
