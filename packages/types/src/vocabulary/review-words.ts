@@ -41,6 +41,7 @@ export const REVIEW_GROUP_BY_LABELS = {
   work: "Work",
   agent: "Agent",
   time: "Time",
+  project: "Project",
 } as const satisfies Readonly<Record<string, string>>;
 
 export function resolveReviewGroupByLabel(

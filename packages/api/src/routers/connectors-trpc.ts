@@ -123,6 +123,7 @@ import {
   setConnectionLandingSpace,
   setConnectionPaused,
 } from "../services/capabilities/connection-intake.js";
+import { readConnectionLive } from "../services/capabilities/connection-live.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import {
   SOURCE_FEED_MAX_LIMIT,
@@ -1838,6 +1839,59 @@ export const connectorsRouter = router({
       }
       const { ok: _ok, ...trial } = outcome;
       return trial;
+    }),
+
+  /**
+   * The list of a LIVE source (`mode: "live"`), read on demand and kept
+   * nowhere: one page of the kind, or with `parentId` the items of one of its
+   * records. A PERSON's read only (an agent, an API key or an app is FORBIDDEN:
+   * the service forbids giving its content to an AI). `status: "failed"` is a
+   * read that failed (with its remedy, never an empty list); a paused source
+   * is PRECONDITION_FAILED; a kind kept in the pod is BAD_REQUEST.
+   */
+  liveRecords: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        parentId: z.string().min(1).max(200).optional(),
+        cursor: z.string().min(1).max(500).optional(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      if (!isPersonSession(ctx)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person can read a live source: an agent or a key cannot.",
+        });
+      }
+      const outcome = await readConnectionLive({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
+        ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+      });
+      if (outcome.ok) {
+        return {
+          status: "ok" as const,
+          items: outcome.items,
+          nextCursor: outcome.nextCursor,
+        };
+      }
+      if (outcome.reason === "failed") {
+        return { status: "failed" as const, failure: outcome.failure };
+      }
+      throw new TRPCError({
+        code:
+          outcome.reason === "not_found"
+            ? "NOT_FOUND"
+            : outcome.reason === "paused"
+              ? "PRECONDITION_FAILED"
+              : "BAD_REQUEST",
+        message: outcome.error,
+      });
     }),
 
   /**

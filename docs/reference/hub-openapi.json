@@ -7283,6 +7283,7 @@
                 "kind": { "type": "string" },
                 "enabled": { "type": "boolean" },
                 "paused": { "type": "boolean" },
+                "mode": { "type": "string", "enum": ["live"] },
                 "profileSlugs": {
                   "type": "array",
                   "items": { "type": "string" }

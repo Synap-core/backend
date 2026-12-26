@@ -27,6 +27,7 @@ export const en = {
     "Each piece of work shows its questions and its changes together.",
   "groupBy.hint.agent": "Each AI shows what it asks for.",
   "groupBy.hint.time": "One list, newest first.",
+  "groupBy.hint.project": "Each project shows what waits in it.",
   "layout.title": "Layout of each kind of decision",
   "layout.hint":
     "Each kind of decision opens in its own shape. Switch any of them to a plain list.",
@@ -152,6 +153,7 @@ export const fr: Catalog<typeof en> = {
   "groupBy.hint.agent": "Chaque IA montre ce qu’elle demande.",
   "groupBy.hint.time":
     "Une seule liste, de la plus récente à la plus ancienne.",
+  "groupBy.hint.project": "Chaque projet montre ce qui l’attend.",
   "layout.title": "Présentation de chaque type de décision",
   "layout.hint":
     "Chaque type de décision s’ouvre dans sa propre forme. Passez-en n’importe lequel en simple liste.",

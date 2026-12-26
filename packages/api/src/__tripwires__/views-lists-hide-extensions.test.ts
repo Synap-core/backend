@@ -220,6 +220,10 @@ const READERS: Record<string, Reader> = {
     reads: 4,
     why: "the template reconcile matches live views by name, and knows a renamed one: a hidden one missed would be made a second time",
   },
+  "packages/api/src/services/template-apply/template-home.ts": {
+    reads: 1,
+    why: "the one view a template names as the space's Home, found among the space's views by name or slug; nobody browses it",
+  },
   "packages/api/src/services/template-apply/template-item-moves.ts": {
     reads: 2,
     why: "which view another template takes over, and which one a template dropped: a hidden one is still that template's",

@@ -7486,7 +7486,8 @@ declare const REVIEW_GROUP_BYS: readonly [
 	"package",
 	"work",
 	"agent",
-	"time"
+	"time",
+	"project"
 ];
 export type ReviewGroupBy = (typeof REVIEW_GROUP_BYS)[number];
 declare const REVIEW_LAYOUTS: readonly [
@@ -39350,10 +39351,19 @@ export type ImportQualityReport = {
 		 * under-filled a profile's required properties.
 		 */
 		degradedToNote?: number;
+		/**
+		 * Records the AI drew out of notes (`accountDrawnRecords`): each is made,
+		 * merged into another record of the run, or folded into its note and
+		 * listed. Present when the caller passed `drawn`.
+		 */
+		drawn?: number;
 		/** Records that only repeated an older copy of their note: not made. */
 		drawnBeforeFolded?: number;
 		/** Records an earlier import drew from a note: linked, not made again. */
 		drawnBeforeLinked?: number;
+		drawnFolded?: number;
+		drawnMade?: number;
+		drawnMerged?: number;
 		/** Links the pod already holds: not filed again. */
 		existingEdgesSkipped?: number;
 		/** Records drawn out of notes (not a file's own note). */
@@ -39421,6 +39431,8 @@ export type ImportRevealSource = "bookmark" | "connector_sync" | "csv" | "json" 
 export interface ProviderSyncKind {
 	kind: string;
 	profileSlugs: string[];
+	/** `live`: the person reads it on demand and the pod keeps nothing of it. */
+	mode?: "live";
 }
 declare const IMPORT_SOURCE: "connector_sync";
 export type SyncConnectionToImportResult = {
@@ -39906,6 +39918,13 @@ export interface KindIntake {
 	error?: string;
 	/** Why the author's suggestions cannot be read (only the offer fails). */
 	suggestedError?: string;
+}
+export interface LiveItem {
+	id: string;
+	title: string;
+	url: string | null;
+	image: string | null;
+	fields: Record<string, string | number | boolean>;
 }
 /** The failure a connection row shows: its remedy and that remedy's one action. */
 export interface ConnectionRowFailure {
@@ -55667,6 +55686,38 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				provider: string;
 			};
 		}>;
+		liveRecords: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				connectionId: string;
+				cursor?: string | undefined;
+				kind: string;
+				parentId?: string | undefined;
+			};
+			meta: object;
+			output: {
+				failure?: undefined;
+				items: LiveItem[];
+				nextCursor: string | null;
+				status: "ok";
+			} | {
+				failure: {
+					enableProposalId?: string | undefined;
+					errorClass: "auth" | "conflict" | "do_not_contact" | "kind_missing" | "missing_field" | "no_connection" | "not_connected" | "permission" | "provider" | "provider_setup" | "rate_limited" | "space_choice" | "target_missing" | "transient" | "unknown" | "validation";
+					next?: {
+						hint: string;
+						kind: "add" | "connect" | "enable" | "none" | "run" | "update";
+						url?: string | undefined;
+					} | undefined;
+					remedy?: "choose_space" | "our_bug" | "permission" | "provider_setup" | "rate_limit" | "reconnect" | "temporary" | undefined;
+					resolved?: true | undefined;
+					retryAt?: string | undefined;
+					setupUrl?: string | undefined;
+				};
+				items?: undefined;
+				nextCursor?: undefined;
+				status: "failed";
+			};
+		}>;
 		migrateNangoToVault: import("@trpc/server").TRPCMutationProcedure<{
 			input: void;
 			meta: object;
@@ -56042,6 +56093,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				lastRunAt?: string | undefined;
 				lastSyncedAt: Date | null;
+				mode?: "live" | undefined;
 				openableProfileSlugs: string[];
 				paused?: boolean | undefined;
 				phase?: "failed" | "fetching" | "mapping" | "not_connected" | "review_ready" | "synced" | undefined;
@@ -72992,7 +73044,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						y: number;
 					}> | undefined;
 					review?: {
-						groupBy: "agent" | "package" | "time" | "work";
+						groupBy: "agent" | "package" | "project" | "time" | "work";
 						layouts?: {
 							access?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -73046,7 +73098,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updateReview: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				groupBy: "agent" | "package" | "time" | "work";
+				groupBy: "agent" | "package" | "project" | "time" | "work";
 				layouts?: {
 					access?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -73062,7 +73114,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				review: {
-					groupBy: "agent" | "package" | "time" | "work";
+					groupBy: "agent" | "package" | "project" | "time" | "work";
 					layouts?: {
 						access?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;

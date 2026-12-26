@@ -340,6 +340,8 @@ export type HomeWriteState =
 export const WHITEBOARD_KEY = "new:whiteboard";
 export const MAP_KEY = "map";
 export const AI_KEY = "ai";
+/** The cell the space's template declared as its Home, when it is not the map. */
+export const DECLARED_KEY = "template";
 export const viewKey = (viewId: string) => `view:${viewId}`;
 export const pageKey = (documentId: string) => `page:${documentId}`;
 
@@ -429,6 +431,8 @@ export function preselectedCandidate(input: {
   mapCellKey: string | null;
   /** The current Home's row (`currentHomeKey`), when it has one. */
   current?: string | null;
+  /** The declared cell that is listed as its own row (`declaredCellRow`). */
+  declaredCellKey?: string | null;
 }): string | null {
   if (!input.unbound) {
     const c = input.current ?? null;
@@ -445,9 +449,27 @@ export function preselectedCandidate(input: {
   }
   // A template cannot declare a document (its id means nothing on this pod).
   if (d.kind === "document") return null;
-  return input.mapCellKey !== null && d.cellKey === input.mapCellKey
-    ? MAP_KEY
+  if (input.mapCellKey !== null && d.cellKey === input.mapCellKey)
+    return MAP_KEY;
+  return input.declaredCellKey && d.cellKey === input.declaredCellKey
+    ? DECLARED_KEY
     : null;
+}
+
+/**
+ * The cell a template declared as its Home, when it is a row of its own: any
+ * declared cell but the map (which has its row), and only one this pod can
+ * draw. It is OFFERED whether or not the space has a Home, tagged as coming
+ * with the template; a template never sets a Home through the picker.
+ */
+export function declaredCellRow(
+  declared: HomeChoice | null,
+  mapCellKey: string | null,
+  drawable: (cellKey: string) => boolean
+): string | null {
+  if (!declared || declared.kind !== "cell") return null;
+  if (declared.cellKey === mapCellKey) return null;
+  return drawable(declared.cellKey) ? declared.cellKey : null;
 }
 
 /** Rows shown before "Show all". */

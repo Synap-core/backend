@@ -13,6 +13,7 @@ import {
   agentGroups,
   itemCount,
   packageGroups,
+  projectGroups,
   sessionGroups,
   type ReviewRow,
   type RowGroup,
@@ -129,6 +130,16 @@ export function onboardingPreview(
         agentGroups(rows),
         "Not from one agent",
         (n) => `${n} other agents`
+      );
+    case "project":
+      // Named only by what the pod put on the signal: this preview reads no
+      // projects list, and never names one the viewer may not read.
+      return blockLines(
+        projectGroups(rows, null).map((g) =>
+          g.id && !g.title ? { ...g, title: "A project" } : g
+        ),
+        "No project",
+        (n) => `${n} other projects`
       );
     case "time":
       return [{ key: "all", name: "Newest first", n: itemCount(rows) }];

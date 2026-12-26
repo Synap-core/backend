@@ -315,6 +315,10 @@ import {
 import { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
 import { encodeFormBody } from "./form-encode.js";
 import {
+  LIVE_SOURCE_REFUSAL,
+  toolHasLiveKind,
+} from "../services/event-sync/live-verbs.js";
+import {
   CODE_HOST_GITHUB,
   codeHostToken,
   GITHUB_API_BASE_URL,
@@ -3798,6 +3802,29 @@ export async function triggerProviderAction(
   let usedWay: string | null = null;
   let accountHintOverride: string | null = null;
   const ways = await waysToConnectOf(tool, credentialRef);
+
+  // ── A live source is read through its declared verbs only ───────────────────
+  // A tool that declares a `mode: "live"` kind keeps nothing of that service
+  // and hands none of it to an AI or a script. A raw call (the tool-execute
+  // door, a provider.action replay) and a code skill's bridge call (`verbAct`)
+  // would read it with the person's connection, so only a declarative verb
+  // (`verb`, never `verbAct`) reaches the provider; the verbs the live mapping
+  // names are held to the live read by the capability runner (`live-verbs.ts`).
+  // `metadata.sync` sits on the ANCHOR of a tool with ways to connect: a call
+  // that names a way's row is tested on its anchor too.
+  const declaresLive =
+    toolHasLiveKind(tool.metadata) ||
+    (ways !== null && toolHasLiveKind(ways.anchor.metadata));
+  if (declaresLive && (!input.verb || input.verbAct)) {
+    return {
+      success: false,
+      status: 403,
+      errorCode: "bad_request",
+      error: LIVE_SOURCE_REFUSAL,
+      errorClass: "permission",
+    };
+  }
+
   if (!ways && !credentialRef) {
     return {
       success: false,
