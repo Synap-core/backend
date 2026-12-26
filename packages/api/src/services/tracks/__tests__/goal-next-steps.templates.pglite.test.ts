@@ -357,6 +357,10 @@ describe("the call offered for a shipped playbook is one the start takes", () =>
         : `(synap_create_entity, profileSlug "${kind}", projectId ${projectId})`
     );
     expect(why).toContain(way);
+    // One from elsewhere goes into the goal's project too, or it never counts.
+    expect(way).toContain(
+      `filed into this project too (synap_file_into_project, projectId ${projectId})`
+    );
 
     // Made first, as it says: the same call is taken.
     const record = randomUUID();

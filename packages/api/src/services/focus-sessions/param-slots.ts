@@ -208,6 +208,11 @@ export function recordFirstWords(record: {
   wornBy?: readonly string[] | null;
   /** Where the work is: unfiled, the next reading would miss it again. */
   projectId?: string | null;
+  /**
+   * The work is in a goal, which lists and counts only what is filed in its
+   * project: a record from elsewhere goes in there too.
+   */
+  inGoal?: boolean;
 }): string {
   const filed = record.projectId ? `, projectId ${record.projectId}` : "";
   const worn = record.wornBy?.length
@@ -216,7 +221,11 @@ export function recordFirstWords(record: {
   const make = record.role
     ? `make it from what the person told you and give it the role "${record.kind}" (synap_create_entity${worn}${filed}, then synap_attach_facet)`
     : `make it from what the person told you (synap_create_entity, profileSlug "${record.kind}"${filed})`;
-  return `Use one that fits from elsewhere in the pod, else ${make}; then start with its id as subjectEntityId.`;
+  const too =
+    record.inGoal && record.projectId
+      ? `, filed into this project too (synap_file_into_project, projectId ${record.projectId})`
+      : "";
+  return `Use one that fits from elsewhere in the pod${too}, else ${make}; then start with its id as subjectEntityId.`;
 }
 
 /**
