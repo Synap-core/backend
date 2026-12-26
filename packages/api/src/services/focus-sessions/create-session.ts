@@ -148,6 +148,7 @@ import {
   startAnswers,
 } from "../playbooks/fill-run-params.js";
 import { announceRunInputs } from "../playbooks/announce-run-inputs.js";
+import { visibleProfileWhere } from "../diagnose/schema-contract.js";
 import { dispatchOwed } from "@synap/events";
 import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import {
@@ -731,14 +732,25 @@ export type CreateFocusSessionResult =
       goalCriteria?: string;
     };
 
-/** Is this slug a role a record wears, and which kinds may wear it? */
+/**
+ * Is this slug a role a record wears, and which kinds may wear it? Only from
+ * the roles this person sees: another's private one names nothing here.
+ */
 async function roleFacts(
-  slug: string
+  slug: string,
+  userId: string
 ): Promise<{ role: boolean; wornBy: string[] | null }> {
   const roles = await db
     .select({ kinds: profiles.applicableKinds })
     .from(profiles)
-    .where(and(eq(profiles.slug, slug), eq(profiles.profileKind, "role")));
+    .where(
+      and(
+        eq(profiles.slug, slug),
+        eq(profiles.profileKind, "role"),
+        eq(profiles.isActive, true),
+        visibleProfileWhere(userId)
+      )
+    );
   return {
     role: roles.length > 0,
     // A role named so in several spaces: what any of them allows.
@@ -1376,7 +1388,7 @@ export async function createFocusSession(
         message: wrongRecordRefusal(
           {
             kind: expected,
-            ...(await roleFacts(expected)),
+            ...(await roleFacts(expected, userId)),
             projectId,
             inGoal: !!trackId,
             label: expected,
@@ -1406,7 +1418,7 @@ export async function createFocusSession(
           ? missingRecordRefusal(
               {
                 kind: recordKind,
-                ...(await roleFacts(recordKind)),
+                ...(await roleFacts(recordKind, userId)),
                 projectId,
                 inGoal: !!trackId,
                 label: ofRecord[0]!.label ?? recordKind,

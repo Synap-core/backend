@@ -207,6 +207,25 @@ describe("a start on a record that is not of the playbook's kind", () => {
     );
   });
 
+  it("a role of the same name the person may not see, or a retired one, names no kind", async () => {
+    const others = [randomUUID(), randomUUID()];
+    await q(
+      `insert into profiles (id, slug, display_name, workspace_id, user_id, is_active, profile_kind, applicable_kinds) values ($1, 'lead', 'lead', $3, $4, true, 'role', '{secret-kind}'), ($2, 'lead', 'lead', $5, $6, false, 'role', '{retired-kind}')`,
+      [others[0], others[1], THEIRS, STRANGER, OTHER_SPACE, OWNER]
+    );
+    try {
+      const memo = await start(qualify, {
+        subjectEntityId: await entity("memo"),
+      });
+      for (const { said } of [memo, await start(qualify)])
+        expect(said).toContain(
+          '(synap_create_entity with profileSlug "person" or "company", then'
+        );
+    } finally {
+      await q(`delete from profiles where id in ($1, $2)`, others);
+    }
+  });
+
   it("where the record is not required, any is taken, and none", async () => {
     const memo = await entity("memo");
     expect(await start(ship, { subjectEntityId: memo })).toEqual({
