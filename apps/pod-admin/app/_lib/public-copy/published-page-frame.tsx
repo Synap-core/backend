@@ -104,7 +104,7 @@ export function PublishedPageFrame({
         themed={themed}
         onLoad={() => {
           loads.current += 1;
-          if (loads.current > 1) setLeft(true);
+          
         }}
       />
       {linkDoor}
