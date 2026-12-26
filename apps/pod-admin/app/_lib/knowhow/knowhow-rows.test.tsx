@@ -52,6 +52,13 @@ describe("a rule's row and its date", () => {
     expect(html).not.toContain("Renew");
   });
 
+  it("within seven days: says how many are left, not the date", () => {
+    const soon = new Date(Date.now() + 2.5 * 86_400_000).toISOString();
+    const html = draw(soon, true);
+    expect(html).toContain("Ends in 3 days");
+    expect(html).not.toContain("Until ");
+  });
+
   it("renews to the end of a day after today, never a past one", () => {
     const now = new Date("2026-12-22T12:00:00");
     expect(renewUntil("2026-12-21", now)).toBeNull();

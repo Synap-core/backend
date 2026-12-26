@@ -86,12 +86,12 @@ function knownPodAdminOrigin(): string | undefined {
  *      not an http(s) URL, NO page link (as before this fallback existed):
  *      a misconfigured site is never silently replaced by another page.
  *   2. Unset, and the body is one pod admin's own `/d/<token>` page draws
- *      (`podAdminDraws`: `isPublicCopyText` of the body's document type, the
- *      one rule the Share popover reads too): pod admin's origin when the pod
+ *      (`podAdminDraws`: `isPublicCopyDrawn` of the body's document type):
+ *      pod admin's origin when the pod
  *      is known to have one ({@link knownPodAdminOrigin}).
  *   3. Otherwise no page link: a publication still has its developer address.
- *      A web page, a file or a whiteboard would open on a page that says
- *      "can't be shown", and the link is handed out once.
+ *      A file or a whiteboard would open on a page that says "can't be
+ *      opened here", and the link is handed out once.
  */
 export function sharePageBase(opts: {
   podAdminDraws: boolean;

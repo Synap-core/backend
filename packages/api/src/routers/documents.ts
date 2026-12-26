@@ -55,7 +55,7 @@ import {
   makePageFromDocument,
   readMadeFrom,
 } from "../services/make-page/make-page.js";
-import { PAGE_LOOKS } from "../services/make-page/markdown-to-page.js";
+import { PAGE_LOOKS } from "@synap-core/types/documents";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { requireUserId } from "../utils/user-scoped.js";
