@@ -212,6 +212,7 @@ import {
   stampDecidedAsRecordOwner,
 } from "../services/proposals/record-gate.js";
 import { redactUnreadableSessionTargets } from "../services/proposals/session-content-redaction.js";
+import { roleUndoRefusal } from "../services/proposals/role-content-redaction.js";
 import {
   REVIEW_PACKAGES,
   reviewPackageOfRow,
@@ -236,6 +237,7 @@ import {
   describeRevertTarget,
   revertSkipView,
 } from "../services/proposals/revert-creations.js";
+import { assertMayPutRecordsBack } from "../services/proposals/undo-record-rule.js";
 import {
   mergeMaterializedRecords,
   markOpsReverted,
@@ -3720,9 +3722,12 @@ export const proposalsRouter = router({
   /**
    * Revert an APPROVED / AUTO-APPROVED proposal — the undo half of
    * "reviewable AND reversible". Reads the proposal's own stored data to compute
-   * the inverse (no schema change): a create proposal's materialized entity /
-   * relation / document ids are deleted; update and delete proposals fail loud
-   * (no recoverable before-snapshot). Authority mirrors `approve`.
+   * the inverse (no schema change). A create: the rows it made are retired. A
+   * change to a record or to a role's fields: each field goes back to the value
+   * recorded when it was written, only while it still holds what the change put
+   * there; a field edited since stays and is named in the reply. An entity
+   * delete is restored. What has no such record is refused, with the reason
+   * (`planProposalRevert`). Authority mirrors `approve`.
    */
   revert: protectedProcedure
     .input(
@@ -3844,6 +3849,11 @@ export const proposalsRouter = router({
           message: reviewRefusalMessage(revertReason, "revert"),
         });
       }
+      // To decide here is not to change the role this would write.
+      const roleRefusal = await roleUndoRefusal(proposal.data, userId);
+      if (roleRefusal) {
+        throw new TRPCError({ code: "FORBIDDEN", message: roleRefusal });
+      }
 
       // Reverted → re-propose: the entities are ALREADY un-materialized (this
       // backend's earlier revert, or the OLD backend that stranded the proposal
@@ -3936,6 +3946,8 @@ export const proposalsRouter = router({
             reverted: emptyReverted,
           };
         }
+
+        await assertMayPutRecordsBack(opPlan.plan, userId);
 
         const recordSize = (r: CompleteMaterializedRecord) =>
           (r.entityIds?.length ?? 0) +
@@ -4124,6 +4136,7 @@ export const proposalsRouter = router({
           message: plan.reason,
         });
       }
+      await assertMayPutRecordsBack(plan, userId);
 
       // Build a caller ctx mirroring approve's composite branch. Pod-wide
       // proposals run as owner with no workspace (entities.delete is a

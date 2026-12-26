@@ -20,6 +20,10 @@ export const en = {
     "Synap’s access to your {service} account expired or was turned off. Sign in again to use it.",
   "connected.line": "Your {service} account is connected.",
   "connected.manage": "Manage your {service} account",
+  "connect.another": "Connect another {service} account",
+  "accounts.one": "1 account connected",
+  "accounts.many": "{n} accounts connected",
+  "waiting.lineNew": "Waiting for the new account…",
   "waiting.mark": "Signing in",
   "waiting.line": "Waiting for your {service} sign-in…",
   "waiting.why":
@@ -78,6 +82,10 @@ export const fr: Catalog<typeof en> = {
     "L’accès de Synap à votre compte {service} a expiré ou a été coupé. Reconnectez-vous pour l’utiliser.",
   "connected.line": "Votre compte {service} est connecté.",
   "connected.manage": "Gérer votre compte {service}",
+  "connect.another": "Connecter un autre compte {service}",
+  "accounts.one": "1 compte connecté",
+  "accounts.many": "{n} comptes connectés",
+  "waiting.lineNew": "En attente du nouveau compte…",
   "waiting.mark": "Connexion en cours",
   "waiting.line": "En attente de votre connexion à {service}…",
   "waiting.why":

@@ -109,6 +109,7 @@ import {
   formFieldErrors,
   initialFormDraft,
   slotCall,
+  handBackCall,
   type AnswerCall,
   type AskControlView,
   type AskSlot,
@@ -647,10 +648,7 @@ function AskAnswerCard({
               attesting={attest.isPending}
               onHandBack={() => {
                 setFailure(null);
-                handBack.mutate({
-                  sessionId: seen.sessionId,
-                  expectedLabel: slotRefOf(seen),
-                });
+                handBack.mutate(handBackCall(seen));
               }}
               handingBack={handBack.isPending}
               onProvide={(ref, extras) => {
@@ -1831,9 +1829,7 @@ function ConnectionProvide({
         providerId: sheet.connectProviderId,
         answerFor: connectSessionCall({
           providerId: sheet.connectProviderId,
-          sessionId: slot.sessionId,
-          expectedLabel: slotRefOf(slot),
-          askFingerprint: askFingerprint(slot.ask),
+          ...slotCall(slot),
         }).answerFor,
       },
       {

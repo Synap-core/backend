@@ -25,7 +25,7 @@
  * row (`ops`, `preview` before/after per section, the undo receipt
  * `materialized.documentEdit`, the title), and the row's own floor is not the
  * document's: an edit of a document with no space is filed with no space, and
- * the list floor (`proposalUserFloor`) admits every pod reader to such a row;
+ * the list floor (`proposalUserFloor`) admits its maker and every pod admin;
  * an edit filed in a session is filed in the SESSION's space, whatever the
  * document's own. "May read the document" is the documents rule
  * (`loadReadableDocumentTitles`, the access layer's read floor). A viewer the
@@ -40,6 +40,9 @@
  * A document that no longer exists, or does not exist yet, is unreadable too:
  * its row still holds the text (a hard-deleted document's old edit, a create's
  * body), so it is withheld from everyone the gate does not admit.
+ *
+ * A change to a ROLE's fields is withheld from who may not read the role now
+ * (`role-content-redaction.ts`): its receipt holds the words before and after.
  *
  * A PROJECT proposal that names a parent the viewer may not see keeps all but
  * the parent's id (`withoutHiddenParents`, `services/projects/project-parent.ts`).
@@ -363,16 +366,24 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
   }
   // Loaded here, as the document floor: it brings the access layer.
   const { recordGate } = await import("./record-gate.js");
-  const [hidden, hiddenDocumentRows, records] = await Promise.all([
-    unreadableTargetSessionIds(rows, reader),
-    withheldDocumentTargetRows(rows, reader.userId),
-    recordGate(rows, reader.userId),
-  ]);
+  const roles = rows.some(
+    (r) => r.targetType === "facet" || r.targetType === "entity_facet"
+  )
+    ? await import("./role-content-redaction.js")
+    : null;
+  const [hidden, hiddenDocumentRows, records, hiddenRoleRows] =
+    await Promise.all([
+      unreadableTargetSessionIds(rows, reader),
+      withheldDocumentTargetRows(rows, reader.userId),
+      recordGate(rows, reader.userId),
+      roles?.rowsOfUnreadableRoles(rows, reader.userId) ?? new Set<R>(),
+    ]);
   if (
     hidden.size === 0 &&
     hiddenDocumentRows.size === 0 &&
     records.withheld.size === 0 &&
-    records.partly.size === 0
+    records.partly.size === 0 &&
+    hiddenRoleRows.size === 0
   )
     return rows;
   const redact = (row: R, kind: WithheldKind): R => ({
@@ -405,8 +416,19 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
         ? redact(row, "document")
         : records.withheld.has(row)
           ? redact(row, "record")
-          : records.partly.has(row)
-            ? withoutNaming(row, records.partly.get(row)!)
-            : row
+          : roles && hiddenRoleRows.has(row)
+            ? {
+                ...row,
+                data: roles.withoutRoleWords(row.data, (r) =>
+                  pick(r, ENVELOPE_KEEP)
+                ),
+                ...withoutReviewWords(row),
+                ...("revisionHistory" in row
+                  ? { revisionHistory: redactHistory(row.revisionHistory) }
+                  : {}),
+              }
+            : records.partly.has(row)
+              ? withoutNaming(row, records.partly.get(row)!)
+              : row
   );
 }

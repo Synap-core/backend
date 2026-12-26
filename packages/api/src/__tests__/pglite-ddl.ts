@@ -184,6 +184,29 @@ export function linksUniqueEdgeDdl(): string {
   return m[0];
 }
 
+const CHANNEL_MEMBERS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0036_channel_members.sql"
+);
+
+/**
+ * The migration's `channel_members_channel_member_unique` statement (one seat
+ * per member of a room), as written there: seating somebody names it in its ON
+ * CONFLICT. Throws when the migration no longer has it.
+ */
+export function channelMembersUniqueDdl(): string {
+  const sql = readFileSync(CHANNEL_MEMBERS_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "channel_members_channel_member_unique"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${CHANNEL_MEMBERS_MIGRATION} has no channel_members_channel_member_unique index statement.`
+    );
+  }
+  return m[0];
+}
+
 const VIEWS_SCOPED_SURFACE_MIGRATION = join(
   dirname(fileURLToPath(import.meta.url)),
   "../../../database/migrations/0573_views_scoped_surface_per_person_pod.sql"

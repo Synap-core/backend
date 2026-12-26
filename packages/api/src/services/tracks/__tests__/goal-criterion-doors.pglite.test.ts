@@ -102,6 +102,8 @@ import { updateFocusSession } from "../../focus-sessions/update-session.js";
 import { completeFocusSession } from "../../focus-sessions/complete-session.js";
 import { recordSessionEvaluation } from "../../focus-sessions/evaluations/record.js";
 import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
+import { tracksRouter } from "../../../routers/tracks.js";
+import { registerTracksRoutes } from "../../../routers/hub-protocol/rest/tracks.js";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
 import type {
   HubHono,
@@ -438,6 +440,68 @@ describe("a pass meets the goal by itself only against the goal's own check", ()
     expect((await viewOf(trackId)).criteria[0]).not.toHaveProperty(
       "askedSince"
     );
+  });
+});
+
+describe("a person's own check is answered in person", () => {
+  const YES = { decision: "accepted" as const, note: "Her mail" };
+  /** The page's door, as this caller. */
+  const byPage = (id: string, ctx: object) =>
+    tracksRouter
+      .createCaller({ userId: USER, authenticated: true, ...ctx } as never)
+      .acceptCriterion({ id, criterionKey: "docs", ...YES });
+  /** The Hub's, with the person's key or an agent's. */
+  const byHub = async (id: string, agentUserId?: string) => {
+    const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+    app.use("/*", async (c, next) => {
+      c.set("userId", USER);
+      if (agentUserId) c.set("agentUserId", agentUserId);
+      c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+      await next();
+    });
+    registerTracksRoutes(app);
+    const res = await app.request(`/tracks/${id}/criteria/docs/acceptance`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(YES),
+    });
+    return { status: res.status, said: JSON.stringify(await res.json()) };
+  };
+  const docs = async (id: string) =>
+    (await viewOf(id)).criteria.find((c) => c.key === "docs")!;
+
+  it("a key of theirs is told where, by both doors, and changes nothing", async () => {
+    const id = await goal();
+    const where = /Nothing claims this criterion yet.+on the goal's page/;
+    for (const ctx of [
+      { session: {}, keyType: "user_pat" },
+      { session: {}, isHubProtocol: true },
+      {},
+    ])
+      await expect(byPage(id, ctx)).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringMatching(where),
+      });
+    const hub = await byHub(id);
+    expect(hub.status).toBe(400);
+    expect(hub.said).toMatch(where);
+    expect((await byHub(id, AGENT)).status).toBe(403);
+    await expect(
+      byPage(id, { session: {}, agentUserId: AGENT })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await docs(id)).toMatchObject({
+      mark: "not_started",
+      acceptance: null,
+    });
+  });
+
+  it("the person signed in answers it on the page", async () => {
+    const id = await goal();
+    await byPage(id, { session: {} });
+    expect(await docs(id)).toMatchObject({
+      mark: "met",
+      acceptance: { decision: "accepted", by: USER, note: "Her mail" },
+    });
   });
 });
 

@@ -14,6 +14,10 @@
  * Writes go through checkPermissionOrPropose so the governance membrane is honored.
  */
 
+import {
+  propsHoldReservedLabel,
+  RESERVED_OUTPUT_LABEL_REFUSAL,
+} from "../../../services/session-document/label.js";
 import { z } from "@hono/zod-openapi";
 import { db, eq, artifacts, ownerAndActor } from "@synap/database";
 import {
@@ -26,6 +30,7 @@ import { registerOpenApi } from "./_codecs/_register.js";
 import {
   hasScope,
   logger,
+  provenAgentOf,
   resolveActingContext,
   resolveRowActingContext,
   type HubHono,
@@ -34,6 +39,7 @@ import {
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
+import { assertMayRecordOutput } from "../../../services/focus-sessions/assert-may-record-output.js";
 import { SESSION_ARTIFACT_KINDS } from "../../../services/focus-sessions/record-session-artifact.js";
 import { queryArtifacts } from "../../artifacts.js";
 
@@ -279,6 +285,9 @@ export function registerArtifactsRoutes(app: HubHono): void {
     }
 
     const body = parsed.data;
+    if (propsHoldReservedLabel(body.props)) {
+      return c.json({ error: RESERVED_OUTPUT_LABEL_REFUSAL }, 400);
+    }
 
     // Bind the acting identity to the authenticated principal and verify
     // workspace membership — mirrors entities.ts POST pattern.
@@ -312,6 +321,14 @@ export function registerArtifactsRoutes(app: HubHono): void {
     const agentUserId = body.agentUserId ?? ctxAgentUserId;
 
     try {
+      const owner = await ownerAndActor(db, userId, agentUserId);
+      await assertMayRecordOutput({
+        userId: owner.ownerId,
+        agentUserId: provenAgentOf(c),
+        kind: body.kind,
+        refId: body.refId,
+        sessionId: body.sessionId,
+      });
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId,
@@ -359,7 +376,6 @@ export function registerArtifactsRoutes(app: HubHono): void {
         });
       }
 
-      const owner = await ownerAndActor(db, userId, agentUserId);
       const [created] = await db
         .insert(artifacts)
         .values({

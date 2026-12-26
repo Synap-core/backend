@@ -78,6 +78,7 @@ import {
   type EditBase,
 } from "../services/proposals/edit-base.js";
 import { parseBoxDeclaration } from "../services/box-runs/box-spec.js";
+import { noteBuiltInRemoved } from "../services/capabilities/built-in-tools-seeded.js";
 import { declaredReadOnly } from "../services/capabilities/capability-drift.js";
 import { checkPodFilesAtAsk } from "../services/capabilities/file-parameters.js";
 import { describeParameterRepair } from "../services/capabilities/validate-verb-parameters.js";
@@ -2398,6 +2399,9 @@ export const skillsRouter = router({
       //    (durable events W-d2).
       const owed = await db.transaction(async (tx) => {
         await tx.delete(skills).where(eq(skills.id, input.id));
+        // A removed built-in tool stays away: the next seed reads this.
+        if (existingSkill.kind === "builtin" && !existingSkill.workspaceId)
+          await noteBuiltInRemoved(tx, existingSkill.name);
         return oweEvent(tx, {
           subjectType: "skill",
           action: "delete",

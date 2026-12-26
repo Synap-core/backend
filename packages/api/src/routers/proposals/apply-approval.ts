@@ -250,7 +250,7 @@ export function emitProposalReviewed(
     void deliverOwedReview(proposalId, status);
   }
   // The bell settle and the waiting channel's message are reactions on the
-  // move itself (`proposal-settle-reactor.ts`), owed with it for every door;
+  // move itself (`settle-proposal-effect.ts`), owed with it for every door;
   // this only delivers them now. A pause that waits on this decision is
   // checked by hold-resume on the same move.
   void deliverOwedProposalMove(proposalId);

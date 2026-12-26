@@ -132,8 +132,8 @@ async function insertProposal(row: {
 }) {
   await h.client!.query(
     `insert into proposals (id, proposal_type, target_type, target_id, status,
-       correlation_id, workspace_id, created_at, reviewed_at, data)
-     values ($1,$2,'capability','t','approved',$3,null,$4,$4,$5::jsonb)`,
+       correlation_id, workspace_id, created_at, reviewed_at, data, created_by)
+     values ($1,$2,'capability','t','approved',$3,null,$4,$4,$5::jsonb,'${USER}')`,
     [
       row.id,
       row.proposalType,

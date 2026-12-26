@@ -377,6 +377,31 @@ export function degradedSentence(degraded: string[]): string {
     : "Part of the search was unavailable, so this answer may be incomplete.";
 }
 
+/**
+ * The first line of a reply when part of the search did not run (`degraded`),
+ * else undefined. For an agent: with no prose answer the tag alone was read as
+ * "the pod has none". It names the list call that does not depend on search.
+ */
+export function partialSearchNotice(
+  degraded: readonly string[] | undefined,
+  /** The kinds the question was understood to be about. */
+  kinds: readonly string[] | undefined,
+  door: "mcp" | "hub"
+): string | undefined {
+  if (!degraded?.length) return undefined;
+  const what = degraded.every((d) => d === "semantic:vector-down")
+    ? "Search by meaning is not available on this pod right now."
+    : "Part of this search did not run.";
+  const list = (kind: string) =>
+    door === "mcp"
+      ? `synap_get_entities({ profileSlug: "${kind}" })`
+      : `GET /api/hub/entities?profileSlug=${encodeURIComponent(kind)}`;
+  const look = kinds?.length
+    ? kinds.slice(0, 2).map(list).join(" and ")
+    : `${list("<kind>")}, with a kind from ${door === "mcp" ? "synap_list_profiles" : "GET /api/hub/profiles"}`;
+  return `${what} An empty or short answer does not mean there is nothing: before you say so, look with ${look}.`;
+}
+
 function prependDegradedNotice(answer: string, degraded: string[]): string {
   if (degraded.length === 0) return answer;
   // Do not double-announce if the model already hedged about the outage.

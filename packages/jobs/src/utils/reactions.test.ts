@@ -38,6 +38,12 @@ import {
   type PlannedWrite,
   type ReactionDeclaration,
 } from "./reactions.js";
+import {
+  MOOT_PROPOSALS_REACTION_ID,
+  MOOT_SLOT_PROPOSALS_REACTION_ID,
+  PROPOSAL_SETTLE_REACTION_ID,
+} from "./reactions/built-ins/proposals.js";
+import { DECLINED_IMPORT_RUN_REACTION_ID } from "./reactions/built-ins/imports.js";
 
 const rule = (
   id: string,
@@ -103,12 +109,12 @@ describe("the built-in rules", () => {
       ],
       [
         "builtin:handed-to-you-is-pushed",
-        "What an agent hands you is pushed to you",
+        "What an agent hands you notifies you",
         44,
       ],
       [
         "builtin:closed-session-unblocks-waiting",
-        "A session that closes tells whoever waited only on it",
+        "A session that closes frees what waited only on it",
         45,
       ],
       [
@@ -118,7 +124,7 @@ describe("the built-in rules", () => {
       ],
       [
         "builtin:answer-rechecks-what-it-named",
-        "An answer re-checks the work it was said to unblock",
+        "Your answer re-checks the work it unblocks",
         47,
       ],
       [
@@ -128,7 +134,7 @@ describe("the built-in rules", () => {
       ],
       [
         "builtin:recounted-goal-told",
-        "A goal whose check was wrongly counted as met tells you",
+        "A goal tells you when a check counted as met is not",
         55,
       ],
       [
@@ -182,6 +188,11 @@ describe("the built-in rules", () => {
         97,
       ],
       [
+        PROPOSAL_SETTLE_REACTION_ID,
+        "A decided proposal leaves your bell and tells its room",
+        100,
+      ],
+      [
         "builtin:ended-run-is-graded",
         "A run that ends is graded against its criteria",
         100,
@@ -193,13 +204,28 @@ describe("the built-in rules", () => {
       ],
       [
         "builtin:session-news-wakes-who-waits",
-        "News of a run wakes the agent waiting on it",
+        "A run that ends wakes the agent waiting on it",
         102,
       ],
       [
         "builtin:ended-run-moves-its-goal",
         "A run that ends moves its goal on",
         103,
+      ],
+      [
+        MOOT_PROPOSALS_REACTION_ID,
+        "A proposal a change made unnecessary is closed",
+        110,
+      ],
+      [
+        MOOT_SLOT_PROPOSALS_REACTION_ID,
+        "A proposal to drop your question closes once it is answered",
+        110,
+      ],
+      [
+        DECLINED_IMPORT_RUN_REACTION_ID,
+        "An import with no proposal left to decide closes",
+        120,
       ],
     ]);
   });
@@ -348,7 +374,7 @@ describe("the built-in rules", () => {
       "fact:automation_run.subject_refused.completed",
       "fact:focus_session.closed.completed",
       "fact:focus_session.needs_you_raised.completed",
-      // W1 S3: the wake rule hears a run's end too.
+      // The wake rule hears a run's end too.
       "fact:focus_session.run_ended.completed,focus_session.closed.completed",
       "fact:focus_session.slot_answered.completed",
       "fact:focus_session.slot_answered.completed,focus_session.slot_attested.completed",
@@ -468,10 +494,14 @@ describe("the one list", () => {
       "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      PROPOSAL_SETTLE_REACTION_ID,
       "builtin:ended-run-is-graded",
       "builtin:ended-session-gets-its-report",
       "builtin:session-news-wakes-who-waits",
       "builtin:ended-run-moves-its-goal",
+      MOOT_PROPOSALS_REACTION_ID,
+      MOOT_SLOT_PROPOSALS_REACTION_ID,
+      DECLINED_IMPORT_RUN_REACTION_ID,
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -528,10 +558,14 @@ describe("the one list", () => {
       "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      PROPOSAL_SETTLE_REACTION_ID,
       "builtin:ended-run-is-graded",
       "builtin:ended-session-gets-its-report",
       "builtin:session-news-wakes-who-waits",
       "builtin:ended-run-moves-its-goal",
+      MOOT_PROPOSALS_REACTION_ID,
+      MOOT_SLOT_PROPOSALS_REACTION_ID,
+      DECLINED_IMPORT_RUN_REACTION_ID,
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
@@ -807,7 +841,7 @@ describe("the guards", () => {
         (r) => r.id
       )
     ).toEqual([
-      // W1 S4: converted reactors, which ran whatever the depth. Each is one
+      // Converted reactors, which ran whatever the depth. Each is one
       // finite act (a lift, a keyed push, a freeing, a re-check).
       "builtin:decided-access-lifts-block",
       "builtin:handed-to-you-is-pushed",
@@ -819,11 +853,14 @@ describe("the guards", () => {
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
-      // W1 S3: acts that replaced reactors which heard every close.
+      PROPOSAL_SETTLE_REACTION_ID,
       "builtin:ended-run-is-graded",
       "builtin:ended-session-gets-its-report",
       "builtin:session-news-wakes-who-waits",
       "builtin:ended-run-moves-its-goal",
+      MOOT_PROPOSALS_REACTION_ID,
+      MOOT_SLOT_PROPOSALS_REACTION_ID,
+      DECLINED_IMPORT_RUN_REACTION_ID,
     ]);
     const other = rule("other", { chains: true });
     const atCap = decideReactionWrites({

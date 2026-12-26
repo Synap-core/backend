@@ -8,11 +8,13 @@
  *
  *   - workspace proposal (workspaceId set) ⇒ caller must be a member with a role
  *     in {owner, admin, editor}.
- *   - pod-wide proposal (workspaceId NULL) ⇒ ONLY the proposer (`data.sourceId`)
- *     may see it.
+ *   - pod-wide proposal (workspaceId NULL) ⇒ who made it, who it was made for,
+ *     the person of the agent that made it, or a pod admin. Every list applies
+ *     the same rule (`unplacedRequestVisibleWhere`, @synap/database), held to
+ *     this one by `requests-in-no-space.pglite.test.ts`.
  *
- * Deliberately STRICTER than `userVisibleWhere` / the access-registry `proposals`
- * rule (which admit viewers and treat a NULL workspace as pod-visible-to-all):
+ * For a request in a space, deliberately STRICTER than `userVisibleWhere`
+ * (which admits viewers):
  * a guessed proposal UUID must not become an AI-prompt injection or a cross-user
  * read, so this gate is the one used on the sensitive proposal-binding paths.
  */
@@ -84,6 +86,7 @@ export async function assertProposalVisibleTo(
       agentUserId: true,
       targetType: true,
       subjectUserId: true,
+      createdBy: true,
     },
   });
 
@@ -120,7 +123,27 @@ export type ProposalVisibilityFields = Parameters<
   /** `data.sourceId`, as stored (compared with the caller's id). */
   sourceId: unknown;
   agentUserId: string | null;
+  createdBy: string | null;
 };
+
+/**
+ * Is a request that lies in no space this person's own: they made it, or it
+ * was made for them? With the pod admin and the person of its agent, the four
+ * the list knows (`unplacedRequestVisibleWhere`, @synap/database).
+ */
+function isOwnRequest(
+  proposal: Pick<
+    ProposalVisibilityFields,
+    "sourceId" | "createdBy" | "subjectUserId"
+  >,
+  userId: string
+): boolean {
+  return (
+    proposal.sourceId === userId ||
+    proposal.createdBy === userId ||
+    proposal.subjectUserId === userId
+  );
+}
 
 /**
  * THE rule of {@link assertProposalVisibleTo}, on a row the caller already
@@ -164,8 +187,8 @@ export async function assertLoadedProposalVisibleTo(
     return;
   }
 
-  // Pod-wide proposal (no workspaceId) — only the proposer may see it.
-  if (proposal.sourceId === userId) return;
+  // In no space: who made it, or who it was made for.
+  if (isOwnRequest(proposal, userId)) return;
 
   // CORRECTED 2026-09-07 — previously asserted `sourceId` "is the AGENT's user
   // row, never the human's". FALSE: `utils/permission-check.ts:2750` (canonical
@@ -184,6 +207,14 @@ export async function assertLoadedProposalVisibleTo(
       columns: { createdByUserId: true },
     });
     if (agent?.createdByUserId === userId) return;
+  }
+  // Some doors name the agent only as who filed it.
+  if (proposal.createdBy && proposal.createdBy !== proposal.agentUserId) {
+    const maker = await database.query.users.findFirst({
+      where: eq(users.id, proposal.createdBy),
+      columns: { createdByUserId: true, userType: true },
+    });
+    if (maker?.userType === "agent" && maker.createdByUserId === userId) return;
   }
 
   throw new TRPCError({
@@ -222,6 +253,7 @@ export async function visibleProposalIds(
       agentUserId: proposals.agentUserId,
       targetType: proposals.targetType,
       subjectUserId: proposals.subjectUserId,
+      createdBy: proposals.createdBy,
     })
     .from(proposals)
     .where(inArray(proposals.id, ids))
@@ -257,8 +289,9 @@ export async function visibleProposalIds(
   const agentIds = [
     ...new Set(
       rows
-        .filter((r) => !r.workspaceId && r.agentUserId)
-        .map((r) => r.agentUserId as string)
+        .filter((r) => !r.workspaceId)
+        .flatMap((r) => [r.agentUserId, r.createdBy])
+        .filter((id): id is string => !!id)
     ),
   ];
   const ownedAgents = new Set<string>();
@@ -266,7 +299,7 @@ export async function visibleProposalIds(
     const agents = await database
       .select({ id: users.id, createdByUserId: users.createdByUserId })
       .from(users)
-      .where(inArray(users.id, agentIds));
+      .where(and(inArray(users.id, agentIds), eq(users.userType, "agent")));
     for (const a of agents) {
       if (a.createdByUserId === userId) ownedAgents.add(a.id);
     }
@@ -277,8 +310,13 @@ export async function visibleProposalIds(
       continue;
     }
     const data = r.data as Record<string, unknown> | null;
-    if (data?.sourceId === userId) visible.add(r.id);
-    else if (r.agentUserId && ownedAgents.has(r.agentUserId)) visible.add(r.id);
+    if (isOwnRequest({ ...r, sourceId: data?.sourceId }, userId))
+      visible.add(r.id);
+    else if (
+      ownedAgents.has(r.agentUserId ?? "") ||
+      ownedAgents.has(r.createdBy ?? "")
+    )
+      visible.add(r.id);
   }
   // As the single gate: the owner of the record a request is about.
   const rest = rows.filter((r) => !visible.has(r.id)).map((r) => r.id);

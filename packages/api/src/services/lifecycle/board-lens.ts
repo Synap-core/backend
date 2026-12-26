@@ -20,7 +20,6 @@ import { getTrack } from "../tracks/tracks-service.js";
 import {
   kindVisibilityConditions,
   roleVisibilityConditions,
-  holdsThingsOutside,
   statusSubjectOfRows,
 } from "./status-groups.js";
 
@@ -202,16 +201,3 @@ export async function resolveBoardLens(
 }
 
 export type BoardLens = Awaited<ReturnType<typeof resolveBoardLens>>;
-
-/**
- * Does the goal's project hold things of this kind or role that `userId` may
- * NOT read? A count over the goal is then only a part of it, so "none left"
- * cannot be told from it. A yes or no, never how many.
- */
-export async function goalHoldsUnread(
-  input: { profileSlug: string; trackId: string },
-  ctx: { userId: string }
-): Promise<boolean> {
-  const { subject, conditions, projectId } = await resolveBoardLens(input, ctx);
-  return holdsThingsOutside({ subject, conditions, projectId: projectId! });
-}

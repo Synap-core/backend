@@ -352,7 +352,11 @@ const jobs = ci
   .slice(1)
   .map((block) => ({
     key: /^ {2}([A-Za-z0-9_-]+):/m.exec(block)?.[1] ?? "",
-    name: /^ {4}name: (.+)$/m.exec(block)?.[1] ?? "",
+    // A draft-renamed job is found by the name every other run reports.
+    name: (/^ {4}name: (.+)$/m.exec(block)?.[1] ?? "").replace(
+      /^\$\{\{ needs\.changes\.outputs\.hold == 'draft' && '[^']*' \|\| '([^']*)' \}\}$/,
+      "$1"
+    ),
     needs: /^ {4}needs: (.+)$/m.exec(block)?.[1] ?? "",
     if: /^ {4}if: (.+)$/m.exec(block)?.[1] ?? "",
     services: /^ {4}services:/m.test(block),

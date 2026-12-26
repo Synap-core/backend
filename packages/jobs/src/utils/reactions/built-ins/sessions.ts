@@ -6,6 +6,7 @@
 import { sessionStatusesIn } from "@synap-core/types/focus-sessions";
 import { OperationalEventTypes } from "@synap/events/event-types";
 import type { BuiltInReaction } from "../../reactions.js";
+import { HEARS_EVERY_FACT } from "./hears.js";
 
 /**
  * A session that ENDED while its work stood: every done or lost status but
@@ -17,21 +18,11 @@ const ENDED_NOT_CANCELLED = sessionStatusesIn(["done", "lost"]).filter(
 
 const CLOSED = OperationalEventTypes.FOCUS_SESSION_CLOSED.type;
 
-/**
- * Each replaced a reactor that heard every close, whoever caused it and
- * however deep its chain: an act, it moves no status.
- */
-const HEARS_EVERY_END = {
-  hearsUnchained: true,
-  underChainGuard: false,
-} as const;
-
 export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
   {
-    // W1 S4: was the `session-needs-you` reactor on the same owed fact. The
-    // push reads the slots as they stand now, so an answered ask is silent.
+    // The push reads the slots as they stand now, so an answered ask is silent.
     id: "builtin:handed-to-you-is-pushed",
-    title: "What an agent hands you is pushed to you",
+    title: "What an agent hands you notifies you",
     when: {
       on: "fact",
       type: [OperationalEventTypes.FOCUS_SESSION_NEEDS_YOU_RAISED.type],
@@ -39,10 +30,9 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     via: { link: "subject" },
     do: { effect: "push_needs_you" },
     order: 44,
-    hearsUnchained: true,
-    // Not under the chain cap: one keyed notification per raised fact, which
-    // cannot loop. Capped, a hand-over deep in a chain was never pushed.
-    underChainGuard: false,
+    // One keyed notification per raised fact, which cannot loop. Capped, a
+    // hand-over deep in a chain was never pushed.
+    ...HEARS_EVERY_FACT,
     alwaysOn: {
       why: "Without it an agent's hand-over is recorded and you are never told.",
     },
@@ -50,14 +40,14 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     area: "sessions",
     enabled: true,
   },
-  // W1 S4: the three below were the durable halves of the
-  // `session-unblock-notify` reactor (a goal's end is still hand-wired there,
-  // until its `track.update` is owed). The first two are not under the chain
-  // cap: each finishes a DECLARED wait, one finite link up, and a close deep
-  // in a causal chain must still free what waited on it.
+  // The three below are the durable halves of what frees a waiting session (a
+  // goal's end is still the hand-wired `session-unblock-reactor`, until its
+  // `track.update` is owed). The first two are not under the chain cap: each
+  // finishes a DECLARED wait, one finite link up, and a close deep in a causal
+  // chain must still free what waited on it.
   {
     id: "builtin:closed-session-unblocks-waiting",
-    title: "A session that closes tells whoever waited only on it",
+    title: "A session that closes frees what waited only on it",
     when: {
       on: "fact",
       type: [OperationalEventTypes.FOCUS_SESSION_CLOSED.type],
@@ -65,8 +55,7 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     via: { link: "subject" },
     do: { effect: "tell_unblocked" },
     order: 45,
-    hearsUnchained: true,
-    underChainGuard: false,
+    ...HEARS_EVERY_FACT,
     alwaysOn: {
       why: "Without it a planned step stays planned after what it waited on is done.",
     },
@@ -81,10 +70,9 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     via: { link: "subject" },
     do: { effect: "tell_unblocked" },
     order: 46,
-    hearsUnchained: true,
-    underChainGuard: false,
+    ...HEARS_EVERY_FACT,
     alwaysOn: {
-      why: "Without it a session keeps waiting on a decision already taken.",
+      why: "Without it a session keeps waiting on something already done.",
     },
     source: "built_in",
     area: "sessions",
@@ -92,7 +80,7 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
   },
   {
     id: "builtin:answer-rechecks-what-it-named",
-    title: "An answer re-checks the work it was said to unblock",
+    title: "Your answer re-checks the work it unblocks",
     when: {
       on: "fact",
       type: [
@@ -103,10 +91,9 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     via: { link: "subject" },
     do: { effect: "recheck_answer" },
     order: 47,
-    hearsUnchained: true,
-    // Not under the chain cap: it grades one answer once. Capped, an answer
-    // deep in a chain never re-checked what it named.
-    underChainGuard: false,
+    // It grades one answer once. Capped, an answer deep in a chain never
+    // re-checked what it named.
+    ...HEARS_EVERY_FACT,
     alwaysOn: {
       why: "Without it your answer is recorded and the check it unblocks never runs.",
     },
@@ -235,10 +222,11 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     area: "sessions",
     enabled: true,
   },
-  // W1 S3: what a session's end owes, in this order (was four reactors on
-  // the close's event). The report comes before the wake, so a woken lead
-  // reads it; the goal loop last. The grade is only QUEUED here: the goal
-  // loop does not see its verdicts (the hourly sweep does).
+  // What a session's end owes, in this order, each hearing every close
+  // whoever caused it and however deep its chain. The report comes before the
+  // wake, so a woken lead reads it; the goal loop last. The grade is only
+  // QUEUED here: the goal loop does not see its verdicts (the hourly sweep
+  // does).
   {
     id: "builtin:ended-run-is-graded",
     title: "A run that ends is graded against its criteria",
@@ -246,12 +234,12 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     via: { link: "subject" },
     do: { effect: "grade_ended_run" },
     order: 100,
-    ...HEARS_EVERY_END,
+    ...HEARS_EVERY_FACT,
     source: "built_in",
     area: "sessions",
     enabled: true,
     alwaysOn: {
-      why: "A run's grade is what its lead and its goal read next: paused, ended runs would stay ungraded.",
+      why: "Without it ended runs stay ungraded, and their goal never learns if the criteria were met.",
     },
   },
   {
@@ -261,17 +249,17 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     via: { link: "subject" },
     do: { effect: "write_closing_report" },
     order: 101,
-    ...HEARS_EVERY_END,
+    ...HEARS_EVERY_FACT,
     source: "built_in",
     area: "sessions",
     enabled: true,
     alwaysOn: {
-      why: "The closing report is the session's record of what was done: paused, sessions would close without one.",
+      why: "Without it sessions end with no record of what was done.",
     },
   },
   {
     id: "builtin:session-news-wakes-who-waits",
-    title: "News of a run wakes the agent waiting on it",
+    title: "A run that ends wakes the agent waiting on it",
     when: {
       on: "fact",
       type: [OperationalEventTypes.FOCUS_SESSION_RUN_ENDED.type, CLOSED],
@@ -279,12 +267,12 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     via: { link: "subject" },
     do: { effect: "wake_session_news" },
     order: 102,
-    ...HEARS_EVERY_END,
+    ...HEARS_EVERY_FACT,
     source: "built_in",
     area: "sessions",
     enabled: true,
     alwaysOn: {
-      why: "It is how an agent hears the news it stopped for: paused, a lead or a blocked run would wait and never be woken.",
+      why: "Without it an agent waiting on a run never learns it ended.",
     },
   },
   {
@@ -294,12 +282,12 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     via: { link: "subject" },
     do: { effect: "run_goal_loop" },
     order: 103,
-    ...HEARS_EVERY_END,
+    ...HEARS_EVERY_FACT,
     source: "built_in",
     area: "sessions",
     enabled: true,
     alwaysOn: {
-      why: "It moves a goal on the moment its run ends: paused, the next run would wait for the hourly check.",
+      why: "Without it a goal only moves on at its next hourly check.",
     },
   },
 ];

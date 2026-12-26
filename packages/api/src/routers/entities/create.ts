@@ -96,6 +96,7 @@ import {
   commitEntityWrite,
   entityFactReceipt,
   owedOfReceipt,
+  UNNAMED_AI_WRITE,
 } from "../../services/entities/entity-fact.js";
 import { randomUUID } from "crypto";
 import { syncPropertyToRelations } from "../../utils/property-relation-sync.js";
@@ -1687,7 +1688,14 @@ export const createProcs = {
         proposalId: factProposalId,
         correlationId,
         // What the audit row carried beside the record (`global` included).
-        data: { profileSlug, title: input.title, global: input.global },
+        data: {
+          profileSlug,
+          title: input.title,
+          global: input.global,
+          ...(isAiWriteRequest(input) && !actingAgentUserId
+            ? { [UNNAMED_AI_WRITE]: true }
+            : {}),
+        },
       });
       let owedCreate: OwedEvent | undefined;
       let createdEcho: (() => Promise<void>) | undefined;

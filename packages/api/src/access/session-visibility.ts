@@ -16,7 +16,9 @@
  *
  * READ ONLY. Membership grants SEEING the session (page, outputs, criteria,
  * plan, usage, document, evaluations). Every WRITE stays owner-only: the write
- * doors keep their `eq(focusSessions.userId, …)` floor on purpose. Proposal
+ * doors keep their `eq(focusSessions.userId, …)` floor on purpose. One
+ * exception, `mayWriteInSession`: recording an output, what a turn used, how a
+ * run ended and asking for the room follow who takes part. Proposal
  * review rights are untouched (`canReviewProposal`, workspace roles).
  *
  * Why BOTH the FK and the stamp — each alone is forgeable:
@@ -47,6 +49,7 @@
 import { grantReadPredicate } from "./grant-read.js";
 import {
   and,
+  asc,
   eq,
   exists,
   inArray,
@@ -57,13 +60,14 @@ import {
   type AnyColumn,
   type SQL,
 } from "drizzle-orm";
-import { QueryBuilder } from "drizzle-orm/pg-core";
+import { alias, QueryBuilder } from "drizzle-orm/pg-core";
 import { db } from "@synap/database";
 import {
   artifacts,
   channelMembers,
   channels,
   ChannelMemberKind,
+  documents,
   focusSessions,
   sessionEvaluations,
   sessionRunners,
@@ -395,6 +399,91 @@ export function sessionDocumentReadableWhere(
                 )
               )
           )
+        )
+      )
+  );
+}
+
+/** The columns read below, of the table itself or of an alias of it. */
+type ReportRow = Record<
+  "refId" | "userId" | "actorId" | "kind" | "props",
+  AnyColumn
+>;
+type ReportDocument = Record<"id" | "userId", AnyColumn>;
+
+/** The document a ledger row points at (`ref_id` is text; not every one is a uuid). */
+export function isDocumentOfRef(
+  doc: ReportDocument,
+  row: Pick<ReportRow, "refId">
+): SQL {
+  return sql`${doc.id} = CASE WHEN ${row.refId} ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN ${row.refId}::uuid END`;
+}
+
+/**
+ * THE rule for "this row marks its session's own report", over a query that
+ * joins `focus_sessions`: a report is recognised by who wrote it. The label is
+ * not enough: as `getOrCreateSessionDocument` writes them, the document belongs
+ * to exactly the session's owner, and so does the row. The report is the
+ * EARLIEST such row.
+ *
+ * A row's owner may also stand in `actor_id`: migration 0445 moved an agent's
+ * rows to a person and noted the agent there. It moved no document. Not found:
+ * a moved row that already named another agent as its actor.
+ */
+export function sessionReportRowWhere(
+  row: ReportRow,
+  doc: ReportDocument
+): SQL {
+  return and(
+    eq(row.kind, "document"),
+    sql`${row.props}->>'expectedLabel' = ${SESSION_DOCUMENT_LABEL}`,
+    eq(doc.userId, focusSessions.userId),
+    or(
+      eq(row.userId, focusSessions.userId),
+      eq(row.actorId, focusSessions.userId)
+    )
+  )!;
+}
+
+const firstReport = alias(artifacts, "first_report");
+const firstReportDocument = alias(documents, "first_report_document");
+
+/**
+ * `documentIdColumn` IS the report of a session `reader` may read. It WIDENS a
+ * by-id document read, so the report's own link and its session give one
+ * answer. By id only (each row costs a probe): never a list's rule.
+ */
+export function sessionReportReadableWhere(
+  documentIdColumn: AnyColumn | SQL,
+  reader: SessionReader
+): SQL {
+  const report = qb
+    .select({ refId: firstReport.refId })
+    .from(firstReport)
+    .innerJoin(
+      firstReportDocument,
+      isDocumentOfRef(firstReportDocument, firstReport)
+    )
+    .where(
+      and(
+        eq(firstReport.sessionId, focusSessions.id),
+        sessionReportRowWhere(firstReport, firstReportDocument)
+      )
+    )
+    .orderBy(asc(firstReport.createdAt), asc(firstReport.id))
+    .limit(1);
+  return exists(
+    qb
+      .select({ one: sql`1` })
+      .from(artifacts)
+      .innerJoin(focusSessions, eq(focusSessions.id, artifacts.sessionId))
+      .where(
+        and(
+          eq(artifacts.refId, sql`${documentIdColumn}::text`),
+          isNotNull(artifacts.refId),
+          isNotNull(artifacts.sessionId),
+          eq(artifacts.refId, sql`(${report})`),
+          readableWhere(reader, rosterSeatOnSessionRow)
         )
       )
   );

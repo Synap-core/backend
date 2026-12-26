@@ -1,5 +1,6 @@
 /**
- * The listing rule for RAW search hits (FB1020 B5).
+ * The listing rule for RAW search hits (FB1020 B5), over the hits the caller
+ * may read (`withinReadFloor`, readable-search-hits.ts, applied here first).
  *
  * Typesense knows nothing of probe rows or sample (demo) projects: a project
  * is flagged, or a record filed into one, without any reindex. So every door
@@ -21,25 +22,25 @@ import { db, and, inArray, listableEntityWhere } from "@synap/database";
 import { entities } from "@synap/database/schema";
 import { hiddenViewIdsAmong } from "../extensions/hidden.js";
 import { isUuid } from "@synap-core/types/property-render";
+import type { Principal } from "../../access/door.js";
+import {
+  rowIdOf,
+  withinReadFloor,
+  type HitLike,
+} from "./readable-search-hits.js";
 
-interface HitLike {
-  id: string;
-  collection: string;
-  document?: unknown;
-}
-
-function rowIdOf(hit: HitLike): string {
-  const doc = hit.document as { id?: unknown } | null | undefined;
-  return typeof doc?.id === "string" ? doc.id : hit.id;
-}
-
-/** Drop the hits no list shows: probe and demo rows, and hidden views. */
+/**
+ * Drop the hits `principal` does not read, then the ones no list shows: probe
+ * and demo rows, and hidden views.
+ */
 export async function withoutUnlistableEntityHits<
   R extends { results: HitLike[]; found: number },
 >(
-  response: R,
+  raw: R,
+  principal: Principal,
   opts: { projectLens?: string | null } = {}
 ): Promise<R & { hiddenFromListing?: number }> {
+  const response = await withinReadFloor(raw, principal);
   const entityIds = [
     ...new Set(
       response.results.filter((r) => r.collection === "entities").map(rowIdOf)

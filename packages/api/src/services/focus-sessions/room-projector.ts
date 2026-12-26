@@ -56,6 +56,7 @@ import {
   eq,
   ne,
   notInArray,
+  inArray,
   asc,
   drizzleSql,
 } from "@synap/database";
@@ -115,6 +116,8 @@ function wantsCard(
 
 interface Card {
   id: string;
+  /** The session's own room, or one its question was asked in (`askRooms`). */
+  channelId: string;
   meta: RoomPostMeta;
   timestamp: Date;
   deleted: boolean;
@@ -407,11 +410,24 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
       status: focusSessions.status,
       expectedOutputs: focusSessions.expectedOutputs,
       closedAt: focusSessions.closedAt,
+      metadata: focusSessions.metadata,
     })
     .from(focusSessions)
     .where(eq(focusSessions.id, sessionId))
     .limit(1);
-  if (!session?.channelId) return false;
+  if (!session) return false;
+  const rawRooms = (session.metadata as { askRooms?: unknown } | null)
+    ?.askRooms;
+  const askRooms = Array.isArray(rawRooms)
+    ? rawRooms.filter((r): r is string => typeof r === "string")
+    : [];
+  const rooms = [
+    ...new Set([
+      ...(session.channelId ? [session.channelId] : []),
+      ...askRooms,
+    ]),
+  ];
+  if (rooms.length === 0) return false;
   // A planned session asks nothing until it starts (its start is a fact too).
   if (isPlannedSessionStatus(session.status)) return false;
   const ended = (TERMINAL_SESSION_STATUSES as readonly string[]).includes(
@@ -427,6 +443,7 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
   const rows = await db
     .select({
       id: messages.id,
+      channelId: messages.channelId,
       metadata: messages.metadata,
       timestamp: messages.timestamp,
       deletedAt: messages.deletedAt,
@@ -435,17 +452,22 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
     .from(messages)
     .where(
       and(
-        eq(messages.channelId, channelId),
+        inArray(messages.channelId, rooms),
         drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->>'kind' = 'question'`
       )
     )
     .orderBy(asc(messages.timestamp));
   const cards = rows.flatMap((r): Card[] => {
     const meta = readRoomPostMeta(r.metadata);
-    return meta
+    // A card is this session's when it says so, else when it is in its room.
+    const mine = meta?.askSessionId
+      ? meta.askSessionId === sessionId
+      : r.channelId === channelId;
+    return meta && mine
       ? [
           {
             id: r.id,
+            channelId: r.channelId!,
             meta,
             timestamp: r.timestamp,
             deleted: !!r.deletedAt,
@@ -460,7 +482,7 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
   // ── Ended cards, converged from their slots ──
   // A room another live session uses is not this one's to close.
   let endedAt: string | null = null;
-  if (ended) {
+  if (ended && channelId) {
     const [other] = await db
       .select({ id: focusSessions.id })
       .from(focusSessions)
@@ -483,11 +505,15 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
       outputs[slotIndexOf(card, outputs, keys)],
       {
         sessionId,
-        endedAt,
-        receiptId: (key) => door.postedMessageIdFor(channelId, key),
+        // Another room is nobody else's to keep open.
+        endedAt:
+          card.channelId === channelId || !ended
+            ? endedAt
+            : (session.closedAt ?? now).toISOString(),
+        receiptId: (key) => door.postedMessageIdFor(card.channelId, key),
       }
     );
-    if (stamp && (await stampCard(channelId, card, stamp))) wrote = true;
+    if (stamp && (await stampCard(card.channelId, card, stamp))) wrote = true;
   }
   for (const [i, slot] of outputs.entries()) {
     const mine = slotCards.filter(
@@ -497,18 +523,20 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
     const target = cardOf(mine, slot, keys[i] ?? "");
     for (const card of mine) {
       const mirrored = await mirrorPendingRelay(
-        channelId,
+        card.channelId,
         card,
         card === target ? slot.pendingRelay : undefined
       );
       if (mirrored) wrote = true;
     }
   }
-  await sayCloses(
-    { id: sessionId, userId: session.userId, channelId },
-    outputs,
-    keys
-  );
+  if (channelId) {
+    await sayCloses(
+      { id: sessionId, userId: session.userId, channelId },
+      outputs,
+      keys
+    );
+  }
 
   // ── Cards owed: an ended session gets no new one ──
   if (ended) return wrote;
@@ -526,6 +554,7 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
     const slotRef = roomPostSlotRef(slot, key);
 
     if (!card) {
+      if (!channelId) continue;
       const agentUserId = slot.askedBy;
       await door.postChannelMessage({
         channelId,
@@ -556,7 +585,7 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
       const owed = await db.transaction((tx) =>
         door.editRoomAskCard(tx, {
           messageId: card.id,
-          channelId,
+          channelId: card.channelId,
           userId: session.userId,
           slotRef,
           ...(card.meta.slotCopy ? { content: cardContent(slot) } : {}),
@@ -565,7 +594,7 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
       if (owed) {
         wrote = true;
         await door.announceRoomAskCardEdit(owed, {
-          channelId,
+          channelId: card.channelId,
           messageId: card.id,
         });
       }

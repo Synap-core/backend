@@ -202,12 +202,12 @@ describe("WRITER invariant — agent-actor doors pass the effective user", () =>
 
 describe("PRINCIPAL is a LABEL, never a FILTER", () => {
   /**
-   * The three access predicates that decide WHO SEES / WHO MAY APPROVE all key
-   * on `users.createdByUserId`, and none of them may start keying on
-   * `subjectUserId` as part of this wave. A display fix that quietly became a
-   * visibility change would hide rows rather than relabel them — the exact
-   * failure mode migration 0248's own note warns about ("flooring a mostly-NULL
-   * column would HIDE rows").
+   * The access predicates that decide WHO SEES / WHO MAY APPROVE key on
+   * `users.createdByUserId`. None of them may narrow on `subjectUserId` alone:
+   * the column is NULL on rows from before migration 0248, so a floor on it
+   * would HIDE rows. Two exceptions, each named below with its exact forms: a
+   * Library proposal, and a proposal in no space, where the subject is one
+   * MORE person who may see it, so it can only show.
    */
   const FILTERS = [
     join(API_SRC, "utils", "proposal-visibility.ts"),
@@ -227,7 +227,7 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
   });
 
   /**
-   * The ONE deliberate exception (bfff06584, 2026-10-18): a LIBRARY proposal
+   * The first exception (bfff06584, 2026-10-18): a LIBRARY proposal
    * (`targetType === "library"`) belongs to its subject alone, so
    * `isForeignLibraryProposal` reads `subjectUserId` — for that target type
    * only, never as a general floor. Every line of a filter module that names
@@ -254,13 +254,78 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
     ).toBe(false);
   });
 
+  /**
+   * The second exception (2026-12-26): a request in no space opens to whoever
+   * it was made for (`isOwnRequest`; for the lists `unplacedRequestVisibleWhere`,
+   * @synap/database). It can only SHOW: the subject is the last arm of an `||`
+   * after `sourceId` and `createdBy`, so an empty column hides nothing. The arm
+   * is matched with its neighbour, over the text: the same comparison alone or
+   * after an `&&` is a floor, and stays refused.
+   */
+  const NO_SPACE_ARM =
+    /proposal\.createdBy === userId \|\|\s+proposal\.subjectUserId === userId\s+\);\n\}/g;
+  const NO_SPACE_FIELDS = /^\s*"sourceId" \| "createdBy" \| "subjectUserId"$/;
+
+  /** The lines that name `subjectUserId` outside the two exceptions. */
+  const unexplainedLines = (src: string): string[] =>
+    src
+      .replace(NO_SPACE_ARM, "")
+      .split("\n")
+      .filter((line) => /subjectUserId/.test(line))
+      .filter(
+        (line) =>
+          ![...LIBRARY_SUBJECT_FORMS, NO_SPACE_FIELDS].some((f) => f.test(line))
+      );
+
+  it("the no-space arm stands once, in isOwnRequest, and in no other module", () => {
+    const [visibility, authority] = FILTERS.map((path) =>
+      stripComments(readFileSync(path, "utf8"), "ts")
+    );
+    expect(visibility!.match(NO_SPACE_ARM)).toHaveLength(1);
+    expect(authority!.match(NO_SPACE_ARM)).toBeNull();
+    const own = visibility!.slice(
+      visibility!.indexOf("function isOwnRequest(")
+    );
+    expect(own.slice(0, own.indexOf("\n}") + 2)).toMatch(NO_SPACE_ARM);
+  });
+
+  it.each([
+    ["alone", "  return proposal.subjectUserId === userId;"],
+    [
+      "after an &&",
+      "  return (\n    proposal.createdBy === userId &&\n    proposal.subjectUserId === userId\n  );\n}",
+    ],
+    ["as a refusal", "  if (proposal.subjectUserId !== userId) throw denied;"],
+  ])("a floor on the subject stays refused: %s", (_how, code) => {
+    expect(unexplainedLines(code)).toHaveLength(1);
+  });
+
+  // The behaviour itself: `requests-in-no-space.pglite.test.ts`, "in a space,
+  // its maker is not enough".
+  it("isOwnRequest is asked only where the proposal lies in no space", () => {
+    const src = stripComments(readFileSync(FILTERS[0]!, "utf8"), "ts");
+    const calls = [...src.matchAll(/(?<!function )\bisOwnRequest\(/g)];
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      // In the same function, the branch for a proposal in a space comes
+      // first, and leaves.
+      const before = src.slice(0, call.index);
+      const branch = Math.max(
+        before.lastIndexOf("if (proposal.workspaceId) {"),
+        before.lastIndexOf("if (r.workspaceId) {")
+      );
+      expect(branch).toBeGreaterThan(before.lastIndexOf("\nexport "));
+      expect(before.slice(branch)).toMatch(
+        /\n\s+(?:return|continue);\n\s+\}\n/
+      );
+    }
+  });
+
   for (const path of FILTERS) {
-    it(`${path.split("/").slice(-1)[0]}: floors on subjectUserId only for Library proposals`, () => {
-      const unexplained = stripComments(readFileSync(path, "utf8"), "ts")
-        .split("\n")
-        .filter((line) => /subjectUserId/.test(line))
-        .filter((line) => !LIBRARY_SUBJECT_FORMS.some((f) => f.test(line)));
-      expect(unexplained).toEqual([]);
+    it(`${path.split("/").slice(-1)[0]}: names subjectUserId only in the two exceptions`, () => {
+      expect(
+        unexplainedLines(stripComments(readFileSync(path, "utf8"), "ts"))
+      ).toEqual([]);
     });
   }
 });

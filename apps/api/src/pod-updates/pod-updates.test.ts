@@ -53,6 +53,29 @@ describe("U3 default — auto-update is ON (founder decision)", () => {
     });
   });
 
+  // Catches: a lab reported (to pod admin and the CP) as stable.
+  it("a lab that never chose resolves to fast, not explicit", () => {
+    expect(resolvePodUpdateSettings(undefined, { lab: true })).toEqual({
+      auto: true,
+      channel: "fast",
+      explicit: false,
+    });
+  });
+
+  // Catches: the lab default overriding what the owner chose.
+  it("a lab whose owner chose stable stays stable", () => {
+    expect(
+      resolvePodUpdateSettings({ channel: "stable" }, { lab: true })
+    ).toEqual({ auto: true, channel: "stable", explicit: true });
+  });
+
+  // Catches: fast becoming the default of a client pod.
+  it("a non-lab that never chose stays stable", () => {
+    expect(resolvePodUpdateSettings(undefined, { lab: false }).channel).toBe(
+      "stable"
+    );
+  });
+
   // Catches: a string "false" from a hand-edited row silently becoming truthy.
   it("malformed stored fields fall back per field", () => {
     expect(
@@ -149,6 +172,56 @@ describe("buildPodUpdatesStatus — the section the CP reads", () => {
     });
     expect(s.settings).toBeNull();
     expect(s.settingsRead).toBe("failed");
+  });
+
+  // Catches: a caller (the status the CP reads, the reconcile) losing the lab
+  // default. The marker is read at call time, through the real status.
+  it("a lab with no setting reports fast (SYNAP_LAB_POD=1)", async () => {
+    const before = process.env.SYNAP_LAB_POD;
+    process.env.SYNAP_LAB_POD = "1";
+    try {
+      const s = await buildPodUpdatesStatus({
+        readSettingsRaw: async () => undefined,
+        readLastUpdate: async () => ({ read: "absent" }),
+        readHostAutoUpdate: async () => ({ read: "absent" }),
+      });
+      expect(s.settings).toEqual({
+        auto: true,
+        channel: "fast",
+        explicit: false,
+      });
+    } finally {
+      if (before === undefined) delete process.env.SYNAP_LAB_POD;
+      else process.env.SYNAP_LAB_POD = before;
+    }
+  });
+
+  // Catches: pod admin showing "Set for you because this is a lab" to a person
+  // who chose a channel, or a lab pod not telling pod admin it is a lab.
+  it("says whether this is a lab and whether the channel was chosen", async () => {
+    const before = process.env.SYNAP_LAB_POD;
+    const status = (raw: unknown) =>
+      buildPodUpdatesStatus({
+        readSettingsRaw: async () => raw,
+        readLastUpdate: async () => ({ read: "absent" }),
+        readHostAutoUpdate: async () => ({ read: "absent" }),
+      });
+    try {
+      process.env.SYNAP_LAB_POD = "1";
+      const dflt = await status(undefined);
+      expect([dflt.lab, dflt.channelSource]).toEqual([true, "default"]);
+      // Only `auto` was chosen: the channel is still the default.
+      const autoOnly = await status({ auto: false });
+      expect(autoOnly.channelSource).toBe("default");
+      const chosen = await status({ channel: "stable" });
+      expect([chosen.lab, chosen.channelSource]).toEqual([true, "chosen"]);
+      delete process.env.SYNAP_LAB_POD;
+      const plain = await status({ channel: "fast" });
+      expect([plain.lab, plain.channelSource]).toEqual([false, "chosen"]);
+    } finally {
+      if (before === undefined) delete process.env.SYNAP_LAB_POD;
+      else process.env.SYNAP_LAB_POD = before;
+    }
   });
 
   it("a healthy pod reports its setting and outcome", async () => {

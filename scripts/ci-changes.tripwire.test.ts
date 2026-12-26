@@ -5,7 +5,7 @@
  * reads), and reads ci.yml to prove every required check RUNS and passes a
  * skipped tier only through an explicit, logged "Not affected" step.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -22,6 +22,7 @@ import { describe, expect, it } from "vitest";
 import {
   BASELINE,
   COMMITTED_PLAN,
+  NEAR_HOPS,
   ROOT_FULL,
   SUITE_NEUTRAL,
   TEST_FILE,
@@ -41,8 +42,9 @@ import {
 // @ts-expect-error — plain ESM script, no declarations
 import { isTripwire } from "./tripwire-discovery.mjs";
 // @ts-expect-error — plain ESM script, no declarations
-import { TEST_FILE as GRAPH_TEST_FILE } from "./ci/import-graph.mjs";
+import { TEST_FILE as GRAPH_TEST_FILE, reach } from "./ci/import-graph.mjs";
 import {
+  QUEUED_BASES,
   QUEUE_MAX_SHARDS,
   QUEUE_REUSE_CHECKS,
   TESTED_SCOPE_STEP,
@@ -94,8 +96,8 @@ const everyTest = (graph.imports.files as string[]).filter((f) =>
 // copy of them; a queue entry asks with `{ queue: true }` (tierOfCheckout).
 const tierAt =
   (budgetSeconds?: number) =>
-  (files: string[], { queue = false } = {}) => {
-    const t = selectTier(files, graph);
+  (files: string[], { queue = false, near = false } = {}) => {
+    const t = selectTier(files, graph, { near });
     return withPlan(queue ? queueFull(t) : t, {
       everyTest,
       suiteDirs: SUITES,
@@ -592,12 +594,12 @@ describe("ci-changes: the PR tier on the real graph", () => {
       expect([d.scope, d.suites, d.e2e], f).toEqual(["full", true, true]);
       if (COMMITTED_PLAN.some((re: RegExp) => re.test(f))) {
         // The runner, the selector, ci.yml, what vitest collects: never a
-        // cost-sized plan; the committed 4-shard plan, in the full mode.
+        // cost-sized plan; the committed 8-shard plan, in the full mode.
         expect(d.selection, f).toBeNull();
-        expect(shardMatrix(d), f).toEqual([1, 2, 3, 4]);
+        expect(shardMatrix(d), f).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
       } else {
         // Every test file, planned by cost (lead decision, 29 Oct): more
-        // than the main plan's 4 shards, never more than the cap.
+        // than 4 shards, never more than the cap.
         expect(d.selection?.full, f).toBe(true);
         expect(shardMatrix(d).length, f).toBeGreaterThan(4);
         expect(shardMatrix(d).length, f).toBeLessThanOrEqual(
@@ -913,8 +915,6 @@ describe("ci-changes: the PR tier on the real graph", () => {
     expect([pushed.scope, pushed.selection]).toEqual(["full", null]);
     expect(MAIN_SHARDS).toBe(8);
     expect(shardMatrix(pushed)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-    // Only a push: the fail-safe and a COMMITTED_PLAN change keep 4.
-    expect(shardMatrix({ ...pushed, mainPlan: false })).toEqual([1, 2, 3, 4]);
   });
 
   // THE QUEUE VERDICT (founder, 2026-12-18; scripts/ci/queue-verdict.mjs):
@@ -973,6 +973,115 @@ describe("ci-changes: the PR tier on the real graph", () => {
 // and matched. Rows rule out "the cheap pass drops a reader" (a string, a
 // path segment), "a name in a comment or a longer name is a read", and "a
 // file is read once per sibling" (the cost that ran past 5 s on CI).
+// THE NEAR TIER (25 Dec 2026): a PR into a base with the merge queue follows
+// the graph one import step; the queue runs every test file before it lands.
+// Rows rule out "the queue is narrowed too", "a base without a queue lands on
+// a near run" and "the near tier drops a tripwire, a changed test, a direct
+// importer or a full-suite path".
+describe("ci-changes: the near tier of a pull request into main", () => {
+  const SRC = "packages/governance-policy/src/index.ts";
+  const DIRECT =
+    "packages/api/src/routers/proposals/__tests__/execute-executors.test.ts";
+  const near = (files: string[]) => pr(files, { baseRef: "main" });
+
+  it("runs a strict part of the reach: every tripwire, the direct importers, the changed tests", () => {
+    const changedTest = "packages/types/src/vocabulary/goal-words.test.ts";
+    const d = near([SRC, changedTest]);
+    const all = pr([SRC, changedTest]);
+    expect([d.scope, d.suites, d.hold]).toEqual(["selected", true, ""]);
+    for (const f of [DIRECT, changedTest, ...graph.tripwires])
+      expect(tests(d), f).toContain(f);
+    const reached = new Set(tests(all));
+    expect(tests(d).filter((f) => !reached.has(f))).toEqual([]);
+    expect(nonTripwire(tests(d)).length).toBeLessThan(
+      nonTripwire(tests(all)).length / 2
+    );
+    expect(selectionProblems(d.selection, graph.tripwires)).toEqual([]);
+    expect(d.reason).toContain("the merge queue runs every test file");
+  });
+
+  it("changes neither API e2e nor what forces the full suite", () => {
+    for (const f of ["packages/api/src/routers/proposals.ts", SRC, MIGRATION]) {
+      expect(near([f]).e2e, f).toBe(pr([f]).e2e);
+      expect(near([f]).scope, f).toBe(pr([f]).scope);
+    }
+    expect(near([MIGRATION]).scope).toBe("full");
+  });
+
+  it("only a base with the merge queue: develop and an unknown base run the whole reach", () => {
+    expect(QUEUED_BASES).toEqual(["main"]);
+    for (const baseRef of ["develop", undefined])
+      expect(tests(pr([SRC], { baseRef })), String(baseRef)).toEqual(
+        tests(pr([SRC]))
+      );
+  });
+
+  it("a queue entry is never near: its tier is asked without it", () => {
+    const asked: object[] = [];
+    const spy = (files: string[], opts = {}) => {
+      asked.push(opts);
+      return tier(files, opts);
+    };
+    const queued = (files: string[]) =>
+      decide({
+        event: "merge_group",
+        baseRef: "main",
+        files,
+        siblingTests: none,
+        tier: spy,
+      });
+    const d = queued([SRC]);
+    expect(d.scope).toBe("full");
+    expect(tests(d)).toEqual(expect.arrayContaining(allSuiteTests));
+    // The pod-admin exception keeps its whole reach.
+    const POD_ADMIN = "apps/pod-admin/app/(admin)/review/_lib/review-rows.ts";
+    expect(tests(queued([POD_ADMIN]))).toEqual(tests(pr([POD_ADMIN])));
+    expect(asked.length).toBeGreaterThan(1);
+    expect(asked.some((o) => (o as { near?: boolean }).near)).toBe(false);
+  });
+
+  it("a hop is one import step, from the change and from what reads it", () => {
+    expect(NEAR_HOPS).toBe(1);
+    const g = {
+      fileSet: new Set([
+        "a.ts",
+        "b.ts",
+        "b.test.ts",
+        "a.test.ts",
+        "r.ts",
+        "r.test.ts",
+      ]),
+      imports: new Map([
+        ["b.ts", new Set(["a.ts"])],
+        ["a.test.ts", new Set(["a.ts"])],
+        ["b.test.ts", new Set(["b.ts"])],
+        ["r.test.ts", new Set(["r.ts"])],
+      ]),
+      reads: new Map([["r.ts", new Set(["a.ts"])]]),
+      readDirs: new Map(),
+      missing: new Map(),
+      wholePkg: new Map(),
+    };
+    expect(reach(["a.ts"], g, { hops: 1 }).tests).toEqual([
+      "a.test.ts",
+      "r.test.ts",
+    ]);
+    expect(reach(["a.ts"], g).tests).toEqual([
+      "a.test.ts",
+      "b.test.ts",
+      "r.test.ts",
+    ]);
+  });
+
+  it("CI's tier (tierOfCheckout) passes it to the selection", () => {
+    const src = readFileSync(join(REPO, "scripts/ci-changes.mjs"), "utf8");
+    const body = src.slice(src.indexOf("function tierOfCheckout("));
+    expect(body.slice(0, body.indexOf("\n}\n"))).toMatch(
+      /collectionInert: collectionInert\(files, sides\),\s*near,/
+    );
+  });
+});
+
 describe("ci-changes: the sibling reader scan", () => {
   it("finds the readers of each sibling, reading each file once", () => {
     const files: Record<string, string> = {
@@ -1376,7 +1485,7 @@ describe("ci-changes: the merge queue", () => {
       queue: { pr: 471, headSha: "bc328a622", suitesPassed: true, reuse: null },
     });
     expect([d.suites, d.scope, d.selection]).toEqual([true, "full", null]);
-    expect(shardMatrix(d)).toEqual([1, 2, 3, 4]);
+    expect(shardMatrix(d)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(d.reason).toContain('the tier answered "selected"');
   });
 
@@ -2097,7 +2206,7 @@ describe("ci-changes: holds never read as passed", () => {
     expect(draft.out).toEqual(
       expect.arrayContaining(["suites=false", "draft_hold=true", "e2e=false"])
     );
-    expect(draft.summary).toContain("| Full suite | red (draft");
+    expect(draft.summary).toContain("| Full suite | not reported (draft");
     // An empty diff is not docs-only: the tier selects nothing to widen from,
     // and every output a judge reads is present.
     const ready = run("false");
@@ -2157,7 +2266,13 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     .slice(1)
     .map((block) => ({
       id: /^ {2}([A-Za-z0-9_-]+):/m.exec(block)?.[1] ?? "",
-      name: (/^ {4}name: (.+)$/m.exec(block)?.[1] ?? "").replace(/^"|"$/g, ""),
+      // A draft-renamed job is found by the name every other run reports.
+      name: (/^ {4}name: (.+)$/m.exec(block)?.[1] ?? "")
+        .replace(/^"|"$/g, "")
+        .replace(
+          /^\$\{\{ needs\.changes\.outputs\.hold == 'draft' && '[^']*' \|\| '([^']*)' \}\}$/,
+          "$1"
+        ),
       if: /^ {4}if: (.+)$/m.exec(block)?.[1] ?? "",
       env: /^ {4}env:\n((?: {6}.*\n)+)/m.exec(block)?.[1] ?? "",
       matrix: /^ {6}matrix:/m.test(block),
@@ -2236,7 +2351,7 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     const SELECT =
       "TEST_RATCHET_SELECT: ${{ needs.changes.result == 'success' && needs.changes.outputs.select == 'true' && format('{0}/selection/selection.json', runner.temp) || '' }}";
     const COUNT =
-      "${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }}";
+      "${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }}";
     for (const j of [shard, judge]) {
       expect(j?.block).toContain(SELECT);
       expect(j?.block).toContain(COUNT);
@@ -2245,9 +2360,9 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
         /download-artifact@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+name: selection\n/
       );
     }
-    // The shard matrix is the decision's own, the plan's 4 when it failed.
+    // The shard matrix is the decision's own, the committed plan's 8 when it failed.
     expect(shard?.block).toContain(
-      "shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.shards || '[1,2,3,4]') }}"
+      "shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.shards || '[1,2,3,4,5,6,7,8]') }}"
     );
     expect(shard?.block).toContain(`--shard=\${{ matrix.shard }}/${COUNT}`);
     expect(judge?.block).toContain(`--shards=${COUNT}`);
@@ -2308,6 +2423,38 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
       expect(first, name).toMatch(/\n\s+exit 1\n/);
     }
   });
+
+  it.each(["Full suite", "API e2e"])(
+    "%s: a draft reports no check of that name; every other run does",
+    (name) => {
+      const job = jobs.find((j) => j.name === name)!;
+      const raw = /^ {4}name: (.+)$/m.exec(job.block)?.[1] ?? "";
+      // The name GitHub gives the job, for one value of `changes`' hold.
+      const named = (expr: string, hold: string) => {
+        const m =
+          /^\$\{\{ needs\.changes\.outputs\.hold == 'draft' && '([^']+)' \|\| '([^']+)' \}\}$/.exec(
+            expr
+          );
+        return m ? (hold === "draft" ? m[1] : m[2]) : expr;
+      };
+      expect(QUEUE_REUSE_CHECKS).not.toContain(named(raw, "draft"));
+      // "" is also a crashed `changes`: the required name, and the work runs.
+      for (const hold of ["", "stacked", "negctl"])
+        expect(named(raw, hold)).toBe(name);
+      // Negative control: a plain name reports the required check on a draft.
+      expect(QUEUE_REUSE_CHECKS).toContain(named(name, "draft"));
+
+      // The hold step passes ONLY for the draft, the case that was renamed.
+      const script = (job.steps[0].split(/^ {8}run: \|\n/m)[1] ?? "").replace(
+        /^ {10}/gm,
+        ""
+      );
+      const exit = (HOLD: string) =>
+        spawnSync("bash", ["-c", script], { env: { ...process.env, HOLD } })
+          .status;
+      expect(["draft", "stacked", "negctl"].map(exit)).toEqual([0, 1, 1]);
+    }
+  );
 
   it("a red main names the commits since the last all-green main", () => {
     const job = jobs.find((j) => j.id === "red-main");
@@ -2380,7 +2527,7 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     expect(runs).toContain('--backend "$ROOT/backend-base"');
     // Nothing installs or runs unless a test reads what the PR changed.
     for (const name of [
-      "Control plane parity: Node 20",
+      "Control plane parity: Node 22",
       "Control plane parity: pnpm store path",
       "Control plane parity: pnpm store cache",
       "Control plane parity: run the tests",

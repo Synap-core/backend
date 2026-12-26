@@ -17,6 +17,7 @@ import {
 } from "../../../services/capability-briefs/compose-capability-brief.js";
 import { toSafeToolError, validateUuidArgs } from "../tool-errors.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { START_RULE } from "../../../services/playbooks/start-rule.js";
 import { USER_OBSERVATION_CATEGORIES } from "../../../services/knowledge/remember-fact.js";
 import { ASK_INPUT, RESOLVES_WHEN_INPUT } from "./ask-wire-schema.js";
 import { DOCUMENT_RULES } from "./document-rules.js";
@@ -2036,7 +2037,13 @@ export function toolDefinitions() {
           .describe(
             "With `entityId`: replace the entity's existing body with this document on purpose. The old body document is kept but no longer attached. Omit to be refused instead."
           ),
-        workspaceId: z.string().optional(),
+        workspaceId: z
+          .string()
+          .nullable()
+          .optional()
+          .describe(
+            "The space it is stored in. Leave it out: the space of the session you write it in. null: only the person reads it."
+          ),
         sessionId: z
           .string()
           .optional()
@@ -4961,15 +4968,14 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_match_playbooks",
-      group: "build",
+      group: "entry",
       access: fence.READS("playbook"),
       annotations: {
         title: "Match processes",
         readOnlyHint: true,
         openWorldHint: false,
       },
-      description:
-        "Suggest playbooks for what the user wants — text-first, suggest-and-confirm, NEVER auto-run the top hit. Pass intentText (what they said — that exact spelling) and/or profileSlug (the kind of thing, e.g. 'post') and/or entityId. At least ONE is required: a call with no signal is REFUSED (without one, every active playbook ties at the same score; to just see what exists, call synap_list_playbooks). Read-only. Returns ranked candidates best first ({ id, name, description, scope, templateKind, goalTemplate, subjectProfileSlug, params, executor, score, reason, signals }); [] when none. `scope: 'project'` is a method for a GOAL: start it with synap_start_track `playbookId`, which copies its end state and checks; one with stages is legacy, use it as guidance only. `'session'` is one working session. Pass projectId (or name the project/track in intentText) and a track template ranks above its same-name session twin. Show the reason when you suggest; wait for confirmation before starting it: synap_start_session with templateId and the chosen entity as subjectEntityId (launch: true runs it by its executor). Each of your words is weighted by how rare it is among the candidates, so a specific word outranks one most playbooks share. A playbook is returned only with a reason about THIS request (one of your words, the entity's kind, or one of its roles): a playbook with no subject (e.g. Plan Next Content) comes back only when your words match it. When profileSlug is omitted, every active visible playbook is a candidate.",
+      description: `What is READY for a person's wish: goal templates and playbooks. Call it with their own words (intentText) BEFORE you write a goal or a plan yourself. Returns \`playbooks\`, ranked by shared words, each with a \`reason\`, and \`alsoStartable\`, everything else that can be started, by name and what it is for: choose by meaning, in any language. ${START_RULE} Work (\`scope: 'session'\`): synap_start_session with \`templateId\` and the record as subjectEntityId. A goal (\`'project'\`): synap_start_track with \`playbookId\`, and \`newProject\` when its project does not exist. A project template with stages is legacy: guidance only. Nothing fits: say so. profileSlug or entityId ranks what is made for that kind or record. Read-only; one of the three is required.`,
       input: z.object({
         profileSlug: z
           .string()
@@ -6028,14 +6034,26 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Start a GOAL on a project, after the person's yes (a TRACK in tool and field names: say 'goal' to the person). A goal is what we want to become true, reached once or kept every week: ONE sentence (`name`), what done looks like (`endState`) and what proves it, 2 to 5 `criteria`, each proved by someone other than the one who did the work. Leave them out only when nothing can be checked: it then steers by its `direction` and, only if the person names a number, a `kpi`. A goal lives in ONE project and is never shared: the same goal elsewhere is a new goal there. Propose `workKind` and `uncertainty`: the person confirms them. List the project's tracks first (synap_list_tracks) and resume a running one. Work in it = synap_start_session with its trackId. The person closes it with a verdict; a number never closes it. A goal grants no space access. Idempotent per track NAME: a live track of that name comes back with status='exists'; a live track of another method holding the name is refused. Governed: status='proposed' is SUCCESS — say it awaits review, pass on reviewUrl, do not retry; `pendingTrackId`: its id once approved, not before (hold on `proposal:<proposalId>`). Else status='started' with the track.",
+        "Start a GOAL on a project, after the person's yes (a TRACK in tool and field names: say 'goal' to the person). A goal is what we want to become true, reached once or kept every week: ONE sentence (`name`), what done looks like (`endState`) and what proves it, 2 to 5 `criteria`, each proved by someone other than the one who did the work. Leave them out only when nothing can be checked: it then steers by its `direction` and, only if the person names a number, a `kpi`. A goal lives in ONE project (projectId, or newProject). Propose `workKind` and `uncertainty`: the person confirms them. List the project's tracks first (synap_list_tracks) and resume a running one. Work in it = synap_start_session with its trackId. The person closes it with a verdict; a number never closes it. A goal grants no space access. Idempotent per track NAME: a live track of that name comes back with status='exists'; a live track of another method holding the name is refused. Governed: status='proposed' is SUCCESS — say it awaits review, pass on reviewUrl, do not retry; `pendingTrackId`: its id once approved, not before (hold on `proposal:<proposalId>`). Else status='started' with the track.",
       input: z.object({
-        projectId: z.string().describe("Project UUID"),
+        projectId: z
+          .string()
+          .optional()
+          .describe("The project it lives in. Required without newProject."),
+        newProject: z
+          .looseObject({
+            name: z.string(),
+            description: z.string().optional(),
+          })
+          .optional()
+          .describe(
+            "The person starts something new (a business, a book): its project, opened with the goal in one review."
+          ),
         playbookId: z
           .string()
           .optional()
           .describe(
-            "OPTIONAL: UUID of a goal template (a project-scoped playbook with no stages); its end state and checks are copied."
+            "The ready goal template that fits (synap_match_playbooks finds it): its end state and checks are copied. Without one, you write them."
           ),
         name: z
           .string()
@@ -7318,7 +7336,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`) and other boards' cards (`{kind:'board', viewId}`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
+        "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`), other boards' cards (`{kind:'board', viewId}`), and stickies, texts, sections and arrows (`note`, `text`, `section`, `arrow`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
       input: z.object({
         viewId: z
           .string()
@@ -7334,7 +7352,7 @@ export function toolDefinitions() {
           .array(z.record(z.string(), z.unknown()))
           .optional()
           .describe(
-            "Things to place (at most 50), each with a `kind`: entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?, name?}, html {name, html}, url {url, title?}, automation {automationId, mode: flow|detail|status|trigger}, artboard-deck {preset, title?, slides:[{html, title?}]}, image {fileId | svg, title?} (exactly one source; at most 1 MB of SVG a call), document {documentId}, board {viewId, title?}."
+            "Things to place (at most 50), each with a `kind`: entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?, name?}, html {name, html}, url {url, title?}, automation {automationId, mode: flow|detail|status|trigger}, artboard-deck {preset, title?, slides:[{html, title?}]}, image {fileId | svg, title?} (exactly one source; at most 1 MB of SVG a call), document {documentId}, board {viewId, title?}, note {text, color?} (sticky), text {text, color?, size?}, section {title}, arrow {from, to, label?} (shape ids or ref:<key>). note/text/section take ref; note/text take parent: ref:<a section>."
           ),
         options: z
           .record(z.string(), z.unknown())
@@ -7570,14 +7588,14 @@ export function toolDefinitions() {
           .meta({ default: "update" })
           .optional()
           .describe(
-            "'question' when you need the person's answer (pair it with `slotLabel` + an `ask` so they get yes/no or options, not a bare button) — in a session room it pushes a notification to them (once per session per few hours). 'update' for progress and results — in-app only, never a push."
+            "'question' when you need the person's answer: a card they answer, in any room (add `ask` for yes/no or options). Never ask in prose. In a session room it pushes them (once per session per few hours). 'update': progress, in-app, no push."
           ),
         slotLabel: z
           .string()
           .max(500)
           .optional()
           .describe(
-            "With kind 'question': the label of the session output the question is about. The question is filed ON that output (it becomes the person's, with your question as its why), so it shows as a card they can answer; their answer is recorded as its `answer` and hands it back to you."
+            "With kind 'question', only if it is about a declared session output: its label. The question is filed ON it (the person's, your question its why) and their answer hands it back. Omit: the question becomes its own ask."
           ),
         ask: ASK_INPUT.optional(),
         resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
@@ -8943,7 +8961,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "The pod's STANDING RULES for you: the rules its people set, which the pod's own AI follows on every turn; follow them too unless the person says otherwise. synap_orient and synap_start_session already hand them over as `standing`; call this when one said `deferred`, or to read them again. `text` is their words; `everyTurnSkills` names skills to load with synap_load_skill; `leftOut` counts what did not fit. The space: `sessionId`'s, else `workspaceId`, else your focus.",
+        "The pod's STANDING RULES for you: the rules its people set, which the pod's own AI follows on every turn; follow them too unless the person says otherwise. synap_orient and synap_start_session already hand them over as `standing`; call this when one said `deferred`, or to read them again. `text` is their words; `personality` is how you work outside a handed role; `everyTurnSkills` names skills to load with synap_load_skill; `leftOut` counts what did not fit. The space: `sessionId`'s, else `workspaceId`, else your focus.",
       input: z.object({
         sessionId: z
           .string()

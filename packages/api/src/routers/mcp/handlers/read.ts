@@ -34,6 +34,7 @@ import {
 import {
   synthesizeAnswer,
   type AskDetail,
+  partialSearchNotice,
 } from "../../../services/knowledge/synthesize.js";
 import { capBriefEnvelope } from "../../../services/knowledge/brief-envelope.js";
 import { resolveKnowledgeLens } from "../../../services/knowledge/resolve-lens.js";
@@ -44,7 +45,7 @@ import {
 } from "../../hub-protocol/rest/_shared.js";
 import { entitiesRouter as regularEntitiesRouter } from "../../entities.js";
 import { documents, eq, getDb } from "@synap/database";
-import { classifyRoomAuthor } from "../../../services/focus-sessions/room-messages.js";
+import { isTypedByOwner } from "../../../services/focus-sessions/room-messages.js";
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import {
   lastInteractionWindowWhere,
@@ -96,6 +97,7 @@ import {
   PROFILES_PAGE_DEFAULT,
   ENTITIES_PAGE_MAX,
 } from "./shared.js";
+import { askCouldStart } from "./ask-could-start.js";
 import type { ToolArgs } from "../define-tool.js";
 
 /**
@@ -303,6 +305,22 @@ export const readHandlers = {
       : {};
     // A queue question's answer (what is waiting on the person), additive.
     const queueBlock = retrieved.queue ? { queue: retrieved.queue } : {};
+    // What these words could start (`ask-could-start.ts`), additive.
+    const couldStart = await askCouldStart({
+      query: args.query,
+      userId,
+      agentUserId,
+      sources: capped.sources,
+    });
+    const startBlock = couldStart ? { couldStart } : {};
+
+    // First in the reply: with no prose answer nothing else says it in words.
+    const notice = partialSearchNotice(
+      retrieved.degraded,
+      retrieved.understanding?.profileTypes,
+      "mcp"
+    );
+    const noticeFirst = notice ? { notice } : {};
 
     // Surface synthesis outages loudly instead of returning a null answer that
     // looks like "no results". Retrieval/sources still stand.
@@ -317,12 +335,14 @@ export const readHandlers = {
         envelope,
       });
       return ok({
+        ...noticeFirst,
         ...shown,
         ...sourcesBlock,
         ...pendingBlock,
         ...spacesBlock,
         ...librariesBlock,
         ...queueBlock,
+        ...startBlock,
         degraded: retrieved.degraded,
         lens: retrieved.lens,
         ...windowBlock,
@@ -351,6 +371,7 @@ export const readHandlers = {
     // degraded one. `truncated` rides along inside `...synthesis`, and under
     // brief `sourcesBlock` replaces it with the capped one.
     return ok({
+      ...noticeFirst,
       ...synthesis,
       ...(fromLibrary
         ? {
@@ -365,6 +386,7 @@ export const readHandlers = {
       ...spacesBlock,
       ...librariesBlock,
       ...queueBlock,
+      ...startBlock,
       degraded: retrieved.degraded,
       lens: retrieved.lens,
       ...windowBlock,
@@ -685,7 +707,7 @@ export const readHandlers = {
     // Only the caller's own typing is theirs. A teammate's, an agent's, an
     // external contact's (WhatsApp, email, Telegram) or the pod's own message
     // is fenced (`untrusted`, audit F5), by the ONE room rule
-    // (`classifyRoomAuthor`) judged against the caller. Each message is
+    // (`isTypedByOwner`) judged against the caller. Each message is
     // clipped to THREAD_MESSAGE_MAX_CHARS first (`truncated`, `contentChars`).
     const messages = result.messages.map((m) => {
       const long =
@@ -698,10 +720,15 @@ export const readHandlers = {
         ? { truncated: true, contentChars: m.content.length }
         : {};
       return m.userId &&
-        classifyRoomAuthor(
-          { role: m.role, authorType: m.authorType, userId: m.userId },
+        isTypedByOwner(
+          {
+            role: m.role,
+            authorType: m.authorType,
+            userId: m.userId,
+            direction: m.direction,
+          },
           userId
-        ) === "person"
+        )
         ? { ...m, content, ...clip }
         : {
             ...m,

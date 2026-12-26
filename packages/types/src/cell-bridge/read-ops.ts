@@ -310,6 +310,11 @@ export const CELL_BRIDGE_READ_OPS = {
   // At most `RELATIONS_FROM_PAGE_MAX` edges a page (`limit`, `offset`); the
   // answer's `hasMore` says when a page was full. The host's space lens.
   "relations.from": ["sourceIds", "type", "limit", "offset"],
+  // The relation types a link may carry (frame contract 61): the answer of
+  // `relations.listTypes` (the space's definitions and the pod-wide ones),
+  // what a frame's board offers when an arrow between two records is saved as
+  // a relation. No params. The host's space lens.
+  "relations.types": [],
   // TIME (frame contract 33, `time-reads.ts`): both windows are `[from, to)`,
   // required, at most their scope's cap wide (`TIME_READ_CAPS`, the founder's
   // ladder), so a read of time is always bounded. `events.window`: what happened, newest first, through the events
@@ -810,6 +815,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // The links leaving things the frame names by id (frame contract 32): not
   // a set of the space's records, like `graph.of`.
   "relations.from": "unaffected",
+  // Frame contract 61: the vocabulary of links, not a set of records.
+  "relations.types": "unaffected",
   // Frame contract 33: events carry no project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`);
   // what is dated narrows to the project inside the space, as the list does.
   "events.window": "refused",

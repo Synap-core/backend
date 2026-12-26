@@ -30,6 +30,9 @@ const BUDGET = 3;
 let rateLimitMiddleware: MiddlewareHandler;
 let createUsageTelemetry: typeof import("./usage-telemetry.js").createUsageTelemetry;
 
+// The cold import of `security.ts` loads the whole `@synap/api` barrel: 24 to
+// 30 s under CI load, against the default 30 s hook budget (same as
+// `pod-rate-limits.test.ts`). The budget is the import's, no limit moves.
 beforeAll(async () => {
   process.env.DATABASE_URL ??=
     "postgresql://synap:test@localhost:5432/synap_test";
@@ -39,7 +42,7 @@ beforeAll(async () => {
   ({ createUsageTelemetry } = await import("./usage-telemetry.js"));
   if (previous === undefined) delete process.env.RATE_LIMIT_CRUD_MAX;
   else process.env.RATE_LIMIT_CRUD_MAX = previous;
-});
+}, 120_000);
 
 /** Key id per Bearer, as the key service would resolve it. */
 const KEYS: Record<string, string> = {};
