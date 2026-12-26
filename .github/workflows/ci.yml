@@ -694,7 +694,7 @@ jobs:
     name: Full suite (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }})
     needs: [changes, preflight]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.suites == 'true') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SHARD_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     strategy:
       # Merge queue only: a shard with a certain red (the step after the
@@ -874,7 +874,7 @@ jobs:
     name: Full suite re-run (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }})
     needs: [changes, preflight, full-suite-infra]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && needs.full-suite-infra.result == 'success' && needs.full-suite-infra.outputs.rerun != '' && needs.full-suite-infra.outputs.rerun != '[]' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SHARD_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
