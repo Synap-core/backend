@@ -610,6 +610,12 @@ export function assertBoardLinks(
       );
     }
     if (r.kind !== "arrow") return;
+    if (r.from === r.to) {
+      throw new BoardBuildError(
+        "bad_request",
+        `resources[${i}]: an arrow needs two different ends; from and to are both ${r.from}. Nothing was placed.`
+      );
+    }
     for (const end of [r.from, r.to]) {
       if (end.startsWith("ref:")) {
         if (refs.has(end.slice("ref:".length))) continue;

@@ -1046,6 +1046,15 @@ describe("notes, texts, sections and arrows", () => {
     }
   });
 
+  it("refuses an arrow whose two ends are the same shape", () => {
+    expect(() =>
+      build(
+        [{ kind: "arrow", from: "shape:a", to: "shape:a" }],
+        board(shape("shape:a"))
+      )
+    ).toThrow(expect.objectContaining({ reason: "bad_request" }));
+  });
+
   it("refuses a parent that is no section of the call", () => {
     expect(() =>
       build([{ kind: "note", text: "n", parent: "ref:nope" }])
@@ -1099,6 +1108,20 @@ describe("notes, texts, sections and arrows", () => {
     });
     const plan = planBoardApply(current, { create: column().records });
     expect(plan.delete).toEqual(["binding:person"]);
+  });
+
+  it("skips a binding to a shape deleted between the read and the write", () => {
+    const built = build(
+      [{ kind: "arrow", from: "shape:a", to: "shape:b" }],
+      board(shape("shape:a"), shape("shape:b"))
+    );
+    // shape:b was deleted on the live board after the API read it.
+    const plan = planBoardApply(board(shape("shape:a")), {
+      create: built.records,
+    });
+    const bindings = plan.put.filter((r) => r.typeName === "binding");
+    expect(bindings.map((r) => r.toId)).toEqual(["shape:a"]);
+    expect(plan.skipped).toHaveLength(1);
   });
 
   it("the four kinds make no cell", () => {

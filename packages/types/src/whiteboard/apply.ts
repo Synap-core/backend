@@ -13,7 +13,10 @@
  *    it is still pending and the same actor placed it (a retry replaces); a
  *    shape the person kept (or moved) is never reset, it is reported skipped.
  *    A binding follows its arrow (`fromId`): replaced while the arrow is
- *    still that actor's pending one, skipped when the arrow is.
+ *    still that actor's pending one (so an end the person re-aimed on a
+ *    still-pending arrow is reset by a retry, like any pending shape),
+ *    skipped when the arrow is. A binding to a shape that is neither on the
+ *    board nor written with it is skipped.
  *  - patch: merged into the live record. Only props the shape already has,
  *    of the type they have; w/h only where the shape has them; reference
  *    props are never patched; the merged record stays small.
@@ -228,6 +231,7 @@ export function planBoardApply(
   // before what follows them). Nor is a binding written to a shape that will
   // not be there.
   const skippedSet = new Set(skipped);
+  const createdIds = new Set(createdRecords.map((r) => r.id));
   const writtenCreates: BoardRecord[] = [];
   for (const r of createdRecords) {
     const follows =
@@ -236,7 +240,8 @@ export function planBoardApply(
       ) ||
       (typeof r.toId === "string" &&
         (removed.has(r.toId) ||
-          (skippedSet.has(r.toId) && current[r.toId] === undefined)));
+          (current[r.toId] === undefined &&
+            (skippedSet.has(r.toId) || !createdIds.has(r.toId)))));
     if (!follows) {
       writtenCreates.push(r);
       continue;
