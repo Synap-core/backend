@@ -128,7 +128,6 @@ export const en = {
   "opened.undoFailed": "Couldn’t undo it. Nothing changed.",
   "opened.failed": "Couldn’t read who opened it to every space.",
   "skill.rules": "Rules that use it",
-  "skill.personalities": "Personalities that load it",
   "skill.rulesFailed": "Couldn’t read which rules use it.",
   "skill.personalitiesFailed": "Couldn’t read which personalities load it.",
   // A rule's page
@@ -241,6 +240,11 @@ export const en = {
     "It is gone for every agent, and the rules that link it lose it.",
   "edit.deleteRule": "No agent is held to it any more.",
   "edit.deleteProposed": "Filed for approval: it is deleted once approved.",
+  "object.inPersonalities": "In personalities",
+  "object.addToPersonality": "Add to a personality",
+  "personality.noSkills": "No skill yet.",
+  "personality.noRules": "No rule yet.",
+  "personality.addTo": "Add to “{list}”",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -360,7 +364,6 @@ export const fr: Catalog<typeof en> = {
   "opened.undoFailed": "Impossible d’annuler. Rien n’a changé.",
   "opened.failed": "Impossible de lire qui l’a ouvert à tous les espaces.",
   "skill.rules": "Règles qui l’utilisent",
-  "skill.personalities": "Personnalités qui la chargent",
   "skill.rulesFailed": "Impossible de lire quelles règles l’utilisent.",
   "skill.personalitiesFailed":
     "Impossible de lire quelles personnalités la chargent.",
@@ -479,6 +482,11 @@ export const fr: Catalog<typeof en> = {
   "edit.deleteRule": "Plus aucun agent n’y est tenu.",
   "edit.deleteProposed":
     "Envoyée pour validation : elle est supprimée une fois validée.",
+  "object.inPersonalities": "Dans les personnalités",
+  "object.addToPersonality": "Ajouter à une personnalité",
+  "personality.noSkills": "Aucune compétence pour l’instant.",
+  "personality.noRules": "Aucune règle pour l’instant.",
+  "personality.addTo": "Ajouter à « {list} »",
 };
 
 export const KNOWHOW_CATALOGS = { en, fr };

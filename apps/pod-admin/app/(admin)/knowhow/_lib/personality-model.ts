@@ -62,3 +62,25 @@ export function refsToSend(
   });
   return [...kept, ...added];
 }
+
+/**
+ * The upsert that adds one skill or rule to a personality: the row as it was
+ * read (the pod's upsert replaces it), its refs with that one appended.
+ */
+export function personalityWithSkill(
+  personality: EditablePersonality,
+  skill: KnowhowSkillSource
+) {
+  return {
+    slug: personality.slug,
+    name: personality.name,
+    description: personality.description,
+    instructions: personality.instructions,
+    skills: refsToSend(personality.skills, [skill.id], [skill]),
+    scope: personality.scope,
+    icon: personality.icon,
+    contextRefs: personality.contextRefs.map((ref) => ({ ...ref })),
+    toolEmphasis: [...personality.toolEmphasis],
+    modelTier: personality.modelTier,
+  };
+}
