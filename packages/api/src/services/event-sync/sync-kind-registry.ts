@@ -437,7 +437,10 @@ export function classifySyncRead(
  * "this page was empty".
  */
 export async function readVerbPage(
-  ctx: SyncKindContext,
+  ctx: Pick<
+    SyncKindContext,
+    "provider" | "owner" | "workspaceId" | "connectionId" | "toolId"
+  >,
   verbId: string,
   parameters: Record<string, unknown>
 ): Promise<Record<string, unknown>> {

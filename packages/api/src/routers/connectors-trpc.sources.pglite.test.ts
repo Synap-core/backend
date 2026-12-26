@@ -381,6 +381,40 @@ describe("connectors.sources — intakes and failures", () => {
     }
   });
 
+  it("names the service account from `account_label`: the owner and a signed-in admin see it, a key and another member do not", async () => {
+    await q(`update secrets set account_label = $2 where id = $1`, [
+      S1,
+      "  me@acme.test ",
+    ]);
+    const accountOf = (res: Awaited<ReturnType<typeof listSources>>) =>
+      res.services.flatMap((s) => s.connections).find((c) => c.id === S1)
+        ?.account;
+    try {
+      expect(accountOf(await caller(MEMBER).sources({}))).toBe("me@acme.test");
+      h.admins.add(ADMIN);
+      expect(
+        accountOf(await caller(ADMIN).sources({ whose: "everyone" }))
+      ).toBe("me@acme.test");
+      // An admin's KEY (not a signed-in person) reading `everyone`: hidden.
+      expect(
+        accountOf(
+          await listSources({
+            userId: ADMIN,
+            signedInPerson: false,
+            access: {} as never,
+            whose: "everyone",
+          })
+        )
+      ).toBeNull();
+      // Another member never gets S1 at all, so never its label.
+      expect(JSON.stringify(await caller(OTHER).sources({}))).not.toContain(
+        "me@acme.test"
+      );
+    } finally {
+      await q(`update secrets set account_label = null where id = $1`, [S1]);
+    }
+  });
+
   it("names a store whose read failed instead of listing it empty", async () => {
     await h.client!.exec(
       `alter table webhook_subscriptions rename to webhook_subscriptions_gone`

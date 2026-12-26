@@ -209,6 +209,16 @@ export const secrets = pgTable(
     scopesSource: text("scopes_source"),
     scopesReadAt: timestamp("scopes_read_at", { withTimezone: true }),
 
+    // ── Which service account this is (0586) ──
+    // The account's own name (the Google e-mail, the Spotify display name), read
+    // after connect by the provider tool's declared verb (`metadata.account`).
+    // `accountHint` is the broker's connection id and stays that. NULL = not
+    // read, or the tool declares none; a failed read never clears it.
+    accountLabel: text("account_label"),
+    accountLabelReadAt: timestamp("account_label_read_at", {
+      withTimezone: true,
+    }),
+
     // ── Which way to connect this credential serves (0491) ──
     // The method key (`tools.auth_method`) of a capability tool that declares
     // several ways to connect, when this row is that method's credential.

@@ -984,6 +984,16 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "scopes_read_at",
     addedBy: "0485_secrets_granted_scopes.sql",
   },
+  {
+    table: "secrets",
+    column: "account_label",
+    addedBy: "0586_secrets_account_label.sql",
+  },
+  {
+    table: "secrets",
+    column: "account_label_read_at",
+    addedBy: "0586_secrets_account_label.sql",
+  },
   // A run that could not run (0484): its turn's end reads the refusals made
   // in its session; a missing column fails every run turn's end.
   {
