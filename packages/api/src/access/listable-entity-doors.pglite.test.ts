@@ -852,6 +852,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "a message sent outside: the one recipient its send names, by id, under the viewer's access predicate (review.outbound)",
   "services/proposals/redecide-graph-revision.ts":
     "the capture duplicate door's record scope, re-run for a revised graph (dedup)",
+  "services/proposals/role-content-redaction.ts":
+    "which of the roles a request changes, by id, the viewer may read now: it decides whether the request's words are shown and undone; no record is returned, so a demo record's request stays readable",
   "services/retrieval/grant-bounded-search-hits.ts":
     "narrows hits a door already passed through withoutUnlistableEntityHits (search.search applies the rule first)",
   "services/routing/start-work-offers.ts":
