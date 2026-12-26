@@ -154,7 +154,7 @@ async function readTarget(t: ReadTarget): Promise<AccountLabelOutcome> {
   }
   await db
     .update(secrets)
-    .set({ accountLabel: label, accountLabelReadAt: new Date() })
+    .set({ accountLabel: null, accountLabelReadAt: new Date() })
     .where(
       and(
         eq(secrets.id, t.id),
