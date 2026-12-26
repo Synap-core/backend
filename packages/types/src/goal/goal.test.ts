@@ -352,6 +352,82 @@ describe("Done when", () => {
     ).toBe(false);
   });
 
+  it("the judge may answer a person's own check nobody claimed; no other check, nobody else, no weekly or closed goal", () => {
+    const criteria = [
+      crit("own", "not_started"),
+      crit("worked", "under_way"),
+      crit("done", "met"),
+      crit("claimed", "claimed"),
+      crit("unread", null),
+      crit("outside", "not_started", { meaning: "decided_outside" }),
+      crit("ai", "not_started", { check: { kind: "judge" } }),
+      crit("count", "not_met", { check: { kind: "capability" } }),
+      crit("proof", "not_met", { check: { kind: "evidence" } }),
+    ];
+    const offered = (over: Partial<GoalLike>, viewer: GoalViewer) =>
+      goalCriterionRows(goal({ criteria, ...over }), viewer)
+        .filter((r) => r.acceptOwn)
+        .map((r) => r.key);
+    expect(offered({}, person(JUDGE))).toEqual(["own", "worked"]);
+    expect(offered({}, person(OWNER))).toEqual([]);
+    expect(offered({}, agent)).toEqual([]);
+    expect(offered({ workKind: "operation" }, person(JUDGE))).toEqual([]);
+    expect(offered({ status: "completed" }, person(JUDGE))).toEqual([]);
+  });
+
+  it("their own answer shows its note and may be taken back; a run's pass and a weekly or closed goal's may not", () => {
+    const yes = {
+      decision: "accepted",
+      by: JUDGE,
+      at: "2026-12-26T09:00:00.000Z",
+      note: "Her mail",
+    } as const;
+    const claim = {
+      by: OWNER,
+      sessionId: "s1",
+    } as unknown as GoalCriterionView["claim"];
+    const criteria = [
+      crit("answered", "met", { acceptance: yes }),
+      crit("graded", "met", { acceptance: yes, claim }),
+      crit("ai", "met", { acceptance: yes, check: { kind: "judge" } }),
+      crit("back", "not_started", {
+        acceptance: { ...yes, decision: "changes_asked", note: "Too early" },
+        acceptanceState: "changes_asked",
+      }),
+      crit("sent-back", "not_met", {
+        acceptance: { ...yes, decision: "changes_asked", note: "Redo it" },
+        acceptanceState: "changes_asked",
+        claim,
+      }),
+    ];
+    const rows = (over: Partial<GoalLike>, viewer: GoalViewer) =>
+      goalCriterionRows(goal({ criteria, ...over }), viewer);
+    const back = (over: Partial<GoalLike>, viewer: GoalViewer) =>
+      rows(over, viewer)
+        .filter((r) => r.takeBackOwn)
+        .map((r) => r.key);
+    expect(back({}, person(JUDGE))).toEqual(["answered"]);
+    expect(back({}, person(OWNER))).toEqual([]);
+    expect(back({}, agent)).toEqual([]);
+    expect(back({ status: "completed" }, person(JUDGE))).toEqual([]);
+    expect(back({ workKind: "operation" }, person(JUDGE))).toEqual([]);
+    expect(rows({}, person(OWNER)).map((r) => r.acceptance?.note)).toEqual([
+      "Her mail",
+      undefined,
+      undefined,
+      "Too early",
+      "Redo it",
+    ]);
+    // Their own word taken back asked nobody for a change; a run sent back did.
+    expect(
+      rows({}, person(JUDGE))
+        .slice(3)
+        .map((r) => r.acceptance?.label)
+    ).toEqual(["Not yet", "Changes asked"]);
+    // Taken back: it is theirs to answer again.
+    expect(rows({}, person(JUDGE))[3]!.acceptOwn).toBe(true);
+  });
+
   it("an agent holding the judge id is still never offered a judgement (R9)", () => {
     const g = goal({
       participants: [part("p1", OWNER, "owner"), part("p2", AGENT, "judge")],
@@ -391,6 +467,7 @@ describe("Done when", () => {
           crit("ok", "met"),
           crit("wait", "claimed"),
           crit("back", "under_way", {
+            check: { kind: "judge" },
             acceptanceState: "changes_asked",
             acceptance: {
               decision: "changes_asked",
@@ -558,6 +635,7 @@ describe("Done when", () => {
     it("the French catalog has every key, the same arguments, no extra; the key list is pinned", () => {
       expect(catalogProblems(goalCopy)).toEqual([]);
       expect(Object.keys(goalCopy.en)).toEqual([
+        "goal.criterion.notYet",
         "goal.criterion.servedBy.nobody",
         "goal.criterion.servedBy.more",
         "goal.criterion.claim.otherCheck",

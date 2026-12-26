@@ -55559,6 +55559,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				answerFor?: {
 					askFingerprint: string;
+					askVersion?: number | undefined;
 					expectedLabel: string;
 					sessionId: string;
 				} | undefined;
@@ -58960,6 +58961,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		askAboutSlot: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				askFingerprint?: string | undefined;
+				askVersion?: number | undefined;
 				expectedLabel: string;
 				note?: string | undefined;
 				sessionId: string;
@@ -59058,6 +59060,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		attestOutput: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				askFingerprint?: string | undefined;
+				askVersion?: number | undefined;
 				expectedLabel: string;
 				sessionId: string;
 			};
@@ -60934,6 +60937,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		unblockOutput: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				askVersion?: number | undefined;
 				expectedLabel: string;
 				sessionId: string;
 			};

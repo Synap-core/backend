@@ -17,7 +17,7 @@
  * WHICH: every check that counts for its goal (`measure.check` naming it), with
  * a date in it or not, from its latest grade on any run: one whose tries are
  * spent and one whose run is closed too. A check no run has graded yet is not
- * here: the run that carries it counts first.
+ * here: `goal-first-count.ts` has it.
  *
  * WRITES ONLY A CHANGE, both ways: met → not met (or not measurable any more),
  * not met → met. The new grade goes on the run that gave the last one, through
@@ -75,7 +75,7 @@ export function resetGoalRecheckForTests(): void {
 }
 
 /** Is this run's check still the one the goal asks? */
-function stillAsked(g: MeasuredGrade): boolean {
+export function stillAsked(g: MeasuredGrade): boolean {
   const asked = readGoalCriteria(g.asked).find((c) => c.key === g.criterionKey);
   return (
     !!asked &&

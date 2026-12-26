@@ -546,11 +546,13 @@ async function actForFrame(
     case "attest-ask": {
       // An act ask's "I did this" (frame contract 50): the person's word,
       // as the ask was shown (the door refuses a changed question).
+      const { slot, askVersion } = picked.input;
       try {
         await client.focusSessions.attestOutput.mutate({
           sessionId: payload.subjectId,
-          expectedLabel: picked.input.slot,
+          expectedLabel: slot,
           askFingerprint: payload.fingerprint,
+          ...(askVersion !== undefined ? { askVersion } : {}),
         });
       } catch (err) {
         return actRefusal(err);

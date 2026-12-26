@@ -66,6 +66,7 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
 import { slotKeyAt, slotRefAt } from "./slot-keys.js";
+import { askRevised } from "./ask-version.js";
 import {
   db,
   messages,
@@ -1586,7 +1587,7 @@ export async function answerSessionSlot(p: {
   // A decision slot stored without an ask answers its derived confirm.
   const ask = effectiveSlotAsk(slot);
   const seenAsk = askFingerprint(ask);
-  if (p.askVersion !== undefined && (slot.askVersion ?? 1) !== p.askVersion) {
+  if (askRevised(slot, p.askVersion)) {
     return { status: "ask_revised" };
   }
   if (p.askFingerprint !== undefined && p.askFingerprint !== seenAsk) {
@@ -1945,6 +1946,8 @@ export async function attestSessionSlot(p: {
    * before.
    */
   askFingerprint?: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }): Promise<AttestSessionSlotResult> {
   // The fingerprint is compared INSIDE the attest door's locked read.
   const attested = await attestExpectedOutput({
@@ -1952,6 +1955,7 @@ export async function attestSessionSlot(p: {
     userId: p.userId,
     expectedLabel: p.expectedLabel,
     askFingerprint: p.askFingerprint,
+    askVersion: p.askVersion,
   });
   if (attested.status !== "attested") return attested;
 
@@ -2037,6 +2041,8 @@ export async function notMineSessionSlot(p: {
   /** Owner floor AND the person handing it back. */
   userId: string;
   expectedLabel: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }): Promise<BlockExpectedOutputResult> {
   const session = await db.query.focusSessions.findFirst({
     where: and(
