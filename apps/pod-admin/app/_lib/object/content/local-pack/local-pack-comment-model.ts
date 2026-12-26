@@ -109,10 +109,10 @@ export function sessionCommentInput(
     screen: {
       shown: screenShownOf(screen.pathname),
       route: screenRouteOf(screen.pathname, screen.search),
-      build: target.build,
+      build: { source: "local-pack" as const },
       viewport: {
-        w: Math.max(1, Math.round(screen.width)),
-        h: Math.max(1, Math.round(screen.height)),
+        w: 1,
+        h: 1,
       },
     },
   });
