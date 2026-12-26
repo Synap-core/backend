@@ -7,7 +7,7 @@
  *    every key for a pod admin (decision 2), newest first;
  *  - `get({id})`: one request, with the change, why (its refusals) and what
  *    Allow does (the preview, the computer's limit rising included);
- *  - `allow({id, levels?, raiseComputer?})`: the key widens in place through
+ *  - `allow({id, levels?, raiseComputer?, shown?})`: the key widens in place through
  *    `access.change`'s facade (no new key); a credential door with a proof of
  *    presence (`SENSITIVE_ACTIONS`). Once allowed, the latest run its
  *    refusals failed runs again, once per automation (`rerun-blocked.ts`);
@@ -18,6 +18,7 @@
  */
 
 import { z } from "zod";
+import { REQUEST_PERMISSIONS_MAX } from "@synap-core/types/grants";
 import { credentialProcedure, protectedProcedure, router } from "../trpc.js";
 import { presenceInput } from "../utils/presence-input.js";
 import {
@@ -30,6 +31,10 @@ import { rerunBlockedAutomations } from "../services/access-requests/rerun-block
 import { closeQuestionsAllowedBy } from "../services/access-requests/question-permission.js";
 import { viewerLocale } from "../services/access-reading.js";
 import { AreaLevelsSchema, assertSignedIn } from "./access-shared.js";
+
+const ShownPermissions = z
+  .array(z.string().max(120))
+  .max(REQUEST_PERMISSIONS_MAX);
 
 export const accessRequestsRouter = router({
   /** The requests the viewer decides (their keys; every key for an admin). */
@@ -54,7 +59,8 @@ export const accessRequestsRouter = router({
   /**
    * Allow: the request's key widens in place (no new key). `levels` = "Allow
    * less…" (area levels chosen in the editor); `raiseComputer` = the person
-   * saw that its computer's limit rises too.
+   * saw that its computer's limit rises too; `shown` = what they were shown,
+   * so a request that changed since is refused (CONFLICT), never allowed.
    */
   allow: credentialProcedure
     .input(presenceInput)
@@ -63,6 +69,13 @@ export const accessRequestsRouter = router({
         id: z.string().uuid(),
         levels: AreaLevelsSchema.optional(),
         raiseComputer: z.boolean().optional(),
+        shown: z
+          .object({
+            permissions: ShownPermissions,
+            computer: ShownPermissions,
+            areas: AreaLevelsSchema.optional(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -72,6 +85,7 @@ export const accessRequestsRouter = router({
         actorId: ctx.userId,
         levels: input.levels,
         raiseComputer: input.raiseComputer,
+        shown: input.shown,
         locale: await viewerLocale(ctx.userId),
         // Allowed (by THIS Allow, the one that closed it): the latest run
         // its refusals failed runs again, once per automation, through the
