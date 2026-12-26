@@ -8,7 +8,10 @@
  *     `publicPage` branch removed, the console's providers mount and read
  *     `users.me` at once, and the first row goes red on the extra request;
  *   - the copy is drawn by the console's markdown renderer (title, day,
- *     text); a web page body is not drawn, and says so;
+ *     text); a published web page runs in the scripts-only sandbox with the
+ *     console's tokens and no other request, and is stopped when it leaves
+ *     for another address; one with no published form is said, not run; a
+ *     PDF is named as a PDF, never "no text";
  *   - a 404 is the one missing state, the same page whatever its body says;
  *     a 500 is a failure with Try again, which reads again and then draws
  *     the copy (never a calm "missing");
@@ -198,7 +201,81 @@ describe("the public copy page reads ONE thing: the copy's public read", () => {
     expect(text()).not.toContain("Published");
   });
 
-  it("a web page body is not drawn here, and says so", async () => {
+  it("a published web page runs in the sandboxed frame, in the console's tokens, and asks the pod nothing more", async () => {
+    // Negative control: the page as it was (a sentence for every html body)
+    // draws no frame.
+    const style = document.createElement("style");
+    style.textContent = "body{--synap-color:rgb(1, 2, 3)}";
+    document.head.appendChild(style);
+    try {
+      const page =
+        '<!doctype html><p style="color:var(--synap-color)">Hello Ana</p>';
+      answers = [
+        {
+          status: 200,
+          body: {
+            ...COPY,
+            body: { format: "html", content: "<p>RAW</p>", page },
+          },
+        },
+      ];
+      await mountPage();
+      const frame = host.querySelector("iframe")!;
+      expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+      expect(frame.getAttribute("title")).toBe("Offer for Ana");
+      expect(frame.getAttribute("data-frame-reads")).toBe("none");
+      const doc = frame.getAttribute("srcdoc")!;
+      // The published form, never the raw body; the policy comes first.
+      expect(doc).toContain("Hello Ana");
+      expect(doc).not.toContain("RAW");
+      expect(
+        doc.startsWith(
+          '<!doctype html><meta http-equiv="Content-Security-Policy"'
+        )
+      ).toBe(true);
+      expect(doc).toContain("--synap-color:rgb(1, 2, 3)");
+      // A clicked link is handed to this page, never followed in the frame.
+      expect(doc).toContain("synap:navigate");
+      expect(calls.map((c) => c.url)).toEqual([DOOR]);
+    } finally {
+      style.remove();
+    }
+  });
+
+  it("a web page that leaves for another address is stopped, and can be run again", async () => {
+    answers = [
+      {
+        status: 200,
+        body: {
+          ...COPY,
+          body: { format: "html", content: "<p>x</p>", page: "<p>x</p>" },
+        },
+      },
+    ];
+    await mountPage();
+    const frame = host.querySelector("iframe")!;
+    // The page's own load, then the one that takes it away.
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+      frame.dispatchEvent(new Event("load"));
+    });
+    expect(host.querySelector("iframe")).toBeNull();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    const again = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === "Try again"
+    )!;
+    act(() => again.click());
+    expect(host.querySelector("iframe")).not.toBeNull();
+  });
+
+  it("a PDF is named as a PDF, never as a copy with no text", async () => {
+    answers = [{ status: 200, body: { ...COPY, body: null, file: "pdf" } }];
+    await mountPage();
+    expect(text()).toContain("This copy is a PDF file");
+    expect(text()).not.toContain("has no text");
+  });
+
+  it("a web page with no published form is not run, and says so", async () => {
     answers = [
       {
         status: 200,
