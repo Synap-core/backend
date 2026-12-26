@@ -26,6 +26,7 @@ import type { Lens } from "../access/context.js";
 import { ScopeFilterShape, resolveScope } from "../utils/scope-filter.js";
 import { emitHubRealtimeEvent } from "../utils/domain-event-bridge.js";
 import type { Artifact } from "@synap/database/schema";
+import { assertMayRecordOutput } from "../services/focus-sessions/assert-may-record-output.js";
 import { SESSION_ARTIFACT_KINDS } from "../services/focus-sessions/record-session-artifact.js";
 import {
   resolveEntityProfileRefs,
@@ -191,7 +192,8 @@ export const artifactsRouter = router({
 
   /**
    * Create a new artifact in the working state.
-   * Uses workspaceProcedure so workspace membership is validated upfront.
+   * Asks what `setState` asks (the right to write in the space), and that the
+   * session and the object named are the caller's to use.
    */
   create: workspaceProcedure
     .input(
@@ -215,6 +217,15 @@ export const artifactsRouter = router({
         });
       }
       const database = await getDb();
+      await assertWorkspaceWrite(database, ctx.userId, {
+        workspaceId: ctx.workspaceId,
+      });
+      await assertMayRecordOutput({
+        userId: ctx.userId,
+        kind: input.kind,
+        refId: input.refId,
+        sessionId: input.sessionId,
+      });
       const [created] = await database
         .insert(artifacts)
         .values({

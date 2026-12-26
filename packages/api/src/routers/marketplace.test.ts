@@ -34,6 +34,8 @@ const m = vi.hoisted(() => ({
   preflight: vi.fn(),
   /** What the check of the pack's automations says. */
   refused: vi.fn(),
+  /** What its capabilities need from the person. */
+  needs: vi.fn(),
   stamps: vi.fn(),
   counts: vi.fn(),
   membership: vi.fn(),
@@ -71,6 +73,10 @@ vi.mock("../services/preflight-compose-target.js", () => ({
 }));
 vi.mock("../services/automations/refused-in-package.js", () => ({
   automationsRefusedLines: async () => m.refused() ?? [],
+}));
+// Its own reads: `create-from-definition.setup-guards.test.ts`.
+vi.mock("../services/capabilities/pack-needs-setup.js", () => ({
+  packNeedsSetup: async () => m.needs() ?? { accounts: [], unread: [] },
 }));
 vi.mock("../services/capabilities/catalog-cache-query.js", () => ({
   queryCatalogCache: (...a: unknown[]) => m.query(...a),
@@ -690,6 +696,18 @@ describe("marketplace.preflight", () => {
     m.refused.mockReturnValue(['Automation "Chase" will not be added: why']);
     const out = await caller().preflight({ kind: "template", slug: "crm" });
     expect(out.notices).toContain('Automation "Chase" will not be added: why');
+  });
+
+  it("a template: names what needs the person's own account, and stops nothing", async () => {
+    m.lookup.mockResolvedValue(entry("crm", "CRM", "template"));
+    m.resolve.mockResolvedValue({ profiles: [{ slug: "deal" }] });
+    m.preflight.mockResolvedValue({ dryRun: true, ok: true });
+    const read = () => caller().preflight({ kind: "template", slug: "crm" });
+    expect((await read()).needsAccounts).toBeUndefined();
+    m.needs.mockReturnValueOnce({ accounts: ["Apify"], unread: ["unipile"] });
+    const out = await read();
+    expect(out).toMatchObject({ ok: true, needsAccounts: ["Apify"] });
+    expect(out.notices.join()).toContain("Could not check");
   });
 
   it("discloses code and network reach; asks for the extra confirm on a TRUSTED source only", async () => {

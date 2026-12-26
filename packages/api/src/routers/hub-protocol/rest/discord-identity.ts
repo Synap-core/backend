@@ -31,7 +31,16 @@
  */
 
 import { z } from "@hono/zod-openapi";
-import { db, users, workspaceMembers, eq, and, inArray } from "@synap/database";
+import {
+  db,
+  users,
+  workspaceMembers,
+  workspaces,
+  eq,
+  and,
+  inArray,
+  isSystemWorkspace,
+} from "@synap/database";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 
 import {
@@ -370,14 +379,25 @@ export function registerDiscordIdentityRoutes(app: HubHono): void {
         );
       }
 
-      // mode === "new": provision a fresh Synap user + team membership. Reuse the
-      // canonical auto-provision path; parentOwnerUserId = the acting admin so
-      // getWorkspaceStrategy mirrors THEIR memberships into the new account.
+      // mode === "new": provision a fresh Synap user, seated in the space named
+      // here (the one the role above was read in). A system space or an archived
+      // one takes no new account.
+      const space = await db.query.workspaces.findFirst({
+        where: eq(workspaces.id, acting.workspaceId),
+        columns: { systemSlug: true, settings: true, archivedAt: true },
+      });
+      if (!space || isSystemWorkspace(space) || space.archivedAt) {
+        return c.json(
+          { error: "A new account cannot be added to this workspace" },
+          400
+        );
+      }
       const result = await resolveExternalUserMapping(
         keyId,
         body.discordUserId,
         {
           parentOwnerUserId: acting.userId,
+          seatWorkspaceId: acting.workspaceId,
           source: "discord",
           displayName: body.displayName,
         }

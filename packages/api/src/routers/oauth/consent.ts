@@ -1175,11 +1175,12 @@ async function appSignInFor(
   }
   const owner = await db.query.users.findFirst({
     where: eq(users.id, app.ownerUserId),
-    columns: { name: true, email: true },
+    columns: { name: true },
   });
   return {
     grant: reach,
-    registeredBy: owner?.name || owner?.email || "a member of this pod",
+    // Never their address: any member who signs in to the app reads this.
+    registeredBy: owner?.name?.trim() || "a member of this pod",
   };
 }
 

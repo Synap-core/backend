@@ -83,6 +83,8 @@ export interface SweepRow {
   proposalType: string;
   targetType: string;
   data?: unknown;
+  /** What it is the twin of, as the pod answers this reader. */
+  placeDoubles?: readonly unknown[] | null;
   createdAt?: Date | string | null;
   viewerCanReview?: boolean;
   revisionHistory?: unknown;

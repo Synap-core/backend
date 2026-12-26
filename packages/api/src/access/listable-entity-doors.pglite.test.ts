@@ -123,6 +123,7 @@ import { and, inArray } from "drizzle-orm";
 import { entitiesRouter } from "../routers/entities.js";
 import { viewsRouter } from "../routers/views.js";
 import { projectsRouter } from "../routers/projects.js";
+import { userPrincipal } from "./door.js";
 import { withoutUnlistableEntityHits } from "../services/retrieval/listable-search-hits.js";
 import {
   matchRuleScopeFilters,
@@ -516,20 +517,25 @@ describe("net 2 — views, raw search, matcher, the update door", () => {
       document: { id },
       textMatch: 1,
     });
+    // A hit with no row rule of its own (the catalogue of agents) passes.
     const doc = {
       id: "d1",
-      collection: "documents",
+      collection: "agents",
       document: {},
       textMatch: 1,
     };
-    const res = await withoutUnlistableEntityHits({
-      results: [...SEEDED.map(hit), doc, hit("not-a-uuid")],
-      found: SEEDED.length + 2,
-      searchTimeMs: 1,
-    });
+    const res = await withoutUnlistableEntityHits(
+      {
+        results: [...SEEDED.map(hit), doc, hit("not-a-uuid")],
+        found: SEEDED.length + 2,
+        searchTimeMs: 1,
+      },
+      userPrincipal(A)
+    );
     const kept = res.results.map((r) => r.id);
     expect(new Set(kept)).toEqual(new Set([...VISIBLE, "d1"]));
-    expect(res.hiddenFromListing).toBe(5);
+    // The id that names no record is dropped, not "hidden from the list".
+    expect(res.hiddenFromListing).toBe(4);
     expect(res.found).toBe(SEEDED.length + 2 - 5);
   });
 
@@ -831,6 +837,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/library/read-text-search.ts": "documents collection",
   "services/lifecycle/homes.ts":
     "its listings go through status-groups (which carries the rule)",
+  "utils/read-only-words.ts":
+    "one record by id: may the refused mover read it (the words of a refusal)",
   "services/lifecycle/status-write-floor.ts":
     "write target: may the mover write the one entity a status move names",
   "services/links/dependency-links.ts": "dependency endpoint state",
@@ -852,6 +860,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "a message sent outside: the one recipient its send names, by id, under the viewer's access predicate (review.outbound)",
   "services/proposals/redecide-graph-revision.ts":
     "the capture duplicate door's record scope, re-run for a revised graph (dedup)",
+  "services/proposals/role-content-redaction.ts":
+    "which of the roles a request changes, by id, the viewer may read now: it decides whether the request's words are shown and undone; no record is returned, so a demo record's request stays readable",
   "services/retrieval/grant-bounded-search-hits.ts":
     "narrows hits a door already passed through withoutUnlistableEntityHits (search.search applies the rule first)",
   "services/routing/start-work-offers.ts":
@@ -865,6 +875,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "a step's wait: the asked things and the one each step names, by id",
   "services/status/status-floor.ts":
     "statusOf's read floor: the named ids, and who a realtime status event about one subject reaches, by id",
+  "services/document-home/document-home.ts":
+    "the title of the one record a session is about, by id: said to the writer of a document stored beside it",
   "services/event-sync/storybook-refs.ts":
     "the app / brand identity a Storybook sync names, by id (link target gate)",
   "services/surfaces/renderer-usage.ts":

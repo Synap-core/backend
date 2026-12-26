@@ -82,13 +82,20 @@ import {
 } from "@synap/governance-policy";
 import { emitSideEffects } from "@synap/events";
 import { isRelationDependencyType } from "@synap-core/types/connections";
+import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import {
   resolveMaterializedEntityWorkspaceId,
   resolveMaterializedEntityHomeWorkspaceId,
   resolveMaterializedFacetWorkspaceId,
   resolveMaterializedRelationWorkspaceId,
 } from "./materialize-placement.js";
-import { recordAppliedApprovalFailure } from "../utils/applied-approval-failure.js";
+import {
+  APPROVED_REQUEST_INCOMPLETE_SENTENCE,
+  APPROVED_REQUEST_UNKNOWN_SENTENCE,
+  APPROVED_WRITE_FAILED_SENTENCE,
+  NothingWrittenError,
+  recordAppliedApprovalFailure,
+} from "../utils/applied-approval-failure.js";
 
 const logger = createLogger({ module: "materializer" });
 
@@ -113,12 +120,34 @@ export interface MaterializePayload {
   data: Record<string, unknown>;
 }
 
+/** The job, with its try when the worker reads it (`includeMetadata`). */
+type MaterializeJob = PgBoss.Job<MaterializePayload> &
+  Partial<Pick<PgBoss.JobWithMetadata, "retryCount" | "retryLimit">>;
+
+/** This worker has no write for that action. */
+const unknownAction = (subject: string, action: string) =>
+  new NothingWrittenError(
+    `No write for '${subject}/${action}'`,
+    APPROVED_REQUEST_UNKNOWN_SENTENCE,
+    "unknown"
+  );
+
+/** The request lacks what its write needs. */
+const incomplete = (what: string) =>
+  new NothingWrittenError(
+    `The request is missing ${what}`,
+    APPROVED_REQUEST_INCOMPLETE_SENTENCE,
+    "validation"
+  );
+
 /**
  * Handle materialization of a proposal-approved validated event.
+ *
+ * Every way it can end without the write is told on the request
+ * (`recordAppliedApprovalFailure`), once: a skip at once, a failed write after
+ * its last try.
  */
-export async function handleMaterialize(
-  job: PgBoss.Job<MaterializePayload>
-): Promise<void> {
+export async function handleMaterialize(job: MaterializeJob): Promise<void> {
   const {
     eventType,
     subjectType,
@@ -140,6 +169,11 @@ export async function handleMaterialize(
   // The proposal is now the single source of authority. We re-read it here
   // rather than trusting the payload's copies, because the payload travelled
   // through an append-only event whose type was never authenticated.
+  // pg-boss tries again while `retryCount < retryLimit`.
+  const lastTry =
+    job.retryCount === undefined ||
+    job.retryLimit === undefined ||
+    job.retryCount >= job.retryLimit;
   const sourceProposalId = data.sourceProposalId;
   if (typeof sourceProposalId !== "string" || !sourceProposalId) {
     logger.error(
@@ -152,7 +186,13 @@ export async function handleMaterialize(
 
   const proposal = await sharedDb.query.proposals.findFirst({
     where: eq(proposals.id, sourceProposalId),
-    columns: { id: true, status: true, workspaceId: true, agentUserId: true },
+    columns: {
+      id: true,
+      status: true,
+      workspaceId: true,
+      agentUserId: true,
+      data: true,
+    },
   });
 
   if (!proposal) {
@@ -169,9 +209,27 @@ export async function handleMaterialize(
     proposal.status !== ProposalStatus.APPROVED &&
     proposal.status !== ProposalStatus.AUTO_APPROVED
   ) {
+    // The job is queued just before the yes is noted, so an early worker can
+    // still read the request undecided: it looks again, and never writes.
+    if (!lastTry && isProposalUndecided(proposal.status)) {
+      throw new Error("The request is not approved yet");
+    }
     logger.error(
       { sourceProposalId, status: proposal.status, eventType, subjectId },
       "REFUSED materialization: proposal is not approved."
+    );
+    return;
+  }
+
+  // The yes names the event it handed over (the catch-all executor). A job of
+  // another event belongs to an earlier try of the same yes, and may hold an
+  // older text: the later job makes the change, once.
+  const handedOver = (proposal.data as { validatedEventId?: unknown } | null)
+    ?.validatedEventId;
+  if (typeof handedOver === "string" && handedOver !== job.data.eventId) {
+    logger.info(
+      { sourceProposalId, eventId: job.data.eventId, handedOver },
+      "Materialize job of an earlier approval: left to the later one"
     );
     return;
   }
@@ -278,6 +336,8 @@ export async function handleMaterialize(
         );
         return;
       default:
+        // A yes that is only noted (`ACKNOWLEDGED_NOOP_KEYS`, the api's catch-all
+        // executor) comes by here too: nothing to write, so nothing failed.
         logger.warn(
           { subjectType },
           "Unknown subject type for materialization"
@@ -307,10 +367,30 @@ export async function handleMaterialize(
       });
       return;
     }
+    if (error instanceof NothingWrittenError) {
+      logger.error(
+        { err: error, eventType, subjectId, correlationId },
+        "REFUSED materialization: nothing was written"
+      );
+      await recordAppliedApprovalFailure({
+        proposalId: proposal.id,
+        err: error,
+        sentence: error.sentence,
+        errorClass: error.errorClass,
+      });
+      return;
+    }
     logger.error(
-      { err: error, eventType, subjectId },
+      { err: error, eventType, subjectId, lastTry },
       "Materialization failed"
     );
+    if (lastTry) {
+      await recordAppliedApprovalFailure({
+        proposalId: proposal.id,
+        err: error,
+        sentence: APPROVED_WRITE_FAILED_SENTENCE,
+      });
+    }
     throw error; // Let pg-boss retry the WRITE (idempotency-guarded above)
   }
 
@@ -659,7 +739,7 @@ async function materializeEntityFacet(
     const facetId = (data.id as string) || subjectId;
     await facetRepo.detach(facetId, userId);
   } else {
-    logger.warn({ action }, "Unknown entity_facet action for materialization");
+    throw unknownAction("facet", action);
   }
 }
 
@@ -739,13 +819,12 @@ async function materializeProfile(
       })
       .catch((err: unknown) => {
         // The kind-twin floor refused it: the pod already holds this slug as a
-        // pod-wide kind. Skipped, not thrown — like the sync materializer, it
-        // can never become valid by retrying, so a rethrow would only fill the
-        // pg-boss retry queue.
+        // pod-wide kind. It can never become valid by retrying.
         if (!isProfileKindTwinError(err)) throw err;
-        logger.warn(
-          { subjectId, slug: err.slug, holder: err.holder },
-          "Profile create refused as a kind twin; skipping materialization"
+        throw new NothingWrittenError(
+          `The kind '${err.slug}' exists already (${err.holder.id})`,
+          "This was approved, but no kind was made: this pod already has a kind with this name.",
+          "conflict"
         );
       });
   } else if (action === "update") {
@@ -766,7 +845,8 @@ async function materializeRelationDef(
   workspaceId: string | undefined,
   data: Record<string, unknown>
 ): Promise<void> {
-  if (action !== "create" || !workspaceId) return;
+  if (action !== "create") throw unknownAction("relation_def", action);
+  if (!workspaceId) throw incomplete("its space");
   const database = await getDb();
   const repo = new RelationDefRepository(database);
   await repo.create({
@@ -951,11 +1031,7 @@ async function materializeCell(
   data: Record<string, unknown>
 ): Promise<void> {
   if (action !== "create") {
-    logger.warn(
-      { action },
-      "Cell materialization only supports 'create' action"
-    );
-    return;
+    throw unknownAction("cell", action);
   }
 
   // Idempotency: skip if the cell already exists (pg-boss may retry the job)
@@ -1132,8 +1208,7 @@ async function materializeLink(
   data: Record<string, unknown>
 ): Promise<void> {
   if (action !== "create") {
-    logger.warn({ action }, "Link materialization only supports 'create'");
-    return;
+    throw unknownAction("link", action);
   }
   const fromType = data.fromType as LinkEndpointType | undefined;
   const fromId = data.fromId as string | undefined;
@@ -1141,11 +1216,7 @@ async function materializeLink(
   const toId = data.toId as string | undefined;
   const linkType = data.linkType as LinkType | undefined;
   if (!fromType || !fromId || !toType || !toId || !linkType) {
-    logger.error(
-      { fromType, fromId, toType, toId, linkType },
-      "Link materialization missing required fields; skipping"
-    );
-    return;
+    throw incomplete("an end of the link, or its type");
   }
   const db = await getDb();
   await db
@@ -1179,8 +1250,7 @@ async function materializeRelation(
   data: Record<string, unknown>
 ): Promise<void> {
   if (action !== "create") {
-    logger.warn({ action }, "Relation materialization only supports 'create'");
-    return;
+    throw unknownAction("relation", action);
   }
   const id = data.id as string | undefined;
   const sourceEntityId = data.sourceEntityId as string | undefined;
@@ -1188,35 +1258,30 @@ async function materializeRelation(
   const type = data.type as string | undefined;
   // `relations.user_id` is NOT NULL — fall back to the job's author when the
   // proposal `data` omits it (the generic relations.create path doesn't stamp a
-  // userId). Skip (not throw) if no author can be resolved, so a malformed
-  // proposal can't poison-loop the materialize queue.
+  // userId). A malformed proposal is refused once.
   const author = (data.userId as string | undefined) ?? userId;
   if (!sourceEntityId || !targetEntityId || !type || !author) {
-    logger.error(
-      { id, sourceEntityId, targetEntityId, type, author },
-      "Relation materialization missing required fields; skipping"
-    );
-    return;
+    throw incomplete("an end of the relation, its type or its author");
   }
   // A generic relation proposal never mints the exposure edge (only the share
-  // door does). Skipped, not thrown, so it cannot poison-loop the queue.
+  // door does).
   if (type === EXPOSURE_GRANT_RELATION_TYPE) {
-    logger.error(
-      { id, sourceEntityId, targetEntityId, type },
-      "Relation materialization refused an exposure edge; skipping"
+    throw new NothingWrittenError(
+      "A share is made by the share door, never by a relation request",
+      "This was approved, but nothing was changed: a record is shared from the record itself, not with a relation.",
+      "validation"
     );
-    return;
   }
   // `blocks` / `depends_on` are THE dependency edge (`links` `blocked_by`)
   // since migration 0301; the api applies an approved one through the
   // dependency door (proposals catch-all executor). A raw relation row here
-  // would undo 0301 — refused, skipped (never thrown: no poison loop).
+  // would undo 0301.
   if (isRelationDependencyType(type)) {
-    logger.error(
-      { id, sourceEntityId, targetEntityId, type },
-      "Relation materialization refused a dependency slug (it is a links blocked_by edge); skipping"
+    throw new NothingWrittenError(
+      `'${type}' is a links blocked_by edge, not a relation row`,
+      APPROVED_REQUEST_UNKNOWN_SENTENCE,
+      "validation"
     );
-    return;
   }
   // D4/I3: read back the persisted inherited placement — a present-null
   // `resolvedWorkspaceId` (pod-wide edge, both endpoints pod-wide) beats the
@@ -1256,20 +1321,12 @@ async function materializeProjectMember(
   data: Record<string, unknown>
 ): Promise<void> {
   if (action !== "create") {
-    logger.warn(
-      { action },
-      "ProjectMember materialization only supports 'create'"
-    );
-    return;
+    throw unknownAction("projectMember", action);
   }
   const projectId = data.projectId as string | undefined;
   const userId = data.userId as string | undefined;
   if (!projectId || !userId) {
-    logger.error(
-      { projectId, userId },
-      "ProjectMember materialization missing required fields; skipping"
-    );
-    return;
+    throw incomplete("the project or the person");
   }
   const role = (data.role as "owner" | "editor" | "viewer") ?? "viewer";
   const db = await getDb();
@@ -1355,33 +1412,31 @@ async function materializeCommand(
   correlationId?: string
 ): Promise<void> {
   if (action !== "execute") {
-    logger.warn({ action }, "Unknown command action for materialization");
-    return;
+    throw unknownAction("command", action);
   }
 
   const command = data.command as string;
   if (!command) {
-    logger.error({ subjectId }, "No command in materialization payload");
-    return;
+    throw incomplete("the command");
   }
   // The operator switch and the one content check, again, right before the
   // shell (audit F1/F8): a pending command can be REVISED after filing, and
   // the switch can be turned off after it was filed. Nothing has run yet, so
   // refusing here is a clean no-op.
   if (!isPodShellAllowed(process.env, config.server.localMode === true)) {
-    logger.error(
-      { subjectId, correlationId },
-      "Approved command refused: running commands on the pod host is off"
+    throw new NothingWrittenError(
+      "Running commands on the pod host is off",
+      "This was approved, but the command was not run: running commands is turned off on this pod.",
+      "permission"
     );
-    return;
   }
   const refusal = commandPolicyRefusal(command);
   if (refusal) {
-    logger.error(
-      { subjectId, correlationId, refusal },
-      "Approved command refused by the command policy"
+    throw new NothingWrittenError(
+      `Refused by the command policy: ${refusal}`,
+      "This was approved, but the command was not run: this pod does not allow it.",
+      "permission"
     );
-    return;
   }
 
   const workingDir = validateWorkingDir(data.workingDir as string | undefined);

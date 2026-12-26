@@ -43,6 +43,7 @@ describe("deriveDecisionAsk — a decision is a choice", () => {
     ["another blocker", { ...decision, blockedReason: "credential" }],
     ["no blocker", { ...decision, blockedReason: undefined }],
     ["a credential param slot", { ...decision, kind: PARAM_SLOT_KIND }],
+    ["a free-text question (kind ask)", { ...decision, kind: "ask" }],
     [
       "a slot that already carries an ask",
       { ...decision, ask: { mode: "act" } as Ask },

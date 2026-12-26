@@ -462,6 +462,14 @@ export async function sweepGoalLoops(
     failed++;
     logger.error({ err }, "goal re-check failed; the next tick tries again");
   }
+  // A run carries a counted check nobody graded: its first count is the pod's.
+  try {
+    const { countUngradedChecks } = await import("./goal-first-count.js");
+    failed += (await countUngradedChecks()).failed;
+  } catch (err) {
+    failed++;
+    logger.error({ err }, "goal first count failed; the next tick tries again");
+  }
   // Goals graded while a goal's check counted one space only: counted again,
   // once each.
   try {

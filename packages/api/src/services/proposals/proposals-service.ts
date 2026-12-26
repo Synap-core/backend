@@ -1749,6 +1749,7 @@ async function validateRevisedOperations(
       workspaceId: proposals.workspaceId,
       subjectUserId: proposals.subjectUserId,
       createdBy: proposals.createdBy,
+      agentUserId: proposals.agentUserId,
       data: proposals.data,
     })
     .from(proposals)
@@ -1769,11 +1770,14 @@ async function validateRevisedOperations(
   }
   const { validateCompositeOperations } =
     await import("../capture-agent/submit-capture-graph.js");
+  const { draftingAgentOf } =
+    await import("./materialize-approved-document.js");
   return validateCompositeOperations(db, {
     operations: (candidate as { operations: never }).operations,
     userId: row.subjectUserId ?? row.createdBy ?? params.actorId ?? "",
     workspaceId:
       params.workspaceId !== undefined ? params.workspaceId : row.workspaceId,
+    agentUserId: draftingAgentOf(row.agentUserId, row.subjectUserId),
   });
 }
 

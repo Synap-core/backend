@@ -22,6 +22,17 @@ export type QualityFinding = {
   metric?: number;
 };
 
+/** A record folded into its note, as a reviewer reads it. */
+export type QualityFoldedRecord = {
+  title: string;
+  /** The file of its note. */
+  file: string;
+  /** The one condition that folded it, in plain words. */
+  reason: string;
+  /** The record its section gave instead, when there is one. */
+  keptTitle?: string;
+};
+
 export type ImportQualityReport = {
   /** 0–100 composite score (heuristic, not academic) */
   score: number;
@@ -94,6 +105,11 @@ export type ImportQualityReport = {
     byProject: Record<string, number>;
   };
   findings: QualityFinding[];
+  /**
+   * Every record folded into its note, none left out (the `folded-records`
+   * finding names the first ones only).
+   */
+  foldedRecords?: QualityFoldedRecord[];
   /** Ordered upgrade suggestions for the refuse→improve loop */
   nextUpgrades: string[];
 };
@@ -263,10 +279,29 @@ function isCreate(
 /** Why a record was folded into its note, in the review's words (`extractedFolded`). */
 const FOLD_REASON_LABELS: Record<string, string> = {
   "restates-note": "it restates the note",
-  "section-limit":
-    "another record of its section was kept, or its section is too short",
   "over-note-cap": "past the note's record limit",
 };
+
+/**
+ * The one condition that folded a record. Under "section-limit", a kept title
+ * says another record of its section was preferred; none says the section is
+ * too short to give any.
+ */
+function foldReason(f: {
+  reason: string;
+  keptTitle?: string;
+  keptPastCap?: boolean;
+}): string {
+  if (f.reason !== "section-limit")
+    return FOLD_REASON_LABELS[f.reason] ?? f.reason;
+  if (!f.keptTitle) return "its section is too short to give a record";
+  return f.keptPastCap
+    ? `its section gives one record, and "${f.keptTitle}" was preferred, itself past the note's record limit`
+    : `its section gives one record, and "${f.keptTitle}" was kept`;
+}
+
+/** A finding's message names this many; the rest are counted. */
+const LISTED_MAX = 20;
 
 /**
  * Build a quality report from a proposed import graph.
@@ -502,7 +537,7 @@ export function buildImportQualityReport(
 
   const integrity = input.integrity ?? null;
   const listed = (names: string[]) =>
-    `${names.slice(0, 20).join(", ")}${names.length > 20 ? ` and ${names.length - 20} more` : ""}`;
+    `${names.slice(0, LISTED_MAX).join(", ")}${names.length > LISTED_MAX ? ` and ${names.length - LISTED_MAX} more` : ""}`;
   if (integrity && integrity.lostBodies.length > 0) {
     findings.push({
       id: "lost-bodies",
@@ -594,7 +629,15 @@ export function buildImportQualityReport(
   // were lost in "34 record(s) restated their file's note").
   const folded = Array.isArray(stats.extractedFolded)
     ? stats.extractedFolded.filter(
-        (f): f is { title: string; file: string; reason: string } =>
+        (
+          f
+        ): f is {
+          title: string;
+          file: string;
+          reason: string;
+          keptTitle?: string;
+          keptPastCap?: boolean;
+        } =>
           typeof f === "object" &&
           f !== null &&
           typeof (f as { title?: unknown }).title === "string" &&
@@ -602,17 +645,21 @@ export function buildImportQualityReport(
           typeof (f as { reason?: unknown }).reason === "string"
       )
     : [];
-  if (folded.length > 0) {
+  const foldedRecords: QualityFoldedRecord[] = folded.map((f) => ({
+    title: f.title,
+    file: f.file,
+    reason: foldReason(f),
+    // Named as kept only when it is made.
+    ...(f.keptTitle && !f.keptPastCap ? { keptTitle: f.keptTitle } : {}),
+  }));
+  if (foldedRecords.length > 0) {
     findings.push({
       id: "folded-records",
       severity: "info",
-      message: `${folded.length} record(s) drawn out of notes were folded into their note: ${listed(
-        folded.map(
-          (f) =>
-            `"${f.title}" (${f.file}: ${FOLD_REASON_LABELS[f.reason] ?? f.reason})`
-        )
-      )}.`,
-      metric: folded.length,
+      message: `${foldedRecords.length} record(s) drawn out of notes were folded into their note: ${listed(
+        foldedRecords.map((f) => `"${f.title}" (${f.file}: ${f.reason})`)
+      )}.${foldedRecords.length > LISTED_MAX ? " This report's folded records list every one of them." : ""}`,
+      metric: foldedRecords.length,
     });
   }
 
@@ -773,6 +820,7 @@ export function buildImportQualityReport(
       byProject: homes.byProject,
     },
     findings,
+    ...(foldedRecords.length > 0 ? { foldedRecords } : {}),
     nextUpgrades,
   };
 }

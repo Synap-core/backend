@@ -967,6 +967,34 @@ function DoneWhen({
   );
 }
 
+/** What the judge is asked before a decision that carries their words. */
+const NOTE_ASKS = {
+  send_back: {
+    label: GOAL_VIEW_COPY.sendBackAsk,
+    decision: "changes_asked",
+    act: "Send back",
+    optional: false,
+  },
+  source: {
+    label: GOAL_VIEW_COPY.sourceAsk,
+    decision: "accepted",
+    act: "Accept",
+    optional: false,
+  },
+  own: {
+    label: GOAL_VIEW_COPY.acceptOwnAsk,
+    decision: "accepted",
+    act: "Accept",
+    optional: true,
+  },
+  take_back: {
+    label: GOAL_VIEW_COPY.takeBackOwnAsk,
+    decision: "changes_asked",
+    act: "Take back",
+    optional: false,
+  },
+} as const;
+
 function CriterionItem({
   row,
   onJudge,
@@ -1005,8 +1033,10 @@ function CriterionItem({
     [onStarting, key]
   );
   // The note the judge is writing: sending back (what should change) or
-  // accepting an outside decision (who or what decided it).
-  const [asking, setAsking] = useState<"send_back" | "source" | null>(null);
+  // accepting an outside decision (who or what decided it) or their own check
+  // (how they know, if they want to say), or taking that answer back (why).
+  const [asking, setAsking] = useState<keyof typeof NOTE_ASKS | null>(null);
+  const ask = asking && NOTE_ASKS[asking];
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const run = async (decision: "accepted" | "changes_asked", text?: string) => {
@@ -1070,6 +1100,9 @@ function CriterionItem({
           </button>
         )}
       </div>
+      {row.uncounted && (
+        <p className="text-[12.5px] text-foreground/80">{row.uncounted}</p>
+      )}
       {row.acceptance && (
         <p className="text-[12.5px] text-foreground/80">
           <span className="font-medium">{row.acceptance.label}</span>
@@ -1118,10 +1151,15 @@ function CriterionItem({
             onAcceptWithSource={
               row.acceptWithSource ? () => setAsking("source") : undefined
             }
+            onAcceptOwn={row.acceptOwn ? () => setAsking("own") : undefined}
           />
         </div>
       )}
-      {(row.judgeable || (row.acceptWithSource && !(work && open))) &&
+      {(row.judgeable ||
+        row.takeBackOwn ||
+        ((row.acceptWithSource || row.acceptOwn) &&
+          !steppedBack &&
+          !(work && open))) &&
         asking === null && (
           <div className="flex flex-wrap gap-2">
             {row.judgeable && (
@@ -1157,17 +1195,34 @@ function CriterionItem({
                 {GOAL_VIEW_COPY.acceptWithSource}
               </Button>
             )}
+            {row.acceptOwn && (
+              <Button
+                size="sm"
+                radius="md"
+                variant="flat"
+                onPress={() => setAsking("own")}
+              >
+                {GOAL_VIEW_COPY.acceptOwn}
+              </Button>
+            )}
+            {row.takeBackOwn && (
+              <Button
+                size="sm"
+                radius="md"
+                variant="light"
+                onPress={() => setAsking("take_back")}
+              >
+                {GOAL_VIEW_COPY.takeBackOwn}
+              </Button>
+            )}
           </div>
         )}
-      {asking && (
+      {ask && (
         <div className="flex flex-col gap-2">
           <Textarea
             minRows={1}
-            label={
-              asking === "send_back"
-                ? GOAL_VIEW_COPY.sendBackAsk
-                : GOAL_VIEW_COPY.sourceAsk
-            }
+            label={ask.label}
+            description={t("goal.note.readers")}
             value={note}
             onValueChange={setNote}
             autoFocus
@@ -1179,16 +1234,11 @@ function CriterionItem({
               {...(filled
                 ? { color: "primary" as const }
                 : { variant: "flat" as const })}
-              isDisabled={!note.trim()}
+              isDisabled={!ask.optional && !note.trim()}
               isLoading={busy}
-              onPress={() =>
-                void run(
-                  asking === "send_back" ? "changes_asked" : "accepted",
-                  note
-                )
-              }
+              onPress={() => void run(ask.decision, note)}
             >
-              {asking === "send_back" ? "Send back" : "Accept"}
+              {ask.act}
             </Button>
             <Button
               size="sm"
@@ -1272,6 +1322,7 @@ function DeclareDone({
     reason,
     replacementId: null,
   });
+  const uncounted = view.criteria.filter((c) => c.uncounted);
   const switchSide = () => {
     setEnding(bar.ending === "close" ? "drop" : "close");
     setPicked(null);
@@ -1288,6 +1339,16 @@ function DeclareDone({
             </p>
           ) : (
             <>
+              {/* A yes that no count backs any more is known before it ends. */}
+              {bar.ending === "close" && uncounted.length > 0 && (
+                <ul className="flex flex-col gap-1 text-[12.5px] text-foreground/80">
+                  {uncounted.map((c) => (
+                    <li key={c.key}>
+                      “{c.statement}” {c.uncounted}
+                    </li>
+                  ))}
+                </ul>
+              )}
               <RadioGroup
                 label={bar.legend}
                 value={picked ?? ""}

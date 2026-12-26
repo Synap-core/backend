@@ -66,6 +66,7 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
 import { slotKeyAt, slotRefAt } from "./slot-keys.js";
+import { askRevised } from "./ask-version.js";
 import {
   db,
   messages,
@@ -258,6 +259,8 @@ export interface OpenQuestion {
   confirmationId: string | null;
   /** The ask version the card shows (`roomPost.askVersion`; absent = 1). */
   askVersion: number;
+  /** The session holding its slot, when not the room's (`roomPost.askSessionId`). */
+  askSessionId?: string;
   timestamp: Date;
 }
 
@@ -316,6 +319,7 @@ export async function findOpenQuestion(
       slotLabel: meta.slotLabel ?? null,
       confirmationId: meta.confirmationId ?? null,
       askVersion: meta.askVersion ?? 1,
+      ...(meta.askSessionId ? { askSessionId: meta.askSessionId } : {}),
       timestamp: row.timestamp,
     };
   }
@@ -501,9 +505,42 @@ async function findRoomQuestion(
     slotLabel: meta.slotLabel ?? null,
     confirmationId: meta.confirmationId ?? null,
     askVersion: meta.askVersion ?? 1,
+    ...(meta.askSessionId ? { askSessionId: meta.askSessionId } : {}),
     timestamp: row.timestamp,
     meta,
   };
+}
+
+/**
+ * ONE agent question of a SESSION, by id or `Q-<id8>`: in its own room, or in
+ * a room its ask was asked in (`metadata.askRooms`). A question naming another
+ * session (`roomPost.askSessionId`) is that session's, wherever it sits.
+ */
+async function findSessionQuestion(
+  session: { id: string; channelId: string | null; metadata: unknown },
+  messageId: string
+): Promise<(OpenQuestion & { meta: RoomPostMeta }) | null> {
+  const asked = (session.metadata as { askRooms?: unknown } | null)?.askRooms;
+  const rooms = [
+    ...(session.channelId ? [session.channelId] : []),
+    ...(Array.isArray(asked)
+      ? asked.filter((r): r is string => typeof r === "string")
+      : []),
+  ];
+  for (const room of rooms) {
+    const found = await findRoomQuestion(
+      room,
+      QUESTION_SHORT_ID_RE.test(messageId)
+        ? ((await resolveQuestionShortId(room, messageId)) ?? "")
+        : messageId
+    );
+    if (!found) continue;
+    const mine = found.askSessionId
+      ? found.askSessionId === session.id
+      : room === session.channelId;
+    if (mine) return found;
+  }
+  return null;
 }
 
 // ── Who is woken ─────────────────────────────────────────────────────────────
@@ -1185,12 +1222,27 @@ export async function recordOwnerRoomReply(p: {
   wake: boolean;
 }): Promise<OwnerRoomReplyResult> {
   try {
-    const session = await resolveRoomSession(p.channelId);
+    const roomSession = await resolveRoomSession(p.channelId);
+    const question = await findOpenQuestion(p.channelId);
+    // A question asked outside its session's room is answered on THAT session,
+    // by a key that may answer its asks.
+    let session: { id: string; userId: string } | null = roomSession;
+    if (question?.askSessionId) {
+      const [held] = await db
+        .select({ id: focusSessions.id, userId: focusSessions.userId })
+        .from(focusSessions)
+        .where(eq(focusSessions.id, question.askSessionId))
+        .limit(1);
+      const denied = held
+        ? await grantWriteDenial(await answerGrantWrite(held.id))
+        : null;
+      if (held && !denied) session = held;
+      else if (!roomSession) return { status: "no_session" };
+    }
     if (!session) return { status: "no_session" };
     // v1: the OWNER only — see the module docblock (open AI-principal decision).
     if (session.userId !== p.userId) return { status: "not_owner" };
 
-    const question = await findOpenQuestion(p.channelId);
     // A redelivery of a refused reply: the card may show the new version by
     // now, which these words never saw.
     if (await wasRefusedAsRevised(p.channelId, p.messageId)) {
@@ -1586,7 +1638,7 @@ export async function answerSessionSlot(p: {
   // A decision slot stored without an ask answers its derived confirm.
   const ask = effectiveSlotAsk(slot);
   const seenAsk = askFingerprint(ask);
-  if (p.askVersion !== undefined && (slot.askVersion ?? 1) !== p.askVersion) {
+  if (askRevised(slot, p.askVersion)) {
     return { status: "ask_revised" };
   }
   if (p.askFingerprint !== undefined && p.askFingerprint !== seenAsk) {
@@ -1945,6 +1997,8 @@ export async function attestSessionSlot(p: {
    * before.
    */
   askFingerprint?: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }): Promise<AttestSessionSlotResult> {
   // The fingerprint is compared INSIDE the attest door's locked read.
   const attested = await attestExpectedOutput({
@@ -1952,6 +2006,7 @@ export async function attestSessionSlot(p: {
     userId: p.userId,
     expectedLabel: p.expectedLabel,
     askFingerprint: p.askFingerprint,
+    askVersion: p.askVersion,
   });
   if (attested.status !== "attested") return attested;
 
@@ -2037,6 +2092,8 @@ export async function notMineSessionSlot(p: {
   /** Owner floor AND the person handing it back. */
   userId: string;
   expectedLabel: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }): Promise<BlockExpectedOutputResult> {
   const session = await db.query.focusSessions.findFirst({
     where: and(
@@ -2602,6 +2659,7 @@ export async function relaySessionAnswer(p: {
       expectedOutputs: true,
       agentIds: true,
       workspaceId: true,
+      metadata: true,
     },
   });
   if (!session) return { status: "not_found" };
@@ -2613,15 +2671,7 @@ export async function relaySessionAnswer(p: {
   let question: OpenQuestion | null = null;
   let label = wantedLabel;
   if (p.messageId) {
-    const found = session.channelId
-      ? await findRoomQuestion(
-          session.channelId,
-          QUESTION_SHORT_ID_RE.test(p.messageId)
-            ? ((await resolveQuestionShortId(session.channelId, p.messageId)) ??
-                "")
-            : p.messageId
-        )
-      : null;
+    const found = await findSessionQuestion(session, p.messageId);
     if (!found) return { status: "no_such_question" };
     if (found.meta.answer || found.meta.closed || found.meta.pendingRelay) {
       return notOpen(found.meta.answer);
@@ -3104,6 +3154,7 @@ export async function correctRelayedAnswer(p: {
       expectedOutputs: true,
       workspaceId: true,
       status: true,
+      metadata: true,
     },
   });
   if (!session) return { status: "not_found" };
@@ -3239,8 +3290,8 @@ export async function correctRelayedAnswer(p: {
     if (!corrected) return { status: "no_relayed_answer" };
     reopenDecisionId = corrected.decisionId;
     result = corrected.done;
-  } else if (p.questionId && session.channelId) {
-    const found = await findRoomQuestion(session.channelId, p.questionId);
+  } else if (p.questionId) {
+    const found = await findSessionQuestion(session, p.questionId);
     const answer = found?.meta.answer;
     if (
       !found ||

@@ -42,17 +42,22 @@ import { grantReadClauseFor } from "./grant-read-hook.js";
 import {
   and,
   eq,
+  getTableName,
   inArray,
   isNotNull,
   isNull,
   or,
   sql as drizzleSql,
   type SQL,
+  type Table,
 } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "../client-pg.js";
+import { proposals } from "../schema/proposals.js";
+import { users } from "../schema/users.js";
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
 import { podReaderWhere } from "./pod-membership.js";
+import { podAdminWhere } from "./pod-role.js";
 import { membershipHolderIds } from "./owner-person.js";
 
 /**
@@ -71,7 +76,8 @@ export type WorkspaceLens = string | string[] | null | undefined;
  *     owns, OR
  *   - for a pod READER only (`podReaderWhere`: never a guest, never an unknown
  *     principal): rows where `workspaceIdColumn IS NULL` (pod-wide globals) and
- *     rows in a pod-visible / pod-joinable workspace.
+ *     rows in a pod-visible / pod-joinable workspace. A REQUEST in no space is
+ *     not such a global: `unplacedRequestVisibleWhere` says who it is for.
  *
  * The subquery is correlated at the database level — Postgres can optimise
  * it as a semi-join, so one round-trip serves arbitrarily many workspaces
@@ -153,6 +159,29 @@ export function podVisibleWorkspaceIds(userId: string) {
     .where(podVisibleWorkspaceWhere(userId));
 }
 
+/**
+ * WHO A REQUEST IN NO SPACE IS FOR: a pod admin, who made it, who it was made
+ * for, and the person of the agent that made it. The page of a request opens to the same people
+ * (`assertProposalVisibleTo`, @synap/api utils/proposal-visibility.ts); a
+ * parity test holds the two together. Says nothing about a request in a space.
+ */
+export function unplacedRequestVisibleWhere(userId: string): SQL {
+  const ownAgents = db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.createdByUserId, userId), eq(users.userType, "agent")));
+  return or(
+    podAdminWhere(userId),
+    eq(proposals.createdBy, userId),
+    eq(proposals.subjectUserId, userId),
+    // `created_by` holds the person or the agent, whichever door filed it.
+    inArray(proposals.agentUserId, ownAgents),
+    inArray(proposals.createdBy, ownAgents),
+    // Last: it unpacks the whole request.
+    drizzleSql`${proposals.data} ->> 'sourceId' = ${userId}`
+  )!;
+}
+
 export function userVisibleWhere(
   workspaceIdColumn: AnyPgColumn,
   userId: string
@@ -182,6 +211,16 @@ export function userVisibleWhere(
   // helper is also used on (entities/views/channels/automations); every stored
   // value is a valid uuid.
   const col = drizzleSql`${workspaceIdColumn}::uuid`;
+  // Requests have their own rule for "in no space", asked by every reader.
+  const table = workspaceIdColumn.table as Table | undefined;
+  if (table && getTableName(table) === getTableName(proposals)) {
+    return or(
+      inArray(col, memberWs),
+      inArray(col, ownedWs),
+      and(podReaderWhere(userId), inArray(col, podVisibleWs)),
+      and(isNull(workspaceIdColumn), unplacedRequestVisibleWhere(userId))
+    )!;
+  }
   // `or(...)` of non-null operands is non-null.
   return or(
     inArray(col, memberWs),
@@ -221,10 +260,9 @@ export function workspaceLensWhere(
   if (lens === undefined || (Array.isArray(lens) && lens.length === 0)) {
     return floor;
   }
-  // Globals-only is still the POD-LEVEL branch: a guest / unknown principal
-  // gets no pod-wide global rows through it either (see `userVisibleWhere`).
-  if (lens === null)
-    return and(isNull(workspaceIdColumn), podReaderWhere(userId))!;
+  // Globals-only narrows the floor like every lens: its pod-level branch
+  // (a pod reader; for a request, the people it is for) stays in force.
+  if (lens === null) return and(isNull(workspaceIdColumn), floor)!;
   // A SPECIFIC workspace (or set of workspaces) is selected → show THOSE
   // workspaces only; pod-wide globals do NOT bleed into a focused workspace
   // (product decision 2026-06-15). The exception is SUBSTRATE config (builtin

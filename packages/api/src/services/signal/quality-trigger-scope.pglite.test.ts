@@ -40,11 +40,11 @@ const run = (id: string, automationId: string, eventType: string, v: number) =>
 
 beforeAll(async () => {
   await h.client!.exec(`
-    create table workspaces (id uuid primary key, owner_id text, settings jsonb);
-    create table workspace_members (workspace_id uuid, user_id text);
+    create table workspaces (id uuid primary key, owner_id text, settings jsonb, system_slug text, archived_at timestamptz);
+    create table workspace_members (id uuid primary key, workspace_id uuid, user_id text, role text);
     -- The audience probes of the floor (Sites W2 S2): user-1 is a KNOWN,
     -- non-guest principal (a users row), so it reads pod-wide (NULL-workspace)
-    -- rows exactly as before; an id with no users row would read none.
+    -- rows; an id with no users row would read none. The proposal is user-1's.
     create table pod_members (user_id text, removed_at timestamptz);
     create table project_members (project_id uuid, user_id text, role text);
     create table users (id text primary key, user_type text, created_by_user_id text);
@@ -55,7 +55,8 @@ beforeAll(async () => {
       id uuid primary key, automation_id uuid, workspace_id uuid,
       trigger_payload jsonb, definition_snapshot jsonb, started_at timestamptz
     );
-    create table proposals (id uuid primary key default gen_random_uuid(), correlation_id uuid, workspace_id text);
+    create table proposals (id uuid primary key default gen_random_uuid(), correlation_id uuid, workspace_id text,
+      data jsonb, created_by text, agent_user_id text, subject_user_id text);
     insert into automations values
       ('${A_EXT}', 'channel extraction', 1), ('${A_CAP}', 'screenshot goal', 3),
       ('${A_HYD}', 'import goal', 1), ('${A_ENT}', 'entity follow-up', 1),
@@ -66,7 +67,7 @@ beforeAll(async () => {
       ${run("10000000-0000-4000-8000-00000000000c", A_HYD, "hydration.imported.completed", 1)},
       ${run("10000000-0000-4000-8000-00000000000d", A_ENT, "entity.create.completed", 1)},
       ${run("10000000-0000-4000-8000-00000000000e", A_CHM, "channel_message.created.completed", 1)};
-    insert into proposals (correlation_id, workspace_id) values ('${R_CAP}', null);
+    insert into proposals (correlation_id, workspace_id, created_by) values ('${R_CAP}', null, 'user-1');
   `);
 });
 

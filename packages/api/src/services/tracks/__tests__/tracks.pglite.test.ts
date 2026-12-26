@@ -2723,6 +2723,119 @@ describe("what a goal holds (W2) — content, derived marks, acceptance, the clo
     });
   });
 
+  it("a person's own check: the goal's judge answers it with no run, it stands, and the goal closes", async () => {
+    const id = await goal("Their own word", {
+      criteria: [
+        crit("ours"),
+        crit("client-confirmed", "human"),
+        crit("on-time", "human"),
+      ],
+    });
+    const say = (over: object = {}) =>
+      acceptGoalCriterion({
+        trackId: id,
+        criterionKey: "client-confirmed",
+        decision: "accepted",
+        actor: { ...human, signedIn: true },
+        ...over,
+      });
+    // Nobody else: not an agent, not a member who does not judge the goal.
+    await expect(say({ actor: agent })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await q(
+      `insert into track_participants (track_id, principal_kind, principal_id, role, decided_by) values ($1, 'person', $2, 'judge', $3)`,
+      [id, STRANGER, USER]
+    );
+    await expect(say()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await q(
+      `delete from track_participants where track_id = $1 and role = 'judge'`,
+      [id]
+    );
+    // Nor for a check something else decides.
+    await expect(say({ criterionKey: "ours" })).rejects.toMatchObject({
+      message: expect.stringMatching(/Nothing claims/),
+    });
+
+    // Nor by a key of theirs: the person answers it themselves, signed in.
+    await expect(say({ actor: human })).rejects.toMatchObject({
+      message: expect.stringMatching(/signed in, on the goal's page/),
+    });
+
+    await expect(say({ note: "Her mail of 3 Dec" })).resolves.toMatchObject({
+      status: "updated",
+    });
+    await say({ criterionKey: "on-time" });
+    const of = async (key: string) =>
+      (await view(id)).criteria.find((c) => c.key === key)!;
+    expect(await of("client-confirmed")).toMatchObject({
+      mark: "met",
+      acceptance: { decision: "accepted", by: USER, note: "Her mail of 3 Dec" },
+    });
+    expect(await of("on-time")).toMatchObject({ mark: "met" });
+
+    // A run that carries it later and is not graded by a person changes nothing.
+    const run = await fileSession(id, {
+      status: "closed",
+      keys: [crit("ours"), crit("client-confirmed", "human")],
+    });
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await grade(
+      run,
+      "client-confirmed",
+      "unmeasured",
+      "judge",
+      "model-x",
+      later
+    );
+    expect((await of("client-confirmed")).mark).toBe("met");
+
+    // Taken back, with why: open again, and answered again.
+    await expect(say({ decision: "changes_asked" })).rejects.toMatchObject({
+      message: expect.stringMatching(/needs a note/),
+    });
+    await say({ decision: "changes_asked", note: "She meant the first draft" });
+    expect(await of("client-confirmed")).toMatchObject({
+      acceptanceState: "changes_asked",
+      acceptance: { note: "She meant the first draft" },
+    });
+    expect((await of("client-confirmed")).mark).not.toBe("met");
+
+    // Every other check met, and this answer last: the goal waits for its
+    // verdict, it does not close by itself.
+    await grade(run, "ours", "pass", "judge", "model-x", later);
+    await say({ criterionKey: "ours" });
+    await say();
+    const all = await view(id);
+    expect(all.criteria.map((c) => c.mark)).toEqual(["met", "met", "met"]);
+    expect(all).toMatchObject({ status: "active", verdict: null });
+    await expect(
+      setTrackStatus({
+        trackId: id,
+        status: "completed",
+        verdict: "met",
+        actor: human,
+      })
+    ).resolves.toMatchObject({ status: "updated" });
+  });
+
+  it("a person's own check of a weekly goal still waits for a run", async () => {
+    const id = await goal("Every week", {
+      workKind: "operation",
+      criteria: [crit("ours"), crit("felt-right", "human")],
+    });
+    await expect(
+      acceptGoalCriterion({
+        trackId: id,
+        criterionKey: "felt-right",
+        decision: "accepted",
+        actor: { ...human, signedIn: true },
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringMatching(/Nothing claims/),
+    });
+  });
+
   it("F2 — a person's pass accepts only when it is the judge's; anyone else's is a claim", async () => {
     const id = await goal("Delegate grades", {
       criteria: [crit("copy", "human"), crit("legal", "human")],

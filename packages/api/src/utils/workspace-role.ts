@@ -212,6 +212,52 @@ export async function assertMayManageMember(args: {
 }
 
 /**
+ * Who brings people into a space: its owners and admins, whether they add a
+ * member or send an invite. Called by both doors, so the two cannot disagree;
+ * an approved request is asked as its approver. Throws FORBIDDEN; a failed
+ * read throws.
+ */
+export async function assertMayAddPeople(args: {
+  actorId: string;
+  workspaceId: string;
+}): Promise<void> {
+  const actor = await getWorkspaceMembership(
+    db,
+    args.workspaceId,
+    args.actorId
+  );
+  if (!isSpaceManageRole(actor?.role)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only the space's owners and admins can add people to it.",
+    });
+  }
+}
+
+/**
+ * The owner's seat of a space is given by an owner of it, and nobody else: a
+ * member who may add people must not make an owner out of one. Called by the
+ * door that can name that role, next to the guards here; the others (a change
+ * of role, an invite) do not offer it. Throws FORBIDDEN; a failed read throws.
+ */
+export async function assertMayGiveOwnerSeat(args: {
+  actorId: string;
+  workspaceId: string;
+}): Promise<void> {
+  const actor = await getWorkspaceMembership(
+    db,
+    args.workspaceId,
+    args.actorId
+  );
+  if (actor?.role !== "owner") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only an owner of the space can add another owner.",
+    });
+  }
+}
+
+/**
  * In the `pod-admin` system space, only the pod's OWNER changes a role or
  * removes a member (founder, 15 Dec 2026): a role there IS pod admin, so an
  * admin who could grant or remove it would hand out or take away the pod

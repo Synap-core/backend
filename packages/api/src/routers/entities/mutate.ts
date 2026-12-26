@@ -58,14 +58,19 @@ import { auditLog } from "../../utils/audit-log.js";
 import { unmodeledOfPatch } from "../hub-protocol/update-write-receipt.js";
 import { assertKeyMayWrite } from "../../utils/assert-key-may-write.js";
 import {
+  isCorrection,
   isOwnRecord,
   mayDecideOnRecord,
   maySetOptOut,
   ownerDecidesError,
+  ownerKeepsMessage,
   personNameOf,
   podRoleMay,
   reachedForOptOut,
+  spaceToWorkFrom,
+  workedOnWhere,
 } from "../../utils/record-write-rule.js";
+import { readOnlyRecordReason } from "../../utils/read-only-words.js";
 import {
   isReachFieldPatch,
   reachFieldGrantSpace,
@@ -283,13 +288,15 @@ export const mutateProcs = {
         where: and(
           eq(entities.id, input.id),
           isNull(entities.deletedAt),
-          // An opt-out is noted wherever they reach the person and may edit.
-          isDoNotContactSetWrite(input)
-            ? or(
-                entityWriteVisibleWhere(ctx.userId),
-                reachedForOptOut(ctx.userId)
-              )
-            : entityWriteVisibleWhere(ctx.userId)
+          or(
+            entityWriteVisibleWhere(ctx.userId),
+            // A lead or a client, from a space that uses it.
+            await workedOnWhere(ctx.userId, "record.correct"),
+            // An opt-out is noted wherever they reach the person and may edit.
+            isDoNotContactSetWrite(input)
+              ? reachedForOptOut(ctx.userId)
+              : undefined
+          )
         ),
         columns: {
           id: true,
@@ -304,6 +311,9 @@ export const mutateProcs = {
         },
       });
       if (!existing) {
+        const readOnly = await readOnlyRecordReason(input.id, ctx.userId);
+        if (readOnly)
+          throw new TRPCError({ code: "FORBIDDEN", message: readOnly });
         throw new TRPCError({
           code: "NOT_FOUND",
           message: `Entity not found: ${input.id}`,
@@ -518,8 +528,24 @@ export const mutateProcs = {
         : "record.change";
       const byRole =
         ownersOnly && !notesOptOut && (await podRoleMay(ctx.userId, act));
-      if (ownersOnly && !notesOptOut && !byRole)
+      // A lead or a client is corrected from a space that uses it, and that
+      // space decides. The rest of it stays its owner's.
+      const workedFrom =
+        ownersOnly && !notesOptOut && !byRole
+          ? await spaceToWorkFrom(
+              existing.id,
+              ctx.userId,
+              "record.correct",
+              ctx.workspaceId ?? null
+            )
+          : null;
+      if (ownersOnly && !notesOptOut && !byRole && !workedFrom)
         throw await ownerDecidesError(existing, ctx.userId);
+      if (workedFrom && !isCorrection(input))
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: await ownerKeepsMessage(existing, ctx.userId),
+        });
       if (
         lifecycleSlug &&
         input.properties &&
@@ -714,7 +740,7 @@ export const mutateProcs = {
         (reachPatch && reachSpace !== null) ||
         appOrAgentChangesOptOut ||
         // Allowed by a role, an AI still asks its person.
-        (byRole && isAiWriteRequest(input)) ||
+        ((byRole || workedFrom !== null) && isAiWriteRequest(input)) ||
         (input.forcePropose === true && !notesOptOut);
 
       // A promotion to pod-wide lands the row pod-wide: the key's grant must
@@ -742,11 +768,13 @@ export const mutateProcs = {
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
         agentUserId: input.agentUserId,
-        workspaceId: reachSpace ?? (notesOptOut ? null : permWorkspaceId),
+        workspaceId:
+          reachSpace ?? workedFrom ?? (notesOptOut ? null : permWorkspaceId),
         // The key's grant is checked on the row's own workspace: a pod-wide
         // entity is pod-scope, never the caller's lens (S7); a reach-field
-        // patch in the space whose role reaches it (above).
-        grantWorkspaceId: reachSpace ?? existing.workspaceId ?? null,
+        // patch in the space whose role reaches it (above), a lead or client
+        // corrected by somebody else in the space they work on it from.
+        grantWorkspaceId: reachSpace ?? existing.workspaceId ?? workedFrom,
         subjectType: "entity",
         action: "update",
         source: input.source,
@@ -950,7 +978,7 @@ export const mutateProcs = {
           // Granted above in the record's own space (`permWorkspaceId`).
           {
             spaceId: existing.workspaceId,
-            ...(own || notesOptOut || byRole
+            ...(own || notesOptOut || byRole || workedFrom
               ? { ofOwner: existing.userId }
               : {}),
           }

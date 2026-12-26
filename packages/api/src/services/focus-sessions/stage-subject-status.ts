@@ -17,6 +17,9 @@
  *    role) declares no lifecycle. A process that names none follows the
  *    declared lifecycle — `loadSessionProcess` resolves it, once, for every
  *    reader (finding bfae3b84);
+ *  - the subject is not of the kind the process runs on (`not_its_kind`): a
+ *    playbook that does not require its record can be started on another one,
+ *    whose status is not this process's to move;
  *  - the subject ALREADY holds the value (`already_set`).
  * A caller's reply carries the outcome as `subjectMove`
  * ({@link reportedSubjectMove}) whenever the stage asked for a move.
@@ -104,7 +107,10 @@ import {
 } from "@synap-core/types/vocabulary";
 // The ONE reader of a session's process definition — shared with the reverse
 // half in @synap/jobs (`process-sync.ts`).
-import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
+import {
+  loadSessionProcess,
+  type SessionProcess,
+} from "@synap/jobs/utils/session-process.js";
 import {
   readCriteria,
   resolveStageGate,
@@ -145,6 +151,7 @@ export type StageSubjectStatusOutcome =
       reason:
         | "no_subject"
         | "no_status_property"
+        | "not_its_kind"
         | "stage_has_no_subject_status"
         | "stage_has_no_on_approved"
         | "already_set"
@@ -396,6 +403,17 @@ export function moveHoldSentence(input: {
   }`;
 }
 
+/** The subject is of another kind: its status is not this process's to move. */
+function notItsKind(proc: SessionProcess): StageSubjectStatusOutcome {
+  const noun = (slug: string | null | undefined) =>
+    (resolveObjectNoun(slug) || "record").toLowerCase();
+  return {
+    status: "skipped",
+    reason: "not_its_kind",
+    say: `This record is not of the kind the playbook works on (it is of kind "${noun(proc.offKind?.is)}", the playbook works on "${noun(proc.profileSlug)}"), so its steps do not move its status.`,
+  };
+}
+
 /**
  * Write the entered stage's `subjectStatus` onto the session's subject, through
  * the governed entity-update door. See the header for every skip.
@@ -457,6 +475,7 @@ export async function writeStageSubjectStatus(input: {
         : null;
     if (!value)
       return { status: "skipped", reason: "stage_has_no_subject_status" };
+    if (proc.offKind) return notItsKind(proc);
     // The stage asks for a value, but the process names no status property
     // and its subject kind declares no lifecycle (`loadSessionProcess`
     // resolves the declared one): nothing to write it on.
@@ -532,6 +551,12 @@ export async function writeBirthStageSubjectStatus(
       sessionId: session.id,
       playbookId: session.playbookId,
     });
+    // Said once, at the start, whichever step would have moved it.
+    if (
+      proc?.offKind &&
+      proc.stages.some((s) => s?.subjectStatus?.trim() || stageOnApproved(s))
+    )
+      return notItsKind(proc);
     const stage = proc?.stages.find((s) => s?.key === input.toStage);
     if (stage && resolveStageGate(stage)) return undefined;
   } catch (err) {
@@ -613,6 +638,7 @@ export async function writeStageReachedStatus(input: {
     const value = stageOnApproved(stage);
     if (!value)
       return { status: "skipped", reason: "stage_has_no_on_approved" };
+    if (proc.offKind) return notItsKind(proc);
     if (!proc.statusProperty)
       return { status: "skipped", reason: "no_status_property" };
     const why =

@@ -133,9 +133,9 @@ beforeAll(async () => {
     [P_POD_WIDE, null],
   ] as const) {
     await q(
-      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
-       values ($1, $2, 'pending', 'focus_session.approve_stage', 'focus_session', $3, '{}'::jsonb, now(), now())`,
-      [id, ws, randomUUID()]
+      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id, created_at, updated_at)
+       values ($1, $2, 'pending', 'focus_session.approve_stage', 'focus_session', $3, '{}'::jsonb, $4, $4, now(), now())`,
+      [id, ws, randomUUID(), ME]
     );
   }
 }, 120_000);

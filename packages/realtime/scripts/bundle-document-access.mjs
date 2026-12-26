@@ -35,7 +35,7 @@ for (const name of ["document-access", "access-door"]) {
     bundle: true,
     platform: "node",
     format: "esm",
-    target: "node20",
+    target: "node22",
     metafile: true,
     logLevel: "warning",
     // Every bare import stays external; the checks below prove each is a

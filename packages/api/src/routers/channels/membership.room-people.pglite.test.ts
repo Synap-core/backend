@@ -191,6 +191,14 @@ beforeEach(async () => {
 });
 
 describe("chat.addRoomMember", () => {
+  it("an owner who set no name: the notification says Member, never their address", async () => {
+    await client.query(`update users set name = null where id = 'owner'`);
+    const room = await sessionRoom(WS);
+    await caller("owner").add({ channelId: room, userId: "member" });
+    expect(holder.notified).toHaveLength(1);
+    expect(holder.notified[0]!.data).toMatchObject({ inviterName: "Member" });
+  });
+
   it("the owner adds a workspace member: enrolled as a HUMAN member and notified", async () => {
     const room = await sessionRoom(WS);
     const res = await caller("owner").add({

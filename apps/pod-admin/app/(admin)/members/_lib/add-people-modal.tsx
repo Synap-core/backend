@@ -32,7 +32,7 @@ const ROLE_OPTIONS: Array<{
   {
     key: "admin",
     label: "Admin",
-    hint: "Full access, can sign in to the Pod Console",
+    hint: "Full access in the spaces they join",
   },
   { key: "editor", label: "Editor", hint: "Can read and write content" },
   { key: "viewer", label: "Viewer", hint: "Read-only access" },

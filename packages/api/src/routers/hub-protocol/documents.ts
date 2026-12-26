@@ -63,6 +63,10 @@ import { DocumentPatchOpsSchema } from "../../services/document-patch/patch-ops.
 import { materializeAskDefinitions } from "../../services/document-patch/materialize-asks.js";
 import { askNudgeFor } from "../../services/document-patch/ask-nudge.js";
 import {
+  documentHomeFor,
+  onceApproved,
+} from "../../services/document-home/document-home.js";
+import {
   podDocumentScopeFloor,
   resolveDocumentScopeFields,
 } from "../../services/document-scope/document-scope.js";
@@ -141,7 +145,13 @@ export const documentsRouter = router({
     .input(
       z.object({
         userId: z.string(),
+        /**
+         * The space the caller NAMED; null = kept without one on purpose.
+         * Absent = where an AI's document goes by itself (`document-home.ts`).
+         */
         workspaceId: z.string().uuid().nullable().optional(),
+        /** The caller's focus: used only when neither it nor the session says. */
+        focusWorkspaceId: z.string().uuid().optional(),
         title: z.string().min(1),
         content: z.string().default(""),
         type: z
@@ -275,6 +285,14 @@ export const documentsRouter = router({
       const userId = ctx.userId!;
       const actingAgent = await actingAgentUserId(ctx, input.agentUserId);
       const agentUserId = actingAgent ?? userId;
+      const home = await documentHomeFor({
+        userId,
+        agentUserId: actingAgent,
+        named: input.workspaceId,
+        sessionId: ctx.sessionId,
+        focus: input.focusWorkspaceId,
+      });
+      input.workspaceId = home.workspaceId;
       // The page placed as a cell (`placeAs`), once the page exists: under an
       // id reserved HERE (a caller's `cellId` is ignored), or the cell that
       // already places this page. `placeHtmlPage` refuses any page but the
@@ -484,7 +502,16 @@ export const documentsRouter = router({
         normalizeDocumentType(input.type, "markdown") === "markdown"
           ? askNudgeFor([input.content ?? ""])
           : null;
+      const waitsForSpace =
+        "proposalId" in perm && home.fromSession
+          ? " It waits for a yes: that space's rules decide what an AI may write there. With `workspaceId: null` it is kept for the person alone, under the pod's own rules."
+          : "";
       const receiptWarnings = {
+        ...(home.said
+          ? {
+              storedIn: `${"proposalId" in perm ? onceApproved(home.said) : home.said}${waitsForSpace}`,
+            }
+          : {}),
         ...(warnings.length > 0 ? { warnings } : {}),
         ...(nudge ? { nudge } : {}),
       };

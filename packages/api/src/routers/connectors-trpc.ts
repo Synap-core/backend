@@ -265,12 +265,14 @@ async function resolveConnectAnswerFor(
     sessionId: string;
     expectedLabel: string;
     askFingerprint: string;
+    askVersion?: number;
     providerId?: string;
   }
 ): Promise<{
   sessionId: string;
   expectedLabel: string;
   askFingerprint: string;
+  askVersion?: number;
   providerId: string;
 }> {
   if (ctx.agentUserId) {
@@ -285,6 +287,7 @@ async function resolveConnectAnswerFor(
     userId: ctx.userId,
     expectedLabel: input.expectedLabel,
     askFingerprint: input.askFingerprint,
+    askVersion: input.askVersion,
   });
   if ("status" in owed) {
     throw new TRPCError(
@@ -322,6 +325,7 @@ async function resolveConnectAnswerFor(
     sessionId: owed.session.id,
     expectedLabel: owed.expectedLabel,
     askFingerprint: owed.askFingerprint,
+    ...(input.askVersion !== undefined ? { askVersion: input.askVersion } : {}),
     providerId: match.uniqueKey,
   };
 }
@@ -680,6 +684,8 @@ export const connectorsRouter = router({
               expectedLabel: z.string().min(1).max(500),
               /** `askFingerprint(ask)` of the ask the person is answering. */
               askFingerprint: z.string().min(1).max(64),
+              /** The `askVersion` of that ask (absent on the slot = 1). */
+              askVersion: z.number().int().positive().optional(),
             })
             .optional(),
         })
@@ -795,6 +801,7 @@ export const connectorsRouter = router({
           label: answerFor.expectedLabel,
           provider: answerFor.providerId,
           askFingerprint: answerFor.askFingerprint,
+          askVersion: answerFor.askVersion,
         });
       }
       return {

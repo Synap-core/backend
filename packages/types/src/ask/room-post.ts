@@ -71,6 +71,11 @@ export interface RoomPostMeta {
    * matching a card to its slot prefers it and falls back to `slotLabel`.
    */
   slotKey?: string;
+  /**
+   * The session holding the slot, when it is NOT the room's own: a question
+   * asked in a room of no session (or of an ended one). Absent: the room's.
+   */
+  askSessionId?: string;
   /** The version of the ask this card shows. Absent = 1. */
   askVersion?: number;
   /**

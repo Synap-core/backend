@@ -33,6 +33,7 @@
 import { TRPCError } from "@trpc/server";
 import type {
   DuplicateCheck,
+  PlaceDouble,
   PlanProjectEvidence,
 } from "@synap-core/types/proposals";
 import { findDuplicateCandidates } from "../duplicates/find-duplicate-candidates.js";
@@ -66,6 +67,7 @@ import {
   resolveProjectHomeChange,
   stampProjectHomeUse,
 } from "./project-home.js";
+import { projectDoublesSpace } from "./place-double.js";
 import { setProjectWorkspaceMembershipGoverned } from "./project-workspace-membership.js";
 import {
   assertNameFreeUnderParent,
@@ -114,6 +116,11 @@ export interface CreateProjectGovernedInput {
   settings?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
   evidenceEntityIds?: string[];
+  /**
+   * The agent whose plan a person approved. Provenance only: the approval is
+   * the decision, so no guardrail and no gate reads it.
+   */
+  askedByAgentUserId?: string | null;
   source?: string;
   reasoning?: string;
   /**
@@ -154,6 +161,8 @@ export type CreateProjectGovernedOutcome =
       reviewPath?: string;
       reviewUrl?: string;
       duplicateCheck?: DuplicateCheck;
+      /** The space it is the twin of. */
+      doubles?: PlaceDouble;
     }
   | {
       status: "created";
@@ -164,6 +173,8 @@ export type CreateProjectGovernedOutcome =
       subjectBound?: boolean;
       /** Present ONLY when used spaces were requested — one entry each. */
       usedWorkspaces?: UsedWorkspaceOutcome[];
+      /** The space it is the twin of: said, never refused. */
+      doubles?: PlaceDouble;
     };
 
 /**
@@ -316,6 +327,16 @@ export async function createProjectGoverned(
     // refuses (B2a): the create is FILED for review, with "looks like X".
   }
 
+  // The twin of a space, whoever asks. An agent's waits for a person, who is
+  // told on the card (`placeDoublesOfPage`, asked for whoever looks); a person's
+  // own goes through and the reply says it. Never stored on the request.
+  const doubles = await projectDoublesSpace(db, {
+    userId,
+    name,
+    spaceIds: [workspaceId, ...usedWorkspaceIds],
+    evidenceIds: input.evidenceEntityIds,
+  });
+
   // 3. Governance. The FULL create payload rides the proposal: the
   // `project/create` executor replays it, and a reviewer cannot judge a create
   // they are shown only the name of. `!== undefined`, not truthiness — an
@@ -329,7 +350,9 @@ export async function createProjectGoverned(
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.source ? { source: input.source } : {}),
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
-    ...(evidence?.belowAgentFloor ? { forcePropose: true } : {}),
+    ...(evidence?.belowAgentFloor || (isAgent && doubles)
+      ? { forcePropose: true }
+      : {}),
     ...(duplicateCheck
       ? {
           duplicateCheck,
@@ -375,6 +398,7 @@ export async function createProjectGoverned(
       ...(duplicateCheck && duplicateCheck.status !== "clear"
         ? { duplicateCheck }
         : {}),
+      ...(doubles ? { doubles } : {}),
     };
   }
 
@@ -382,6 +406,7 @@ export async function createProjectGoverned(
   const written = await writeGovernedProject(db, {
     userId,
     agentUserId,
+    askedByAgentUserId: input.askedByAgentUserId,
     workspaceId,
     door: input.door,
     name,
@@ -425,7 +450,8 @@ export async function createProjectGoverned(
       userId,
     });
   }
-  if (usedWorkspaceIds.length === 0) return written;
+  const said = doubles ? { doubles } : {};
+  if (usedWorkspaceIds.length === 0) return { ...written, ...said };
   const usedWorkspaces: UsedWorkspaceOutcome[] = [];
   for (const usedId of usedWorkspaceIds) {
     try {
@@ -454,12 +480,13 @@ export async function createProjectGoverned(
       });
     }
   }
-  return { ...written, usedWorkspaces };
+  return { ...written, ...said, usedWorkspaces };
 }
 
 export interface WriteGovernedProjectInput {
   userId: string;
   agentUserId?: string;
+  askedByAgentUserId?: string | null;
   workspaceId: string | null;
   door: CreateProjectGovernedInput["door"];
   name: string;
@@ -539,7 +566,7 @@ export async function writeGovernedProject<T = undefined>(
         workspaceId,
         provenance: buildProjectProvenance({
           door: input.door,
-          agentUserId: input.agentUserId,
+          agentUserId: input.agentUserId ?? input.askedByAgentUserId,
           evidenceEntityIds: input.evidenceEntityIds,
         }),
       },

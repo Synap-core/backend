@@ -1016,12 +1016,21 @@ describe("H1 — who may sign in to an app (owner, or anyone when the owner is a
     });
     // Its owner signs in, and the screen says who registered it.
     const mine = await getOAuthConsentContext(p, MEMBER);
-    expect(mine.appSignIn?.registeredBy).toBe("member@x");
+    expect(mine.appSignIn?.registeredBy).toBe("a member of this pod");
   });
 
   it("the consent page names who registered an admin's app", async () => {
     const ctx = await getOAuthConsentContext(params(), MEMBER);
-    expect(ctx.appSignIn?.registeredBy).toBe("owner@x");
+    // They set no name: their address is not shown to the member signing in.
+    expect(ctx.appSignIn?.registeredBy).toBe("a member of this pod");
+    await h.client!.query(`update users set name = 'Olive' where id = $1`, [
+      OWNER,
+    ]);
+    const named = await getOAuthConsentContext(params(), MEMBER);
+    expect(named.appSignIn?.registeredBy).toBe("Olive");
+    await h.client!.query(`update users set name = null where id = $1`, [
+      OWNER,
+    ]);
   });
 
   it("an owner who stops being a pod admin: a member's live token stops; the owner's own does not", async () => {

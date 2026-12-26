@@ -977,6 +977,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.packageNoun.template.other": "Modèles",
   "vocabulary.packageNoun.pack.one": "Pack",
   "vocabulary.packageNoun.pack.other": "Packs",
+  "vocabulary.place.wholeCompany": "Toute votre entreprise",
   "vocabulary.grant.packageInstall":
     "Ajouter des packs et des modèles à votre pod",
   "vocabulary.needsYou.count.uncurated":

@@ -217,8 +217,9 @@ beforeAll(async () => {
   await q(
     `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active)
      values ($1, 'lead', 'Lead', 'system', 'role', 'pod', true),
-            ($2, 'person', 'Person', 'system', 'kind', 'pod', true)`,
-    [LEAD, PERSON_KIND]
+            ($2, 'person', 'Person', 'system', 'kind', 'pod', true),
+            ($3, 'supplier', 'Supplier', 'system', 'role', 'pod', true)`,
+    [LEAD, PERSON_KIND, randomUUID()]
   );
   for (const [user, role] of [
     [OWNER, "editor"],
@@ -500,11 +501,14 @@ describe("a pod-wide record stays its owner's", () => {
     expect(await rowOf(id)).toEqual({ ...CHANGED, workspace_id: null });
   });
 
-  it("a member of its home space does not find it to change", async () => {
+  it("a member of its home space reads it, and is told whose it is to change", async () => {
     const id = await invoice(null);
     await expect(
       (await as(EDITOR)).update({ id, ...change })
-    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("Only Olive can change this record"),
+    });
     expect(await rowOf(id)).toEqual({ ...AS_MADE, workspace_id: null });
   });
 
@@ -595,13 +599,28 @@ describe("a record kept in no space, filed in a shared project", () => {
   it("an editor of the project adds a role to it, a viewer does not", async () => {
     const id = await filed();
     await expect(
-      (await as(VIEWER)).attachFacet({ entityId: id, profileSlug: "lead" })
+      (await as(VIEWER)).attachFacet({ entityId: id, profileSlug: "supplier" })
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message: expect.stringContaining("somebody who may edit a project"),
     });
     expect(await rolesOf(id)).toHaveLength(0);
-    await (await as(EDITOR)).attachFacet({ entityId: id, profileSlug: "lead" });
+    await (
+      await as(EDITOR)
+    ).attachFacet({ entityId: id, profileSlug: "supplier" });
+    expect(await rolesOf(id)).toHaveLength(1);
+  });
+
+  it("only its owner makes it a lead", async () => {
+    const id = await filed();
+    const lead = { entityId: id, profileSlug: "lead" };
+    await expect((await as(EDITOR)).attachFacet(lead)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message:
+        "Only Olive can make this record a lead or a client. Ask them. Nothing was changed.",
+    });
+    expect(await rolesOf(id)).toHaveLength(0);
+    await (await as(OWNER)).attachFacet(lead);
     expect(await rolesOf(id)).toHaveLength(1);
   });
 

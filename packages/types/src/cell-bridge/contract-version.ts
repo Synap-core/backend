@@ -495,5 +495,9 @@
  *      typed `ANSWER_TOO_LARGE` (`CELL_BRIDGE_ERROR_CODES`). A bundle that reads either needs
  *      60; an older pod refuses them, so it holds the bundle. (Renumbered
  *      from 57: 57, 58 and 59 landed first.)
+ *  61  the relation types in a frame: the read `relations.types` (no params:
+ *      `relations.listTypes`' answer), what a board's frame offers when an
+ *      arrow between two records is saved as a relation. A bundle that reads
+ *      it needs 61; a pod on 60 refuses it, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 60;
+export const CELL_BRIDGE_CONTRACT_VERSION = 61;

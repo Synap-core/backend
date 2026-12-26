@@ -14,6 +14,8 @@ import { ambientCatalogLocale } from "../i18n/ambient.js";
 import { createT, type Catalog, type Locale } from "../i18n/index.js";
 
 export const en = {
+  /** The judge took their own answer back: it does not hold yet. */
+  "goal.criterion.notYet": "Not yet",
   /** Who works a criterion (`servedBy`), read and empty: no open session serves it. */
   "goal.criterion.servedBy.nobody": "Nobody on it",
   /** Who works a criterion, more than one session: the first one's title and how many more. */
@@ -24,15 +26,25 @@ export const en = {
   /** The same, when what the run checked is not known or not shown. */
   "goal.criterion.claim.otherCheckUnknown":
     "Passed another check than the one asked here.",
+  /** A yes stands, and the last count could not be made: the viewer's own yes, or someone's. The reason follows a colon. */
+  "goal.criterion.uncounted.yours":
+    "You accepted this; it could not be counted on {day}",
+  "goal.criterion.uncounted.accepted":
+    "Accepted; it could not be counted on {day}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "goal.criterion.notYet": "Pas encore",
   "goal.criterion.servedBy.nobody": "Personne dessus",
   "goal.criterion.servedBy.more": "{title} +{more}",
   "goal.criterion.claim.otherCheck":
     "A réussi « {checked} », mais ce critère demande « {asked} ». N'acceptez que s'il y répond aussi.",
   "goal.criterion.claim.otherCheckUnknown":
     "Une autre vérification que celle demandée ici a réussi.",
+  "goal.criterion.uncounted.yours":
+    "Vous l'avez accepté ; il n'a pas pu être compté le {day}",
+  "goal.criterion.uncounted.accepted":
+    "Accepté ; il n'a pas pu être compté le {day}",
 };
 
 /** The goal model's catalogs, for a surface that composes its own translator. */

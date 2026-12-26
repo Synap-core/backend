@@ -539,6 +539,8 @@ describe("the read allowlist", () => {
         "intelligence.commands",
         "ask.answer",
         "relations.from",
+        // Frame contract 61.
+        "relations.types",
         "events.window",
         "entities.window",
         "chat.channel",

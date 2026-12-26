@@ -14,7 +14,7 @@ import { protectedProcedure } from "../../trpc.js";
 import { getPodCallback } from "../../utils/pod-callback.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 
-import { aiRateLimitMiddleware } from "../../middleware/ai-rate-limit.js";
+import { aiChatRateLimitMiddleware } from "../../middleware/ai-rate-limit.js";
 import {
   describeAiFailure,
   describePartialTurnFailure,
@@ -192,7 +192,7 @@ async function withProposalSessionId<P extends { proposalId: string }>(
  * When threadId is omitted, the backend creates a new channel and attaches the message.
  */
 export const sendMessageProcedure = protectedProcedure
-  .use(aiRateLimitMiddleware)
+  .use(aiChatRateLimitMiddleware)
   .input(channelSendMessageInputSchema)
   .mutation(async ({ input, ctx }) => {
     // protectedProcedure guarantees userId — narrow type for Drizzle compatibility

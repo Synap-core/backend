@@ -46,6 +46,7 @@ import {
 } from "../utils/project-subject.js";
 import { getProjectPath } from "../services/projects/project-path.js";
 import { createProjectGoverned } from "../services/projects/create-project.js";
+import { placeDoubleReply } from "../services/projects/place-double.js";
 import { readAdminProjectList } from "../services/projects/admin-list.js";
 import { updateProjectGoverned } from "../services/projects/update-project.js";
 import { deleteProjectGoverned } from "../services/projects/delete-project.js";
@@ -625,6 +626,7 @@ export const projectsRouter = router({
           ...(outcome.duplicateCheck
             ? { duplicateCheck: outcome.duplicateCheck }
             : {}),
+          ...placeDoubleReply(outcome.doubles),
         };
       }
       // The row without the repo's dedup signals (they ride separately).
@@ -635,6 +637,7 @@ export const projectsRouter = router({
         // The created project (home, colour, icon …) — a caller that enters
         // the new place renders it without a second read.
         project,
+        ...placeDoubleReply(outcome.doubles),
         ...(outcome.usedWorkspaces
           ? { usedWorkspaces: outcome.usedWorkspaces }
           : {}),

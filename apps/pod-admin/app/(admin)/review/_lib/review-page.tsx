@@ -69,6 +69,7 @@ import {
   isReviewGroupBy,
   type ReviewGroupBy,
 } from "@synap-core/types/proposals/review-package";
+import { readPlaceDoubles } from "@synap-core/types/proposals";
 import { resolveReviewGroupByLabel } from "@synap-core/types/vocabulary";
 import {
   accessRequestPageOf,
@@ -235,6 +236,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         subjectUserId: (p as { subjectUserId?: string | null }).subjectUserId,
         workspaceName: p.workspaceName,
         data: p.data,
+        placeDoubles: readPlaceDoubles(p),
         requestData: p.request?.data,
         ...(Array.isArray(p.revisionHistory)
           ? { revision: p.revisionHistory.length }

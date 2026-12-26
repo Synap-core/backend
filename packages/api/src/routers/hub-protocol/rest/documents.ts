@@ -212,9 +212,20 @@ export function registerDocumentsRoutes(app: HubHono): void {
             }
           )
         : undefined;
+      // Named = in the body, or the key is bound to it. The request's ambient
+      // space is a focus: the space of the work comes first.
+      const keyBound =
+        c.get("keyType") === "service" && !!c.get("keyWorkspaceId");
+      const named =
+        typeof body.workspaceId === "string" || keyBound
+          ? workspaceId
+          : body.workspaceId === null
+            ? null
+            : undefined;
       const result = await caller.documents.createDocument({
         userId: acting.userId,
-        workspaceId: placement ? placement.workspaceId : workspaceId,
+        workspaceId: placement ? placement.workspaceId : named,
+        ...(workspaceId ? { focusWorkspaceId: workspaceId } : {}),
         title: body.title,
         content: body.content ?? "",
         type: body.type ?? "markdown",

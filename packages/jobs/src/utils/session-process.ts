@@ -29,6 +29,7 @@
 
 import {
   db,
+  entities,
   focusSessions,
   playbooks,
   playbookRuns,
@@ -38,6 +39,7 @@ import {
   liveRunStatusWhere,
 } from "@synap/database";
 import { readSubjectLifecycle, type PlaybookStage } from "@synap/playbooks";
+import { entityKindSlugs } from "./entity-kinds.js";
 import { readSubjectProfile } from "./subject-profile.js";
 
 export interface SessionProcess {
@@ -54,6 +56,14 @@ export interface SessionProcess {
    */
   statusProperty: string | null;
   humanOnlyStatuses: string[];
+  /**
+   * The session's subject is not of the kind the process runs on (what it is
+   * instead, `null` when unknown): the process has no status on it, so
+   * `statusProperty` is null. A run may be started on such a record where the
+   * playbook does not require its own. Absent = it is, or there is none. A
+   * ROLE process never needs it: its moves name the role.
+   */
+  offKind?: { is: string | null };
 }
 
 export async function loadSessionProcess(input: {
@@ -97,17 +107,40 @@ export async function loadSessionProcess(input: {
   const lifecycle = readSubjectLifecycle(subjectProfile);
   const { profileSlug, humanOnlyStatuses } = lifecycle;
   let statusProperty = lifecycle.statusProperty;
-  if (!statusProperty && profileSlug) {
+  if (!profileSlug)
+    return { stages, profileSlug, statusProperty, humanOnlyStatuses };
+  const [session] = await db
+    .select({
+      workspaceId: focusSessions.workspaceId,
+      subjectId: entities.id,
+      type: entities.type,
+      profileId: entities.profileId,
+    })
+    .from(focusSessions)
+    .leftJoin(entities, eq(entities.id, focusSessions.subjectEntityId))
+    .where(eq(focusSessions.id, input.sessionId))
+    .limit(1);
+  const other = !!session?.subjectId && session.type !== profileSlug;
+  if (!statusProperty || other) {
+    const profile = await readSubjectProfile(
+      profileSlug,
+      session?.workspaceId ?? null
+    );
+    if (
+      other &&
+      profile.profileKind === "kind" &&
+      !(await entityKindSlugs(db, session)).includes(profileSlug)
+    )
+      return {
+        stages,
+        profileSlug,
+        statusProperty: null,
+        humanOnlyStatuses,
+        offKind: { is: session.type },
+      };
     // The process names none: it follows the lifecycle the profile declares,
     // as the session's space sees that slug (header).
-    const [session] = await db
-      .select({ workspaceId: focusSessions.workspaceId })
-      .from(focusSessions)
-      .where(eq(focusSessions.id, input.sessionId))
-      .limit(1);
-    statusProperty = (
-      await readSubjectProfile(profileSlug, session?.workspaceId ?? null)
-    ).lifecycleProperty;
+    statusProperty ??= profile.lifecycleProperty;
   }
   return { stages, profileSlug, statusProperty, humanOnlyStatuses };
 }

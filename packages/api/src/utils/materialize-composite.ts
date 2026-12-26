@@ -30,6 +30,7 @@ import {
   type CompositeWorkspaceRelationDef,
   type CompositeViewType,
   type PlanBlockerKind,
+  type PlanDocumentHome,
 } from "@synap-core/types/proposals";
 import {
   planCrossKindEdges,
@@ -946,6 +947,8 @@ export interface PlanCallers {
     create: (input: {
       name: string;
       description?: string;
+      /** Existing records the plan named as its evidence (provenance). */
+      evidenceEntityIds?: string[];
     }) => Promise<{ id: string; linked: boolean }>;
     setSubject: (input: {
       projectId: string;
@@ -1059,6 +1062,8 @@ export interface PlanCallers {
       entityId: string | null;
       sessionId: string | null;
       expectedLabel: string | null;
+      /** Where the card said it goes and who reads it; null = the plan's own space. */
+      home: PlanDocumentHome | null;
     }) => Promise<{ id: string }>;
   };
   compensate: (applied: MaterializeResult) => Promise<PlanCompensationReport>;
@@ -1960,6 +1965,9 @@ export async function materializeCompositeGraph(
         const project = await planCallers.projectCaller.create({
           name: op.name,
           ...(op.description ? { description: op.description } : {}),
+          ...(op.evidenceEntityIds?.length
+            ? { evidenceEntityIds: op.evidenceEntityIds }
+            : {}),
         });
         registerEntityRef(refToRealId, i, op.ref, project.id, false);
         projectResults.push({
@@ -2938,6 +2946,7 @@ export async function materializeCompositeGraph(
           entityId,
           sessionId,
           expectedLabel: op.expectedLabel ?? null,
+          home: op.home ?? null,
         });
         registerEntityRef(refToRealId, i, op.ref, document.id, false);
         documentResults.push({
