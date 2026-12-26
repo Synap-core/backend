@@ -74,6 +74,8 @@ export const INSTRUCTION_PACK_CONTRACT = 1;
  *   - `app-question`: a question asked inside a connected app;
  *   - `pod-chat`: a conversation in the pod's own surfaces;
  *   - `playbook-run`: a turn of a playbook run;
+ *   - `background-task`: any other turn nobody waits on (an automation, an
+ *     agent that is woken, a recap);
  *   - `connected-agent`: an agent that connects by itself;
  *   - `coding-agent`: one that connects and writes code.
  */
@@ -81,6 +83,7 @@ export type PackReader =
   | "app-question"
   | "pod-chat"
   | "playbook-run"
+  | "background-task"
   | "connected-agent"
   | "coding-agent";
 
@@ -120,6 +123,13 @@ const READERS: Readonly<Record<PackReader, ReaderProfile>> = {
     delivery: "turn",
     generated: "inline",
     guides: false,
+    personality: "none",
+  },
+  // No personality, as today: the queue that starts these turns carries none.
+  "background-task": {
+    delivery: "turn",
+    generated: "inline",
+    guides: true,
     personality: "none",
   },
   "connected-agent": CONNECTS,
@@ -222,6 +232,13 @@ type GuideRow = TurnSkillRow & {
   skillGroup?: string | null;
 };
 
+/**
+ * The type a pod-run agent ANSWERS as, which is the one a row's `agentTypes`
+ * is read against: a person's Synap AI is stored `orchestrator` and the IS
+ * answers it as `meta` (`OrchestratorAgent`).
+ */
+const ANSWERS_AS: Readonly<Record<string, string>> = { orchestrator: "meta" };
+
 /** Synap's guides an agent type may use, in the catalogue's order. */
 function guidesOf(
   rows: readonly GuideRow[],
@@ -283,9 +300,8 @@ function personalityText(p: WornPersonality): string {
  *
  * @param grant the calling key's grant (null: no key grant).
  * @param keyPersonUserId the person the calling key acts for.
- * @param agentType the type the turn runs as, when it is not the agent row's:
- *   a person's Synap AI is stored `orchestrator` and answers as `meta`, and
- *   `agentTypes` marks are read against the one that answers.
+ * @param agentType the type the turn runs as, when it is not the agent row's.
+ *   Either way the type that ANSWERS is used ({@link ANSWERS_AS}).
  * @param worn the personality the turn's door resolved (null: none), when the
  *   turn has a pick or a channel. Left out: the space's, else the agent's
  *   default. Read by the readers that wear the turn's only.
@@ -349,11 +365,15 @@ export async function prepareInstructionPack(input: {
   }
 
   const { rows, personality } = inputs;
-  const agentType =
+  const namedType =
     input.agentType ??
     agent.agentType ??
     agent.agentMetadata?.agentType ??
     undefined;
+  const agentType =
+    delivery === "turn" && namedType
+      ? (ANSWERS_AS[namedType] ?? namedType)
+      : namedType;
   const tiers = placeTurnSkills({
     rows,
     ...(agentType ? { agentType } : {}),

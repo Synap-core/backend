@@ -5,8 +5,8 @@
  * with that line named, so a rule added or lost is seen in review.
  *
  * WHERE THE FILES COME FROM: never from the code under test.
- *   - `app-question`, `pod-chat`, `playbook-run`: written by running the
- *     intelligence service's own loaders (`dynamic-skill-loader.ts`,
+ *   - `app-question`, `pod-chat`, `playbook-run`, `background-task`: written by
+ *     running the intelligence service's own loaders (`dynamic-skill-loader.ts`,
  *     `stored-personality.ts`, `skill-loader.ts` at 83868e70) over `input.json`;
  *   - `connected-agent`, `coding-agent`: written by running `standingBlockFor`
  *     of origin/main at bbf9f307, before the pack existed.
@@ -234,6 +234,11 @@ const RECEIVES: Record<PackReader, () => Promise<string>> = {
     ),
   "playbook-run": async () =>
     asTheServiceSends(packOf(await turnPack("playbook-run")), stored.sentTools),
+  "background-task": async () =>
+    asTheServiceSends(
+      packOf(await turnPack("background-task")),
+      stored.sentTools
+    ),
   "connected-agent": () => asTheAgentIsServed("hermes", null),
   "coding-agent": () => asTheAgentIsServed("claude-code", stored.personality),
 };
@@ -272,6 +277,22 @@ describe("what each reader receives is its witness file", () => {
       "- - Never promise a delivery date.",
       "+ - Call before a visit.",
     ]);
+  });
+
+  it("a row is read against the type that answers, not the stored one", async () => {
+    const only = (type: string) => ({
+      rows: ROWS.map((r) =>
+        r.id === "r-dates" ? { ...r, agentTypes: [type] } : r
+      ),
+    });
+    // SYNAP_AI is stored `orchestrator`; nobody tells the pack more.
+    const asStored = { agentType: undefined };
+    const sent = async (type: string) =>
+      packOf(await turnPack("pod-chat", only(type), asStored)).rules.some(
+        (r) => r.id === "r-dates"
+      );
+    expect(await sent("meta")).toBe(true);
+    expect(await sent("orchestrator")).toBe(false);
   });
 
   it("a guide follows the tools really sent, with the same pack", async () => {
@@ -408,7 +429,12 @@ describe("what a connected agent is promised", () => {
     // The turn witnesses come from the service's own code.
     const { text } = await blockFor("hermes", null);
     expect(text.length).toBeGreaterThan(1_000);
-    for (const turn of ["app-question", "pod-chat", "playbook-run"])
+    for (const turn of [
+      "app-question",
+      "pod-chat",
+      "playbook-run",
+      "background-task",
+    ])
       expect(read(`${turn}.txt`), turn).toContain(`\n\n${text}\n\n`);
   });
 
