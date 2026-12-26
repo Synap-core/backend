@@ -222,7 +222,8 @@ async function askedInto(
   const rows = await db
     .select({
       // The ids alone, never the whole payload (`scripts/ci/read-patterns.mjs`).
-      entityIds: drizzleSql<unknown>`coalesce(${proposals.data} -> 'data' -> 'entityIds', ${proposals.data} -> 'entityIds')`,
+      // As the approval reads them: a nested `data` speaks alone, ids or none.
+      entityIds: drizzleSql<unknown>`(CASE WHEN jsonb_typeof(${proposals.data} -> 'data') IS NOT NULL AND jsonb_typeof(${proposals.data} -> 'data') <> 'null' THEN ${proposals.data} -> 'data' -> 'entityIds' ELSE ${proposals.data} -> 'entityIds' END)`,
       seen: drizzleSql<boolean>`coalesce(${seen ?? drizzleSql`true`}, false)`,
     })
     .from(proposals)

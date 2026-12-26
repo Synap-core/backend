@@ -325,6 +325,20 @@ describe("what belongs to a goal's job", () => {
     await q(`update proposals set status = 'rejected' where id = $1`, [waits]);
     expect(await read()).toEqual(NOTHING);
 
+    // As the approval reads its payload: a nested one speaks alone, even
+    // without ids, and the outer ids are never filed.
+    await q(
+      `insert into proposals (id, created_by, target_type, target_id, proposal_type, status, data, workspace_id) values ($1, $2, 'project', $3, 'file_entities', 'pending', $4::jsonb, $5)`,
+      [
+        randomUUID(),
+        OWNER,
+        own,
+        JSON.stringify({ entityIds: [left], data: { projectId: own } }),
+        SPACE,
+      ]
+    );
+    expect(await read()).toEqual(NOTHING);
+
     // A request in a space the reader is not in: they cannot answer it.
     await ask(own, [left], THEIRS);
     const unnamed = { ...NOTHING, unseen: [{ status: "in-progress" }] };
