@@ -102,10 +102,7 @@ import { dispatchProposalApproval } from "./execution-registry.js";
 /** What pod admin's own tests draw: the two sides cannot drift apart. */
 const DRAWN = JSON.parse(
   readFileSync(
-    new URL(
-      "../../../../../apps/pod-admin/app/proposal/[id]/deletion.fixture.json",
-      import.meta.url
-    ),
+    new URL("./__fixtures__/deletion-as-filed.json", import.meta.url),
     "utf8"
   )
 ) as { targetId: string; proposalType: string; review: unknown };

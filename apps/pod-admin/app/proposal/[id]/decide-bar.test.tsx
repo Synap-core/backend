@@ -151,8 +151,8 @@ vi.mock("../../../lib/trpc", async () => ({
 }));
 
 import { ProposalReview } from "./ProposalReview";
-import deletion from "./deletion.fixture.json";
-import install from "./install.fixture.json";
+import deletion from "../../../../../packages/api/src/routers/proposals/__fixtures__/deletion-as-filed.json";
+import install from "../../../../../packages/api/src/routers/proposals/__fixtures__/install-as-filed.json";
 import { alwaysEn, en as pageEn } from "./copy";
 import { approveInput } from "./use-proposal-decision";
 

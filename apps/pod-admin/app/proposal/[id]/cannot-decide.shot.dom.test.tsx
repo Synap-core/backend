@@ -30,7 +30,7 @@ import { reads } from "../../_lib/__shots__/mock-trpc";
 import { renderShot } from "../../_lib/__shots__/shot-harness";
 import { ConsoleLocaleProvider } from "../../../lib/i18n/locale-provider";
 import { ProposalReview } from "./ProposalReview";
-import install from "./install.fixture.json";
+import install from "../../../../../packages/api/src/routers/proposals/__fixtures__/install-as-filed.json";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const SALES = "99999999-9999-4999-8999-999999999999";

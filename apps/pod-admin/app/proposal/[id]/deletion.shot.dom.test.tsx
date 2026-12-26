@@ -2,7 +2,7 @@
 /**
  * A waiting deletion, drawn for the screenshot harness (the readme in
  * `app/_lib/__shots__`): the real request body over the shape the pod sends
- * (`deletion.fixture.json`), on a phone. Without `SHOTS_OUT` this still proves
+ * (`deletion-as-filed.json`), on a phone. Without `SHOTS_OUT` this still proves
  * what each state says and offers, and writes no file.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -32,7 +32,7 @@ import { renderShot } from "../../_lib/__shots__/shot-harness";
 import { ConsoleLocaleProvider } from "../../../lib/i18n/locale-provider";
 import { ProposalReview } from "./ProposalReview";
 
-import deletion from "./deletion.fixture.json";
+import deletion from "../../../../../packages/api/src/routers/proposals/__fixtures__/deletion-as-filed.json";
 
 const SALES = "99999999-9999-4999-8999-999999999999";
 const request = (removal: Record<string, unknown>) => {

@@ -2,7 +2,7 @@
  * A template install an agent asks for, as the request page receives it:
  * filed by the REAL `runMarketInstall` on PGlite from a catalog row, then
  * enriched by the real `enrichProposalsForDisplay`. Pod admin's tests draw
- * exactly this fixture (`install.fixture.json`), so its card is judged on the
+ * exactly this fixture (`__fixtures__/install-as-filed.json`), so its card is judged on the
  * rows the pod really sends. The network is off: the catalog is the cached
  * row, as on a pod that cannot reach it.
  */
@@ -96,10 +96,7 @@ import { enrichProposalsForDisplay } from "./display.js";
 /** What pod admin's tests draw. */
 const DRAWN = JSON.parse(
   readFileSync(
-    new URL(
-      "../../../../../apps/pod-admin/app/proposal/[id]/install.fixture.json",
-      import.meta.url
-    ),
+    new URL("./__fixtures__/install-as-filed.json", import.meta.url),
     "utf8"
   )
 ) as {
