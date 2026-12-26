@@ -9504,6 +9504,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"offset"
 	];
+	readonly "relations.types": readonly [
+	];
 	readonly "resources.recentOpened": readonly [
 		"limit",
 		"kinds"
