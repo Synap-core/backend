@@ -311,6 +311,7 @@ describe("a goal's page over the real React Query", () => {
     expect(filled()).toHaveLength(1);
     await press("Accept…");
     expect(host.textContent).toContain("How do you know? (optional)");
+    expect(host.textContent).toContain(en["goal.note.readers"]);
     expect(filled()).toHaveLength(1);
     await press("Accept");
     expect(h.sent).toEqual([

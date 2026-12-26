@@ -391,8 +391,13 @@ describe("Done when", () => {
       crit("graded", "met", { acceptance: yes, claim }),
       crit("ai", "met", { acceptance: yes, check: { kind: "judge" } }),
       crit("back", "not_started", {
-        acceptance: { ...yes, decision: "changes_asked", note: "Not yet" },
+        acceptance: { ...yes, decision: "changes_asked", note: "Too early" },
         acceptanceState: "changes_asked",
+      }),
+      crit("sent-back", "not_met", {
+        acceptance: { ...yes, decision: "changes_asked", note: "Redo it" },
+        acceptanceState: "changes_asked",
+        claim,
       }),
     ];
     const rows = (over: Partial<GoalLike>, viewer: GoalViewer) =>
@@ -410,8 +415,15 @@ describe("Done when", () => {
       "Her mail",
       undefined,
       undefined,
-      "Not yet",
+      "Too early",
+      "Redo it",
     ]);
+    // Their own word taken back asked nobody for a change; a run sent back did.
+    expect(
+      rows({}, person(JUDGE))
+        .slice(3)
+        .map((r) => r.acceptance?.label)
+    ).toEqual(["Not yet", "Changes asked"]);
     // Taken back: it is theirs to answer again.
     expect(rows({}, person(JUDGE))[3]!.acceptOwn).toBe(true);
   });

@@ -1219,6 +1219,7 @@ function CriterionItem({
           <Textarea
             minRows={1}
             label={ask.label}
+            description={t("goal.note.readers")}
             value={note}
             onValueChange={setNote}
             autoFocus

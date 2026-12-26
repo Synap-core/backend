@@ -510,7 +510,11 @@ export function goalCriterionRows(
       acceptance: said
         ? {
             state: said,
-            label: resolveGoalAcceptanceLabel(said),
+            // Their own answer taken back: nobody was asked to change a thing.
+            label:
+              said === "changes_asked" && c.check.kind === "human" && !c.claim
+                ? goalT(locale)("goal.criterion.notYet")
+                : resolveGoalAcceptanceLabel(said),
             note: decision?.note?.trim() || null,
             at: decision?.at ?? null,
           }

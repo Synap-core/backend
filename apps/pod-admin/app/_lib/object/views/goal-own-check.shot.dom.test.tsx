@@ -130,7 +130,7 @@ const states = [
         note: "She meant the first draft",
       },
     },
-    shows: ["She meant the first draft", "Accept…"],
+    shows: ["Not yet", "She meant the first draft", "Accept…"],
   },
 ] as const;
 
