@@ -209,6 +209,24 @@ describe("missingRecordRefusal", () => {
       '"Write the brand voice" works on one Brand voice guide, and none was named. Nothing was started. Use one that fits from elsewhere in the pod, else make it from what the person told you (synap_create_entity, profileSlug "brand-voice-guide"); then start with its id as subjectEntityId.'
     );
   });
+  it("in a goal, one from elsewhere is filed into its project too; without a goal nothing is said of it", () => {
+    const words = (inGoal: boolean) =>
+      missingRecordRefusal(
+        {
+          kind: "deliverable",
+          role: false,
+          label: "Deliverable",
+          projectId: "p-1",
+          inGoal,
+        },
+        [],
+        "Deliver a deliverable"
+      );
+    expect(words(true)).toContain(
+      "Use one that fits from elsewhere in the pod, filed into this project too (synap_file_into_project, projectId p-1), else make it"
+    );
+    expect(words(false)).not.toContain("synap_file_into_project");
+  });
   it("a role is given to a record, and what else is needed is said", () => {
     const words = missingRecordRefusal(
       { kind: "lead", role: true, label: "Lead", projectId: "p-1" },

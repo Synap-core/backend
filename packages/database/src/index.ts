@@ -58,12 +58,14 @@ export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
 export * from "./utils/html-page.js";
+export * from "./utils/page-preview.js";
 export * from "./utils/skill-version-context.js";
 export * from "./utils/ask-definition-guard.js";
 export * from "./utils/document-content-replaced.js";
 export * from "./utils/document-body-text.js";
 export * from "./utils/entity-project-membership.js";
 export * from "./utils/project-guardrails.js";
+export * from "./utils/place-double.js";
 export * from "./utils/reserved-profile-slugs.js";
 export * from "./utils/agent-place-index.js";
 export * from "./utils/project-twins.js";
@@ -958,6 +960,7 @@ export * from "./utils/usable-in-space.js";
 export {
   subjectKeptPrivate,
   subjectReachInSpace,
+  subjectsFromElsewhereWhere,
   type SubjectReach,
 } from "./utils/subject-reach.js";
 export * from "./utils/preferences.js";

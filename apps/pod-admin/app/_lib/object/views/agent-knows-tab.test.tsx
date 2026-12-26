@@ -107,7 +107,8 @@ describe("the Knows tab's rows are Know-how's", () => {
     expect(html).toContain(renderToStaticMarkup(<MustChip />));
     expect(html).toContain("Its skill is off");
     expect(html).toContain("Too long to send");
-    expect(html).toContain("Everywhere · Every turn");
+    expect(html).toContain("Everywhere · <span");
+    expect(html).toContain('aria-label="Every turn"');
   });
 });
 

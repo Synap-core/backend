@@ -471,6 +471,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // Any content save (a person's autosave, a restore, an approval): re-check
       // which embeds will not render, stamped with the revision it checked.
       api.registerDocumentDiagnosticsReactor();
+      // An html page created: queue its small picture (updates are heard by
+      // the after-save reactor above).
+      api.registerPagePreviewHook();
       // Any entity create/update (applied, never proposed): copy the external
       // images it names into the pod — off the request path.
       api.registerEntityMediaCopyReactor();
@@ -814,6 +817,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/session-recall-worker.js");
         const { registerEndedRunGrader } =
           await import("@synap/jobs/workers/ended-run-grade-worker.js");
+        const { registerGoalCounter } =
+          await import("@synap/jobs/workers/goal-count-worker.js");
         const { registerGoalLoopSweeper, registerSessionLifecycleSweeper } =
           await import("@synap/jobs/workers/focus-session-reaper.js");
         const { registerSessionBlockSweeper } =
@@ -1071,6 +1076,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // api-side runner — requested by session synap-68.
         registerSessionRecallRunner((d) => api.runSessionRecall(d));
         registerEndedRunGrader((d) => api.gradeEndedRun(d));
+        registerGoalCounter((trackId) => api.recheckGoal(trackId));
         // The goal loop's hourly re-check (W4) rides the focus-session
         // reaper's tick: no scheduler of its own.
         registerGoalLoopSweeper(() => api.sweepGoalLoops());

@@ -13,15 +13,19 @@ name: Pod admin preview
 #          image, pushes ghcr.io/<owner>/pod-admin-preview:pr-<n>-<sha7> (its
 #          own package, never the released pod-admin one; packages: write lives
 #          ONLY in this job and in prune). Runs no secret.
-# swap     asks the control plane to put that image on the UI lab. One
-#          concurrency group for every PR: the lab holds ONE preview, so two
-#          PRs never swap at once and the last build wins.
+# slot     asks the control plane which of the UI lab's three preview slots
+#          this PR takes: its own again (sticky), else a free one, else the
+#          least recently used. The control plane holds the table and picks
+#          under a lock, so two PRs never pick the same slot at once.
+# swap     asks the control plane to put that image in that slot
+#          (preview-<n>.<lab host>), pinned by the digest the build smoked, so
+#          the lab does not smoke it again. One concurrency group per slot.
 # comment  ONE comment on the PR, updated in place, on every outcome.
 # prune    when the PR closes, deletes that PR's pr-<n>-* tags. Retention: a
 #          preview image lives until its PR closes; nothing else deletes them.
 #
 # Reset the lab (ask the founder; an admin runs it on the UI lab's server):
-#   synap lab preview pod-admin --reset
+#   synap lab preview pod-admin --reset --slot <n>
 
 on:
   pull_request:
@@ -108,20 +112,22 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ needs.resolve.outputs.number }}
           SHA7: ${{ needs.resolve.outputs.sha7 }}
-          UI_LAB_ADMIN_URL: ${{ vars.UI_LAB_ADMIN_URL }}
         run: |
           set -euo pipefail
           MARK='<!-- pod-admin-preview -->'
           ID="$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" \
             --jq "map(select(.user.type==\"Bot\" and (.body|contains(\"${MARK}\")))) | .[0].id // empty" | head -n1)"
           LIVE=""
+          PREV_URL=""
           if [ -n "$ID" ]; then
-            LIVE="$(gh api "repos/${REPO}/issues/comments/${ID}" --jq .body | grep -o 'live:[0-9a-f]\{7\}' | head -n1 | cut -d: -f2 || true)"
+            OLD="$(gh api "repos/${REPO}/issues/comments/${ID}" --jq .body)"
+            LIVE="$(grep -o 'live:[0-9a-f]\{7\}' <<<"$OLD" | head -n1 | cut -d: -f2 || true)"
+            PREV_URL="$(grep -o 'Preview: https://[A-Za-z0-9./-]*' <<<"$OLD" | head -n1 | cut -d' ' -f2 || true)"
           fi
           {
             if [ -n "$LIVE" ]; then
               echo "Building ${SHA7}… the UI lab still shows ${LIVE}."
-              [ -z "${UI_LAB_ADMIN_URL:-}" ] || { echo; echo "Preview: ${UI_LAB_ADMIN_URL}"; }
+              [ -z "$PREV_URL" ] || { echo; echo "Preview: ${PREV_URL}"; }
             else
               echo "Building ${SHA7}… the UI lab still shows nothing from this PR."
             fi
@@ -146,6 +152,7 @@ jobs:
     outputs:
       tag: ${{ steps.ref.outputs.tag }}
       digest_ref: ${{ steps.digest.outputs.digest_ref }}
+      digest: ${{ steps.digest.outputs.digest }}
     steps:
       - name: Checkout the PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -220,31 +227,77 @@ jobs:
         env:
           IMAGE: ${{ steps.ref.outputs.image }}
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: echo "digest_ref=${IMAGE}@${DIGEST}" >> "$GITHUB_OUTPUT"
+        run: |
+          {
+            echo "digest_ref=${IMAGE}@${DIGEST}"
+            echo "digest=${DIGEST}"
+          } >> "$GITHUB_OUTPUT"
 
-  swap:
-    name: Put the preview on the UI lab
+  slot:
+    name: Pick a preview slot
     needs: [resolve, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # One group for every PR: the UI lab holds one preview.
+    permissions: {}
+    outputs:
+      slot: ${{ steps.pick.outputs.slot }}
+      reason: ${{ steps.pick.outputs.reason }}
+    steps:
+      - name: Ask the control plane for this PR's slot
+        id: pick
+        env:
+          LAB_PREVIEW_TOKEN: ${{ secrets.LAB_PREVIEW_TOKEN }}
+          SYNAP_CP_URL: ${{ vars.SYNAP_CP_URL }}
+          UI_LAB_POD_ID: ${{ vars.UI_LAB_POD_ID }}
+          PR: ${{ needs.resolve.outputs.number }}
+        run: |
+          set -euo pipefail
+          if [ -z "${LAB_PREVIEW_TOKEN:-}" ] || [ -z "${SYNAP_CP_URL:-}" ] || [ -z "${UI_LAB_POD_ID:-}" ]; then
+            exit 0 # the swap job says so
+          fi
+          fail() {
+            echo "::error::$1"
+            echo "reason=$1" >> "$GITHUB_OUTPUT"
+            exit 1
+          }
+          [[ "$UI_LAB_POD_ID" =~ ^[A-Za-z0-9-]+$ ]] || fail "UI_LAB_POD_ID is not an id"
+          CODE="$(curl -sS -o resp.json -w '%{http_code}' --max-time 60 \
+            -X POST "${SYNAP_CP_URL%/}/admin/lab-pods/${UI_LAB_POD_ID}/preview-slot" \
+            -H "Authorization: Bearer ${LAB_PREVIEW_TOKEN}" \
+            -H 'Content-Type: application/json' \
+            --data "$(jq -nc --argjson pr "$PR" '{pr:$pr}')")" || fail "the control plane did not answer"
+          if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
+            fail "the control plane gave no preview slot (HTTP ${CODE})"
+          fi
+          SLOT="$(jq -r '.slot // empty' resp.json)"
+          [[ "$SLOT" =~ ^[1-3]$ ]] || fail "the control plane answered no slot"
+          echo "slot=${SLOT}" >> "$GITHUB_OUTPUT"
+
+  swap:
+    name: Put the preview on the UI lab
+    needs: [resolve, build, slot]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # One group per slot: two builds bound for the same slot never swap at once.
     concurrency:
-      group: pod-admin-preview-ui-lab-swap
+      group: pod-admin-preview-ui-lab-slot-${{ needs.slot.outputs.slot }}
       cancel-in-progress: false
     permissions: {}
     outputs:
       result: ${{ steps.swap.outputs.result }}
-      admin_url: ${{ steps.swap.outputs.admin_url }}
+      preview_url: ${{ steps.swap.outputs.preview_url }}
       reason: ${{ steps.swap.outputs.reason }}
     steps:
-      - name: Swap the UI lab's pod admin to this image
+      - name: Put this image in the PR's preview slot
         id: swap
         env:
           LAB_PREVIEW_TOKEN: ${{ secrets.LAB_PREVIEW_TOKEN }}
           SYNAP_CP_URL: ${{ vars.SYNAP_CP_URL }}
           UI_LAB_POD_ID: ${{ vars.UI_LAB_POD_ID }}
-          UI_LAB_ADMIN_URL: ${{ vars.UI_LAB_ADMIN_URL }}
           IMAGE_REF: ${{ needs.build.outputs.digest_ref }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          SLOT: ${{ needs.slot.outputs.slot }}
+          PR: ${{ needs.resolve.outputs.number }}
         run: |
           set -euo pipefail
           if [ -z "${LAB_PREVIEW_TOKEN:-}" ] || [ -z "${SYNAP_CP_URL:-}" ] || [ -z "${UI_LAB_POD_ID:-}" ]; then
@@ -258,7 +311,8 @@ jobs:
             exit 1
           }
           [[ "$UI_LAB_POD_ID" =~ ^[A-Za-z0-9-]+$ ]] || fail "UI_LAB_POD_ID is not an id"
-          BODY="$(jq -nc --arg image "$IMAGE_REF" '{service:"pod-admin", image:$image}')"
+          BODY="$(jq -nc --arg image "$IMAGE_REF" --arg digest "$DIGEST" --argjson slot "$SLOT" --argjson pr "$PR" \
+            '{service:"pod-admin", image:$image, slot:$slot, pr:$pr, trustedDigest:$digest}')"
           CODE="$(curl -sS -o resp.json -w '%{http_code}' --max-time 120 \
             -X POST "${SYNAP_CP_URL%/}/admin/lab-pods/${UI_LAB_POD_ID}/preview" \
             -H "Authorization: Bearer ${LAB_PREVIEW_TOKEN}" \
@@ -267,13 +321,14 @@ jobs:
           if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
             fail "the control plane refused the swap (HTTP ${CODE})"
           fi
-          URL="$(jq -r '.adminUrl // empty' resp.json)"
+          URL="$(jq -r '.previewUrl // empty' resp.json)"
+          [ -n "$URL" ] || fail "the control plane answered no preview address"
           echo "result=swapped" >> "$GITHUB_OUTPUT"
-          echo "admin_url=${URL:-${UI_LAB_ADMIN_URL:-}}" >> "$GITHUB_OUTPUT"
+          echo "preview_url=${URL}" >> "$GITHUB_OUTPUT"
 
   comment:
     name: Comment the outcome
-    needs: [resolve, announce, build, swap]
+    needs: [resolve, announce, build, slot, swap]
     if: always() && needs.resolve.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -294,8 +349,10 @@ jobs:
           SWAP: ${{ needs.swap.result }}
           SWAP_RESULT: ${{ needs.swap.outputs.result }}
           SWAP_REASON: ${{ needs.swap.outputs.reason }}
-          ADMIN_URL: ${{ needs.swap.outputs.admin_url }}
-          UI_LAB_ADMIN_URL: ${{ vars.UI_LAB_ADMIN_URL }}
+          PICK: ${{ needs.slot.result }}
+          PICK_REASON: ${{ needs.slot.outputs.reason }}
+          SLOT: ${{ needs.slot.outputs.slot }}
+          PREVIEW_URL: ${{ needs.swap.outputs.preview_url }}
         run: |
           set -euo pipefail
           [[ "$PR" =~ ^[0-9]+$ ]] || exit 1
@@ -303,28 +360,31 @@ jobs:
           ID="$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" \
             --jq "map(select(.user.type==\"Bot\" and (.body|contains(\"${MARK}\")))) | .[0].id // empty" | head -n1)"
           LIVE=""
+          PREV_URL=""
           if [ -n "$ID" ]; then
-            LIVE="$(gh api "repos/${REPO}/issues/comments/${ID}" --jq .body | grep -o 'live:[0-9a-f]\{7\}' | head -n1 | cut -d: -f2 || true)"
+            OLD="$(gh api "repos/${REPO}/issues/comments/${ID}" --jq .body)"
+            LIVE="$(grep -o 'live:[0-9a-f]\{7\}' <<<"$OLD" | head -n1 | cut -d: -f2 || true)"
+            PREV_URL="$(grep -o 'Preview: https://[A-Za-z0-9./-]*' <<<"$OLD" | head -n1 | cut -d' ' -f2 || true)"
           fi
           PREVIOUS="${LIVE:-nothing from this PR}"
-          RESET="Reset: ask the founder (\`synap lab preview pod-admin --reset\`)"
-          URL="${ADMIN_URL:-${UI_LAB_ADMIN_URL:-}}"
+          RESET="Reset: ask the founder (\`synap lab preview pod-admin --reset --slot ${SLOT:-<n>}\`)"
+          URL="${PREVIEW_URL:-$PREV_URL}"
           # shellcheck disable=SC2016 # jq's \(...) is not shell
           STEP="$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs" \
             --jq '[.jobs[] | select(.conclusion=="failure") | .name as $j | (.steps[] | select(.conclusion=="failure") | "\($j) / \(.name)")] | .[0] // empty' || true)"
           if [ "$BUILD" = "success" ] && [ "$SWAP" = "success" ] && [ "$SWAP_RESULT" = "swapped" ]; then
             LIVE="$SHA7"
-            STATE="Live: ${SHA7}, $(date -u +'%H:%M') UTC. It replaces ${PREVIOUS}; the UI lab holds one preview and the last build wins."
+            STATE="Live: ${SHA7} in preview slot ${SLOT}, $(date -u +'%H:%M') UTC. It replaces ${PREVIOUS}. The UI lab holds three previews; a PR keeps its slot until another PR needs it, and from then this link shows that PR (push again to get a slot back)."
             EXTRA="${RESET}"
           elif [ "$BUILD" = "success" ] && [ "$SWAP" = "success" ]; then
             URL=""
             STATE="No preview yet: this repo is not connected to the UI lab. Nothing is wrong with your change. An admin sets LAB_PREVIEW_TOKEN, SYNAP_CP_URL and UI_LAB_POD_ID, then re-runs the Pod admin preview workflow."
             EXTRA=""
-          elif [ "$SWAP" = "cancelled" ] || { [ "$BUILD" = "success" ] && [ "$SWAP" = "skipped" ]; }; then
+          elif [ "$SWAP" = "cancelled" ] || { [ "$BUILD" = "success" ] && [ "$PICK" != "failure" ] && [ "$SWAP" = "skipped" ]; }; then
             STATE="Preview of ${SHA7} was replaced by a newer build before it reached the UI lab. The UI lab shows ${PREVIOUS}."
             EXTRA=""
           else
-            REASON="${SWAP_REASON:-see ${RUN_URL}}"
+            REASON="${SWAP_REASON:-${PICK_REASON:-see ${RUN_URL}}}"
             STATE="Preview of ${SHA7} failed: ${REASON}. The UI lab still shows ${PREVIOUS}. Push a fix to rebuild (failed step: ${STEP:-the workflow})."
             EXTRA=""
           fi

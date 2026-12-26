@@ -4148,7 +4148,8 @@ const podHealthReadSectionHandler: BuiltinVerbHandler = async (params, ctx) => {
  *
  * READ-ONLY (READ_ONLY_BUILTIN_VERBS): it writes nothing. Not an
  * authorization claim: the read refuses anyone but the pod's owner or an
- * admin (or an agent acting for one), and any key with limited access.
+ * admin (or an agent acting for one), and any key without full access that
+ * does not hold `perf.read` over the whole pod.
  */
 const perfReportHandler: BuiltinVerbHandler = async (params, ctx) => {
   const { readPerfReportForCaller } = await import("../perf/perf-report.js");
@@ -6157,7 +6158,8 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // so read-only here is "no mutation → auto-run", never an authorization.
   "pod_health.read_section",
   // perf.report — pod-wide statement and tool timings (`readPerfReport`);
-  // writes nothing. Gated in its read (owner or admin, full access), so
+  // writes nothing. Gated in its read (owner or admin; full access or
+  // `perf.read`), so
   // read-only here is "no mutation → auto-run", never an authorization.
   "perf.report",
   // library.add_status — reads the caller's own add job (still running when

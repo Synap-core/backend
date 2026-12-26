@@ -390,6 +390,81 @@ describe("updates that wait on spaces", () => {
       expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
     });
 
+    /** It has all of this version but a key of the person's. */
+    const lacksKey = (id: string, slug: string) =>
+      q(
+        `update workspaces set settings = jsonb_set(settings, '{template}', $2::jsonb) where id = $1`,
+        [
+          id,
+          JSON.stringify({
+            slug,
+            version: null,
+            pendingVersion: "h-2",
+            state: "partial",
+            needsSetup: ["capabilities:apify: Needs setup: Apify API token."],
+            at,
+          }),
+        ]
+      );
+
+    it("one that only waits for its owner's key: they are told for what, with the door, until it is there", async () => {
+      await wait();
+      await lacksKey(PRIVATE, "brand-library");
+      expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+      expect(await said()).toEqual([
+        {
+          user_id: OTHER,
+          title: '"Journal" waits for your setup',
+          body: expect.stringContaining("It waits for: Apify API token."),
+          url: expect.stringMatching(
+            new RegExp(`/open/update/brand-library\\?space=${PRIVATE}$`)
+          ),
+        },
+      ]);
+      expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+      await q(
+        `update workspaces set settings = jsonb_set(settings, '{template}', $2::jsonb) where id = $1`,
+        [
+          PRIVATE,
+          JSON.stringify({
+            slug: "brand-library",
+            version: "h-2",
+            state: "active",
+            at,
+          }),
+        ]
+      );
+      expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, closed: 1 });
+    });
+
+    it('…and their "Not now" closes it', async () => {
+      await wait();
+      await lacksKey(PRIVATE, "brand-library");
+      await syncSpaceUpdateNotices();
+      await sayNotNow({ userId: OTHER } as never, {
+        slug: "brand-library",
+        workspaceId: PRIVATE,
+      });
+      expect(await said()).toEqual([]);
+    });
+
+    it("one an admin is in that only waits for a key: no notice, no update to count", async () => {
+      await catalog("crm", "h-2");
+      await lacksKey(SPACE, "crm");
+      expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+      // It is on their Updates page instead.
+      const seen = (await listPackageUpdates({ userId: ADMIN })).spacesToSetUp;
+      expect(seen).toMatchObject([{ workspaceId: SPACE, slug: "crm" }]);
+      // Not for one who may only look at it: they could not finish it.
+      await q(
+        `update workspace_members set role = 'viewer' where workspace_id = $1 and user_id = $2`,
+        [SPACE, ADMIN]
+      );
+      expect(
+        (await listPackageUpdates({ userId: ADMIN })).spacesToSetUp
+      ).toBeUndefined();
+    });
+
     it("beside one the admins can act on: each is said once, to one of them", async () => {
       await wait();
       await catalog("crm", "h-2");

@@ -60,6 +60,7 @@ import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
 import {
   asChoiceFor,
+  isAcceptable,
   listSpacePackages,
   type InstalledPackage,
 } from "./standing.js";
@@ -140,7 +141,7 @@ export function assertUpdateStillWaits(
   pkg: InstalledPackage,
   expectedVersion: string
 ): void {
-  if (pkg.hasUpdate !== true) {
+  if (!isAcceptable(pkg)) {
     throw new TRPCError({
       code: "NOT_FOUND",
       message: `No update waits for "${pkg.slug}".`,
@@ -233,7 +234,11 @@ export async function applyWholeUpdateAsPerson(
       (await listInstalledPackages()).find(
         (p) => p.kind === pkg.kind && p.slug === pkg.slug
       ) ?? pkg;
-    if (now.hasUpdate === false && now.latestVersion === input.expectedVersion)
+    if (
+      !isAcceptable(now) &&
+      now.hasUpdate === false &&
+      now.latestVersion === input.expectedVersion
+    )
       return {
         status: "applied" as const,
         receipt: null,
@@ -328,7 +333,7 @@ async function applyUnderLock(
     const waitingFor = async () =>
       new Set(
         (await listSpacePackages())
-          .filter((p) => p.slug === pkg.slug && p.hasUpdate === true)
+          .filter((p) => p.slug === pkg.slug && isAcceptable(p))
           .flatMap((p) => p.workspaceIds)
       );
     const writable = await spacesWritableBy(

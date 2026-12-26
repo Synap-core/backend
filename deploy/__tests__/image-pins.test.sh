@@ -34,8 +34,14 @@ DIGEST = re.compile(r"^(?P<repo>[a-z0-9][a-z0-9._/-]*)(?::(?P<tag>[A-Za-z0-9._-]
 VAR = re.compile(r"^\$\{SYNAP_IMAGE_[A-Z0-9_]+:-(?P<default>.*)\}$")
 TAGGED = re.compile(r"^[a-z0-9][a-z0-9._/-]*:(?P<tag>[A-Za-z0-9._-]+)$")
 
+# A UI lab's preview console: its own pin, else the pod's release-pinned console.
+LAB = re.compile(r"^\$\{SYNAP_LAB_PREVIEW_IMAGE_[1-3]:-(?P<pin>\$\{SYNAP_IMAGE_POD_ADMIN:-.*\})\}$")
+
 def classify(image):
     """('var' | 'digest', None) when accepted, (None, reason) when refused."""
+    lab = LAB.match(image)
+    if lab:
+        image = lab.group("pin")
     m = VAR.match(image)
     if m:
         default = m.group("default")
@@ -72,6 +78,8 @@ SAMPLES = {
     "${SYNAP_IMAGE_REDIS:-redis:latest}": None,
     "${SYNAP_IMAGE_REDIS:-redis}": None,
     "${OTHER_IMAGE:-redis:7-alpine}": None,
+    "${SYNAP_LAB_PREVIEW_IMAGE_1:-${SYNAP_IMAGE_POD_ADMIN:-ghcr.io/x/pod-admin:${BACKEND_VERSION:?set}}}": "var",
+    "${SYNAP_LAB_PREVIEW_IMAGE_1:-redis:latest}": None,
 }
 bad = [f"{s!r}: got {classify(s)[0]}, want {want}" for s, want in SAMPLES.items() if classify(s)[0] != want]
 for b in bad: print("  ✗ positive control: " + b)

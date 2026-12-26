@@ -9,10 +9,13 @@
  *                     "7 updates are waiting", the rows of the Updates page;
  *   a space's owner   for a space no admin is in: one notice per space, by
  *                     its name, opening the update they accept themselves
- *                     (`owner-update.ts`);
+ *                     (`owner-update.ts`). Also when it has it all but a key
+ *                     or an account of theirs: no update, so no admin's, but
+ *                     nobody else would tell them how to finish it;
  *   nobody            a space with neither is said to the admins, still
  *                     without its name: "1 private space has no owner who can
- *                     accept". Nobody gets a right from it.
+ *                     accept". Nobody gets a right from it. One that only
+ *                     waits for a key is left out: it has no update.
  *
  * Every waiting space is in exactly one of the three, so none is announced
  * twice and none is lost.
@@ -51,7 +54,11 @@ import { resolvePodAdminUserIds } from "../capabilities/pod-owner.js";
 import { packageUpdateLink, packageUpdatesLink } from "../template-health.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import { presentOwners, spacesWritableBy } from "./space-writers.js";
-import { listSpacePackages, type InstalledPackage } from "./standing.js";
+import {
+  isAcceptable,
+  listSpacePackages,
+  type InstalledPackage,
+} from "./standing.js";
 
 const logger = createLogger({ module: "space-update-notices" });
 
@@ -77,6 +84,8 @@ interface Wait {
   notNow: readonly string[];
   /** Its owner accepted: only the pod's part is left. */
   ownerDone: boolean;
+  /** No update: all that is missing is this, the owner's to set up. */
+  setup?: readonly string[];
   /** Beside spaces: who may answer it. */
   answerers?: readonly string[];
 }
@@ -115,6 +124,7 @@ async function noticesFor(
   // Synap's own defaults are the admins' on every space, private ones too.
   const defaults = waits.filter((w) => w.slug === BASE_DEFAULTS_SLUG);
   const own = waits.filter((w) => w.slug !== BASE_DEFAULTS_SLUG);
+  const updates = own.filter((w) => !w.setup);
   const ids = [...new Set(own.map((w) => w.workspaceId))];
   const byAdmins = await spacesWritableBy(admins, ids);
   const owners = await presentOwners(ids.filter((id) => !byAdmins.has(id)));
@@ -132,9 +142,9 @@ async function noticesFor(
     );
     const open = (list: readonly Wait[]) =>
       list.filter((w) => !w.notNow.includes(userId));
-    const theirs = open(own.filter((w) => byAdmins.has(w.workspaceId)));
+    const theirs = open(updates.filter((w) => byAdmins.has(w.workspaceId)));
     const nobody = open(
-      own.filter(
+      updates.filter(
         (w) => !byAdmins.has(w.workspaceId) && !owners.has(w.workspaceId)
       )
     );
@@ -192,7 +202,9 @@ async function noticesFor(
           !w.ownerDone &&
           !w.notNow.includes(userId)
       );
-      const [first] = theirs;
+      const news = theirs.filter((w) => !w.setup);
+      const needs = [...new Set(theirs.flatMap((w) => w.setup ?? []))];
+      const first = news[0] ?? theirs[0];
       if (!first) continue;
       out.push({
         userId,
@@ -201,10 +213,19 @@ async function noticesFor(
         url: packageUpdateLink(first.slug, workspaceId),
         data: {
           title:
-            theirs.length === 1
-              ? `"${first.name}" has an update waiting`
-              : `"${first.name}" has ${theirs.length} updates waiting`,
-          body: OWNER_BODY,
+            news.length === 0
+              ? `"${first.name}" waits for your setup`
+              : news.length === 1
+                ? `"${first.name}" has an update waiting`
+                : `"${first.name}" has ${news.length} updates waiting`,
+          body: [
+            ...(news.length > 0 ? [OWNER_BODY] : []),
+            ...(needs.length > 0
+              ? [
+                  `It waits for: ${needs.join(", ")}. Once that is set up, finish it on its update page.`,
+                ]
+              : []),
+          ].join(" "),
         },
         waits: theirs,
       });
@@ -385,7 +406,7 @@ export async function answerBesideForNow(
 async function waitingUpdates(): Promise<Wait[]> {
   return withTold(
     (await listSpacePackages()).filter(
-      (p) => p.hasUpdate === true && p.latestVersion
+      (p) => isAcceptable(p) && p.latestVersion
     )
   );
 }
@@ -431,6 +452,9 @@ async function withTold(
           ownerDone:
             space.parts[p.slug]?.version === version &&
             !!space.parts[p.slug]?.owner,
+          ...(p.hasUpdate !== true && p.setupIn
+            ? { setup: p.setupIn.flatMap((s) => s.needs) }
+            : {}),
           ...(p.answerers ? { answerers: p.answerers } : {}),
         };
       })

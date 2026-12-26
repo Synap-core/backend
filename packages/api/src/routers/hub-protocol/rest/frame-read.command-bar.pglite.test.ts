@@ -47,6 +47,8 @@ const h = vi.hoisted(() => {
     findCalls: [] as Array<Record<string, unknown>>,
     findForbidden: null as string | null,
     searchCalls: [] as Array<Record<string, unknown>>,
+    /** The row the engine answers: B's own document (the door reads it back). */
+    docId: "0d0c0000-0000-4000-8000-000000000001",
     askCalls: [] as Array<Record<string, unknown>>,
     async init(): Promise<unknown> {
       if (!state.db) {
@@ -106,7 +108,7 @@ vi.mock("@synap/search", async (importOriginal) => ({
       return {
         results: [
           {
-            id: "doc-1",
+            id: h.docId,
             collection: "documents",
             document: {
               title: "Launch plan",
@@ -305,6 +307,10 @@ beforeAll(async () => {
     [W, WA, A, B]
   );
   await q(
+    `insert into documents (id, user_id, workspace_id, title, type) values ($1, $2, $3, 'Launch plan', 'markdown')`,
+    [h.docId, B, W]
+  );
+  await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id)
      values ($1,'person','Person','kind','system','workspace',true,'{}'::jsonb,null)`,
     [PERSON]
@@ -498,7 +504,7 @@ describe("search.records: the index, as the viewer, lean", () => {
     expect(a).toEqual({
       hits: [
         {
-          id: "doc-1",
+          id: h.docId,
           collection: "documents",
           title: "Launch plan",
           kind: "markdown",

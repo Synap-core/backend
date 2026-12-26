@@ -204,6 +204,8 @@ export interface ProposalFacts {
   subjectUserId?: string | null;
   workspaceName?: string | null;
   data?: unknown;
+  /** What it is the twin of, as the pod answers this reader. */
+  placeDoubles?: readonly unknown[] | null;
   /** The request payload (`request.data`), where an entity proposal names its kind. */
   requestData?: unknown;
   /** Its fate on silence, as the pod stamps it: when it ends unanswered. */

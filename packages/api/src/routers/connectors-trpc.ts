@@ -89,6 +89,7 @@ import {
 import {
   annotatePendingInstall,
   annotateProviderPendingInstall,
+  installedProviderRefs,
   materializeConnectorTools,
   type MaterializeResult,
 } from "../connectors/materialize-tools.js";
@@ -98,6 +99,10 @@ import {
   reconcileLiveConnections,
   setConnectionKeepSyncing,
 } from "../services/capabilities/capability-nango-sync.js";
+import {
+  cancelConnectionReplacements,
+  requestConnectionReplacement,
+} from "../services/capabilities/connection-replacement.js";
 import { removeKeySource } from "../services/capabilities/capability-connections.js";
 import { resolveCapabilityNangoProviderKeys } from "../services/capabilities/capability-provider-resolution.js";
 import { refreshUnreadConnectionScopes } from "../services/capabilities/connection-scopes.js";
@@ -116,6 +121,7 @@ import {
   rereadConnectionKind,
   setConnectionIntakeRules,
   setConnectionLandingSpace,
+  setConnectionPaused,
 } from "../services/capabilities/connection-intake.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import {
@@ -189,21 +195,9 @@ async function mirrorObservedConnections(
   let pendingInstall: MaterializeResult["pendingInstall"] = [];
   try {
     const refs = [...new Set(connections.map((c) => `nango://${c.provider}`))];
-    const existing = await db
-      .select({ ref: tools.credentialRef, capabilities: tools.capabilities })
-      .from(tools)
-      .where(
-        and(inArray(tools.credentialRef, refs), isNull(tools.workspaceId))
-      );
     // A tool without verbs is a template apply that has not landed (yet, or
     // pending approval): materialize again — the governed apply is idempotent.
-    const installed = new Set(
-      existing
-        .filter(
-          (t) => Array.isArray(t.capabilities) && t.capabilities.length > 0
-        )
-        .map((t) => t.ref)
-    );
+    const installed = await installedProviderRefs(refs);
     if (installed.size < refs.length) {
       pendingInstall = (await materializeConnectorTools(ctx, broker))
         .pendingInstall;
@@ -261,12 +255,14 @@ async function resolveConnectAnswerFor(
     sessionId: string;
     expectedLabel: string;
     askFingerprint: string;
+    askVersion?: number;
     providerId?: string;
   }
 ): Promise<{
   sessionId: string;
   expectedLabel: string;
   askFingerprint: string;
+  askVersion?: number;
   providerId: string;
 }> {
   if (ctx.agentUserId) {
@@ -281,6 +277,7 @@ async function resolveConnectAnswerFor(
     userId: ctx.userId,
     expectedLabel: input.expectedLabel,
     askFingerprint: input.askFingerprint,
+    askVersion: input.askVersion,
   });
   if ("status" in owed) {
     throw new TRPCError(
@@ -318,6 +315,7 @@ async function resolveConnectAnswerFor(
     sessionId: owed.session.id,
     expectedLabel: owed.expectedLabel,
     askFingerprint: owed.askFingerprint,
+    ...(input.askVersion !== undefined ? { askVersion: input.askVersion } : {}),
     providerId: match.uniqueKey,
   };
 }
@@ -661,6 +659,12 @@ export const connectorsRouter = router({
           cpUrl: z.string().url().optional(),
           /** Restrict session to a single provider (skips Nango picker). */
           providerId: z.string().min(1).optional(),
+          /**
+           * RECONNECT: the caller's connection (broker id) this session
+           * replaces. It is revoked once the new one appears; every other
+           * account stays. Omitted = the session ADDS an account.
+           */
+          replaces: z.string().min(1).optional(),
           /** Workspace context for metadata (optional, defaults to user's primary workspace). */
           workspaceId: z.string().optional(),
           /** Answer this owed `provide` (connection) ask with the new connection. */
@@ -670,6 +674,8 @@ export const connectorsRouter = router({
               expectedLabel: z.string().min(1).max(500),
               /** `askFingerprint(ask)` of the ask the person is answering. */
               askFingerprint: z.string().min(1).max(64),
+              /** The `askVersion` of that ask (absent on the slot = 1). */
+              askVersion: z.number().int().positive().optional(),
             })
             .optional(),
         })
@@ -707,6 +713,35 @@ export const connectorsRouter = router({
         }
       }
 
+      // A reconnect is pinned to the replaced account's own provider.
+      let replacing: SyncConnectorConnection[] | null = null;
+      if (input?.replaces) {
+        const listed = await broker.listConnectionsResult(ctx.userId);
+        if (!listed.ok) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: `Could not verify the connection (${listed.reason}): ${listed.error}`,
+          });
+        }
+        const own = listed.connections.find(
+          (c) => c.connectionId === input.replaces
+        );
+        if (!own) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Connection not found",
+          });
+        }
+        if (effectiveProvider !== "*" && effectiveProvider !== own.provider) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "That connection is for another service.",
+          });
+        }
+        effectiveProvider = own.provider;
+        replacing = listed.connections;
+      }
+
       let session: Awaited<ReturnType<ConnectionBroker["createSession"]>>;
       try {
         session = await broker.createSession(
@@ -734,6 +769,21 @@ export const connectorsRouter = router({
             "Could not start a connection session. A pod admin needs to check that the integration is fully configured.",
         });
       }
+      if (replacing) {
+        // The replaced account needs its registry row to carry the request.
+        await reconcileLiveConnections(ctx.userId, replacing);
+        await requestConnectionReplacement(
+          ctx.userId,
+          input!.replaces!,
+          replacing
+        );
+      } else {
+        // Adding an account: an abandoned reconnect must not claim it.
+        await cancelConnectionReplacements(
+          ctx.userId,
+          effectiveProvider === "*" ? undefined : effectiveProvider
+        );
+      }
       if (answerFor) {
         await recordProvideConnectIntent({
           sessionId: answerFor.sessionId,
@@ -741,6 +791,7 @@ export const connectorsRouter = router({
           label: answerFor.expectedLabel,
           provider: answerFor.providerId,
           askFingerprint: answerFor.askFingerprint,
+          askVersion: answerFor.askVersion,
         });
       }
       return {
@@ -787,7 +838,10 @@ export const connectorsRouter = router({
           message: outcome.error,
         });
       }
-      return { success: true };
+      return {
+        success: true,
+        ...(outcome.alreadyGone ? { alreadyGone: true as const } : {}),
+      };
     }),
 
   /**
@@ -1722,6 +1776,35 @@ export const connectorsRouter = router({
         });
       }
       return { kind: outcome.kind, spaceId: outcome.spaceId };
+    }),
+
+  /**
+   * Pause or resume ONE of the caller's connected sources: a paused source's
+   * scheduled sync reads nothing and writes nothing, for every kind it brings;
+   * resuming continues where it stopped. The person's rules and the "lands
+   * without asking" permission are untouched. A PERSON's act: an agent or an
+   * API key is refused (FORBIDDEN). Another user's or a deleted row is
+   * NOT_FOUND.
+   */
+  setPaused: protectedProcedure
+    .input(z.object({ connectionId: z.string().min(1), paused: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      if (!isPersonSession(ctx)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person can pause or resume a source: an agent or a key cannot.",
+        });
+      }
+      const outcome = await setConnectionPaused({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        paused: input.paused,
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({ code: "NOT_FOUND", message: outcome.error });
+      }
+      return { paused: outcome.paused };
     }),
 
   /**

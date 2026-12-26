@@ -2,13 +2,8 @@ import { describe, expect, it } from "vitest";
 import { diagnoseHtmlPage } from "../document-patch/document-diagnostics.js";
 import { readHtmlPage } from "../document-patch/html-page-check.js";
 import { isSourceChanged, readMadeFrom } from "./make-page.js";
-import {
-  PAGE_LOOKS,
-  esc,
-  renderPage,
-  safeHref,
-  type PageLook,
-} from "./markdown-to-page.js";
+import { PAGE_LOOKS, type PageLook } from "@synap-core/types/documents";
+import { esc, renderPage, safeHref } from "./markdown-to-page.js";
 
 const DOC = [
   "# Launch plan",

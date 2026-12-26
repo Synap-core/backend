@@ -3,6 +3,7 @@ import {
   UNNAMED_AGENT_NAME,
   externalSpeakerName,
   isAgentSpokenMessage,
+  isPersonSentMessage,
   messageSpeakerIds,
   resolveMessageSpeaker,
 } from "./index.js";
@@ -167,6 +168,52 @@ describe("a message from outside the pod", () => {
         metadata: { sender: { name: "Someone" } },
       })
     ).toBeNull();
+  });
+});
+
+// A mail or a LinkedIn message a person sent: the row says "assistant", because
+// it is the pod's side of the conversation, and "human", because a person wrote it.
+describe("a message sent through a person's own account", () => {
+  const sent = {
+    role: "assistant",
+    authorType: "human",
+    direction: "outbound",
+    userId: "owner-1",
+  };
+
+  it("is spoken by that person", () => {
+    expect(isPersonSentMessage(sent)).toBe(true);
+    expect(isAgentSpokenMessage(sent)).toBe(false);
+    expect(resolveMessageSpeaker(sent, lookup)).toBe("Antoine");
+  });
+
+  it.each([
+    ["an old AI reply or a notice of the pod, with no direction", undefined],
+    ["the same, read as null", null],
+    ["one that arrived", "inbound"],
+  ])("without having been sent it is not: %s", (_what, direction) => {
+    const row = { ...sent, direction };
+    expect(isPersonSentMessage(row)).toBe(false);
+    expect(isAgentSpokenMessage(row)).toBe(true);
+    expect(messageSpeakerIds(row)).toEqual([]);
+  });
+
+  it("sent by an AI for them, it is the AI's", () => {
+    const byAi = {
+      ...sent,
+      authorType: "ai_agent",
+      routedTeammateId: "agent-user-scout",
+    };
+    expect(isAgentSpokenMessage(byAi)).toBe(true);
+    expect(resolveMessageSpeaker(byAi, lookup)).toBe("Scout");
+    expect(messageSpeakerIds(byAi)).not.toContain("owner-1");
+  });
+
+  it("sent by someone else in the space, it is theirs, and stays theirs when no name is known", () => {
+    const theirs = { ...sent, userId: "colleague-1" };
+    expect(isAgentSpokenMessage(theirs)).toBe(false);
+    expect(messageSpeakerIds(theirs)).toEqual(["colleague-1"]);
+    expect(resolveMessageSpeaker(theirs, lookup)).toBeUndefined();
   });
 });
 

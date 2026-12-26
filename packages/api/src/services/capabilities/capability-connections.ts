@@ -8,8 +8,9 @@
  * exactly one `is_default`, and — for a Nango 1-of-N account — an `account_hint`.
  * `secrets.name` is the human label.
  *
- * This module NEVER hand-rolls crypto and NEVER returns a decrypted value: it
- * reuses the SAME `encryptServerSide` path the `POST /vault/secrets` route and the
+ * This module NEVER hand-rolls crypto, and its doors NEVER return a decrypted
+ * value (`readHandedOverKey` hands one to the approve executor, server-side
+ * only). It reuses the SAME `encryptServerSide` path the `POST /vault/secrets` route and the
  * capability-template applier (`create-from-definition.ts:createVaultSecret`) use.
  * Every function is OWNER-GATED — mirrors `tools.ts:bindCredential`
  * (`secret.userId === actorUserId`, with a pod-admin fallback).
@@ -200,20 +201,22 @@ async function loadOwnedCredential(
  * Unset the current default credential(s) for a capability WITHIN a tier
  * (respects the partial unique index `idx_secrets_capability_default`, which is
  * keyed on (capability_id, is_pod_wide) so a per-user default and a pod-wide
- * default coexist). Scoping to the SAME tier means promoting a pod-wide default
+ * default coexist) and, outside the pod-wide tier, on the OWNER: each person
+ * has their own default. Scoping to the SAME tier means promoting a pod-wide default
  * never clears a member's per-user default and vice-versa. Excludes `exceptId`
  * so a set-then-unset never clears the row we are promoting.
  */
 async function unsetCapabilityDefault(
   capabilityId: string,
-  opts: { isPodWide: boolean; exceptId?: string }
+  opts: { isPodWide: boolean; ownerUserId: string; exceptId?: string }
 ): Promise<void> {
-  const { isPodWide, exceptId } = opts;
+  const { isPodWide, ownerUserId, exceptId } = opts;
   const preds = [
     eq(secrets.capabilityId, capabilityId),
     eq(secrets.isDefault, true),
     eq(secrets.isPodWide, isPodWide),
     isNull(secrets.deletedAt),
+    ...(isPodWide ? [] : [eq(secrets.userId, ownerUserId)]),
   ];
   const rows = await db
     .select({ id: secrets.id })
@@ -429,14 +432,20 @@ async function addCredentialWrite(
       and(
         eq(secrets.capabilityId, capabilityId),
         eq(secrets.isPodWide, isPodWide),
-        isNull(secrets.deletedAt)
+        isNull(secrets.deletedAt),
+        ...(isPodWide ? [] : [eq(secrets.userId, actorUserId)])
       )
     )
     .limit(1);
   const isFirst = !existingAny;
   const makeDefault = input.isDefault === true || isFirst;
 
-  if (makeDefault) await unsetCapabilityDefault(capabilityId, { isPodWide });
+  if (makeDefault) {
+    await unsetCapabilityDefault(capabilityId, {
+      isPodWide,
+      ownerUserId: actorUserId,
+    });
+  }
 
   // Reuse the SAME server-side encryption the vault route + template applier use.
   // A credential with no value of its own (Nango) still stores an (empty) blob so
@@ -607,6 +616,7 @@ export async function updateCredential(
   const effectiveIsDefault = input.isDefault ?? existing.isDefault;
   if (effectiveIsDefault) {
     await unsetCapabilityDefault(capabilityId, {
+      ownerUserId: existing.userId,
       isPodWide: effectiveIsPodWide,
       exceptId: credentialId,
     });
@@ -783,6 +793,64 @@ export async function rotateCapabilityKeyFromSecret(input: {
     value,
   });
 
+  await consumeCopiedSecret({
+    secretId: source.id,
+    actorUserId,
+    capabilityId,
+    copiedInto: targetId,
+  });
+
+  return { status: "rotated", credential };
+}
+
+// ── a key handed over on a proposal ────────────────────────────────────────────
+
+/**
+ * The value of the key a person added on an agent's credential request, for
+ * the approve executor to write through the doors above. Null unless the secret
+ * is live, theirs, and readable by the pod. The executor first checks that the
+ * person added it themselves (`handedOverBy`).
+ */
+export async function readHandedOverKey(input: {
+  secretId: string;
+  ownerUserId: string;
+}): Promise<{ id: string; value: string } | null> {
+  const [source] = await db
+    .select()
+    .from(secrets)
+    .where(and(eq(secrets.id, input.secretId), isNull(secrets.deletedAt)))
+    .limit(1);
+  if (
+    !source ||
+    source.userId !== input.ownerUserId ||
+    source.encryptionMode !== "server"
+  ) {
+    return null;
+  }
+  return {
+    id: source.id,
+    value: decryptServerSide(
+      {
+        encryptedData: source.encryptedData,
+        iv: source.iv,
+        authTag: source.authTag,
+      },
+      { column: "secrets.encrypted_data", rowId: source.id }
+    ),
+  };
+}
+
+/**
+ * Soft-delete a secret whose value now lives on a capability's credential, so
+ * one key leaves one secret.
+ */
+export async function consumeCopiedSecret(input: {
+  secretId: string;
+  actorUserId: string;
+  capabilityId: string;
+  copiedInto: string;
+}): Promise<void> {
+  const { secretId, actorUserId, capabilityId, copiedInto } = input;
   await db
     .update(secrets)
     .set({
@@ -790,19 +858,13 @@ export async function rotateCapabilityKeyFromSecret(input: {
       deletedBy: actorUserId,
       updatedAt: new Date(),
     })
-    .where(eq(secrets.id, source.id));
+    .where(eq(secrets.id, secretId));
   await db.insert(secretAuditLog).values({
-    secretId: source.id,
+    secretId,
     userId: actorUserId,
     action: "deleted",
-    metadata: {
-      via: "capability-connections",
-      capabilityId,
-      copiedInto: targetId,
-    },
+    metadata: { via: "capability-connections", capabilityId, copiedInto },
   });
-
-  return { status: "rotated", credential };
 }
 
 // ── remove ─────────────────────────────────────────────────────────────────────
@@ -867,7 +929,8 @@ async function removeCredentialWrite(input: {
         and(
           eq(secrets.capabilityId, capabilityId),
           eq(secrets.isPodWide, existing.isPodWide),
-          isNull(secrets.deletedAt)
+          isNull(secrets.deletedAt),
+          ...(existing.isPodWide ? [] : [eq(secrets.userId, existing.userId)])
         )
       )
       .orderBy(asc(secrets.createdAt))

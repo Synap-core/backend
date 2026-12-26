@@ -5,7 +5,7 @@
  * reads), and reads ci.yml to prove every required check RUNS and passes a
  * skipped tier only through an explicit, logged "Not affected" step.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -1400,7 +1400,13 @@ describe("ci-changes: the merge queue", () => {
     conclusion: string | null = "success",
     runId = 40776509345,
     status = "completed"
-  ) => ({ name, status, conclusion, details_url: url(runId) });
+  ) => ({
+    name,
+    status,
+    conclusion,
+    details_url: url(runId),
+    app: { slug: "github-actions", id: 15368 },
+  });
   const allGreen = () => QUEUE_REUSE_CHECKS.map((n: string) => check(n));
   const queued = (
     reuse: unknown,
@@ -1769,6 +1775,7 @@ describe("ci-changes: the merge queue", () => {
       suitesPassed(
         rows.map(([name, conclusion]) => ({
           name,
+          app: { slug: "github-actions" },
           conclusion,
           status: conclusion ? "completed" : "in_progress",
         }))
@@ -1793,6 +1800,31 @@ describe("ci-changes: the merge queue", () => {
     expect(reusableRun([...green, newerRed])).toBeNull();
     const running = { ...check("API e2e", null, 1, "in_progress"), id: 99 };
     expect(suitesPassed([...green, running])).toBe(false);
+  });
+
+  it("only GitHub Actions' own check runs decide: another app's run is invisible", () => {
+    const other = { slug: "some-other-app", id: 1 };
+    const forged = (n: string) => ({ ...check(n), app: other, id: 999 });
+    // A success from another app stands in for nothing.
+    expect(
+      reusableRun(allGreen().slice(1).concat(forged("Release gate")))
+    ).toBeNull();
+    const noApp = allGreen().map((r: object) => ({ ...r, app: undefined }));
+    expect(reusableRun(noApp)).toBeNull();
+    expect(suitesPassed(noApp)).toBe(false);
+    // Another app's newer green cannot mask the Actions run's red either way.
+    const red = { ...check("Full suite", "failure"), id: 5 };
+    const mixed = [
+      ...allGreen().filter((r: { name: string }) => r.name !== "Full suite"),
+      red,
+      forged("Full suite"),
+    ];
+    expect(reusableRun(mixed)).toBeNull();
+    expect(suitesPassed(mixed)).toBe(false);
+    // Mixed: the Actions run still wins when a forged one sits beside it.
+    expect(reusableRun([...allGreen(), forged("Full suite")])).toBe(
+      40776509345
+    );
   });
 
   it("all 4 required checks success on one run: that run", () => {
@@ -2206,7 +2238,7 @@ describe("ci-changes: holds never read as passed", () => {
     expect(draft.out).toEqual(
       expect.arrayContaining(["suites=false", "draft_hold=true", "e2e=false"])
     );
-    expect(draft.summary).toContain("| Full suite | red (draft");
+    expect(draft.summary).toContain("| Full suite | not reported (draft");
     // An empty diff is not docs-only: the tier selects nothing to widen from,
     // and every output a judge reads is present.
     const ready = run("false");
@@ -2266,7 +2298,13 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     .slice(1)
     .map((block) => ({
       id: /^ {2}([A-Za-z0-9_-]+):/m.exec(block)?.[1] ?? "",
-      name: (/^ {4}name: (.+)$/m.exec(block)?.[1] ?? "").replace(/^"|"$/g, ""),
+      // A draft-renamed job is found by the name every other run reports.
+      name: (/^ {4}name: (.+)$/m.exec(block)?.[1] ?? "")
+        .replace(/^"|"$/g, "")
+        .replace(
+          /^\$\{\{ needs\.changes\.outputs\.hold == 'draft' && '[^']*' \|\| '([^']*)' \}\}$/,
+          "$1"
+        ),
       if: /^ {4}if: (.+)$/m.exec(block)?.[1] ?? "",
       env: /^ {4}env:\n((?: {6}.*\n)+)/m.exec(block)?.[1] ?? "",
       matrix: /^ {6}matrix:/m.test(block),
@@ -2418,6 +2456,38 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     }
   });
 
+  it.each(["Full suite", "API e2e"])(
+    "%s: a draft reports no check of that name; every other run does",
+    (name) => {
+      const job = jobs.find((j) => j.name === name)!;
+      const raw = /^ {4}name: (.+)$/m.exec(job.block)?.[1] ?? "";
+      // The name GitHub gives the job, for one value of `changes`' hold.
+      const named = (expr: string, hold: string) => {
+        const m =
+          /^\$\{\{ needs\.changes\.outputs\.hold == 'draft' && '([^']+)' \|\| '([^']+)' \}\}$/.exec(
+            expr
+          );
+        return m ? (hold === "draft" ? m[1] : m[2]) : expr;
+      };
+      expect(QUEUE_REUSE_CHECKS).not.toContain(named(raw, "draft"));
+      // "" is also a crashed `changes`: the required name, and the work runs.
+      for (const hold of ["", "stacked", "negctl"])
+        expect(named(raw, hold)).toBe(name);
+      // Negative control: a plain name reports the required check on a draft.
+      expect(QUEUE_REUSE_CHECKS).toContain(named(name, "draft"));
+
+      // The hold step passes ONLY for the draft, the case that was renamed.
+      const script = (job.steps[0].split(/^ {8}run: \|\n/m)[1] ?? "").replace(
+        /^ {10}/gm,
+        ""
+      );
+      const exit = (HOLD: string) =>
+        spawnSync("bash", ["-c", script], { env: { ...process.env, HOLD } })
+          .status;
+      expect(["draft", "stacked", "negctl"].map(exit)).toEqual([0, 1, 1]);
+    }
+  );
+
   it("a red main names the commits since the last all-green main", () => {
     const job = jobs.find((j) => j.id === "red-main");
     expect(job, "job exists").toBeDefined();
@@ -2489,7 +2559,7 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     expect(runs).toContain('--backend "$ROOT/backend-base"');
     // Nothing installs or runs unless a test reads what the PR changed.
     for (const name of [
-      "Control plane parity: Node 20",
+      "Control plane parity: Node 22",
       "Control plane parity: pnpm store path",
       "Control plane parity: pnpm store cache",
       "Control plane parity: run the tests",

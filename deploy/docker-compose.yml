@@ -61,6 +61,10 @@ x-backend-env: &backend-env
   # own defaults; before 2026-10-04 these were never passed to the container,
   # so the .env switch eve wrote reached nothing.
   HUB_PROTOCOL_SUB_TOKENS: ${HUB_PROTOCOL_SUB_TOKENS:-true}
+  # Where a NEW user made through a key gets a seat. `first`: the space the key
+  # is made for; a key made for no space gives none. `all`: every space of the
+  # key's owner, members-only ones included, never Pod Admin or an archived one.
+  # `none`: no space.
   HUB_PROTOCOL_EXTERNAL_USER_WORKSPACE_STRATEGY: ${HUB_PROTOCOL_EXTERNAL_USER_WORKSPACE_STRATEGY:-first}
   # D4: `refuse` stops the IS's legacy is_internal X-Delegated-Operator-Id
   # path once the IS sends per-turn pod-signed delegation tokens.
@@ -135,6 +139,10 @@ x-backend-env: &backend-env
   BRIDGE_SECRET: ${BRIDGE_SECRET:-}
   T3CODE_URL: ${T3CODE_URL:-}
   T3CODE_API_KEY: ${T3CODE_API_KEY:-}
+  # The headless browser that draws the small picture of each html page
+  # version (service `page-render`). Unreachable or unset = no picture; a save
+  # is never affected.
+  PAGE_RENDER_URL: ${PAGE_RENDER_URL:-http://page-render:3000}
   # RSS Feed Provider Configuration
   RSSHUB_URL: ${RSSHUB_URL:-http://rsshub:1200}
   RSSHUB_ACCESS_KEY: ${RSSHUB_ACCESS_KEY:-}
@@ -155,6 +163,10 @@ x-backend-env: &backend-env
   # UI lab pod marker (`isLabPod()`): written only by the control plane's lab
   # provisioning (see env.schema). Empty = a normal pod.
   SYNAP_LAB_POD: ${SYNAP_LAB_POD:-}
+  # The UI lab's three preview consoles (`pod-admin-preview-<n>`) call this API
+  # from their own origins. Empty on every other pod. The operator's .env
+  # ALLOWED_ORIGINS is still not passed to the API.
+  ALLOWED_ORIGINS: ${SYNAP_LAB_POD:+https://preview-1.${DOMAIN},https://preview-2.${DOMAIN},https://preview-3.${DOMAIN}}
   # Library reads & media copies. Empty = the code's default (shared-utils
   # envInt): video copy 1 GiB, 4 light reads at once, 60-min job expiry,
   # 200 AI / billed reads per person per 24h.
@@ -332,14 +344,15 @@ services:
     # docker-compose.override.yml, which also declares the network. Keeping it
     # out of THIS file is what lets a host without Eve start the backend.
     # ory-admin: KRATOS_ADMIN_URL. sandbox: RSSHUB_URL. pdf-engine:
-    # STIRLING_URL. transcription-engine: TRANSCRIPTION_URL (see the
-    # `networks:` block at the end).
+    # STIRLING_URL. transcription-engine: TRANSCRIPTION_URL. page-render:
+    # PAGE_RENDER_URL (see the `networks:` block at the end).
     networks:
       - synap-net
       - ory-admin
       - sandbox
       - pdf-engine
       - transcription-engine
+      - page-render
 
   # ============================================================================
   # BACKEND WORKER (pod resilience plan P6 — opt-in, profile `workers`)
@@ -402,6 +415,7 @@ services:
       - sandbox
       - pdf-engine
       - transcription-engine
+      - page-render
     profiles:
       - workers
 
@@ -447,6 +461,7 @@ services:
       - sandbox
       - pdf-engine
       - transcription-engine
+      - page-render
     profiles:
       - canary
 
@@ -471,7 +486,8 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       # Parent domain for the Socket.IO first-party origin check (see cors-origin policy)
       SYNAP_BASE_DOMAIN: ${SYNAP_BASE_DOMAIN:-}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      # A UI lab adds its three preview consoles (empty suffix elsewhere).
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}${SYNAP_LAB_POD:+,https://preview-1.${DOMAIN},https://preview-2.${DOMAIN},https://preview-3.${DOMAIN}}
       PUBLIC_URL: ${PUBLIC_URL:-}
       # Pod admin's origin: its pages open /presence (the needs-you stream,
       # decision 9e1e17fb) and /yjs (a frame's live room) from it.
@@ -542,7 +558,7 @@ services:
       context: ..
       dockerfile: apps/pod-admin/Dockerfile
     restart: always
-    environment:
+    environment: &pod-admin-env
       NODE_ENV: production
       # Browser-visible Pod API origin, injected by the dynamic root layout.
       # Do not use NEXT_PUBLIC_*: those values are baked into a reusable image.
@@ -560,7 +576,7 @@ services:
       # restart this container.
       POD_ADMIN_FRAME_CSP: ${POD_ADMIN_FRAME_CSP:-enforce}
       # Origins that may frame the console besides itself, space-separated.
-      # Empty = the Hub (https://hub.synap.live).
+      # Empty = none: only the console frames itself.
       POD_ADMIN_FRAME_ANCESTORS: ${POD_ADMIN_FRAME_ANCESTORS:-}
     # The console never takes more than this from the pod's host; above it the
     # kernel stops the console alone (restart: always brings it back) and the
@@ -591,6 +607,51 @@ services:
       start_period: 30s
     networks:
       - synap-net
+
+  # ============================================================================
+  # UI LAB PREVIEW CONSOLES: three pod-admin slots at preview-<n>.<pod host>
+  #
+  # Profile `lab-previews`: `synap` starts them only when SYNAP_LAB_POD=1, and
+  # caddy-entrypoint.sh serves their hosts only then. Each slot runs the pod's
+  # own console image until `synap lab preview pod-admin --slot <n>` pins
+  # another one (SYNAP_LAB_PREVIEW_IMAGE_<n>; not a SYNAP_IMAGE_* key, which
+  # every release manifest would have to name). All use this pod's one backend.
+  # ============================================================================
+  pod-admin-preview-1: &pod-admin-preview
+    logging: *default-logging
+    image: ${SYNAP_LAB_PREVIEW_IMAGE_1:-${SYNAP_IMAGE_POD_ADMIN:-ghcr.io/synap-core/pod-admin:${BACKEND_VERSION:?BACKEND_VERSION or SYNAP_IMAGE_POD_ADMIN must be set in deploy/.env - run synap update --release}}}
+    profiles:
+      - lab-previews
+    restart: always
+    environment:
+      <<: *pod-admin-env
+      NODE_OPTIONS: --max-old-space-size=192
+    mem_limit: 256m
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://localhost:3000/api/health?probe=liveness', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - synap-net
+
+  pod-admin-preview-2:
+    <<: *pod-admin-preview
+    image: ${SYNAP_LAB_PREVIEW_IMAGE_2:-${SYNAP_IMAGE_POD_ADMIN:-ghcr.io/synap-core/pod-admin:${BACKEND_VERSION:?BACKEND_VERSION or SYNAP_IMAGE_POD_ADMIN must be set in deploy/.env - run synap update --release}}}
+
+  pod-admin-preview-3:
+    <<: *pod-admin-preview
+    image: ${SYNAP_LAB_PREVIEW_IMAGE_3:-${SYNAP_IMAGE_POD_ADMIN:-ghcr.io/synap-core/pod-admin:${BACKEND_VERSION:?BACKEND_VERSION or SYNAP_IMAGE_POD_ADMIN must be set in deploy/.env - run synap update --release}}}
 
   # ============================================================================
   # CODE MIGRATION SERVICE
@@ -1127,6 +1188,8 @@ services:
       # answered with a 308 to DOMAIN / POD_ADMIN_DOMAIN (caddy-entrypoint.sh).
       SYNAP_LEGACY_DOMAIN: ${SYNAP_LEGACY_DOMAIN:-}
       SYNAP_LEGACY_POD_ADMIN_DOMAIN: ${SYNAP_LEGACY_POD_ADMIN_DOMAIN:-}
+      # 1 = a UI lab: caddy-entrypoint.sh also serves preview-<n>.DOMAIN.
+      SYNAP_LAB_POD: ${SYNAP_LAB_POD:-}
     entrypoint: ["/bin/sh", "/usr/local/bin/synap-caddy-entrypoint"]
     command:
       - caddy
@@ -1214,6 +1277,30 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+
+  # ============================================================================
+  # PAGE RENDER — the picture of each html page version
+  # On by default. The same image as `browserless`, kept separate from RSSHub's:
+  # it runs STORED pages with their scripts, so it sits alone with its callers
+  # on `page-render` (internal: no egress at all), publishes no port and holds
+  # one session at a time. No healthcheck on purpose: a missing picture must
+  # never fail or roll back an update.
+  # ============================================================================
+  page-render:
+    logging: *default-logging
+    image: browserless/chrome@sha256:57d19e414d9fe4ae9d2ab12ba768c97f38d51246c5b31af55a009205c136012f
+    container_name: ${COMPOSE_PROJECT_NAME:-synap}-page-render
+    restart: unless-stopped
+    mem_limit: 400m
+    environment:
+      MAX_CONCURRENT_SESSIONS: "1"
+      MAX_QUEUE_LENGTH: "5"
+      CONNECTION_TIMEOUT: "15000"
+      DEFAULT_LAUNCH_ARGS: '["--disable-dev-shm-usage","--disable-gpu"]'
+    labels:
+      synap.network.zone: sandbox
+    networks:
+      - page-render
 
   # ============================================================================
   # STIRLING PDF — the PDF tools engine (optional, profile `pdf`)
@@ -1511,7 +1598,9 @@ volumes:
 #              with ONLY its callers: backend, backend-worker, backend-canary.
 #   transcription-engine  transcription (also labelled sandbox: it decodes
 #              untrusted audio) with ONLY its callers: the same three.
-# pdf-engine and transcription-engine are `internal: true` (an engine needs no
+#   page-render  page-render (also labelled sandbox: it runs stored pages'
+#              scripts) with ONLY its callers: the same three.
+# pdf-engine, transcription-engine and page-render are `internal: true` (an engine needs no
 # egress): kratos needs
 # SMTP/OIDC egress, the sandbox needs the web. A new service joins synap-net
 # unless it calls/serves one of the above.
@@ -1527,5 +1616,8 @@ networks:
     driver: bridge
     internal: true
   transcription-engine:
+    driver: bridge
+    internal: true
+  page-render:
     driver: bridge
     internal: true

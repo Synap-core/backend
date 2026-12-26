@@ -41,6 +41,7 @@ import {
   eventRepository,
   createDocumentWithContent,
   createHtmlPage,
+  pagePreviewKeys,
   isHtmlPageBody,
   resolveWorkspacePlacement,
   filedDocumentWhere,
@@ -54,7 +55,7 @@ import {
   makePageFromDocument,
   readMadeFrom,
 } from "../services/make-page/make-page.js";
-import { PAGE_LOOKS } from "../services/make-page/markdown-to-page.js";
+import { PAGE_LOOKS } from "@synap-core/types/documents";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { requireUserId } from "../utils/user-scoped.js";
@@ -900,6 +901,7 @@ export const documentsRouter = router({
       await Promise.allSettled(
         versions
           .map((version) => version.storageKey)
+          .concat(pagePreviewKeys(document.metadata))
           .filter((key): key is string => !!key)
           .map((key) => storage.delete(key))
       );
