@@ -377,6 +377,7 @@ async function moversOf(
         agentUserId: reader.agentUserId ?? undefined,
       })
     ).findMany<Playbook>(playbooks, { where: inArray(playbooks.id, ids) }),
+    // SESSION-KIND-LENS-EXEMPT: folded into which record had its turn (id, playbook, record, status), never a session row; any run of the goal took its turn, whatever its kind or triage.
     db
       .select({
         id: focusSessions.id,

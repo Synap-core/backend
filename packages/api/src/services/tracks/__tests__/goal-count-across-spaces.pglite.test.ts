@@ -181,8 +181,6 @@ import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import {
   GOAL_COUNT_DELAY_SECONDS,
   GOAL_COUNT_QUEUE,
-  handleGoalCount,
-  registerGoalCounter,
 } from "@synap/jobs/workers/goal-count-worker.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import {
@@ -1261,15 +1259,9 @@ describe("an open goal's counts are measured again, and only a change is written
   });
 
   describe("a person approves what a run of the goal proposed", () => {
-    beforeAll(async () => {
+    beforeAll(() => {
       for (const e of REACTION_AREA_EFFECTS)
         if (e.key === "count_goal") registerReactionEffect(e);
-      registerGoalCounter(recheckGoal);
-      // What the job reads of pg-boss's own table.
-      await h.client!.exec(
-        `create schema if not exists pgboss;
-         create table if not exists pgboss.job (id uuid primary key, name text, data jsonb, state text);`
-      );
     });
 
     /**
@@ -1294,24 +1286,14 @@ describe("an open goal's counts are measured again, and only a change is written
       await handleReactions({ eventId: facts[0]! });
       return h.sent.slice(before).filter((s) => s.queue === GOAL_COUNT_QUEUE);
     }
-    /** pg-boss works this job; `waiting` are the others still in line. */
-    async function runJob(
-      job: { data: unknown; options: { id?: string } },
-      waiting: Array<{ data: unknown; options: { id?: string } }> = []
-    ) {
-      await q(`delete from pgboss.job`);
-      for (const [j, state] of [
-        [job, "active"] as const,
-        ...waiting.map((w) => [w, "created"] as const),
-      ])
-        await q(`insert into pgboss.job values ($1, $2, $3::jsonb, $4)`, [
-          j.options.id,
-          GOAL_COUNT_QUEUE,
-          JSON.stringify(j.data),
-          state,
-        ]);
-      await handleGoalCount({ id: job.options.id!, data: job.data as object });
+    /**
+     * What the job does with its goal. When it runs, and which of several does,
+     * is the worker's own (`goal-count-worker.pglite.test.ts`, @synap/jobs).
+     */
+    async function runJob(job: { data: unknown }) {
+      const out = await recheckGoal((job.data as { trackId: string }).trackId);
       await deliver();
+      return out;
     }
 
     it("the goal is counted shortly after: met though the run spent its tries and closed, no try spent, nobody told", async () => {
@@ -1347,27 +1329,22 @@ describe("an open goal's counts are measured again, and only a change is written
       expect(h.notices).toEqual([]);
     });
 
-    it("approvals in a row: only the last one's job counts", async () => {
+    it("approvals in a row are a job each: the last one sees them all", async () => {
       const w = await work((t) => [atLeastPaid(t, 1)]);
-      const invoice = await record(w.projectId, B, "sent");
       await evaluateSession(w);
       const [first] = await approve(w.sessionId);
       const [last] = await approve(w.sessionId);
+      expect(first!.data).toEqual(last!.data);
       expect(first!.options.id).not.toBe(last!.options.id);
-      await q(`update entities set status = 'paid' where id = $1`, [invoice]);
-      await runJob(first!, [last!]);
-      expect(await verdicts(w)).toEqual(["fail"]);
-      await runJob(last!);
-      expect(await verdicts(w)).toEqual(["fail", "pass"]);
     });
 
-    it("a count that cannot be read fails the job, so it is tried again", async () => {
+    it("a count that cannot be read is said to have failed, and writes nothing", async () => {
       const w = await work((t) => [atLeastPaid(t, 1)]);
       await record(w.projectId, B, "sent");
       await evaluateSession(w);
       const [job] = await approve(w.sessionId);
       h.readsFail = true;
-      await expect(runJob(job!)).rejects.toThrow(/could not be read/);
+      expect(await runJob(job!)).toMatchObject({ changed: 0, failed: 1 });
       expect(await verdicts(w)).toEqual(["fail"]);
     });
 
