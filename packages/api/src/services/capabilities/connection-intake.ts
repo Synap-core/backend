@@ -62,6 +62,7 @@ import {
   type IntakeRule,
 } from "../event-sync/sync-mapping.js";
 import {
+  patchKindState,
   proposalStatus,
   readConnectionSync,
   rereadKindFrom,
@@ -316,6 +317,33 @@ export async function setConnectionLandingSpace(input: {
   );
   if (!written) return NOT_FOUND;
   return { ok: true, kind: input.kind, spaceId: input.spaceId };
+}
+
+/**
+ * Pause or resume the caller's connection: every kind it brings. Only the
+ * run state's `paused` flag moves: the cursor, the page token, the intake
+ * rules and the "lands without asking" rule stay as they are, so a resume
+ * continues where the run stopped. Another user's or a deleted row is
+ * `not_found`.
+ */
+export async function setConnectionPaused(input: {
+  userId: string;
+  connectionId: string;
+  paused: boolean;
+}): Promise<{ ok: true; paused: boolean } | typeof NOT_FOUND> {
+  const owned = await ownedSyncConnection(input.userId, input.connectionId);
+  if (!owned) return NOT_FOUND;
+  for (const handler of syncKindsFor(owned.provider, owned.metadata)) {
+    await patchKindState(
+      {
+        toolId: owned.tool.id,
+        kind: handler.kind,
+        connectionId: owned.connectionId,
+      },
+      { paused: input.paused }
+    );
+  }
+  return { ok: true, paused: input.paused };
 }
 
 export type DryRunOutcome =

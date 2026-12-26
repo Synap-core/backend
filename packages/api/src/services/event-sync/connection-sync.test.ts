@@ -3727,3 +3727,126 @@ describe("kinds of one connection take turns under a shared quota, and a rate li
     expect(h.state["email.thread"]!.failure ?? null).toBeNull();
   });
 });
+
+describe("a source the person paused (connectors.setPaused)", () => {
+  const CURSOR = "2026-09-10T00:00:00.000Z";
+  const KINDS = ["event", "email.thread", "contact"];
+  const pausedAll = () => {
+    for (const kind of KINDS) {
+      h.state[kind] = {
+        phase: "synced",
+        cursor: CURSOR,
+        pageToken: "page-2",
+        runStartedAt: "2026-09-11T00:00:00.000Z",
+        paused: true,
+      };
+    }
+  };
+  const snapshot = () => structuredClone(h.state);
+
+  it.each(["cron", "manual", "connect"] as const)(
+    "a %s run makes no provider call and writes nothing, for every kind",
+    async (reason) => {
+      pausedAll();
+      h.decision.mockResolvedValue({
+        verdict: "auto",
+        source: "rule",
+        ruleId: "r1",
+      });
+      const before = snapshot();
+      const res = await runConnectionSync({ provider: "google", reason });
+      for (const kind of KINDS) {
+        expect(res.connections?.[0]?.kinds[kind]).toEqual({
+          skipped: true,
+          reason: "paused",
+        });
+      }
+      expect(h.executeCapability).not.toHaveBeenCalled();
+      expect(h.upsert).not.toHaveBeenCalled();
+      expect(h.relCreate).not.toHaveBeenCalled();
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(h.landRecord).not.toHaveBeenCalled();
+      // No lease taken, no phase moved: the stored state is byte-for-byte as left.
+      expect(h.state).toEqual(before);
+    }
+  );
+
+  it("an enqueue does not mark a paused kind as fetching", async () => {
+    pausedAll();
+    const before = snapshot();
+    await enqueueConnectionSync({
+      provider: "google",
+      connectionId: "conn-1",
+      reason: "manual",
+    });
+    expect(h.state).toEqual(before);
+  });
+
+  it("survives a run: the pause is still there after other runs, and resuming continues from the stored cursor under the unchanged auto rule", async () => {
+    h.sync.kinds = {
+      "email.thread": { enabled: false },
+      contact: { enabled: false },
+    };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    h.state.event = { phase: "synced", cursor: CURSOR, paused: true };
+    await runConnectionSync({ provider: "google", reason: "cron" });
+    await runConnectionSync({ provider: "google", reason: "cron" });
+    expect(h.executeCapability).not.toHaveBeenCalled();
+    expect(h.state.event).toMatchObject({ paused: true, cursor: CURSOR });
+
+    // Resume (what `setPaused({ paused: false })` writes).
+    h.state.event = { ...h.state.event, paused: false };
+    await runConnectionSync({ provider: "google", reason: "cron" });
+    expect(callsOf("calendar_list")[0]!.updatedMin).toBe(CURSOR);
+    // The permission they gave is what decided: it lands without asking.
+    expect(h.decision).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionId: "conn-1" })
+    );
+    expect(h.upsert).toHaveBeenCalled();
+    expect(h.submit).not.toHaveBeenCalled();
+  });
+
+  it("paused while a run reads: it stops at its next page, no failure, nobody told, nothing filed, the lease let go", async () => {
+    h.sync.kinds = {
+      "email.thread": { enabled: false },
+      contact: { enabled: false },
+    };
+    h.renewLease.mockResolvedValue("paused");
+    const res = await runConnectionSync({
+      provider: "google",
+      reason: "connect",
+    });
+    expect(res.connections?.[0]?.kinds.event).not.toMatchObject({
+      error: expect.anything(),
+    });
+    expect(h.state.event).toMatchObject({ leaseUntil: null });
+    expect(h.state.event).not.toHaveProperty("error");
+    expect(h.report).not.toHaveBeenCalled();
+    expect(h.notify).not.toHaveBeenCalled();
+    expect(h.submit).not.toHaveBeenCalled();
+  });
+
+  it("the status says it is paused", async () => {
+    h.toolRows = [
+      {
+        id: "tool-1",
+        name: "google",
+        workspaceId: null,
+        metadata: { sync: { enabled: true, kinds: {} } },
+      },
+    ];
+    h.toolStates = {
+      "tool-1": {
+        event: { "conn-1": { phase: "synced", cursor: CURSOR, paused: true } },
+      },
+    };
+    const rows = await getConnectionSyncStatus({ provider: "google" });
+    expect(rows.find((r) => r.kind === "event")).toMatchObject({
+      paused: true,
+    });
+  });
+});
