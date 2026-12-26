@@ -467,6 +467,7 @@ describe("Done when", () => {
           crit("ok", "met"),
           crit("wait", "claimed"),
           crit("back", "under_way", {
+            check: { kind: "judge" },
             acceptanceState: "changes_asked",
             acceptance: {
               decision: "changes_asked",
