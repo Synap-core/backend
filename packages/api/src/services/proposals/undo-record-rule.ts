@@ -2,7 +2,8 @@
  * An undo writes on a record like any other change. The right to decide the
  * request belongs to whoever filed it; a record kept in no space belongs to
  * somebody, and putting it back is theirs to decide, or a pod admin's.
- * A status goes back through its own door, which asks the same.
+ * A status goes back through its own door, which asks the same; a role's own
+ * fields are asked about before this (`roleUndoRefusal`).
  */
 import { db, inArray } from "@synap/database";
 import { entities } from "@synap/database/schema";
@@ -17,7 +18,13 @@ function recordsPutBack(plan: ProposalRevertPlan): string[] {
     case "unmerge":
       return [plan.winnerId, plan.loserId];
     case "delete-creations":
-      return [...new Set(plan.propertyDiffs.map((diff) => diff.entityId))];
+      return [
+        ...new Set(
+          plan.propertyDiffs
+            .filter((diff) => !diff.facetId)
+            .map((diff) => diff.entityId)
+        ),
+      ];
     default:
       return [];
   }

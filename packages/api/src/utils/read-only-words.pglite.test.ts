@@ -197,16 +197,16 @@ const rows = async () => ({
 });
 
 const READ_ONLY_LEAD =
-  "You can read this role but not change it. Ask the person who added it, or a pod admin.";
+  "You can read this role but not change it. Ask the person who added it, somebody who can edit in a space that uses it, or a pod admin.";
 
 describe("a role somebody can read but not change", () => {
   it.each([
     ["its fields", { properties: { note: "x" } }],
     ["its status", { status: "qualified" }],
-  ])("a colleague changing %s is told so", async (_what, change) => {
+  ])("a viewer changing %s is told so", async (_what, change) => {
     const before = await rows();
     await expect(
-      (await as(COLLEAGUE)).updateFacet({ facetId: lead, ...change })
+      (await as(VIEWER)).updateFacet({ facetId: lead, ...change })
     ).rejects.toMatchObject({ code: "FORBIDDEN", message: READ_ONLY_LEAD });
     expect(await rows()).toEqual(before);
   });
@@ -266,13 +266,13 @@ describe("the status door, which a playbook step goes through", () => {
 
   it("gives a reader the reason, for a role and for the record itself", async () => {
     const before = await rows();
-    expect(await move(COLLEAGUE, true)).toEqual({
+    expect(await move(VIEWER, true)).toEqual({
       status: "refused",
       code: "READ_ONLY",
       reason: READ_ONLY_LEAD,
     });
     // The role shares the record with them: they read it, they do not own it.
-    expect(await move(COLLEAGUE, false)).toEqual({
+    expect(await move(VIEWER, false)).toEqual({
       status: "refused",
       code: "READ_ONLY",
       reason: "You can read this record but not change its status.",

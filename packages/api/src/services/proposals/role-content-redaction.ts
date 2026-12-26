@@ -23,6 +23,7 @@ import { entities, entityFacets } from "@synap/database/schema";
 import { isUuid } from "@synap-core/types/property-render";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { canWriteFacet } from "../../utils/facet-write-gate.js";
+import { spaceToWorkFrom } from "../../utils/record-write-rule.js";
 import { roleRowInKeyReach } from "../../utils/role-write-grant.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 
@@ -124,6 +125,7 @@ export async function roleUndoRefusal(
   const roles = await db
     .select({
       id: entityFacets.id,
+      entityId: entityFacets.entityId,
       userId: entityFacets.userId,
       workspaceId: entityFacets.workspaceId,
     })
@@ -132,10 +134,17 @@ export async function roleUndoRefusal(
   const reads = await readableRoleIds(ids, userId);
   for (const role of roles) {
     if (!reads.has(role.id)) return ROLE_FIELD_CHANGED;
-    if (
-      !(await canWriteFacet(role, userId)) ||
-      !(await roleRowInKeyReach(role.id))
-    )
+    // A lead or a client: also from a space that uses it, as `updateFacet`.
+    const theirs =
+      (await canWriteFacet(role, userId)) ||
+      (await spaceToWorkFrom(
+        role.entityId,
+        userId,
+        "role.change",
+        null,
+        role.id
+      )) !== null;
+    if (!theirs || !(await roleRowInKeyReach(role.id)))
       return ROLE_NOT_YOURS_TO_CHANGE;
   }
   return null;
