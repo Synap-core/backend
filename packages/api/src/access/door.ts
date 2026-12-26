@@ -26,6 +26,7 @@ import {
   and,
   eq,
   inArray,
+  isNull,
   or,
   runWithGrant,
   channels,
@@ -196,11 +197,12 @@ async function readRow(
 /**
  * Which of `ids` (uuids; the caller filters the rest) `p` may read in
  * `table`: ONE read through the table's registered floor and the key's
- * grant, as `canRead` does for one row. A failed read throws, never "none".
+ * grant, as `canRead` does for one row. Live rows only: a
+ * deleted row is never among them. A failed read throws, never "none".
  */
 export async function readableIds(
   p: Principal,
-  table: { id: AnyPgColumn },
+  table: { id: AnyPgColumn; deletedAt?: AnyPgColumn },
   ids: readonly string[]
 ): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
@@ -211,7 +213,10 @@ export async function readableIds(
       id: string;
       workspaceId?: string | null;
     }>(table, {
-      where: inArray(table.id, [...ids]),
+      where: and(
+        inArray(table.id, [...ids]),
+        table.deletedAt ? isNull(table.deletedAt) : undefined
+      ),
       columns,
       limit: ids.length,
     })

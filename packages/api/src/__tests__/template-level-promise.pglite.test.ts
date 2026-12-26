@@ -1,16 +1,16 @@
 /**
- * THE PROMISE OF TEMPLATE LEVEL 2: "neither a start nor an accepted update of
- * a space's template loses an edit" (`@synap-core/core/template-level`, which
- * also says what it does not cover). The catalog sends this pod templates that
- * count on it, so a protection that goes missing turns this file red.
+ * WHAT EACH TEMPLATE LEVEL PROMISES (`@synap-core/core/template-level`, which
+ * says each promise and what it does not cover). The catalog sends this pod
+ * templates that count on it, so a protection that goes missing turns this
+ * file red.
  *
  * Two halves:
- *   - one space's life, here: installed, edited, started, updated, updated
+ *   - level 2, one space's life, here: installed, edited, started, updated, updated
  *     again. Real: `applyTemplate`, the start's proof and re-sync, the page's
  *     choices, on PGlite. Stubbed: the catalog, the setup of a capability, the
  *     dependency lookup, the data-change ledger, the job queue, the event delivery;
- *   - what other suites already prove (`PROVEN_ELSEWHERE`): each is named, and
- *     removing, renaming or skipping one is red here. They run in the same
+ *   - what other suites already prove (`PROVEN`, level by level): each is
+ *     named, and removing, renaming or skipping one is red here. They run in the same
  *     full suite, so one that fails is red there.
  */
 import {
@@ -504,10 +504,6 @@ describe("level 2: neither a start nor an accepted update of a space's template 
     h.setUp.length = 0;
   });
 
-  it("is the level this pod declares", () => {
-    expect(TEMPLATE_LEVEL).toBeGreaterThanOrEqual(2);
-  });
-
   it("a start, a yes with nothing ticked, a start, and the next yes keep every edit, and ask nothing twice", async () => {
     const id = await editedSpace();
     await start(id, V1);
@@ -603,10 +599,10 @@ describe("level 2: neither a start nor an accepted update of a space's template 
   }, 120_000);
 });
 
-/** Each protection the space above cannot show, and the test that proves it. */
-const PROVEN_ELSEWHERE: Array<
-  [protection: string, file: string, titles: string[]]
-> = [
+type Proven = Array<[protection: string, file: string, titles: string[]]>;
+
+/** Level 2: each protection the space above cannot show, and what proves it. */
+const NO_EDIT_LOST: Proven = [
   [
     "a start loses nothing on a type built into Synap",
     "packages/database/src/utils/ensure-system-profiles-keeps-edits.pglite.test.ts",
@@ -703,25 +699,142 @@ const PROVEN_ELSEWHERE: Array<
   ],
 ];
 
+/** Level 3: a goal is worked from its first step to its checks. */
+const GOAL_IS_WORKED: Proven = [
+  [
+    "the next step comes from the playbooks the goal names for a check",
+    "packages/api/src/services/tracks/__tests__/goal-next-steps.pglite.test.ts",
+    [
+      "marks the first check an AI can move, with the call that starts its playbook",
+      "the goal's own playbook never stands in for the ones a check names",
+      "a run without its record was no turn, a second one is: never offered for ever",
+      "a kind whose records cannot be listed is never called missing",
+    ],
+  ],
+  [
+    "every playbook of the templates beside this repo: the start offered is one the pod takes, or the record comes first and then it is (of one that launches by itself, only the call is read)",
+    "packages/api/src/services/tracks/__tests__/goal-next-steps.templates.pglite.test.ts",
+    ["$name", "both cases were met"],
+  ],
+  [
+    "a start without its record is refused with the way to make one",
+    "packages/api/src/services/focus-sessions/param-slots.retire.test.ts",
+    [
+      "names the record by its label and the way to come by one",
+      "a role is given to a record, and what else is needed is said",
+    ],
+  ],
+  [
+    "an agent that starts a playbook gets its main text",
+    "packages/api/src/services/focus-sessions/__tests__/create-session.playbook-slots.pglite.test.ts",
+    [
+      "with %s, its rules and its values stand in the reply",
+      "one longer than its room says what is left out and how to read it",
+    ],
+  ],
+  [
+    "a run starts at the step its record has reached",
+    "packages/api/src/services/focus-sessions/__tests__/fitting-start.pglite.test.ts",
+    [
+      "says so: in the reply, and in what the run is told at its kickoff",
+      "a lead already qualified starts at the step that reaches it (a role)",
+      "never past a gate the status does not speak for: a scheduled post starts at Schedule",
+    ],
+  ],
+  [
+    "a step that finishes its record needs the proof of the steps skipped",
+    "packages/api/src/services/focus-sessions/__tests__/final-step-proof.pglite.test.ts",
+    [
+      "Send → Paid without proof is refused, and names the check of the skipped step",
+      "with the proof posted, Send → Paid opens",
+      "a person by hand is never held, by either door",
+    ],
+  ],
+  [
+    "a check reads the record as it stands, and what the run closed with as a claim beside it",
+    "packages/api/src/services/focus-sessions/__tests__/grade-ended-run.pglite.test.ts",
+    [
+      "is graded once, and the agent is told so, with what a fail means",
+      "a claim the record contradicts does not pass, and is shown as a claim",
+      "two rightly dropped leads pass, so a goal that starts its own runs goes on",
+    ],
+  ],
+  [
+    "a graded run is told what holds its close: a failed check, a question owed, never the person's own check",
+    "packages/api/src/services/focus-sessions/__tests__/person-check.pglite.test.ts",
+    [
+      "nothing does once only the person's own check is left",
+      "a failed check does, by name",
+      "so does a question the person still owes",
+    ],
+  ],
+  [
+    "a check reads the documents the run made",
+    "packages/api/src/services/focus-sessions/evaluations/judge-material.test.ts",
+    [
+      "the judge receives the produced document's body and the entity's text",
+      "the document an outcome points at reaches the judge, under its slot",
+    ],
+  ],
+  [
+    "a template that is sent is what is applied, the second time too",
+    "packages/api/src/services/template-apply/template-apply.contract.pglite.test.ts",
+    [
+      "an update sent before this pod's catalog has it lands, and a third send changes nothing",
+      "the preview says what the send will do, not what the catalog holds",
+    ],
+  ],
+];
+
+/** What each level above 1 rests on. A level with no proof cannot be declared. */
+const PROVEN: Record<number, Proven> = {
+  2: NO_EDIT_LOST,
+  3: GOAL_IS_WORKED,
+};
+
 const ROOT = resolve(import.meta.dirname, "../../../..");
 /** Is a test of that title in `source`, and does it run? */
 function runs(file: string, title: string): boolean {
   const source = file.replace(/^\s*\/\/.*$/gm, "");
+  // One of these on a group, or an `only` anywhere, can silence any test here.
   if (
-    /\b(it|test|describe)(\.\w+)*\.(skip|only|todo|skipIf|runIf|fails)\b/.test(
-      source
-    )
+    /\bdescribe(\.\w+)*\.(skip|todo|skipIf|runIf)\b/.test(source) ||
+    /\b(it|test|describe)(\.\w+)*\.only\b/.test(source)
   )
     return false;
   return [`"${title}"`, `'${title}'`, `\`${title}\``].some((quoted) => {
-    const at = source.indexOf(quoted);
+    const before = source.slice(0, Math.max(0, source.indexOf(quoted)));
     // `it("…"`, or `it.each([…])("…"`.
-    return at >= 0 && /(\bit|\))\(\s*$/.test(source.slice(0, at));
+    if (!/(\bit|\))\(\s*$/.test(before)) return false;
+    // The call this title belongs to, however it is spelled: held back by
+    // nothing, and not chosen by a condition (`(x ? it.skip : it)("…"`).
+    const call = [
+      ...before.matchAll(/\b(?:it|test)(?:\.\w+)*(?=\s*[(<`)])/g),
+    ].at(-1);
+    return (
+      !!call &&
+      !/\.(skip|todo|skipIf|runIf|fails)\b/.test(call[0]) &&
+      before[call.index + call[0].length] !== ")"
+    );
   });
 }
 
-describe("level 2: what other suites prove is still there", () => {
-  it.each(PROVEN_ELSEWHERE)("%s", (_protection, file, titles) => {
+describe("what other suites prove is still there", () => {
+  it("each level up to the one this pod declares says what holds it", () => {
+    expect(Object.keys(PROVEN).map(Number)).toEqual(
+      Array.from({ length: TEMPLATE_LEVEL - 1 }, (_, i) => i + 2)
+    );
+  });
+
+  it.each(
+    Object.entries(PROVEN).flatMap(([level, proven]) =>
+      proven.map(([protection, file, titles]) => ({
+        protection: `level ${level}: ${protection}`,
+        file,
+        titles,
+      }))
+    )
+  )("$protection", ({ file, titles }) => {
     const path = resolve(ROOT, file);
     expect(existsSync(path), file).toBe(true);
     const source = readFileSync(path, "utf8");
@@ -734,6 +847,24 @@ describe("level 2: what other suites prove is still there", () => {
     expect(runs('it("other", fn)', "kept")).toBe(false);
     expect(runs('it.skip("kept", fn)', "kept")).toBe(false);
     expect(runs('it.skip.each([1])("kept", fn)', "kept")).toBe(false);
+    expect(runs('it.runIf(x)(\n  "kept", fn)', "kept")).toBe(false);
+    expect(runs('it.runIf(x)("other", fn); it("kept", fn)', "kept")).toBe(true);
+    expect(runs('it.each<Row>([1])("kept", fn)', "kept")).toBe(true);
+    // A test before it that runs says nothing of this one.
+    for (const held of [
+      "it.skip.each<Row>([1])",
+      "test.skip.each([1])",
+      "test.runIf(x)",
+      "(x ? it : it.skip)",
+      "(x ? it.skip : it)",
+    ])
+      expect(runs(`it("a", fn); ${held}("kept", fn)`, "kept"), held).toBe(
+        false
+      );
+    expect(runs('it.only("other", fn); it("kept", fn)', "kept")).toBe(false);
+    expect(runs('describe.skip("d", () => { it("kept", fn) })', "kept")).toBe(
+      false
+    );
     expect(runs('  // it("kept", fn)', "kept")).toBe(false);
     expect(runs('const said = "kept";', "kept")).toBe(false);
   });

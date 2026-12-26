@@ -30,6 +30,7 @@ import {
   type CompositeWorkspaceRelationDef,
   type CompositeViewType,
   type PlanBlockerKind,
+  type PlanDocumentHome,
 } from "@synap-core/types/proposals";
 import {
   planCrossKindEdges,
@@ -1019,6 +1020,12 @@ export interface PlanCallers {
       endState?: string;
       /** The goal it serves, when it already exists (in-plan parents first). */
       parentGoalId?: string;
+      /** From a template: its id, its answers and the template as filed. */
+      id?: string;
+      params?: Record<string, unknown>;
+      goalOrigin?: Record<string, unknown>;
+      uncertainty?: string;
+      dropConditions?: string[];
     }) => Promise<{ id: string; linked: boolean }>;
     addBlockers: (input: {
       trackId: string;
@@ -1053,6 +1060,8 @@ export interface PlanCallers {
       entityId: string | null;
       sessionId: string | null;
       expectedLabel: string | null;
+      /** Where the card said it goes and who reads it; null = the plan's own space. */
+      home: PlanDocumentHome | null;
     }) => Promise<{ id: string }>;
   };
   compensate: (applied: MaterializeResult) => Promise<PlanCompensationReport>;
@@ -2680,6 +2689,15 @@ export async function materializeCompositeGraph(
           failPlanStep(i, "a goal lives in a project: none was given");
           continue;
         }
+        // Added after filing, it was never filled in: its checks would be
+        // missing, and nobody was shown that.
+        if (op.playbookId && !op.goalOrigin) {
+          failPlanStep(
+            i,
+            `goal "${op.name}" names a template that was not filled in when this was filed: file it again`
+          );
+          continue;
+        }
         const parentGoalId =
           op.parentGoalId ??
           (op.parentRef
@@ -2694,6 +2712,11 @@ export async function materializeCompositeGraph(
           ...(op.workKind ? { workKind: op.workKind } : {}),
           ...(op.endState ? { endState: op.endState } : {}),
           ...(parentGoalId ? { parentGoalId } : {}),
+          ...(op.uncertainty ? { uncertainty: op.uncertainty } : {}),
+          ...(op.dropConditions ? { dropConditions: op.dropConditions } : {}),
+          ...(op.goalOrigin
+            ? { id: op.id, params: op.params, goalOrigin: op.goalOrigin }
+            : {}),
         });
         registerEntityRef(refToRealId, i, op.ref, track.id, false);
         trackResults.push({
@@ -2918,6 +2941,7 @@ export async function materializeCompositeGraph(
           entityId,
           sessionId,
           expectedLabel: op.expectedLabel ?? null,
+          home: op.home ?? null,
         });
         registerEntityRef(refToRealId, i, op.ref, document.id, false);
         documentResults.push({

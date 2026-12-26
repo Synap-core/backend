@@ -66,6 +66,7 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
 import { slotKeyAt, slotRefAt } from "./slot-keys.js";
+import { askRevised } from "./ask-version.js";
 import {
   db,
   messages,
@@ -183,6 +184,7 @@ import { criterionVerdictOf } from "./evaluations/record.js";
 import {
   answerExpectedOutput,
   selectSlotToAnswer,
+  retiredQuestionSaid,
   SLOT_ANSWER_TEXT_MAX,
   type AnswerExpectedOutputResult,
 } from "./answer-slot.js";
@@ -1561,7 +1563,14 @@ export async function answerSessionSlot(p: {
     ? (session.expectedOutputs as ExpectedOutput[])
     : [];
   const chosen = selectSlotToAnswer(outputs, p.expectedLabel);
-  if ("refused" in chosen) return { status: chosen.refused };
+  if ("refused" in chosen) {
+    return chosen.refused === "retired"
+      ? {
+          status: "retired",
+          said: retiredQuestionSaid(outputs, p.expectedLabel),
+        }
+      : { status: chosen.refused };
+  }
   const slot = outputs[chosen.index]!;
   const label = slot.label;
   // Every write below names the slot by KEY: labels are not unique, so its
@@ -1578,7 +1587,7 @@ export async function answerSessionSlot(p: {
   // A decision slot stored without an ask answers its derived confirm.
   const ask = effectiveSlotAsk(slot);
   const seenAsk = askFingerprint(ask);
-  if (p.askVersion !== undefined && (slot.askVersion ?? 1) !== p.askVersion) {
+  if (askRevised(slot, p.askVersion)) {
     return { status: "ask_revised" };
   }
   if (p.askFingerprint !== undefined && p.askFingerprint !== seenAsk) {
@@ -1937,6 +1946,8 @@ export async function attestSessionSlot(p: {
    * before.
    */
   askFingerprint?: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }): Promise<AttestSessionSlotResult> {
   // The fingerprint is compared INSIDE the attest door's locked read.
   const attested = await attestExpectedOutput({
@@ -1944,6 +1955,7 @@ export async function attestSessionSlot(p: {
     userId: p.userId,
     expectedLabel: p.expectedLabel,
     askFingerprint: p.askFingerprint,
+    askVersion: p.askVersion,
   });
   if (attested.status !== "attested") return attested;
 
@@ -2029,6 +2041,8 @@ export async function notMineSessionSlot(p: {
   /** Owner floor AND the person handing it back. */
   userId: string;
   expectedLabel: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }): Promise<BlockExpectedOutputResult> {
   const session = await db.query.focusSessions.findFirst({
     where: and(
@@ -2190,7 +2204,7 @@ export function describeAnswerRefusal(
     case "retired":
       return {
         code: "BAD_REQUEST",
-        message: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired} with its cancelled session`,
+        message: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired}${"said" in result && result.said ? `: ${result.said}` : "."}`,
       };
     case "empty_answer":
       return { code: "BAD_REQUEST", message: "The answer is empty" };

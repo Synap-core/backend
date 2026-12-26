@@ -13,6 +13,7 @@ import {
   fixtureMatches,
   fixtureSqlFilters,
   parseArgs,
+  documentBlobKeys,
   DEFAULT_KEEP_DAYS,
   DEFAULT_LIMIT,
 } from "../pod-hygiene-sweep.js";
@@ -170,5 +171,17 @@ describe("parseArgs", () => {
     expect(parseArgs([...base, "--superwhisper", "--limit", "-5"]).limit).toBe(
       DEFAULT_LIMIT
     );
+  });
+});
+
+describe("documentBlobKeys", () => {
+  it("names the body and every page picture", () => {
+    expect(
+      documentBlobKeys({
+        id: "d1",
+        storage_key: "body",
+        metadata: { pagePreviews: { "sha256:a": { key: "preview" } } },
+      })
+    ).toEqual(["body", "preview"]);
   });
 });

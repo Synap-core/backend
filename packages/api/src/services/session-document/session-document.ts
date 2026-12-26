@@ -25,7 +25,6 @@ import {
   and,
   asc,
   eq,
-  drizzleSql,
   eventRepository,
   createDocumentWithContent,
   type SQL,
@@ -33,7 +32,11 @@ import {
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import { recordSessionArtifact } from "../focus-sessions/record-session-artifact.js";
-import { sessionReadableWhere } from "../../access/session-visibility.js";
+import {
+  isDocumentOfRef,
+  sessionReadableWhere,
+  sessionReportRowWhere,
+} from "../../access/session-visibility.js";
 
 const logger = createLogger({ module: "session-document" });
 
@@ -124,11 +127,12 @@ export async function findSessionDocumentId(
   const [row] = await db
     .select({ refId: artifacts.refId })
     .from(artifacts)
+    .innerJoin(focusSessions, eq(focusSessions.id, artifacts.sessionId))
+    .innerJoin(documents, isDocumentOfRef(documents, artifacts))
     .where(
       and(
         eq(artifacts.sessionId, sessionId),
-        eq(artifacts.kind, "document"),
-        drizzleSql`${artifacts.props}->>'expectedLabel' = ${SESSION_DOCUMENT_LABEL}`
+        sessionReportRowWhere(artifacts, documents)
       )
     )
     .orderBy(asc(artifacts.createdAt), asc(artifacts.id))
@@ -183,6 +187,7 @@ export async function getOrCreateSessionDocument(
     title,
     agentUserId: opts.agentUserId ?? null,
     expectedLabel: SESSION_DOCUMENT_LABEL,
+    sessionReport: true,
   });
 
   const designated = await findSessionDocumentId(session.id);

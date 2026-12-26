@@ -75,6 +75,8 @@ export type ImportQualityReport = {
     restatementsFolded?: number;
     /** Records an earlier import drew from a note: linked, not made again. */
     drawnBeforeLinked?: number;
+    /** Records that only repeated an older copy of their note: not made. */
+    drawnBeforeFolded?: number;
     /** Links the pod already holds: not filed again. */
     existingEdgesSkipped?: number;
   };
@@ -257,6 +259,14 @@ function isCreate(
 ): op is Extract<CompositeProposalOperation, { op: "create_entity" }> {
   return op.op === "create_entity";
 }
+
+/** Why a record was folded into its note, in the review's words (`extractedFolded`). */
+const FOLD_REASON_LABELS: Record<string, string> = {
+  "restates-note": "it restates the note",
+  "section-limit":
+    "another record of its section was kept, or its section is too short",
+  "over-note-cap": "past the note's record limit",
+};
 
 /**
  * Build a quality report from a proposed import graph.
@@ -579,6 +589,32 @@ export function buildImportQualityReport(
       metric: restatements,
     });
   }
+  // Every record folded into its note, named with why: a fold that is only
+  // counted hides what a note did not give (round 27: a need and its options
+  // were lost in "34 record(s) restated their file's note").
+  const folded = Array.isArray(stats.extractedFolded)
+    ? stats.extractedFolded.filter(
+        (f): f is { title: string; file: string; reason: string } =>
+          typeof f === "object" &&
+          f !== null &&
+          typeof (f as { title?: unknown }).title === "string" &&
+          typeof (f as { file?: unknown }).file === "string" &&
+          typeof (f as { reason?: unknown }).reason === "string"
+      )
+    : [];
+  if (folded.length > 0) {
+    findings.push({
+      id: "folded-records",
+      severity: "info",
+      message: `${folded.length} record(s) drawn out of notes were folded into their note: ${listed(
+        folded.map(
+          (f) =>
+            `"${f.title}" (${f.file}: ${FOLD_REASON_LABELS[f.reason] ?? f.reason})`
+        )
+      )}.`,
+      metric: folded.length,
+    });
+  }
 
   const aiLinks = num(stats.aiLinksDropped);
   if (aiLinks && aiLinks > 0) {
@@ -592,6 +628,15 @@ export function buildImportQualityReport(
 
   const drawnBeforeLinked = num(stats.drawnBeforeLinked);
   const existingEdgesSkipped = num(stats.existingEdgesSkipped);
+  const foldedTitles = names(stats.drawnBeforeFolded);
+  if (foldedTitles && foldedTitles.length > 0) {
+    findings.push({
+      id: "folded-into-note",
+      severity: "info",
+      message: `${foldedTitles.length} idea(s) only repeated an older copy of their note and were folded into the note: ${listed(foldedTitles)}.`,
+      metric: foldedTitles.length,
+    });
+  }
   if (drawnBeforeLinked || existingEdgesSkipped) {
     findings.push({
       id: "drawn-before",
@@ -710,6 +755,9 @@ export function buildImportQualityReport(
         ? { restatementsFolded: restatements }
         : {}),
       ...(drawnBeforeLinked !== undefined ? { drawnBeforeLinked } : {}),
+      ...(foldedTitles !== undefined
+        ? { drawnBeforeFolded: foldedTitles.length }
+        : {}),
       ...(existingEdgesSkipped !== undefined ? { existingEdgesSkipped } : {}),
     },
     hierarchy: {

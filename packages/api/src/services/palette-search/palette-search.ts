@@ -368,8 +368,9 @@ export const defaultPaletteDeps: PaletteDeps = {
     );
     let kept = hits.filter((h) => readable.get(h.collection)?.has(idOf(h)));
     // The listing rule over records (probe and demo rows).
-    kept = (await withoutUnlistableEntityHits({ results: kept, found: 0 }))
-      .results;
+    kept = (
+      await withoutUnlistableEntityHits({ results: kept, found: 0 }, principal)
+    ).results;
     if (scope.kind === "project") {
       const { objectScopeOf } = await import("../retrieval/object-scope.js");
       const asItem = (h: IndexHit) => ({
