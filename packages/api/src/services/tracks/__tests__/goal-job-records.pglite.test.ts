@@ -106,7 +106,13 @@ const read = async (
   );
   return jobRecords({ goalId, profileSlug, readerUserId: OWNER });
 };
-const NOTHING = { job: null, filed: [], outside: [], unseen: [] };
+const NOTHING = {
+  job: null,
+  filed: [],
+  filedUnseen: 0,
+  outside: [],
+  unseen: [],
+};
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
@@ -196,6 +202,36 @@ describe("what belongs to a goal's job", () => {
       ...NOTHING,
       job: engagement,
       unseen: [{ status: "delivered" }],
+    });
+  });
+
+  it("a job the reader may not see is said to be there, never read as nothing missing", async () => {
+    await q(
+      `update entities set workspace_id = $2, user_id = $3 where id = $1`,
+      [engagement, THEIRS, STRANGER]
+    );
+    await file(await entity("deliverable", { names: engagement }), top);
+    expect(await read()).toEqual({ ...NOTHING, jobUnseen: true });
+    // A kind that does not go along asks nothing of the job.
+    expect(await read({}, "client")).toEqual(NOTHING);
+    // One that is deleted is no job.
+    await q(`update entities set deleted_at = now() where id = $1`, [
+      engagement,
+    ]);
+    expect(await read()).toEqual(NOTHING);
+  });
+
+  it("filed here, and the reader may not read it: counted, its id not given", async () => {
+    const theirs = await entity("deliverable", {
+      names: engagement,
+      space: THEIRS,
+      by: STRANGER,
+    });
+    await file(theirs, own);
+    expect(await read()).toEqual({
+      ...NOTHING,
+      job: engagement,
+      filedUnseen: 1,
     });
   });
 
