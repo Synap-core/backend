@@ -754,7 +754,9 @@ export function noteSections(
 }
 
 /**
- * The indices of a note's records past the one-per-section rule (rule 6).
+ * The records of a note past the one-per-section rule (rule 6): the index of
+ * each → the index of the record kept in its place, or null when its section
+ * is too short to give any.
  * Only a kept record of rule 6's kinds is limited. Its section is the one
  * holding most of its verified passage; a record with no such passage is
  * placed only in a note of one section (elsewhere nothing says where it is
@@ -771,7 +773,7 @@ export function recordsPastSectionLimit(
     excerpt?: unknown;
   }>,
   body: string
-): Set<number> {
+): Map<number, number | null> {
   const source = sourceText(body);
   const sections = noteSections(body).filter((s) => s.collapsed);
   // The sections joined by one space are the collapsed note.
@@ -781,7 +783,9 @@ export function recordsPastSectionLimit(
     end = start + s.collapsed.length;
     return { start, end, sentences: s.sentences };
   });
-  const past = new Set<number>();
+  const short = new Set<number>();
+  // Past the section's one record: the record's index → its section.
+  const outranked = new Map<number, number>();
   const best = new Map<
     number,
     { index: number; covered: number; signal: number }
@@ -807,7 +811,7 @@ export function recordsPastSectionLimit(
     }
     if (section < 0) return;
     if (spans[section]!.sentences <= SECTION_FOLD_MAX_SENTENCES && !signal) {
-      past.add(index);
+      short.add(index);
       return;
     }
     const held = best.get(section);
@@ -816,37 +820,61 @@ export function recordsPastSectionLimit(
       signal > held.signal ||
       (signal === held.signal && covered > held.covered)
     ) {
-      past.add(held.index);
+      outranked.set(held.index, section);
       best.set(section, { index, covered, signal });
-    } else past.add(index);
+    } else outranked.set(index, section);
+  });
+  // Read once every record is in: a record kept early may be outranked later.
+  const past = new Map<number, number | null>();
+  records.forEach((_, index) => {
+    const section = outranked.get(index);
+    if (section !== undefined) past.set(index, best.get(section)!.index);
+    else if (short.has(index)) past.set(index, null);
   });
   return past;
 }
+
+/** A pattern of whole words; a cue ending in "*" matches any ending. */
+const wordCues = (cues: string): string =>
+  `(?<![\\p{L}\\p{N}])(?:${cues.replace(/\*/g, "\\p{L}*")})(?![\\p{L}\\p{N}])`;
+
+/**
+ * A sentence that ends in "?", with or without the French space before it.
+ * A "?" inside an address or alone in a table cell is not one.
+ */
+const QUESTION_ASKED =
+  /(?<=[\p{L}\p{N})\]"'»”*_%]\s?)\?+(?=["'»”)\]*_]*(?:\s|$))/u;
+
+/** An open question said in words: named as one, or an avowed unknown. */
+const OPEN_QUESTION_CUES =
+  "open question*|question*|unclear|to be confirmed|tbd|à voir|à confirmer|à clarifier|à définir|à creuser|we don['’]t know|we do not know|no idea|on ne sait pas|je ne sais pas";
 
 /**
  * What makes a passage a point of its own (round 27, founder default:
  * English and French word lists): a need, options or possible solutions, a
  * decision, an open question, a strategy point. Each matches whole words,
- * any case; a cue ending in "*" matches any ending.
+ * any case; a cue ending in "*" matches any ending. A question the note
+ * itself asks is an open question too (round 28: "What about gravity, and how
+ * to link it to the quantum theory ?" had no cue word).
  */
 const SIGNAL_CUES: ReadonlyArray<RegExp> = [
   // A need.
-  "need|needs|needed|require|requires|required|requirement*|besoin*|nécessaire*|nécessite*|il faut|requis",
+  wordCues(
+    "need|needs|needed|require|requires|required|requirement*|besoin*|nécessaire*|nécessite*|il faut|requis"
+  ),
   // Options or possible solutions.
-  "option*|alternative*|solution*|piste*|possibilité*",
+  wordCues("option*|alternative*|solution*|piste*|possibilité*"),
   // A decision.
-  "decide|decided|decision*|agreed|we chose|décid*|décision*|validé*|retenu*",
-  // An open question.
-  "open question*|question*|unclear|to be confirmed|tbd|à voir|à confirmer|à clarifier|à définir|à creuser",
+  wordCues(
+    "decide|decided|decision*|agreed|we chose|décid*|décision*|validé*|retenu*"
+  ),
+  // An open question: in words or asked. One kind, counted once.
+  `${wordCues(OPEN_QUESTION_CUES)}|${QUESTION_ASKED.source}`,
   // A strategy point.
-  "strategy|strategies|strategic|priority|priorities|roadmap|stratégi*|priorité*",
-].map(
-  (cues) =>
-    new RegExp(
-      `(?<![\\p{L}\\p{N}])(?:${cues.replace(/\*/g, "\\p{L}*")})(?![\\p{L}\\p{N}])`,
-      "iu"
-    )
-);
+  wordCues(
+    "strategy|strategies|strategic|priority|priorities|roadmap|stratégi*|priorité*"
+  ),
+].map((pattern) => new RegExp(pattern, "iu"));
 
 /**
  * How many kinds of point a passage states (`SIGNAL_CUES`): 0 for none or no
