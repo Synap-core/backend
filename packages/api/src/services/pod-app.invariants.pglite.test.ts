@@ -556,9 +556,15 @@ describe("the consent screen shows the app as its domain, and what it may be giv
   });
 
   it("a person with no space to give a write sees an empty offer for it (the screen states it)", async () => {
+    // They may only look at one space (someone in none is refused earlier).
+    const viewer = "human-who-only-views";
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'viewer')`,
+      [randomUUID(), VIEWING, viewer]
+    );
     const ctx = await getOAuthConsentContext(
       params(STUDIO, STUDIO_CB, CREATE),
-      "human-without-spaces"
+      viewer
     );
     // No reason in this app's document: null (the consent contract). No
     // kinds group, and no project to give a write in either (W3c).
