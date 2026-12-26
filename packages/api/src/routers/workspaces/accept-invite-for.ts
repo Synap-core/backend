@@ -25,9 +25,6 @@
  * or promotes). A project invite is pod-local: the CP is told nothing of it
  * (it only emailed the link).
  *
- * An invite of any OTHER type (written by a newer version, read after a
- * rollback) is refused and stays unspent: it is never taken for a pod invite.
- *
  * One exception, by design: an OWNERSHIP invite ("Change the owner", a pod
  * invite whose role is `owner`; only the pod's owner makes one with
  * `workspaces.changeOwner`) does not fan out. It hands the pod over in one
@@ -73,7 +70,6 @@ import {
   notifyCpInviteLifecycle,
   type CpOwnershipChange,
 } from "./helpers.js";
-import { unknownInviteTypeError } from "./invite-type.js";
 
 type InviteRow = typeof invites.$inferSelect;
 type MemberRole = "owner" | "editor" | "viewer";
@@ -185,7 +181,7 @@ export async function acceptInviteFor(
     };
   } else if (invite.type === "project") {
     accepted = await seatProjectGuest(invite, user.id);
-  } else if (invite.type === "pod") {
+  } else {
     // Pod invite: durable pod membership (always a plain member), then the
     // spaces open to the pod only — a members-only space is entered by its own
     // invite, and a system space (pod-admin) never, so an invite's role can
@@ -217,9 +213,6 @@ export async function acceptInviteFor(
       workspacesJoined: seated,
       spaces,
     };
-  } else {
-    // Nothing is written before this line: the invite stays as it was.
-    throw unknownInviteTypeError();
   }
 
   await recordInviteAcceptance(invite, user.id, db);

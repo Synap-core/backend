@@ -60,7 +60,6 @@ import {
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
-import { isKnownInviteType } from "./invite-type.js";
 import { assertAnchorAdmin } from "../../services/sharing/anchor-admin.js";
 import { readPersonInviteSubject } from "../../services/sharing/share-service.js";
 import {
@@ -1678,8 +1677,6 @@ export const inviteProcedures = {
     .query(async ({ input }) => {
       const invite = await findInviteByToken(input.token);
       if (!invite) return null;
-      // Never drawn as a pod invite (the last branch below).
-      if (!isKnownInviteType(invite.type)) return null;
       if (invite.expiresAt < new Date()) return { expired: true as const };
       const workspace = invite.workspaceId
         ? await db.query.workspaces.findFirst({

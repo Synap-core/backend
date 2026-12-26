@@ -140,10 +140,6 @@ import {
 
 import { kratosAdmin, safeTokenEqual } from "@synap/auth";
 import { acceptInviteFor } from "../../workspaces/accept-invite-for.js";
-import {
-  isKnownInviteType,
-  UNKNOWN_INVITE_TYPE_MESSAGE,
-} from "../../workspaces/invite-type.js";
 import { findInviteByToken } from "../../workspaces/invite-token.js";
 import type { Context } from "hono";
 import {
@@ -2460,14 +2456,6 @@ export function registerSetupRoutes(app: HubHono): void {
       return c.json(
         { error: "This invite was sent to a different email address" },
         403
-      );
-    }
-
-    // Before any account is made: the accept door would refuse it after.
-    if (!isKnownInviteType(invite.type)) {
-      return c.json(
-        { error: UNKNOWN_INVITE_TYPE_MESSAGE, code: "INVITE_TYPE_UNKNOWN" },
-        409
       );
     }
 
