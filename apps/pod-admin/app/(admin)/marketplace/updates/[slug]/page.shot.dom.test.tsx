@@ -109,8 +109,13 @@ describe("an update's page, for a space that did not get all of it", () => {
     [
       "waits-all-there",
       waits({ ...APIFY, ready: true }),
-      ["What it waited for is there now: update to finish.", ONE],
-      [door("apify"), "new version", "Set up"],
+      [
+        "What it waited for is there now: update to finish.",
+        "Ready to finish",
+        "Everything it needed is set up.",
+        "Finishes the space.",
+      ],
+      [door("apify"), "new version", "Set up", ONE, "Waits for your setup"],
       "Update space",
     ],
     [

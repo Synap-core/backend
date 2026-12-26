@@ -98,11 +98,14 @@ export async function setupAccounts(
       }
     })
   );
-  // One line per add-on: there only when it is there for every space.
+  // One line per add-on: missing in one space is missing, else not checked in
+  // one is not checked; there only when it is there for every space.
+  const rank = (a: SetupAccount) =>
+    a.ready === false ? 2 : a.ready === undefined ? 1 : 0;
   const byKey = new Map<string, SetupAccount>();
   for (const a of read) {
     const was = byKey.get(a.key);
-    if (!was || (was.ready === true && a.ready !== true)) byKey.set(a.key, a);
+    if (!was || rank(a) > rank(was)) byKey.set(a.key, a);
   }
   return [...byKey.values()];
 }

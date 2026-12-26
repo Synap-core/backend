@@ -97,6 +97,7 @@ import {
   nextAfter,
   nothingButSetup,
   onlyWaitsForSetup,
+  setupIsThere,
   setupLeft,
   spacesToShow,
   queuePosition,
@@ -372,7 +373,14 @@ function ReviewUpdate({
           afterYes === "done" ? (
           <UpdateMark mark={groupMark("current")} label={t("mark.current")} />
         ) : waits ? (
-          <UpdateMark mark={groupMark("approval")} label={t("setup.mark")} />
+          setupIsThere(plan) ? (
+            <UpdateMark
+              mark={groupMark("review")}
+              label={t("setup.readyMark")}
+            />
+          ) : (
+            <UpdateMark mark={groupMark("approval")} label={t("setup.mark")} />
+          )
         ) : plan.unfinished ? (
           <UpdateMark mark={groupMark("consent")} label={t("stopped.mark")} />
         ) : (
@@ -953,7 +961,9 @@ function reviewSummary(
 ): string {
   const k = kind.toLowerCase();
   if (onlyWaitsForSetup(plan) && group !== "consent" && group !== "approval")
-    return t("setup.summary", { n: plan.waitsForSetup?.length ?? 1 });
+    return setupIsThere(plan)
+      ? t("setup.readySummary")
+      : t("setup.summary", { n: plan.waitsForSetup?.length ?? 1 });
   if (plan.unfinished && group !== "consent" && group !== "approval")
     return t("stopped.summary", { edits: editsOf(plan) });
   if (isWholePackage(plan) && group !== "consent" && group !== "approval") {
@@ -1130,7 +1140,7 @@ function DecisionBar({
         : decision.blocked === "records"
           ? t("bar.records")
           : nothingButSetup(plan)
-            ? t("setup.bar")
+            ? t(setupIsThere(plan) ? "setup.readyBar" : "setup.bar")
             : isWholePackage(plan)
               ? t(
                   [plan, ...(plan.spaces ?? [])].some((s) => s.choices?.length)

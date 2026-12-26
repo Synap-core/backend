@@ -654,6 +654,11 @@ export function setupLeft(
   };
 }
 
+/** It waited, and the pod sees all of it there now: only the update is left. */
+export const setupIsThere = (plan: PackageUpdatePlan): boolean =>
+  onlyWaitsForSetup(plan) &&
+  Object.values(setupLeft(plan)).every((left) => left.length === 0);
+
 /** A space's box is drawn for a change, a box, or boxes that were not read. */
 export const spacesToShow = (plan: Pick<PackageUpdatePlan, "spaces">) =>
   (plan.spaces ?? []).filter(

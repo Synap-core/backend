@@ -50,6 +50,9 @@ export const en = {
   "setup.needs": "Waits for: {needs}",
   "setup.finish": "Once it is there, update here to finish.",
   "setup.mark": "Waits for your setup",
+  "setup.readyMark": "Ready to finish",
+  "setup.readySummary": "Everything it needed is set up.",
+  "setup.readyBar": "Finishes the space.",
   "setup.summary":
     "Everything is installed except what needs {n, plural, one {this account} other {these accounts}}.",
   "setup.heading": "Finish the setup",
@@ -371,6 +374,9 @@ export const fr: Catalog<typeof en> = {
   "setup.needs": "En attente de : {needs}",
   "setup.finish": "Une fois fait, mettez à jour ici pour terminer.",
   "setup.mark": "En attente de votre configuration",
+  "setup.readyMark": "Prêt à terminer",
+  "setup.readySummary": "Tout ce qu’il lui fallait est configuré.",
+  "setup.readyBar": "Termine l’espace.",
   "setup.summary":
     "Tout est installé, sauf ce qui a besoin de {n, plural, one {ce compte} other {ces comptes}}.",
   "setup.heading": "Terminer la configuration",
