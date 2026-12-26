@@ -65724,7 +65724,7 @@
       "post": {
         "tags": ["Comments"],
         "summary": "Comment on an object, or reply in a comment thread",
-        "description": "A comment is a message in the object's one conversation. `anchor` opens a thread: `{kind:'entity', entityId, field?, locator?}` or `{kind:'document', documentId, quote?, blockRef?, offset?, revision?}`; `locator` pins it on a design (`{surface:'design', frameId, blockId?}`) or a story (`{surface:'story', storyId}`) with `viewport` (desktop / tablet / phone), `point` `{x, y}` (fractions 0 to 1), `contentVersion` and an optional `screenshot` (a pod file id). `parentId` replies in a thread instead (exactly one of the two). Needs read access to the object; a scoped key, its grant's read right on it (`entity.<kind>.read` or `document.read` in its space). 400 names every bad anchor field.",
+        "description": "A comment is a message in the object's one conversation. `anchor` opens a thread: `{kind:'entity', entityId, field?, locator?}` or `{kind:'document', documentId, quote?, blockRef?, offset?, revision?}`; `locator` pins it on a design (`{surface:'design', frameId, blockId?}`) or a story (`{surface:'story', storyId}`) with `viewport` (desktop / tablet / phone), `point` `{x, y}` (fractions 0 to 1), `contentVersion` and an optional `screenshot` (a pod file id). Or `{kind:'session', sessionId, screen}`: a comment on the screen the person saw while a work session ran, in that session's room; `screen` is `{shown: {kind:'page'} | {kind, id}, route (a path on the pod's own origin), build: {source:'local-pack', version?, setSha256?} | {source:'preview', tag, sha?}, viewport: {w, h}, selection?: {text}}`. It needs read access to the session; its room is opened only for the session's owner, and the owner's comment wakes the session's agent. `parentId` replies in a thread instead (exactly one of the two). Needs read access to the object; a scoped key, its grant's read right on it (`entity.<kind>.read` or `document.read` in its space). 400 names every bad anchor field.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -65779,11 +65779,14 @@
       "get": {
         "tags": ["Comments"],
         "summary": "An object's comment threads in one state",
-        "description": "The threads on one object (`objectType` entity or document, `objectId`) that are `open` (default) or `resolved`, each with its anchor (a pin's `locator` included), its replies, `resolvedAt` / `resolvedBy` and whether the caller may resolve it (`canResolve`), plus both counts. `channelId` is null when nobody has commented yet. Read through the caller's read floor on the object: one it cannot read is a 404.",
+        "description": "The threads on one object (`objectType` entity or document, `objectId`) that are `open` (default) or `resolved`; with `objectType` session, the screen comments in that work session's room (read access to the session). Each thread has its anchor (a pin's `locator` included), its replies, `resolvedAt` / `resolvedBy` and whether the caller may resolve it (`canResolve`), plus both counts. `channelId` is null when nobody has commented yet. Read through the caller's read floor on the object: one it cannot read is a 404.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
-            "schema": { "type": "string", "enum": ["document", "entity"] },
+            "schema": {
+              "type": "string",
+              "enum": ["document", "entity", "session"]
+            },
             "required": true,
             "name": "objectType",
             "in": "query"
