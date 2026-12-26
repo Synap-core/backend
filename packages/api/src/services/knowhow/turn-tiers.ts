@@ -24,7 +24,7 @@
  *     this uses the defaults. A pod whose IS overrides them sees other cut-offs.
  *   - Catalog lines over the catalog budget are left UNLISTED by the IS. Both
  *     listed and unlisted lines load on demand (`load_skill`, `suggest_skill`),
- *     so both read "when it fits" here; the difference is not modelled.
+ *     so both read "when it fits" in `placed`; `sections` says which is listed.
  *   - A personality skill's body is capped at 24 000 characters by the IS
  *     (`MAX_INSTRUCTION_SKILL_CHARS`); it still reaches, truncated.
  *   - The system-skill loader's own always-on budget and its bundled
@@ -108,6 +108,18 @@ export interface TurnTiers {
    * to an agent the pod does not run, so a second rendering never exists.
    */
   standingText: string;
+  /**
+   * The rest of the block, the exact text the IS writes under the rules, one
+   * string per section ("" when it is absent): the instruction pack
+   * (`./instruction-pack.ts`) serves these. The IS puts one blank line between
+   * two sections.
+   */
+  sections: { space: string; core: string; index: string; leftOut: string };
+  /**
+   * With `generated: "apart"`: the text of the skills the pod writes at read
+   * time ("How we work here"), which moves about once a minute.
+   */
+  movingText: string;
   /** Instruction rows scoped by `agentTypes` to other agent types. */
   otherAgentTypes: Set<string>;
   /** Rows the turn's personality names, and which personality slug. */
@@ -150,6 +162,10 @@ export function isStandingRuleRow(
 const isAutoLoad = (row: TurnSkillRow): boolean =>
   row.metadata?.autoLoad === true;
 
+/** IS `isGenerated`: written at read time, stored nowhere. */
+const isGeneratedRow = (row: TurnSkillRow): boolean =>
+  row.metadata?.generated === true;
+
 const skillRef = (row: TurnSkillRow): string => row.slug || row.id;
 
 const isSystemRow = (row: TurnSkillRow): boolean =>
@@ -181,6 +197,44 @@ function renderRule(row: TurnSkillRow): string {
   return stem && !intent.startsWith(stem)
     ? `- **${row.name}** — ${intent}`
     : `- ${intent}`;
+}
+
+/** IS `renderCatalogLine`. */
+function renderCatalogLine(row: TurnSkillRow): string {
+  return `- \`${skillRef(row)}\` — **${row.name}**: ${row.description || "(no description)"}`;
+}
+
+/** IS `nameList`: the first few moved items, then a count. */
+function nameList(rows: readonly TurnSkillRow[], max = 10): string {
+  const shown = rows.slice(0, max).map((r) => `${r.name} (\`${skillRef(r)}\`)`);
+  const more = rows.length - shown.length;
+  return more > 0 ? `${shown.join(", ")}, +${more} more` : shown.join(", ");
+}
+
+/** The most characters one skill a personality loads may take (IS cap). */
+const LOADED_SKILL_MAX_CHARS = 24_000;
+
+/**
+ * IS `loadForcedSkillContent`, over the skills a personality names, in its
+ * order: each whole under its heading, cut at the cap ("" when none resolves).
+ */
+export function personalitySkillsText(
+  rows: readonly TurnSkillRow[],
+  refs: readonly string[]
+): string {
+  return [...new Set(refs)]
+    .slice(0, PERSONALITY_MAX_SKILLS)
+    .map((ref) => matchPersonalitySkill(rows, ref))
+    .filter((r): r is TurnSkillRow => r !== null)
+    .map((r) => {
+      const text = `## LOADED SKILL: ${r.name}\n${r.description ? `*${r.description}*\n\n` : ""}${r.body || r.code}`;
+      // The IS measures the text with the blank line it puts before it.
+      const cap = LOADED_SKILL_MAX_CHARS - 2;
+      return text.length > cap
+        ? `${text.slice(0, cap)}\n\n[...skill content truncated to fit context window...]`
+        : text;
+    })
+    .join("\n\n");
 }
 
 /** IS `ruleCreatedAt`. */
@@ -253,12 +307,16 @@ export const PERSONALITY_MAX_SKILLS = 20;
  * @param agentType   the turn's agent type (`agentTypes` scoping).
  * @param spaceAlwaysSlugs the space brief's `mode: "always"` refs.
  * @param personality the turn's personality (slug + the skill refs it loads).
+ * @param generated   where the skills written at read time go: `inline`, in
+ *   the block and its budget; `apart`, out of both ({@link TurnTiers.movingText}),
+ *   as the IS does for a turn a person waits on.
  */
 export function placeTurnSkills(input: {
   rows: readonly TurnSkillRow[];
   agentType?: string;
   spaceAlwaysSlugs?: readonly string[];
   personality?: { slug: string; skills: readonly string[] } | null;
+  generated?: "inline" | "apart";
 }): TurnTiers {
   const placed = new Map<string, TurnPlacement>();
   const otherAgentTypes = new Set<string>();
@@ -267,9 +325,14 @@ export function placeTurnSkills(input: {
   const instruction = input.rows.filter(isInstructionRow);
   for (const r of instruction)
     if (!isForAgentType(r, input.agentType)) otherAgentTypes.add(r.id);
-  const forAgent = instruction.filter((r) =>
+  const allForAgent = instruction.filter((r) =>
     isForAgentType(r, input.agentType)
   );
+  const moving =
+    input.generated === "apart" ? allForAgent.filter(isGeneratedRow) : [];
+  const forAgent = allForAgent.filter((r) => !moving.includes(r));
+  // Sent whole, beside the block.
+  for (const r of moving) placed.set(r.id, { tier: "core", how: "always" });
 
   const alwaysSlugs = input.spaceAlwaysSlugs ?? [];
   const isAlwaysForSpace = (r: TurnSkillRow): boolean =>
@@ -292,6 +355,7 @@ export function placeTurnSkills(input: {
   );
   let rulesSpent = 0;
   const keptRules: string[] = [];
+  const skippedRules: TurnSkillRow[] = [];
   for (const r of newestFirst) {
     const line = renderRule(r);
     const t = estimateSkillTokens(line);
@@ -301,6 +365,7 @@ export function placeTurnSkills(input: {
         how: "when-it-fits",
         skipped: t > T.RULES ? "too-long" : "no-room",
       });
+      skippedRules.push(r);
       continue;
     }
     rulesSpent += t;
@@ -344,6 +409,58 @@ export function placeTurnSkills(input: {
     );
   }
 
+  // The words of tiers 2 to 4, and the note that names what moved.
+  const demoted = [...spaceTier.demoted, ...coreTier.demoted];
+  const indexBudget = Math.max(
+    0,
+    T.TOTAL - rulesSpent - spaceTier.spent - coreTier.spent
+  );
+  const indexLines: string[] = [];
+  let unlisted = 0;
+  let indexSpent = 0;
+  for (const r of [...demoted, ...onDemand.filter((r) => !isSystemRow(r))]) {
+    const line = renderCatalogLine(r);
+    const t = estimateSkillTokens(line);
+    if (indexSpent + t > indexBudget) {
+      unlisted += 1;
+      continue;
+    }
+    indexLines.push(line);
+    indexSpent += t;
+  }
+  const moved = [
+    demoted.length > 0
+      ? `${demoted.length} skills load on demand: ${nameList(demoted)}.`
+      : "",
+    skippedRules.length > 0
+      ? `${skippedRules.length} standing rules were SKIPPED: they did not fit the ${T.RULES}-token rules budget, so their words are not in this prompt: ${nameList(skippedRules)}.`
+      : "",
+    unlisted > 0
+      ? `${unlisted} more skills are not listed — find them with \`suggest_skill\`.`
+      : "",
+  ].filter(Boolean);
+  const bodies = (rows: readonly TurnSkillRow[]) =>
+    rows.map(renderBody).join("\n\n---\n\n");
+  const sections: TurnTiers["sections"] = {
+    space:
+      spaceTier.admitted.length > 0
+        ? "## THIS SPACE'S SKILLS — always in effect here\n" +
+          "The space you are working in declares these as always relevant. " +
+          "Apply them without being asked.\n\n" +
+          bodies(spaceTier.admitted)
+        : "",
+    core: bodies(coreTier.admitted),
+    index:
+      indexLines.length > 0
+        ? "## AVAILABLE SKILLS\n" +
+          "These skills are available but NOT pre-loaded. When a task calls " +
+          'for one, call `load_skill("<ref>")` with the ref in backticks first ' +
+          "to read its full instructions — then apply them.\n\n" +
+          indexLines.join("\n")
+        : "",
+    leftOut: moved.length > 0 ? `*Skill budget: ${moved.join(" ")}*` : "",
+  };
+
   // 0b''. The personality's skills, loaded in full (ahead of the block).
   if (input.personality) {
     const refs = [...new Set(input.personality.skills)].slice(
@@ -365,6 +482,8 @@ export function placeTurnSkills(input: {
   return {
     placed,
     standingText,
+    sections,
+    movingText: moving.map(renderBody).join("\n\n"),
     otherAgentTypes,
     personality,
     rulesRoomUsed: rulesSpent / T.RULES,

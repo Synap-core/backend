@@ -375,13 +375,15 @@ describe("4. one renderer of the STANDING RULES text", () => {
     expect(renderers).toEqual(["services/knowhow/turn-tiers.ts"]);
   });
 
-  it("the standing read serves the placement's text, not its own", () => {
+  it("the pack and the standing read serve the placement's text, not their own", () => {
+    const pack = readFileSync(join(HERE, "instruction-pack.ts"), "utf8");
+    expect(pack).toMatch(/placeTurnSkills\(\{/);
+    expect(pack).toMatch(/\["rules", tiers\.standingText\]/);
     const standing = readFileSync(join(HERE, "standing-for-agent.ts"), "utf8");
-    expect(standing).toMatch(/placeTurnSkills\(\{/);
-    // Every `text` written there: the field's type, and the placement's bytes.
+    // Every `text` written there: the field's type, and the pack's bytes.
     expect(
-      [...standing.matchAll(/\btext\b\s*[:=]\s*([^,;\n]+)/g)].map((m) => m[1])
-    ).toEqual(["string", "tiers.standingText"]);
+      [...standing.matchAll(/\btext\b\s*[:=]\s*(.+?)[,;]?$/gm)].map((m) => m[1])
+    ).toEqual(["string", 'packSection(pack, "rules")']);
   });
 });
 

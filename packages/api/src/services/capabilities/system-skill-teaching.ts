@@ -39,6 +39,11 @@ export interface SystemSkillTeaching {
   alwaysOn: boolean;
   /** One-line catalog summary — becomes the seeded skill row's `description`. */
   summary: string;
+  /**
+   * The agent types it is for; absent = every one. NOT projected on the seeded
+   * row (it has no such mark): the instruction pack reads it here.
+   */
+  agentTypes?: string[];
 }
 
 const SKILL_GROUPS = new Set<string>([
@@ -98,11 +103,24 @@ function validateEntry(key: string, value: unknown): SystemSkillTeaching {
       `_teaching.json: entry "${key}".summary must be a non-empty string`
     );
   }
+  if (
+    v.agentTypes !== undefined &&
+    !(
+      Array.isArray(v.agentTypes) &&
+      v.agentTypes.length > 0 &&
+      v.agentTypes.every((a) => typeof a === "string" && a.length > 0)
+    )
+  ) {
+    throw new Error(
+      `_teaching.json: entry "${key}".agentTypes, when present, must be a non-empty string[]`
+    );
+  }
   return {
     teachesTools: v.teachesTools as string[],
     skillGroup: v.skillGroup as SystemSkillGroup,
     alwaysOn: v.alwaysOn,
     summary: v.summary,
+    ...(v.agentTypes ? { agentTypes: v.agentTypes as string[] } : {}),
   };
 }
 
