@@ -59,8 +59,7 @@ vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
   isPodReadOnly: async () => false,
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { readDocumentAt } from "../document-patch/read-document-at.js";
 import { listDocumentVersions } from "./list-versions.js";
 import { documentsRouter } from "../../routers/documents.js";
@@ -94,20 +93,6 @@ const V_BARE_DRAFT = randomUUID();
 
 const LATEST = "# Plan\n\nWORKING DRAFT, not released.\n";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    return `"${c.name}" ${type}${pk}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 async function version(
@@ -150,13 +135,7 @@ async function code(p: Promise<unknown>): Promise<string> {
 }
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  // One table per name: a table can be exported under two names.
-  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
   for (const u of [OWNER, GUEST, VIEWER, GUESTMEMBER]) {
     await q(`insert into users (id, email) values ($1,$2)`, [
       u,

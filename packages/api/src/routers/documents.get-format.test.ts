@@ -60,6 +60,8 @@ vi.mock("../utils/document-edit-access.js", async (importOriginal) => {
       workingStateRevision: 3,
     })),
     canEditDocument: vi.fn(async () => ({ allowed: true, reason: null })),
+    // The guest rule has its own suite (guest-released-only.pglite.test.ts).
+    isReleasedOnlyReader: vi.fn(async () => false),
   };
 });
 

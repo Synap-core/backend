@@ -403,7 +403,9 @@ describe("resolveDocumentRoomAccess = the Yjs room floor", () => {
     expect(await resolveDocumentRoomAccess(PROJ_VIEWER, PROJECT_DOC)).toBe(
       "read"
     );
-    expect(await resolveDocumentRoomAccess(CLIENT, PORTAL_DOC)).toBe("read");
+    // A portal GUEST reads released versions only; the live room carries the
+    // working draft, so a guest is not admitted to it.
+    expect(await resolveDocumentRoomAccess(CLIENT, PORTAL_DOC)).toBe("none");
     expect(await resolveDocumentRoomAccess(POD_MEMBER, SHARED_BODY_DOC)).toBe(
       "edit"
     );
