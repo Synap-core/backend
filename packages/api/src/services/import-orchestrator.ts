@@ -66,6 +66,7 @@ import {
   recordsNoLongerDrawn,
   settleAgainstPod,
   mentionExisting,
+  oneLinkPerPair,
   foldSameRecordRows,
   stampImportSourceDocuments,
   type KeyedImportFile,
@@ -304,7 +305,8 @@ async function readNameMatchedText(
 /**
  * A run whose notes are linked to pod records, against what the pod holds
  * around them (`settleAgainstPod`): a record drawn before is linked, not made
- * again, and an edge it has is not filed again. A record now linked loses what
+ * again, and an edge it has is not filed again. Then one referring link per
+ * pair of records (`oneLinkPerPair`). A record now linked loses what
  * was said of the one to be made (`changedBy`, its identity verb), in place.
  * Then each pod record gets one row (`foldSameRecordRows`); a dropped row
  * leaves the identity plan too, and `identities` is summed again. A record
@@ -365,8 +367,14 @@ async function settleAgainstMatchedRecords(
   const entityIds = [
     ...new Set([...matchedNoteIds(operations, notes), ...rereadIds]),
   ];
-  if (entityIds.length === 0)
-    return { ...oneRowEach(mentionExisting(operations)), stats: {} };
+  if (entityIds.length === 0) {
+    const rows = oneRowEach(mentionExisting(operations));
+    return {
+      ...rows,
+      operations: oneLinkPerPair(rows.operations).operations,
+      stats: {},
+    };
+  }
   const pod = await readMatchedRecordEdges({ userId, entityIds });
   const settled = settleAgainstPod(
     operations,
@@ -395,17 +403,20 @@ async function settleAgainstMatchedRecords(
         : []
     )
   ).size;
+  const rows = oneRowEach(mentionExisting(settled.operations, pod.edges));
+  const links = oneLinkPerPair(rows.operations, pod.edges);
+  const existingEdgesSkipped =
+    settled.existingEdgesSkipped + links.existingEdgesSkipped;
   return {
-    ...oneRowEach(mentionExisting(settled.operations, pod.edges)),
+    ...rows,
+    operations: links.operations,
     noLongerDrawn: recordsNoLongerDrawn(settled.operations, pod, reread),
     stats: {
       ...(drawnBeforeLinked > 0 ? { drawnBeforeLinked } : {}),
       ...(settled.folded.size > 0
         ? { drawnBeforeFolded: [...settled.folded.values()] }
         : {}),
-      ...(settled.existingEdgesSkipped > 0
-        ? { existingEdgesSkipped: settled.existingEdgesSkipped }
-        : {}),
+      ...(existingEdgesSkipped > 0 ? { existingEdgesSkipped } : {}),
     },
   };
 }
