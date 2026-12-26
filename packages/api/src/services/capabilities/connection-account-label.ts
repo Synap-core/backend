@@ -29,7 +29,9 @@ import {
   or,
   lt,
   drizzleSql,
+  liveLinkWhere,
 } from "@synap/database";
+import { DAY_MS, MINUTE_MS } from "@synap-core/types/time";
 import { secrets, links, tools } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import { readVerbPage } from "../event-sync/sync-kind-registry.js";
@@ -40,11 +42,11 @@ const logger = createLogger({ module: "connection-account-label" });
 /** A label is a name to read, not a payload. */
 export const ACCOUNT_LABEL_MAX_CHARS = 200;
 /** How long a stored label is trusted before it is read again. */
-export const ACCOUNT_LABEL_REREAD_AFTER_MS = 24 * 60 * 60 * 1000;
+export const ACCOUNT_LABEL_REREAD_AFTER_MS = DAY_MS;
 /** At most this many reads per `connectors.connections` call. */
 export const ACCOUNT_LABEL_REREAD_BATCH = 5;
 /** A read that failed is not retried by the refetch before this long. */
-export const ACCOUNT_LABEL_RETRY_AFTER_MS = 10 * 60 * 1000;
+export const ACCOUNT_LABEL_RETRY_AFTER_MS = 10 * MINUTE_MS;
 
 export type AccountLabelOutcome =
   | { status: "stored"; label: string }
@@ -103,7 +105,8 @@ async function targetsWhere(
         eq(links.toType, "capability"),
         eq(links.fromType, "tool"),
         eq(links.linkType, "member_of"),
-        eq(links.toId, drizzleSql`${secrets.capabilityId}::text`)
+        eq(links.toId, drizzleSql`${secrets.capabilityId}::text`),
+        liveLinkWhere(links)
       )
     )
     .innerJoin(tools, eq(drizzleSql`${tools.id}::text`, links.fromId))
