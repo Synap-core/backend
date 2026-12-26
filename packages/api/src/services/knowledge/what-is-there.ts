@@ -3,9 +3,8 @@
  * hold records they may read, by space, with their numbers. Said in the first
  * line of a reply when part of the search did not run (`partialSearchNotice`).
  *
- * Never a guess: kinds used to be taken from single words of the question
- * ("ideal client" gave `client`), the read they led to was empty, and the agent
- * told the owner that nothing was there.
+ * Never a guess: a kind taken from a single word of the question can be the
+ * wrong one, and its empty list then confirms that nothing is there.
  *
  * It can only name too little (the counts leave out some records others share),
  * so the sentence says the list may be incomplete, and "nothing counted" and
@@ -248,7 +247,8 @@ async function countHeld(userId: string) {
 /**
  * A pod without search by meaning is degraded on every question: the count is
  * kept a minute per person and key, and one still running is waited for, never
- * started a second time.
+ * started a second time. So for up to a minute after somebody leaves a space,
+ * its name and numbers can still be said to them; every read asks anew.
  */
 const counted = shortMemo<Awaited<ReturnType<typeof countHeld>>>(60_000, 500);
 const countOnce = (userId: string) => {
