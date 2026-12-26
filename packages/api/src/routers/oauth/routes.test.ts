@@ -33,6 +33,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { createHash } from "node:crypto";
 import {
   GRANT_SUBJECT_CATALOG,
   assertPermissions,
@@ -145,6 +146,7 @@ vi.mock("@synap/database", async () => {
                 row.consumedAt = payload.consumedAt ?? new Date();
                 return Promise.resolve([
                   {
+                    codeHash: hash,
                     clientId: row.clientId,
                     userId: row.userId,
                     redirectUri: row.redirectUri,
@@ -2183,7 +2185,11 @@ describe("CIMD clients", () => {
     const [[minted]] = appConnect.mint.mock.calls;
     expect(refresh.start).toHaveBeenCalledWith(
       { clientId: APP_ID, userId: HUMAN_ID, appId: APP_ROW_ID },
-      { familyId: minted.familyId }
+      {
+        familyId: minted.familyId,
+        // The code's row: a sign-out everywhere deletes it (refresh.ts).
+        codeHash: createHash("sha256").update(code).digest("hex"),
+      }
     );
   });
 

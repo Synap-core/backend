@@ -68,6 +68,7 @@ import {
 } from "@synap/database";
 import {
   apps,
+  oauthAuthorizationCodes,
   oauthRefreshTokens,
   personDevices,
 } from "@synap/database/schema";
@@ -297,14 +298,17 @@ const liveHeadOf = (appId: string) =>
  * only past `MAX_LIVE_SIGN_INS` do the ones renewed longest ago end, with
  * their keys. `opts.familyId` is the family its access key was minted for; the
  * family's first token takes that id as its own, which is how a sign-in's
- * date is read back (`listConnectionSignIns`). Refused, and that key ended,
- * when the app was revoked since the mint. A device: the device IS the family
+ * date is read back (`listConnectionSignIns`). `opts.codeHash` is the code this
+ * sign-in redeemed. Refused, and that key ended, when the app was revoked or
+ * every sign-in was ended since the code was claimed: ending them deletes the
+ * connection's codes under this same lock (`revokeConnectionRefreshTokens`),
+ * so a missing row means this sign-in was approved before that. A device: the device IS the family
  * (family id = device id), new at this sign-in, and nothing else ends — a
  * person signs in on several computers at once.
  */
 export async function startRefreshFamily(
   conn: RefreshConnection,
-  opts: { capAt?: Date | null; familyId?: string } = {}
+  opts: { capAt?: Date | null; familyId?: string; codeHash?: string } = {}
 ): Promise<string> {
   const familyId = conn.deviceId ?? opts.familyId ?? randomUUID();
   const started = await db.transaction(async (tx) => {
@@ -320,16 +324,28 @@ export async function startRefreshFamily(
       );
       return { raw, ended: [] as string[] };
     }
-    const appId = conn.appId;
-    if (!appId) {
-      throw new Error("oauth refresh: a family needs an app or a device");
+    const { appId } = conn;
+    if (!appId || !opts.codeHash) {
+      throw new Error(
+        "oauth refresh: a family needs a device, or an app and its code"
+      );
     }
     const [app] = await tx
       .select({ revokedAt: apps.revokedAt })
       .from(apps)
       .where(eq(apps.id, appId))
       .limit(1);
-    if (!app || app.revokedAt) return null;
+    const [code] = await tx
+      .select({ codeHash: oauthAuthorizationCodes.codeHash })
+      .from(oauthAuthorizationCodes)
+      .where(
+        and(
+          eq(oauthAuthorizationCodes.codeHash, opts.codeHash),
+          eq(oauthAuthorizationCodes.appId, appId)
+        )
+      )
+      .limit(1);
+    if (!app || app.revokedAt || !code) return null;
     await sweepExpired(tx, conn);
     const live = await tx
       .select({ familyId: oauthRefreshTokens.familyId })
@@ -356,9 +372,12 @@ export async function startRefreshFamily(
   if (!started) {
     await revokeConnectionAccessKey(
       { ...conn, familyId },
-      "The app was revoked during a sign-in"
+      "Signed out while this sign-in was being made"
     );
-    throw new OAuthError("invalid_grant", "This app's connection was revoked.");
+    throw new OAuthError(
+      "invalid_grant",
+      "This sign-in was ended before it finished. Sign in again."
+    );
   }
   for (const ended of started.ended) {
     await revokeConnectionAccessKey(
@@ -1004,15 +1023,22 @@ export async function revokePersonAppRefreshTokens(
 }
 
 /**
- * Revoke every live refresh token of a connection (the app revoked). Its
- * keys are the caller's to revoke (`revokeApp` revokes them with their
- * grants).
+ * End every sign-in of a connection (the app revoked, signed out everywhere,
+ * the person removed), those still being made included: under the connection's
+ * lock, its live refresh tokens are revoked and its authorization codes are
+ * DELETED, waiting (I6) or already claimed. A code exchange that claimed one
+ * finds it gone when it starts its family (`startRefreshFamily`), whichever of
+ * the two takes the lock first; a code issued after this is a new approval.
+ * Its keys are the caller's to revoke, after this.
  */
 export async function revokeConnectionRefreshTokens(
   appId: string
 ): Promise<void> {
   await db.transaction(async (tx) => {
     await lockConnection(tx, { appId });
+    await tx
+      .delete(oauthAuthorizationCodes)
+      .where(eq(oauthAuthorizationCodes.appId, appId));
     await tx
       .update(oauthRefreshTokens)
       .set({ revokedAt: new Date() })

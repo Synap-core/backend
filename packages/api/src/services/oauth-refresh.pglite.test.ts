@@ -110,6 +110,7 @@ import { computeS256Challenge } from "../routers/oauth/protocol.js";
 import { oauthApp } from "../routers/oauth/routes.js";
 import { decideOAuthAuthorization } from "../routers/oauth/consent.js";
 import { oauthKeyInstanceId } from "../routers/oauth/config.js";
+import { claimAuthorizationCode } from "../routers/oauth/store.js";
 import { apiKeyService } from "./api-keys.js";
 import { APP_OAUTH_DEAD_KEYS_KEPT } from "./app-key-slot.js";
 import { mintAppOAuthAccessKey, revokeApp } from "./app-connect.js";
@@ -916,6 +917,8 @@ describe("one live family, and one live key, per signed-in browser (0586)", () =
     const app = await connection();
     const familyId = randomUUID();
     const conn = { clientId: STUDIO, userId: OWNER, appId: app.id };
+    const code = await consent([{ permission: READ, workspaceId: BRAND }]);
+    const { codeHash } = (await claimAuthorizationCode(code))!;
     const minted = await mintAppOAuthAccessKey({
       appId: app.id,
       ownerUserId: OWNER,
@@ -927,7 +930,7 @@ describe("one live family, and one live key, per signed-in browser (0586)", () =
     await q(`update apps set revoked_at = now() where id = $1`, [app.id]);
     try {
       await expect(
-        startRefreshFamily(conn, { familyId })
+        startRefreshFamily(conn, { familyId, codeHash })
       ).rejects.toMatchObject({ code: "invalid_grant" });
     } finally {
       await q(`update apps set revoked_at = null where id = $1`, [app.id]);

@@ -907,6 +907,50 @@ describe("B — one person signed in to an app from two browsers (0586)", () => 
     expect(kept.approved_requests!.length).toBeGreaterThan(0);
   });
 
+  it("sign out everywhere while a sign-in is between its code and its first refresh token ends that one too", async () => {
+    await connect(TWO);
+    const app = await connection();
+    const code = await consent(TWO);
+    // The exchange has claimed the code (`repo.get` is the mint's first read)
+    // and made neither key nor family yet: the sign-out runs whole, then the
+    // exchange goes on.
+    const get = AppRepository.prototype.get;
+    let signedOut = false;
+    const spy = vi
+      .spyOn(AppRepository.prototype, "get")
+      .mockImplementationOnce(async function (this: AppRepository, id) {
+        const [row] = await q<{ consumed_at: string | null }>(
+          `select consumed_at from oauth_authorization_codes where app_id = $1 and consumed_at is not null order by created_at desc limit 1`,
+          [app.id]
+        );
+        expect(row).toBeDefined(); // claimed: the window under test
+        await caller(OWNER).signOutEverywhere({ publicId: app.public_id });
+        signedOut = true;
+        return get.call(this, id);
+      });
+    try {
+      const late = await exchange(code);
+      expect(signedOut).toBe(true);
+      expect(late.status).toBe(400);
+      expect(late.body.error).toBe("invalid_grant");
+      expect(late.body).not.toHaveProperty("refresh_token");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await caller(OWNER).signIns({ publicId: app.public_id })).toEqual(
+      []
+    );
+    // Nor the key it minted on the way.
+    expect(
+      await q(
+        `select id from api_keys where instance_id = $1 and is_active = true`,
+        [oauthKeyInstanceId(STUDIO, OWNER)]
+      )
+    ).toEqual([]);
+    // Signing in again, approved after, works.
+    expect(await valid((await connect(TWO)).access)).toBe(true);
+  });
+
   it("the doors are the owner's own: another member, an agent, and another app's sign-in are refused", async () => {
     const mine = await connect(TWO);
     const notes = await connect([{ permission: READ, workspaceId: BRAND }], {

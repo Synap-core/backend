@@ -1084,7 +1084,10 @@ oauthApp.post("/token", async (c) => {
       // browser signed in. The person's other browsers keep theirs (0586).
       const familyId = randomUUID();
       const minted = await mintAppKey(connection, { familyId, isNew: true });
-      const refreshToken = await startRefreshFamily(connection, { familyId });
+      const refreshToken = await startRefreshFamily(connection, {
+        familyId,
+        codeHash: claimed.codeHash,
+      });
       logger.info(
         {
           clientId: claimed.clientId,

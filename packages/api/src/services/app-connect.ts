@@ -49,7 +49,6 @@ import {
   APP_PERSON_KEY_TYPE,
   apiKeys,
   apps,
-  oauthAuthorizationCodes,
   profiles,
   projects,
   users,
@@ -2412,19 +2411,6 @@ export async function isPodAppAgent(agentUserId: string): Promise<boolean> {
   return !!row;
 }
 
-/** Burn a connection's authorization codes still waiting to be redeemed. */
-async function burnWaitingCodes(appId: string): Promise<void> {
-  await db
-    .update(oauthAuthorizationCodes)
-    .set({ consumedAt: new Date() })
-    .where(
-      and(
-        eq(oauthAuthorizationCodes.appId, appId),
-        isNull(oauthAuthorizationCodes.consumedAt)
-      )
-    );
-}
-
 // ─── Where a pod app is signed in (0586) ─────────────────────────────────────
 
 /** One browser signed in to a pod app, as its owner reads it. */
@@ -2517,8 +2503,8 @@ export async function signOutAppBrowser(args: {
 
 /**
  * Sign EVERY browser out of a pod app, keeping what the person allowed it: all
- * refresh families, all keys with their grants, and any sign-in still waiting
- * to be redeemed. The connection's webhooks wait on a dead key (nothing is
+ * refresh families, all keys with their grants, and any sign-in approved but
+ * not finished. The connection's webhooks wait on a dead key (nothing is
  * delivered) until the person signs in again (`moveSlotWebhooks`).
  */
 export async function signOutAppEverywhere(args: {
@@ -2532,9 +2518,9 @@ export async function signOutAppEverywhere(args: {
     keyType: args.actorKeyType,
   });
   const found = await loadOwnConnection(args);
-  // Codes first, then the families, then the keys (as `revokeApp`): a refresh
-  // already minting fails its rotation and revokes the key it minted.
-  await burnWaitingCodes(found.app.id);
+  // The sign-ins first, those being made included, then the keys (as
+  // `revokeApp`): a refresh or a sign-in already minting is refused after this
+  // and ends the key it minted.
   await revokeConnectionRefreshTokens(found.app.id);
   await revokeAppKeys(
     found,
@@ -2568,9 +2554,9 @@ export async function revokeApp(args: {
     args.ownerUserId,
     args.podAdmin
   );
-  // A pod app's refresh tokens die FIRST (I6): a refresh after this is
-  // `invalid_grant`, and one already minting fails its rotation and revokes
-  // the key it minted, so no key outlives the revoke below.
+  // A pod app's sign-ins die FIRST (I6), its refresh tokens and its
+  // authorization codes: a refresh or a code after this is `invalid_grant`, and
+  // one already minting is refused and ends the key it minted.
   if (found.app.mode === "oauth") {
     await revokeConnectionRefreshTokens(found.app.id);
   }
@@ -2611,15 +2597,11 @@ export async function revokeApp(args: {
       createdBy: args.ownerUserId,
     });
   }
-  // A pod app's waiting authorization codes are burned (I6): a code issued
-  // before the revoke must not mint after it.
-  await burnWaitingCodes(found.app.id);
   await repo.revoke(found.app.id);
-  // Once more, now that the row is revoked: a sign-in that was between its
-  // mint and its first refresh token could have started a family since the
-  // first pass, and reconnecting the app would bring it back to life (it no
-  // longer ends the other browsers, 0586). `startRefreshFamily` refuses a
-  // revoked connection under the same lock, so none can start after this.
+  // Once more, now that the row is revoked: a sign-in approved AND finished
+  // since the first pass started a family, and reconnecting the app would
+  // bring it back to life (0586). `startRefreshFamily` refuses a revoked
+  // connection under the same lock, so none can start after this.
   if (found.app.mode === "oauth") {
     await revokeConnectionRefreshTokens(found.app.id);
   }
