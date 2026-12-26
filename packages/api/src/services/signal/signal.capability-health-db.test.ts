@@ -22,6 +22,7 @@ import {
   messages,
   channels,
   users,
+  podMembers,
   tools,
   capabilities,
   links,
@@ -83,6 +84,7 @@ async function cleanup() {
   for (const c of [CAP_DECLARED, CAP_DERIVED, CAP_UNKNOWN]) {
     await db.delete(capabilities).where(eq(capabilities.id, c));
   }
+  await db.delete(podMembers).where(eq(podMembers.userId, USER));
   await db.delete(users).where(eq(users.id, USER));
 }
 
@@ -100,6 +102,11 @@ describe.skipIf(!dbAvailable)(
       await db
         .insert(users)
         .values({ id: USER, email: "cap-health@test.synap", userType: "human" })
+        .onConflictDoNothing();
+      // Pod-wide tools and capabilities are read by a person with a seat.
+      await db
+        .insert(podMembers)
+        .values({ userId: USER, podRole: "member" })
         .onConflictDoNothing();
 
       // A bridge tool (standing marker) + a plain tool (no marker).

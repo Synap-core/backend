@@ -171,6 +171,7 @@ export {
 // Invite accept door + token lookup, for the Kratos registration gate's
 // invite-bound Synap Cloud sign-up (apps/api webhooks/kratos.ts).
 export { acceptInviteFor } from "./routers/workspaces/accept-invite-for.js";
+export { isKnownInviteType } from "./routers/workspaces/invite-type.js";
 export {
   findInviteByToken,
   inviteTokenColumns,
