@@ -82,7 +82,10 @@
  *      A note of ATOMIC_NOTE_MAX_CHARS or less IS the atomic idea: every
  *      record of it that would be made is folded the same way, but a named
  *      one and an act (a task, an event, a decision: each has its own lifecycle),
- *      which restates nothing.
+ *      which restates nothing. Nor is a record the model drew as a person or
+ *      an organisation (`IDENTITY_KINDS`, even retyped by rule 4), or whose
+ *      passage leaves a question open (`asksOpenQuestion`: "tool : ??"),
+ *      ever folded as a restatement (round 29).
  *      ONE RECORD PER SECTION (round 24, founder: "one note, one idea"; a
  *      670-character note of five one-sentence sections gave five records).
  *      Of the records of rule 6's kinds (not a named one, a link or an act),
@@ -251,6 +254,11 @@ export interface ExtractedRecordVerdict {
   describedOnly?: boolean;
   /** A folded record's description may go to the note (rule 6). */
   summarisesNote?: boolean;
+  /**
+   * The model drew it as a person or an organisation (`IDENTITY_KINDS`),
+   * whatever kind it is made as: rule 6 never folds it.
+   */
+  drawnAsIdentity?: boolean;
   /** Its body or description copied a section of the source (dropped). */
   copiedSection: boolean;
 }
@@ -288,6 +296,13 @@ const URL_KINDS = new Set([
 ]);
 
 const ORGANISATION_KINDS = new Set(["company", "organization", "organisation"]);
+
+/**
+ * Kinds that name someone or an organisation (rule 6): a record the model
+ * drew as one is never folded as a restatement of its note, nor limited to
+ * one per section, even when rule 4 retyped it for want of evidence.
+ */
+const IDENTITY_KINDS = new Set(["person", ...ORGANISATION_KINDS]);
 
 /** Bookkeeping fields: a record holding only these has nothing of its own. */
 const BOOKKEEPING_KEYS = new Set([
@@ -789,7 +804,8 @@ export function noteSections(
  * The records of a note past the one-per-section rule (rule 6): the index of
  * each → the index of the record kept in its place, or null when its section
  * is too short to give any.
- * Only a kept record of rule 6's kinds is limited. Its section is the one
+ * Only a kept record of rule 6's kinds is limited, never one drawn as a
+ * person or an organisation (`drawnAsIdentity`). Its section is the one
  * holding most of its verified passage; a record with no such passage is
  * placed only in a note of one section (elsewhere nothing says where it is
  * from, so it stays). The record whose passage carries the most signal
@@ -803,6 +819,7 @@ export function recordsPastSectionLimit(
     slug: string;
     urlKey?: string;
     excerpt?: unknown;
+    drawnAsIdentity?: boolean;
   }>,
   body: string
 ): Map<number, number | null> {
@@ -823,7 +840,7 @@ export function recordsPastSectionLimit(
     { index: number; covered: number; signal: number }
   >();
   records.forEach((record, index) => {
-    if (!record.keep || record.urlKey) return;
+    if (!record.keep || record.urlKey || record.drawnAsIdentity) return;
     if (NAMED_KINDS.has(record.slug) || ACT_KINDS.has(record.slug)) return;
     const passage = verifiedExcerpt(record.excerpt, source);
     const signal = passageSignal(passage);
@@ -882,6 +899,29 @@ const OPEN_QUESTION_CUES =
   "open question*|question*|unclear|to be confirmed|tbd|à voir|à confirmer|à clarifier|à définir|à creuser|we don['’]t know|we do not know|no idea|on ne sait pas|je ne sais pas";
 
 /**
+ * A slot left open with question marks (round 29: "for the gate : ??
+ * (try Elm)"): "??" standing alone, or "?" right after a label's ":" or "=".
+ * One "?" alone in a table cell is not one.
+ */
+const OPEN_SLOT = /(?<![\p{L}\p{N}?])\?{2,}(?!\S)|[:=][ \t]*\?+(?=\s|$)/u;
+
+/** An open question: said in words, asked, or a slot left open. */
+const OPEN_QUESTION = new RegExp(
+  `${wordCues(OPEN_QUESTION_CUES)}|${QUESTION_ASKED.source}|${OPEN_SLOT.source}`,
+  "iu"
+);
+
+/**
+ * Does a passage leave a question open (`OPEN_QUESTION`)? Such a record is
+ * never a restatement of its note (rule 6): the note does not answer it. Pure.
+ */
+export function asksOpenQuestion(passage: string | undefined): boolean {
+  return (
+    Boolean(passage) && OPEN_QUESTION.test(collapse(passage!).normalize("NFC"))
+  );
+}
+
+/**
  * The records of `kept`'s section that would take its place, best first, as
  * `recordsPastSectionLimit` ranks them: each is the one kept when every record
  * before it is set aside. Empty for a record that rule does not limit. A
@@ -929,8 +969,9 @@ const SIGNAL_CUES: ReadonlyArray<RegExp> = [
   wordCues(
     "decide|decided|decision*|agreed|we chose|décid*|décision*|validé*|retenu*"
   ),
-  // An open question: in words or asked. One kind, counted once.
-  `${wordCues(OPEN_QUESTION_CUES)}|${QUESTION_ASKED.source}`,
+  // An open question: in words, asked, or a slot left open. One kind,
+  // counted once.
+  OPEN_QUESTION.source,
   // A strategy point.
   wordCues(
     "strategy|strategies|strategic|priority|priorities|roadmap|stratégi*|priorité*"
@@ -2305,26 +2346,34 @@ export function reviewExtractedRecord(
   // section copy, dropped and counted as such, which stays the more specific
   // verdict).
   const passage = excerpt;
+  // Never a restatement (round 29): a person or an organisation the model
+  // drew, even retyped (a company of four in a contact note was folded as
+  // the note), nor a record whose passage leaves a question open ("for the
+  // gate : ?? (try Elm)"): the note does not answer it.
+  const drawnAsIdentity =
+    IDENTITY_KINDS.has(record.slug) || IDENTITY_KINDS.has(slug);
+  const restatable = !drawnAsIdentity && !asksOpenQuestion(passage);
   if (
-    (context.sourceTitle !== undefined &&
+    restatable &&
+    ((context.sourceTitle !== undefined &&
       restatesShortFileNote({
         slug,
         ...(urlKey ? { urlKey } : {}),
         ...(passage ? { passage } : {}),
         source,
       })) ||
-    restatesSourceNote({
-      slug,
-      title: record.title,
-      // The quoted passage is not a body of its own: a stand-in has one too.
-      hasOwnBody: Boolean(content) && content !== excerpt,
-      ...(context.linkedFromRecords !== undefined
-        ? { linkedFromRecords: context.linkedFromRecords }
-        : {}),
-      ...(context.sourceTitle !== undefined
-        ? { sourceTitle: context.sourceTitle }
-        : {}),
-    })
+      restatesSourceNote({
+        slug,
+        title: record.title,
+        // The quoted passage is not a body of its own: a stand-in has one too.
+        hasOwnBody: Boolean(content) && content !== excerpt,
+        ...(context.linkedFromRecords !== undefined
+          ? { linkedFromRecords: context.linkedFromRecords }
+          : {}),
+        ...(context.sourceTitle !== undefined
+          ? { sourceTitle: context.sourceTitle }
+          : {}),
+      }))
   ) {
     return {
       slug,
@@ -2369,12 +2418,14 @@ export function reviewExtractedRecord(
     inventedFields,
     properties,
     ...(urlKey ? { urlKey } : {}),
+    ...(drawnAsIdentity ? { drawnAsIdentity } : {}),
     copiedSection,
   };
   // 6, atomic note: asked of a record that would be kept, a description alone
   // included (it folds into the note, it is not "nothing of its own"), so a
   // section copy stays a section copy.
   if (
+    restatable &&
     (own || (describedOnly && !copiedSection)) &&
     context.sourceTitle !== undefined &&
     restatesAtomicNote({ slug, ...(urlKey ? { urlKey } : {}), source })
