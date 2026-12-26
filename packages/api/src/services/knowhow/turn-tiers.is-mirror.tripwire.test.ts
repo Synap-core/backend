@@ -80,6 +80,26 @@ function row(p: Partial<TurnSkillRow> & { name: string }): TurnSkillRow {
 const words = (tokens: number) => "x".repeat(tokens * 4);
 
 describe("1. the mirror places rows as the IS does", () => {
+  it("a built-in reaction row is in no tier; a behaviour a person wrote stays", () => {
+    const reaction = row({
+      name: "A closed job frees those waiting",
+      category: "rule",
+      metadata: {
+        rule: { intent: "Frees", reaction: { id: "builtin:job-closed" } },
+      },
+    });
+    const behaviour = row({
+      name: "Late invoice",
+      category: "rule",
+      metadata: { rule: { intent: "Tell me", behaviours: [{}] } },
+    });
+    const t = placeTurnSkills({ rows: [reaction, behaviour] });
+    expect(t.placed.has(reaction.id)).toBe(false);
+    expect(t.sections.index).not.toContain(reaction.name);
+    expect(t.standingText).not.toContain("Frees");
+    expect(t.placed.get(behaviour.id)).toEqual({ tier: "rule", how: "always" });
+  });
+
   it("a prose rule is a standing rule; a draft rule is a catalog line", () => {
     const prose = row({
       name: "Shared tree",
@@ -294,6 +314,12 @@ const RULE_TEXT: Array<{ name: string; mirror: RegExp; is: RegExp }> = [
     is: /"Follow these on every turn unless the user says otherwise\.\\n\\n" \+\s*keptRules\.join\("\\n"\)/,
   },
 ];
+
+RULE_TEXT.push({
+  name: "a built-in reaction row is left out of the block",
+  mirror: /isInstructionRow\(r\) && !isReactionRow\(r\)/,
+  is: /!isReaction\(s\)/,
+});
 
 describe("2. the mirror's own source holds each pinned rule", () => {
   it("non-vacuity: the pins see a literal sample", () => {

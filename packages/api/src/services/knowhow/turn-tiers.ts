@@ -167,6 +167,14 @@ export function isStandingRuleRow(
   return isRuleRow(row) && meta?.draft !== true;
 }
 
+/**
+ * IS `isReaction`: the pod's own automation, kept as a rule row so a person can
+ * see and pause it (`metadata.rule.reaction`). The reactor runs it; no agent
+ * acts on it, so it is in no turn: not a standing rule, not a catalog line.
+ */
+const isReactionRow = (row: TurnSkillRow): boolean =>
+  (row.metadata?.rule as { reaction?: unknown } | undefined)?.reaction != null;
+
 const isAutoLoad = (row: TurnSkillRow): boolean =>
   row.metadata?.autoLoad === true;
 
@@ -333,7 +341,9 @@ export function placeTurnSkills(input: {
   const otherAgentTypes = new Set<string>();
   const personality = new Map<string, string>();
 
-  const instruction = input.rows.filter(isInstructionRow);
+  const instruction = input.rows.filter(
+    (r) => isInstructionRow(r) && !isReactionRow(r)
+  );
   const isForReader = (r: TurnSkillRow): boolean =>
     isForAgentType(r, input.agentType) ||
     (input.codes === true && isForAgentType(r, CODING_AGENT_READER));
