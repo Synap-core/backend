@@ -399,11 +399,12 @@ export function sessionDocumentReadableWhere(
   );
 }
 
-type ReportRow = Pick<
-  typeof artifacts,
-  "refId" | "userId" | "actorId" | "kind" | "props"
+/** The columns read below, of the table itself or of an alias of it. */
+type ReportRow = Record<
+  "refId" | "userId" | "actorId" | "kind" | "props",
+  AnyColumn
 >;
-type ReportDocument = Pick<typeof documents, "id" | "userId">;
+type ReportDocument = Record<"id" | "userId", AnyColumn>;
 
 /** The document a ledger row points at (`ref_id` is text; not every one is a uuid). */
 export function isDocumentOfRef(
