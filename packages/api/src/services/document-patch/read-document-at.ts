@@ -166,7 +166,7 @@ async function resolveVersionRow(
  */
 async function assertReleasedForGuest(
   document: Pick<DocumentRow, "id" | "releasedVersionId">,
-  row: VersionAtRow
+  row: Pick<VersionAtRow, "kind" | "releaseNumber">
 ): Promise<void> {
   const current = document.releasedVersionId
     ? await db
@@ -193,6 +193,36 @@ async function assertReleasedForGuest(
       "This document has no version with that id."
     );
   }
+}
+
+/**
+ * The same rule for a read by version id alone (`documents.getVersionPreview`):
+ * a missing row and a draft answer alike.
+ */
+export async function assertGuestMayReadVersion(
+  document: Pick<DocumentRow, "id" | "releasedVersionId">,
+  versionId: string
+): Promise<void> {
+  const [row] = await db
+    .select({
+      kind: documentVersions.kind,
+      releaseNumber: documentVersions.releaseNumber,
+    })
+    .from(documentVersions)
+    .where(
+      and(
+        eq(documentVersions.id, versionId),
+        eq(documentVersions.documentId, document.id)
+      )
+    )
+    .limit(1);
+  if (!row) {
+    throw miss(
+      DOCUMENT_AT_MISS.versionNotFound,
+      "This document has no version with that id."
+    );
+  }
+  await assertReleasedForGuest(document, row);
 }
 
 /**

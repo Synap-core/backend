@@ -64,6 +64,7 @@ import { resolveActorNames } from "../utils/resolve-actor-names.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
   canEditDocument,
+  isReleasedOnlyReader,
   loadEditableDocument,
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
@@ -85,6 +86,7 @@ import {
   readsAsMarkdown,
 } from "../services/document-patch/read-document.js";
 import {
+  assertGuestMayReadVersion,
   readCurrentDocumentBody,
   readDocumentAt,
 } from "../services/document-patch/read-document-at.js";
@@ -566,7 +568,11 @@ export const documentsRouter = router({
       //     never downloaded (`readOmitsStoredBody`): `content` is "" and
       //     `contentOmitted` says so, with the file door that signs them.
       // One reader with the `at` read (`readCurrentDocumentBody`).
-      const current = await readCurrentDocumentBody(document);
+      // A project guest reads the document as RELEASED, never its working
+      // draft (no release: NO_RELEASE, as `getAt`).
+      const current = (await isReleasedOnlyReader(userId, document))
+        ? await readDocumentAt(userId, input.documentId, "released")
+        : await readCurrentDocumentBody(document);
       const omitted = current.omitted;
       let content = current.content;
 
@@ -953,8 +959,23 @@ export const documentsRouter = router({
         input.documentId
       );
 
+      // A project guest lists RELEASES at or before the current one only.
+      const guestCeiling = (await isReleasedOnlyReader(
+        requireUserId(ctx.userId),
+        document
+      ))
+        ? document.releasedVersionId
+          ? drizzleSql`${documentVersions.kind} = 'release' and ${documentVersions.releaseNumber} <= (
+              select r.release_number from document_versions r
+               where r.id = ${document.releasedVersionId}
+                 and r.document_id = ${document.id} and r.kind = 'release')`
+          : drizzleSql`false`
+        : undefined;
       const versions = await db.query.documentVersions.findMany({
-        where: eq(documentVersions.documentId, input.documentId),
+        where: and(
+          eq(documentVersions.documentId, input.documentId),
+          guestCeiling
+        ),
         orderBy: desc(documentVersions.createdAt),
         limit: input.limit,
       });
@@ -1066,7 +1087,13 @@ export const documentsRouter = router({
 
       // Verify the caller may read the parent document before returning
       // content (the version row carries no user/workspace of its own).
-      await loadReadableDocument(requireUserId(ctx.userId), version.documentId);
+      const reader = requireUserId(ctx.userId);
+      const document = await loadReadableDocument(reader, version.documentId);
+      // A project guest previews RELEASED versions only (a draft answers as a
+      // missing version).
+      if (await isReleasedOnlyReader(reader, document)) {
+        await assertGuestMayReadVersion(document, version.id);
+      }
 
       const content = await readDocumentVersionContent(version);
 

@@ -385,6 +385,9 @@ export async function resolveDocumentRoomAccess(
     if (err instanceof TRPCError && err.code === "NOT_FOUND") return "none";
     throw err;
   }
+  // A released-only reader (project guest) never joins the live room: it
+  // carries the working draft, which a guest does not read.
+  if (await isReleasedOnlyReader(userId, doc)) return "none";
   return (await canEditDocument(userId, doc)).allowed ? "edit" : "read";
 }
 

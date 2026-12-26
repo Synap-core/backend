@@ -47,10 +47,31 @@ vi.mock("@synap/storage", () => ({
   },
 }));
 
+vi.mock("../../middleware/api-key-auth.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../middleware/api-key-auth.js")>();
+  const { t } =
+    await vi.importActual<typeof import("../../trpc.js")>("../../trpc.js");
+  return { ...actual, scopedProcedure: () => t.procedure };
+});
+vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodReadOnly: async () => false,
+}));
+
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { readDocumentAt } from "../document-patch/read-document-at.js";
 import { listDocumentVersions } from "./list-versions.js";
+import { documentsRouter } from "../../routers/documents.js";
+import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
+
+const as = (userId: string) =>
+  documentsRouter.createCaller({
+    userId,
+    authenticated: true,
+    workspaceId: null,
+  } as never);
 
 const OWNER = randomUUID();
 const GUEST = randomUUID();
@@ -277,5 +298,54 @@ describe("everyone else keeps today's read", () => {
       LATEST
     );
     expect((await ids(GUESTMEMBER)).length).toBe(5);
+  });
+});
+
+describe("the sibling doors close the same hole", () => {
+  it("documents.get serves a guest the RELEASED body, never the working draft", async () => {
+    const g = await as(GUEST).get({ documentId: DOC });
+    expect(g.content).toBe("release two");
+    expect(g.content).not.toContain("WORKING DRAFT");
+    expect((await as(OWNER).get({ documentId: DOC })).content).toBe(LATEST);
+    expect((await as(VIEWER).get({ documentId: DOC })).content).toBe(LATEST);
+  });
+
+  it("documents.get on a never-released document is NO_RELEASE for a guest", async () => {
+    expect(await code(as(GUEST).get({ documentId: BARE }))).toBe("NO_RELEASE");
+    expect((await as(OWNER).get({ documentId: BARE })).content).toBe(LATEST);
+  });
+
+  it("documents.listVersions lists a guest the releases up to the current one only", async () => {
+    const ofGuest = await as(GUEST).listVersions({ documentId: DOC });
+    expect(new Set(ofGuest.versions.map((v) => v.id))).toEqual(
+      new Set([V_R1, V_R2])
+    );
+    expect(
+      (await as(GUEST).listVersions({ documentId: BARE })).versions
+    ).toEqual([]);
+    expect(
+      (await as(OWNER).listVersions({ documentId: DOC })).versions.length
+    ).toBe(5);
+  });
+
+  it("documents.getVersionPreview serves a guest a release, and a draft or later release as missing", async () => {
+    expect(
+      (await as(GUEST).getVersionPreview({ versionId: V_R1 })).content
+    ).toBe("release one");
+    for (const v of [V_DRAFT1, V_DRAFT2, V_R3]) {
+      expect(await code(as(GUEST).getVersionPreview({ versionId: v }))).toBe(
+        "VERSION_NOT_FOUND"
+      );
+    }
+    expect(
+      (await as(OWNER).getVersionPreview({ versionId: V_DRAFT1 })).content
+    ).toBe("draft one");
+  });
+
+  it("the live room admits a guest to nothing, and everyone else as before", async () => {
+    expect(await resolveDocumentRoomAccess(GUEST, DOC)).toBe("none");
+    expect(await resolveDocumentRoomAccess(OWNER, DOC)).toBe("edit");
+    expect(await resolveDocumentRoomAccess(VIEWER, DOC)).toBe("read");
+    expect(await resolveDocumentRoomAccess(GUESTMEMBER, DOC)).toBe("read");
   });
 });
