@@ -54,6 +54,7 @@ import {
   isOthersUnplacedRecord,
   isWorkedOnRole,
   mayWorkOnRecord,
+  ownerGivesRoleMessage,
   spaceToWorkFrom,
 } from "../../utils/record-write-rule.js";
 import { readOnlyRoleReason } from "../../utils/read-only-words.js";
@@ -324,8 +325,7 @@ export const facetProcs = {
           ) {
             throw new TRPCError({
               code: "FORBIDDEN",
-              message:
-                "Only the person this record belongs to can make it a lead or a client. Nothing was changed.",
+              message: await ownerGivesRoleMessage(parent, ctx.userId),
             });
           }
           const applicableKinds = target.applicableKinds ?? [];

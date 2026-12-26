@@ -135,6 +135,7 @@ const VIEWER = randomUUID(); // reads in Clients
 const BOTH = randomUUID(); // reads in Clients, edits in Client work
 const EVERYWHERE = randomUUID(); // edits in Clients, Client work and Old
 const ELSEWHERE = randomUUID(); // edits in Finance, which uses no such role
+const READS_ONLY = randomUUID(); // reads in Clients, edits in Finance
 const SEAT_ONLY = randomUUID(); // edits in Clients, no member of the pod
 const NOBODY = randomUUID(); // a pod member with no seat
 const UNSEATED = randomUUID(); // owns Studio, and holds no seat in it
@@ -145,6 +146,7 @@ const PEOPLE = {
   BOTH,
   EVERYWHERE,
   ELSEWHERE,
+  READS_ONLY,
   SEAT_ONLY,
   NOBODY,
   UNSEATED,
@@ -243,6 +245,8 @@ beforeAll(async () => {
     [CLIENT_WORK, EVERYWHERE, "owner"],
     [OLD, EVERYWHERE, "owner"],
     [FINANCE, ELSEWHERE, "editor"],
+    [CLIENTS, READS_ONLY, "viewer"],
+    [FINANCE, READS_ONLY, "editor"],
     [CLIENTS, SEAT_ONLY, "editor"],
   ])
     await q(
@@ -298,7 +302,13 @@ beforeAll(async () => {
   Object.assign(RECORDS, {
     client: await record({ role: CLIENT }),
     lead: await record({ role: LEAD, roleIn: CLIENT_WORK }),
-    former: await record({ role: CLIENT, off: true }),
+    former: await record({ role: CLIENT, off: true, home: CLIENTS }),
+    formerOwn: await record({
+      role: LEAD,
+      roleIn: CLIENT_WORK,
+      off: true,
+      home: CLIENT_WORK,
+    }),
     partner: await record({ role: PARTNER }),
     plain: await record({}),
     homed: await record({ home: CLIENTS }),
@@ -320,7 +330,7 @@ describe("a lead or a client is worked on in the spaces that use it", () => {
     async (act) => {
       expect(await from(COLLEAGUE, "client", null, act)).toBe(CLIENTS);
       expect(await from(BOTH, "client", null, act)).toBe(CLIENT_WORK);
-      for (const who of [VIEWER, ELSEWHERE, NOBODY, UNSEATED])
+      for (const who of [VIEWER, ELSEWHERE, READS_ONLY, NOBODY, UNSEATED])
         expect(await from(who, "client", null, act)).toBeNull();
     }
   );
@@ -331,11 +341,20 @@ describe("a lead or a client is worked on in the spaces that use it", () => {
   });
 
   it("not once the role is taken off, nor for another role or none, whatever its home", async () => {
-    for (const what of ["former", "partner", "plain", "homed"])
-      expect([what, await from(COLLEAGUE, what)]).toEqual([what, null]);
-    // They read those two, so it is the rule and not the read that refuses.
-    expect(await reads(COLLEAGUE, "partner")).toBe(true);
-    expect(await reads(COLLEAGUE, "homed")).toBe(true);
+    expect(await from(COLLEAGUE, "plain")).toBeNull();
+    // They read these, so it is the rule and not the read that refuses.
+    for (const [who, what] of [
+      [COLLEAGUE, "former"],
+      [BOTH, "formerOwn"],
+      [COLLEAGUE, "partner"],
+      [COLLEAGUE, "homed"],
+      [READS_ONLY, "client"],
+    ] as const)
+      expect([what, await reads(who, what), await from(who, what)]).toEqual([
+        what,
+        true,
+        null,
+      ]);
   });
 
   it("a record kept in a space is that space's gate's, and a trashed one nobody's", async () => {
@@ -444,8 +463,8 @@ describe("over every person, record and act", () => {
 
 describe("at the doors", () => {
   /** A client AUTHOR keeps in no space, with a phone. */
-  const client = async (off = false) => {
-    const id = await record({ role: CLIENT, off });
+  const client = async (over: { off?: boolean; home?: string } = {}) => {
+    const id = await record({ role: CLIENT, ...over });
     await q(
       `update entities set status = 'new', status_category = 'open',
          properties = '{"phone": "1", "stage": "new"}' where id = $1`,
@@ -485,6 +504,7 @@ describe("at the doors", () => {
     [VIEWER]: CLIENTS,
     [BOTH]: CLIENTS,
     [ELSEWHERE]: FINANCE,
+    [READS_ONLY]: FINANCE,
   };
   const as = async (userId: string, agentUserId?: string) =>
     entitiesRouter.createCaller({
@@ -528,10 +548,13 @@ describe("at the doors", () => {
       ]);
     });
 
-    it("a viewer reads it and is told whose it is", async () => {
+    it.each([
+      ["only reads", VIEWER],
+      ["only reads there, and edits where the role is not used", READS_ONLY],
+    ])("whoever %s is told whose it is", async (_w, who) => {
       const id = await client();
       const before = await whole(id);
-      await expect(correct(VIEWER, id)).rejects.toThrow(theirs);
+      await expect(correct(who, id)).rejects.toThrow(theirs);
       expect(await whole(id)).toEqual(before);
     });
 
@@ -543,9 +566,10 @@ describe("at the doors", () => {
     });
 
     it("no longer once the role is taken off", async () => {
-      const id = await client(true);
+      // It is still kept for Clients, so they read it.
+      const id = await client({ off: true, home: CLIENTS });
       const before = await whole(id);
-      await expect(correct(COLLEAGUE, id)).rejects.toThrow();
+      await expect(correct(COLLEAGUE, id)).rejects.toThrow(theirs);
       expect(await whole(id)).toEqual(before);
     });
 
@@ -555,6 +579,52 @@ describe("at the doors", () => {
       await expect(correct(COLLEAGUE, id)).rejects.toThrow(theirs);
       expect(await whole(id)).toEqual(before);
     });
+  });
+
+  it("its owner takes the role off: from then on, at no door and in no list", async () => {
+    // Kept for Clients too: they go on reading it once it is no client.
+    const id = await client({ home: CLIENTS });
+    const facetId = await roleOf(id);
+    const colleague = await as(COLLEAGUE);
+    const listed = async () => {
+      const db = (await h.init()) as typeof import("@synap/database").db;
+      const rows = await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(
+          and(
+            eq(entities.id, id),
+            entityReadVisibleWhere(COLLEAGUE),
+            await workedOnWhere(COLLEAGUE, "record.correct")
+          )
+        );
+      return rows.length === 1;
+    };
+    await colleague.update({ id, properties: { phone: "3" } });
+    expect(await listed()).toBe(true);
+
+    await (await as(AUTHOR)).detachFacet({ facetId });
+    const before = await whole(id);
+    expect(before.roles).toMatchObject([{ deleted_at: expect.anything() }]);
+    const db = (await h.init()) as typeof import("@synap/database").db;
+    expect(
+      await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(and(eq(entities.id, id), entityReadVisibleWhere(COLLEAGUE)))
+    ).toHaveLength(1);
+
+    for (const correct of Object.values(WAYS))
+      await expect(correct(COLLEAGUE, id)).rejects.toThrow(theirs);
+    await expect(
+      colleague.update({ id, properties: { stage: "qualified" } })
+    ).rejects.toThrow(theirs);
+    // The role itself is gone.
+    await expect(
+      colleague.updateFacet({ facetId, properties: { note: "x" } })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await listed()).toBe(false);
+    expect(await whole(id)).toEqual(before);
   });
 
   it("the change names who made it", async () => {
@@ -671,17 +741,39 @@ describe("at the doors", () => {
        values ($1, $2, $3, $4, 'belongs_to_project')`,
       [randomUUID(), AUTHOR, id, PROJECT]
     );
-    const editor = await as(ELSEWHERE);
-    for (const profileId of [CLIENT, OWN_CLIENT])
-      await expect(
-        editor.attachFacet({ entityId: id, profileId })
-      ).rejects.toMatchObject({
-        code: "FORBIDDEN",
-        message: expect.stringContaining("can make it a lead or a client"),
-      });
-    expect((await whole(id)).roles).toEqual([]);
-    await (await as(AUTHOR)).attachFacet({ entityId: id, profileId: CLIENT });
-    expect((await whole(id)).roles).toHaveLength(1);
+    const joins = (who: string) =>
+      q(
+        `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, 'editor')`,
+        [randomUUID(), PROJECT, who]
+      );
+    await joins(COLLEAGUE);
+    const before = await whole(id);
+    // The shared role, by somebody who edits in a space that uses it; and a
+    // "client" that is another space's own.
+    const refused = async (whose: string) => {
+      for (const [who, profileId] of [
+        [COLLEAGUE, CLIENT],
+        [ELSEWHERE, OWN_CLIENT],
+      ] as const)
+        await expect(
+          (await as(who)).attachFacet({ entityId: id, profileId })
+        ).rejects.toMatchObject({
+          code: "FORBIDDEN",
+          message: `Only ${whose} can make this record a lead or a client. Ask them. Nothing was changed.`,
+        });
+    };
+    // They share no space or project with its owner: no name is told.
+    await refused("its owner");
+    await joins(AUTHOR);
+    await refused("Ada Lovelace");
+    expect(await whole(id)).toEqual(before);
+
+    const own = await record({});
+    await q(`update entities set user_id = $1 where id = $2`, [COLLEAGUE, own]);
+    await (
+      await as(COLLEAGUE)
+    ).attachFacet({ entityId: own, profileId: CLIENT });
+    expect((await whole(own)).roles).toHaveLength(1);
   });
 
   describe("an AI asks its person", () => {
@@ -730,14 +822,14 @@ describe("at the doors", () => {
     });
 
     it("the yes changes nothing once the role was taken off meanwhile", async () => {
-      const id = await client();
+      const id = await client({ home: CLIENTS });
       const proposal = await asked(id);
       await q(
         `update entity_facets set deleted_at = now() where entity_id = $1`,
         [id]
       );
       const before = await whole(id);
-      await expect(approve(proposal)).rejects.toThrow();
+      await expect(approve(proposal)).rejects.toThrow(theirs);
       expect(await whole(id)).toEqual(before);
     });
 
@@ -763,6 +855,40 @@ describe("at the doors", () => {
           expect(out).toMatchObject({ status: "proposed" });
       });
       expect(await whole(id)).toEqual(before);
+    });
+
+    it("also where a rule lets it move statuses by itself", async () => {
+      const rule = randomUUID();
+      await q(
+        `insert into governance_rules (id, principal_kind, agent_user_id, scope_kind, workspace_id, target_kind, target_pattern, verdict, created_by)
+         values ($1, 'agent', $2, 'workspace', $3, 'action', 'entity.transition', 'auto', $4)`,
+        [rule, AGENT, CLIENTS, COLLEAGUE]
+      );
+      try {
+        const own = await client();
+        await q(`update entities set user_id = $1 where id = $2`, [
+          COLLEAGUE,
+          own,
+        ]);
+        const theirClient = await client();
+        const before = await whole(theirClient);
+        const caller = await as(COLLEAGUE, AGENT);
+        const move = (id: string) =>
+          runWithActingAgent(AGENT, () =>
+            caller.update({
+              id,
+              properties: { stage: "qualified" },
+              agentUserId: AGENT,
+              source: "agent",
+            })
+          );
+        await move(own);
+        expect((await whole(own)).record.status).toBe("qualified");
+        expect(await move(theirClient)).toMatchObject({ status: "proposed" });
+        expect(await whole(theirClient)).toEqual(before);
+      } finally {
+        await q(`delete from governance_rules where id = $1`, [rule]);
+      }
     });
 
     it("a viewer's is refused as they are", async () => {

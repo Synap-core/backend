@@ -18,7 +18,7 @@ const h = vi.hoisted(() => ({
   emit: vi.fn(),
   actioned: vi.fn(),
   current: "negotiating" as string | null,
-  mayWrite: vi.fn(async () => true),
+  mayWrite: vi.fn(async (_target: unknown, _userId: string) => true),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({

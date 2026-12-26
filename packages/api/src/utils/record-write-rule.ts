@@ -141,6 +141,15 @@ export const ownerDecidesError = async (record: Owned, readerId: string) =>
     message: await ownerDecidesMessage(record, readerId),
   });
 
+/** What somebody who may not make it a lead or a client is told. */
+export async function ownerGivesRoleMessage(
+  record: Owned,
+  readerId: string
+): Promise<string> {
+  const owner = (await ownerNameFor(record.userId, readerId)) ?? "its owner";
+  return `Only ${owner} can make this record a lead or a client. Ask them. Nothing was changed.`;
+}
+
 /** What somebody who corrects a lead or client is told about the rest of it. */
 export async function ownerKeepsMessage(
   record: Owned,
