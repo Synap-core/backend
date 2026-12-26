@@ -70,8 +70,18 @@ export const GOAL_JOB_KEY = "job" as const;
 export interface JobRecords {
   /** The job; `null` = none is known, or this kind does not go along with it. */
   job: string | null;
-  /** Of this kind, belonging to the job, filed in the goal's project. */
+  /**
+   * There is a job, and the reader may not see it: what belongs to it cannot be
+   * known, so nothing may be read as "none is missing". Its id and kind are not
+   * said.
+   */
+  jobUnseen?: true;
+  /**
+   * Of this kind, belonging to the job, filed in the goal's project: the ids
+   * the reader may read, and how many more there are.
+   */
   filed: string[];
+  filedUnseen: number;
   /**
    * Missing in the goal's project, and the reader may read them. `asked`: its
    * filing there waits for a yes. Also with no `job`: read this list, never
@@ -137,24 +147,41 @@ async function projectsAbove(db: Db, projectId: string): Promise<Set<string>> {
   return above;
 }
 
-/** The goal's job, when this kind goes along with it; else `null`. */
+/** The goal's job, when this kind goes along with it; else none. */
 async function jobFor(
   db: Db,
   goal: GoalOfJob,
   p: { profileSlug: string; readerUserId: string }
-): Promise<string | null> {
+): Promise<Pick<JobRecords, "job" | "jobUnseen">> {
   const rule = await goalJobOf(goal, p.readerUserId);
-  if (!rule?.along.includes(p.profileSlug)) return null;
+  if (!rule?.along.includes(p.profileSlug)) return { job: null };
   const subject = (
     await loadProjectSubjects(db, [goal.projectId], p.readerUserId)
   ).get(goal.projectId);
-  if (!subject) return null;
+  if (!subject) {
+    // None, or one the reader may not see: two different answers.
+    const [bound] = await db
+      .select({ id: links.id })
+      .from(links)
+      .innerJoin(entities, eq(links.toId, drizzleSql`${entities.id}::text`))
+      .where(
+        and(
+          eq(links.fromType, "project"),
+          eq(links.fromId, goal.projectId),
+          eq(links.toType, "entity"),
+          eq(links.linkType, "targets"),
+          isNull(entities.deletedAt)
+        )
+      )
+      .limit(1);
+    return bound ? { job: null, jobUnseen: true } : { job: null };
+  }
   const kinds = await subjectKindSlugs({
     subjectId: subject.entityId,
     userId: p.readerUserId,
     workspaceId: null,
   });
-  return kinds?.includes(rule.kind) ? subject.entityId : null;
+  return { job: kinds?.includes(rule.kind) ? subject.entityId : null };
 }
 
 /** An entity whose own link names this job: a relation from it, or a property. */
@@ -233,8 +260,15 @@ export async function jobRecords(p: {
   if (!goal) throw new Error(`goal ${p.goalId} is not there`);
   const { projectId } = goal;
   const asked = await askedInto(db, projectId, p.readerUserId);
-  const job = await jobFor(db, goal, p);
-  const out: JobRecords = { job, filed: [], outside: [], unseen: [] };
+  const known = await jobFor(db, goal, p);
+  const { job } = known;
+  const out: JobRecords = {
+    ...known,
+    filed: [],
+    filedUnseen: 0,
+    outside: [],
+    unseen: [],
+  };
   if (!job && asked.size === 0) return out;
 
   const rows = await db
@@ -287,8 +321,10 @@ export async function jobRecords(p: {
   const above = await projectsAbove(db, projectId);
   for (const row of rows) {
     const in_ = filings.filter((f) => f.id === row.id).map((f) => f.projectId);
-    if (in_.includes(projectId)) out.filed.push(row.id);
-    else if (asked.has(row.id) || in_.every((id) => above.has(id))) {
+    if (in_.includes(projectId)) {
+      if (readable.has(row.id)) out.filed.push(row.id);
+      else out.filedUnseen++;
+    } else if (asked.has(row.id) || in_.every((id) => above.has(id))) {
       if (readable.has(row.id) && asked.get(row.id) !== false)
         out.outside.push({
           id: row.id,
