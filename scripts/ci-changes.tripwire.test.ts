@@ -2489,7 +2489,7 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     expect(runs).toContain('--backend "$ROOT/backend-base"');
     // Nothing installs or runs unless a test reads what the PR changed.
     for (const name of [
-      "Control plane parity: Node 20",
+      "Control plane parity: Node 22",
       "Control plane parity: pnpm store path",
       "Control plane parity: pnpm store cache",
       "Control plane parity: run the tests",
