@@ -42153,7 +42153,7 @@ export type StageSubjectStatusOutcome = {
 	fitsStage?: string;
 	/** A move held ({@link subjectMoveHold}): the subject's status now. */
 	now?: string;
-	reason: "already_set" | "no_process" | "no_status_property" | "no_subject" | "stage_has_no_on_approved" | "stage_has_no_subject_status" | "stage_not_found" | "subject_ahead" | "subject_finished" | "subject_not_found" | "subject_status_unknown";
+	reason: "already_set" | "no_process" | "no_status_property" | "no_subject" | "not_its_kind" | "stage_has_no_on_approved" | "stage_has_no_subject_status" | "stage_not_found" | "subject_ahead" | "subject_finished" | "subject_not_found" | "subject_status_unknown";
 	/** The same, in words for the agent and the person. */
 	say?: string;
 	status: "skipped";
@@ -43487,6 +43487,8 @@ export interface CriterionRecord {
 	scope: "pod" | "workspace";
 	/** `kind` is a role: a record that exists can be given it. */
 	role: boolean;
+	/** For a role only some kinds may wear: those. */
+	wornBy?: string[];
 }
 export interface CriterionPlaybook {
 	id: string;

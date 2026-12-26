@@ -88,6 +88,8 @@ export interface CriterionRecord {
   scope: "pod" | "workspace";
   /** `kind` is a role: a record that exists can be given it. */
   role: boolean;
+  /** For a role only some kinds may wear: those. */
+  wornBy?: string[];
 }
 
 export interface CriterionPlaybook {
@@ -337,6 +339,9 @@ export async function readCriterionPlaybooks(input: {
       kind,
       scope: known.entityScope === "workspace" ? "workspace" : "pod",
       role: known.profileKind === "role",
+      ...(known.profileKind === "role" && known.applicableKinds?.length
+        ? { wornBy: known.applicableKinds }
+        : {}),
     };
   };
   // The run door takes a subject that is pod-wide or lives in the run's space.
