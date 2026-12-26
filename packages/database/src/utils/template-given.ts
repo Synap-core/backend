@@ -600,6 +600,35 @@ export async function fillTemplateGiven(
   return written;
 }
 
+/**
+ * The key under which a template's Home is recorded: the identity of the Home
+ * it last GAVE a space (`view:<id>`, `cell:<key>`, `document:<id>`). Its prefix
+ * is none of `templateItemKey`'s, so it adds no kind of key to the record: a
+ * record written before this one lists none, which reads as "never gave one".
+ */
+export const START_HOME_KEY = "starthome:space";
+
+/**
+ * Record one value under one key, leaving the rest of the record as it is
+ * (what the record `knows` included). A cleared Home keeps its old value here,
+ * which is what says it was cleared.
+ */
+export const setTemplateGivenValue = (
+  db: any,
+  input: {
+    workspaceId: string;
+    packageSlug: string;
+    key: string;
+    value: string;
+  }
+): Promise<void> =>
+  changeRecord(db, input, (before) => ({
+    given: { ...before?.given, [input.key]: input.value },
+    unsure: before?.unsure ?? [],
+    // No pass has read this space yet: of the rest nothing is known.
+    ...(before ? (before.knows ? { knows: before.knows } : {}) : { knows: [] }),
+  }));
+
 /** Add items another layer brought (`listed`: all of its kind are known now). */
 export const addTemplateGiven = (
   db: any,

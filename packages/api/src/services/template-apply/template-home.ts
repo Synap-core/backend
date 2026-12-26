@@ -1,0 +1,247 @@
+/**
+ * A template's Home arrives with its update.
+ *
+ * A template DECLARES a Home (`layoutConfig.primarySurface`: a view, a cell, a
+ * url or an app; a cell may be one the template ships itself). It is applied
+ * AFTER layer two, and only when what it points at is really there, on a
+ * create and on an update alike (it used to be set on create alone, before its
+ * cell existed). What was GIVEN is on the template's record
+ * (`START_HOME_KEY`, the identity of the Home it last gave), so the rule is:
+ *
+ *   - the space's Home is the one this template gave → replaced by the new one;
+ *   - no Home, and this template never gave one → set;
+ *   - anything else (the person chose another, or cleared the template's) →
+ *     theirs is kept, and the declared one is OFFERED in the Home picker.
+ *
+ * A space whose record lists no Home (installed before this entry) cannot say
+ * "cleared" from "never had one": it reads as never had one.
+ *
+ * The preview (`planTemplateHome`, no write) and the apply are one function, so
+ * what the person reads is what runs.
+ */
+import {
+  db,
+  and,
+  eq,
+  liveLinkWhere,
+  resolveWorkspacePrimarySurface,
+  setTemplateGivenValue,
+  START_HOME_KEY,
+  type TemplateGiven,
+  type WorkspaceDefinitionInput,
+  type WorkspaceSettings,
+} from "@synap/database";
+import {
+  cellInstances,
+  links,
+  views,
+  widgetDefinitions,
+  workspaces,
+} from "@synap/database/schema";
+import { sql as drizzleSql } from "drizzle-orm";
+import { humanizeToken } from "@synap-core/types/vocabulary";
+
+import { packageCellTypeKey } from "../cells/install-cell-from-definition.js";
+import { homeChoiceOfStartPage } from "../workspace-start-page.js";
+import {
+  setScopeHome,
+  type ScopeHomeChoice,
+} from "../surfaces/scope-home.js";
+
+export type TemplateHomePlan =
+  | { act: "none" }
+  | { act: "same"; identity: string }
+  | {
+      act: "set" | "replace" | "offer";
+      choice: NonNullable<ScopeHomeChoice>;
+      /** What the Home opens on, as a person reads it. */
+      name: string;
+    };
+
+/** The identity a Home choice has on the record. Null: not known before it is made. */
+function identityOfChoice(choice: NonNullable<ScopeHomeChoice>): string | null {
+  switch (choice.kind) {
+    case "view":
+      return `view:${choice.viewId}`;
+    case "document":
+      return `document:${choice.documentId}`;
+    case "cell":
+      return `cell:${choice.cellKey}`;
+    default:
+      return null; // a link is a document made when it is set
+  }
+}
+
+/** The Home a space holds now, by the same identity; null when it has none. */
+async function currentIdentity(workspaceId: string): Promise<string | null> {
+  const [home] = await db
+    .select({ toType: links.toType, toId: links.toId })
+    .from(links)
+    .where(
+      and(
+        eq(links.fromType, "workspace"),
+        eq(links.fromId, workspaceId),
+        eq(links.linkType, "attaches"),
+        drizzleSql`${links.metadata}->>'slot' = 'detail'`,
+        liveLinkWhere()
+      )
+    )
+    .limit(1);
+  if (!home) return null;
+  if (home.toType === "cell_instance") {
+    const [cell] = await db
+      .select({ cellType: cellInstances.cellType })
+      .from(cellInstances)
+      .where(eq(cellInstances.id, home.toId))
+      .limit(1);
+    return cell ? `cell:${cell.cellType}` : `cell_instance:${home.toId}`;
+  }
+  return `${home.toType}:${home.toId}`;
+}
+
+/**
+ * The Home the definition declares, when what it points at is in the space:
+ * a view it holds, a cell this template ships that is installed. Null: none
+ * declared, or not there (never a Home pointing at nothing).
+ */
+async function declaredHere(
+  definition: WorkspaceDefinitionInput,
+  workspaceId: string,
+  shipped: ReadonlySet<string>
+): Promise<{ choice: NonNullable<ScopeHomeChoice>; name: string } | null> {
+  const authored = definition.layoutConfig?.primarySurface;
+  if (!authored) return null;
+  const rows = await db
+    .select({
+      id: views.id,
+      name: views.name,
+      slug: drizzleSql<string | null>`${views.config}->>'slug'`,
+    })
+    .from(views)
+    .where(eq(views.workspaceId, workspaceId));
+  let resolved;
+  try {
+    resolved = resolveWorkspacePrimarySurface(
+      authored,
+      rows.map((v) => ({
+        id: v.id,
+        name: v.name,
+        ...(typeof v.slug === "string" ? { slug: v.slug } : {}),
+      }))
+    );
+  } catch {
+    return null; // a view the space does not hold, or holds twice
+  }
+  const choice = homeChoiceOfStartPage(resolved);
+  if (!choice) return null;
+  if (choice.kind === "view") {
+    const view = rows.find((v) => v.id === choice.viewId);
+    return view ? { choice, name: view.name } : null;
+  }
+  if (choice.kind === "cell") {
+    if (shipped.has(choice.cellKey)) {
+      const [cell] = await db
+        .select({ id: widgetDefinitions.id })
+        .from(widgetDefinitions)
+        .where(
+          and(
+            eq(widgetDefinitions.workspaceId, workspaceId),
+            eq(widgetDefinitions.typeKey, choice.cellKey)
+          )
+        )
+        .limit(1);
+      if (!cell) return null; // its install failed: no Home on a missing cell
+    }
+    return { choice, name: humanizeToken(choice.cellKey.split(":").pop()!) };
+  }
+  if (choice.kind === "link")
+    return { choice, name: choice.title || choice.url || choice.appId || "" };
+  return { choice, name: choice.title ?? "" };
+}
+
+/** What the update would do with the Home. Writes nothing. */
+export async function planTemplateHome(input: {
+  workspaceId: string;
+  packageSlug?: string;
+  definition: WorkspaceDefinitionInput;
+  /** The `cell:<slug>:<key>` of every cell the template ships. */
+  shipped?: ReadonlySet<string>;
+}): Promise<TemplateHomePlan> {
+  const declared = await declaredHere(
+    input.definition,
+    input.workspaceId,
+    input.shipped ?? new Set()
+  );
+  if (!declared) return { act: "none" };
+  const [ws] = await db
+    .select({ settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, input.workspaceId))
+    .limit(1);
+  const record: TemplateGiven | undefined = input.packageSlug
+    ? (ws?.settings as WorkspaceSettings | null)?.templateGiven?.[
+        input.packageSlug
+      ]
+    : undefined;
+  const gave = record?.given[START_HOME_KEY] || null;
+  const now = await currentIdentity(input.workspaceId);
+  const next = identityOfChoice(declared.choice);
+  if (now !== null && now === next) return { act: "same", identity: now };
+  const { choice, name } = declared;
+  if (gave !== null && now === gave) return { act: "replace", choice, name };
+  if (now === null && gave === null) return { act: "set", choice, name };
+  return { act: "offer", choice, name };
+}
+
+/** Apply it after layer two. A failure costs the Home only, never the apply. */
+export async function applyTemplateHome(input: {
+  workspaceId: string;
+  userId: string;
+  packageSlug?: string;
+  definition: WorkspaceDefinitionInput;
+  shipped?: ReadonlySet<string>;
+}): Promise<TemplateHomePlan> {
+  const plan = await planTemplateHome(input);
+  let identity: string | null = null;
+  if (plan.act === "same") identity = plan.identity;
+  else if (plan.act === "set" || plan.act === "replace") {
+    const { surface } = await setScopeHome({
+      anchor: { kind: "workspace", id: input.workspaceId },
+      choice: plan.choice,
+      userId: input.userId,
+      workspaceId: input.workspaceId,
+    });
+    identity =
+      identityOfChoice(plan.choice) ??
+      (surface ? `${surface.type}:${surface.id}` : null);
+  }
+  if (identity && input.packageSlug)
+    await setTemplateGivenValue(db, {
+      workspaceId: input.workspaceId,
+      packageSlug: input.packageSlug,
+      key: START_HOME_KEY,
+      value: identity,
+    });
+  return plan;
+}
+
+/** The preview's line: what the Home opens on, and whether it changes. */
+export function templateHomeLine(plan: TemplateHomePlan): string | null {
+  if (plan.act === "set" || plan.act === "replace")
+    return `Opens on "${plan.name}"`;
+  if (plan.act === "offer")
+    return `Opens on "${plan.name}": offered in the Home picker, the Home this space has is kept`;
+  return null;
+}
+
+/** The `cell:<slug>:<key>` of every cell a layer-two body ships. */
+export function shippedCellKeys(
+  packageSlug: string | undefined,
+  body: { cells?: ReadonlyArray<{ key?: string }> } | null | undefined
+): Set<string> {
+  const keys = new Set<string>();
+  if (!packageSlug) return keys;
+  for (const cell of body?.cells ?? [])
+    if (cell.key) keys.add(packageCellTypeKey(packageSlug, cell.key));
+  return keys;
+}

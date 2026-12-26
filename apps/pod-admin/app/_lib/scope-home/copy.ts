@@ -55,6 +55,9 @@ export const en = {
   "home.pick.views.all": "See all views",
   "home.pick.views.failed": "The views couldn’t be loaded.",
   "home.pick.suggested": "Suggested",
+  // A Home the space's template declares: offered, never set by itself.
+  "home.pick.fromTemplate": "From the template",
+  "home.pick.fromTemplate.meta": "The screen this space’s template opens on.",
   "home.pick.live": "live preview",
   "home.pick.hint":
     "Pick a choice on the left to see it here, as it will open.",
@@ -171,6 +174,8 @@ export const fr: Catalog<typeof en> = {
   "home.pick.views.all": "Voir toutes les vues",
   "home.pick.views.failed": "Les vues n’ont pas pu être chargées.",
   "home.pick.suggested": "Suggéré",
+  "home.pick.fromTemplate": "Fourni par le modèle",
+  "home.pick.fromTemplate.meta": "L’écran sur lequel s’ouvre le modèle de cet espace.",
   "home.pick.live": "aperçu en direct",
   "home.pick.hint":
     "Choisissez à gauche pour le voir ici, tel qu’il s’ouvrira.",

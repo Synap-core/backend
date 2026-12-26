@@ -41,7 +41,10 @@ import { RendererSkeleton } from "../object/content/module-frame";
 import type { DrawFailure } from "../object/content/draw-failure";
 import { DocumentContentSection } from "../object/content/content-block";
 import { useDocumentContent } from "../object/content/use-document-content";
-import { useObjectRenderer } from "../object/content/use-object-renderer";
+import {
+  readRenderersStatus,
+  useObjectRenderer,
+} from "../object/content/use-object-renderer";
 import { spaceMapPlacement } from "../space-map/model";
 import {
   PickerBody,
@@ -82,6 +85,9 @@ import {
   MAP_KEY,
   pageKey,
   preselectedCandidate,
+  declaredCellRow,
+  DECLARED_KEY,
+  isDrawableHomeCell,
   viewKey,
   visibleHomeViews,
   WHITEBOARD_KEY,
@@ -891,10 +897,20 @@ function HomePickerBody({
   const unbound = home.state === "unbound";
   // The row the Home is now: the pick starts there, and it cannot be set again.
   const currentKey = currentHomeKey(home, mapCellKey);
+  const declared = scope.of === "workspace" ? (declaredHome ?? null) : null;
+  const declaredCellKey = declaredCellRow(
+    declared,
+    mapCellKey,
+    (key) => {
+      const read = readRenderersStatus(status.data);
+      return !!read && isDrawableHomeCell(read, key);
+    }
+  );
   const startKey = preselectedCandidate({
+    declaredCellKey,
     of: scope.of,
     unbound,
-    declared: scope.of === "workspace" ? (declaredHome ?? null) : null,
+    declared,
     viewIds: choices.map((c) => c.id),
     mapCellKey,
     current: currentKey,
@@ -1020,7 +1036,9 @@ function HomePickerBody({
         }
       : selected === MAP_KEY && mapCellKey
         ? { kind: "cell", cellKey: mapCellKey }
-        : null;
+        : selected === DECLARED_KEY && declaredCellKey
+          ? { kind: "cell", cellKey: declaredCellKey }
+          : null;
   if (homeChoice) {
     // The Home it already is: said, and nothing to set.
     const isCurrent = selected !== null && selected === currentKey;
@@ -1095,13 +1113,26 @@ function HomePickerBody({
         </PickerPreview>
       );
     }
-    if (selected === MAP_KEY && mapCellKey) {
+    const previewCellKey =
+      selected === MAP_KEY
+        ? mapCellKey
+        : selected === DECLARED_KEY
+          ? declaredCellKey
+          : null;
+    if (previewCellKey) {
       return (
-        <PickerPreview name={mapName} meta={t("home.pick.live")}>
+        <PickerPreview
+          name={
+            selected === DECLARED_KEY
+              ? humanizeToken(previewCellKey.split(":").pop() ?? previewCellKey)
+              : mapName
+          }
+          meta={t("home.pick.live")}
+        >
           <PickerPreviewFrame>
             <CellByKey
-              key={mapCellKey}
-              cellKey={mapCellKey}
+              key={previewCellKey}
+              cellKey={previewCellKey}
               identity={{
                 ...(homeAnchor(scope) ? { anchor: homeAnchor(scope)! } : {}),
               }}
@@ -1193,10 +1224,13 @@ function HomePickerBody({
                     <LayoutGrid className="h-4 w-4" aria-hidden />,
                     c.name || humanizeToken(c.type),
                     humanizeToken(c.type),
-                    // The template's declared start page: suggested.
+                    // The template's declared start page: suggested when the
+                    // space has no Home, else tagged as coming with it.
                     suggested === viewKey(c.id)
                       ? t("home.pick.suggested")
-                      : undefined
+                      : declared?.kind === "view" && declared.viewId === c.id
+                        ? t("home.pick.fromTemplate")
+                        : undefined
                   )
                 )}
                 {hidden === 0 && viewsTotal > choices.length && (
@@ -1271,6 +1305,16 @@ function HomePickerBody({
             mapName,
             t("home.pick.map.meta", { kind: homeNoun(scope) }),
             suggested === MAP_KEY ? t("home.pick.suggested") : undefined
+          )}
+        {declaredCellKey &&
+          row(
+            DECLARED_KEY,
+            <LayoutGrid className="h-4 w-4" aria-hidden />,
+            humanizeToken(declaredCellKey.split(":").pop() ?? declaredCellKey),
+            t("home.pick.fromTemplate.meta"),
+            suggested === DECLARED_KEY
+              ? t("home.pick.suggested")
+              : t("home.pick.fromTemplate")
           )}
         {row(
           AI_KEY,
