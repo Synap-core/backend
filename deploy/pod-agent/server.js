@@ -40,6 +40,7 @@ const {
   verifyCommandToken,
 } = require("./trust");
 const {
+  LAB_PREVIEW_COMMANDS,
   assertLabPod,
   labPreviewArgs,
   validateLabPreviewPayload,
@@ -261,7 +262,7 @@ function validateCommandPayload(commandName, payload) {
     validateUpdateTargetVersion(payload);
     return;
   }
-  if (commandName === "lab-preview" || commandName === "lab-preview-slot") {
+  if (LAB_PREVIEW_COMMANDS.has(commandName)) {
     validateLabPreviewPayload(payload, commandName);
     assertLabPod(DEPLOY_DIR);
     return;

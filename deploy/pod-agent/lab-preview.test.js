@@ -10,6 +10,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { commandErrorStatus } = require("./trust");
 const {
+  LAB_PREVIEW_COMMANDS,
   assertLabPod,
   isLabPodEnv,
   labPreviewArgs,
@@ -199,6 +200,10 @@ test("server.js wires both commands to lab-preview.sh behind both gates", () => 
   );
   assert.match(
     src,
-    /commandName === "lab-preview" \|\| commandName === "lab-preview-slot"\) \{\s*validateLabPreviewPayload\(payload, commandName\);\s*assertLabPod\(DEPLOY_DIR\)/
+    /LAB_PREVIEW_COMMANDS\.has\(commandName\)\) \{\s*validateLabPreviewPayload\(payload, commandName\);\s*assertLabPod\(DEPLOY_DIR\)/
   );
+  assert.deepEqual([...LAB_PREVIEW_COMMANDS].sort(), [
+    "lab-preview",
+    "lab-preview-slot",
+  ]);
 });

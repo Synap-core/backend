@@ -30,6 +30,8 @@ function labError(code, message) {
 
 const LAB_PREVIEW_SLOTS = 3;
 const LAB_PREVIEW_SLOT_COMMAND = "lab-preview-slot";
+/** The commands this module validates: the lab's own console, and a slot. */
+const LAB_PREVIEW_COMMANDS = new Set(["lab-preview", LAB_PREVIEW_SLOT_COMMAND]);
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 
 /**
@@ -127,6 +129,7 @@ function labPreviewArgs(payload, commandName = "lab-preview") {
 
 module.exports = {
   LAB_IMAGE_PATTERN,
+  LAB_PREVIEW_COMMANDS,
   LAB_PREVIEW_SLOT_COMMAND,
   assertLabPod,
   isLabPodEnv,
