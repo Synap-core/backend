@@ -250,9 +250,10 @@ describe("readConnectionLive", () => {
 });
 
 describe("liveKindsOfImport", () => {
-  const data = (kinds: string[]) => ({
-    connectionSync: { connectionId: "conn-1", kinds },
-  });
+  const data = (
+    kinds: string[],
+    connectionId = "3f2a1c4e-8b7d-4e6f-9a10-2b3c4d5e6f70"
+  ) => ({ connectionSync: { connectionId, kinds } });
 
   it("names the live kinds of a pending import", async () => {
     await expect(liveKindsOfImport(data(["record.playlist"]))).resolves.toEqual(
@@ -267,5 +268,11 @@ describe("liveKindsOfImport", () => {
     );
     await expect(liveKindsOfImport({})).resolves.toEqual([]);
     await expect(liveKindsOfImport(null)).resolves.toEqual([]);
+  });
+
+  it("an id that names no stored connection has none, and is not looked up", async () => {
+    await expect(
+      liveKindsOfImport(data(["record.playlist"], "conn-1"))
+    ).resolves.toEqual([]);
   });
 });

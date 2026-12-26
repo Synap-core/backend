@@ -14,6 +14,7 @@
  */
 
 import { db, eq, secrets } from "@synap/database";
+import { isUuid } from "@synap-core/types/property-render";
 import { DAY_MS } from "@synap-core/types/time";
 import {
   classifyKindFailure,
@@ -288,7 +289,8 @@ export async function liveKindsOfImport(
     ?.connectionSync as { connectionId?: unknown; kinds?: unknown } | undefined;
   if (
     !sync ||
-    typeof sync.connectionId !== "string" ||
+    // An id that is no uuid names no stored connection, so no live one.
+    !isUuid(sync.connectionId) ||
     !Array.isArray(sync.kinds)
   ) {
     return [];
