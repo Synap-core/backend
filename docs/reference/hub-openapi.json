@@ -15017,6 +15017,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
+                    "degraded": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
                     "entities": {
                       "type": "array",
                       "items": { "type": "object", "additionalProperties": {} }
@@ -15111,6 +15116,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
+                    "degraded": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
                     "entities": {
                       "type": "array",
                       "items": { "type": "object", "additionalProperties": {} }
@@ -33056,6 +33066,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "query": { "type": "string" },
                     "routedTo": {
                       "type": "array",
@@ -33671,6 +33682,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "query": { "type": "string" },
                     "routedTo": {
                       "type": "array",
@@ -33964,6 +33976,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "answer": { "type": ["string", "null"] },
                     "detail": {
                       "type": "string",
