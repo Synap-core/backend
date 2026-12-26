@@ -13,6 +13,7 @@ import {
   deepStructureImportItems,
   takePromotedFolds,
   variantTitleKey,
+  type SectionRunnerUp,
   type StructureCapableClient,
 } from "../import-deep.js";
 import type { ImportItem } from "../import-items.js";
@@ -93,7 +94,7 @@ const settle = async (copies: DrawnBeforeEntity[]) => {
     operations,
     { drawnBefore: new Map([[NOTE, copies]]), edges: [] },
     variantTitleKey,
-    out.sectionRunnersUp ?? new Map()
+    out.sectionRunnersUp ?? new Map<string, SectionRunnerUp[]>()
   );
   const made = settled.operations.flatMap((op) =>
     op.op === "create_entity" && !op.existingEntityId ? [op] : []
@@ -158,7 +159,7 @@ describe("a record folded as an older copy of its note hands its section on", ()
       operations,
       { drawnBefore: new Map([[NOTE, []]]), edges: [] },
       variantTitleKey,
-      out.sectionRunnersUp ?? new Map()
+      out.sectionRunnersUp ?? new Map<string, SectionRunnerUp[]>()
     );
     expect(settled.operations).toEqual(operations);
     expect(settled.promoted).toEqual([]);
