@@ -163,6 +163,10 @@ x-backend-env: &backend-env
   # UI lab pod marker (`isLabPod()`): written only by the control plane's lab
   # provisioning (see env.schema). Empty = a normal pod.
   SYNAP_LAB_POD: ${SYNAP_LAB_POD:-}
+  # The UI lab's three preview consoles (`pod-admin-preview-<n>`) call this API
+  # from their own origins. Empty on every other pod. The operator's .env
+  # ALLOWED_ORIGINS is still not passed to the API.
+  ALLOWED_ORIGINS: ${SYNAP_LAB_POD:+https://preview-1.${DOMAIN},https://preview-2.${DOMAIN},https://preview-3.${DOMAIN}}
   # Library reads & media copies. Empty = the code's default (shared-utils
   # envInt): video copy 1 GiB, 4 light reads at once, 60-min job expiry,
   # 200 AI / billed reads per person per 24h.
@@ -482,7 +486,8 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       # Parent domain for the Socket.IO first-party origin check (see cors-origin policy)
       SYNAP_BASE_DOMAIN: ${SYNAP_BASE_DOMAIN:-}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      # A UI lab adds its three preview consoles (empty suffix elsewhere).
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}${SYNAP_LAB_POD:+,https://preview-1.${DOMAIN},https://preview-2.${DOMAIN},https://preview-3.${DOMAIN}}
       PUBLIC_URL: ${PUBLIC_URL:-}
       # Pod admin's origin: its pages open /presence (the needs-you stream,
       # decision 9e1e17fb) and /yjs (a frame's live room) from it.
@@ -553,7 +558,7 @@ services:
       context: ..
       dockerfile: apps/pod-admin/Dockerfile
     restart: always
-    environment:
+    environment: &pod-admin-env
       NODE_ENV: production
       # Browser-visible Pod API origin, injected by the dynamic root layout.
       # Do not use NEXT_PUBLIC_*: those values are baked into a reusable image.
@@ -602,6 +607,51 @@ services:
       start_period: 30s
     networks:
       - synap-net
+
+  # ============================================================================
+  # UI LAB PREVIEW CONSOLES: three pod-admin slots at preview-<n>.<pod host>
+  #
+  # Profile `lab-previews`: `synap` starts them only when SYNAP_LAB_POD=1, and
+  # caddy-entrypoint.sh serves their hosts only then. Each slot runs the pod's
+  # own console image until `synap lab preview pod-admin --slot <n>` pins
+  # another one (SYNAP_LAB_PREVIEW_IMAGE_<n>; not a SYNAP_IMAGE_* key, which
+  # every release manifest would have to name). All use this pod's one backend.
+  # ============================================================================
+  pod-admin-preview-1: &pod-admin-preview
+    logging: *default-logging
+    image: ${SYNAP_LAB_PREVIEW_IMAGE_1:-${SYNAP_IMAGE_POD_ADMIN:-ghcr.io/synap-core/pod-admin:${BACKEND_VERSION:?BACKEND_VERSION or SYNAP_IMAGE_POD_ADMIN must be set in deploy/.env - run synap update --release}}}
+    profiles:
+      - lab-previews
+    restart: always
+    environment:
+      <<: *pod-admin-env
+      NODE_OPTIONS: --max-old-space-size=192
+    mem_limit: 256m
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://localhost:3000/api/health?probe=liveness', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - synap-net
+
+  pod-admin-preview-2:
+    <<: *pod-admin-preview
+    image: ${SYNAP_LAB_PREVIEW_IMAGE_2:-${SYNAP_IMAGE_POD_ADMIN:-ghcr.io/synap-core/pod-admin:${BACKEND_VERSION:?BACKEND_VERSION or SYNAP_IMAGE_POD_ADMIN must be set in deploy/.env - run synap update --release}}}
+
+  pod-admin-preview-3:
+    <<: *pod-admin-preview
+    image: ${SYNAP_LAB_PREVIEW_IMAGE_3:-${SYNAP_IMAGE_POD_ADMIN:-ghcr.io/synap-core/pod-admin:${BACKEND_VERSION:?BACKEND_VERSION or SYNAP_IMAGE_POD_ADMIN must be set in deploy/.env - run synap update --release}}}
 
   # ============================================================================
   # CODE MIGRATION SERVICE
@@ -1138,6 +1188,8 @@ services:
       # answered with a 308 to DOMAIN / POD_ADMIN_DOMAIN (caddy-entrypoint.sh).
       SYNAP_LEGACY_DOMAIN: ${SYNAP_LEGACY_DOMAIN:-}
       SYNAP_LEGACY_POD_ADMIN_DOMAIN: ${SYNAP_LEGACY_POD_ADMIN_DOMAIN:-}
+      # 1 = a UI lab: caddy-entrypoint.sh also serves preview-<n>.DOMAIN.
+      SYNAP_LAB_POD: ${SYNAP_LAB_POD:-}
     entrypoint: ["/bin/sh", "/usr/local/bin/synap-caddy-entrypoint"]
     command:
       - caddy

@@ -178,6 +178,11 @@ const BODY_FORMAT_BY_TYPE = {
   whiteboard: null,
 } as const satisfies Record<DocumentType, PublicBodyFormat | null>;
 
+/** The document types a public read has no body for: files and boards. */
+export type PublicFileType = {
+  [T in DocumentType]: (typeof BODY_FORMAT_BY_TYPE)[T] extends null ? T : never;
+}[DocumentType];
+
 /** The served format of a document type; an unknown type is not served. */
 export function publicBodyFormat(
   documentType: string | null | undefined
@@ -191,27 +196,41 @@ export function publicBodyFormat(
   return BODY_FORMAT_BY_TYPE[documentType as DocumentType];
 }
 
+/** What a type with no served body is; null for any other (or unknown) type. */
+function publicFileType(
+  documentType: string | null | undefined
+): PublicFileType | null {
+  return documentType &&
+    Object.prototype.hasOwnProperty.call(BODY_FORMAT_BY_TYPE, documentType) &&
+    BODY_FORMAT_BY_TYPE[documentType as DocumentType] === null
+    ? (documentType as PublicFileType)
+    : null;
+}
+
 /**
  * Bumped when what a record read SERVES changes for the same pinned revision
  * (2: the body carries its real format; 3: an HTML body carries its published
  * page; 4: a markdown body is served in its readable form,
- * {@link publicMarkdownText}). Part of every record ETag, so a client holding
- * a body served under the old contract revalidates to the new one instead of
- * a 304 that keeps it.
+ * {@link publicMarkdownText}; 5: a file or a board says what it is). Part of
+ * every record ETag, so a client holding a body served under the old contract
+ * revalidates to the new one instead of a 304 that keeps it.
  */
-export const PUBLIC_BODY_CONTRACT = 4;
+export const PUBLIC_BODY_CONTRACT = 5;
 
 /**
  * The body of a publication's PINNED checkpoint, ids redacted, in its real
  * format ({@link publicBodyFormat}). `ok: false` when the pin is not a
  * checkpoint of THIS entity's document — serving it would serve another
  * record's body, so the caller refuses the whole read rather than guess. No
- * pin, or a body that is not text, = no body. Throws on a failed read.
+ * pin, or a body that is not text, = no body (`file` then says what it is).
+ * Throws on a failed read.
  */
 export async function readPinnedBody(
   pinId: string | null,
   entityDocumentId: string | null
-): Promise<{ ok: true; body: PublicBody | null } | { ok: false }> {
+): Promise<
+  { ok: true; body: PublicBody | null; file?: PublicFileType } | { ok: false }
+> {
   if (!pinId) return { ok: true, body: null };
   const [version] = await db
     .select({
@@ -228,7 +247,10 @@ export async function readPinnedBody(
   if (!version || !entityDocumentId) return { ok: false };
   if (version.documentId !== entityDocumentId) return { ok: false };
   const format = publicBodyFormat(version.documentType);
-  if (!format) return { ok: true, body: null };
+  if (!format) {
+    const file = publicFileType(version.documentType);
+    return { ok: true, body: null, ...(file ? { file } : {}) };
+  }
   const content = await readDocumentVersionContent(version);
   // Realtime (Yjs) state is not document text; never serve it.
   if (content.startsWith("yjs:")) return { ok: true, body: null };
@@ -274,6 +296,8 @@ export interface PublicShareView {
   title?: string;
   properties: Record<string, string | number | boolean>;
   body: PublicBody | null;
+  /** What the copy is, when it has no body because it is a file or a board. */
+  file?: PublicFileType;
   /** Day precision (YYYY-MM-DD). */
   publishedOn: string;
 }
@@ -397,6 +421,7 @@ export async function readPublishedShare(
     ...(title !== undefined ? { title } : {}),
     properties,
     body,
+    ...(pinned.file ? { file: pinned.file } : {}),
     publishedOn: row.publishedAt.toISOString().slice(0, 10),
   };
 

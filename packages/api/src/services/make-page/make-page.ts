@@ -33,9 +33,10 @@ import {
   isNull,
 } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
+import { isPageLook, type PageLook } from "@synap-core/types/documents";
 import { assertHtmlPage } from "../document-patch/html-page-check.js";
 import { auditLog } from "../../utils/audit-log.js";
-import { isPageLook, renderPage, type PageLook } from "./markdown-to-page.js";
+import { renderPage } from "./markdown-to-page.js";
 
 /** What a made page remembers of its source (`documents.metadata.madeFrom`). */
 export interface MadeFrom {

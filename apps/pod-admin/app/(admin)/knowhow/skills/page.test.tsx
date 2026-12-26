@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   me: undefined as unknown,
   failed: false,
   search: "",
+  query: "",
 }));
 
 const skill = (id: string, name: string, over: Record<string, unknown>) => ({
@@ -34,7 +35,10 @@ const items = [
     delivery: "every-turn",
     everyTurnBecause: [{ kind: "personality", slug: "dev", name: "Dev" }],
   }),
-  skill("s3", "Prepare a release", { when: "When a version ships" }),
+  skill("s3", "Prepare a release", {
+    when: "When a version ships",
+    description: "Checklist and rollback",
+  }),
   skill("s4", "Import contacts", { noTrigger: true }),
   skill("s5", "Long one", { when: "Sometimes", skipped: "too-long" }),
   skill("s6", "Price grid", { delivery: "off" }),
@@ -46,6 +50,14 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(h.search),
 }));
 vi.mock("../_lib/new-menu", () => ({ KnowhowNewButton: () => null }));
+vi.mock("../../components/list-search-box", () => ({
+  useDebouncedQuery: () => ({
+    input: h.query,
+    query: h.query,
+    setInput() {},
+  }),
+  ListSearch: () => null,
+}));
 vi.mock("../../../../lib/trpc", () => {
   const read = (data: () => unknown, failed = () => false) => ({
     useQuery: () => ({
@@ -123,6 +135,14 @@ describe("Skills: the no-“when” mark, the focus receiver, a failed read", ()
     h.search = "focus=s6";
     expect(draw("en")).toContain("Price grid");
     h.search = "";
+  });
+
+  it("searches a skill's description beside its “when”", () => {
+    h.query = "rollback";
+    const html = draw("en");
+    expect(html).toContain("Prepare a release");
+    expect(html).not.toContain("Brand voice");
+    h.query = "";
   });
 
   it("says a failed read, with no group over it", () => {

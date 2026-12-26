@@ -38743,6 +38743,8 @@ export interface KnowhowItem {
 	kind: "rule" | "skill";
 	name: string;
 	slug: string | null;
+	/** The skill row's own description: what a search also matches. */
+	description: string | null;
 	/** When it is used: the space's "when" line, else its description. */
 	when: string | null;
 	/** A skill with neither: nothing tells an agent when to load it. */

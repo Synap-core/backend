@@ -1352,6 +1352,19 @@ hold_case prevold 1 46800 pod-agent ',"automatic":true'
 hold_case prevnotlab 0 600 pod-agent ',"automatic":true'
 [ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] \
   && ok "preview: a pod that is not a lab ignores a preview file" || { bad "prevnotlab: rc=$rc current=$(cur_id)"; show; }
+# A preview console's record (--slot) holds the whole lab the same way.
+slot_case() { # <name> <preview age s>
+  setup "$1" r1; publish "$R2" 0012_new.sql; echo '{"bundle":"fake"}' > "$TMP/rel/$R2/release.json.sigstore.json"
+  echo "SYNAP_LAB_POD=1" >> "$DEPLOY/.env"; mkdir -p "$DEPLOY/state"
+  printf '{"previous":"","image":"ghcr.io/synap-core/pod-admin-preview:pr-2-abc1234","at":"%s"}\n' "$(ago "$2")" > "$DEPLOY/state/lab-preview-slot-3.json"
+  req_r2 pod-agent "req-$1" ',"automatic":true'
+  PATH="$TMP/cosignok:$PATH" run_update --unattended; rc=$?; }
+slot_case slothold 600
+[ "$rc" = 0 ] && [ "$(last status)" = noop ] && [ "$(cur_id)" = "$R1" ] && [ -f "$DEPLOY/state/lab-preview-slot-3.json" ] \
+  && ok "preview: an open preview console holds an automatic order" || { bad "slothold: rc=$rc current=$(cur_id)"; show; }
+slot_case slotold 46800
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ ! -f "$DEPLOY/state/lab-preview-slot-3.json" ] \
+  && ok "preview: a 13 h old preview console holds nothing, and the release removes it" || { bad "slotold: rc=$rc current=$(cur_id)"; show; }
 setup policy r1
 mkdir -p "$DEPLOY/state"; echo '{"auto": true, "window": "25:00-26:00"}' > "$DEPLOY/state/update-policy.json"
 run_update --unattended; rc=$?
