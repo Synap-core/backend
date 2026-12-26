@@ -315,9 +315,15 @@ export const readHandlers = {
     const startBlock = couldStart ? { couldStart } : {};
 
     // First in the reply: with no prose answer nothing else says it in words.
-    const notice = partialSearchNotice(
+    const notice = await partialSearchNotice(
       retrieved.degraded,
-      retrieved.understanding?.profileTypes,
+      {
+        userId,
+        query: args.query,
+        workspaceId,
+        projectId,
+        sessionId: ctx.sessionId,
+      },
       "mcp"
     );
     const noticeFirst = notice ? { notice } : {};
