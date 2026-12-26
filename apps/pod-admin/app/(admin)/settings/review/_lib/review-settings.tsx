@@ -77,6 +77,7 @@ const GROUP_BY_HINT = {
   work: "groupBy.hint.work",
   agent: "groupBy.hint.agent",
   time: "groupBy.hint.time",
+  project: "groupBy.hint.project",
 } as const;
 
 export function ReviewSettings() {

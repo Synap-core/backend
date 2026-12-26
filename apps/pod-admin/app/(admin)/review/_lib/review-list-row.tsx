@@ -34,6 +34,7 @@ import { objectViewsT } from "../../../_lib/object/views/copy";
 import { RowConfirmAnswers } from "./row-confirm-answers";
 import { DoorActs } from "../../../_lib/needs-you/door-acts";
 import { reviewRowView } from "./review-row-view";
+import { ReleaseLine } from "./review-release-line";
 
 /** An ask's "Review" when its door is another page. */
 function DoorButton({ exit }: { exit: Exit }) {
@@ -218,6 +219,7 @@ export function ReviewListRow({
                 }
               />
               {wakeFix && <div className="relative z-10 mt-1.5">{wakeFix}</div>}
+              {row.release && <ReleaseLine release={row.release} />}
             </>
           )}
         </WithWakeReason>

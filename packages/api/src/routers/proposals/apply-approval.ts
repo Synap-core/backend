@@ -92,6 +92,7 @@ import {
 } from "../../utils/redact-secrets.js";
 import { registerApproveExecutors } from "./approve-executors.js";
 import { assertAppSignInMayApprove } from "../../services/app-sign-in-policy.js";
+import { liveKindsOfImport } from "../../services/capabilities/connection-live.js";
 import {
   assertMayDecideProposal,
   assertMayDecideProposalAt,
@@ -689,6 +690,8 @@ export async function applyProposalApproval(args: {
   // Before it, approving a rejected, withdrawn, expired or reverted proposal
   // re-ran its executor and flipped it to approved.
   assertProposalMayBeApproved(args.proposal);
+  // A source switched to live after this import was filed keeps nothing.
+  await assertImportNotLive(args.proposal);
   // Proof of presence (W3): a sensitive approval needs the person's fresh
   // signature over a challenge naming THIS proposal — before anything applies,
   // and before a large graph is handed to the background job.
@@ -734,6 +737,21 @@ export async function applyProposalApproval(args: {
   }
 
   return completeProposalApproval(args, viaApp);
+}
+
+/**
+ * Refuse the approval of a connection's import for a kind the source now reads
+ * live: nothing of a live source is copied into the pod, so the person rejects
+ * the request instead (PRECONDITION_FAILED).
+ */
+async function assertImportNotLive(proposal: { data: unknown }): Promise<void> {
+  const live = await liveKindsOfImport(proposal.data);
+  if (live.length === 0) return;
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message:
+      "This source is read live now, so what it found earlier is not kept in the pod. Reject this request.",
+  });
 }
 
 /** {@link applyProposalApproval}'s args, the row without `data.autoApply`. */

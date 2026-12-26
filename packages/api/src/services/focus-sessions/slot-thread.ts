@@ -35,9 +35,9 @@ import {
   drizzleSql,
 } from "@synap/database";
 import {
-  SessionSlotAnchorSchema,
+  readCommentAnchor,
   type SessionSlotAnchor,
-} from "../../utils/message-anchor.js";
+} from "@synap-core/types/comment-anchor";
 import { normalizeExpectedLabel } from "./expected-label.js";
 
 export interface SlotThreadSeed {
@@ -52,7 +52,8 @@ const SEED_SCAN_LIMIT = 20;
 
 /**
  * The NEWEST seed the person posted about this slot, or `null`. Reads the
- * anchor with the real schema, so a forged or malformed anchor is not a seed.
+ * anchor with the ONE parser (`readCommentAnchor`), so a forged or malformed
+ * anchor is not a seed.
  */
 export async function findNewestSlotThreadSeed(p: {
   channelId: string;
@@ -82,16 +83,16 @@ export async function findNewestSlotThreadSeed(p: {
     .limit(SEED_SCAN_LIMIT);
   const wanted = normalizeExpectedLabel(p.label);
   for (const row of rows) {
-    const anchor = SessionSlotAnchorSchema.safeParse(
+    const read = readCommentAnchor(
       (row.metadata as { anchor?: unknown } | null)?.anchor
     );
-    if (!anchor.success) continue;
-    if (normalizeExpectedLabel(anchor.data.label) !== wanted) continue;
+    if (read?.kind !== "session_slot") continue;
+    if (normalizeExpectedLabel(read.anchor.label) !== wanted) continue;
     return {
       id: row.id,
       timestamp: row.timestamp,
       content: row.content,
-      anchor: anchor.data,
+      anchor: read.anchor,
     };
   }
   return null;

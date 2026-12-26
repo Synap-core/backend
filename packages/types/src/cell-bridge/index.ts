@@ -163,13 +163,17 @@ export {
   type FrameDictatedMessage,
 } from "./frame-dictation.js";
 export {
+  comparePaletteRows,
   PALETTE_BROWSE_SCORE,
   PALETTE_DEFAULT_LIMIT,
+  PALETTE_KIND_TIERS,
   PALETTE_MAX_LIMIT,
+  PALETTE_REST_TIER,
   PALETTE_SCORE_FLOOR,
   PALETTE_SOURCES,
   PALETTE_SOURCE_STATES,
   PALETTE_TOP_FLOOR,
+  paletteRowTier,
   paletteSearchAnswer,
   type PaletteFilters,
   type PaletteKindRow,

@@ -280,6 +280,7 @@ export interface OverviewItemLike {
   kind: "skill" | "rule";
   name: string;
   slug: string | null;
+  description?: string | null;
   when: string | null;
   noTrigger?: true;
   appliesIn:
@@ -289,6 +290,18 @@ export interface OverviewItemLike {
   delivery: Delivery;
   everyTurnBecause: readonly EveryTurnCauseLike[];
   skipped?: "too-long" | "no-room";
+  /** A rule whose fact skill is off (rules only, as the next four). */
+  blockedBy?: "skill-off";
+  factSkillId?: string;
+  strength?: "guidance" | "must";
+  expiresAt?: string;
+  automationFailing?: true;
+}
+
+/** An overview item's Where, as `whereKeyOf` says it. */
+export function whereOfApplies(at: OverviewItemLike["appliesIn"]): string {
+  if (at.kind === "space") return at.workspaceId;
+  return at.kind === "person" ? "user" : "pod";
 }
 
 /** One row of Know-how › Skills. */
@@ -296,6 +309,8 @@ export interface SkillListRow {
   id: string;
   name: string;
   slug: string | null;
+  /** Its own description: searched, not drawn. */
+  description: string | null;
   /** When it is used, as the pod says it. */
   when: string | null;
   /** `whereKeyOf`'s values: `"pod"`, `"user"`, or the space's id. */
@@ -316,13 +331,9 @@ export function skillListRowsOf(
       id: i.id,
       name: i.name,
       slug: i.slug,
+      description: i.description ?? null,
       when: i.when,
-      where:
-        i.appliesIn.kind === "space"
-          ? i.appliesIn.workspaceId
-          : i.appliesIn.kind === "person"
-            ? "user"
-            : "pod",
+      where: whereOfApplies(i.appliesIn),
       delivery: i.delivery,
       causes: i.everyTurnBecause,
       noTrigger: i.noTrigger === true,

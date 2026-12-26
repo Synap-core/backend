@@ -62,6 +62,7 @@ import {
   type IntakeRule,
 } from "../event-sync/sync-mapping.js";
 import {
+  patchKindState,
   proposalStatus,
   readConnectionSync,
   rereadKindFrom,
@@ -85,7 +86,7 @@ import {
 /** The most records a dry run reads (one provider page). */
 export const INTAKE_DRY_RUN_MAX = 50;
 
-const NOT_FOUND = {
+export const NOT_FOUND = {
   ok: false as const,
   reason: "not_found" as const,
   error: "Connection not found",
@@ -108,7 +109,10 @@ function invalidRules(
 type Owned = NonNullable<Awaited<ReturnType<typeof ownedSyncConnection>>>;
 
 /** The caller's live registry row and the provider tool its sync runs on. */
-async function ownedSyncConnection(userId: string, connectionId: string) {
+export async function ownedSyncConnection(
+  userId: string,
+  connectionId: string
+) {
   const [row] = await db
     .select({
       id: secrets.id,
@@ -318,6 +322,35 @@ export async function setConnectionLandingSpace(input: {
   return { ok: true, kind: input.kind, spaceId: input.spaceId };
 }
 
+/**
+ * Pause or resume the caller's connection: every kind it brings. Only the
+ * run state's `paused` flag moves: the cursor, the page token, the intake
+ * rules and the "lands without asking" rule stay as they are, so a resume
+ * continues where the run stopped. Another user's or a deleted row is
+ * `not_found`.
+ */
+export async function setConnectionPaused(input: {
+  userId: string;
+  connectionId: string;
+  paused: boolean;
+}): Promise<{ ok: true; paused: boolean } | typeof NOT_FOUND> {
+  const owned = await ownedSyncConnection(input.userId, input.connectionId);
+  if (!owned) return NOT_FOUND;
+  // The kinds the package declares now, and any kind with a stored state (one
+  // a package update removed must not keep a stale pause): resume clears all.
+  const kinds = new Set([
+    ...syncKindsFor(owned.provider, owned.metadata).map((h) => h.kind),
+    ...owned.records.keys(),
+  ]);
+  for (const kind of kinds) {
+    await patchKindState(
+      { toolId: owned.tool.id, kind, connectionId: owned.connectionId },
+      { paused: input.paused }
+    );
+  }
+  return { ok: true, paused: input.paused };
+}
+
 export type DryRunOutcome =
   | ({ ok: true; kind: string } & IntakeTrial)
   | typeof NOT_FOUND
@@ -359,6 +392,15 @@ export async function dryRunConnectionIntake(input: {
   }
   if (kindMapping.status === "invalid") {
     return { ok: false, reason: "invalid", error: kindMapping.message };
+  }
+  // A live kind is read only through `liveRecords`, never by a trial that
+  // hands its records to whoever called.
+  if (handler.live) {
+    return {
+      ok: false,
+      reason: "invalid",
+      error: `${input.kind} is read live and has no intake to try`,
+    };
   }
   // The rules under test: the ones given, else the ones stored.
   let exclude: IntakeRule[];
@@ -463,6 +505,13 @@ export async function rereadConnectionKind(input: {
       ok: false,
       reason: "unknown_kind",
       error: `This connection brings no ${input.kind}`,
+    };
+  }
+  if (handler.live) {
+    return {
+      ok: false,
+      reason: "unknown_kind",
+      error: `${input.kind} is read live: nothing is kept to bring in again`,
     };
   }
   const sync = owned.metadata.sync as ProviderSyncConfig | undefined;
