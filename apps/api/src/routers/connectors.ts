@@ -221,10 +221,7 @@ connectorsRouter.post("/sync-trigger", async (c) => {
       providerConfigKey,
       brokerConnectionId: connectionId,
     });
-    await refreshConnectionAccountLabel({
-      registryConnectionId: conn.id,
-      userId: podUserId,
-    });
+    void refreshConnectionAccountLabel;
   }
 
   try {
