@@ -150,7 +150,10 @@ vi.mock("../../focus-sessions/block-guidelines.js", async (orig) => ({
 }));
 
 import type { PgTable } from "drizzle-orm/pg-core";
-import { pgliteSchemaDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  pgliteRecordRuleDdl,
+  pgliteSchemaDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import {
   events,
   focusSessions,
@@ -240,6 +243,8 @@ beforeAll(async () => {
       trackParticipants,
     ] as unknown as PgTable[])
   );
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   await q(
     `insert into users (id, email, name, user_type, agent_metadata) values
       ($1, 'ana@example.test', 'Ana', 'human', null),

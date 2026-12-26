@@ -1239,6 +1239,22 @@ const EmittedEventTypes = {
     waitable: true,
   },
 
+  // Owed in the write that records the run as skipped (`automation-executor`).
+  // The built-in rule `builtin:run-without-its-subject-told` tells the owner.
+  AUTOMATION_RUN_SUBJECT_REFUSED: {
+    type: "automation_run.subject_refused.completed",
+    label: "Run not started for its record",
+    domain: "Automations",
+    description:
+      "An automation's run started nothing: the record it was about cannot be used in its space.",
+    subject: { type: "automation_run", id: "the automation's run" },
+    payload: P.AutomationRunSubjectRefusedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+
   // ── Tracks (goals) ───────────────────────────────────────────────────────
   TRACK_CREATED: {
     type: "track.create.completed",

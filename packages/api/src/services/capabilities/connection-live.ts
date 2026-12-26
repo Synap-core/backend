@@ -13,9 +13,9 @@
  * A failed read is a failure with its remedy, never an empty list.
  */
 
-import { db, eq, secrets } from "@synap/database";
+import { and, db, desc, eq, isNull, secrets } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
-import { DAY_MS } from "@synap-core/types/time";
+import { DAY_MS, MINUTE_MS } from "@synap-core/types/time";
 import {
   classifyKindFailure,
   resolveKindConfig,
@@ -37,6 +37,7 @@ import {
 } from "../event-sync/sync-mapping.js";
 import { resolveRowSyncProvider } from "./capability-nango-sync.js";
 import { NOT_FOUND, ownedSyncConnection } from "./connection-intake.js";
+import { readConnectionSync } from "../event-sync/sync-state-store.js";
 
 /** The most records one live page holds. */
 export const LIVE_PAGE_MAX = 50;
@@ -71,9 +72,98 @@ export type LiveRecordsOutcome =
 const cache = new Map<string, { at: number; page: LiveRecordsPage }>();
 type LiveRecordsPage = { items: LiveItem[]; nextCursor: string | null };
 
-/** For tests: forget every cached page. */
+/**
+ * The picture addresses the pod listed for each person, by item, for a few
+ * minutes and in memory only: the ONLY addresses `source.image` fetches. A
+ * page names an item, never an address. Longer than a page's own minute: a
+ * picture is asked when it scrolls into view.
+ */
+const LISTED_IMAGE_MS = 10 * MINUTE_MS;
+const LISTED_IMAGE_MAX = 5_000;
+const listedImages = new Map<string, { at: number; url: string }>();
+
+interface LiveLevel {
+  userId: string;
+  connectionId: string;
+  provider: string;
+  kind: string;
+  parentId?: string;
+}
+
+const levelKey = (l: LiveLevel, last: string): string =>
+  [l.userId, l.connectionId, l.provider, l.kind, l.parentId ?? "", last].join(
+    "\u0000"
+  );
+
+function noteListedImages(level: LiveLevel, items: readonly LiveItem[]): void {
+  const at = Date.now();
+  for (const item of items) {
+    const key = levelKey(level, item.id);
+    listedImages.delete(key);
+    if (item.image) listedImages.set(key, { at, url: item.image });
+  }
+  while (listedImages.size > LISTED_IMAGE_MAX) {
+    listedImages.delete(listedImages.keys().next().value as string);
+  }
+}
+
+/** The picture address the pod just listed for this person's item, or null. */
+export function listedImageUrl(level: LiveLevel, id: string): string | null {
+  const hit = listedImages.get(levelKey(level, id));
+  return hit && Date.now() - hit.at < LISTED_IMAGE_MS ? hit.url : null;
+}
+
+/** For tests: forget every cached page and listed picture. */
 export function clearLiveRecordsCache(): void {
   cache.clear();
+  listedImages.clear();
+}
+
+/**
+ * The person's OWN connection of `provider` a live read of `kind` uses: one
+ * that reads it live and is not paused (their default first, then the newest),
+ * else a paused one, else one whose tool does not read it live (its read says
+ * why). Null: they have not connected this service.
+ */
+export async function liveConnectionFor(
+  userId: string,
+  provider: string,
+  kind: string
+): Promise<{
+  connectionId: string;
+  state: "live" | "paused" | "not_live";
+} | null> {
+  const rows = await db
+    .select({ id: secrets.id, capabilityId: secrets.capabilityId })
+    .from(secrets)
+    .where(and(eq(secrets.userId, userId), isNull(secrets.deletedAt)))
+    .orderBy(desc(secrets.isDefault), desc(secrets.createdAt));
+  let paused: string | null = null;
+  let other: string | null = null;
+  for (const row of rows) {
+    if (!row.capabilityId) continue;
+    const synced = await resolveRowSyncProvider(
+      row.capabilityId,
+      row.id,
+      provider
+    );
+    if (!synced) continue;
+    const live = syncKindsFor(
+      synced.provider,
+      (synced.tool.metadata ?? {}) as Record<string, unknown>
+    ).some((h) => h.kind === kind && h.live);
+    if (!live) {
+      other ??= row.id;
+      continue;
+    }
+    const records = await readConnectionSync(synced.tool.id, row.id);
+    if (records.get(kind)?.state.paused !== true) {
+      return { connectionId: row.id, state: "live" };
+    }
+    paused ??= row.id;
+  }
+  if (paused) return { connectionId: paused, state: "paused" };
+  return other ? { connectionId: other, state: "not_live" } : null;
 }
 
 /** An https url, else nothing: a link or a picture is never another scheme. */
@@ -133,11 +223,17 @@ function shapeItem(
 export async function readConnectionLive(input: {
   userId: string;
   connectionId: string;
+  /** The provider to read, when the caller chose the connection by it. */
+  provider?: string;
   kind: string;
   parentId?: string;
   cursor?: string;
 }): Promise<LiveRecordsOutcome> {
-  const owned = await ownedSyncConnection(input.userId, input.connectionId);
+  const owned = await ownedSyncConnection(
+    input.userId,
+    input.connectionId,
+    input.provider
+  );
   if (!owned) return NOT_FOUND;
   const handler = syncKindsFor(owned.provider, owned.metadata).find(
     (h) => h.kind === input.kind
@@ -209,15 +305,19 @@ export async function readConnectionLive(input: {
     return { ok: false, reason: "invalid", error: "Not a page cursor" };
   }
 
-  const key = [
-    input.userId,
-    input.connectionId,
-    input.kind,
-    input.parentId ?? "",
-    input.cursor ?? "",
-  ].join("\u0000");
+  const listed: LiveLevel = {
+    userId: input.userId,
+    connectionId: input.connectionId,
+    provider: owned.provider,
+    kind: input.kind,
+    ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
+  };
+  const key = levelKey(listed, input.cursor ?? "");
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return { ok: true, ...hit.page };
+  if (hit && Date.now() - hit.at < CACHE_MS) {
+    noteListedImages(listed, hit.page.items);
+    return { ok: true, ...hit.page };
+  }
 
   const sync = owned.metadata.sync as ProviderSyncConfig | undefined;
   const kindConfig = resolveKindConfig(handler, sync);
@@ -258,6 +358,7 @@ export async function readConnectionLive(input: {
       cache.delete(cache.keys().next().value as string);
     }
     cache.set(key, { at: Date.now(), page: shaped });
+    noteListedImages(listed, shaped.items);
     return { ok: true, ...shaped };
   } catch (err) {
     // A cursor a source-paged read cannot parse is the caller's, not a failure.

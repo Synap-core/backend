@@ -305,6 +305,9 @@ export {
   parseCellFrameViewNarrow,
   CELL_BRIDGE_SYNAP_ONLY_READ_OPS,
   isCellBridgeSynapOnlyReadOp,
+  CELL_BRIDGE_PERSON_ONLY_READ_OPS,
+  isCellBridgePersonOnlyReadOp,
+  SOURCE_LIVE_CURSOR_MAX_CHARS,
   RECENT_OPENED_MAX,
   RECENT_OPENED_DEFAULT,
   RECENT_OPENED_KINDS,
@@ -499,6 +502,13 @@ export {
   type WorkGraphFrameSession,
   type WorkGraphFrameWindow,
 } from "./work-graph.js";
+export {
+  SOURCE_IMAGE_MAX_BYTES,
+  type SourceImageAnswer,
+  type SourceLiveAnswer,
+  type SourceLiveFailure,
+  type SourceLiveItem,
+} from "./source-reads.js";
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   ROOM_SURFACE_CHANNEL_READS,
@@ -540,15 +550,18 @@ export {
 } from "./frame-token-names.js";
 export {
   CELL_FRAME_LINK_DOOR,
+  FRAME_CONNECT_SOURCE_KIND,
   FRAME_NAVIGATE_TYPE,
   FRAME_OPEN_KINDS,
   FRAME_OPEN_SLUG,
   FRAME_OPEN_SLUG_KINDS,
   FRAME_SURFACE_OPEN_TYPE,
   frameExternalLink,
+  parseFrameConnectSource,
   parseFrameNavigate,
   parseFrameOpen,
   resolveFrameLink,
+  type FrameConnectSource,
   type FrameExternalLink,
   type FrameLinkAction,
   type FrameNavigateMessage,

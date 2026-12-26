@@ -284,6 +284,56 @@ export function parseFrameOpen(data: unknown): FrameOpenMessage | null {
 }
 
 /**
+ * "Connect a source" (frame contract 62): the one open target that is not an
+ * object. A page that reads a live source the person has not connected
+ * (`source.live` answered `not_connected`) asks its host for the way to
+ * connect one:
+ *
+ *   frame → host   `synap:surface:open`  { surface: { kind: "connect-source",
+ *                                           sourceKind, provider? } }
+ *
+ * `sourceKind` and `provider` are the read's own `kind` and `provider`. The
+ * host opens its own page for it and brings the person back to where they
+ * were; the page names no address and is told none.
+ */
+export const FRAME_CONNECT_SOURCE_KIND = "connect-source" as const;
+
+/** A source kind or a service, as a frame may name it: never a path. */
+const SOURCE_NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
+
+export interface FrameConnectSource {
+  sourceKind: string;
+  provider?: string;
+}
+
+/**
+ * A "connect a source" message, validated, or null. A name that is not one
+ * drops the whole message; anything else on the surface is never forwarded.
+ */
+export function parseFrameConnectSource(
+  data: unknown
+): FrameConnectSource | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const msg = data as Record<string, unknown>;
+  if (msg.type !== FRAME_SURFACE_OPEN_TYPE) return null;
+  const surface = msg.surface as Record<string, unknown> | null | undefined;
+  if (
+    !surface ||
+    typeof surface !== "object" ||
+    surface.kind !== FRAME_CONNECT_SOURCE_KIND
+  ) {
+    return null;
+  }
+  const { sourceKind, provider } = surface;
+  if (typeof sourceKind !== "string" || !SOURCE_NAME.test(sourceKind)) {
+    return null;
+  }
+  if (provider === undefined) return { sourceKind };
+  if (typeof provider !== "string" || !SOURCE_NAME.test(provider)) return null;
+  return { sourceKind, provider };
+}
+
+/**
  * The in-frame half, as a script string injected after the SDK. It catches a
  * click (and a middle click) on a link, lets an in-page `#anchor` jump stay in
  * the page, and for an http(s) link cancels the frame's own navigation and

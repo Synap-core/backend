@@ -136,7 +136,10 @@ vi.mock("@synap/database", async (importOriginal) => {
     and: () => ({}),
     isNull: () => ({}),
     sql: {},
-    drizzleSql: Object.assign(() => ({}), { raw: () => ({}) }),
+    drizzleSql: Object.assign(() => ({}), {
+      raw: () => ({}),
+      join: () => ({}),
+    }),
     getWorkspaceMembership: async (_db: unknown, wsId: string | null) => {
       membershipCalls.push(wsId);
       return membership;

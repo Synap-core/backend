@@ -108,10 +108,14 @@ function invalidRules(
 
 type Owned = NonNullable<Awaited<ReturnType<typeof ownedSyncConnection>>>;
 
-/** The caller's live registry row and the provider tool its sync runs on. */
+/**
+ * The caller's live registry row and the provider tool its sync runs on
+ * (`provider`: that provider's, when the capability has several).
+ */
 export async function ownedSyncConnection(
   userId: string,
-  connectionId: string
+  connectionId: string,
+  provider?: string
 ) {
   const [row] = await db
     .select({
@@ -126,7 +130,11 @@ export async function ownedSyncConnection(
   if (!row || row.userId !== userId || !row.capabilityId || row.deletedAt) {
     return null;
   }
-  const synced = await resolveRowSyncProvider(row.capabilityId, row.id);
+  const synced = await resolveRowSyncProvider(
+    row.capabilityId,
+    row.id,
+    provider
+  );
   if (!synced) return null;
   return {
     connectionId: row.id,

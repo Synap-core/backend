@@ -88,6 +88,8 @@ import { assertWorkspaceWrite } from "./workspace-write-access.js";
 import {
   BELONGS_TO_PROJECT,
   EXPOSURE_RELATION_TYPES,
+  GUEST_PROJECT_ROLE,
+  VISIBLE_TO,
   podSharedDocumentWhere,
 } from "./project-scope.js";
 import {
@@ -423,7 +425,69 @@ export async function resolveDocumentRoomAccess(
     if (err instanceof TRPCError && err.code === "NOT_FOUND") return "none";
     throw err;
   }
+  // A released-only reader (project guest) never joins the live room: it
+  // carries the working draft, which a guest does not read.
+  if (await isReleasedOnlyReader(userId, doc)) return "none";
   return (await canEditDocument(userId, doc)).allowed ? "edit" : "read";
+}
+
+/**
+ * Does `userId` read this document ONLY as a project GUEST (a person-share or
+ * share-by-email: `project_members.role = 'guest'` plus a `visible_to` edge)?
+ * Such a reader sees RELEASED versions only, never drafts: a guest is shown
+ * what the owner chose to release. Any other way to the document (owner,
+ * workspace or body-space member, a non-guest project role, a pod-shared
+ * body) keeps today's full read. Fails closed: a failed read throws.
+ */
+export async function isReleasedOnlyReader(
+  userId: string,
+  doc: DocumentRow
+): Promise<boolean> {
+  if (doc.userId === userId) return false;
+  const exposure = await db
+    .select({ role: projectMembers.role, edge: relations.type })
+    .from(entities)
+    .innerJoin(
+      relations,
+      and(
+        eq(relations.sourceEntityId, entities.id),
+        inArray(relations.type, [...EXPOSURE_RELATION_TYPES])
+      )
+    )
+    .innerJoin(
+      projectMembers,
+      eq(projectMembers.projectId, relations.targetEntityId)
+    )
+    .where(
+      and(
+        eq(entities.documentId, doc.id),
+        isNull(entities.deletedAt),
+        inArray(projectMembers.userId, membershipHolderIds(userId))
+      )
+    );
+  const viaGuestShare = exposure.some(
+    (r: { role: string | null; edge: string }) =>
+      r.role === GUEST_PROJECT_ROLE && r.edge === VISIBLE_TO
+  );
+  if (!viaGuestShare) return false;
+  // Another path in (a NULL role counts as a member, as the floor does).
+  if (
+    exposure.some((r: { role: string | null }) => r.role !== GUEST_PROJECT_ROLE)
+  )
+    return false;
+  const view = await owningView(doc.id);
+  const bodySpaces =
+    doc.workspaceId === null ? await bodyEntitySpaces(doc.id) : [];
+  for (const workspaceId of [
+    doc.workspaceId ?? view?.workspaceId ?? null,
+    ...bodySpaces,
+  ]) {
+    if (workspaceId && (await getWorkspaceMembership(db, workspaceId, userId)))
+      return false;
+  }
+  if (doc.workspaceId === null && (await isPodSharedDocument(userId, doc.id)))
+    return false;
+  return true;
 }
 
 /**
