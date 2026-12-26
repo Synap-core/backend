@@ -439,7 +439,8 @@ export function planVaultStructure(
 
   // A note OUTSIDE every project whose title is a project's name joins it;
   // when that name is also its hub note's title it links to the hub (both
-  // records stay: a re-import tracks each file by its path).
+  // records stay: a re-import tracks each file by its path). The name is all
+  // that ties them, so the note `mentions` the hub.
   const titleOf = (ref: string): string => {
     const t = entityOpByRef.get(ref)?.title;
     return typeof t === "string" ? fold(t) : "";
@@ -467,7 +468,7 @@ export function planVaultStructure(
       if (!held)
         hubLinks.push({
           op: "create_relation",
-          type: "references",
+          type: "mentions",
           sourceRef: n.ref,
           targetRef: hub,
         });
