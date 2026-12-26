@@ -38,8 +38,7 @@ import {
   relations,
 } from "@synap/database";
 import type { Playbook, ProjectTrack } from "@synap/database/schema";
-import { AccessContext } from "../../access/context.js";
-import { scopedDb } from "../../access/scoped-db.js";
+import { AccessContext, scopedDb } from "../../access/index.js";
 import {
   goalJobSchema,
   readGoalTemplate,
