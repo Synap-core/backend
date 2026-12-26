@@ -15,6 +15,14 @@ const h = vi.hoisted(() => ({
   down: true,
   rows: [] as Array<Record<string, unknown>>,
   kinds: [] as string[],
+  there: undefined as string | undefined,
+  asked: [] as Array<Record<string, unknown>>,
+}));
+vi.mock("../../../services/knowledge/what-is-there.js", () => ({
+  whatIsThere: async (asked: Record<string, unknown>) => {
+    h.asked.push(asked);
+    return h.there;
+  },
 }));
 vi.mock("@synap/database", async (importOriginal) => {
   const rows = () => Promise.resolve(h.rows);
@@ -130,6 +138,8 @@ beforeEach(() => {
   h.down = true;
   h.rows = [];
   h.kinds = [];
+  h.there = undefined;
+  h.asked = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => Response.json({ error: "down" }, { status: 503 }))
@@ -163,12 +173,31 @@ describe.each(DOORS)("%s", (_name, door, call) => {
   });
 });
 
-it("names the kind the question is about", async () => {
-  h.kinds = ["audience"];
-  expect(JSON.parse(await mcp("sources")).notice).toContain(
-    'look with synap_get_entities({ profileSlug: "audience" }).'
-  );
-  expect(JSON.parse(await hub("/knowledge/search")).notice).toContain(
+const THERE = 'There is to read in "Strategy": offer (2).';
+
+it.each(DOORS)(
+  "%s: names what is there, never a kind guessed from the question",
+  async (_name, _door, call) => {
+    h.kinds = ["client", "budget"];
+    h.there = THERE;
+    const { notice } = JSON.parse(await call()) as { notice: string };
+    expect(notice).toContain(`before you say so, read it. ${THERE}`);
+    expect(notice).not.toMatch(/client|budget/);
+    expect(h.asked).toMatchObject([{ userId: USER, query: QUERY }]);
+    // Counted only when part of the search did not run.
+    h.down = false;
+    await call();
+    expect(h.asked).toHaveLength(1);
+  }
+);
+
+it("a kind the caller named itself is the one to list", async () => {
+  h.there = THERE;
+  const { notice } = JSON.parse(
+    await hub("/entities/recall", { profileSlug: "audience" })
+  ) as { notice: string };
+  expect(notice).toContain(
     "look with GET /api/hub/entities?profileSlug=audience."
   );
+  expect(h.asked).toEqual([]);
 });

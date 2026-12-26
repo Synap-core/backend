@@ -6,16 +6,50 @@
 import { db, and, eq, isNull } from "@synap/database";
 import { entities, entityFacets } from "@synap/database/schema";
 import { canWriteFacet } from "../../utils/facet-write-gate.js";
-import { mayWorkOnRecord } from "../../utils/record-write-rule.js";
+import {
+  mayWorkOnRecord,
+  spaceToWorkFrom,
+} from "../../utils/record-write-rule.js";
 import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
 
+/** They may, and `space` decides (null: where it always has, the door's lens). */
+export type StatusWrite = { space: string | null };
+
 /**
- * May `userId` write the thing this move targets? A ROLE's status is the
- * facet's (`canWriteFacet` — the `entities.updateFacet` gate); a KIND's is the
+ * May `userId` write the thing this move targets? A lead's or a client's is
+ * also whoever may edit in a space that uses it: the move is decided there
+ * (`spaceToWorkFrom`). Null: they may not.
+ */
+export async function statusWriteFrom(
+  target: { entityId: string; facetId: string | null },
+  userId: string,
+  lookedFrom: string | null
+): Promise<StatusWrite | null> {
+  if (await mayWriteStatusTarget(target, userId)) return { space: null };
+  const space = target.facetId
+    ? await spaceToWorkFrom(
+        target.entityId,
+        userId,
+        "role.change",
+        lookedFrom,
+        target.facetId
+      )
+    : await spaceToWorkFrom(
+        target.entityId,
+        userId,
+        "record.status",
+        lookedFrom
+      );
+  return space ? { space } : null;
+}
+
+/**
+ * The floor without that: a ROLE's status is the facet's
+ * (`canWriteFacet` — the `entities.updateFacet` gate); a KIND's is the
  * entity's (`entityWriteVisibleWhere` — the `entities.update` gate), and in no
  * space its owner's or a project editor's (`mayWorkOnRecord`).
  */
-export async function mayWriteStatusTarget(
+async function mayWriteStatusTarget(
   target: { entityId: string; facetId: string | null },
   userId: string
 ): Promise<boolean> {

@@ -89,6 +89,8 @@ import {
   sessionReadableWhere,
 } from "../../access/session-visibility.js";
 import { redactUnreadableSessionTargets } from "../../services/proposals/session-content-redaction.js";
+import { placeDoublesOfPage } from "../../services/projects/place-double.js";
+import type { PlaceDouble } from "@synap-core/types/proposals";
 import {
   flowReach,
   readRequiredToolNames,
@@ -371,6 +373,11 @@ export function toProposalTrack(group: RunGroup | undefined): ProposalTrack {
 type DisplayEnrichedProposal = ProposalRow &
   ProposalClassFields & {
     request: UpdateRequest;
+    /**
+     * What it is the twin of, for THIS reader (`placeDoublesOfPage`): asked with
+     * their rights, never read off the request. Absent when there is none.
+     */
+    placeDoubles?: PlaceDouble[];
     /**
      * LEGACY, and a COALESCE: `agentUserId ?? createdBy ?? sourceId`. It answers
      * "a name to show" and deliberately cannot say WHICH role that name plays.
@@ -1727,6 +1734,7 @@ export async function enrichProposalsForDisplay(
     }),
     { userId, roster: opts.roster ?? false }
   );
+  const doublesByRow = await placeDoublesOfPage(db, rows, userId);
 
   return rows.map((row, idx) => {
     // Legacy "Run entity.delete" rows re-derive to the action on the object,
@@ -2224,6 +2232,9 @@ export async function enrichProposalsForDisplay(
       // `proposals.get`, the Hub REST `GET /proposals/:id` answer).
       // See `failure-projection.ts`.
       ...projectProposalRowForViewer(row),
+      ...(doublesByRow[idx]!.length > 0
+        ? { placeDoubles: doublesByRow[idx] }
+        : {}),
       revisionHistory: redactRevisionHistory(
         row.revisionHistory,
         toolRunSecretKeys

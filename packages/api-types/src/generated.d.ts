@@ -5909,6 +5909,11 @@ export interface TemplatePackNotAdded {
 	/** Who ran that apply: the items were worded for them, and name things. */
 	by: string;
 	items: TemplatePackNotAddedItem[];
+	/**
+	 * The version that apply brought, when all it could not add waits on the
+	 * person's setup. Gone once another apply starts.
+	 */
+	setupFor?: string;
 }
 export interface TemplatePackNotAddedItem {
 	/** The item's own name; absent when the reason speaks for the whole. */
@@ -14547,6 +14552,30 @@ export interface DuplicateCheck {
 	truncated?: boolean;
 }
 /**
+ * A new project that is the twin of a SPACE, or a new space that is the twin
+ * of a project.
+ *
+ * Why: a space got a project beside it, with the same records and nothing
+ * said ("Voile & océan" and "Plongée & océan"). A space is the home of one main
+ * thing and never ends; a project is the home of the work on a big thing. The
+ * person decides: never a refusal, but the sentence stands where they approve.
+ *
+ * NEVER STORED ON THE REQUEST. A request filed in a shared space is read by
+ * everybody who reviews there, and the twin may be somebody's private space.
+ * So the pod asks again for each person who looks, with their own rights, and
+ * hands the answer beside the request (`placeDoubles`), never in its data.
+ * Pure and browser-safe.
+ */
+export type PlaceDoubleReason = "doubles_project" | "doubles_space";
+export interface PlaceDouble {
+	why: PlaceDoubleReason;
+	/** The space or the project that is already there. */
+	id: string;
+	name: string;
+	/** The new thing's own name, when the request creates several. */
+	newName?: string;
+}
+/**
  * `requiredLinks` — the answer of the required-link check
  * (`@synap/api` services/links/required-links.ts) for a record a write
  * creates: which of the links its kind's template marks REQUIRED
@@ -17497,6 +17526,12 @@ export interface PackageStanding {
 	/** An extension switched off wherever it is installed: never an update. */
 	off?: true;
 	reason?: string;
+	/**
+	 * A space has all of this version but what waits on its person (a key, an
+	 * account), one line each. Not an update; accepting it finishes the space
+	 * once that is set up.
+	 */
+	waitsForSetup?: string[];
 }
 /** Who may accept a space's update when no pod admin may. */
 export type PackageUpdateWaitsFor = "nobody" | "owner";
@@ -17538,6 +17573,26 @@ export interface SpaceToName {
 		slug: string;
 	}>;
 }
+/** An account a space waits for, and the add-on whose page takes it. */
+export interface SetupAccount {
+	/** The add-on's catalog key. */
+	key: string;
+	/** Its name ("Apify"). */
+	name: string;
+	/** What it asks for, as the person says it ("Apify API token"). */
+	need: string;
+	/** It is there now. Absent = the pod could not check. */
+	ready?: boolean;
+}
+/** A space that has all of a template but what waits on its person's setup. */
+export interface SpaceToSetUp {
+	workspaceId: string;
+	name: string;
+	/** The template, or the extension: its page finishes the space. */
+	slug: string;
+	/** What it waits for, as the person says it ("Apify API token"). */
+	needs: string[];
+}
 /**
  * What a private space's update brings to every space: a pod admin's half of
  * it. Never says which space.
@@ -17574,6 +17629,11 @@ export interface PackageUpdateList {
 	 * (`packageUpdates.nameTemplate`). Absent = none, or the pod's own read.
 	 */
 	spacesToName?: SpaceToName[];
+	/**
+	 * Spaces that wait only for a key or an account, for a pod admin who is in
+	 * them. Not updates, and in no count. Absent = none, or the pod's own read.
+	 */
+	spacesToSetUp?: SpaceToSetUp[];
 	/**
 	 * How many more items have a new version but are not this person's to
 	 * update: in a private space, or somebody's own. Only their number is told.
@@ -17818,6 +17878,10 @@ export interface PackageUpdatePlan {
 	 * are missing by name); with `forAdmin`, why one both answered did not.
 	 */
 	unfinished?: string;
+	/** What a space of it still waits for: a key, an account, by its name. */
+	waitsForSetup?: string[];
+	/** The same by add-on, where the pod knows it: where to set each one up. */
+	setup?: SetupAccount[];
 	/**
 	 * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
 	 * `catalog` when the pod's edit is already inside the catalog's text,
@@ -26782,6 +26846,10 @@ export interface CapturePlanStepReceipt extends PlanStepSummary {
 	id: string | null;
 	/** `create_project` only: the pod's evidence verdict. */
 	evidence?: PlanProjectEvidence;
+	/** The space (or project) this step is the twin of, and the sentence. */
+	doubles?: PlaceDouble & {
+		say: string;
+	};
 	/** An applied skill step with a slug: the call that loads it. */
 	loadWith?: string;
 }
@@ -45715,6 +45783,11 @@ export interface MarketplacePreflight extends MarketInstallSummary {
 	blockers: string[];
 	/** Template only: the write-free workspace plan (profiles, links, views). */
 	report: WorkspacePreflightReport | null;
+	/**
+	 * template: its capabilities that need the person's own key or account, by
+	 * name. They stop nothing: the rest is added, and they wait. Absent = none.
+	 */
+	needsAccounts?: string[];
 	/** Template only: the install order, each part and what it would do. */
 	plan: PlanMember[];
 	/** What the package brings: code, network reach, connectors. */
@@ -75011,12 +75084,58 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: DedupedProjectOutcome | {
+				doubles: {
+					id: string;
+					name: string;
+					newName?: string;
+					say: string;
+					why: PlaceDoubleReason;
+				};
+				duplicateCheck?: DuplicateCheck | undefined;
+				projectId: string;
+				proposalId: string;
+				status: string;
+			} | {
+				doubles?: undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
 				projectId: string;
 				proposalId: string;
 				status: string;
 			} | {
 				dedupCandidates?: ProjectDedupCandidate[] | undefined;
+				doubles: {
+					id: string;
+					name: string;
+					newName?: string;
+					say: string;
+					why: PlaceDoubleReason;
+				};
+				project: {
+					colorSlot: number | null;
+					createdAt: Date;
+					description: string | null;
+					icon: string | null;
+					id: string;
+					mainGoalId: string | null;
+					metadata: unknown;
+					name: string;
+					phase: string | null;
+					sample: boolean;
+					settings: unknown;
+					slug: string | null;
+					status: "active" | "archived" | "completed";
+					targetDate: Date | null;
+					updatedAt: Date;
+					userId: string;
+					workspaceId: string | null;
+				};
+				projectId: string;
+				status: string;
+				subjectBound?: boolean | undefined;
+				usedWorkspaces?: UsedWorkspaceOutcome[] | undefined;
+			} | {
+				dedupCandidates?: ProjectDedupCandidate[] | undefined;
+				doubles?: undefined;
 				project: {
 					colorSlot: number | null;
 					createdAt: Date;
@@ -75941,6 +76060,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				onBehalfOfName?: string;
 				originChannelName?: string;
 				package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
+				placeDoubles?: PlaceDouble[];
 				playbookName?: string;
 				policyReason?: string;
 				principal?: ProposalPrincipal;
@@ -76108,6 +76228,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					onBehalfOfName?: string;
 					originChannelName?: string;
 					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
+					placeDoubles?: PlaceDouble[];
 					playbookName?: string;
 					policyReason?: string;
 					principal?: ProposalPrincipal;
@@ -76211,6 +76332,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					onBehalfOfName?: string;
 					originChannelName?: string;
 					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
+					placeDoubles?: PlaceDouble[];
 					playbookName?: string;
 					policyReason?: string;
 					principal?: ProposalPrincipal;
@@ -84098,13 +84220,35 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				doubles: {
+					id: string;
+					name: string;
+					newName?: string;
+					say: string;
+					why: PlaceDoubleReason;
+				};
 				message: string;
 				proposalId: string;
 				status: "proposed";
-				workspaceId?: undefined;
 			} | {
+				doubles?: undefined;
 				message: string;
-				proposalId?: undefined;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				doubles: {
+					id: string;
+					name: string;
+					newName?: string;
+					say: string;
+					why: PlaceDoubleReason;
+				};
+				message: string;
+				status: "created";
+				workspaceId: string;
+			} | {
+				doubles?: undefined;
+				message: string;
 				status: "created";
 				workspaceId: string;
 			};

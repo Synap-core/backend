@@ -63,7 +63,7 @@ import {
   ownWorkOrganiseForTaskClose,
   reopensOwnClose,
 } from "../governance/own-organise.js";
-import { mayWriteStatusTarget } from "./status-write-floor.js";
+import { statusWriteFrom, type StatusWrite } from "./status-write-floor.js";
 import { readOnlyStatusReason } from "../../utils/read-only-words.js";
 import { appSignInPublicId } from "../app-sign-in-policy.js";
 import type { GatedStageEntry } from "../focus-sessions/subject-move-gate.js";
@@ -275,11 +275,14 @@ export async function moveStatus(
   // otherwise move its owner's status. Server code (`system`) and an approved
   // replay already hold a decision. A reader is told they only read it; to
   // anybody else it is NOT_FOUND.
-  if (
-    input.actor.kind !== "system" &&
-    !input.approvedProposalId &&
-    !(await mayWriteStatusTarget(target, input.actor.userId))
-  ) {
+  let write: StatusWrite | null = { space: null };
+  if (input.actor.kind !== "system" && !input.approvedProposalId)
+    write = await statusWriteFrom(
+      target,
+      input.actor.userId,
+      input.workspaceId ?? null
+    );
+  if (!write && input.actor.kind !== "system") {
     const readOnly = await readOnlyStatusReason(target, input.actor.userId);
     return readOnly
       ? { status: "refused", code: "READ_ONLY", reason: readOnly }
@@ -417,7 +420,10 @@ export async function moveStatus(
     unproven = plan.unproven;
   }
 
-  const governanceWorkspaceId = target.workspaceId ?? input.workspaceId ?? null;
+  // Somebody else's lead or client: the space they work on it from decides.
+  const workedFrom = write?.space ?? null;
+  const governanceWorkspaceId =
+    target.workspaceId ?? workedFrom ?? input.workspaceId ?? null;
   // A system move the pod files for the person to decide (reactions D3).
   const podProposes = input.actor.kind === "system" && Boolean(input.proposeAs);
   let receiptId: string | undefined;
@@ -488,7 +494,7 @@ export async function moveStatus(
     // role write: checked where the role lives (THE rule, `roleWriteGrantSpace`
     // — a stamped role in its space, a shared one in a key space it is granted
     // to), as `entity.<kind>.update` (a status move is an update, #239).
-    let grantWorkspaceId = target.workspaceId ?? null;
+    let grantWorkspaceId = target.workspaceId ?? workedFrom;
     if (target.facetId) {
       const roleGrant = await roleWriteGrantSpace(
         "update",
@@ -514,7 +520,11 @@ export async function moveStatus(
       // A shared role's row names no space: its proposal is filed in the space
       // the grant was checked in. Record only: the decision is unchanged.
       proposalWorkspaceId:
-        target.workspaceId ?? grantWorkspaceId ?? input.workspaceId ?? null,
+        target.workspaceId ??
+        workedFrom ??
+        grantWorkspaceId ??
+        input.workspaceId ??
+        null,
       subjectType: "entity",
       action: "transition",
       // An unattributed agent reaches the anonymous AI ladder; never "user".
@@ -532,7 +542,11 @@ export async function moveStatus(
         outOfTerminal,
         ...(input.atSessionBirth ? { atSessionBirth: true } : {}),
       },
-      forcePropose: podProposes ? true : input.forcePropose,
+      // Somebody else's lead or client: an AI asks its person first.
+      forcePropose:
+        podProposes || (agent && workedFrom !== null)
+          ? true
+          : input.forcePropose,
       ...(podProposes ? { machineAuthor: input.proposeAs } : {}),
       ...(ownWorkOrganise ? { ownWorkOrganise: true } : {}),
       reasoning: [

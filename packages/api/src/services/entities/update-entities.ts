@@ -52,6 +52,7 @@ import {
   eq,
   inArray,
   isNull,
+  or,
   entities,
   resolveStatusMoveTarget,
   classifyStatusMove,
@@ -72,9 +73,14 @@ import {
 } from "../../utils/permission-check.js";
 import { isDoNotContactSetWrite } from "../channels/do-not-contact-fields.js";
 import {
+  isCorrection,
   isOthersUnplacedRecord,
   ownerDecidesMessage,
+  ownerKeepsMessage,
+  spaceToWorkFrom,
+  workedOnWhere,
 } from "../../utils/record-write-rule.js";
+import { readOnlyRecordReason } from "../../utils/read-only-words.js";
 import { statusMoveActorFor } from "../lifecycle/move-status.js";
 import {
   ownWorkOrganiseForTaskClose,
@@ -356,7 +362,10 @@ async function planItems(
       and(
         inArray(entities.id, ids),
         isNull(entities.deletedAt),
-        entityWriteVisibleWhere(userId)
+        or(
+          entityWriteVisibleWhere(userId),
+          await workedOnWhere(userId, "record.correct")
+        )
       )
     );
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -385,7 +394,9 @@ async function planItems(
     seen.add(id);
     const row = byId.get(id);
     if (!row) {
-      skip(NOT_WRITABLE);
+      const reason = await readOnlyRecordReason(id, userId);
+      if (reason) planned.push({ id, verdict: "deny", reason, patch });
+      else skip(NOT_WRITABLE);
       continue;
     }
     if (
@@ -465,19 +476,35 @@ async function planItems(
     }
 
     // Somebody else's record in no space goes through the update door by
-    // itself, where it is refused in words or, for "do not contact", holds.
-    if (hasChange(fieldPatch) && (await isOthersUnplacedRecord(row, userId))) {
-      planned.push(
-        isDoNotContactSetWrite({ id, ...patch })
-          ? { id, verdict: "propose", alone: true, patch }
-          : {
-              id,
-              verdict: "deny",
-              reason: await ownerDecidesMessage(row, userId),
-              patch,
-            }
+    // itself: a lead or a client is corrected from a space that uses it, "do
+    // not contact" holds, and anything else is refused in words.
+    if (await isOthersUnplacedRecord(row, userId)) {
+      const corrects = hasChange(fieldPatch);
+      const workedFrom = await spaceToWorkFrom(
+        id,
+        userId,
+        corrects ? "record.correct" : "record.status",
+        ctx.workspaceId ?? null
       );
-      continue;
+      if (isDoNotContactSetWrite({ id, ...patch })) {
+        planned.push({ id, verdict: "propose", alone: true, patch });
+        continue;
+      }
+      if (workedFrom && isCorrection(fieldPatch)) {
+        planned.push(
+          mover.actor.kind === "agent"
+            ? { id, verdict: "propose", alone: true, patch }
+            : { id, verdict: "execute", patch }
+        );
+        continue;
+      }
+      if (corrects) {
+        const reason = await (
+          workedFrom ? ownerKeepsMessage : ownerDecidesMessage
+        )(row, userId);
+        planned.push({ id, verdict: "deny", reason, patch });
+        continue;
+      }
     }
 
     const governanceWorkspaceId = row.workspaceId ?? ctx.workspaceId ?? null;
