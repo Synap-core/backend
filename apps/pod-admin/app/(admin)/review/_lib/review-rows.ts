@@ -882,7 +882,7 @@ export function projectGroups(
     r.projectId
       ? {
           id: r.projectId,
-          title: names?.get(r.projectId)?.trim() || r.projectName || null,
+          title: names?.get(r.projectId)?.trim() || r.projectName || r.projectId,
         }
       : null
   ).map((g) => ({ ...g, named: g.id === null || g.title !== null }));
