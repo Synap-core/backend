@@ -279,6 +279,11 @@ export async function runMeasureCheck(
         ).columns ?? [],
       value: measured.value,
       passes: (value) => compareMeasure(value, comparator, spec.threshold),
+      moreCouldChange: moreCouldChange(
+        measured.value,
+        comparator,
+        spec.threshold
+      ),
     });
     if (why) throw new NotAllFiled(why);
   }

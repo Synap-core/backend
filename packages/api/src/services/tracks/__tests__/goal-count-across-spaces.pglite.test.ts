@@ -632,7 +632,9 @@ describe("records of the goal's job that are not filed in its project", () => {
    */
   async function jobGoal(
     checksOf: (trackId: string) => unknown[],
-    job: object | null = { kind: "contract", along: ["invoice"] }
+    job: object | null = { kind: "contract", along: ["invoice"] },
+    /** Where the job itself is: in no space, all may read it. */
+    jobSpace: string | null = null
   ) {
     const above = await work(() => []);
     const w = await work(checksOf);
@@ -642,7 +644,7 @@ describe("records of the goal's job that are not filed in its project", () => {
         [randomUUID(), from, toType, to, type]
       );
     const contract = () =>
-      record(above.projectId, null, "sent", {
+      record(above.projectId, jobSpace, "sent", {
         profileId: CONTRACT,
         slug: "contract",
       });
@@ -739,6 +741,29 @@ describe("records of the goal's job that are not filed in its project", () => {
       "unmeasured",
       "pass",
     ]);
+  });
+
+  it("a job the owner may not see: never met by none left, and nothing is said of it; what more records cannot undo stands", async () => {
+    const job = { kind: "contract", along: ["invoice"] };
+    const none = await jobGoal((t) => [noneOpen(t)], job, C);
+    const grade = await only(none);
+    expect(grade.verdict).toBe("unmeasured");
+    expect(grade.rationale).toMatch(/Not all of it can be seen/);
+    expect(grade.rationale).not.toMatch(/contract|invoice/);
+    for (const [n, verdict] of [
+      [1, "pass"],
+      [5, "unmeasured"],
+    ] as const) {
+      const w = await jobGoal((t) => [atLeastPaid(t, n)], job, C);
+      expect((await only(w)).verdict).toBe(verdict);
+    }
+    // A kind that does not go along with the job is in no doubt.
+    const other = await jobGoal(
+      (t) => [noneOpen(t)],
+      { kind: "contract", along: ["payer"] },
+      C
+    );
+    expect((await only(other)).verdict).toBe("pass");
   });
 
   it("a filing that waits for a yes, though the goal knows no job: said so; refused: counted", async () => {

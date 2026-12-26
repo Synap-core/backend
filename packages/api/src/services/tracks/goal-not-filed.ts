@@ -55,8 +55,10 @@ export async function whyNotCountedYet(p: {
   columns: readonly BoardColumn[];
   value: number;
   passes: (value: number) => boolean;
+  /** Could any number of further records turn the answer around? */
+  moreCouldChange: boolean;
 }): Promise<string | null> {
-  const { outside, unseen } = await jobRecords(p);
+  const { outside, unseen, jobUnseen } = await jobRecords(p);
   const counted = (r: { status: string | null }) =>
     counts(r.status, p.column, p.columns);
   const known = outside.filter(counted);
@@ -73,7 +75,9 @@ export async function whyNotCountedYet(p: {
       ? `Cannot be counted yet: what is still missing in this goal's project (kind: ${noun}) waits for a yes to its filing.`
       : `Cannot be counted yet: not every ${noun} of this job is filed in this goal's project. File what is missing into it, and the check counts it.`;
   }
-  return turns(known.length, hidden)
+  // A job out of the reader's sight: what belongs to it cannot be known, so any
+  // number may be missing.
+  return turns(known.length, hidden) || (jobUnseen && p.moreCouldChange)
     ? `Not all of it can be seen: something of this goal's job may be missing that the owner of this run may not read.`
     : null;
 }
