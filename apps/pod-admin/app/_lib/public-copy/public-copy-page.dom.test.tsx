@@ -205,7 +205,7 @@ describe("the public copy page reads ONE thing: the copy's public read", () => {
     // Negative control: the page as it was (a sentence for every html body)
     // draws no frame.
     const style = document.createElement("style");
-    style.textContent = "body{--synap-color:rgb(1, 2, 3)}";
+    style.textContent = "body{--synap-color:red}";
     document.head.appendChild(style);
     try {
       const page =
@@ -233,7 +233,7 @@ describe("the public copy page reads ONE thing: the copy's public read", () => {
           '<!doctype html><meta http-equiv="Content-Security-Policy"'
         )
       ).toBe(true);
-      expect(doc).toContain("--synap-color:rgb(1, 2, 3)");
+      expect(doc).toContain("--synap-color:red");
       // A clicked link is handed to this page, never followed in the frame.
       expect(doc).toContain("synap:navigate");
       expect(calls.map((c) => c.url)).toEqual([DOOR]);
