@@ -33,7 +33,11 @@
  *   4. A reader's pack goes to that reader's kind of agent only: an agent the
  *      pod runs is never served a connected agent's pack (its turn carries the
  *      words already), nor the reverse (`house-agent`, `outside-agent`).
- *   5. The rights and the identity it was computed under are part of the
+ *   5. A turn's space is one its person can still read, checked BEFORE the
+ *      rows, else refused (`space`): the row door only drops the rules of a
+ *      space they left, and nothing would say so. An agent that connects keeps
+ *      what it is served today there.
+ *   6. The rights and the identity it was computed under are part of the
  *      version: the same words under other rights are another pack.
  */
 
@@ -171,7 +175,8 @@ export async function connectedReaderOf(
 }
 
 /** Why no pack is given. Never an empty pack. */
-export type PackRefusal = "house-agent" | "outside-agent" | "grant" | "person";
+export type PackRefusal =
+  "house-agent" | "outside-agent" | "grant" | "person" | "space";
 
 /** The parts a pack is made of, in the order a prompt reads them today. */
 export type PackSectionKey =
@@ -201,6 +206,12 @@ export const PACK_GUIDE_BODIES_TOKENS = 6_800;
 export interface InstructionPack {
   contract: typeof INSTRUCTION_PACK_CONTRACT;
   reader: PackReader;
+  /**
+   * The type and the space it was prepared for. A turn can hand work to
+   * another agent, or in another space, on the same credential: the IS uses a
+   * pack only where both match.
+   */
+  computedFor: { agentType: string | null; workspaceId: string | null };
   /**
    * A hash of the reader, who and what rights it was computed for, and every
    * word below but `moving`. NULL when a part could not be read: such a pack
@@ -241,6 +252,25 @@ export function versionOf(served: unknown): string {
     .update(JSON.stringify(served))
     .digest("hex")
     .slice(0, 16);
+}
+
+/**
+ * A grant as it enters the version: the database gives its scopes, and their
+ * lists, in no fixed order, and the same rights must be the same version.
+ */
+function rightsOf(grant: KeyGrant | null): unknown {
+  if (!grant) return null;
+  const inOrder = (v: unknown) => (Array.isArray(v) ? [...v].sort() : v);
+  const scopes = grant.scopes
+    .map((scope) =>
+      JSON.stringify(
+        Object.entries(scope)
+          .sort(([a], [b]) => (a < b ? -1 : 1))
+          .map(([key, value]) => [key, inOrder(value)])
+      )
+    )
+    .sort();
+  return { clientId: grant.clientId, scopes };
 }
 
 /** One section's words, "" when the pack has none. */
@@ -370,6 +400,14 @@ export async function prepareInstructionPack(input: {
   const personUserId = agent.createdByUserId ?? agent.id;
   if (input.keyPersonUserId !== personUserId) return refused("person");
 
+  if (delivery === "turn" && workspaceId) {
+    const { canRead, userPrincipal } = await import("../../access/door.js");
+    if (
+      !(await canRead(userPrincipal(personUserId), { workspace: workspaceId }))
+    )
+      return refused("space");
+  }
+
   const wearer =
     profile.personality === "own"
       ? { agentUserId: agent.id }
@@ -479,7 +517,12 @@ export async function prepareInstructionPack(input: {
       : null,
   };
   // Filled as the reads fail, in no fixed order.
-  const unavailable = [...inputs.unavailable].sort();
+  const unavailable = [
+    ...new Set([
+      ...inputs.unavailable,
+      ...(inputs.missingPersonality ? ["personality" as const] : []),
+    ]),
+  ].sort();
   const version =
     unavailable.length > 0
       ? null
@@ -491,7 +534,7 @@ export async function prepareInstructionPack(input: {
             agentUserId: agent.id,
             agentType: agentType ?? null,
             workspaceId,
-            grant,
+            grant: rightsOf(grant),
           },
           ...said,
         });
@@ -502,6 +545,7 @@ export async function prepareInstructionPack(input: {
     pack: {
       contract: INSTRUCTION_PACK_CONTRACT,
       reader,
+      computedFor: { agentType: agentType ?? null, workspaceId },
       version,
       ...said,
       moving: tiers.movingText,

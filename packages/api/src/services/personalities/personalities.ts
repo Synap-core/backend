@@ -307,7 +307,16 @@ export async function wearablePersonalityRows(
 }
 
 export type TurnPersonalityResolution =
-  | { ok: true; personality: TurnPersonality | null }
+  | {
+      ok: true;
+      personality: TurnPersonality | null;
+      /**
+       * The slug the channel or the space SET that the person can no longer
+       * wear (archived, or not theirs). The turn wears none, and a caller that
+       * reports what is missing says so: it is not "no personality chosen".
+       */
+      missing?: string;
+    }
   | { ok: false; error: string };
 
 /**
@@ -366,7 +375,19 @@ export async function resolveTurnPersonality(opts: {
   if (!PersonalitySlugSchema.safeParse(inherited).success)
     return { ok: true, personality: null };
   const row = await liveRowFor(userId, inherited);
-  return { ok: true, personality: row ? toTurnPersonality(row) : null };
+  if (row) return { ok: true, personality: toTurnPersonality(row) };
+  // One word of free text looks like a slug: missing only when a personality
+  // of that slug exists (or did, archived).
+  const [stored] = await db
+    .select({ id: personalities.id })
+    .from(personalities)
+    .where(eq(personalities.slug, inherited))
+    .limit(1);
+  return {
+    ok: true,
+    personality: null,
+    ...(stored ? { missing: inherited } : {}),
+  };
 }
 
 /**

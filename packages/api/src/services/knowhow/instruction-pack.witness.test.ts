@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   agent: null as unknown,
   inputs: null as unknown,
   templates: [] as unknown[] | null,
+  /** The person can read the space. */
+  member: true,
 }));
 
 vi.mock("./agent-reach.js", async (importOriginal) => ({
@@ -39,6 +41,10 @@ vi.mock("./agent-reach.js", async (importOriginal) => ({
   readTurnInputs: async () => h.inputs,
 }));
 
+vi.mock("../../access/door.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  canRead: async () => h.member,
+}));
 vi.mock("../agent-templates/installed.js", () => ({
   loadInstalledAgentTemplates: async () => {
     if (!h.templates) throw new Error("not read");
@@ -256,6 +262,7 @@ beforeEach(() => {
   h.agent = null;
   h.inputs = null;
   h.templates = [];
+  h.member = true;
 });
 
 describe("what each reader receives is its witness file", () => {
@@ -436,6 +443,26 @@ describe("the version", () => {
     expect(new Set(versions).size).toBe(versions.length);
   });
 
+  it("is the same for the same rights in another order", async () => {
+    const [a, b] = [
+      {
+        permissions: ["skill.read", "entity.*.read"],
+        workspaceIds: ["x", "y"],
+      },
+      { permissions: ["channel.read"], workspaceIds: null },
+    ];
+    const grant = (...scopes: unknown[]) =>
+      ({ scopes, clientId: "synap-ai" }) as unknown as KeyGrant;
+    const turned = {
+      workspaceIds: ["y", "x"],
+      permissions: ["entity.*.read", "skill.read"],
+    };
+    const version = (g: KeyGrant) =>
+      versionFor("app-question", {}, { grant: g });
+    expect(await version(grant(b, turned))).toBe(await version(grant(a, b)));
+    expect(await version(grant(a))).not.toBe(await version(grant(a, b)));
+  });
+
   it("does not move with the words rewritten every minute", async () => {
     const id = ROWS.find((r) => r.id.startsWith("generated:"))!.id;
     const later = packOf(
@@ -451,6 +478,22 @@ describe("the version", () => {
     );
     expect(pack.version).toBeNull();
     expect(pack.unavailable).toEqual(["space-brief"]);
+  });
+
+  it("a chosen personality no longer there: the rules stay, and it is said missing", async () => {
+    const pack = packOf(
+      await turnPack("pod-chat", { missingPersonality: "site-manager" })
+    );
+    expect(pack.unavailable).toEqual(["personality"]);
+    expect(pack.version).toBeNull();
+    expect(pack.rules.length).toBeGreaterThan(3);
+  });
+
+  it("a pack says the type and the space it is for", async () => {
+    expect(packOf(await turnPack("pod-chat")).computedFor).toEqual({
+      agentType: "meta",
+      workspaceId: stored.workspaceId,
+    });
   });
 });
 
@@ -475,6 +518,18 @@ describe("refusals: said, never an empty pack", () => {
       )
     ).toEqual({ status: "refused", why: "person" });
     expect(readInputs).not.toHaveBeenCalled();
+  });
+
+  it("a space the person left is refused before anything is read, never emptied", async () => {
+    h.member = false;
+    const readInputs = vi.fn(async () => inputsWith());
+    expect(await turnPack("app-question", {}, { readInputs })).toEqual({
+      status: "refused",
+      why: "space",
+    });
+    expect(readInputs).not.toHaveBeenCalled();
+    // An agent that connects keeps today's answer.
+    expect((await blockFor("hermes", null)).status).toBe("served");
   });
 
   it("a place the grant does not reach is refused; another failure throws", async () => {

@@ -47,7 +47,7 @@ import {
 } from "./instruction-pack.js";
 
 /** Why nothing is served. */
-export type StandingRefusal = Exclude<PackRefusal, "outside-agent">;
+export type StandingRefusal = Exclude<PackRefusal, "outside-agent" | "space">;
 
 export interface Standing {
   /** A hash of every other field here: it moves when any of them does. */
@@ -100,9 +100,13 @@ export async function readStandingForAgent(input: {
     reader: await connectedReaderOf(input.agent),
   });
   if (answer.status !== "prepared") {
-    // No version is passed, so never `unchanged`; and this reader's own pack
-    // is never refused as another delivery's.
-    if (answer.status === "refused" && answer.why !== "outside-agent")
+    // No version is passed, so never `unchanged`; and the two others are a
+    // turn's refusals only.
+    if (
+      answer.status === "refused" &&
+      answer.why !== "outside-agent" &&
+      answer.why !== "space"
+    )
       return { served: false, why: answer.why };
     throw new Error(`Unexpected instruction pack answer: ${answer.status}`);
   }
