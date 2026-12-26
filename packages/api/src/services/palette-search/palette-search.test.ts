@@ -764,3 +764,87 @@ describe("a named kind's count", () => {
     expect(a.rows.map((r) => r.id)).toEqual(["t1"]);
   });
 });
+
+describe("bigger objects first", () => {
+  const match = (kind: string, id: string, title: string, hitTerms = 1) => ({
+    kind,
+    id,
+    title,
+    why: null,
+    workspaceId: null,
+    score: 3,
+    confidence: 1,
+    termCoverage: { hit: hitTerms, of: 1 },
+  });
+  const ordered = () =>
+    deps({
+      index: async () => ({
+        // The exact-title entity and a second entity: both beat the finds on score.
+        results: [
+          hit("e1", "entities", "Acme", 200),
+          hit("e2", "entities", "Acme notes", 100),
+        ],
+        found: 2,
+        searchTimeMs: 1,
+      }),
+      find: async () =>
+        ({
+          ok: true,
+          result: {
+            skills: { matches: [match("skill", "s1", "Acme playbook")] },
+            goals: { matches: [match("goal", "g1", "Acme launch goal")] },
+            projects: {
+              matches: [
+                match("project", "p1", "Acme rollout project"),
+                // Words match nothing: under the floor, dropped whatever its tier.
+                match("project", "p2", "Zebra", 0),
+              ],
+            },
+          },
+        }) as never,
+    });
+
+  it("a project comes before a goal before the rest, whatever the scores", async () => {
+    const { d } = ordered();
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    const ids = a.rows.map((r) => r.id);
+    expect(ids.slice(0, 2)).toEqual(["p1", "g1"]);
+    expect(new Set(ids.slice(2))).toEqual(new Set(["e1", "e2", "s1"]));
+    // The entity that scores best is not first: tier beats score.
+    const entity = a.rows.find((r) => r.id === "e1")!;
+    const project = a.rows.find((r) => r.id === "p1")!;
+    expect(entity.score).toBeGreaterThan(project.score);
+  });
+
+  it("inside the last tier the order is still the score", async () => {
+    const { d } = ordered();
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    const rest = a.rows.slice(2);
+    expect(rest.map((r) => r.score)).toEqual(
+      [...rest.map((r) => r.score)].sort((x, y) => y - x)
+    );
+  });
+
+  it("a row under the score floor is still dropped, even a project", async () => {
+    const { d } = ordered();
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    expect(a.rows.map((r) => r.id)).not.toContain("p2");
+  });
+
+  it("the pinned top is the first of that order, still subject to the top floor", async () => {
+    const { d } = ordered();
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    expect(a.top?.id).toBe(a.rows[0]!.id);
+    expect(a.top?.id).toBe("p1");
+  });
+
+  it("the limit cuts the smaller objects, never the bigger ones", async () => {
+    const { d } = ordered();
+    const a = await paletteSearch(
+      P,
+      { query: "acme", scope: space, limit: 2 },
+      d
+    );
+    expect(a.rows.map((r) => r.id)).toEqual(["p1", "g1"]);
+  });
+});

@@ -16,7 +16,8 @@
  *     space, key grant, pod-wide rows; the listing rule; a project's scope),
  *     because the index's own floor is a copy;
  *  4. scores every row on one 0..1 scale (`score.ts`), drops what is under
- *     the floor, pins the best as `top`.
+ *     the floor, orders bigger objects first (project, space, goal, the rest;
+ *     score inside a tier) and pins the first as `top`.
  *
  * A kind the words (or the caller) NAMED carries `count`: its records among
  * the index's matches that pass the database floor and the score floor, so it
@@ -52,6 +53,7 @@
  * floor in the access registry yet, so it is not read here.
  */
 import {
+  comparePaletteRows,
   PALETTE_BROWSE_SCORE,
   PALETTE_DEFAULT_LIMIT,
   PALETTE_MAX_LIMIT,
@@ -719,7 +721,10 @@ export async function paletteSearch(
     }
   }
 
-  // 3. One list: dedupe by id (best score), drop under the floor, best first.
+  // 3. One list: dedupe by id (best score), drop under the floor, bigger
+  // objects first (project, space, goal, then the rest: `comparePaletteRows`),
+  // best score first inside a tier. `top` is the first of that order, still
+  // pinned only from `PALETTE_TOP_FLOOR` up.
   const byId = new Map<string, PaletteRow>();
   for (const row of [...indexSide.rows, ...findSide.rows]) {
     if (!browse && !passesFloor(row.score)) continue;
@@ -727,7 +732,7 @@ export async function paletteSearch(
     if (!had || row.score > had.score) byId.set(row.id, row);
   }
   const rows = [...byId.values()]
-    .sort((a, b) => b.score - a.score)
+    .sort(comparePaletteRows)
     .slice(0, limit);
   const best = rows[0];
   return {
