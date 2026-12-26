@@ -222,7 +222,7 @@ export async function subjectsFromElsewhereWhere(
       entities.workspaceId,
       spaces.map((r) => r.id)
     ),
-    or(kindIsPodWide, wearsASharedRole)
+    kindIsPodWide || wearsASharedRole ? undefined : undefined
   )!;
 }
 
