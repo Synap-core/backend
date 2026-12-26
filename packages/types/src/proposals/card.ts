@@ -141,9 +141,9 @@ function isoOf(v: unknown): string | null {
 }
 
 /**
- * A decider's name as the card may show it: a display name only. The pod's
- * display-name fallback (`displayNameForUser`) answers a nameless person's
- * email, which never reaches a frame.
+ * A decider's name as the card may show it: a display name only. The pod
+ * calls a nameless person "Member" (`displayNameForUser`); a name that IS an
+ * email, typed as one, never reaches a frame.
  */
 function shownName(name: string | null | undefined): string | null {
   const n = str(name);
@@ -203,12 +203,14 @@ export function proposalCardAnswer(
 ): ProposalCardAnswer {
   const p = (row ?? {}) as Record<string, unknown> & {
     request?: { data?: unknown; summary?: string | null } | null;
+    placeDoubles?: readonly unknown[] | null;
   };
   // What the ONE page-only rule reads (`page-only.ts`), off the stored row.
   const facts = {
     proposalType: String(p.proposalType ?? ""),
     targetType: String(p.targetType ?? ""),
     data: p.data,
+    placeDoubles: p.placeDoubles,
   };
   const heading = proposalHeading(
     p as Parameters<typeof proposalHeading>[0],
@@ -236,6 +238,7 @@ const PAGE_ONLY_REASONS = [
   "executable_skill",
   "acts_on_its_own",
   "stepped_review",
+  "doubles_a_place",
 ] as const satisfies readonly PageOnlyReason[];
 const ACTOR_ROLES: readonly ProposalActorRole[] = [
   "agent",

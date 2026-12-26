@@ -1,0 +1,45 @@
+/**
+ * An undo writes on a record like any other change. The right to decide the
+ * request belongs to whoever filed it; a record kept in no space belongs to
+ * somebody, and putting it back is theirs to decide, or a pod admin's.
+ * A status goes back through its own door, which asks the same; a role's own
+ * fields are asked about before this (`roleUndoRefusal`).
+ */
+import { db, inArray } from "@synap/database";
+import { entities } from "@synap/database/schema";
+import { mayDecideOnRecord } from "../../utils/record-write-rule.js";
+import type { ProposalRevertPlan } from "../../routers/proposals/revert.js";
+
+/** The records that were there before the request, which its undo writes on. */
+function recordsPutBack(plan: ProposalRevertPlan): string[] {
+  switch (plan.kind) {
+    case "restore-delete":
+      return [plan.entityId];
+    case "unmerge":
+      return [plan.winnerId, plan.loserId];
+    case "delete-creations":
+      return [
+        ...new Set(
+          plan.propertyDiffs
+            .filter((diff) => !diff.facetId)
+            .map((diff) => diff.entityId)
+        ),
+      ];
+    default:
+      return [];
+  }
+}
+
+export async function assertMayPutRecordsBack(
+  plan: ProposalRevertPlan,
+  userId: string
+): Promise<void> {
+  const ids = recordsPutBack(plan);
+  if (ids.length === 0) return;
+  const rows = await db
+    .select({ userId: entities.userId, workspaceId: entities.workspaceId })
+    .from(entities)
+    .where(inArray(entities.id, ids))
+    .limit(ids.length);
+  for (const row of rows) await mayDecideOnRecord(row, userId, "record.undo");
+}

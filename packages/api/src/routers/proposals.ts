@@ -30,7 +30,12 @@ import { reviewLaterProposalWhere } from "../services/proposals/proposal-fate.js
 import { z } from "zod";
 import { resolveSheetTarget } from "../services/proposal-sheet-target.js";
 import { randomUUID } from "crypto";
-import { router, protectedProcedure, workspaceProcedure } from "../trpc.js";
+import {
+  router,
+  podAdminProcedure,
+  protectedProcedure,
+  workspaceProcedure,
+} from "../trpc.js";
 import type { Context } from "../context.js";
 import { TRPCError } from "@trpc/server";
 import {
@@ -208,6 +213,8 @@ import {
   sessionReadableWhere,
 } from "../access/session-visibility.js";
 import { redactUnreadableSessionTargets } from "../services/proposals/session-content-redaction.js";
+import { placeDoublesOf } from "../services/projects/place-double.js";
+import { roleUndoRefusal } from "../services/proposals/role-content-redaction.js";
 import {
   REVIEW_PACKAGES,
   reviewPackageOfRow,
@@ -232,6 +239,7 @@ import {
   describeRevertTarget,
   revertSkipView,
 } from "../services/proposals/revert-creations.js";
+import { assertMayPutRecordsBack } from "../services/proposals/undo-record-rule.js";
 import {
   mergeMaterializedRecords,
   markOpsReverted,
@@ -886,7 +894,19 @@ async function approveOneOfMany(args: {
     // whose verb the caller sends (`resolutions`) was chosen, so it
     // may pass.
     const resolution = args.resolution;
-    const pageOnly = proposalPageOnlyReason(proposal);
+    // Asked for THIS person: the request itself never says it. Not checked is
+    // not "no twin": this one item waits, and the sentence tells nothing.
+    const placeDoubles = await placeDoublesOf(db, proposal, userId).catch(
+      (err: unknown) => {
+        logger.warn({ err, proposalId }, "batch approve: twin NOT checked");
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This could not be checked just now. Open it to approve it.",
+          cause: { reasonCode: PAGE_ONLY_REASON_CODE },
+        });
+      }
+    );
+    const pageOnly = proposalPageOnlyReason({ ...proposal, placeDoubles });
     // An item that acts on its own may pass when bound to the revision the
     // person saw (session page, "Approve all": decision d3bf0b7b). A twin
     // still waits for the person's choice: that is input, not an approval.
@@ -1810,12 +1830,13 @@ export const proposalsRouter = router({
    * is the SAME canonical value `groups({ status: 'rejected' })` returns, so a
    * mute matches a cluster exactly and stops it surfacing there.
    *
-   * POD-SCOPED (no workspace) — a rejection shape is pod-wide, like the
+   * POD-SCOPED (no workspace), so a pod admin's: it stops surfacing for
+   * everybody. A rejection shape is pod-wide, like the
    * duplicate-cluster recommender. Idempotent: re-muting an already-active
    * fingerprint is a no-op (ON CONFLICT DO NOTHING against the partial unique
    * index). Mirrors the governance-rules door style.
    */
-  muteRejectionCluster: protectedProcedure
+  muteRejectionCluster: podAdminProcedure
     .input(z.object({ fingerprint: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
@@ -1836,7 +1857,7 @@ export const proposalsRouter = router({
    * resurfaces in the rejected-clusters read. Stamps `revoked_at` (never
    * deletes), keeping the audit trail. No-op if nothing is actively muted.
    */
-  unmuteRejectionCluster: protectedProcedure
+  unmuteRejectionCluster: podAdminProcedure
     .input(z.object({ fingerprint: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       requireUserId(ctx.userId);
@@ -3671,9 +3692,12 @@ export const proposalsRouter = router({
   /**
    * Revert an APPROVED / AUTO-APPROVED proposal — the undo half of
    * "reviewable AND reversible". Reads the proposal's own stored data to compute
-   * the inverse (no schema change): a create proposal's materialized entity /
-   * relation / document ids are deleted; update and delete proposals fail loud
-   * (no recoverable before-snapshot). Authority mirrors `approve`.
+   * the inverse (no schema change). A create: the rows it made are retired. A
+   * change to a record or to a role's fields: each field goes back to the value
+   * recorded when it was written, only while it still holds what the change put
+   * there; a field edited since stays and is named in the reply. An entity
+   * delete is restored. What has no such record is refused, with the reason
+   * (`planProposalRevert`). Authority mirrors `approve`.
    */
   revert: protectedProcedure
     .input(
@@ -3795,6 +3819,11 @@ export const proposalsRouter = router({
           message: reviewRefusalMessage(revertReason, "revert"),
         });
       }
+      // To decide here is not to change the role this would write.
+      const roleRefusal = await roleUndoRefusal(proposal.data, userId);
+      if (roleRefusal) {
+        throw new TRPCError({ code: "FORBIDDEN", message: roleRefusal });
+      }
 
       // Reverted → re-propose: the entities are ALREADY un-materialized (this
       // backend's earlier revert, or the OLD backend that stranded the proposal
@@ -3887,6 +3916,8 @@ export const proposalsRouter = router({
             reverted: emptyReverted,
           };
         }
+
+        await assertMayPutRecordsBack(opPlan.plan, userId);
 
         const recordSize = (r: CompleteMaterializedRecord) =>
           (r.entityIds?.length ?? 0) +
@@ -4075,6 +4106,7 @@ export const proposalsRouter = router({
           message: plan.reason,
         });
       }
+      await assertMayPutRecordsBack(plan, userId);
 
       // Build a caller ctx mirroring approve's composite branch. Pod-wide
       // proposals run as owner with no workspace (entities.delete is a

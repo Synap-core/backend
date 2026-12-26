@@ -10,6 +10,7 @@ import {
   deriveGoalCriteria,
   deriveWaitingOn,
   goalAcceptanceRefusal,
+  isPersonsOwnCheck,
   goalInReview,
   mayAcceptGoalCriterion,
   operationPeriodReading,
@@ -493,6 +494,120 @@ describe("deriveGoalCriteria — one mark per criterion", () => {
     expect(later("fail", "judge", true).mark).toBe("not_met");
   });
 
+  describe("a count that could not be made never takes a person's yes back", () => {
+    const NEXT_WEEK = "2026-10-28T10:00:00.000Z";
+    const count = (
+      verdict: "pass" | "fail" | "unmeasured",
+      at: string,
+      why: string | null = null
+    ) => row("invoices", verdict, "capability", at, "measure.check", why);
+    const stateOf = (
+      evaluations: GoalRunFacts["evaluations"],
+      over: { operation?: boolean; accepted?: boolean } = {}
+    ) =>
+      deriveGoalCriteria(
+        [
+          {
+            key: "invoices",
+            statement: "All invoices are paid",
+            check: { kind: "capability" as const },
+            checkKind: "measured",
+            acceptance:
+              over.accepted === false
+                ? null
+                : { decision: "accepted", by: "user-1", at: T1 },
+          },
+        ],
+        [run({ criterionKeys: ["invoices"], evaluations })],
+        { judgeId: "user-1", operation: over.operation ?? false }
+      )[0]!;
+
+    it("the yes stands, the last real count is shown, and why there is none now", () => {
+      expect(
+        stateOf([
+          count("pass", T0, "0 left"),
+          count("unmeasured", T2, "Records not visible"),
+        ])
+      ).toMatchObject({
+        mark: "met",
+        acceptanceState: "accepted",
+        currentValue: "0 left",
+        uncounted: { at: T2, note: "Records not visible", sessionId: "s1" },
+      });
+    });
+
+    it("a clear no before it is not hidden: the check opens, as for the no alone", () => {
+      const no = count("fail", "2026-10-21T12:00:00.000Z", "2 left");
+      for (const rows of [[no], [no, count("unmeasured", T2)]]) {
+        expect(stateOf([count("pass", T0), ...rows])).toMatchObject({
+          mark: "not_met",
+          uncounted: null,
+        });
+      }
+    });
+
+    it("counted again since: nothing more to say", () => {
+      expect(
+        stateOf([
+          count("pass", T0),
+          count("unmeasured", "2026-10-21T12:00:00.000Z"),
+          count("pass", T2, "0 left"),
+        ])
+      ).toMatchObject({ mark: "met", uncounted: null });
+    });
+
+    it("nobody said yes: it is not met, as before", () => {
+      expect(
+        stateOf([count("pass", T0), count("unmeasured", T2)], {
+          accepted: false,
+        })
+      ).toMatchObject({ mark: "not_met", uncounted: null });
+    });
+
+    it("an operation: kept in the week of the yes, anew in the next", () => {
+      const at = (when: string) =>
+        stateOf([count("pass", T0), count("unmeasured", when)], {
+          operation: true,
+        });
+      expect(at(T2)).toMatchObject({ mark: "met", uncounted: { at: T2 } });
+      expect(at(NEXT_WEEK)).toMatchObject({ mark: "not_met", uncounted: null });
+    });
+
+    it("so the goal may still close as met", () => {
+      const s = stateOf([count("pass", T0), count("unmeasured", T2)]);
+      expect(
+        checkTrackClose("completed", { verdict: "met" }, [
+          { key: s.key, mark: s.mark },
+        ])
+      ).toBeNull();
+    });
+  });
+
+  it("a later grade that could not tell takes no yes back, nor hides a fail that did; an operation asks anew", () => {
+    const accepted: GoalCriterionAcceptance = {
+      decision: "accepted",
+      by: "user-1",
+      at: T1,
+    };
+    const claim = row("tone", "pass", "judge", T0, "model-x");
+    const fail = row("tone", "fail", "capability", T2, "measure.check");
+    const cannotTell = (at: string) =>
+      row("tone", "unmeasured", "capability", at, "measure.check");
+    const goal = { ...judged, acceptance: accepted };
+    const marked = (evaluations: ReturnType<typeof row>[], operation = false) =>
+      deriveGoalCriteria([goal], [run({ evaluations })], {
+        judgeId: "user-1",
+        operation,
+      })[0]!.mark;
+    const later = "2026-12-31T08:00:00.000Z";
+    expect(marked([claim, cannotTell(T2)])).toBe("met");
+    // Decided on an outside fact, with no grade before it.
+    expect(marked([cannotTell(T2)])).toBe("met");
+    expect(marked([claim, fail])).toBe("not_met");
+    expect(marked([claim, fail, cannotTell(later)])).toBe("not_met");
+    expect(marked([claim, cannotTell(later)], true)).toBe("not_met");
+  });
+
   it("sent back: stands until a NEWER claim reopens review", () => {
     const back: GoalCriterionAcceptance = {
       decision: "changes_asked",
@@ -628,8 +743,18 @@ describe("goalAcceptanceRefusal — F14, the judge decides about CLAIMS", () => 
     decision: "accepted" | "changes_asked" | "rejected",
     mark: Parameters<typeof goalAcceptanceRefusal>[0]["mark"],
     meaning: Parameters<typeof goalAcceptanceRefusal>[0]["meaning"],
-    note: string | null = null
-  ) => goalAcceptanceRefusal({ decision, mark, meaning, note });
+    note: string | null = null,
+    ownCheck = false,
+    signedIn = true
+  ) =>
+    goalAcceptanceRefusal({
+      decision,
+      mark,
+      meaning,
+      note,
+      ownCheck,
+      signedIn,
+    });
   it("accepting needs a claim — not a criterion nobody worked or already met", () => {
     expect(ask("accepted", "claimed", "judged")).toBeNull();
     expect(ask("accepted", "not_started", "judged")).toMatch(/Nothing claims/);
@@ -644,6 +769,32 @@ describe("goalAcceptanceRefusal — F14, the judge decides about CLAIMS", () => 
       ask("accepted", "not_started", "decided_outside", "Board vote, 3 Oct")
     ).toBeNull();
     expect(ask("accepted", "not_met", "certified", "ISO cert #42")).toBeNull();
+  });
+  it("a person's own check: their word answers it, a note or none, claim or not", () => {
+    for (const mark of ["not_started", "not_met", "under_way"] as const) {
+      expect(ask("accepted", mark, "judged", null, true)).toBeNull();
+    }
+    // By a key of theirs it still waits for a run, and a claim is theirs to take.
+    expect(ask("accepted", "not_started", "judged", null, true, false)).toMatch(
+      /^Nothing claims this criterion yet.+signed in, on the goal's page/
+    );
+    expect(ask("accepted", "claimed", "judged", null, true, false)).toBeNull();
+    // Decided outside: the source is still asked, whoever records it.
+    expect(
+      ask("accepted", "not_started", "decided_outside", null, true)
+    ).toMatch(/source/);
+    expect(ask("accepted", "met", "judged", null, true)).toMatch(/already met/);
+  });
+  it("own is only a check a person grades, and never one of a weekly goal", () => {
+    const own = (kind: "human" | "judge" | "evidence" | "capability") =>
+      isPersonsOwnCheck({ check: { kind } }, "project");
+    expect(own("human")).toBe(true);
+    for (const kind of ["judge", "evidence", "capability"] as const)
+      expect(own(kind), kind).toBe(false);
+    expect(isPersonsOwnCheck({ check: { kind: "human" } }, null)).toBe(true);
+    expect(isPersonsOwnCheck({ check: { kind: "human" } }, "operation")).toBe(
+      false
+    );
   });
   it("sending back needs a note; rejecting stays open", () => {
     expect(ask("changes_asked", "claimed", "judged")).toMatch(/needs a note/);

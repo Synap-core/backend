@@ -50,6 +50,8 @@ import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import {
+  assertMayAddPeople,
+  assertMayGiveOwnerSeat,
   assertMayManageMember,
   assertPodOwnerForPodAdminSpace,
   getPodAdminRole,
@@ -267,6 +269,10 @@ export const inviteProcedures = {
         };
       }
 
+      await assertMayAddPeople({
+        actorId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
       // The pod-admin space: only its owner adds anyone there, and never a
       // second owner (ownership moves only with `changeOwner`; 0528 refuses
       // the row anyway).
@@ -275,6 +281,10 @@ export const inviteProcedures = {
         workspaceId: input.workspaceId,
       });
       if (input.role === "owner") {
+        await assertMayGiveOwnerSeat({
+          actorId: ctx.userId,
+          workspaceId: input.workspaceId,
+        });
         const ws = await db.query.workspaces.findFirst({
           where: eq(workspaces.id, input.workspaceId),
           columns: { systemSlug: true },
@@ -692,18 +702,10 @@ export const inviteProcedures = {
     )
     .mutation(async ({ input, ctx }) => {
       if (input.type === "workspace") {
-        const membership = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.workspaceId, input.workspaceId),
-            eq(workspaceMembers.userId, ctx.userId)
-          ),
+        await assertMayAddPeople({
+          actorId: ctx.userId,
+          workspaceId: input.workspaceId,
         });
-        if (!membership || !["owner", "admin"].includes(membership.role)) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Only owners/admins can invite",
-          });
-        }
         // An invite into the pod-admin space makes a pod admin once
         // accepted: the owner's call alone, as `addMember` (founder,
         // 15 Dec 2026).
@@ -1692,6 +1694,8 @@ export const inviteProcedures = {
         where: eq(users.id, invite.invitedBy),
         columns: { name: true, email: true },
       });
+      // The one place an address stands in for a name to somebody else: the
+      // person invited must recognise who writes to them.
       const inviterName = inviter?.name ?? inviter?.email ?? "A Synap user";
 
       // The token already grants the holder permission to consume this

@@ -39,21 +39,13 @@ export const en = {
   "skills.none": "No skill matches “{query}”.",
   "skills.noneHere": "No skill applies here.",
   "skills.failed": "Couldn’t load the skills.",
-  "skills.partial":
-    "Only the first {count} skills were read, so some may be missing.",
-  "skills.list": "Every skill",
-  "skills.offOne": "is off.",
-  "skills.offMany": "{n} skills are off.",
-  "skills.offWhy":
-    "No agent gets a skill that is off until its space’s owner or a pod admin turns it on.",
+  "skills.noWhen": "No “when” yet",
   readAndTurnOn: "Read and turn on",
   "rules.failed": "Couldn’t load the rules.",
   "rules.empty": "No rules yet",
   "rules.empty.hint":
     "A rule is an always or a never every agent is held to wherever it applies.",
   "rules.write": "Write a rule",
-  "personalities.description":
-    "Ways of working any agent can take on. Never a change of access.",
   "personalities.empty":
     "No personalities yet. A personality is a way of working any agent can take on.",
   "personalities.failed": "Couldn’t load the personalities.",
@@ -64,6 +56,7 @@ export const en = {
   "where.space": "A space",
   "reach.always": "Every turn",
   "reach.fits": "When it fits",
+  "reach.enforced": "Enforced",
   "reach.always.line": "In front of the agent every time. It takes room.",
   "reach.fits.line": "Loaded when the work calls for it.",
   "reach.tooLong.line": "Too long to send every time.",
@@ -196,6 +189,10 @@ export const en = {
   "personality.usedBy": "Agents that hold it",
   "personality.steps": "Playbook steps",
   "personality.default": "Default",
+  "personality.defaultFor": "Default for {names}",
+  "personality.grid": "Personalities by agent",
+  "personality.grid.cell": "{personality}, {agent}: {state}",
+  "personality.grid.open": "What {name} brings",
   "personality.unnamedAgent": "An agent with no name",
   "personality.usageFailed": "Couldn’t read who uses it.",
   // The New forms
@@ -271,21 +268,13 @@ export const fr: Catalog<typeof en> = {
   "skills.none": "Aucune compétence ne correspond à « {query} ».",
   "skills.noneHere": "Aucune compétence ne s’applique ici.",
   "skills.failed": "Impossible de charger les compétences.",
-  "skills.partial":
-    "Seules les {count} premières compétences ont été lues : certaines peuvent manquer.",
-  "skills.list": "Toutes les compétences",
-  "skills.offOne": "est désactivée.",
-  "skills.offMany": "{n} compétences sont désactivées.",
-  "skills.offWhy":
-    "Aucun agent ne reçoit une compétence désactivée tant que le propriétaire de son espace ou un admin du pod ne l’active pas.",
+  "skills.noWhen": "Pas encore de « quand »",
   readAndTurnOn: "Lire et activer",
   "rules.failed": "Impossible de charger les règles.",
   "rules.empty": "Aucune règle pour l’instant",
   "rules.empty.hint":
     "Une règle est un toujours ou un jamais auquel chaque agent est tenu là où elle s’applique.",
   "rules.write": "Écrire une règle",
-  "personalities.description":
-    "Des façons de travailler que tout agent peut adopter. Jamais un changement d’accès.",
   "personalities.empty":
     "Aucune personnalité pour l’instant. Une personnalité est une façon de travailler que tout agent peut adopter.",
   "personalities.failed": "Impossible de charger les personnalités.",
@@ -296,6 +285,7 @@ export const fr: Catalog<typeof en> = {
   "where.space": "Un espace",
   "reach.always": "À chaque tour",
   "reach.fits": "Quand c’est utile",
+  "reach.enforced": "Imposée",
   "reach.always.line": "Devant l’agent à chaque fois. Cela prend de la place.",
   "reach.fits.line": "Chargée quand le travail le demande.",
   "reach.tooLong.line": "Trop longue pour être envoyée à chaque fois.",
@@ -430,6 +420,10 @@ export const fr: Catalog<typeof en> = {
   "personality.usedBy": "Agents qui l’ont",
   "personality.steps": "Étapes de playbook",
   "personality.default": "Par défaut",
+  "personality.defaultFor": "Par défaut pour {names}",
+  "personality.grid": "Personnalités par agent",
+  "personality.grid.cell": "{personality}, {agent} : {state}",
+  "personality.grid.open": "Ce que {name} apporte",
   "personality.unnamedAgent": "Un agent sans nom",
   "personality.usageFailed": "Impossible de lire qui l’utilise.",
   "create.skill.title": "Nouvelle compétence",

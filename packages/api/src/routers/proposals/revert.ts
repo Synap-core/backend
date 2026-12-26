@@ -250,8 +250,9 @@ export function planProposalRevert(
           "Revert of this update is not supported: it changes the entity's kind, scope or linked file, which undo cannot restore.",
       };
     }
+    // A role's fields are recorded the same way (`stampFacetUpdate`).
     const diffs =
-      proposal.targetType === "entity"
+      proposal.targetType === "entity" || proposal.targetType === "facet"
         ? (materialized as CompleteMaterializedRecord | undefined)
             ?.propertyDiffs
         : undefined;

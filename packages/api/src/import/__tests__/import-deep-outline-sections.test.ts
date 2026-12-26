@@ -172,6 +172,7 @@ describe("within a section, a point with signal beats a longer quote", () => {
         title: "Storage nodes moved to a new rack",
         file: "Hashguard.md",
         reason: "section-limit",
+        keptTitle: "Two copies of every file",
       },
     ]);
     // A part of the note is not the note: its description is not the note's.
@@ -186,7 +187,7 @@ describe("within a section, a point with signal beats a longer quote", () => {
     const finding = report.findings.find((f) => f.id === "folded-records");
     expect(finding?.metric).toBe(1);
     expect(finding?.message).toContain(
-      '"Storage nodes moved to a new rack" (Hashguard.md: another record of its section was kept, or its section is too short)'
+      '"Storage nodes moved to a new rack" (Hashguard.md: its section gives one record, and "Two copies of every file" was kept)'
     );
   });
 });

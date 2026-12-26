@@ -1,0 +1,87 @@
+{
+  "proposalType": "capability.install",
+  "targetType": "capability",
+  "targetId": "market:template:finance",
+  "targetName": "Finance",
+  "data": {
+    "slug": "finance",
+    "kind": "template",
+    "targetName": "Finance",
+    "version": "1.4.0",
+    "source": "synap",
+    "listingSha256": null,
+    "installReach": "pod",
+    "params": {},
+    "name": "Finance",
+    "description": "Revenue, invoices and cash flow, in one space.",
+    "sessionSource": "derived"
+  },
+  "review": {
+    "changes": [
+      {
+        "path": "description",
+        "label": "Description",
+        "operation": "update",
+        "after": "Revenue, invoices and cash flow, in one space.",
+        "valueType": "string",
+        "drift": "unknown"
+      },
+      {
+        "path": "kind",
+        "label": "Kind",
+        "operation": "update",
+        "after": "template",
+        "valueType": "string"
+      },
+      {
+        "path": "name",
+        "label": "Name",
+        "operation": "update",
+        "after": "Finance",
+        "valueType": "string"
+      },
+      {
+        "path": "slug",
+        "label": "Slug",
+        "operation": "update",
+        "after": "finance",
+        "valueType": "string"
+      },
+      {
+        "path": "params",
+        "label": "Params",
+        "operation": "update",
+        "after": {},
+        "valueType": "object"
+      },
+      {
+        "path": "version",
+        "label": "Version",
+        "operation": "update",
+        "after": "1.4.0",
+        "valueType": "string"
+      },
+      {
+        "path": "targetName",
+        "label": "TargetName",
+        "operation": "update",
+        "after": "Finance",
+        "valueType": "string"
+      },
+      {
+        "path": "installReach",
+        "label": "InstallReach",
+        "operation": "update",
+        "after": "pod",
+        "valueType": "string"
+      },
+      {
+        "path": "listingSha256",
+        "label": "ListingSha256",
+        "operation": "update",
+        "after": null,
+        "valueType": "null"
+      }
+    ]
+  }
+}

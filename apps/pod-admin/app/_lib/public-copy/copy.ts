@@ -18,7 +18,12 @@ export const en = {
   "page.readOnly":
     "A copy anyone with the link can read. It changes only when its author publishes it again.",
   "page.empty": "This copy has no text.",
-  "page.notText": "This copy is a web page, which can’t be shown here yet.",
+  "page.notText":
+    "This copy is a web page that can’t be shown. Its author can publish it again.",
+  "page.file.pdf": "This copy is a PDF file, which can’t be opened here.",
+  "page.file.docx": "This copy is a Word file, which can’t be opened here.",
+  "page.file.whiteboard":
+    "This copy is a whiteboard, which can’t be opened here.",
   "page.missing.title": "This link doesn’t open a copy",
   "page.missing.body":
     "The link may be mistyped, or its author may have stopped sharing it.",
@@ -39,7 +44,13 @@ export const fr: Catalog<typeof en> = {
     "Une copie que toute personne ayant le lien peut lire. Elle ne change que lorsque son auteur la publie à nouveau.",
   "page.empty": "Cette copie n’a pas de texte.",
   "page.notText":
-    "Cette copie est une page web, qui ne peut pas encore être affichée ici.",
+    "Cette copie est une page web qui ne peut pas être affichée. Son auteur peut la publier à nouveau.",
+  "page.file.pdf":
+    "Cette copie est un fichier PDF, qui ne peut pas être ouvert ici.",
+  "page.file.docx":
+    "Cette copie est un fichier Word, qui ne peut pas être ouvert ici.",
+  "page.file.whiteboard":
+    "Cette copie est un tableau blanc, qui ne peut pas être ouvert ici.",
   "page.missing.title": "Ce lien n’ouvre aucune copie",
   "page.missing.body":
     "Le lien est peut-être mal saisi, ou son auteur a cessé de le partager.",

@@ -225,7 +225,7 @@ export const CreateEntityRequestSchema = z
     workspaceId: uuidQueryParam
       .optional()
       .describe(
-        "Target workspace. Falls back to profile.entityScope and the user's first accessible workspace."
+        "The space to keep the record in. Naming one stores the record in that space, even when its kind is pod-wide (a person, a company). Leave it out and a pod-wide kind is stored pod-wide, any other kind in the user's default space."
       ),
     projectId: z
       .string()

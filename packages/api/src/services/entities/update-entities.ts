@@ -52,6 +52,7 @@ import {
   eq,
   inArray,
   isNull,
+  or,
   entities,
   resolveStatusMoveTarget,
   classifyStatusMove,
@@ -70,6 +71,16 @@ import {
   previewPermissionDecision,
   type PermissionDecisionPreview,
 } from "../../utils/permission-check.js";
+import { isDoNotContactSetWrite } from "../channels/do-not-contact-fields.js";
+import {
+  isCorrection,
+  isOthersUnplacedRecord,
+  ownerDecidesMessage,
+  ownerKeepsMessage,
+  spaceToWorkFrom,
+  workedOnWhere,
+} from "../../utils/record-write-rule.js";
+import { readOnlyRecordReason } from "../../utils/read-only-words.js";
 import { statusMoveActorFor } from "../lifecycle/move-status.js";
 import {
   ownWorkOrganiseForTaskClose,
@@ -216,6 +227,8 @@ interface PlannedItem {
   id: string;
   verdict: UpdateEntitiesVerdict;
   reason?: string;
+  /** Asked through its own door, never in the pack. */
+  alone?: true;
   /** Set for `propose`: what the pack carries. */
   packItem?: UpdatePackItem;
   patch: EntityUpdatePatch;
@@ -274,7 +287,7 @@ export async function updateEntities(
       ...(agentUserId ? { agentUserId } : {}),
       batchId,
     });
-  for (const item of plan.filter((p) => p.verdict === "execute")) {
+  for (const item of plan.filter((p) => p.verdict === "execute" || p.alone)) {
     try {
       const written = await writeThroughDoor(item);
       if (written.status === "proposed" && written.proposalId) {
@@ -341,6 +354,7 @@ async function planItems(
       preview: entities.preview,
       properties: entities.properties,
       type: entities.type,
+      userId: entities.userId,
       workspaceId: entities.workspaceId,
     })
     .from(entities)
@@ -348,7 +362,10 @@ async function planItems(
       and(
         inArray(entities.id, ids),
         isNull(entities.deletedAt),
-        entityWriteVisibleWhere(userId)
+        or(
+          entityWriteVisibleWhere(userId),
+          await workedOnWhere(userId, "record.correct")
+        )
       )
     );
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -377,7 +394,9 @@ async function planItems(
     seen.add(id);
     const row = byId.get(id);
     if (!row) {
-      skip(NOT_WRITABLE);
+      const reason = await readOnlyRecordReason(id, userId);
+      if (reason) planned.push({ id, verdict: "deny", reason, patch });
+      else skip(NOT_WRITABLE);
       continue;
     }
     if (
@@ -454,6 +473,38 @@ async function planItems(
     if (!hasChange(fieldPatch) && !move) {
       skip("Nothing to change");
       continue;
+    }
+
+    // Somebody else's record in no space goes through the update door by
+    // itself: a lead or a client is corrected from a space that uses it, "do
+    // not contact" holds, and anything else is refused in words.
+    if (await isOthersUnplacedRecord(row, userId)) {
+      const corrects = hasChange(fieldPatch);
+      const workedFrom = await spaceToWorkFrom(
+        id,
+        userId,
+        corrects ? "record.correct" : "record.status",
+        ctx.workspaceId ?? null
+      );
+      if (isDoNotContactSetWrite({ id, ...patch })) {
+        planned.push({ id, verdict: "propose", alone: true, patch });
+        continue;
+      }
+      if (workedFrom && isCorrection(fieldPatch)) {
+        planned.push(
+          mover.actor.kind === "agent"
+            ? { id, verdict: "propose", alone: true, patch }
+            : { id, verdict: "execute", patch }
+        );
+        continue;
+      }
+      if (corrects) {
+        const reason = await (
+          workedFrom ? ownerKeepsMessage : ownerDecidesMessage
+        )(row, userId);
+        planned.push({ id, verdict: "deny", reason, patch });
+        continue;
+      }
     }
 
     const governanceWorkspaceId = row.workspaceId ?? ctx.workspaceId ?? null;

@@ -143,6 +143,7 @@ render() { # <dir> <domain> [POD_ADMIN_DOMAIN]
   chmod +x "$1/bin/curl" "$1/bin/docker"
   printf 'KRATOS_WEBHOOK_SECRET=s\nPUBLIC_URL=https://%s\n' "$2" > "$1/deploy/.env"
   [ -n "${3:-}" ] && printf 'POD_ADMIN_DOMAIN=%s\nPOD_ADMIN_URL=https://%s\n' "$3" "$3" >> "$1/deploy/.env"
+  [ -z "${RENDER_ENV:-}" ] || printf '%s\n' "$RENDER_ENV" >> "$1/deploy/.env"
   ( cd "$1/deploy"; PATH="$1/bin:$PATH"; . "$TMP/lib.sh"; generate_kratos_config "$2" ) >"$1/out" 2>"$1/err"
 }
 section() { awk -v s="$2" '$0 ~ "^ *"s":" {p=1; next} p && /^ *[a-z_]+:/ && !/^ *- / {exit} p' "$1"; }
@@ -170,6 +171,18 @@ section "$C" allowed_return_urls | grep -q 'localhost' && bad "pod.synap.live po
 schemes="$(section "$C" allowed_return_urls | grep -vE '^ *- https://' | sed 's/^ *- //')"
 [ "$schemes" = "synap://auth/callback" ] && ok "pod.synap.live pod: the only app return URL is synap://auth/callback" \
   || bad "pod.synap.live pod: app return URLs: $(echo $schemes)"
+
+# A UI lab lists its three preview consoles by name; no other pod has them.
+grep -q 'preview-' "$C" && bad "a pod that is not a lab admits a preview origin" || ok "pod.synap.live pod: no preview origin"
+RENDER_ENV="SYNAP_LAB_POD=1" render "$TMP/lab" alice.pod.synap.live; rc=$?
+B="$TMP/lab/kratos/kratos.yml"
+[ "$rc" = 0 ] && [ -s "$B" ] && ok "lab pod: kratos.yml rendered" || bad "lab render failed: $(cat "$TMP/lab/err")"
+for n in 1 2 3; do
+  section "$B" allowed_origins | grep -qx "        - https://preview-$n.alice.pod.synap.live" \
+    && section "$B" allowed_return_urls | grep -qx "    - https://preview-$n.alice.pod.synap.live/\*" \
+    && ok "lab pod: preview-$n admitted (CORS and return URL)" || bad "lab pod: preview-$n missing"
+done
+grep -q '://\*' "$B" && bad "lab pod: a wildcard host is rendered" || ok "lab pod: no wildcard"
 
 render "$TMP/local" localhost; rc=$?
 L="$TMP/local/kratos/kratos.yml"

@@ -46,6 +46,9 @@ export * from "./action.js";
 export * from "./duplicate-check.js";
 // How a review card reads that answer: the twins, the approve verbs (B2).
 export * from "./duplicate-review.js";
+// A new project that is the twin of a space (or the other way round): what the
+// pod answers the person who looks, and its sentence.
+export * from "./place-double.js";
 // The required-link check's answer (a template's `entityLinks[].required`),
 // persisted on the proposal like `duplicateCheck` + its accessor and sentences.
 export * from "./required-links.js";
@@ -616,6 +619,8 @@ export interface ProposalReviewGraph {
     sessionRef?: string;
     sessionId?: string;
     expectedLabel?: string;
+    /** Where it goes and who reads it (`planDocumentHomeLine`). */
+    storedIn?: string;
   }>;
   /**
    * EVERY session↔session edge — a session's `parentRef` / `blockedByRefs` and
@@ -1571,6 +1576,31 @@ export interface CompositeCreateDocumentOp {
   sessionId?: string;
   /** The declared output slot of that session this document claims (as `synap_create_document`). */
   expectedLabel?: string;
+  /**
+   * Where an agent's document of a named session goes when the plan names no
+   * space. Set by the pod at propose/revise time, shown on the card, and what
+   * the approval applies.
+   */
+  home?: PlanDocumentHome;
+}
+
+/** The space a plan's document goes to; none = the person alone reads it. */
+export interface PlanDocumentHome {
+  workspaceId: string | null;
+  /** The space's name, and whether everyone on the pod reads what it holds. */
+  space?: string;
+  openToPod?: boolean;
+}
+
+/** Where a plan's document goes and who reads it, as the reviewer sees it. */
+export function planDocumentHomeLine(
+  home: PlanDocumentHome | undefined
+): string | null {
+  if (!home) return null;
+  if (!home.workspaceId || !home.space) return "Kept for you alone";
+  return `${home.space}: everyone ${
+    home.openToPod ? "on this pod" : "in that space"
+  } can read it`;
 }
 
 /** The pod's evidence verdict on a `create_project` step, stamped at propose/revise time. */
