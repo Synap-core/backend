@@ -63,6 +63,11 @@ export async function whyNotCountedYet(p: {
     counts(r.status, p.column, p.columns);
   const known = outside.filter(counted);
   const hidden = unseen.filter(counted).length;
+  // A job out of the reader's sight: what belongs to it cannot be known, so any
+  // number may be missing, and what is known of is not all of it.
+  const notAllSeen =
+    "Not all of it can be seen: something of this goal's job may be missing that the owner of this run may not read.";
+  if (jobUnseen) return p.moreCouldChange ? notAllSeen : null;
   // Any number of them may be filed in the end, not only all at once.
   const turns = (from: number, more: number): boolean => {
     for (let n = 1; n <= more; n++)
@@ -75,9 +80,5 @@ export async function whyNotCountedYet(p: {
       ? `Cannot be counted yet: what is still missing in this goal's project (kind: ${noun}) waits for a yes to its filing.`
       : `Cannot be counted yet: not every ${noun} of this job is filed in this goal's project. File what is missing into it, and the check counts it.`;
   }
-  // A job out of the reader's sight: what belongs to it cannot be known, so any
-  // number may be missing.
-  return turns(known.length, hidden) || (jobUnseen && p.moreCouldChange)
-    ? `Not all of it can be seen: something of this goal's job may be missing that the owner of this run may not read.`
-    : null;
+  return turns(known.length, hidden) ? notAllSeen : null;
 }
