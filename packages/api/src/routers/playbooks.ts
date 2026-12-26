@@ -376,7 +376,6 @@ async function keptElsewhere(
   userId: string,
   playbook: Pick<Playbook, "workspaceId"> | undefined
 ): Promise<string | null> {
-  if (spacesWithinRequestGrant([record.workspaceId!]).length === 0) return null;
   const [space] = await database
     .select({
       id: workspaces.id,
@@ -392,7 +391,7 @@ async function keptElsewhere(
     );
   if (!space) return null;
   const why = `${record.title?.trim() ? `"${record.title.trim()}"` : "This record"} is kept in the space "${space.name}", so it can’t be used in this space.`;
-  if (!playbook || space.archivedAt) return why;
+  if (!playbook) return why;
   const writes = (workspaceId: string) =>
     assertWorkspaceWrite(database, userId, { workspaceId }).then(
       () => true,
