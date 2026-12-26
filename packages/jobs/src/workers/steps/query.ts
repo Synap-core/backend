@@ -158,10 +158,8 @@ export async function countNotListed(
  * `entity.query` and views use: a slug that names a ROLE (`proof-point`)
  * selects the entities wearing it (facet-EXISTS), a kind keeps the plain
  * `entities.type` match; a role category selects every entity wearing any
- * role tagged with it. Until 2026-10-28 the step matched `entities.type`
- * only, so a role could never be queried: the weekly announcement flow
- * (automation bdb99e5d, `roleCategory: announcement-material`) failed on its
- * first step and never drafted a post (finding 1c2dfe3d).
+ * role tagged with it. Matching `entities.type` alone would never find a role
+ * (finding 1c2dfe3d).
  */
 export async function executeQueryStep(
   data: QueryStepData,

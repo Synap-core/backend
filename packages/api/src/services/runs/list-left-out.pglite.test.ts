@@ -1,8 +1,7 @@
 /**
- * A rule that lists clients found none, because they are kept in another
- * space, and ended as "completed" (finding d84fe7b7). Now the run says it had
- * nothing to work on, and tells the rule's owner, nobody else, how many more
- * they may read were not looked at.
+ * A rule that lists records looks in its own space. When it finds none, the run
+ * says it had nothing to work on, and tells the rule's owner, nobody else, how
+ * many more they may read were not looked at (finding d84fe7b7).
  *
  * Real: the executor (`handleAutomationExecute`), the list step and its count,
  * and the one door for a run's content (`readRunContent`), on PGlite. Stubbed:
@@ -263,7 +262,7 @@ describe("a list that leaves records out", () => {
     expect((await read(COLLEAGUE, run)).all).not.toMatch(/notListed/);
   });
 
-  // How "Daily client briefing" and "Pick up handed-off clients" list theirs.
+  // How a rule lists the records that wear a role.
   it("the same with the tool that lists records, by a role", async () => {
     const tool = { profileSlug: "client", scope: "pod", limit: "100" };
     const before = await read(ME, await fire(undefined, tool));

@@ -1,12 +1,11 @@
 /**
  * A capture writes what its kind takes and SAYS what it could not write.
  *
- * One refused value (a status that does not exist) used to cost the record
- * every typed field: the retry went without all of them, and the reply said
- * `propertiesDropped: true` and nothing else (finding f1fb71bc). Now the retry
- * goes without the refused values alone, and the reply carries each of them as
- * it was sent, with the reason (for a closed set, the options it takes), so
- * the caller can correct it and send it again.
+ * One refused value (a status that does not exist) must not cost the record its
+ * other typed fields. The retry goes without the refused values alone, and the
+ * reply carries each of them as it was sent, with the reason (for a closed set,
+ * the options it takes), so the caller can correct it and send it again
+ * (finding f1fb71bc).
  */
 import { TRPCError } from "@trpc/server";
 import { PropertyValidationError } from "@synap/database";
