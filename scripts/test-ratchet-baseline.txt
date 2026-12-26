@@ -14,7 +14,7 @@
 apps/pod-admin/__tripwires__/landing-destinations.test.ts | infra | sibling-repo | landing checkout absent in CI; alone in its file so it excuses no other rule
 packages/api/src/__tripwires__/property-label-mirror-drift.test.ts | infra | sibling-repo | synap-app checked out but its deps do not resolve (@synap-core/types/vocabulary)
 packages/api/src/services/discover/space-brief.templates.test.ts | infra | sibling-repo | synap-app checked out but its deps do not resolve (@synap-core/types/automations)
-packages/api/src/services/intake/__tests__/capture-clarification-serialisers.test.ts | infra | sibling-repo | synap-app checked out but its deps do not resolve (@synap-core/types/capture)
+packages/api/src/services/intake/__tests__/capture-clarification-client.test.ts | infra | sibling-repo | synap-app checked out but its deps do not resolve (@synap-core/types/vault)
 packages/jobs/src/__tripwires__/relay-templates-match-runtime.tripwire.test.ts | infra | sibling-repo | relay-app checkout absent in CI
 packages/jobs/src/workers/__tests__/bookmark-enrichment-flow.test.ts | infra | sibling-repo | synap-cli checkout absent in CI
 packages/test-e2e/src/core-flows.test.ts | e2e | live-service | needs the AI service and workers the job does not boot
@@ -22,5 +22,5 @@ packages/test-e2e/src/crud/workspaces.test.ts | e2e | unknown | Unable to transf
 packages/test-e2e/src/executor-flows.test.ts | e2e | unknown | drizzle-orm does not resolve from packages/test-e2e
 packages/test-e2e/src/hub-protocol-e2e.test.ts | e2e | unknown | suite-level failure
 packages/test-e2e/src/validation-flows.test.ts | e2e | unknown | Unable to transform response from server
-packages/types/src/automations/sentence.test.ts | infra | sibling-repo | browser checkout absent in CI
-packages/types/src/renderables/chart-shapers.one-copy.test.ts | infra | sibling-repo | browser checkout absent in CI
+packages/types/src/automations/sentence.editors.test.ts | infra | sibling-repo | browser checkout absent in CI
+packages/types/src/renderables/chart-shapers.scan-roots.test.ts | infra | sibling-repo | browser and relay-app checkouts absent in CI

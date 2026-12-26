@@ -1,0 +1,4 @@
+{
+  "besideInCi": ["synap-backend/packages", "synap-app/packages"],
+  "absentInCi": ["browser/electron", "relay-app/src"]
+}

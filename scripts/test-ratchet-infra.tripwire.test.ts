@@ -448,6 +448,9 @@ describe("test-ratchet-infra: the judge's reports directory", () => {
         "classify",
         `--from=${RED}`,
         `--root=${CI_ROOT}`,
+        // The list the recorded run was judged under, never today's: a line
+        // that moves on the live list must not change this run's verdict.
+        `--baseline=${join(FIX, "baseline-960a8ff68.txt")}`,
       ],
       {
         env: {

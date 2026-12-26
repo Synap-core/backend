@@ -6,9 +6,10 @@
  * Two layers:
  *  1. PINNED outputs — always run; this is what the pod guarantees.
  *  2. SAMENESS against the client source, when the monorepo checkout has it
- *     (`followup.ts` for `chipToContext`, `clarification.ts` for
- *     `formValuesToContext` + `answerContextWithQuestion`). A missing file is a
- *     visible skip, never a silent pass.
+ *     (`followup.ts` for `chipToContext`). A missing file is a visible skip,
+ *     never a silent pass. `formValuesToContext` and
+ *     `answerContextWithQuestion` are compared in
+ *     `capture-clarification-client.test.ts`.
  *
  * Every `.map` uses an explicit lambda: `.map(fn)` passes the array INDEX as
  * the second argument, which would silently feed a "question" of `1`.
@@ -28,6 +29,7 @@ import {
   chipToContext,
   formValuesToContext,
 } from "../capture-clarification.js";
+import { FORMS, QUESTION_ROWS } from "./capture-clarification.rows.js";
 
 const PIPELINE_SRC = resolve(
   __dirname,
@@ -73,36 +75,6 @@ const CHIPS = [
     action: "link_entity" as const,
     description: "  ",
   },
-];
-
-const FORMS: Array<Record<string, unknown>> = [
-  { dueDate: "2026-09-20", empty: "", nothing: null, missing: undefined },
-  { tags: ["q3", "sales"], owner: { id: "u1" }, count: 0, done: false },
-  {},
-  // A typed key must never reach the model's context.
-  { name: "Acme", apiKey: { kind: "new", value: "sk-live-abc123" } },
-  // An `existing` ref is a pointer, not a credential — passes through. This row
-  // separates "redact any object" from "redact only a NEW secret".
-  { apiKey: { kind: "existing", ref: "vault://abc" } },
-  // `kind:"new"` with a non-string value is not the secret shape (the predicate
-  // requires a string) — passes through, exactly as the client mirror does.
-  { odd: { kind: "new", value: 5 } },
-];
-
-const QUESTION_ROWS: Array<[string | undefined | null, string]> = [
-  [undefined, "Answer: X (confirm)"],
-  [null, "b"],
-  ["   ", "b"],
-  [
-    "Which Alice?",
-    "Answer: Alice (link_entity, entityId=e-1) — Links to Alice at Acme",
-  ],
-  ["Q?", ""],
-  ["  Padded?  ", "body"],
-  // L2's client-side pins, mirrored.
-  [" Which? ", "b"],
-  ["", "Answer: X (confirm)"],
-  ["\n", "Answer: X (confirm)"],
 ];
 
 describe("pinned outputs", () => {
@@ -171,11 +143,10 @@ describe("pinned outputs", () => {
 describe("sameness with @synap-core/capture-pipeline", () => {
   // Skip ONLY when the synap-app repo is absent. A moved file with the repo
   // present must fail at the import below, not skip: the 2026-10 layer move
-  // put followup.ts / clarification.ts in the hooks layer (headless holds the
+  // put followup.ts in the hooks layer (headless holds the
   // rest of capture-pipeline), and a file-existence skip would have hidden it.
   const appBeside = existsSync(resolve(PIPELINE_SRC, "../../../.."));
   const followup = resolve(PIPELINE_SRC, "followup.ts");
-  const clarification = resolve(PIPELINE_SRC, "clarification.ts");
 
   it.skipIf(!appBeside)("chipToContext matches followup.ts", async () => {
     const client = (await import(followup)) as {
@@ -185,33 +156,4 @@ describe("sameness with @synap-core/capture-pipeline", () => {
       CHIPS.map((c) => chipToContext(c))
     );
   });
-
-  it.skipIf(!appBeside)(
-    "formValuesToContext matches clarification.ts (L2)",
-    async () => {
-      const client = (await import(clarification)) as {
-        formValuesToContext?: typeof formValuesToContext;
-      };
-      expect(typeof client.formValuesToContext).toBe("function");
-      expect(FORMS.map((f) => client.formValuesToContext!(f))).toEqual(
-        FORMS.map((f) => formValuesToContext(f))
-      );
-    }
-  );
-
-  it.skipIf(!appBeside)(
-    "answerContextWithQuestion matches clarification.ts (L2, lane LB)",
-    async () => {
-      const client = (await import(clarification)) as {
-        answerContextWithQuestion?: typeof answerContextWithQuestion;
-      };
-      expect(
-        typeof client.answerContextWithQuestion,
-        "L2 has not landed answerContextWithQuestion yet"
-      ).toBe("function");
-      expect(
-        QUESTION_ROWS.map(([q, b]) => client.answerContextWithQuestion!(q, b))
-      ).toEqual(QUESTION_ROWS.map(([q, b]) => answerContextWithQuestion(q, b)));
-    }
-  );
 });
