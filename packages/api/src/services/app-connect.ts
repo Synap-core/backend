@@ -2531,6 +2531,19 @@ export async function signOutAppEverywhere(args: {
 }
 
 /**
+ * Delete the webhook subscriptions held by any key of an app, live or dead:
+ * delivery already stops with the keys, and a row left behind would come back
+ * on the next key of a re-consent (`moveSlotWebhooks`).
+ */
+async function deleteAppWebhooks(publicId: string): Promise<void> {
+  const keyIds = await new AppRepository(db).keyIdsFor(publicId);
+  if (keyIds.length === 0) return;
+  await db
+    .delete(webhookSubscriptions)
+    .where(inArray(webhookSubscriptions.apiKeyId, keyIds));
+}
+
+/**
  * Revoke an app: its keys and grants stop at once, a request still waiting
  * for review is withdrawn (it leaves the bell and every queue), and the app is
  * soft-revoked.
@@ -2573,20 +2586,9 @@ export async function revokeApp(args: {
       emitProposalReviewed(id, null, "withdrawn", args.ownerUserId);
     }
   }
-  // Its webhook subscriptions go with it: delivery already stops with the
-  // keys, and a key-bound row left behind would come back on the next key of
-  // a re-consent (`moveSlotWebhooks`).
-  const keyIds = await repo.keyIdsFor(found.app.publicId);
-  if (keyIds.length > 0) {
-    await db
-      .delete(webhookSubscriptions)
-      .where(inArray(webhookSubscriptions.apiKeyId, keyIds));
-  }
-  const revokedKeys = await revokeAppKeys(
-    found,
-    args.ownerUserId,
-    `App revoked: ${found.app.name}`
-  );
+  const reason = `App revoked: ${found.app.name}`;
+  await deleteAppWebhooks(found.app.publicId);
+  const revokedKeys = await revokeAppKeys(found, args.ownerUserId, reason);
   // Its write mode goes back to where every new connection starts (F6):
   // ask-first, or the pod's own on an optimistic pod (`newAgentPostureForPod`).
   if (found.app.agentUserId) {
@@ -2598,12 +2600,15 @@ export async function revokeApp(args: {
     });
   }
   await repo.revoke(found.app.id);
-  // Once more, now that the row is revoked: a sign-in approved AND finished
-  // since the first pass started a family, and reconnecting the app would
-  // bring it back to life (0586). `startRefreshFamily` refuses a revoked
-  // connection under the same lock, so none can start after this.
+  // Once more, now that the row is revoked and nothing can start on it
+  // (`startRefreshFamily`, `loadAppOAuthConnection`): a sign-in or a refresh
+  // that was minting during the first pass may have left a family, an active
+  // key, or the webhooks it moved onto that key. Connecting the app again
+  // revives this same row, and them with it (0586).
   if (found.app.mode === "oauth") {
     await revokeConnectionRefreshTokens(found.app.id);
+    await deleteAppWebhooks(found.app.publicId);
+    await revokeAppKeys(found, args.ownerUserId, reason);
   }
   await recordAppEvent(found, args.ownerUserId, APP_EVENT_ACTIONS.revoked, {
     revokedKeys,

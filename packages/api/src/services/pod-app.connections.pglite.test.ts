@@ -138,7 +138,7 @@ import type {
   HubVariables,
 } from "../routers/hub-protocol/rest/_shared.js";
 import { apiKeyService } from "./api-keys.js";
-import { podAppViews } from "./app-connect.js";
+import { mintAppOAuthAccessKey, podAppViews } from "./app-connect.js";
 import { invalidatePresenceMode } from "./presence/mode.js";
 import {
   PRESENCE_REQUIRED,
@@ -829,6 +829,76 @@ describe("B — one person signed in to an app from two browsers (0586)", () => 
       expect(await valid(browser.access)).toBe(false);
       expect((await refresh(browser.refresh)).body.error).toBe("invalid_grant");
     }
+  });
+
+  it("a key minted while the app is being removed, and a webhook moved onto it, do not come back when it is connected again", async () => {
+    const a = await connect(TWO);
+    const created = await createWebhook(
+      a.access,
+      "https://studio.example.com/api/synap/webhook"
+    );
+    const { id: hookId } = (await created.json()) as { id: string };
+    const app = await connection();
+    const slot = oauthKeyInstanceId(STUDIO, OWNER);
+    const mint = async () => {
+      const minted = await mintAppOAuthAccessKey({
+        appId: app.id,
+        ownerUserId: OWNER,
+        oauthClientId: STUDIO,
+        instanceId: slot,
+        familyId: randomUUID(),
+        isNew: true,
+      });
+      return minted;
+    };
+    // The two moments an exchange can mint in, inside the removal's own steps.
+    // 1. Right after the keys whose webhooks go were read: the mint moves the
+    //    webhook onto a key that read does not name.
+    const keyIdsFor = AppRepository.prototype.keyIdsFor;
+    let movedTo: string | null = null;
+    const reads = vi
+      .spyOn(AppRepository.prototype, "keyIdsFor")
+      .mockImplementationOnce(async function (this: AppRepository, publicId) {
+        const ids = await keyIdsFor.call(this, publicId);
+        movedTo = (await mint()).keyId;
+        const [hook] = await q<{ api_key_id: string }>(
+          `select api_key_id from webhook_subscriptions where id = $1`,
+          [hookId]
+        );
+        expect(hook!.api_key_id).toBe(movedTo);
+        expect(ids).not.toContain(movedTo);
+        return ids;
+      });
+    // 2. After the keys were revoked, before the app itself is.
+    const revoke = AppRepository.prototype.revoke;
+    let late: string | null = null;
+    const ends = vi
+      .spyOn(AppRepository.prototype, "revoke")
+      .mockImplementationOnce(async function (this: AppRepository, appId) {
+        late = (await mint()).accessToken;
+        expect(await valid(late)).toBe(true);
+        return revoke.call(this, appId);
+      });
+    try {
+      await caller(OWNER).revoke({ publicId: app.public_id });
+    } finally {
+      reads.mockRestore();
+      ends.mockRestore();
+    }
+    expect(movedTo).not.toBeNull();
+    expect(late).not.toBeNull();
+
+    const again = await connect(TWO);
+    expect(await valid(late!)).toBe(false);
+    expect(
+      await q(
+        `select id from api_keys where instance_id = $1 and is_active = true`,
+        [slot]
+      )
+    ).toEqual([{ id: await keyIdOf(again.access) }]);
+    expect(
+      await q(`select id from webhook_subscriptions where id = $1`, [hookId])
+    ).toEqual([]);
   });
 
   it("the app's webhook survives the sign-out of the browser holding it, and any browser manages it", async () => {
