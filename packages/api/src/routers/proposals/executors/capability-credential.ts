@@ -1,21 +1,11 @@
 import { TRPCError } from "@trpc/server";
-import {
-  db,
-  proposals,
-  and,
-  eq,
-  isNull,
-  transitionProposal,
-  decryptServerSide,
-} from "@synap/database";
-import {
-  ProposalStatus,
-  secrets,
-  secretAuditLog,
-} from "@synap/database/schema";
+import { db, proposals, eq, transitionProposal } from "@synap/database";
+import { ProposalStatus } from "@synap/database/schema";
 import type { Context } from "../../../context.js";
 import {
   addCredentialWithKeyUse,
+  consumeCopiedSecret,
+  readHandedOverKey,
   removeCredential,
   updateCredential,
 } from "../../../services/capabilities/capability-connections.js";
@@ -48,33 +38,15 @@ async function handedOverKey(args: {
         "Add the new key on this request, then approve. Nothing was changed.",
     });
   }
-  const [source] = await db
-    .select()
-    .from(secrets)
-    .where(and(eq(secrets.id, secretId), isNull(secrets.deletedAt)))
-    .limit(1);
-  if (
-    !source ||
-    source.userId !== approverId ||
-    source.encryptionMode !== "server"
-  ) {
+  const key = await readHandedOverKey({ secretId, ownerUserId: approverId });
+  if (!key) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
         "The key added on this request is not one of yours that the pod can read. Add it again, then approve. Nothing was changed.",
     });
   }
-  return {
-    id: source.id,
-    value: decryptServerSide(
-      {
-        encryptedData: source.encryptedData,
-        iv: source.iv,
-        authTag: source.authTag,
-      },
-      { column: "secrets.encrypted_data", rowId: source.id }
-    ),
-  };
+  return key;
 }
 
 /** Apply an agent's credential request (add or change) as the approver. */
@@ -153,23 +125,11 @@ async function applyCredentialRequest({
   // A key typed on the request existed only to get here: leave one secret.
   // A secret the person already had is theirs and stays.
   if (key && request.newKeyIsNew && key.id !== writtenId) {
-    await db
-      .update(secrets)
-      .set({
-        deletedAt: new Date(),
-        deletedBy: userId,
-        updatedAt: new Date(),
-      })
-      .where(eq(secrets.id, key.id));
-    await db.insert(secretAuditLog).values({
+    await consumeCopiedSecret({
       secretId: key.id,
-      userId,
-      action: "deleted",
-      metadata: {
-        via: "capability-connections",
-        capabilityId: request.capabilityId,
-        copiedInto: writtenId,
-      },
+      actorUserId: userId,
+      capabilityId: request.capabilityId,
+      copiedInto: writtenId,
     });
   }
 
