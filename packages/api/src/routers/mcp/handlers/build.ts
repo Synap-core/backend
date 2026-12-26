@@ -2246,7 +2246,7 @@ export const buildHandlers = {
       // The schema takes "" names: a blank one is refused here.
       if (types !== null && !types.every((t) => t.trim() !== "")) {
         return toolError(
-          `Tool '${toolName}': agentTypes must be a list of agent type names (e.g. ['code']), or null for every agent.`
+          `Tool '${toolName}': agentTypes must be a list of agent type names (e.g. ['coding-agent'] = every agent that connects and writes code), or null for every agent.`
         );
       }
       patch.agentTypes =

@@ -28,6 +28,7 @@ import {
   ruleOverTierWarning,
   skillCategoryChangeProblem,
 } from "../rules/index.js";
+import { agentTypesWarning } from "../knowhow/agent-type-names.js";
 import { resolveRequiredToolNames } from "./required-tool-names.js";
 import { visibleSkillsWhere } from "./visibility.js";
 
@@ -172,7 +173,10 @@ export async function updateSkillGoverned(input: {
     resultingCategory === RULE_CATEGORY
       ? ruleOverTierWarning(patch.name ?? row.name, patch.body ?? row.body)
       : null;
-  const warnings = overTier ? { warnings: [overTier] } : {};
+  const said = [overTier, await agentTypesWarning(patch.agentTypes)].filter(
+    (w): w is string => w !== null
+  );
+  const warnings = said.length ? { warnings: said } : {};
   if (result.status === "proposed") {
     return {
       status: "proposed",

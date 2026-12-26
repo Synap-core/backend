@@ -504,33 +504,44 @@ async function readTurnRows(
 }
 
 /** What a turn, or a connected agent, takes from the personality it wears. */
-type WornPersonality = {
+export type WornPersonality = {
   slug: string;
   name: string;
   skills: string[];
   instructions: string;
+  contextRefs: { kind: string; id: string }[];
+  toolEmphasis: string[];
 };
 
 /**
- * The personality a turn wears.
- *
- * @param wearer an agent that connects: outside a hand it wears ITS OWN
- *   default personality (`users.agent_role`), or none, never the space's
- *   (founder decision k2-persona-outside-hand, 25 Dec 2026). Null: the turn's
- *   personality, as a chat turn.
+ * Who wears the personality:
+ *   - `agentUserId`: an agent that connects. Outside a hand it wears ITS OWN
+ *     default personality (`users.agent_role`), or none, never the space's
+ *     (founder decision k2-persona-outside-hand, 25 Dec 2026);
+ *   - `worn`: a turn whose door already resolved it (a pick, the channel's),
+ *     or that wears none (a playbook run): nothing is read;
+ *   - null: a chat turn with no pick and no channel.
  */
+export type PersonalityWearer =
+  { agentUserId: string } | { worn: WornPersonality | null } | null;
+
+/** The personality a turn wears ({@link PersonalityWearer}). */
 async function readWornPersonality(
   personUserId: string,
   workspaceId: string | null,
-  wearer: { agentUserId: string } | null
+  wearer: PersonalityWearer
 ): Promise<{
   personality: WornPersonality | null;
   unavailable: AgentReach["unavailable"];
+  missingPersonality?: string;
 }> {
+  if (wearer && "worn" in wearer)
+    return { personality: wearer.worn, unavailable: [] };
   try {
     const { resolveTurnPersonality, agentDefaultPersonality } =
       await import("../personalities/personalities.js");
     let worn: WornPersonality | null;
+    let missing: string | undefined;
     if (wearer) {
       worn = await agentDefaultPersonality(wearer.agentUserId, personUserId);
     } else {
@@ -539,6 +550,7 @@ async function readWornPersonality(
         workspaceId,
       });
       worn = res.ok ? res.personality : null;
+      missing = res.ok ? res.missing : undefined;
     }
     return {
       personality: worn
@@ -547,9 +559,12 @@ async function readWornPersonality(
             name: worn.name,
             skills: worn.skills,
             instructions: worn.instructions,
+            contextRefs: worn.contextRefs,
+            toolEmphasis: worn.toolEmphasis,
           }
         : null,
       unavailable: [],
+      ...(missing ? { missingPersonality: missing } : {}),
     };
   } catch {
     return { personality: null, unavailable: ["personality"] };
@@ -564,13 +579,15 @@ async function readWornPersonality(
 export async function readTurnInputs(
   personUserId: string,
   workspaceId: string | null,
-  wearer: { agentUserId: string } | null = null,
+  wearer: PersonalityWearer = null,
   turnRows?: ReturnType<typeof readTurnRows>
 ): Promise<{
   rows: ReachRow[];
   spaceAlwaysSlugs: string[];
   personality: WornPersonality | null;
   unavailable: AgentReach["unavailable"];
+  /** A chosen personality the person can no longer wear: read, and not found. */
+  missingPersonality?: string;
 }> {
   const [turn, worn] = await Promise.all([
     turnRows ?? readTurnRows(personUserId, workspaceId),
@@ -581,6 +598,9 @@ export async function readTurnInputs(
     spaceAlwaysSlugs: turn.spaceAlwaysSlugs,
     personality: worn.personality,
     unavailable: [...turn.unavailable, ...worn.unavailable],
+    ...(worn.missingPersonality
+      ? { missingPersonality: worn.missingPersonality }
+      : {}),
   };
 }
 

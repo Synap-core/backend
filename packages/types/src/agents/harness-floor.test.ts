@@ -12,6 +12,8 @@
  *    name in {@link NOT_IN_THE_CATALOG_YET} (the exact list the catalog lane
  *    adds to the yaml; this test fails when the yaml gains one, so the list
  *    shrinks with it);
+ *  - `coding`: the catalog's `coding` tag, which the copy does not carry:
+ *    pinned by name in {@link CODING};
  *  - `surface`, `cliTarget`: no template field; the registry's own.
  * The floor's `wake` and `run` are read from the official templates
  * themselves (`officialAgentTemplateOf`), so they have no copy to pin.
@@ -23,7 +25,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { OFFICIAL_AGENT_TEMPLATES } from "../agent-template/official-agents.js";
-import { AGENT_HARNESSES, type AgentHarness } from "./harnesses.js";
+import { AGENT_HARNESSES, writesCode, type AgentHarness } from "./harnesses.js";
 
 const FIELDS = ["launch", "reopen", "doors"] as const;
 type Field = (typeof FIELDS)[number];
@@ -54,6 +56,21 @@ const NOT_IN_THE_CATALOG_YET = [
     "zed",
   ].map((h) => `${h}.doors`),
 ].sort();
+
+/**
+ * The official templates tagged `coding` in synap-app
+ * `packages/workspace-templates/agents/*.agent.yaml` (read 26 Dec 2026). A
+ * rule kept for coding agents reaches these, and misses every other known one.
+ */
+const CODING = [
+  "claude-code",
+  "codex",
+  "cursor",
+  "opencode",
+  "vscode",
+  "windsurf",
+  "zed",
+];
 
 /** A floor row's field as template data (a reopen's pattern as its string). */
 function floorValue(row: AgentHarness, field: Field): unknown {
@@ -92,6 +109,30 @@ describe("the harness floor is what the official templates say", () => {
       }
     }
   );
+
+  it("the programs that write code are the catalog's, by name", () => {
+    expect(
+      rows
+        .filter((r) => r.coding)
+        .map((r) => r.slug)
+        .sort()
+    ).toEqual(CODING);
+  });
+
+  it("writesCode: yes, no, or cannot tell; a template's alias counts", () => {
+    expect(writesCode("codex")).toBe(true);
+    expect(writesCode("hermes")).toBe(false);
+    for (const unknown of ["generic", "claude-web-direct", "my-bot", null])
+      expect(writesCode(unknown), String(unknown)).toBeNull();
+    const installed = [
+      { slug: "cc", name: "CC", harness: "claude-code", aliases: ["cc-work"] },
+      { slug: "h", name: "H", harness: "hermes", aliases: ["my-hermes"] },
+      { slug: "new", name: "New", harness: "brand-new" },
+    ];
+    expect(writesCode("cc-work", installed)).toBe(true);
+    expect(writesCode("my-hermes", installed)).toBe(false);
+    expect(writesCode("brand-new", installed)).toBeNull();
+  });
 
   it("every field the yaml lack is listed, and only those", () => {
     const missing = OFFICIAL_AGENT_TEMPLATES.flatMap((t) => {
