@@ -58,6 +58,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { createCapabilityFromDefinition } from "./create-from-definition.js";
 import { fetchCPCapabilityTemplate } from "./cp-template-client.js";
+import { CATALOG_SOURCE_KEY } from "./container-address.js";
 import { packNeedsSetup } from "./pack-needs-setup.js";
 import { isSetupRequiredLike } from "../proposals/setup-required-error.js";
 
@@ -365,6 +366,24 @@ describe("a template's preview names what needs the person's own account", () =>
       await needs({ definition: VAULT_DEF }, { definition: GOOGLE })
     ).toEqual({ accounts: [], unread: [] });
   });
+
+  // Its key is there too: "nothing is missing" would be the wrong answer.
+  it.each([
+    ["another space", { workspaceId: "ws-2", metadata: null }],
+    [
+      "another catalog",
+      { workspaceId: null, metadata: { [CATALOG_SOURCE_KEY]: "elsewhere" } },
+    ],
+  ])(
+    "one that %s has, so refused here, is not said to be ready",
+    async (_from, row) => {
+      m.selectRows = [row];
+      expect(await needs({ definition: VAULT_DEF })).toEqual({
+        accounts: [],
+        unread: ["Acme"],
+      });
+    }
+  );
 
   it("read by its name from the catalog; one it does not give is said, never left out", async () => {
     vi.mocked(fetchCPCapabilityTemplate).mockImplementation(

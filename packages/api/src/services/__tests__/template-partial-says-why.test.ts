@@ -153,6 +153,10 @@ describe("an extension: is setup all that is left?", () => {
       ],
       // As the person says it, and what several things wait on said once.
       needs: ["Unipile v2 API key", "Google"],
+      accounts: [
+        { key: "unipile-linkedin", need: "Unipile v2 API key" },
+        { key: "nango-google", need: "Google" },
+      ],
     });
     // Something else that needs it finds it there, and leaves it alone.
     expect(isFinishedHere(state, "ext")).toBe(true);

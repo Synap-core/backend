@@ -2604,6 +2604,13 @@ export async function wouldWaitForSetup(
     workspaceId: at.workspaceId ?? null,
     source: SYNAP_CATALOG,
   });
+  // The install is refused here, so there is nothing to say about its setup.
+  if (home.elsewhere !== undefined || home.otherCatalog) {
+    throw await notInstalledTwiceError(db, home, {
+      name: rawDef.name,
+      userId: at.userId,
+    });
+  }
   const missing = await missingParams(
     rawDef,
     withDeclaredDefaults(rawDef, params),
