@@ -59,6 +59,8 @@ interface KeyRow {
   id: string;
   userId: string;
   instanceId: string | null;
+  keyType?: string;
+  oauthFamilyId?: string;
   status: "valid" | "revoked" | "expired";
 }
 
@@ -309,6 +311,7 @@ const refresh = vi.hoisted(() => ({
   rotate: vi.fn(),
   find: vi.fn(),
   revokeFamily: vi.fn(),
+  revokeSignIn: vi.fn(),
   confirmGrace: vi.fn(),
 }));
 vi.mock("./refresh.js", async () => {
@@ -321,7 +324,7 @@ vi.mock("./refresh.js", async () => {
   }
   return {
     RefreshTokenReuseError,
-    startRefreshFamily: (c: unknown) => refresh.start(c),
+    startRefreshFamily: (c: unknown, opts: unknown) => refresh.start(c, opts),
     redeemRefreshToken: (raw: string, clientId: string) =>
       refresh.redeem(raw, clientId),
     rotateRefreshToken: (prev: unknown, id: string) => refresh.rotate(prev, id),
@@ -331,6 +334,8 @@ vi.mock("./refresh.js", async () => {
     findRefreshToken: (raw: string) => refresh.find(raw),
     revokeRefreshFamily: (t: unknown, reason: string) =>
       refresh.revokeFamily(t, reason),
+    revokeSignInOfKey: (key: unknown, reason: string) =>
+      refresh.revokeSignIn(key, reason),
   };
 });
 
@@ -2081,6 +2086,9 @@ describe("CIMD clients", () => {
       ownerUserId: HUMAN_ID,
       oauthClientId: APP_ID,
       instanceId: `oauth:${APP_ID}:${HUMAN_ID}`,
+      // One more signed-in browser (0586): its own family, new.
+      familyId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      isNew: true,
     });
     // An app gets what it was approved, never mcp.* (I2).
     expect(body.scope).toBe("entity.post.read");
@@ -2171,11 +2179,12 @@ describe("CIMD clients", () => {
     // Flipped on purpose in PB3 (was: no refresh_token): a pod app's code
     // starts a refresh family for its connection.
     expect(body.refresh_token).toBe("RT-1");
-    expect(refresh.start).toHaveBeenCalledWith({
-      clientId: APP_ID,
-      userId: HUMAN_ID,
-      appId: APP_ROW_ID,
-    });
+    // The family its access key was minted for (0586).
+    const [[minted]] = appConnect.mint.mock.calls;
+    expect(refresh.start).toHaveBeenCalledWith(
+      { clientId: APP_ID, userId: HUMAN_ID, appId: APP_ROW_ID },
+      { familyId: minted.familyId }
+    );
   });
 
   it("synap_app.manageUrl is null when POD_ADMIN_URL is unset or invalid; the app id stays", async () => {
@@ -2529,6 +2538,7 @@ describe("CIMD clients", () => {
       ownerUserId: HUMAN_ID,
       oauthClientId: APP_ID,
       instanceId: `oauth:${APP_ID}:${HUMAN_ID}`,
+      familyId: "family-1",
       plainKey: expect.stringMatching(/^derived-key:/),
     });
     const successorId = minted.plainKey.slice("derived-key:".length);
@@ -2631,6 +2641,7 @@ describe("CIMD clients", () => {
       ownerUserId: HUMAN_ID,
       oauthClientId: APP_ID,
       instanceId: `oauth:${APP_ID}:${HUMAN_ID}`,
+      familyId: "family-1",
     });
     expect(refresh.rotate).not.toHaveBeenCalled();
     expect(body.refresh_token).toBe("RT-2");
@@ -2748,6 +2759,43 @@ describe("CIMD clients", () => {
       expect(((await res.json()) as any).error).toBe("unauthorized_client");
     }
     expect(refresh.revokeFamily).not.toHaveBeenCalled();
+  });
+
+  it("/revoke with a pod app's ACCESS key ends its whole sign-in (0586), not only the key", async () => {
+    store.users.set(HUMAN_ID, { id: HUMAN_ID, userType: "human" });
+    store.keys.set("synap_hub_live_PERSONKEY", {
+      id: "person-key-1",
+      userId: HUMAN_ID,
+      instanceId: `oauth:${APP_ID}:${HUMAN_ID}`,
+      keyType: "app_person",
+      oauthFamilyId: "family-1",
+      status: "valid",
+    });
+    refresh.revokeSignIn.mockResolvedValue(true);
+    const res = await revokeToken({
+      token: "synap_hub_live_PERSONKEY",
+      client_id: APP_ID,
+    });
+    expect(res.status).toBe(200);
+    expect(refresh.revokeSignIn).toHaveBeenCalledWith(
+      expect.objectContaining({ oauthFamilyId: "family-1", userId: HUMAN_ID }),
+      expect.any(String)
+    );
+
+    // Its family is gone from the store: the key itself is still retired.
+    refresh.revokeSignIn.mockResolvedValue(false);
+    await revokeToken({ token: "synap_hub_live_PERSONKEY" });
+    expect(store.keys.get("synap_hub_live_PERSONKEY")!.status).toBe("revoked");
+
+    // Another client's: refused, nothing ended.
+    refresh.revokeSignIn.mockClear();
+    store.keys.get("synap_hub_live_PERSONKEY")!.status = "valid";
+    const wrong = await revokeToken({
+      token: "synap_hub_live_PERSONKEY",
+      client_id: "https://other.example.com/c.json",
+    });
+    expect(wrong.status).toBe(400);
+    expect(refresh.revokeSignIn).not.toHaveBeenCalled();
   });
 
   it("/revoke hinted refresh_token but holding an ACCESS key still retires the key (the hint only orders)", async () => {

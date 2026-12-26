@@ -954,10 +954,15 @@ describe("I6 — revocation is immediate", () => {
     expect(await apiKeyService.validateApiKey(token)).toBeNull();
   });
 
-  it("a new token rotates the connection's key: the previous one stops", async () => {
+  // Flipped on purpose in 0586 (was: the previous key stops). Signing in on a
+  // second browser cut the first one off; each browser now holds its own key.
+  it("a sign-in on a second browser gets its own key: the first one still works", async () => {
     const first = await connect([{ permission: READ, workspaceId: BRAND }]);
     const second = await connect([{ permission: READ, workspaceId: BRAND }]);
-    expect(await apiKeyService.validateApiKey(first.token)).toBeNull();
+    expect(second.record.id).not.toBe(first.record.id);
+    expect((await apiKeyService.validateApiKey(first.token))?.id).toBe(
+      first.record.id
+    );
     expect((await apiKeyService.validateApiKey(second.token))?.id).toBe(
       second.record.id
     );

@@ -65,6 +65,9 @@ import {
   setAppSignInPolicy,
   setAppWriteMode,
   appAccessEditor,
+  appSignIns,
+  signOutAppBrowser,
+  signOutAppEverywhere,
   updateAppAccess,
 } from "../services/app-connect.js";
 import {
@@ -391,6 +394,42 @@ export const appsRouter = router({
           actorKeyType: ctx.keyType,
         })
       )
+    ),
+
+  /**
+   * The browsers signed in to a pod app (0586), the most recently active
+   * first. Signing in on one more browser ends none of the others, so this is
+   * where a person sees a sign-in that is not theirs. The owner's own app only.
+   */
+  signIns: protectedProcedure
+    .input(z.object({ publicId: PublicId }))
+    .query(({ ctx, input }) =>
+      appSignIns({ publicId: input.publicId, ownerUserId: ctx.userId })
+    ),
+
+  /** Sign ONE browser out of a pod app: the app and the others stay. */
+  signOutBrowser: credentialProcedure
+    .input(z.object({ publicId: PublicId, signInId: z.string().uuid() }))
+    .mutation(({ ctx, input }) =>
+      signOutAppBrowser({
+        publicId: input.publicId,
+        signInId: input.signInId,
+        ownerUserId: ctx.userId,
+        actorAgentUserId: ctx.agentUserId,
+        actorKeyType: ctx.keyType,
+      })
+    ),
+
+  /** Sign EVERY browser out of a pod app; what it may do is kept. */
+  signOutEverywhere: credentialProcedure
+    .input(z.object({ publicId: PublicId }))
+    .mutation(({ ctx, input }) =>
+      signOutAppEverywhere({
+        publicId: input.publicId,
+        ownerUserId: ctx.userId,
+        actorAgentUserId: ctx.agentUserId,
+        actorKeyType: ctx.keyType,
+      })
     ),
 
   /**

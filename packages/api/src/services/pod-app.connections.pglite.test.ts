@@ -785,6 +785,162 @@ describe("W — a pod app's webhook follows its connection", () => {
   });
 });
 
+describe("B — one person signed in to an app from two browsers (0586)", () => {
+  const TWO: Pair[] = [
+    { permission: READ, workspaceId: BRAND },
+    { permission: READ, workspaceId: SHARED },
+    { permission: CREATE, workspaceId: BRAND },
+  ];
+  // Signed in nowhere before each: the file shares the connection.
+  beforeEach(async () => {
+    await q(`delete from oauth_refresh_tokens`);
+    await q(`delete from api_keys`);
+  });
+
+  it("narrowing the app reaches both browsers' keys, now and at their next refresh", async () => {
+    const a = await connect(TWO);
+    const b = await connect(TWO);
+    const app = await connection();
+    await caller(OWNER).narrow({
+      publicId: app.public_id,
+      approved: [{ permission: READ, workspaceId: BRAND }],
+    });
+    for (const browser of [a, b]) {
+      expect(await valid(browser.access)).toBe(false);
+      const next = await refresh(browser.refresh);
+      expect(next.status).toBe(200);
+      expect(
+        await liveGrantSpaces(await keyIdOf(next.body.access_token))
+      ).toEqual([{ spaces: [BRAND], permissions: [READ] }]);
+    }
+  });
+
+  it("removing the app ends both, and connecting it again brings neither back", async () => {
+    const a = await connect(TWO);
+    const b = await connect(TWO);
+    await caller(OWNER).revoke({ publicId: (await connection()).public_id });
+    for (const browser of [a, b]) {
+      expect(await valid(browser.access)).toBe(false);
+      expect((await refresh(browser.refresh)).body.error).toBe("invalid_grant");
+    }
+    const again = await connect(TWO);
+    expect(await valid(again.access)).toBe(true);
+    for (const browser of [a, b]) {
+      expect(await valid(browser.access)).toBe(false);
+      expect((await refresh(browser.refresh)).body.error).toBe("invalid_grant");
+    }
+  });
+
+  it("the app's webhook survives the sign-out of the browser holding it, and any browser manages it", async () => {
+    const a = await connect(TWO);
+    const b = await connect(TWO);
+    const created = await createWebhook(
+      a.access,
+      "https://studio.example.com/api/synap/webhook"
+    );
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    const holder = async () =>
+      (
+        await q<{ api_key_id: string }>(
+          `select api_key_id from webhook_subscriptions where id = $1`,
+          [id]
+        )
+      )[0]?.api_key_id;
+    expect(await holder()).toBe(await keyIdOf(a.access));
+
+    const hub = hubApp(registerWebhooksRoutes);
+    const listed = await hub.request("/webhooks", {
+      headers: { authorization: `Bearer ${b.access}` },
+    });
+    expect(
+      ((await listed.json()) as Array<{ id: string }>).map((w) => w.id)
+    ).toContain(id);
+    // Another member's connection of the same app never sees it.
+    const member = await connect([{ permission: READ, workspaceId: BRAND }], {
+      userId: MEMBER,
+    });
+    const theirs = await hub.request("/webhooks", {
+      headers: { authorization: `Bearer ${member.access}` },
+    });
+    expect(await theirs.json()).toEqual([]);
+
+    // A signs out: the subscription is B's live key's at once.
+    const app = await connection();
+    const signIns = await caller(OWNER).signIns({ publicId: app.public_id });
+    const [familyOfA] = await q<{ oauth_family_id: string }>(
+      `select oauth_family_id from api_keys where id = $1`,
+      [await keyIdOf(a.access)]
+    );
+    expect(signIns.map((s) => s.id)).toContain(familyOfA!.oauth_family_id);
+    await caller(OWNER).signOutBrowser({
+      publicId: app.public_id,
+      signInId: familyOfA!.oauth_family_id,
+    });
+    expect(await valid(a.access)).toBe(false);
+    expect((await refresh(a.refresh)).body.error).toBe("invalid_grant");
+    const keyOfB = await keyIdOf(b.access);
+    expect(await holder()).toBe(keyOfB);
+    expect(await liveApiKeyIds([keyOfB])).toEqual(new Set([keyOfB]));
+    expect(await caller(OWNER).signIns({ publicId: app.public_id })).toEqual([
+      expect.objectContaining({ signedInAt: expect.any(Date) }),
+    ]);
+  });
+
+  it("sign out everywhere ends every browser and keeps what the app was allowed", async () => {
+    const a = await connect(TWO);
+    const b = await connect(TWO);
+    // A sign-in approved but not redeemed yet.
+    const waiting = await consent(TWO);
+    const app = await connection();
+    await caller(OWNER).signOutEverywhere({ publicId: app.public_id });
+    for (const browser of [a, b]) {
+      expect(await valid(browser.access)).toBe(false);
+      expect((await refresh(browser.refresh)).body.error).toBe("invalid_grant");
+    }
+    expect((await exchange(waiting)).body.error).toBe("invalid_grant");
+    expect(await caller(OWNER).signIns({ publicId: app.public_id })).toEqual(
+      []
+    );
+    const kept = await connection();
+    expect(kept.approved_requests).toEqual(app.approved_requests);
+    expect(kept.approved_requests!.length).toBeGreaterThan(0);
+  });
+
+  it("the doors are the owner's own: another member, an agent, and another app's sign-in are refused", async () => {
+    const mine = await connect(TWO);
+    const notes = await connect([{ permission: READ, workspaceId: BRAND }], {
+      clientId: NOTES,
+      redirectUri: NOTES_CB,
+    });
+    const app = await connection();
+    const publicId = app.public_id;
+    const [mySignIn] = await caller(OWNER).signIns({ publicId });
+    const signInId = mySignIn!.id;
+    await expect(caller(MEMBER).signIns({ publicId })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(
+      caller(MEMBER).signOutBrowser({ publicId, signInId })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      caller(OWNER, SOME_AGENT).signOutBrowser({ publicId, signInId })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      caller(OWNER, SOME_AGENT).signOutEverywhere({ publicId })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // A sign-in of another app of the same person, named on this one.
+    const [other] = await caller(OWNER).signIns({
+      publicId: (await connection(NOTES)).public_id,
+    });
+    await expect(
+      caller(OWNER).signOutBrowser({ publicId, signInId: other!.id })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await valid(mine.access)).toBe(true);
+    expect(await valid(notes.access)).toBe(true);
+  });
+});
+
 describe("M — 'apply automatically' is the owner's, after connecting", () => {
   it("starts off; an agent cannot flip it at the app's door nor the generic one; the owner can; revoke resets it", async () => {
     const { access } = await connect([

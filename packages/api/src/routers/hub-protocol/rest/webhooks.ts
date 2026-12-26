@@ -26,8 +26,11 @@
  * rule above bounds what it receives), but only to a URL on its own site
  * (the origin of its metadata-document client_id), whether its token is its
  * agent's or, since 12 Nov 2026, the person's (the grant names the app). Its subscriptions move to
- * each new access key of its connection (`app-connect` `moveSlotWebhooks`),
- * so they survive the hourly rotation, and revoking the app deletes them.
+ * each new access key of its connection (`app-key-slot` `moveSlotWebhooks`),
+ * so they survive the hourly rotation, and revoking the app deletes them. The
+ * person may be signed in to it from several browsers (0586): the
+ * subscriptions are the CONNECTION's, so a key of any of them lists and
+ * deletes them all, whichever key holds them now.
  */
 
 import {
@@ -36,7 +39,11 @@ import {
   eq,
   and,
   getRequestGrant,
+  inArray,
+  isNotNull,
+  or,
 } from "@synap/database";
+import { APP_PERSON_KEY_TYPE, apiKeys } from "@synap/database/schema";
 import {
   liveApiKeyIds,
   subscriptionKeyLive,
@@ -83,15 +90,62 @@ const WebhookIdParamsSchema = z.object({ id: z.string() });
 
 /**
  * The subscriptions a caller manages (S2): a KEY sees only those it created
- * (`api_key_id`); a session (no key) sees every one of its owner's.
+ * (`api_key_id`), and a pod app's key (it names a sign-in, `oauth_family_id`)
+ * those of its connection: every key of the same person and app. A session
+ * (no key) sees every one of its owner's.
  */
-function ownSubscriptions(userId: string, apiKeyId: string | undefined) {
-  return apiKeyId
-    ? and(
-        eq(webhookSubscriptions.userId, userId),
-        eq(webhookSubscriptions.apiKeyId, apiKeyId)
+function ownSubscriptions(
+  userId: string,
+  apiKeyId: string | undefined,
+  keyType: string | undefined
+) {
+  if (!apiKeyId) return eq(webhookSubscriptions.userId, userId);
+  const own = eq(webhookSubscriptions.apiKeyId, apiKeyId);
+  return and(
+    eq(webhookSubscriptions.userId, userId),
+    keyType === APP_PERSON_KEY_TYPE
+      ? or(
+          own,
+          inArray(
+            webhookSubscriptions.apiKeyId,
+            connectionKeyIds(userId, apiKeyId)
+          )
+        )
+      : own
+  );
+}
+
+/**
+ * The keys of the pod app connection `apiKeyId` belongs to; none for any other
+ * kind of key. Both sides must be this person's `app_person` keys, so no other
+ * key's `instance_id` can ever name a connection.
+ */
+function connectionKeyIds(userId: string, apiKeyId: string) {
+  const mine = and(
+    eq(apiKeys.userId, userId),
+    eq(apiKeys.keyType, APP_PERSON_KEY_TYPE)
+  );
+  return db
+    .select({ id: apiKeys.id })
+    .from(apiKeys)
+    .where(
+      and(
+        mine,
+        inArray(
+          apiKeys.instanceId,
+          db
+            .select({ instanceId: apiKeys.instanceId })
+            .from(apiKeys)
+            .where(
+              and(
+                mine,
+                eq(apiKeys.id, apiKeyId),
+                isNotNull(apiKeys.oauthFamilyId)
+              )
+            )
+        )
       )
-    : eq(webhookSubscriptions.userId, userId);
+    );
 }
 
 export function registerWebhooksRoutes(app: HubHono) {
@@ -244,7 +298,7 @@ export function registerWebhooksRoutes(app: HubHono) {
       const subscriptions = await db.query.webhookSubscriptions.findMany({
         // Delivery targets only: an inbound source (0362) has no url.
         where: and(
-          ownSubscriptions(userId, c.get("apiKeyId")),
+          ownSubscriptions(userId, c.get("apiKeyId"), c.get("keyType")),
           eq(webhookSubscriptions.direction, "outbound")
         ),
         orderBy: (subscriptions, { desc }) => [desc(subscriptions.createdAt)],
@@ -282,7 +336,7 @@ export function registerWebhooksRoutes(app: HubHono) {
       const deleted = await deleteWebhookSubscriptions(
         and(
           eq(webhookSubscriptions.id, id),
-          ownSubscriptions(userId, c.get("apiKeyId"))
+          ownSubscriptions(userId, c.get("apiKeyId"), c.get("keyType"))
         )!
       );
 

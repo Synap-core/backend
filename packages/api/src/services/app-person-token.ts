@@ -135,6 +135,7 @@ import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { isAppPublicId } from "@synap-core/types/membrane";
 
 import { apiKeyService } from "./api-keys.js";
+import { liveFamilyKeysWhere } from "./app-key-slot.js";
 import { attachGrantsOrRevoke } from "./key-grant.js";
 import {
   appApprovalOf,
@@ -313,9 +314,11 @@ export type MintPodAppPersonTokenResult =
  * consented to on the pod's screen. The token: held by the person, no linked
  * user, type `app_person`, the connection's key slot, `expiresAt`, grant =
  * that approval ∩ the person's reach now (`appSignInReach`), `client_id` =
- * the connection's public id. The slot's earlier keys — the person's and,
- * for a connection made before its app was verified, its agent's — are
- * revoked first: one live key per connection. `plainKey` is the refresh
+ * the connection's public id. One live key per SIGN-IN (0586): the earlier key
+ * of the same refresh family (`familyId`, one browser) is revoked first, and
+ * another browser's never is. A key from before 0586 names no family: it goes
+ * at a refresh, not at a new sign-in (`isNewSignIn`). So do the keys of the
+ * agent of a connection made before its app was verified. `plainKey` is the refresh
  * grant's re-derivable key (`successorAccessToken`, refresh.ts), so the
  * reuse grace can hand the same key back.
  */
@@ -324,6 +327,10 @@ export async function mintPodAppPersonToken(args: {
   oauthClientId: string;
   personUserId: string;
   expiresAt: Date;
+  /** The refresh family (one signed-in browser) the key belongs to. */
+  familyId: string;
+  /** The code exchange of a new sign-in: it ends no other sign-in's key. */
+  isNewSignIn: boolean;
   plainKey?: string;
 }): Promise<MintPodAppPersonTokenResult> {
   const person = await db.query.users.findFirst({
@@ -366,17 +373,19 @@ export async function mintPodAppPersonToken(args: {
   const grant = reach.pairs;
 
   const instanceId = personTokenInstanceId(app, person.id);
-  const previous = await db
-    .select({ id: apiKeys.id })
-    .from(apiKeys)
-    .where(
-      and(
-        eq(apiKeys.userId, person.id),
-        eq(apiKeys.keyType, APP_PERSON_KEY_TYPE),
-        eq(apiKeys.instanceId, instanceId),
-        eq(apiKeys.isActive, true)
-      )
-    );
+  // A new sign-in's family has no key yet, and an unmarked key is another
+  // browser's: nothing to replace.
+  const previous = args.isNewSignIn
+    ? []
+    : await db
+        .select({ id: apiKeys.id })
+        .from(apiKeys)
+        .where(
+          liveFamilyKeysWhere(
+            { holderUserId: person.id, instanceId },
+            args.familyId
+          )
+        );
   if (previous.length > 0) {
     const ids = previous.map((k) => k.id);
     await new GrantRepository(db).revokeForKeys(ids, person.id);
@@ -407,6 +416,7 @@ export async function mintPodAppPersonToken(args: {
       linkedUserId: null,
       keyType: APP_PERSON_KEY_TYPE,
       instanceId,
+      oauthFamilyId: args.familyId,
       expiresAt: args.expiresAt,
       description: `Synap app ${app.name} (${app.publicId}) acting as you`,
       ...(args.plainKey ? { plainKey: args.plainKey } : {}),
