@@ -19402,6 +19402,11 @@ export interface CurrentHold extends Required<HoldSubjectRef> {
  */
 export interface EntityPropertyDiff {
 	entityId: string;
+	/**
+	 * The keys are a ROLE's (this `entity_facets` row, worn by `entityId`), not
+	 * the record's own. Such a diff carries properties only.
+	 */
+	facetId?: string;
 	/** Prior value of every changed key that EXISTED before the merge. */
 	before: Record<string, unknown>;
 	/** Value the merge wrote, for every changed key. */
