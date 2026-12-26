@@ -1,8 +1,7 @@
 /**
  * What a reply names when part of the search did not run, read from real
  * tables: the kinds and roles that hold records this caller may read. The case
- * it is for: work in Clients asks for "our offers and our ideal client", the
- * offers and the audience are in Strategy, and the agent said there are none.
+ * it is for: the work is in one space, and what it asks for is in another.
  */
 import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -66,8 +65,8 @@ const KIND = {
   budget: randomUUID(),
 };
 const LEAD = randomUUID();
-const QUESTION =
-  "Nos offres et notre client idéal: quels types, quelle taille?";
+// In another language than the kinds: no word of it names one.
+const QUESTION = "Que vend-on, et à qui?";
 
 const q = async <T = Record<string, unknown>>(sql: string, p?: unknown[]) =>
   (await h.client!.query<T>(sql, p)).rows;
@@ -106,7 +105,11 @@ const say = (more: object = {}) =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
-}, 120_000);
+  // Loaded lazily by the count; a first load takes longer than its time limit.
+  await import("../discover/space-catalog.js");
+  await import("../discover/usage-aggregate.js");
+  await import("../health/metrics/registry.js");
+}, 180_000);
 beforeEach(async () => {
   forgetWhatIsThere();
   await h.client!.exec(
