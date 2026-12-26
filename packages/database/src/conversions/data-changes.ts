@@ -263,8 +263,8 @@ export function describeConversionOp(
         : "Merge duplicate copies of links into one.";
     case "reconcileEntityScope":
       return op.slug
-        ? `Make every "${kind(op.slug)}" visible in all spaces, as its kind says.`
-        : "Make things whose kind is pod-wide visible in all spaces.";
+        ? `Make every "${kind(op.slug)}" pod-wide, as its kind says: its space still reads it, its owner edits it.`
+        : "Make the things of every pod-wide kind pod-wide: their space still reads them, their owner edits them.";
     case "reconcileFacetScope":
       return op.slug
         ? `Make the "${kind(op.slug)}" role visible in all spaces.`
