@@ -205,6 +205,11 @@ beforeAll(async () => {
   await h.client!.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
   );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await h.client!.query(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
+  );
   await h.client!.query(
     `insert into capabilities (id, name, workspace_id) values ($1, 'Mail', null), ($2, 'Hidden', $3)`,
     [CAP, CAP_HIDDEN, HIDDEN_SPACE]
