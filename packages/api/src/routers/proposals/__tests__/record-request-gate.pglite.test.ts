@@ -149,6 +149,7 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 import { proposalsRouter } from "../../proposals.js";
 import { leaveUnreadableRequestsUnnamed } from "../../../services/proposals/record-gate.js";
+import { UPDATE_PACK_SCHEMA } from "@synap-core/types/proposals/item-pack";
 import { partsNotShown } from "../../../services/proposals/record-references.js";
 import { createEventBackedProposal } from "../../../utils/event-backed-proposal.js";
 import { buildImportGraphProposalData } from "../../../services/import/structuring.js";
@@ -951,6 +952,97 @@ describe("the record's owner, with no seat in the request's space", () => {
     expect(rows).toEqual(
       [mine, theirs].map(() => ({ preview: null, deleted_at: null, roles: 0 }))
     );
+  });
+
+  // Whoever asked sees their own request. The second record is not theirs to
+  // open: nothing of it is told, not even where it is kept.
+  it("their own agent's request says nothing of a second record they cannot open", async () => {
+    const closed = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Locked drawer', $2, '{"workspaceVisibility":"private"}'::jsonb)`,
+      [closed, EDITOR]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), closed, EDITOR]
+    );
+    const mine = await record(KEEPER);
+    await q(`update entities set title = 'Plain company' where id = $1`, [
+      mine,
+    ]);
+    const theirs = await record(EDITOR, { space: closed });
+    const [title, value] = ["Zanzibar Lighthouse", "Ultramarine"];
+    await q(`update entities set title = $2 where id = $1`, [theirs, title]);
+    const own = await keepersAgent();
+    const pack = randomUUID();
+    const asked: Array<[string, Record<string, unknown>]> = [
+      [
+        "entity/update",
+        { id: theirs, description: value, properties: { sector: value } },
+      ],
+      ["entity/delete", { id: theirs, title }],
+      [
+        "facet/attach",
+        {
+          entityId: theirs,
+          entityTitle: title,
+          profileSlug: "supplier",
+          properties: { sector: value },
+          workspaceId: null,
+        },
+      ],
+      [
+        "entity/update_pack",
+        {
+          schema: UPDATE_PACK_SCHEMA,
+          batchId: pack,
+          id: pack,
+          items: [
+            { id: mine, name: "Plain company", description: "Mine" },
+            { id: theirs, name: title, description: value },
+          ].map(({ id, name, description }) => ({
+            ref: id,
+            id,
+            subject: { kind: "company", name },
+            patch: { description },
+            before: { description: null },
+          })),
+        },
+      ],
+    ];
+    for (const [kind, data] of asked) {
+      // A pack is about its batch, the others about the person's own record.
+      const about = data.batchId ? pack : mine;
+      const id = await request(kind, about, data, { agent: own });
+      // What the request says of itself names the second record too.
+      await q(
+        `update proposals set data = replace(data::text, $2, $3)::jsonb where id = $1`,
+        [id, SECRET, title]
+      );
+      const row = (await listed(KEEPER)).find((r) => r.id === id)!;
+      expect(row.viewerCanReview, kind).toBe(false);
+      const seen = {
+        list: row,
+        page: await as(KEEPER).get({ proposalId: id }),
+        groups: await as(KEEPER).groups({ status: "pending" } as never),
+        short: await leaveUnreadableRequestsUnnamed(
+          [
+            {
+              id,
+              summary: `Change ${title}`,
+              nameData: { title },
+              data: { ...data, summary: `Change ${title}` },
+            },
+          ],
+          { userId: KEEPER }
+        ),
+      };
+      for (const [where, answer] of Object.entries(seen))
+        for (const word of ["Zanzibar", value, "Locked drawer", closed])
+          expect(JSON.stringify(answer), `${kind} ${where}`).not.toContain(
+            word
+          );
+    }
   });
 
   it("does not decide a change to the space itself, though it names their record", async () => {
