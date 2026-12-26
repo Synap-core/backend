@@ -44,6 +44,8 @@ function updatesView(
     canEdit: true,
     host: { kind: "unknown" },
     cpLinked: false,
+    lab: false,
+    channelChosen: false,
     lastUpdate: over.lastUpdate ?? {
       kind: "recorded",
       outcome: {

@@ -491,6 +491,7 @@ describe("the playbook works on a record this goal does not name", () => {
       profileSlug: "lead",
       workspaceId: "space-1",
       includePodWide: true,
+      forRunHere: true,
     });
     expect(rows()).toHaveLength(2);
     expect(button("Start")!.disabled).toBe(true);

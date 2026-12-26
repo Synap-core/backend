@@ -80,6 +80,7 @@ export {
   fanOutSideEffects,
   factJobId,
   enqueueDocumentPassages,
+  enqueuePagePreview,
   enqueueSearchIndex,
   type SideEffectPayload,
 } from "./side-effects.js";

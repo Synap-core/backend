@@ -96,6 +96,27 @@ export const en = {
   "now.refused.other": "The server didn’t start it {when}.",
   "now.failed": "The server couldn’t start it {when}. Try again.",
 
+  "lab.status.upToDate": "Up to date",
+  "lab.status.updating": "Updating",
+  "lab.status.failed": "The last update failed",
+  "lab.status.unreadable": "Couldn’t read the last update",
+  "lab.build": "Build from {age} · updated at {time}",
+  "lab.build.none": "No update recorded yet",
+  "lab.summary.fast": "This lab installs every new build within minutes.",
+  "lab.summary.stable": "This lab installs tested releases only.",
+  "lab.summary.autoOff":
+    "Automatic updates are off on this lab: nothing installs until you choose Update now.",
+  "lab.channel.default":
+    "Set for you because this is a lab: new work reaches it the same hour it is merged.",
+  "lab.channel.chosenFast": "You chose every new build for this lab.",
+  "lab.channel.chosenStable":
+    "You chose tested releases only: new builds wait for a release.",
+  "lab.now.hint":
+    "Rarely needed: each new build arrives on its own. Use it if an update failed.",
+  "lab.change": "Change how often",
+  "lab.choice.fast": "Every new build (this lab)",
+  "lab.choice.stable": "Tested releases only",
+
   "renderers.title": "Renderers",
   "renderers.door":
     "Synap’s renderers, their version and their updates are in Building blocks.",
@@ -237,6 +258,29 @@ export const fr: Catalog<typeof en> = {
     "Le serveur ne l’a pas lancée {when} : sa politique de mise à jour n’est pas valide.",
   "now.refused.other": "Le serveur ne l’a pas lancée {when}.",
   "now.failed": "Le serveur n’a pas pu la lancer {when}. Réessayez.",
+
+  "lab.status.upToDate": "À jour",
+  "lab.status.updating": "Mise à jour en cours",
+  "lab.status.failed": "La dernière mise à jour a échoué",
+  "lab.status.unreadable": "Impossible de lire la dernière mise à jour",
+  "lab.build": "Version d’il y a {age} · mise à jour à {time}",
+  "lab.build.none": "Aucune mise à jour enregistrée",
+  "lab.summary.fast":
+    "Ce labo installe chaque nouvelle version en quelques minutes.",
+  "lab.summary.stable": "Ce labo n’installe que les versions testées.",
+  "lab.summary.autoOff":
+    "Les mises à jour automatiques sont désactivées sur ce labo : rien ne s’installe tant que vous ne choisissez pas Mettre à jour maintenant.",
+  "lab.channel.default":
+    "Réglé pour vous parce que c’est un labo : le nouveau travail l’atteint dans l’heure qui suit sa fusion.",
+  "lab.channel.chosenFast":
+    "Vous avez choisi chaque nouvelle version pour ce labo.",
+  "lab.channel.chosenStable":
+    "Vous avez choisi les versions testées uniquement : les nouvelles versions attendent une publication.",
+  "lab.now.hint":
+    "Rarement utile : chaque nouvelle version arrive d’elle-même. À utiliser si une mise à jour a échoué.",
+  "lab.change": "Changer la fréquence",
+  "lab.choice.fast": "Chaque nouvelle version (ce labo)",
+  "lab.choice.stable": "Versions testées uniquement",
 
   "renderers.title": "Affichages",
   "renderers.door":
