@@ -94,7 +94,7 @@ describe("an update's page, for a space that did not get all of it", () => {
         "Remind me of quiet leads",
         "your edits are kept, except in what is listed as replaced",
       ],
-      [STOPPED, "Finishes the space"],
+      [STOPPED, "Finishes the space", "new version"],
     ],
     [
       "waits-boxes-not-read",
@@ -110,7 +110,7 @@ describe("an update's page, for a space that did not get all of it", () => {
         ],
       },
       ["Waits for: Apify API token.", "What changes in", "your edits are kept"],
-      [STOPPED, "Finishes the space"],
+      [STOPPED, "Finishes the space", "new version"],
     ],
     [
       "waits-ahead-of-the-catalog",
