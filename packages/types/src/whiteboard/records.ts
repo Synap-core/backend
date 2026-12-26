@@ -575,10 +575,14 @@ function json<T extends Rec>(record: T): T {
 }
 
 /** What a cell shape carries beside its instance: its page's id, when it has one. */
-function cellReference(sourceDocumentId: unknown): string {
+function cellReference(sourceDocumentId: unknown, previewId?: unknown): string {
   return JSON.stringify(
     typeof sourceDocumentId === "string" && sourceDocumentId
-      ? { sourceDocumentId }
+      ? {
+          sourceDocumentId,
+          // The page had a picture when it was placed (optional).
+          ...(typeof previewId === "string" && previewId ? { previewId } : {}),
+        }
       : {}
   );
 }
@@ -1031,7 +1035,10 @@ export function buildPlacementRecords(
             cellInstanceId: resource.cellInstanceId,
             cellKey: resource.cellKey ?? "",
             // The instance holds its own name and settings.
-            cellProps: cellReference(resource.props?.sourceDocumentId),
+            cellProps: cellReference(
+              resource.props?.sourceDocumentId,
+              resource.props?.previewId
+            ),
           },
           baseMeta()
         )

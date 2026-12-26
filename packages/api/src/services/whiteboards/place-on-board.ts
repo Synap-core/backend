@@ -46,6 +46,8 @@ import {
   automations,
   getActingAgentUserId,
   ownerPrivateVisibleWhere,
+  latestPagePreview,
+  documents,
 } from "@synap/database";
 import { readHtmlPage } from "../document-patch/html-page-check.js";
 import {
@@ -794,11 +796,31 @@ export async function resolveBoardReferences(
           cellType: cellInstances.cellType,
           name: cellInstances.name,
           workspaceId: cellInstances.workspaceId,
+          sourceDocumentId: cellInstances.sourceDocumentId,
         })
         .from(cellInstances)
         .where(inArray(cellInstances.id, [...cellIds]))
     : [];
   const cellById = new Map(cellRows.map((r) => [r.id, r]));
+  // The pictures of the html pages those cells draw (a hint on the shape).
+  const pageIds = cellRows.flatMap((r) =>
+    r.cellType === HTML_CELL_KEY && r.sourceDocumentId
+      ? [r.sourceDocumentId]
+      : []
+  );
+  const previewByDocument = new Map(
+    (pageIds.length
+      ? await db
+          .select({
+            id: documents.id,
+            metadata: documents.metadata,
+            contentRevision: documents.contentRevision,
+          })
+          .from(documents)
+          .where(inArray(documents.id, pageIds))
+      : []
+    ).map((d) => [d.id, latestPagePreview(d.metadata, d.contentRevision)])
+  );
   const automationRows = automationIds.size
     ? await db
         .select({ id: automations.id, workspaceId: automations.workspaceId })
@@ -897,8 +919,21 @@ export async function resolveBoardReferences(
       const row = cellById.get(r.cellInstanceId);
       if (!row || row.workspaceId !== ctx.boardWorkspaceId)
         throw notFound("Cell", r.cellInstanceId);
+      // `previewId` is the pod's word, never the caller's.
+      const { previewId: _claimed, ...props } = r.props ?? {};
+      const preview =
+        row.sourceDocumentId && props.sourceDocumentId === row.sourceDocumentId
+          ? previewByDocument.get(row.sourceDocumentId)
+          : null;
       return {
         ...r,
+        ...(r.props
+          ? {
+              props: preview
+                ? { ...props, previewId: preview.previewId }
+                : props,
+            }
+          : {}),
         cellKey: row.cellType,
         title: row.name ?? r.title ?? null,
       };
