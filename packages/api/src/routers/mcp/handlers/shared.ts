@@ -16,7 +16,8 @@ export type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ToolArgs, ToolName } from "../define-tool.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { noteLimitClamped } from "../call-notices.js";
-import { hubProtocolRouter } from "../../hub-protocol/index.js";
+// Type only, as in `hub-protocol/rest/_shared.ts`: no static import circle.
+import type { hubProtocolRouter } from "../../hub-protocol/index.js";
 import { resolveConfinedWorkspace } from "../../hub-protocol/confine-workspace.js";
 import {
   getObjectGraph,
@@ -114,6 +115,7 @@ export async function createHubProtocolCaller(
     session: null,
   };
 
+  const { hubProtocolRouter } = await import("../../hub-protocol/index.js");
   return hubProtocolRouter.createCaller(ctx);
 }
 
