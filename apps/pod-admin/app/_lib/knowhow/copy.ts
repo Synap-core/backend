@@ -52,8 +52,6 @@ export const en = {
   "rules.empty.hint":
     "A rule is an always or a never every agent is held to wherever it applies.",
   "rules.write": "Write a rule",
-  "personalities.description":
-    "Ways of working any agent can take on. Never a change of access.",
   "personalities.empty":
     "No personalities yet. A personality is a way of working any agent can take on.",
   "personalities.failed": "Couldn’t load the personalities.",
@@ -196,6 +194,10 @@ export const en = {
   "personality.usedBy": "Agents that hold it",
   "personality.steps": "Playbook steps",
   "personality.default": "Default",
+  "personality.defaultFor": "Default for {names}",
+  "personality.grid": "Personalities by agent",
+  "personality.grid.cell": "{personality}, {agent}: {state}",
+  "personality.grid.open": "What {name} brings",
   "personality.unnamedAgent": "An agent with no name",
   "personality.usageFailed": "Couldn’t read who uses it.",
   // The New forms
@@ -284,8 +286,6 @@ export const fr: Catalog<typeof en> = {
   "rules.empty.hint":
     "Une règle est un toujours ou un jamais auquel chaque agent est tenu là où elle s’applique.",
   "rules.write": "Écrire une règle",
-  "personalities.description":
-    "Des façons de travailler que tout agent peut adopter. Jamais un changement d’accès.",
   "personalities.empty":
     "Aucune personnalité pour l’instant. Une personnalité est une façon de travailler que tout agent peut adopter.",
   "personalities.failed": "Impossible de charger les personnalités.",
@@ -430,6 +430,10 @@ export const fr: Catalog<typeof en> = {
   "personality.usedBy": "Agents qui l’ont",
   "personality.steps": "Étapes de playbook",
   "personality.default": "Par défaut",
+  "personality.defaultFor": "Par défaut pour {names}",
+  "personality.grid": "Personnalités par agent",
+  "personality.grid.cell": "{personality}, {agent} : {state}",
+  "personality.grid.open": "Ce que {name} apporte",
   "personality.unnamedAgent": "Un agent sans nom",
   "personality.usageFailed": "Impossible de lire qui l’utilise.",
   "create.skill.title": "Nouvelle compétence",
