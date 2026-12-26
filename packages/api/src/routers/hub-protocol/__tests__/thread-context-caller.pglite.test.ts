@@ -206,6 +206,44 @@ describe("getThreadContext reads recent and linked items as the CALLER (F6)", ()
   });
 });
 
+describe("getThreadContext does not chain its reads (every AI turn waits for it)", () => {
+  it("reads the recent entities while the messages are still being read, and no session", async () => {
+    const real = h.client!.query.bind(h.client);
+    const asked: string[] = [];
+    let entitiesAsked!: () => void;
+    const entities = new Promise<true>((resolve) => {
+      entitiesAsked = () => resolve(true);
+    });
+    let together = false;
+    const spy = vi
+      .spyOn(h.client!, "query")
+      .mockImplementation(async (...args: Parameters<typeof real>) => {
+        const sql = args[0].toLowerCase();
+        asked.push(sql);
+        if (/from "entities"/.test(sql)) entitiesAsked();
+        if (/from "messages"/.test(sql))
+          together = await Promise.race([
+            entities,
+            new Promise<false>((r) => setTimeout(() => r(false), 2_000)),
+          ]);
+        return (await real(...args)) as never;
+      });
+    try {
+      await threadContextAs(A);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(asked.some((sql) => /from "messages"/.test(sql))).toBe(true);
+    expect(together).toBe(true);
+    // The channel's session was read for a field this door never returns.
+    expect(
+      asked.some((sql) =>
+        /^select "id", "title" from "focus_sessions"/.test(sql)
+      )
+    ).toBe(false);
+  });
+});
+
 describe("synap_get_thread_context fences text the caller did not type (F5)", () => {
   it("the owner reads their own message as written, an external one fenced", async () => {
     const out = await threadContextAs(A);
