@@ -108,18 +108,18 @@ function SkillsInner() {
   // A fresh pod: one invitation, no search or filter over nothing.
   const none = !overview.isLoading && !overview.isError && rows.length === 0;
 
+  const spaceHref = (id: string) => {
+    const page = objectPage("workspace", id);
+    return page && objectHrefFor(role, page, "workspace", id);
+  };
+
   const cause = (c: EveryTurnCauseLike) =>
     c.kind === "personality" ? (
       <PersonalityChip key={c.slug} p={c} readOnly={role !== "admin"} />
     ) : c.kind === "space" ? (
       <DoorChip
         key={c.workspaceId}
-        href={objectHrefFor(
-          role,
-          objectPage("workspace", c.workspaceId),
-          "workspace",
-          c.workspaceId
-        )}
+        href={spaceHref(c.workspaceId)}
         Icon={SpaceIcon}
         label={label(c.workspaceId)}
       />

@@ -121,7 +121,7 @@ export interface FactDoors {
   until?: FactDoor;
 }
 
-function withDoor(value: string, door: FactDoor | undefined): ReactNode {
+function withDoor(value: ReactNode, door: FactDoor | undefined): ReactNode {
   if (!door) return value;
   return typeof door === "function" ? (
     <ChangeDoor value={value} onPress={door} />
