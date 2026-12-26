@@ -52,6 +52,9 @@ import type { Context } from "../../../types/context.js";
 
 // ── tRPC caller factory ───────────────────────────────────────────────────────
 
+// Named here: inside the function below, `hubProtocolRouter` is the loaded value.
+type HubCaller = ReturnType<typeof hubProtocolRouter.createCaller>;
+
 export async function createHubProtocolCaller(
   userId: string,
   scopes: string[],
@@ -64,7 +67,7 @@ export async function createHubProtocolCaller(
   // bound key's ctx lens can never be another workspace.
   keyType?: string | null,
   keyWorkspaceId?: string | null
-): Promise<ReturnType<typeof hubProtocolRouter.createCaller>> {
+): Promise<HubCaller> {
   await getDb();
 
   const confinedWorkspaceId = resolveConfinedWorkspace(
