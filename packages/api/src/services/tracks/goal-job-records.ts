@@ -22,6 +22,9 @@
  *    only a deliverable of the job does not.
  *  - OUTSIDE is filed in no project, or only in projects above the goal's. One
  *    filed in another project was put there on purpose (a job in phases).
+ *  - ASKED FOR: a record whose filing INTO the goal's project waits for a yes is
+ *    missing too, whatever it names, and before the job itself is known: the
+ *    request already says that it belongs here.
  */
 import {
   and,
@@ -33,8 +36,11 @@ import {
   isNull,
   links,
   liveLinkWhere,
+  or,
   playbooks,
+  ProposalStatus,
   projectTracks,
+  proposals,
   relations,
 } from "@synap/database";
 import type { Playbook, ProjectTrack } from "@synap/database/schema";
@@ -66,8 +72,12 @@ export interface JobRecords {
   job: string | null;
   /** Of this kind, belonging to the job, filed in the goal's project. */
   filed: string[];
-  /** Missing in the goal's project, and the reader may read them. */
-  outside: Array<{ id: string; status: string | null }>;
+  /**
+   * Missing in the goal's project, and the reader may read them. `asked`: its
+   * filing there waits for a yes. Also with no `job`: read this list, never
+   * `job` alone.
+   */
+  outside: Array<{ id: string; status: string | null; asked?: true }>;
   /**
    * Missing too, and the reader may NOT read them. By status only, and for the
    * pod's own count alone: never handed to a page or a tool.
@@ -126,6 +136,66 @@ async function projectsAbove(db: Db, projectId: string): Promise<Set<string>> {
   return above;
 }
 
+/** The goal's job, when this kind goes along with it; else `null`. */
+async function jobFor(
+  db: Db,
+  goal: GoalOfJob,
+  p: { profileSlug: string; readerUserId: string }
+): Promise<string | null> {
+  const rule = await goalJobOf(goal, p.readerUserId);
+  if (!rule?.along.includes(p.profileSlug)) return null;
+  const subject = (
+    await loadProjectSubjects(db, [goal.projectId], p.readerUserId)
+  ).get(goal.projectId);
+  if (!subject) return null;
+  const kinds = await subjectKindSlugs({
+    subjectId: subject.entityId,
+    userId: p.readerUserId,
+    workspaceId: null,
+  });
+  return kinds?.includes(rule.kind) ? subject.entityId : null;
+}
+
+/** An entity whose own link names this job: a relation from it, or a property. */
+const namesJob = (job: string) => drizzleSql`(
+  EXISTS (
+    SELECT 1 FROM relations names_job
+    WHERE names_job.source_entity_id = ${entities.id}
+      AND names_job.target_entity_id = ${job}::uuid
+  )
+  OR EXISTS (
+    SELECT 1 FROM jsonb_each(
+      CASE WHEN jsonb_typeof(${entities.properties}) = 'object'
+        THEN ${entities.properties} ELSE '{}'::jsonb END
+    ) held
+    WHERE held.value = to_jsonb(${job}::text)
+      OR held.value @> jsonb_build_array(${job}::text)
+  )
+)`;
+
+/** The records whose filing into this project waits for a person's yes. */
+async function askedInto(db: Db, projectId: string): Promise<string[]> {
+  const rows = await db
+    .select({ data: proposals.data })
+    .from(proposals)
+    .where(
+      and(
+        eq(proposals.targetType, "project"),
+        eq(proposals.targetId, projectId),
+        eq(proposals.proposalType, "file_entities"),
+        eq(proposals.status, ProposalStatus.PENDING)
+      )
+    );
+  return rows.flatMap(({ data }) => {
+    // The payload its approval replays (`executors/project-filing.ts`).
+    const raw = (data ?? {}) as Record<string, unknown>;
+    const { entityIds } = (raw.data ?? raw) as { entityIds?: unknown };
+    return Array.isArray(entityIds)
+      ? entityIds.filter((id): id is string => typeof id === "string")
+      : [];
+  });
+}
+
 /** THROWS on a failed read: "nothing is missing" is never a guess. */
 export async function jobRecords(p: {
   goalId: string;
@@ -133,7 +203,6 @@ export async function jobRecords(p: {
   profileSlug: string;
   readerUserId: string;
 }): Promise<JobRecords> {
-  const none: JobRecords = { job: null, filed: [], outside: [], unseen: [] };
   const db = await getDb();
   const [goal] = await db
     .select({
@@ -147,19 +216,10 @@ export async function jobRecords(p: {
     .limit(1);
   if (!goal) throw new Error(`goal ${p.goalId} is not there`);
   const { projectId } = goal;
-  const rule = await goalJobOf(goal, p.readerUserId);
-  if (!rule?.along.includes(p.profileSlug)) return none;
-  const subject = (
-    await loadProjectSubjects(db, [projectId], p.readerUserId)
-  ).get(projectId);
-  if (!subject) return none;
-  const job = subject.entityId;
-  const kinds = await subjectKindSlugs({
-    subjectId: job,
-    userId: p.readerUserId,
-    workspaceId: null,
-  });
-  if (!kinds?.includes(rule.kind)) return none;
+  const asked = await askedInto(db, projectId);
+  const job = await jobFor(db, goal, p);
+  const out: JobRecords = { job, filed: [], outside: [], unseen: [] };
+  if (!job && asked.length === 0) return out;
 
   const rows = await db
     .select({ id: entities.id, status: entities.status })
@@ -168,24 +228,13 @@ export async function jobRecords(p: {
       and(
         eq(entities.type, p.profileSlug),
         isNull(entities.deletedAt),
-        drizzleSql`(
-          EXISTS (
-            SELECT 1 FROM relations names_job
-            WHERE names_job.source_entity_id = ${entities.id}
-              AND names_job.target_entity_id = ${job}::uuid
-          )
-          OR EXISTS (
-            SELECT 1 FROM jsonb_each(
-              CASE WHEN jsonb_typeof(${entities.properties}) = 'object'
-                THEN ${entities.properties} ELSE '{}'::jsonb END
-            ) held
-            WHERE held.value = to_jsonb(${job}::text)
-              OR held.value @> jsonb_build_array(${job}::text)
-          )
-        )`
+        or(
+          asked.length > 0 ? inArray(entities.id, asked) : undefined,
+          job ? namesJob(job) : undefined
+        )
       )
     );
-  if (rows.length === 0) return { ...none, job };
+  if (rows.length === 0) return out;
 
   const ids = rows.map((r) => r.id);
   const readable = new Set(
@@ -220,13 +269,16 @@ export async function jobRecords(p: {
       )
     );
   const above = await projectsAbove(db, projectId);
-  const out: JobRecords = { ...none, job, filed: [], outside: [], unseen: [] };
   for (const row of rows) {
     const in_ = filings.filter((f) => f.id === row.id).map((f) => f.projectId);
     if (in_.includes(projectId)) out.filed.push(row.id);
-    else if (in_.every((id) => above.has(id))) {
+    else if (asked.includes(row.id) || in_.every((id) => above.has(id))) {
       if (readable.has(row.id))
-        out.outside.push({ id: row.id, status: row.status });
+        out.outside.push({
+          id: row.id,
+          status: row.status,
+          ...(asked.includes(row.id) ? { asked: true as const } : {}),
+        });
       else out.unseen.push({ status: row.status });
     }
   }

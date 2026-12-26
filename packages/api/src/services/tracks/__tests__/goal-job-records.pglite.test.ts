@@ -224,6 +224,50 @@ describe("what belongs to a goal's job", () => {
     expect(await read()).toEqual(NOTHING);
   });
 
+  it("a filing that waits for a yes is missing, before the job is known, until it is decided", async () => {
+    await q(`delete from links where from_id = $1 and link_type = 'targets'`, [
+      own,
+    ]);
+    const left = await entity("deliverable");
+    await file(left, top);
+    await file(left, await project(top));
+    const contract = await entity("contract");
+    const theirs = await entity("deliverable", {
+      space: THEIRS,
+      by: STRANGER,
+      status: "delivered",
+    });
+    const ask = async (into: string, ids: string[]) => {
+      const id = randomUUID();
+      await q(
+        `insert into proposals (id, created_by, target_type, target_id, proposal_type, status, data) values ($1, $2, 'project', $3, 'file_entities', 'pending', $4::jsonb)`,
+        [
+          id,
+          OWNER,
+          into,
+          JSON.stringify({ data: { projectId: into, entityIds: ids } }),
+        ]
+      );
+      return id;
+    };
+    // Asked into another project: nothing to do with this goal.
+    await ask(top, [await entity("deliverable")]);
+    expect(await read()).toEqual(NOTHING);
+
+    const waits = await ask(own, [left, contract, theirs]);
+    const missing = {
+      ...NOTHING,
+      outside: [{ id: left, status: "in-progress", asked: true }],
+      unseen: [{ status: "delivered" }],
+    };
+    expect(await read()).toEqual(missing);
+    // Nor does it need a list on the goal.
+    expect(await read({ metadata: {} })).toEqual(missing);
+
+    await q(`update proposals set status = 'rejected' where id = $1`, [waits]);
+    expect(await read()).toEqual(NOTHING);
+  });
+
   it("a goal that is not there is a failure, never nothing missing", async () => {
     await expect(
       jobRecords({
