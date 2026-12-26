@@ -40,6 +40,7 @@ function recording(answer: unknown | (() => never)) {
     focusSessions: {
       answerOutput: { mutate: door("focusSessions.answerOutput") },
       detachAgent: { mutate: door("focusSessions.detachAgent") },
+      attestOutput: { mutate: door("focusSessions.attestOutput") },
     },
     projects: { update: { mutate: door("projects.update") } },
     workspaces: {

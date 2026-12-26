@@ -39051,11 +39051,18 @@ export interface ReimportSummary {
 	deletedInPod: number;
 	/** Imported before under this root, absent from this run: never deleted. */
 	missing: number;
+	/**
+	 * Records an earlier run drew out of a file this run read again, neither
+	 * linked nor drawn again: never deleted.
+	 */
+	noLongerDrawn: number;
 	rows: {
 		changed: ReimportChangedRow[];
 		deletedInPod: ReimportRow[];
 		missing: ReimportRow[];
 		moved: ReimportMovedRow[];
+		/** `path`: the file the record was drawn from. */
+		noLongerDrawn: ReimportRow[];
 	};
 }
 export interface ImportIdentityDecision {
@@ -39151,6 +39158,8 @@ export type ImportQualityReport = {
 		 * under-filled a profile's required properties.
 		 */
 		degradedToNote?: number;
+		/** Records that only repeated an older copy of their note: not made. */
+		drawnBeforeFolded?: number;
 		/** Records an earlier import drew from a note: linked, not made again. */
 		drawnBeforeLinked?: number;
 		/** Links the pod already holds: not filed again. */
@@ -55513,6 +55522,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				answerFor?: {
 					askFingerprint: string;
+					askVersion?: number | undefined;
 					expectedLabel: string;
 					sessionId: string;
 				} | undefined;
@@ -58911,6 +58921,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		askAboutSlot: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				askFingerprint?: string | undefined;
+				askVersion?: number | undefined;
 				expectedLabel: string;
 				note?: string | undefined;
 				sessionId: string;
@@ -59009,6 +59020,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		attestOutput: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				askFingerprint?: string | undefined;
+				askVersion?: number | undefined;
 				expectedLabel: string;
 				sessionId: string;
 			};
@@ -60885,6 +60897,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		unblockOutput: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				askVersion?: number | undefined;
 				expectedLabel: string;
 				sessionId: string;
 			};

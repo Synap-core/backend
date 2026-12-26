@@ -2,7 +2,7 @@
  * THE ONE VERSION CHECK of a person's answer: every door that acts on a
  * question (answer, "I did this", "Not mine", ask about it, connect) asks it.
  */
-import type { ExpectedOutput } from "@synap/database/schema";
+import type { ExpectedOutput } from "@synap/playbooks";
 
 /**
  * Was the question revised after the person saw version `seen`? A slot that

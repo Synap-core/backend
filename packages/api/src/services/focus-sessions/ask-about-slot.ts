@@ -70,6 +70,8 @@ export const ASK_ABOUT_SLOT_NOTE_MAX = ASK_LIMITS.answerTextMaxChars;
 export type AskAboutSlotResult =
   /** The same refusals as the answer door — worded by `describeAnswerRefusal`. */
   | { status: "not_found" | "unknown_label" | "already_done" | "retired" }
+  /** The question was revised after the person saw it. */
+  | { status: "ask_revised" }
   /** The session has no room to hold the thread. */
   | { status: "no_room" }
   | {
