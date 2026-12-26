@@ -13,6 +13,22 @@ export const en = {
   cancel: "Cancel",
   back: "Back",
 
+  // Implement with AI: the first way in, and the session it starts.
+  "ai.title": "Implement with AI",
+  "ai.line":
+    "Describe what you want to bring in. The pod’s AI builds the source and asks you when it needs something.",
+  "ai.field": "What to bring in",
+  "ai.placeholder": "A tool, a site, an API, a feed…",
+  "ai.start": "Start with AI",
+  "ai.failed": "Couldn’t start the session.",
+  "ai.output": "Source connected",
+  "ai.notStarted": "The AI did not start.",
+  "ai.retry": "Retry",
+  "ai.open": "Open the session",
+  "ai.sessionTitle": "Bring in: {words}",
+  "ai.sessionGoal":
+    "Bring {words} into the pod as a source: find or build the connection, ask me for what only I can give, and show me what will come in.",
+
   // The grid.
   "grid.title": "What do you want to bring in?",
   "grid.sub": "Pick a tool, or something your pod follows or receives from.",
@@ -22,6 +38,21 @@ export const en = {
   "grid.emptyKind": "No tool brings {kind} yet.",
   "tile.addAnother": "Add another account",
   "tile.open": "Open",
+  "follow.title": "Follow events",
+  "follow.why":
+    "{service} sends its events straight to your pod; each becomes a fact in a space.",
+  "follow.action": "Follow events",
+  "follow.member": "A pod admin sets up event following for {service}.",
+  "follow.page": "Follow {service} events",
+  "follow.nameDefault": "{service} events",
+  "follow.create": "Create the address",
+  "minted.github.steps": "In {service}, in the repository or organisation:",
+  "minted.github.step1": "Open Settings, then Webhooks, then Add webhook.",
+  "minted.github.step2": "Payload URL: paste the address above.",
+  "minted.github.step3": "Content type: application/json.",
+  "minted.github.step4": "Secret: paste the secret above.",
+  "minted.github.step5":
+    "Events: choose the ones to send (or everything), then Add webhook.",
   "address.adminOnly": "A pod admin adds addresses.",
   "grid.tools": "From a tool",
   "grid.address": "From an address",
@@ -121,6 +152,7 @@ export const en = {
 
   // The landing.
   "done.title": "{service} is connected",
+  "done.titleAnother": "Another {service} account is connected",
   "done.line": "What comes in from now on:",
   "done.button": "Done",
 
@@ -144,6 +176,21 @@ export const fr: Catalog<typeof en> = {
   cancel: "Annuler",
   back: "Retour",
 
+  "ai.title": "Mettre en place avec l’IA",
+  "ai.line":
+    "Décrivez ce que vous voulez faire entrer. L’IA du pod construit la source et vous sollicite quand il le faut.",
+  "ai.field": "Ce qu’il faut faire entrer",
+  "ai.placeholder": "Un outil, un site, une API, un flux…",
+  "ai.start": "Commencer avec l’IA",
+  "ai.failed": "La session n’a pas pu démarrer.",
+  "ai.output": "Source connectée",
+  "ai.notStarted": "L’IA n’a pas démarré.",
+  "ai.retry": "Réessayer",
+  "ai.open": "Ouvrir la session",
+  "ai.sessionTitle": "Faire entrer : {words}",
+  "ai.sessionGoal":
+    "Faire entrer {words} dans le pod comme source : trouvez ou construisez la connexion, demandez-moi ce que moi seul peux fournir, et montrez-moi ce qui entrera.",
+
   "grid.title": "Que voulez-vous faire entrer ?",
   "grid.sub":
     "Choisissez un outil, ou quelque chose que votre pod suit ou dont il reçoit.",
@@ -153,6 +200,22 @@ export const fr: Catalog<typeof en> = {
   "grid.emptyKind": "Aucun outil ne fait encore entrer : {kind}.",
   "tile.addAnother": "Ajouter un autre compte",
   "tile.open": "Ouvrir",
+  "follow.title": "Suivre les événements",
+  "follow.why":
+    "{service} envoie ses événements directement à votre pod ; chacun devient un fait dans un espace.",
+  "follow.action": "Suivre les événements",
+  "follow.member":
+    "Un admin du pod configure le suivi des événements de {service}.",
+  "follow.page": "Suivre les événements de {service}",
+  "follow.nameDefault": "Événements {service}",
+  "follow.create": "Créer l’adresse",
+  "minted.github.steps": "Dans {service}, sur le dépôt ou l’organisation :",
+  "minted.github.step1": "Ouvrez Settings, puis Webhooks, puis Add webhook.",
+  "minted.github.step2": "Payload URL : collez l’adresse ci-dessus.",
+  "minted.github.step3": "Content type : application/json.",
+  "minted.github.step4": "Secret : collez le secret ci-dessus.",
+  "minted.github.step5":
+    "Events : choisissez ceux à envoyer (ou tous), puis Add webhook.",
   "address.adminOnly": "Un admin du pod ajoute les adresses.",
   "grid.tools": "Depuis un outil",
   "grid.address": "Depuis une adresse",
@@ -249,6 +312,7 @@ export const fr: Catalog<typeof en> = {
     "Envoyez du JSON (content type application/json). Signez le corps brut avec HMAC-SHA256 et ce secret, sous la forme sha256=<hex> dans X-Hub-Signature-256 (GitHub le fait) ou X-Synap-Signature. Le nom de l’événement voyage dans X-GitHub-Event ou X-Synap-Event.",
 
   "done.title": "{service} est connecté",
+  "done.titleAnother": "Un autre compte {service} est connecté",
   "done.line": "Ce qui entre désormais :",
   "done.button": "Terminé",
 

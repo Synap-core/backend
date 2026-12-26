@@ -319,7 +319,8 @@ describe("seeing is not targeting — the write gate is unchanged", () => {
   it("a member cannot update or delete it through the real doors", async () => {
     await expect(
       caller(MEMBER).update({ id: E_HOMED, title: "Hijacked" } as never)
-    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      // They read it, so they are told whose it is to change.
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(
       caller(MEMBER).delete({ id: E_HOMED } as never)
     ).rejects.toMatchObject({ code: "NOT_FOUND" });

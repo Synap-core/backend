@@ -48,9 +48,12 @@ import {
   DRAWN_FROM_NOTE_RELATION,
   drawnRecordCap,
   ownContentWeight,
+  passageSignal,
   recordsOverCap,
+  isInNote,
   reviewExtractedRecord,
   recordsPastSectionLimit,
+  sectionRunnersUp,
   sourceText,
   type ExtractedRecordDropReason,
   type KindShape,
@@ -190,6 +193,12 @@ export interface DeepStructureStats {
    * links go to the source note.
    */
   extractedDropped: Record<ExtractedRecordDropReason, number>;
+  /**
+   * Each record folded into its note, by title, with its note's file and why
+   * (`FOLD_REASONS`): the review names what a note did not give, instead of
+   * only counting it.
+   */
+  extractedFolded: ImportFoldedRecord[];
   /** Kept records whose copied section of the source was taken out. */
   sectionCopiesRemoved: number;
   /** Records made with no verified passage of their note (hollow, rule 7). */
@@ -222,9 +231,33 @@ export interface DeepStructureStats {
   homesByWorkspace: Record<string, number>;
 }
 
+/** A record drawn out of a note and folded into it (`DeepStructureStats.extractedFolded`). */
+export interface ImportFoldedRecord {
+  title: string;
+  /** The file of its note. */
+  file: string;
+  reason: ExtractedRecordDropReason;
+  /**
+   * Under "section-limit": the record its section gave instead. Absent when
+   * the section is too short to give any.
+   */
+  keptTitle?: string;
+  /** That record is itself past the note's record limit, so not made. */
+  keptPastCap?: boolean;
+}
+
+/** The drop reasons that fold a record into its note (its links go there). */
+const FOLD_REASONS: ReadonlySet<ExtractedRecordDropReason> = new Set([
+  "restates-note",
+  "section-limit",
+  "over-note-cap",
+]);
+
 export interface DeepStructureResult {
   operations: CompositeProposalOperation[];
   stats: DeepStructureStats;
+  /** Note refs (`src<i>`) imported without an answer from the model. */
+  unansweredNoteRefs?: string[];
   /**
    * The IS run facts across every answered structure call, folded by
    * `mergeStructureRunMeta`. `null` when no answered call carried `meta`.
@@ -237,6 +270,62 @@ export interface DeepStructureResult {
    * Records linked to an existing entity are not listed.
    */
   recordSourceFileByRef: Map<string, string>;
+  /**
+   * The ref of each record kept for its section (rule 6) → the records that
+   * section folded, best first, made as any record and held aside. When the
+   * kept one only repeats an older copy of its note (`settleAgainstPod`), the
+   * first of them that does not takes its place.
+   */
+  sectionRunnersUp?: Map<string, SectionRunnerUp[]>;
+}
+
+/** A record its section folded, ready to take the kept one's place. */
+export interface SectionRunnerUp {
+  /** Its rows: the record, and what draws it from its note. */
+  operations: CompositeProposalOperation[];
+  /** What the rules changed on it, by its ref (`DeepStructureStats.changedBy`). */
+  changedBy: ImportChangedBy;
+  /** Its entry in `stats.extractedFolded`, taken out if it is made. */
+  folded: ImportFoldedRecord;
+}
+
+/**
+ * The runners-up made in a record's place leave the fold counts, where their
+ * section's pick put them (`DeepStructureResult.sectionRunnersUp`), and what
+ * the rules changed on them joins `changedBy`, unless `linked` says the record
+ * is now an older one. In place.
+ */
+export function takePromotedFolds(
+  promoted: Iterable<SectionRunnerUp>,
+  stats: {
+    extractedFolded: ImportFoldedRecord[];
+    extractedDropped: Record<ExtractedRecordDropReason, number>;
+    changedBy?: ImportChangedBy;
+  },
+  linked: ReadonlySet<string>
+): void {
+  for (const next of promoted) {
+    const at = stats.extractedFolded.indexOf(next.folded);
+    if (at < 0) continue;
+    stats.extractedFolded.splice(at, 1);
+    stats.extractedDropped[next.folded.reason]--;
+    // The section's other folds named the record that folded: they now name
+    // the one made in its place.
+    const winner = next.folded.keptTitle;
+    const made = next.operations.find((op) => op.op === "create_entity");
+    if (winner && made && "title" in made && typeof made.title === "string")
+      for (const f of stats.extractedFolded)
+        if (
+          f.file === next.folded.file &&
+          f.reason === "section-limit" &&
+          f.keptTitle === winner
+        ) {
+          f.keptTitle = made.title;
+          delete f.keptPastCap;
+        }
+    for (const [ref, changes] of Object.entries(next.changedBy))
+      if (stats.changedBy && !linked.has(ref)) stats.changedBy[ref] = changes;
+  }
 }
 
 interface DeepStructureOptions {
@@ -770,12 +859,15 @@ export async function deepStructureImportItems(
   let itemsFailed = 0;
   const notStructured: string[] = [];
   const emptySkipped: string[] = [];
+  const unansweredNoteRefs: string[] = [];
   const extractedDropped: Record<ExtractedRecordDropReason, number> = {
     "section-copy": 0,
     "no-own-content": 0,
     "over-note-cap": 0,
     "restates-note": 0,
+    "section-limit": 0,
   };
+  const extractedFolded: ImportFoldedRecord[] = [];
   let sectionCopiesRemoved = 0;
   let extractedWithoutExcerpt = 0;
   let extractedExcerptRejected = 0;
@@ -783,6 +875,8 @@ export async function deepStructureImportItems(
   const kindCorrected: Record<string, number> = {};
   const changedBy: ImportChangedBy = {};
   const recordSourceFileByRef = new Map<string, string>();
+  const sectionRunnersUpByRef = new Map<string, SectionRunnerUp[]>();
+  let runnerUpCounter = 0;
   // A note's frontmatter `aliases` name the same subject: a record drawn out
   // under an alias takes the note's own name (so "Marie" and "Marie Dupont"
   // are one record when the vault says so), and a `[[alias]]` link resolves
@@ -823,6 +917,7 @@ export async function deepStructureImportItems(
       // The model gave no answer: the note itself is still imported below
       // (its body, folder, tags, links), only its extracted items are missing.
       notStructured.push(itemName(items[i]));
+      unansweredNoteRefs.push(`src${i}`);
     }
     itemsProcessed++;
     const localToRef = new Map<string, string>(); // note-local tempId → graph ref
@@ -979,24 +1074,27 @@ export async function deepStructureImportItems(
       );
       return { e, rawTitle, titleIsBody, title, verdict };
     });
-    // One record per section of the note, folded like a restatement (rule 6).
-    // Only into a note made here; before the cap, which counts kept records.
+    // One record per section of the note, folded into it (rule 6), under its
+    // own reason: a part of the note is not the note, so it never describes
+    // it. Only into a note made here; before the cap, which counts kept
+    // records.
+    const drawn = reviewed.map(({ e, verdict }) => ({
+      keep: verdict.keep,
+      slug: verdict.slug,
+      ...(verdict.urlKey ? { urlKey: verdict.urlKey } : {}),
+      excerpt: verdict.excerpt ?? e.excerpt ?? e.properties?.excerpt,
+    }));
+    // Each record folded by that rule → the one kept instead (null: none).
+    let keptInstead = new Map<number, number | null>();
     if (srcRef) {
-      const past = recordsPastSectionLimit(
-        reviewed.map(({ e, verdict }) => ({
-          keep: verdict.keep,
-          slug: verdict.slug,
-          ...(verdict.urlKey ? { urlKey: verdict.urlKey } : {}),
-          excerpt: verdict.excerpt ?? e.excerpt ?? e.properties?.excerpt,
-        })),
-        items[i].body ?? ""
-      );
-      for (const k of past) {
+      const past = recordsPastSectionLimit(drawn, items[i].body ?? "");
+      keptInstead = past;
+      for (const k of past.keys()) {
         const entry = reviewed[k]!;
         entry.verdict = {
           ...entry.verdict,
           keep: false,
-          dropReason: "restates-note",
+          dropReason: "section-limit",
         };
       }
     }
@@ -1006,49 +1104,87 @@ export async function deepStructureImportItems(
           ? ownContentWeight(verdict, linksByTempId.get(e.tempId) ?? 0)
           : 0,
         counted: countsAgainstNoteCap(verdict),
+        signal: verdict.keep ? passageSignal(verdict.excerpt) : 0,
       })),
       drawnRecordCap(items[i].body ?? "")
     );
+    // Each record its section folded behind one that is made → that one, and
+    // its place in the line: it takes that place if the made one only repeats
+    // an older copy of the note (`settleAgainstPod`).
+    const runnerUpOf = new Map<number, { kept: number; rank: number }>();
+    if (srcRef) {
+      reviewed.forEach(({ verdict }, k) => {
+        if (!verdict.keep || overCap.has(k)) return;
+        sectionRunnersUp(drawn, items[i].body ?? "", k).forEach((next, rank) =>
+          runnerUpOf.set(next, { kept: k, rank })
+        );
+      });
+    }
+    const heldAside: Array<{
+      kept: number;
+      rank: number;
+      next: SectionRunnerUp;
+    }> = [];
 
     for (const [
       k,
       { e, rawTitle, titleIsBody, title, verdict },
     ] of reviewed.entries()) {
       inventedFieldsDropped += verdict.inventedFields.length;
+      // A runner-up of its section (`runnerUpOf`): made below as any record,
+      // but held aside, uncounted, until it takes the kept one's place.
+      let standby:
+        { kept: number; rank: number; fold: ImportFoldedRecord } | undefined;
       // A record the pod already holds is linked to it, passage or not.
       const held =
         verdict.describedOnly &&
         Boolean(await opts.resolveExisting?.(verdict.slug, title));
       if ((!verdict.keep && !held) || overCap.has(k)) {
-        extractedDropped[
-          verdict.keep
-            ? "over-note-cap"
-            : (verdict.dropReason ?? "no-own-content")
-        ]++;
+        const reason: ExtractedRecordDropReason = verdict.keep
+          ? "over-note-cap"
+          : (verdict.dropReason ?? "no-own-content");
+        extractedDropped[reason]++;
+        const kept =
+          reason === "section-limit" ? keptInstead.get(k) : undefined;
+        const fold: ImportFoldedRecord = {
+          title,
+          file: items[i].sourceFile ?? items[i].title,
+          reason,
+          ...(typeof kept === "number"
+            ? {
+                keptTitle: reviewed[kept]!.title,
+                ...(overCap.has(kept) ? { keptPastCap: true } : {}),
+              }
+            : {}),
+        };
+        if (FOLD_REASONS.has(reason)) extractedFolded.push(fold);
+        const line = runnerUpOf.get(k);
+        if (line && reason === "section-limit") standby = { ...line, fold };
         // A stand-in for the note (rule 6): its own description goes to the
         // note, added to any it has (finding e05f534c).
+        // What is said of one part of a long note is not the note's
+        // description (`summarisesNote`).
         if (
           verdict.dropReason === "restates-note" &&
+          verdict.summarisesNote &&
           srcRef &&
           verdict.description
-        )
+        ) {
           describeSourceNote(operations, srcRef, verdict.description);
-        // The note took the stand-in's description: said on the note's card.
-        if (
-          verdict.dropReason === "restates-note" &&
-          srcRef &&
-          verdict.description
-        )
+          // The note took the stand-in's description: said on its card.
           addImportChange(changedBy, srcRef, "restatement-folded");
-        continue;
+        }
+        if (!standby) continue;
       }
+      // What the rules changed on it: a runner-up keeps its own until made.
+      const changes: ImportChangedBy = standby ? {} : changedBy;
       // A copy was taken OUT only when the record does not end up quoting the
       // note anyway: rule 7 makes the verified passage the body of a record
       // that lost its own (`verdict.excerpt`), and then nothing may claim the
       // passage left the record.
       const copyTakenOut = verdict.copiedSection && !verdict.excerpt;
-      if (copyTakenOut) sectionCopiesRemoved++;
-      if (verdict.retypedFrom) {
+      if (copyTakenOut && !standby) sectionCopiesRemoved++;
+      if (verdict.retypedFrom && !standby) {
         const k = `${verdict.retypedFrom}>${verdict.slug}`;
         kindCorrected[k] = (kindCorrected[k] ?? 0) + 1;
       }
@@ -1060,6 +1196,8 @@ export async function deepStructureImportItems(
 
       const existing = refByKey.get(key);
       if (existing) {
+        // A runner-up the note already gives is no runner-up.
+        if (standby) continue;
         // First wins: do NOT re-home the original create_entity op.
         duplicatesMerged++;
         addImportChange(changedBy, existing, "duplicate-merged");
@@ -1067,10 +1205,40 @@ export async function deepStructureImportItems(
         continue;
       }
 
-      const ref = `e${refCounter++}`;
-      refByKey.set(key, ref);
-      localToRef.set(e.tempId, ref);
+      const ref = standby ? `ru${runnerUpCounter++}` : `e${refCounter++}`;
+      // Held aside, nothing else of the run joins it or links to it.
+      if (!standby) {
+        refByKey.set(key, ref);
+        localToRef.set(e.tempId, ref);
+      }
       const sourceFile = items[i].sourceFile;
+      /** The record's row, made, or held aside with what draws it from its note. */
+      const emit = (
+        op: Extract<CompositeProposalOperation, { op: "create_entity" }>
+      ) => {
+        if (!standby) return void operations.push(op);
+        heldAside.push({
+          kept: standby.kept,
+          rank: standby.rank,
+          next: {
+            operations: [
+              op,
+              ...(srcRef
+                ? [
+                    {
+                      op: "create_relation" as const,
+                      type: DRAWN_FROM_NOTE_RELATION,
+                      sourceRef: ref,
+                      targetRef: srcRef,
+                    },
+                  ]
+                : []),
+            ],
+            changedBy: changes,
+            folded: standby.fold,
+          },
+        });
+      };
 
       // Merge into the EXISTING graph: a confident title+type match against the
       // live workspace links to that entity (existingEntityId) instead of
@@ -1079,7 +1247,7 @@ export async function deepStructureImportItems(
         ? await opts.resolveExisting(slug, title)
         : null;
       if (existingId) {
-        operations.push(
+        emit(
           applyHomeFields(
             {
               op: "create_entity" as const,
@@ -1091,19 +1259,19 @@ export async function deepStructureImportItems(
             itemHome
           )
         );
-        linkedToExisting++;
+        if (!standby) linkedToExisting++;
         continue;
       }
       if (sourceFile) recordSourceFileByRef.set(ref, sourceFile);
       // What the rules changed on this record, and why: shown on its card.
       if (verdict.retypedFrom)
-        addImportChange(changedBy, ref, "kind-corrected", {
+        addImportChange(changes, ref, "kind-corrected", {
           from: verdict.retypedFrom,
           to: verdict.slug,
         });
-      if (copyTakenOut) addImportChange(changedBy, ref, "section-copy-removed");
+      if (copyTakenOut) addImportChange(changes, ref, "section-copy-removed");
       if (verdict.inventedFields.length > 0)
-        addImportChange(changedBy, ref, "invented-fields-dropped", {
+        addImportChange(changes, ref, "invented-fields-dropped", {
           fields: verdict.inventedFields,
         });
 
@@ -1114,13 +1282,16 @@ export async function deepStructureImportItems(
       // prose at all.
       // A body or description that copies its source note was taken out by
       // the verdict (`content` may then be the verified passage, rule 7).
+      // Out of a note made here, only the note's own words become a body.
+      const mayBeBody = (text: string) => !srcRef || isInNote(text, source);
       const longBody =
         verdict.content !== undefined
           ? verdict.content
-          : titleIsBody
+          : titleIsBody && mayBeBody(rawTitle)
             ? rawTitle
             : verdict.description !== undefined &&
-                shouldMaterializeAsDocument(verdict.description)
+                shouldMaterializeAsDocument(verdict.description) &&
+                mayBeBody(verdict.description)
               ? verdict.description
               : undefined;
       const shortDescription =
@@ -1162,8 +1333,6 @@ export async function deepStructureImportItems(
           "deep import: conflicting Knowledge classifications — emitting as note instead"
         );
         effectiveSlug = "note";
-        degradedToNote++;
-        degradedByProfile[slug] = (degradedByProfile[slug] ?? 0) + 1;
       } else if (opts.validateEntity && slug !== "note") {
         const { valid, errors, moved } = await opts.validateEntity({
           profileSlug: slug,
@@ -1183,9 +1352,11 @@ export async function deepStructureImportItems(
             "deep import: extracted entity fails its profile schema — emitting as note instead (would abort the proposal at apply)"
           );
           effectiveSlug = "note";
-          degradedToNote++;
-          degradedByProfile[slug] = (degradedByProfile[slug] ?? 0) + 1;
         }
+      }
+      if (effectiveSlug !== slug && !standby) {
+        degradedToNote++;
+        degradedByProfile[slug] = (degradedByProfile[slug] ?? 0) + 1;
       }
 
       const op: Extract<CompositeProposalOperation, { op: "create_entity" }> =
@@ -1204,17 +1375,31 @@ export async function deepStructureImportItems(
         );
       if (longBody) {
         op.content = longBody;
-        documentCount++;
+        if (!standby) documentCount++;
       } else if (shortDescription) {
         op.description = shortDescription;
       }
-      // A record made with no body is hollow (rule 7), a link aside.
-      if (!longBody && !verdict.urlKey) {
+      // A record made with no passage of its note as body is hollow (rule 7),
+      // a link aside.
+      if (
+        !(longBody && isInNote(longBody, source)) &&
+        !verdict.urlKey &&
+        !standby
+      ) {
         extractedWithoutExcerpt++;
         if (verdict.excerptRejected) extractedExcerptRejected++;
       }
-      operations.push(op);
-      byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
+      emit(op);
+      if (!standby) byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
+    }
+    // Each kept record's runners-up, best first, under the ref it is made as.
+    for (const { kept, next } of heldAside.sort((a, b) => a.rank - b.rank)) {
+      const ref = localToRef.get(reviewed[kept]!.e.tempId);
+      if (!ref) continue;
+      sectionRunnersUpByRef.set(ref, [
+        ...(sectionRunnersUpByRef.get(ref) ?? []),
+        next,
+      ]);
     }
 
     // Provenance links: each record drawn out of the note `derived_from` it
@@ -1347,6 +1532,8 @@ export async function deepStructureImportItems(
     operations,
     structureMeta,
     recordSourceFileByRef,
+    sectionRunnersUp: sectionRunnersUpByRef,
+    unansweredNoteRefs,
     stats: {
       itemsProcessed,
       itemsFailed,
@@ -1362,6 +1549,7 @@ export async function deepStructureImportItems(
       degradedToNote,
       degradedByProfile,
       extractedDropped,
+      extractedFolded,
       sectionCopiesRemoved,
       extractedWithoutExcerpt,
       extractedExcerptRejected,

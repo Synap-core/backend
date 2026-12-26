@@ -26,12 +26,19 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    sends: [] as Array<{
+      queue: string;
+      sessionId: string;
+      agentClose?: true;
+    }>,
     facts: [] as Array<Record<string, unknown>>,
     /** What the fake IS answers on `/api/judge-criteria`, and how often it was asked. */
     judge: null as null | ((keys: string[]) => Response | Promise<Response>),
     judgeCalls: 0,
     /** The criterion keys of each judge call. */
     asked: [] as string[][],
+    /** What the judge was last given to read. */
+    material: "",
     /** Per-criterion verdicts; a key not named fails. */
     verdicts: {} as Record<string, string>,
     capabilityRuns: 0,
@@ -83,7 +90,15 @@ vi.mock("@synap/events", async (importOriginal) => {
     dispatchOwed: vi.fn(async () => undefined),
     emitSideEffects: vi.fn(async () => undefined),
     dispatchLifecycleTransition: vi.fn(async () => undefined),
-    getBoss: () => ({ send: async () => null }),
+    getBoss: () => ({
+      send: async (
+        queue: string,
+        data: { sessionId: string; agentClose?: true }
+      ) => {
+        h.sends.push({ queue, ...data });
+        return "job";
+      },
+    }),
   };
 });
 vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
@@ -128,14 +143,24 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => ({
   })),
 }));
 
-import type { ReactorDeps, ReactorPayload } from "@synap/events";
 import { ENDED_RUN_GRADE_QUEUE } from "@synap/jobs/workers/ended-run-grade-worker.js";
 import { BACKFILL_GRADE_EVIDENCE } from "@synap/jobs/utils/playbook-scorecard.js";
-import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
+import { recordSessionSpawn } from "@synap/database";
+import { goalCriteriaFailedTwice } from "@synap-core/types/units";
+import {
+  AGENT_SAYS_HEADING,
+  CANCELLED_HEADING,
+} from "../evaluations/judge-material.js";
 import { completeFocusSession } from "../complete-session.js";
 import { evaluateSession } from "../evaluations/evaluate.js";
 import { closeEndedRunSessions } from "../session-lifecycle-sweep.js";
-import { endedRunGradeReactor, gradeEndedRun } from "../grade-ended-run.js";
+import { gradeEndedRun } from "../grade-ended-run.js";
+import { gradeEndedRunReactionEffect } from "../../reactions/grade-ended-run-effect.js";
+import { runSessionRule } from "../../../__tests__/session-rule.js";
 import { planOldRunBatch, startOldRunBatch } from "../old-run-batch.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -225,25 +250,25 @@ async function run(
   return id;
 }
 
-/** Deliver every `closed` fact owed so far to the reactor; the jobs it queued. */
-async function deliverCloses(): Promise<string[]> {
-  const jobs: string[] = [];
-  const boss = {
-    send: async (queue: string, data: { sessionId: string }) => {
-      expect(queue).toBe(ENDED_RUN_GRADE_QUEUE);
-      jobs.push(data.sessionId);
-      return "job";
-    },
-  };
-  for (const fact of h.facts) {
-    const payload = fact as unknown as ReactorPayload;
-    if (endedRunGradeReactor.match!(payload)) {
-      await endedRunGradeReactor.handler(payload, {
-        boss,
-      } as unknown as ReactorDeps);
+/** Run the grading rule on every `closed` fact owed so far; the jobs it queued. */
+async function deliverCloses(facts = h.facts): Promise<string[]> {
+  h.sends.length = 0;
+  for (const fact of facts) {
+    if (fact.subjectType !== "focus_session" || fact.action !== "closed") {
+      continue;
     }
+    await runSessionRule(
+      gradeEndedRunReactionEffect,
+      fact.subjectId as string,
+      USER,
+      // The fact's own data: an agent's close says there what it promised.
+      { data: (fact.data ?? {}) as Record<string, unknown> }
+    );
   }
-  return jobs;
+  return h.sends.map((s) => {
+    expect(s.queue).toBe(ENDED_RUN_GRADE_QUEUE);
+    return s.sessionId;
+  });
 }
 
 const grades = async (id: string) =>
@@ -282,6 +307,7 @@ const count = async (table: string) =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(linksUniqueEdgeDdl());
   await q(
     `insert into users (id, name, email, user_type) values ($1, 'Founder', 'f@x', 'human')`,
     [USER]
@@ -296,6 +322,7 @@ beforeEach(async () => {
   h.judgeCalls = 0;
   h.judge = ANSWER;
   h.asked.length = 0;
+  h.material = "";
   h.verdicts = {};
   h.capabilityRuns = 0;
   h.evaluate = null;
@@ -309,7 +336,9 @@ beforeEach(async () => {
       h.judgeCalls++;
       const body = JSON.parse(String(init?.body)) as {
         criteria: Array<{ key: string }>;
+        material: string;
       };
+      h.material = body.material;
       const keys = body.criteria.map((c) => c.key);
       h.asked.push(keys);
       return h.judge(keys);
@@ -378,6 +407,364 @@ describe("an ended playbook run is graded once", () => {
     await completeFocusSession({ sessionId: own, userId: USER });
     await completeFocusSession({ sessionId: automated, userId: USER });
     expect(await deliverCloses()).toEqual([automated]);
+  });
+});
+
+/**
+ * The trial run of 25 Dec 2026: an outside AI closed its sessions with a
+ * reason, never asked for a grade, and said they were "judged afterwards".
+ */
+describe("a session an agent closes itself", () => {
+  const GOAL = randomUUID();
+  const AGENT: Holder = { kind: "agent", claimed: true };
+  const judged = (key: string, more = {}) => ({
+    ...judgeCriterion(key),
+    ...more,
+  });
+  const agentClose = (sessionId: string) =>
+    completeFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: randomUUID(),
+      notDoneReason: "Qualified and next action set.",
+    });
+  /** Deliver the close, run the job it queued with its own data. */
+  async function work(): Promise<string[]> {
+    const asked = await deliverCloses(h.facts.splice(0));
+    for (const { sessionId, agentClose } of [...h.sends]) {
+      await gradeEndedRun({ sessionId, ...(agentClose ? { agentClose } : {}) });
+    }
+    return asked;
+  }
+
+  it("is graded once, and the agent is told so, with what a fail means", async () => {
+    h.verdicts = { "pairs-only": "pass" };
+    const id = await run("completed", AGENT);
+    const out = await agentClose(id);
+    expect(JSON.stringify(out)).toContain(
+      "The pod grades these now, once: pairs-only."
+    );
+    // The person hears that a grade is on its way, and where it will be.
+    expect(JSON.stringify(out)).toContain(
+      "this check is being graded right now"
+    );
+    expect(JSON.stringify(out)).toContain(`/open/${id}`);
+    expect(JSON.stringify(out)).toContain("never call it open or unmeasured");
+    expect(await work()).toEqual([id]);
+    expect(await grades(id)).toEqual([
+      { criterion_key: "pairs-only", verdict: "pass" },
+    ]);
+    expect(h.judgeCalls).toBe(1);
+    // Asked again: the claim holds, nothing is paid twice.
+    await gradeEndedRun({ sessionId: id, agentClose: true });
+    expect(h.judgeCalls).toBe(1);
+  });
+
+  it("only its required, judged, ungraded checks of stages it reached", async () => {
+    const id = await run(
+      "completed",
+      AGENT,
+      {},
+      {
+        criteria: [
+          judged("now", { stageKey: "research" }),
+          judged("later", { stageKey: "pursue" }),
+          judged("extra", { required: false }),
+          { ...judged("mine"), check: { kind: "human" } },
+          {
+            ...judged("count"),
+            check: { kind: "capability", capability: "measure.check" },
+          },
+        ],
+      }
+    );
+    await q(
+      `update focus_sessions set current_stage = 'research', stages = $2::jsonb where id = $1`,
+      [
+        id,
+        JSON.stringify([
+          { key: "research", name: "R" },
+          { key: "pursue", name: "P" },
+        ]),
+      ]
+    );
+    const said = JSON.stringify(await agentClose(id));
+    expect(said).toContain("The pod grades these now, once: now.");
+    expect(said).toMatch(/Not graded after the close: [^.]*later/);
+    await work();
+    expect(h.asked).toEqual([["now"]]);
+    expect(h.capabilityRuns).toBe(0);
+  });
+
+  // The pod's own run, closed by its agent: said and done must be one list. An
+  // optional check is graded as when the run ends by itself: a goal's is one.
+  it.each([
+    ["now and later", ["now", "later"], [["now", "extra", "goals"]]],
+    ["later alone", ["later"], [["extra", "goals"]]],
+  ])("on a run the pod works itself too: %s", async (_name, keys, asked) => {
+    const stageOf = { now: "research", later: "pursue" } as const;
+    const id = await run(
+      "completed",
+      POD,
+      {},
+      {
+        criteria: [
+          ...keys.map((k) =>
+            judged(k, { stageKey: stageOf[k as keyof typeof stageOf] })
+          ),
+          judged("extra", { required: false }),
+          judged("goals", { required: false, fromGoal: GOAL }),
+        ],
+        trackId: GOAL,
+      }
+    );
+    await q(
+      `update focus_sessions set current_stage = 'research', stages = $2::jsonb where id = $1`,
+      [
+        id,
+        JSON.stringify([
+          { key: "research", name: "R" },
+          { key: "pursue", name: "P" },
+        ]),
+      ]
+    );
+    const said = JSON.stringify(await agentClose(id));
+    expect(said).toMatch(/Not graded after the close: later\./);
+    expect(said).toContain(
+      `The pod grades these now, once: ${asked[0]!.join(", ")}.`
+    );
+    expect(await work()).toEqual([id]);
+    expect(h.asked).toEqual(asked);
+  });
+
+  it.each([
+    ["one that named a goal's check", GOAL, ["goals"], [["goals"]]],
+    ["one that named none", GOAL, [], []],
+    ["one whose check is of a goal it left", randomUUID(), ["goals"], []],
+  ])("an outside agent's run: %s", async (_name, trackId, named, asked) => {
+    const id = await run(
+      "completed",
+      AGENT,
+      {},
+      {
+        criteria: [
+          judged("extra", { required: false }),
+          ...named.map((k) => judged(k, { required: false, fromGoal: GOAL })),
+        ],
+        trackId,
+      }
+    );
+    // Nothing required is open, and the agent is still told what is graded.
+    const said = JSON.stringify(
+      await completeFocusSession({
+        sessionId: id,
+        userId: USER,
+        agentUserId: randomUUID(),
+      })
+    );
+    expect(said.includes("The pod grades these now, once: goals.")).toBe(
+      asked.length > 0
+    );
+    await work();
+    expect(h.asked).toEqual(asked);
+  });
+
+  it("never a session with no playbook and no goal, and the agent is told nobody will", async () => {
+    const id = await run("completed", AGENT);
+    await q(
+      `update focus_sessions set playbook_id = null, origin = 'agent' where id = $1`,
+      [id]
+    );
+    expect(JSON.stringify(await agentClose(id))).toContain(
+      "Not graded after the close: pairs-only."
+    );
+    expect(await work()).toEqual([]);
+    expect(h.judgeCalls).toBe(0);
+  });
+
+  it("nor one a person closes, nor one that was cancelled", async () => {
+    const own = await run("completed", AGENT);
+    await completeFocusSession({ sessionId: own, userId: USER });
+    const cancelled = await run("completed", AGENT);
+    await completeFocusSession({
+      sessionId: cancelled,
+      userId: USER,
+      agentUserId: randomUUID(),
+      terminalStatus: "cancelled",
+    });
+    expect(await work()).toEqual([]);
+  });
+
+  it("the AI refused for want of credits: kept, not failed, nothing spent twice", async () => {
+    h.judge = QUOTA_429;
+    const id = await run("completed", AGENT);
+    await agentClose(id);
+    await work();
+    expect(await grades(id)).toEqual([]);
+    const [row] = (
+      await q<{ metadata: { heldGrade?: { keys: string[] } } }>(
+        `select metadata from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows;
+    expect(row!.metadata.heldGrade?.keys).toEqual(["pairs-only"]);
+  });
+});
+
+describe("a dropped lead: what the judge reads at an agent's close", () => {
+  const LEAD = randomUUID();
+  const PERSON = randomUUID();
+  const SAYS =
+    "Dropped: they sell to schools, the offer is for clinics. Nothing to pursue.";
+  const lead = async (
+    title: string,
+    status: string,
+    fields: Record<string, unknown>
+  ) => {
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, profile_id, type, title, properties, system_data)
+       values ($1, $2, $3, 'person', $4, '{}'::jsonb, '{}'::jsonb)`,
+      [id, USER, PERSON, title]
+    );
+    await q(
+      `insert into entity_facets (id, entity_id, profile_id, user_id, status, properties, metadata)
+       values ($1, $2, $3, $4, $5, $6::jsonb, '{}'::jsonb)`,
+      [randomUUID(), id, LEAD, USER, status, JSON.stringify(fields)]
+    );
+    return id;
+  };
+  /** One lead qualified by an agent, closed with `SAYS`, graded by the job. */
+  const qualified = async (leadId: string) => {
+    const id = await run(
+      "completed",
+      { kind: "agent", claimed: true },
+      {},
+      {
+        criteria: [
+          { ...judgeCriterion("leads-match"), fromGoal: true, required: true },
+        ],
+      }
+    );
+    await q(`update focus_sessions set subject_entity_id = $2 where id = $1`, [
+      id,
+      leadId,
+    ]);
+    await completeFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: randomUUID(),
+      notDoneReason: SAYS,
+    });
+    await gradeEndedRun({ sessionId: id, agentClose: true });
+    return id;
+  };
+  /** The record as the judge is shown it: everything under its heading. */
+  const recordShown = () =>
+    h.material.split("### record this session worked on")[1] ?? "";
+
+  beforeAll(async () => {
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id)
+       values ($1, 'person', 'Person', 'kind', 'system', 'pod', true, '{}'::jsonb, null),
+              ($2, 'lead', 'Lead', 'role', 'system', 'pod', true, '{}'::jsonb, null)`,
+      [PERSON, LEAD]
+    );
+  });
+  beforeEach(() => {
+    // Decides from the record alone, as the material tells the real one to.
+    h.judge = (keys) => {
+      const ok = /ROLE lead, status dropped:.*"dropReason":"\S/.test(
+        recordShown()
+      );
+      for (const k of keys) h.verdicts[k] = ok ? "pass" : "fail";
+      return ANSWER(keys);
+    };
+  });
+
+  it("a claim the record contradicts does not pass, and is shown as a claim", async () => {
+    const id = await qualified(await lead("Ana", "new", {}));
+    const claim = h.material.indexOf(SAYS);
+    expect(claim).toBeGreaterThan(h.material.indexOf(AGENT_SAYS_HEADING));
+    // Said once, under its own heading: not in the report, not in the record.
+    expect(h.material.split(SAYS)).toHaveLength(2);
+    expect(recordShown()).toContain("ROLE lead, status new:");
+    expect(await grades(id)).toEqual([
+      { criterion_key: "leads-match", verdict: "fail" },
+    ]);
+  });
+
+  it("two rightly dropped leads pass, so a goal that starts its own runs goes on", async () => {
+    const runs = [];
+    for (const name of ["Ben", "Cleo"]) {
+      const id = await qualified(
+        await lead(name, "dropped", { dropReason: "Sells to schools" })
+      );
+      const { rows } = await q<{ criterion_key: string; verdict: string }>(
+        `select criterion_key, verdict from session_evaluations where session_id = $1`,
+        [id]
+      );
+      runs.push({
+        sessionId: id,
+        criterionKeys: ["leads-match"],
+        evaluations: rows.map((r) => ({
+          criterionKey: r.criterion_key,
+          verdict: r.verdict as "pass" | "fail",
+          evaluatorKind: "judge" as const,
+          createdAt: new Date(),
+        })),
+      });
+    }
+    expect(runs.map((r) => r.evaluations.map((e) => e.verdict))).toEqual([
+      ["pass"],
+      ["pass"],
+    ]);
+    expect(
+      goalCriteriaFailedTwice([{ key: "leads-match", required: true }], runs)
+    ).toEqual([]);
+  });
+
+  it("a cancelled step's reason is a claim too; another session's is not shown", async () => {
+    const id = await run("completed");
+    const step = async (
+      parent: string,
+      title: string,
+      reason: string,
+      by: string = randomUUID()
+    ) => {
+      const child = await run("completed", POD, {
+        run: { cancel: { reason, by } },
+      });
+      await q(
+        `update focus_sessions set status = 'cancelled', title = $2 where id = $1`,
+        [child, title]
+      );
+      await recordSessionSpawn({
+        childSessionId: child,
+        parentSessionId: parent,
+        userId: USER,
+      });
+    };
+    await step(id, "Write to Ana", "She left the company.");
+    await step(id, "Call Ben", "I called him myself.", USER);
+    // Taken out of this session again: no step of it any more.
+    await step(id, "Let go", "Moved to another session.");
+    await q(
+      `update links set state = 'released' where to_id = $1 and from_id = (select id::text from focus_sessions where title = 'Let go')`,
+      [id]
+    );
+    await step(await run("completed"), "Elsewhere", "Not this session's.");
+    await q(`update focus_sessions set status = 'closed' where id = $1`, [id]);
+    await gradeEndedRun({ sessionId: id });
+    expect(h.material).toContain(
+      `${AGENT_SAYS_HEADING}\n- step "Write to Ana" was cancelled: She left the company.`
+    );
+    // The person's own reason is no claim of the agent's.
+    expect(h.material).toContain(
+      `${CANCELLED_HEADING}\n- step "Call Ben" was cancelled: I called him myself.`
+    );
+    expect(h.material).not.toContain("Not this session's.");
+    expect(h.material).not.toContain("Let go");
   });
 });
 

@@ -170,6 +170,12 @@ export interface PackageStanding {
   /** An extension switched off wherever it is installed: never an update. */
   off?: true;
   reason?: string;
+  /**
+   * A space has all of this version but what waits on its person (a key, an
+   * account), one line each. Not an update; accepting it finishes the space
+   * once that is set up.
+   */
+  waitsForSetup?: string[];
 }
 
 /** Who may accept a space's update when no pod admin may. */
@@ -210,6 +216,28 @@ export interface SpaceToName {
   workspaceId: string;
   name: string;
   templates: Array<{ slug: string; name: string }>;
+}
+
+/** An account a space waits for, and the add-on whose page takes it. */
+export interface SetupAccount {
+  /** The add-on's catalog key. */
+  key: string;
+  /** Its name ("Apify"). */
+  name: string;
+  /** What it asks for, as the person says it ("Apify API token"). */
+  need: string;
+  /** It is there now. Absent = the pod could not check. */
+  ready?: boolean;
+}
+
+/** A space that has all of a template but what waits on its person's setup. */
+export interface SpaceToSetUp {
+  workspaceId: string;
+  name: string;
+  /** The template, or the extension: its page finishes the space. */
+  slug: string;
+  /** What it waits for, as the person says it ("Apify API token"). */
+  needs: string[];
 }
 
 /**
@@ -281,6 +309,11 @@ export interface PackageUpdateList {
    * (`packageUpdates.nameTemplate`). Absent = none, or the pod's own read.
    */
   spacesToName?: SpaceToName[];
+  /**
+   * Spaces that wait only for a key or an account, for a pod admin who is in
+   * them. Not updates, and in no count. Absent = none, or the pod's own read.
+   */
+  spacesToSetUp?: SpaceToSetUp[];
   /**
    * How many more items have a new version but are not this person's to
    * update: in a private space, or somebody's own. Only their number is told.
@@ -518,8 +551,15 @@ export interface PackageUpdatePlan {
   forAdmin?: string[];
   /** With `forAdmin`: what was already said of the two halves. */
   answered?: { owner?: "yes"; admin?: "yes" | "no" };
-  /** With `forAdmin`: why an update both answered did not finish. */
+  /**
+   * Why the last update did not finish, in one sentence (the automations that
+   * are missing by name); with `forAdmin`, why one both answered did not.
+   */
   unfinished?: string;
+  /** What a space of it still waits for: a key, an account, by its name. */
+  waitsForSetup?: string[];
+  /** The same by add-on, where the pod knows it: where to set each one up. */
+  setup?: SetupAccount[];
   /**
    * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
    * `catalog` when the pod's edit is already inside the catalog's text,

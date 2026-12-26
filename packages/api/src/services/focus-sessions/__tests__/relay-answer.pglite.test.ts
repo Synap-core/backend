@@ -353,6 +353,24 @@ async function ask(
   expect(res.status).toBe(200);
   return ((await res.json()) as { messageId: string }).messageId;
 }
+/**
+ * A slotless question stored BEFORE every question became an ask (D2): no door
+ * writes one now, and the open ones keep their path until they are answered.
+ */
+async function legacyQuestion(
+  channelId: string,
+  content: string,
+  agent: string
+): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into messages (id, channel_id, user_id, role, content, author_type, routed_teammate_id, routed_source, hash, metadata, timestamp)
+     values ($1, $2, $3, 'assistant', $4, 'ai_agent', $5, 'direct', 'h', '{"roomPost":{"kind":"question"}}'::jsonb, now())`,
+    [id, channelId, OWNER, content, agent]
+  );
+  return id;
+}
+
 const relay = (
   sessionId: string,
   body: Record<string, unknown>,
@@ -684,7 +702,13 @@ describe("the relay door", () => {
 
   it("NOT WHAT I SAID on a routine relay: archived, the slot re-asked to the person, the question open again", async () => {
     const { sessionId, channelId } = await seed();
-    const qid = await ask(channelId, { slotLabel: LABEL, ask: CHOOSE });
+    // Filed with its own question, on the slot and in the room.
+    const posed = { ...CHOOSE, prompt: "Which account bills the EU?" };
+    await q(
+      `update focus_sessions set expected_outputs = jsonb_set(expected_outputs, '{0,ask}', $2::jsonb) where id = $1`,
+      [sessionId, JSON.stringify(posed)]
+    );
+    const qid = await ask(channelId, { slotLabel: LABEL, ask: posed });
     await relay(sessionId, {
       disposition: "answered",
       messageId: qid,
@@ -699,7 +723,8 @@ describe("the relay door", () => {
     const s = await slot(sessionId);
     expect(s.answer).toBeUndefined();
     expect(s.owner).toBe("human");
-    expect((s.ask as { mode?: string }).mode).toBe("choose");
+    // Asked again as it was asked: the question and its options.
+    expect(s.ask).toMatchObject(posed);
     expect(s.answerHistory).toEqual([
       expect.objectContaining({ via: "relayed", relayedBy: AGENT }),
     ]);
@@ -718,7 +743,7 @@ describe("the relay door", () => {
 
   it("SLOTLESS question: always routine; corrected by questionId", async () => {
     const { sessionId, channelId } = await seed();
-    const qid = await ask(channelId);
+    const qid = await legacyQuestion(channelId, WHY, AGENT);
     const res = await relay(sessionId, {
       disposition: "answered",
       messageId: qid,

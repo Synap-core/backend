@@ -5,6 +5,7 @@
  * mutations on `tools` and `skills` reuse the EXACT same gate (don't duplicate):
  *   - `getWorkspaceRole(userId, workspaceId)` → the caller's role in a workspace.
  *   - `requireAdminRole(role)` → throw unless owner|admin.
+ *   - `requireWriteRole(role)` → throw for a viewer.
  *   - `requirePodAdmin(userId)` → throw unless owner|admin of the `pod-admin`
  *     system workspace (the gate for pod-wide / null-workspace rows).
  */
@@ -13,7 +14,10 @@ import {
   POD_ADMIN_ROLES,
   POD_ADMIN_SYSTEM_SLUG,
 } from "@synap-core/types/console";
-import { isSpaceManageRole } from "@synap-core/types/workspaces";
+import {
+  isSpaceManageRole,
+  isSpaceWriteRole,
+} from "@synap-core/types/workspaces";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -38,6 +42,19 @@ export function requireAdminRole(role: string | undefined | null) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Only workspace owners and admins can perform this action.",
+    });
+  }
+}
+
+/**
+ * Require a role that writes. For a door whose procedure proved only the seat
+ * (`workspaceProcedure`): a viewer has one too.
+ */
+export function requireWriteRole(role: string | undefined | null) {
+  if (!isSpaceWriteRole(role)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "You can read this space, not change it. Nothing was changed.",
     });
   }
 }
@@ -70,6 +87,15 @@ export async function requirePodAdmin(userId: string) {
  */
 export async function isPodAdmin(userId: string): Promise<boolean> {
   return (await getPodAdminRole(userId)) !== null;
+}
+
+/**
+ * Is the person the pod's OWNER (not only an admin)? The one who may give an
+ * app the POD PLACE (decision 097415a5: the rows in no space are the
+ * owner's pod). Same reader as `isPodAdmin`; a FAILED read throws.
+ */
+export async function isPodOwner(userId: string): Promise<boolean> {
+  return (await getPodAdminRole(userId)) === "owner";
 }
 
 /** A pod-admin role: what makes a person a pod admin. */
@@ -182,6 +208,52 @@ export async function assertMayManageMember(args: {
           "Cannot demote or remove the last owner of a space. Make another member an owner first.",
       });
     }
+  }
+}
+
+/**
+ * Who brings people into a space: its owners and admins, whether they add a
+ * member or send an invite. Called by both doors, so the two cannot disagree;
+ * an approved request is asked as its approver. Throws FORBIDDEN; a failed
+ * read throws.
+ */
+export async function assertMayAddPeople(args: {
+  actorId: string;
+  workspaceId: string;
+}): Promise<void> {
+  const actor = await getWorkspaceMembership(
+    db,
+    args.workspaceId,
+    args.actorId
+  );
+  if (!isSpaceManageRole(actor?.role)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only the space's owners and admins can add people to it.",
+    });
+  }
+}
+
+/**
+ * The owner's seat of a space is given by an owner of it, and nobody else: a
+ * member who may add people must not make an owner out of one. Called by the
+ * door that can name that role, next to the guards here; the others (a change
+ * of role, an invite) do not offer it. Throws FORBIDDEN; a failed read throws.
+ */
+export async function assertMayGiveOwnerSeat(args: {
+  actorId: string;
+  workspaceId: string;
+}): Promise<void> {
+  const actor = await getWorkspaceMembership(
+    db,
+    args.workspaceId,
+    args.actorId
+  );
+  if (actor?.role !== "owner") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only an owner of the space can add another owner.",
+    });
   }
 }
 

@@ -43,7 +43,10 @@ describe("tripwire: setup/agent surface allowlist + human named-agent create", (
 
   it("attributes createdByUserId from resolved human (creator×type, not pod-wide)", () => {
     expect(src).toMatch(/createdByUserId:\s*agentCreatorId/);
-    expect(src).toMatch(/resolvedLinkedUserId\s*\?\?\s*ownerUserId/);
+    // A pod-wide agent acts for nobody: the pod's owner answers for it.
+    expect(src).toMatch(
+      /resolvedLinkedUserId\s*\?\?\s*\(podWide \? await resolvePodOwnerUserId\(\) : null\)/
+    );
     expect(src).toMatch(/createdByUserId × agentType|creator × agentType/);
   });
 });

@@ -35,6 +35,19 @@ export function resolvePackageNoun(
   );
 }
 
+/**
+ * "Your whole company": where an install lands when no one space holds it, in
+ * a member's word for the pod (founder G1). It says how far the install
+ * reaches, never who may open what it makes.
+ */
+export function resolveWholeCompanyLabel(
+  opts: { locale?: Locale } = {}
+): string {
+  return sentences(catalogLocaleOf(opts.locale))(
+    "vocabulary.place.wholeCompany"
+  );
+}
+
 /** Permissions read as their act (a sentence), keyed by their grant pattern. */
 const GRANT_PERMISSION_SENTENCES: Readonly<
   Record<string, keyof VocabularySentencesEn>

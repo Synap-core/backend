@@ -108,7 +108,7 @@ async function pullFromPeer(peer: {
     const isBootstrap = cursor <= BOOTSTRAP_EPOCH_THRESHOLD;
     const maxBatches = isBootstrap ? MAX_BOOTSTRAP_BATCHES : 1;
 
-    const baseUrl = peer.peerPodUrl.replace(/\/+$/, "");
+    const baseUrl = peer.peerPodUrl.replace(/(?<!\/)\/+$/, "");
     const headers: Record<string, string> = {};
     // Throws when the stored token is unreadable: never call a peer unauthenticated.
     const authToken = openSyncPeerToken(peer);

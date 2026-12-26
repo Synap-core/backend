@@ -131,6 +131,20 @@ describe("reviewLines — the ONE review list", () => {
     expect(lines[4]!.tone).toBe("stale");
   });
 
+  it("names what needs the person's own account, and says the rest is added without it", () => {
+    const line = (needsAccounts?: string[]) =>
+      reviewLines(t, githubPreview({ needsAccounts })).find(
+        (l) => l.key === "accounts"
+      );
+    expect(line(["Apify", "Unipile"])).toMatchObject({
+      tone: "stale",
+      text: "Needs your own account: Apify, Unipile. Without them, the rest is added and you can set them up later.",
+    });
+    expect(line(["Apify"])!.text).toContain("Without it,");
+    expect(line([])).toBeUndefined();
+    expect(line()).toBeUndefined();
+  });
+
   it("says a tool with no actions without a count", () => {
     const [line] = reviewLines(
       t,

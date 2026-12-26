@@ -1852,6 +1852,7 @@ export const workspacesRouter = router({
   backfillTeamPersonBridge: inviteProcedures.backfillTeamPersonBridge,
   updateMemberRole: inviteProcedures.updateMemberRole,
   createInvite: inviteProcedures.createInvite,
+  podInviteSpaces: inviteProcedures.podInviteSpaces,
   listMyInvites: inviteProcedures.listMyInvites,
   listInvites: inviteProcedures.listInvites,
   acceptInvite: inviteProcedures.acceptInvite,
@@ -1945,6 +1946,8 @@ export async function installTemplateFromCatalog(
     itemChoicesMade?: boolean;
     /** See `ApplyTemplateInput.withinSpace`. */
     withinSpace?: TrpcTemplateApplyInput["withinSpace"];
+    /** The version a person chose over what the space has (`FromCatalog`). */
+    chosenVersion?: string;
   }
 ): Promise<TemplateDoorReply> {
   const { pkg, body, version } = await resolveCatalogTemplateBody(
@@ -1960,6 +1963,7 @@ export async function installTemplateFromCatalog(
     targetWorkspaceId: await installTarget(input.workspaceId, input.slug),
     // The server resolved this body from the catalog: its version names it.
     catalogVersion: version,
+    fromCatalog: input.chosenVersion ? { chosen: input.chosenVersion } : true,
     itemChoicesMade: input.itemChoicesMade,
     withinSpace: input.withinSpace,
     identity: {
@@ -2166,6 +2170,7 @@ export const workspaceCatalogRouter = router({
         proposalId: slug,
         createdBy: "provisioning",
         source: "packages.apply",
+        bodyFromCatalog: true,
         via: "workspaces.ensureTemplate",
         ...(input.reason ? { reason: input.reason } : {}),
       };

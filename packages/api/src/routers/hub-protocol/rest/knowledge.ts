@@ -51,6 +51,7 @@ import { ask } from "../../../services/knowledge/index.js";
 import {
   ASK_DETAILS,
   synthesizeAnswer,
+  partialSearchNotice,
 } from "../../../services/knowledge/synthesize.js";
 import { capBriefEnvelope } from "../../../services/knowledge/brief-envelope.js";
 import { resolveKnowledgeLens } from "../../../services/knowledge/resolve-lens.js";
@@ -780,6 +781,8 @@ export function registerKnowledgeRoutes(app: HubHono): void {
     .openapi("KnowledgeAppliedLens");
 
   const retrievalResponseSchema = z.object({
+    // Only when part of the search did not run (`degraded`), in words.
+    notice: z.string().optional(),
     query: z.string(),
     routedTo: z.array(z.string()),
     intent: z.string(),
@@ -843,6 +846,15 @@ export function registerKnowledgeRoutes(app: HubHono): void {
       .optional(),
   });
 
+  /** First in a reply whose search ran only in part; else nothing. */
+  const noticeOf = async (
+    result: Awaited<ReturnType<typeof ask>>,
+    asked: Parameters<typeof partialSearchNotice>[1]
+  ) => {
+    const notice = await partialSearchNotice(result.degraded, asked, "hub");
+    return notice ? { notice } : {};
+  };
+
   /**
    * Shared retrieval handler — runs for both POST /knowledge/search and the
    * deprecated POST /knowledge/ask alias so logic lives in exactly one place.
@@ -880,7 +892,7 @@ export function registerKnowledgeRoutes(app: HubHono): void {
       { projectId: body.projectId ?? null, agentUserId }
     );
 
-    return ask({
+    const result = await ask({
       query: body.query,
       userId,
       workspaceId,
@@ -893,6 +905,13 @@ export function registerKnowledgeRoutes(app: HubHono): void {
       // Parse-only fast path — understanding + routing, no retrieval.
       parseOnly: body.parseOnly || undefined,
     });
+    const notice = await noticeOf(result, {
+      userId,
+      query: body.query,
+      workspaceId,
+      projectId: body.projectId,
+    });
+    return { ...notice, ...result };
   }
 
   const searchRoute = createRoute({
@@ -1087,6 +1106,8 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         content: {
           "application/json": {
             schema: z.object({
+              // As on /knowledge/search.
+              notice: z.string().optional(),
               answer: z.string().nullable(),
               // Which answer this is — read from what happened (an IS that
               // predates `brief` answers in full and this says so). Absent
@@ -1217,6 +1238,12 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         : null;
       return c.json(
         {
+          ...(await noticeOf(result, {
+            userId,
+            query: question,
+            workspaceId,
+            projectId: body.projectId,
+          })),
           answer: synthesis.answer,
           ...(synthesis.detail ? { detail: synthesis.detail } : {}),
           sources: synthesis.sources,

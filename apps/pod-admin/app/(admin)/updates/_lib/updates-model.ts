@@ -105,6 +105,10 @@ export interface PodUpdatesView {
   host: HostView;
   /** The pod has a Control Plane link: its operator is told of host faults by the CP's own poll. */
   cpLinked: boolean;
+  /** A lab pod (`SYNAP_LAB_POD=1`): the page is one card, not three. An older pod does not say: false. */
+  lab: boolean;
+  /** A person chose the channel (not the pod's or the lab's default). */
+  channelChosen: boolean;
 }
 
 function obj(v: unknown): Record<string, unknown> | null {
@@ -220,6 +224,8 @@ export function parsePodUpdates(body: unknown): PodUpdatesView | null {
     lastUpdate,
     host: parseHost(b.host),
     cpLinked: b.cpLinked === true,
+    lab: b.lab === true,
+    channelChosen: b.channelSource === "chosen",
   };
 }
 
@@ -700,3 +706,122 @@ export function updateNowState(
   }
   return { kind: "failed", at: r.finishedAt };
 }
+
+// ─── The lab's one card ──────────────────────────────────────────────────────
+
+/**
+ * On a lab pod the page is ONE card (founder, 25 Dec 2026): the pod installs
+ * every new build by itself, so the switch, the radios and the Update now card
+ * collapse into a status line, one quiet button and a "Change how often"
+ * disclosure. No new status vocabulary: the state comes from the same last
+ * update and the same Update now answer the three cards read.
+ */
+export type LabState =
+  /** The last update landed, or nothing is wrong. */
+  | "upToDate"
+  /** Update now was asked or started and its outcome is not recorded yet. */
+  | "updating"
+  /** The last update did not land, or the server could not start Update now. */
+  | "failed"
+  /** The record of the last update could not be read: not "up to date". */
+  | "unreadable";
+
+export type LabChannelLine = "default" | "chosenFast" | "chosenStable";
+
+export interface LabCardView {
+  state: LabState;
+  kind: StatusKind;
+  /** Copy keys (`copy.ts`), so the words stay in the catalog and the tests pin them. */
+  statusKey:
+    | "lab.status.upToDate"
+    | "lab.status.updating"
+    | "lab.status.failed"
+    | "lab.status.unreadable";
+  /** When the running build landed (the last update's time); null when none is recorded. */
+  at: string | null;
+  /** The one sentence on how often this lab updates. */
+  summaryKey: "lab.summary.fast" | "lab.summary.stable" | "lab.summary.autoOff";
+  /** Who set the channel; null when automatic updates are off (the summary says it). */
+  channelLine: LabChannelLine | null;
+  /** The channel really in force, as the choice's radio shows it. */
+  channel: UpdateChannel;
+  /** The next move is Update now: the update failed. */
+  updateNowPrimary: boolean;
+}
+
+const LAB_STATE_KEY: Record<LabState, LabCardView["statusKey"]> = {
+  upToDate: "lab.status.upToDate",
+  updating: "lab.status.updating",
+  failed: "lab.status.failed",
+  unreadable: "lab.status.unreadable",
+};
+
+const LAB_STATE_KIND: Record<LabState, StatusKind> = {
+  upToDate: "healthy",
+  updating: "stale",
+  failed: "down",
+  unreadable: "unknown",
+};
+
+/** The one-card view for a lab pod; null for any other pod (it keeps its three cards). */
+export function labCardView(
+  view: PodUpdatesView,
+  now: UpdateNowState
+): LabCardView | null {
+  if (!view.lab) return null;
+  const { lastUpdate } = view;
+  const recordedAt =
+    lastUpdate.kind === "recorded" ? lastUpdate.outcome.at : null;
+  const landed =
+    lastUpdate.kind === "recorded" &&
+    !outcomeView(lastUpdate.outcome).didNotLand;
+
+  // An Update now answer only counts while no later outcome is recorded.
+  const askedSince =
+    "at" in now &&
+    now.at !== null &&
+    (!recordedAt || Date.parse(now.at) > Date.parse(recordedAt));
+
+  let state: LabState;
+  if (lastUpdate.kind === "recorded" && !landed) state = "failed";
+  else if ((now.kind === "failed" || now.kind === "refused") && askedSince) {
+    state = "failed";
+  } else if (now.kind === "waiting") state = "updating";
+  // Started after the last recorded outcome: its own outcome is not in yet.
+  else if (now.kind === "started" && askedSince) state = "updating";
+  else if (lastUpdate.kind === "unreadable") state = "unreadable";
+  else state = "upToDate";
+
+  const channel = shownChannel(view);
+  const auto = shownAuto(view);
+  const channelLine: LabChannelLine | null = !auto
+    ? null
+    : !view.channelChosen
+      ? "default"
+      : channel === "fast"
+        ? "chosenFast"
+        : "chosenStable";
+  return {
+    state,
+    kind: LAB_STATE_KIND[state],
+    statusKey: LAB_STATE_KEY[state],
+    at: recordedAt,
+    summaryKey: !auto
+      ? "lab.summary.autoOff"
+      : channel === "fast"
+        ? "lab.summary.fast"
+        : "lab.summary.stable",
+    channelLine,
+    channel,
+    updateNowPrimary: state === "failed",
+  };
+}
+
+/** The channel choice a lab offers, in the lab's words (`copy.ts` keys); same ids as the setting. */
+export const LAB_CHANNEL_CHOICES: ReadonlyArray<{
+  id: UpdateChannel;
+  labelKey: "lab.choice.fast" | "lab.choice.stable";
+}> = [
+  { id: "fast", labelKey: "lab.choice.fast" },
+  { id: "stable", labelKey: "lab.choice.stable" },
+];

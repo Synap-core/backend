@@ -151,8 +151,15 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
 import { createFocusSession } from "../create-session.js";
 import {
+  writeStageReachedStatus,
+  writeStageSubjectStatus,
+} from "../stage-subject-status.js";
+import {
+  loadBoundPlaybookMethod,
+  STANDING_LEAD,
   loadStartStanding,
   renderPlaybookMethod,
 } from "../../playbooks/playbook-method.js";
@@ -351,6 +358,106 @@ describe("a session born into its first stage moves its subject", () => {
   });
 });
 
+describe("a playbook started on a record of another kind", () => {
+  // The task's lifecycle is on the same field, with the same words: nothing but
+  // its kind keeps the playbook's steps from moving it.
+  const stages = [
+    { key: "fix", name: "Fix", subjectStatus: "fixing", onApproved: "fixed" },
+    { key: "merged", name: "Merged", subjectStatus: "fixed" },
+  ];
+  const seedOther = async (slug: string, parent: string | null) => {
+    const profile = randomUUID();
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, parent_profile_id, is_active, ui_hints, created_at, updated_at)
+       values ($1, $2, $2, 'kind', 'system', 'pod', null, $3, true, '{}'::jsonb, now(), now())`,
+      [profile, slug, parent]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id, is_lifecycle) values ($1, $2, true)`,
+      [profile, STATUS_DEF]
+    );
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, profile_id, title, workspace_id, status, status_category, properties, created_at, updated_at)
+       values ($1, $2, $3, $4, 'Another', null, 'open', 'open', '{"status":"open"}'::jsonb, now(), now())`,
+      [id, USER, slug, profile]
+    );
+    return id;
+  };
+
+  it("starts, says its steps do not move it, and no step does", async () => {
+    const task = await seedOther("task", null);
+    const playbook = await seedPlaybook(stages);
+    const res = await startOn(task, playbook, { agentUserId: AGENT });
+    expect(res.session.subjectEntityId).toBe(task);
+    expect(res.session.currentStage).toBe("fix");
+    expect(res.subjectMove).toMatchObject({
+      status: "skipped",
+      reason: "not_its_kind",
+    });
+    expect((res.subjectMove as { say: string }).say).toMatch(
+      /it is of kind "task", the playbook works on "finding".+do not move its status/
+    );
+    expect(await statusOf(task)).toBe("open");
+
+    const session = {
+      id: res.session.id,
+      playbookId: playbook,
+      subjectEntityId: task,
+      workspaceId: null,
+    };
+    const before = await proposalsOn();
+    for (const move of [
+      await writeStageSubjectStatus({
+        session,
+        toStage: "merged",
+        userId: USER,
+      }),
+      await writeStageReachedStatus({
+        session,
+        stageKey: "fix",
+        signal: "output_approved",
+        approver: { kind: "person", userId: USER },
+      }),
+    ])
+      expect(move).toMatchObject({ reason: "not_its_kind" });
+    expect(await statusOf(task)).toBe("open");
+    expect(await proposalsOn()).toBe(before);
+    // Nor does the task's own status move the run (`process-sync` follows the
+    // process's property, and there is none on it).
+    expect(
+      await loadSessionProcess({
+        sessionId: res.session.id,
+        playbookId: playbook,
+      })
+    ).toMatchObject({ statusProperty: null, offKind: { is: "task" } });
+  });
+
+  it("says it at the start when a later step would have moved it", async () => {
+    const task = await seedOther("chore", null);
+    const res = await startOn(
+      task,
+      await seedPlaybook([
+        { key: "notes", name: "Notes" },
+        { key: "fix", name: "Fix", subjectStatus: "fixing" },
+      ])
+    );
+    expect(res.subjectMove).toMatchObject({ reason: "not_its_kind" });
+    const silent = await startOn(
+      task,
+      await seedPlaybook([{ key: "notes", name: "Notes" }])
+    );
+    expect(silent.subjectMove).toBeUndefined();
+  });
+
+  it("CONTROL: a kind that extends the playbook's is moved", async () => {
+    const child = await seedOther("bug-finding", FINDING);
+    const res = await startOn(child, await seedPlaybook(stages));
+    expect(res.subjectMove).toMatchObject({ status: "written" });
+    expect(await statusOf(child)).toBe("fixing");
+  });
+});
+
 const proposalsOn = async () =>
   (await q<{ id: string }>(`select id from proposals`)).rows.length;
 
@@ -384,6 +491,18 @@ describe("a session birth never reopens a done or lost subject", () => {
         expect(await loadStartStanding(res.session.id, () => undefined)).toBe(
           say
         );
+        // And the packet of an agent that picks the run up.
+        const method = await loadBoundPlaybookMethod({
+          playbookId: playbook,
+          stageKey: "fix",
+          stages: fixStages,
+          userId: USER,
+          sessionId: res.session.id,
+        });
+        expect(method).toMatchObject({ status: "ok" });
+        expect((method as { text: string }).text).toContain(
+          `${STANDING_LEAD} ${say}`
+        );
       });
 
   it("an agent's start on an OPEN subject still writes the first stage's status, and keeps no sentence", async () => {
@@ -406,7 +525,7 @@ describe("the kickoff says where the subject stood", () => {
     const without = renderPlaybookMethod({ stage });
     expect(renderPlaybookMethod({ stage, standing: null })).toBe(without);
     expect(renderPlaybookMethod({ stage, standing: "It is paid." })).toBe(
-      `${without}\n\nWhen this run started: It is paid.`
+      `${without}\n\n${STANDING_LEAD} It is paid.`
     );
   });
 });

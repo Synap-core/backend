@@ -65,6 +65,7 @@ import { loadSessionEvaluationSummary } from "../focus-sessions/evaluations/reco
 import { listSessionOutputs } from "../focus-sessions/session-outputs.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 import { goalCriteriaNotPassedLine } from "../tracks/goal-copies.js";
+import { withoutCountedNumbers } from "../tracks/goal-count-reader.js";
 import { parseSections, sectionOwner, serializeSection } from "./sections.js";
 import { findSessionDocumentId } from "./session-document.js";
 import {
@@ -84,7 +85,7 @@ export const CLOSING_REPORT_SECTION_IDS = {
 } as const;
 
 /** Decided proposals listed by title; the rest are counted. */
-export const CLOSING_REPORT_TOP_DECISIONS = 5;
+const CLOSING_REPORT_TOP_DECISIONS = 5;
 
 const DECIDED_STATUSES = [
   ProposalStatus.APPROVED,
@@ -527,7 +528,11 @@ function toClosingReportInput(
     summary: typeof vr?.summary === "string" ? vr.summary : null,
     criteria: summary.criteria,
     declaredOutputs: declaredOutputsOf(row.expectedOutputs),
-    evaluations: summary.evaluations.map((e) => ({
+    // A stored document has no reader to ask: a goal's number stays out.
+    evaluations: withoutCountedNumbers(
+      summary.evaluations,
+      summary.criteria
+    ).map((e) => ({
       criterionKey: e.criterionKey,
       verdict: e.verdict,
       evaluatorKind: e.evaluatorKind,
@@ -545,4 +550,26 @@ function toClosingReportInput(
     outputs,
     decisions,
   };
+}
+
+/**
+ * Record how the report went where a reader will see it:
+ * `focus_sessions.metadata.closingReport`, `{ status: "written", documentId,
+ * at }` or `{ status: "failed", reason, at }`. A skipped session (a receipt,
+ * an automation run, nothing to report) is not stamped: nothing was
+ * attempted. Called by the `write_closing_report` rule effect.
+ */
+export async function recordClosingReportOutcome(
+  sessionId: string,
+  outcome: Record<string, unknown>
+): Promise<void> {
+  const patch = JSON.stringify({
+    closingReport: { ...outcome, at: new Date().toISOString() },
+  });
+  await db
+    .update(focusSessions)
+    .set({
+      metadata: drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${patch}::jsonb`,
+    })
+    .where(eq(focusSessions.id, sessionId));
 }

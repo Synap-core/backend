@@ -58,7 +58,12 @@ import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import { reconcileCapabilitiesToTemplates } from "../capabilities/reconcile-capabilities-to-templates.js";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
-import { listSpacePackages, type InstalledPackage } from "./standing.js";
+import {
+  asChoiceFor,
+  isAcceptable,
+  listSpacePackages,
+  type InstalledPackage,
+} from "./standing.js";
 import { spacesWritableBy } from "./space-writers.js";
 import { ALREADY_ACCEPTED, UPDATE_LOCK } from "./update-halves.js";
 import {
@@ -136,7 +141,7 @@ export function assertUpdateStillWaits(
   pkg: InstalledPackage,
   expectedVersion: string
 ): void {
-  if (pkg.hasUpdate !== true) {
+  if (!isAcceptable(pkg)) {
     throw new TRPCError({
       code: "NOT_FOUND",
       message: `No update waits for "${pkg.slug}".`,
@@ -229,7 +234,11 @@ export async function applyWholeUpdateAsPerson(
       (await listInstalledPackages()).find(
         (p) => p.kind === pkg.kind && p.slug === pkg.slug
       ) ?? pkg;
-    if (now.hasUpdate === false && now.latestVersion === input.expectedVersion)
+    if (
+      !isAcceptable(now) &&
+      now.hasUpdate === false &&
+      now.latestVersion === input.expectedVersion
+    )
       return {
         status: "applied" as const,
         receipt: null,
@@ -248,10 +257,41 @@ export async function applyWholeUpdateAsPerson(
   return result;
 }
 
+/**
+ * A person takes the catalog's version for ONE space that differs from it
+ * (`catalog-choice.ts`): its ordinary update, with the same questions and the
+ * same care for what they changed. The space follows the catalog again once
+ * all of it is there (`givenWhole`), and not before.
+ */
+export async function applyCatalogChoice(
+  userId: string,
+  workspaceId: string,
+  slug: string,
+  input: WholeInput
+): Promise<PackageUpdateApplyResult> {
+  const result = await withAdvisoryLock(UPDATE_LOCK, slug, async () => {
+    const chosen = (await listSpacePackages())
+      .filter((p) => p.slug === slug)
+      .flatMap((p) => asChoiceFor(p, workspaceId) ?? [])[0];
+    if (!chosen)
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: `There is no choice to make about "${slug}" on this space any more.`,
+      });
+    assertUpdateStillWaits(chosen, input.expectedVersion);
+    return applyUnderLock(userId, chosen, input, workspaceId);
+  });
+  const { syncSpaceUpdateNotices } = await import("./space-update-notices.js");
+  await syncSpaceUpdateNotices();
+  return result;
+}
+
+/** `chosen`: the one space a person takes the catalog's version for. */
 async function applyUnderLock(
   userId: string,
   pkg: InstalledPackage,
-  input: WholeInput
+  input: WholeInput,
+  chosen?: string
 ): Promise<PackageUpdateApplyResult> {
   const warnings: string[] = [];
   const guidesOff: GuidesOff[] = [];
@@ -293,12 +333,12 @@ async function applyUnderLock(
     const waitingFor = async () =>
       new Set(
         (await listSpacePackages())
-          .filter((p) => p.slug === pkg.slug && p.hasUpdate === true)
+          .filter((p) => p.slug === pkg.slug && isAcceptable(p))
           .flatMap((p) => p.workspaceIds)
       );
     const writable = await spacesWritableBy(
       [userId],
-      [...(await waitingFor())]
+      chosen ? [chosen] : [...(await waitingFor())]
     );
     if (writable.size === 0)
       throw new TRPCError({
@@ -380,6 +420,7 @@ async function applyUnderLock(
               input.acceptItems !== undefined &&
               shown(workspaceId) &&
               answersAll(workspaceId),
+            ...(chosen ? { chosenVersion: input.expectedVersion } : {}),
           }
         );
         if (reply.warning) warnings.push(reply.warning);
@@ -401,9 +442,10 @@ async function applyUnderLock(
       );
     if (ids.length > 0)
       await archiveItemChoices({ userId, ids, spaces: await readItems() });
-    const left = [...(await waitingFor())].filter(
-      (id) => !writable.has(id)
-    ).length;
+    // A choice for one space says nothing of the others.
+    const left = chosen
+      ? 0
+      : [...(await waitingFor())].filter((id) => !writable.has(id)).length;
     if (left > 0)
       warnings.push(
         left === 1

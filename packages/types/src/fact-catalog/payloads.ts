@@ -489,6 +489,33 @@ export const TrackMoveRecordedPayload = z.object({
   mainGoalId: id.nullable(),
 });
 
+/**
+ * A skill opened to every space, or put back (`skill.reach.recorded`): what
+ * moved to the whole pod and the space each came from. Its one reader is
+ * `services/capabilities/skill-opened-record.ts`.
+ */
+const movedRow = z.object({ id, home: id.nullable() });
+export const SkillReachRecordedPayload = z.object({
+  did: z.enum(["opened", "undone"]),
+  skill: movedRow.extend({ scope: z.string().nullable() }),
+  /** The spaces that had the skill before. */
+  spaces: z.array(id),
+  containers: z.array(movedRow),
+  tools: z.array(movedRow),
+  servers: z.array(movedRow),
+  keys: z.array(movedRow),
+  /** Everything the capability held then, moved or not. */
+  parts: z.array(id),
+  siblings: z.array(
+    z.object({
+      id,
+      home: id,
+      scope: z.string().nullable(),
+      shared: z.boolean(),
+    })
+  ),
+});
+
 export const TrackUpdatedPayload = z.looseObject({
   trackId: id,
   projectId: id.nullable(),

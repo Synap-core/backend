@@ -61,6 +61,10 @@ x-backend-env: &backend-env
   # own defaults; before 2026-10-04 these were never passed to the container,
   # so the .env switch eve wrote reached nothing.
   HUB_PROTOCOL_SUB_TOKENS: ${HUB_PROTOCOL_SUB_TOKENS:-true}
+  # Where a NEW user made through a key gets a seat. `first`: the space the key
+  # is made for; a key made for no space gives none. `all`: every space of the
+  # key's owner, members-only ones included, never Pod Admin or an archived one.
+  # `none`: no space.
   HUB_PROTOCOL_EXTERNAL_USER_WORKSPACE_STRATEGY: ${HUB_PROTOCOL_EXTERNAL_USER_WORKSPACE_STRATEGY:-first}
   # D4: `refuse` stops the IS's legacy is_internal X-Delegated-Operator-Id
   # path once the IS sends per-turn pod-signed delegation tokens.
@@ -135,6 +139,10 @@ x-backend-env: &backend-env
   BRIDGE_SECRET: ${BRIDGE_SECRET:-}
   T3CODE_URL: ${T3CODE_URL:-}
   T3CODE_API_KEY: ${T3CODE_API_KEY:-}
+  # The headless browser that draws the small picture of each html page
+  # version (service `page-render`). Unreachable or unset = no picture; a save
+  # is never affected.
+  PAGE_RENDER_URL: ${PAGE_RENDER_URL:-http://page-render:3000}
   # RSS Feed Provider Configuration
   RSSHUB_URL: ${RSSHUB_URL:-http://rsshub:1200}
   RSSHUB_ACCESS_KEY: ${RSSHUB_ACCESS_KEY:-}
@@ -332,14 +340,15 @@ services:
     # docker-compose.override.yml, which also declares the network. Keeping it
     # out of THIS file is what lets a host without Eve start the backend.
     # ory-admin: KRATOS_ADMIN_URL. sandbox: RSSHUB_URL. pdf-engine:
-    # STIRLING_URL. transcription-engine: TRANSCRIPTION_URL (see the
-    # `networks:` block at the end).
+    # STIRLING_URL. transcription-engine: TRANSCRIPTION_URL. page-render:
+    # PAGE_RENDER_URL (see the `networks:` block at the end).
     networks:
       - synap-net
       - ory-admin
       - sandbox
       - pdf-engine
       - transcription-engine
+      - page-render
 
   # ============================================================================
   # BACKEND WORKER (pod resilience plan P6 — opt-in, profile `workers`)
@@ -402,6 +411,7 @@ services:
       - sandbox
       - pdf-engine
       - transcription-engine
+      - page-render
     profiles:
       - workers
 
@@ -447,6 +457,7 @@ services:
       - sandbox
       - pdf-engine
       - transcription-engine
+      - page-render
     profiles:
       - canary
 
@@ -1216,6 +1227,30 @@ services:
       retries: 3
 
   # ============================================================================
+  # PAGE RENDER — the picture of each html page version
+  # On by default. The same image as `browserless`, kept separate from RSSHub's:
+  # it runs STORED pages with their scripts, so it sits alone with its callers
+  # on `page-render` (internal: no egress at all), publishes no port and holds
+  # one session at a time. No healthcheck on purpose: a missing picture must
+  # never fail or roll back an update.
+  # ============================================================================
+  page-render:
+    logging: *default-logging
+    image: browserless/chrome@sha256:57d19e414d9fe4ae9d2ab12ba768c97f38d51246c5b31af55a009205c136012f
+    container_name: ${COMPOSE_PROJECT_NAME:-synap}-page-render
+    restart: unless-stopped
+    mem_limit: 400m
+    environment:
+      MAX_CONCURRENT_SESSIONS: "1"
+      MAX_QUEUE_LENGTH: "5"
+      CONNECTION_TIMEOUT: "15000"
+      DEFAULT_LAUNCH_ARGS: '["--disable-dev-shm-usage","--disable-gpu"]'
+    labels:
+      synap.network.zone: sandbox
+    networks:
+      - page-render
+
+  # ============================================================================
   # STIRLING PDF — the PDF tools engine (optional, profile `pdf`)
   # On with SYNAP_PDF_ENGINE=1 in deploy/.env: `synap` (install, update, apply)
   # adds `--profile pdf`, and the backend's STIRLING_URL points here.
@@ -1511,7 +1546,9 @@ volumes:
 #              with ONLY its callers: backend, backend-worker, backend-canary.
 #   transcription-engine  transcription (also labelled sandbox: it decodes
 #              untrusted audio) with ONLY its callers: the same three.
-# pdf-engine and transcription-engine are `internal: true` (an engine needs no
+#   page-render  page-render (also labelled sandbox: it runs stored pages'
+#              scripts) with ONLY its callers: the same three.
+# pdf-engine, transcription-engine and page-render are `internal: true` (an engine needs no
 # egress): kratos needs
 # SMTP/OIDC egress, the sandbox needs the web. A new service joins synap-net
 # unless it calls/serves one of the above.
@@ -1527,5 +1564,8 @@ networks:
     driver: bridge
     internal: true
   transcription-engine:
+    driver: bridge
+    internal: true
+  page-render:
     driver: bridge
     internal: true

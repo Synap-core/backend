@@ -565,8 +565,9 @@ async function readRecentAutomationRuns(
       )
     )
     .limit(AUTOMATION_FRAME_RECENT_RUNS * AUTOMATION_FRAME_STEPS_PER_RUN);
+  const { listedError } = await import("../runs/run-content.js");
   return runs.map((run) => ({
-    run,
+    run: { ...run, errorMessage: listedError(run.errorMessage) },
     steps: steps.filter((s) => s.runId === run.id),
   }));
 }
@@ -1018,6 +1019,13 @@ export async function runFrameReadOp(
         ),
         limit
       );
+    }
+    case "relations.types": {
+      // The relation types a link may carry (frame contract 61): the
+      // procedure the app's own picker reads, in the door's space (its
+      // context), with its own floor.
+      const { relationsRouter } = await import("../../routers/relations.js");
+      return relationsRouter.createCaller(ctx).listTypes();
     }
     case "events.window": {
       // What happened in a window (frame contract 33): THE events door

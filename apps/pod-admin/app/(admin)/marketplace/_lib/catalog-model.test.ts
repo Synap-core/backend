@@ -162,6 +162,28 @@ describe("describeInstall", () => {
     expect(s.sentence).toContain("Install again to resume.");
   });
 
+  it("a template that only waits for the person's key says for what, never to install again", () => {
+    const s = describeInstall({
+      status: "installed",
+      result: {
+        kind: "template",
+        workspaceId: "ws-1",
+        created: true,
+        layers: [
+          { layer: "post-workspace", status: "failed", message: "1 item(s)" },
+        ],
+        waitsForSetup: ["Apify API token", "Unipile API key"],
+      },
+    });
+    expect(s).toMatchObject({
+      tone: "stale",
+      workspaceId: "ws-1",
+      waitsForSetup: ["Apify API token", "Unipile API key"],
+      sentence:
+        "The space is there. It waits for: Apify API token, Unipile API key.",
+    });
+  });
+
   it("automations report created, reused and failed items", () => {
     const s = describeInstall({
       status: "installed",

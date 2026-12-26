@@ -8,6 +8,7 @@ import {
   and,
   isNull,
   entities,
+  entityFacets,
   links,
   workspaces,
   getWorkspaceMembership,
@@ -40,6 +41,7 @@ import { completeKnowledgeProposalProperties } from "../../../services/proposals
 import {
   readEntityUndoSnapshot,
   stampEntityUpdate,
+  stampFacetUpdate,
 } from "../../../services/proposals/stamp-materialized.js";
 import {
   applyEntityMerge,
@@ -69,10 +71,12 @@ import {
 } from "./identity-resolution.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { isPodAdmin } from "../../../utils/workspace-role.js";
+import { mayDecideOnRecord } from "../../../utils/record-write-rule.js";
 import { purgeEntityForGood } from "../../../services/entities/purge-entity.js";
 import { markProposalNotificationsActioned } from "../../../notifications/mark-proposal-notifications-actioned.js";
 import {
   attachSourceBlob,
+  mayAttachSourceBlob,
   stagedSourceBlobFrom,
 } from "../../../utils/store-entity-source-blob.js";
 import {
@@ -155,6 +159,26 @@ export async function applyApprovedEntityPatch(args: {
   propertyDecisions?: PropertyDecisionMap;
 }) {
   const { caller: entityCaller, userId, entityId, patch: innerData } = args;
+
+  // The file is attached after the patch and only for its own person: asked
+  // first, so an approval never writes the fields and drops the file.
+  const stagedFile = stagedSourceBlobFrom(innerData);
+  if (
+    stagedFile &&
+    !(await mayAttachSourceBlob({
+      database: db,
+      userId,
+      entityId,
+      staged: stagedFile,
+    }))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "This request attaches a file: only the person the file and the record belong to can approve it. Nothing was changed.",
+    });
+  }
+
   // Property reconciliation (approve-side) — same contract as entity/create:
   // resolve the entity's kind, then match/remap/promote each proposed property
   // key against that kind's def slugs (honoring `propertyDecisions`). Best-effort;
@@ -232,7 +256,6 @@ export async function applyApprovedEntityPatch(args: {
   // retrieval join and Typesense enrichment all key off. Without this the
   // approval wrote five properties and the file stayed invisible.
   // Best-effort: the entity update is already committed.
-  const stagedFile = stagedSourceBlobFrom(innerData);
   if (stagedFile) {
     try {
       await attachSourceBlob({
@@ -696,6 +719,7 @@ export function registerEntityExecutors(): void {
         .select({
           systemData: entities.systemData,
           workspaceId: entities.workspaceId,
+          userId: entities.userId,
         })
         .from(entities)
         .where(and(eq(entities.id, entityId), isNull(entities.deletedAt)))
@@ -706,6 +730,8 @@ export function registerEntityExecutors(): void {
           message: "Entity no longer exists",
         });
       }
+      // As the direct door: in no space, its owner's or a pod admin's.
+      await mayDecideOnRecord(row, userId, "record.look");
 
       // The SAME merge the direct door uses — siblings (`viewMode`,
       // `bentoViewId`, `onboardingScaffold`, `mergedInto`) must survive, and a
@@ -836,7 +862,7 @@ export function registerEntityExecutors(): void {
         }
       }
 
-      const { undoBefore, undoAfter } = await applyApprovedEntityPatch({
+      const { undoBefore, undoAfter, status } = await applyApprovedEntityPatch({
         caller: entityCaller,
         userId,
         proposalId: input.proposalId,
@@ -845,6 +871,7 @@ export function registerEntityExecutors(): void {
         patch: innerData,
         propertyDecisions: input.propertyDecisions,
       });
+      assertApplied({ status });
 
       const approved = {
         to: ProposalStatus.APPROVED,
@@ -974,8 +1001,8 @@ export function registerEntityExecutors(): void {
   // Materialize an approved delete proposal (agents can't delete directly —
   // their role gates auto-execution, so a delete is proposed; this executor is
   // what makes approval actually delete). The APPROVER (userId) authorizes it
-  // with their own role; the delete procedure re-checks and soft-deletes inline
-  // (owner holds `delete`). Without this, an approved delete proposal was a
+  // by their yes (`runApprovedAct`); the delete procedure re-checks and
+  // soft-deletes inline. Without this, an approved delete proposal was a
   // silent no-op.
   registerProposalExecutor({
     key: "entity/delete",
@@ -1007,7 +1034,9 @@ export function registerEntityExecutors(): void {
         ...(wsId ? { workspaceId: wsId } : {}),
         workspaceRole,
       } as unknown as Context);
-      await entityCaller.delete({ id: entityId, source: "system" });
+      assertApplied(
+        await entityCaller.delete({ id: entityId, source: "system" })
+      );
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -1330,7 +1359,7 @@ export function registerEntityExecutors(): void {
         ...(wsId ? { workspaceId: wsId } : {}),
         workspaceRole,
       } as unknown as Context);
-      await entityCaller.attachFacet({
+      const applied = await entityCaller.attachFacet({
         entityId,
         profileSlug: innerData.profileSlug as string | undefined,
         profileId: innerData.profileId as string | undefined,
@@ -1342,6 +1371,7 @@ export function registerEntityExecutors(): void {
         properties: innerData.properties as Record<string, unknown> | undefined,
         source: "system",
       });
+      assertApplied(applied);
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -1399,7 +1429,13 @@ export function registerEntityExecutors(): void {
         ...(wsId ? { workspaceId: wsId } : {}),
         workspaceRole,
       } as unknown as Context);
-      await entityCaller.updateFacet({
+      const readRole = () =>
+        db.query.entityFacets.findFirst({
+          where: eq(entityFacets.id, facetId),
+          columns: { entityId: true, properties: true },
+        });
+      const undoBefore = await readRole();
+      const done = await entityCaller.updateFacet({
         facetId,
         status: innerData.status as string | undefined,
         properties: innerData.properties as Record<string, unknown> | undefined,
@@ -1407,16 +1443,37 @@ export function registerEntityExecutors(): void {
           (innerData.workspaceId as string | null | undefined) ?? undefined,
         source: "system",
       });
+      assertApplied(done);
 
-      await transitionProposal(db, {
+      const approved = {
         to: ProposalStatus.APPROVED,
         set: {
           reviewedBy: userId,
           reviewedAt: new Date(),
           updatedAt: new Date(),
         },
-        where: eq(proposals.id, input.proposalId),
-      });
+      };
+      const undoAfter =
+        done.status === "updated" && innerData.status == null
+          ? await readRole()
+          : undefined;
+      if (undoBefore && undoAfter) {
+        // One statement: the status flip and the undo record land together.
+        await stampFacetUpdate({
+          proposalId: input.proposalId,
+          entityId: undoAfter.entityId,
+          facetId,
+          before: undoBefore.properties,
+          after: undoAfter.properties,
+          baseData: (proposal.data ?? null) as Record<string, unknown> | null,
+          transition: approved,
+        });
+      } else {
+        await transitionProposal(db, {
+          ...approved,
+          where: eq(proposals.id, input.proposalId),
+        });
+      }
 
       // Report to IS telemetry (fire-and-forget — never blocks)
       reportApproved(deps, proposal, input.proposalId);
@@ -1464,7 +1521,9 @@ export function registerEntityExecutors(): void {
         ...(wsId ? { workspaceId: wsId } : {}),
         workspaceRole,
       } as unknown as Context);
-      await entityCaller.detachFacet({ facetId, source: "system" });
+      assertApplied(
+        await entityCaller.detachFacet({ facetId, source: "system" })
+      );
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,

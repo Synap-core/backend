@@ -24,6 +24,9 @@
  *            sized from their measured cost. Root config and the test runner
  *            run the full suite (affected.mjs ROOT_FULL). API e2e only when
  *            the API surface changed (affected.mjs API_SURFACE).
+ *            Into a base with the merge queue (QUEUED_BASES) the graph is
+ *            followed one import step only, the NEAR tier (affected.mjs): the
+ *            queue runs every test file before the PR lands.
  *   main     every push runs everything, in the full mode on the committed
  *            MAIN_SHARDS plan (8 shards, scripts/ci/shard-plan-8.json;
  *            test-ratchet-shards.mjs); nobody waits on it but a release.
@@ -44,8 +47,8 @@
  * WHOLE Full suite, every test file, on the combined tree (the PR plus every
  * entry ahead of it, on the main it lands on). Planned like a PR's full
  * tier, by measured cost, in up to QUEUE_MAX_SHARDS shards (a COMMITTED_PLAN
- * change keeps the committed 4-shard plan: a cost-sized plan cannot vouch for
- * it). API e2e is taken from the PR's OWN run when that run's API e2e AND
+ * change runs the committed 8-shard plan in the full mode: a cost-sized plan
+ * cannot vouch for it). API e2e is taken from the PR's OWN run when that run's API e2e AND
  * Full suite both concluded `success` on the PR's head (the approved option
  * keeps it); otherwise it runs too. A docs-only entry (its whole diff from
  * the base, entries ahead included) runs no suite: no test reads a docs-only
@@ -70,7 +73,7 @@
  * Not tolerated: a COMMITTED_PLAN entry (a lockfile, a package.json, ci.yml,
  * a vitest config; and every entry behind it, whose diff includes it) runs
  * main's full mode, which reads no redAtBase: while main is red, such an
- * entry fails on main's red files too, and takes ~37 min (4 shards).
+ * entry fails on main's red files too (8 shards on the committed plan).
  * Cost (measured 2 Dec on PR runs of the full tier in 8 shards): the verdict
  * 22-25 min after Preflight; 12 shards bring it to ~17 min (inferred). The
  * queue builds 6 entries at once (ruleset ALLGREEN: one run per entry), so
@@ -198,7 +201,6 @@ import {
   suiteDirs,
 } from "./ci/affected.mjs";
 import {
-  COMMITTED_SHARDS,
   MAIN_SHARDS,
   loadShardPlan,
   ownerDir,
@@ -524,8 +526,9 @@ export function reusableRun(checkRuns) {
  * `siblingTests(path)` lists test files beside a changed source file.
  * `tier(files, { queue })` is scripts/ci/affected.mjs selectTier over this
  * checkout's graph, planned (withPlan; `queue: true` = queueFull, planned in
- * up to QUEUE_MAX_SHARDS), or null when the graph could not be read (then the
- * full suite runs).
+ * up to QUEUE_MAX_SHARDS; `near: true` = the near tier, a pull request into
+ * QUEUED_BASES), or null when the graph could not be read (then the full suite
+ * runs).
  * `queue` is a merge-queue entry's evidence ({ pr, headSha, suitesPassed,
  * reuse: { runId, testedCommit, testedScope, testedTree, queueTree } |
  * null }), or null.
@@ -533,6 +536,14 @@ export function reusableRun(checkRuns) {
 // Bases a pull request may land on through the ruleset. Any other base is a
 // stack: nothing checks it before it reaches main as one big PR (#372).
 const LANDING_BASES = ["main", "develop"];
+
+/**
+ * The bases whose ruleset lands a PR through the merge queue, where every test
+ * file runs on the combined tree. Only a PR into one of them runs the near
+ * tier (affected.mjs, "THE NEAR TIER"); any other base, or an unknown one,
+ * runs everything the change reaches. `[]` turns the near tier off.
+ */
+export const QUEUED_BASES = ["main"];
 
 export function decide({
   event,
@@ -584,7 +595,7 @@ export function decide({
       reason: `merge queue: tree ${reuse.testedTree.slice(0, 9)} is the tree #${queue.pr}'s run ${reuse.runId} tested (commit ${String(reuse.testedCommit).slice(0, 9)}, ${reuse.testedScope === "full" ? "the full suite" : "no suite: docs only"}), where all ${QUEUE_REUSE_CHECKS.length} required checks passed; nothing re-runs`,
     };
   // A push (main, develop, release/**) runs the full mode on MAIN_SHARDS
-  // shards (shardMatrix `mainPlan`), unless a push to main takes the Full
+  // shards (shardMatrix), unless a push to main takes the Full
   // suite from the merge queue's green run of the same commit
   // (scripts/ci/queue-verdict.mjs; `queueVerdict` = { runId } or { why }):
   // then no shard runs and the judge names that run. Every other check runs.
@@ -592,7 +603,6 @@ export function decide({
     const taken = event === "push" ? (queueVerdict?.runId ?? null) : null;
     return {
       ...all,
-      mainPlan: event === "push",
       ...(taken ? { suites: false, scope: "none", queueVerdict: taken } : {}),
       reason: taken
         ? `push: the Full suite is the merge queue's (run ${taken}: all ${QUEUE_REUSE_CHECKS.length} required checks green on this exact commit); every other check runs (tier 2: main)`
@@ -618,7 +628,13 @@ export function decide({
   const pick = () => {
     if (docsOnly) return { scope: "none", tests: [], e2e: false, why: [] };
     // Docs-only paths read by no test (DOCS_ONLY) never widen the tier.
-    const t = tier ? tier(files.filter((f) => !isDocsOnly(f))) : null;
+    const near = event === "pull_request" && QUEUED_BASES.includes(baseRef);
+    const t = tier
+      ? tier(
+          files.filter((f) => !isDocsOnly(f)),
+          { near }
+        )
+      : null;
     return (
       t ?? {
         scope: "full",
@@ -640,8 +656,8 @@ export function decide({
   // 2026-12-21, decision D3 of the UI loop): every entry runs the Release gate
   // and the FULL suite on the combined tree, planned by cost in up to
   // QUEUE_MAX_SHARDS shards (`tier(files, { queue: true })`); a COMMITTED_PLAN
-  // change keeps the committed 4-shard plan. A tier function that answers
-  // anything but the full tier (or no graph) runs the committed 4-shard full
+  // change keeps the committed 8-shard plan. A tier function that answers
+  // anything but the full tier (or no graph) runs the committed 8-shard full
   // suite: never a selection. API e2e is taken from the PR's own run only when
   // its Full suite and API e2e both passed (`suitesPassed`); it passes through
   // its "Not affected" step, which names this reason. Docs only runs no suite
@@ -695,7 +711,7 @@ export function decide({
         ? "no test suite (docs only)"
         : narrow
           ? `the selected tier (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "no selection"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`
-          : `the full suite (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "the committed 4-shard plan"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`;
+          : `the full suite (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "the committed 8-shard plan"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`;
     return {
       ...all,
       image,
@@ -758,10 +774,11 @@ export function decide({
     // as a PASSED required check. backend#382 and #394 (28 Oct) merged the
     // moment they were marked ready, on the draft run's skipped "Full suite"
     // and "API e2e", before the ready run reported. So on a draft those two
-    // jobs run and fail ("suites not run: draft"): the latest result of each
-    // required check on the head commit is red until a ready run replaces it.
-    // The suites themselves still do not run. Docs-only and negctl return
-    // above: their skip does not change when the PR is marked ready.
+    // jobs still run, under other names (ci.yml): the required checks are not
+    // reported, and block, until a ready run reports them. Until 26 Dec they
+    // failed under their own names, and that red outlived "mark ready".
+    // Docs-only and negctl return above: their skip does not change when the
+    // PR is marked ready.
     draftHold: hold === "draft",
     hold,
     dependents: touchesDependents(files),
@@ -772,7 +789,7 @@ export function decide({
       stacked
         ? `base is ${baseRef}, not main: Release gate only; Full suite and API e2e report red (suites not run) until the PR targets main`
         : draft
-          ? "draft: Release gate only; Full suite and API e2e report red (suites not run) until it is marked ready"
+          ? "draft: Release gate only; Full suite and API e2e are not reported (suites not run) until it is marked ready"
           : `the Release gate, and ${tierText(t)}`,
       imageWhy,
     ]
@@ -793,8 +810,18 @@ export function targetedTests(files, siblingTests) {
   const tests = new Set(files.filter((f) => TEST_FILE.test(f)));
   for (const f of files)
     if (!TEST_FILE.test(f)) for (const t of siblingTests(f)) tests.add(t);
-  return [...tests].sort();
+  return [...tests].filter((t) => !NODE_TEST_FILE.test(t)).sort();
 }
+
+/**
+ * Test files written for `node --test`, not vitest: the pod agent's
+ * (deploy/pod-agent/*.test.js, plain CommonJS, node:assert). vitest finds no
+ * suite in them and reports the file red, so a PR that touched pull.js or
+ * trust.js went red in Targeted tests for a runner mismatch. They run where
+ * they belong: scripts/ci/deploy-tests.sh (`node --test deploy/pod-agent/*.test.js`),
+ * in the Release gate's deploy tests, whenever deploy/ changes.
+ */
+export const NODE_TEST_FILE = /^deploy\/pod-agent\/[^/]+\.test\.js$/;
 
 /** One line for a tier: what the Full suite and API e2e run, and why. */
 export function tierText(t) {
@@ -825,27 +852,31 @@ export function summary(d, files) {
     ],
     [
       "Full suite",
-      d.hold
-        ? `red (${d.hold}: suites not run)`
-        : d.reuse
-          ? "reused"
-          : d.queueVerdict
-            ? `taken from merge-queue run ${d.queueVerdict} (same commit, all green)`
-            : d.scope === "full"
-              ? `runs: everything${d.selection ? ` (${d.selection.tests.length} test files in ${d.selection.shards} cost-sized shard(s))` : ` (${shardMatrix(d).length} shards)`}`
-              : d.scope === "selected"
-                ? `runs: ${d.selection?.tests.length ?? "?"} selected test file(s) (every tripwire included) in ${d.selection?.shards ?? "?"} shard(s)`
-                : "not affected",
+      d.hold === "draft"
+        ? "not reported (draft: suites not run)"
+        : d.hold
+          ? `red (${d.hold}: suites not run)`
+          : d.reuse
+            ? "reused"
+            : d.queueVerdict
+              ? `taken from merge-queue run ${d.queueVerdict} (same commit, all green)`
+              : d.scope === "full"
+                ? `runs: everything${d.selection ? ` (${d.selection.tests.length} test files in ${d.selection.shards} cost-sized shard(s))` : ` (${shardMatrix(d).length} shards)`}`
+                : d.scope === "selected"
+                  ? `runs: ${d.selection?.tests.length ?? "?"} selected test file(s) (every tripwire included) in ${d.selection?.shards ?? "?"} shard(s)`
+                  : "not affected",
     ],
     [
       "API e2e",
-      d.hold
-        ? `red (${d.hold}: suites not run)`
-        : d.reuse
-          ? "reused"
-          : d.e2e
-            ? "runs"
-            : "not affected",
+      d.hold === "draft"
+        ? "not reported (draft: suites not run)"
+        : d.hold
+          ? `red (${d.hold}: suites not run)`
+          : d.reuse
+            ? "reused"
+            : d.e2e
+              ? "runs"
+              : "not affected",
     ],
     [
       "Docker image + deploy tests",
@@ -1157,7 +1188,7 @@ function baselineAt(sha) {
 }
 
 // The tier function over this checkout's graph, or null when the graph cannot
-// be read (decide() then runs the full suite on the 4-shard plan). A selection
+// be read (decide() then runs the full suite on the committed plan). A selection
 // comes with its shard plan (scripts/test-ratchet-shards.mjs planSelection).
 // So does a PR's FULL tier (lead decision, 29 Oct): every test file, planned
 // by cost in up to 8 shards, judged with the full mode's floors (`full`).
@@ -1192,7 +1223,7 @@ function tierOfCheckout(baseSha, headSha) {
     const baseBaseline = baselineAt(baseSha);
     const sides = sidesOf(baseSha, headSha);
     const added = addedFiles(baseSha, headSha).filter((f) => TEST_FILE.test(f));
-    return (files, { queue = false } = {}) => {
+    return (files, { queue = false, near = false } = {}) => {
       const t = selectTier(
         withSiblingPinReaders(files, {
           root,
@@ -1203,6 +1234,7 @@ function tierOfCheckout(baseSha, headSha) {
         {
           baseBaseline,
           collectionInert: collectionInert(files, sides),
+          near,
         }
       );
       return withPlan(queue ? queueFull(t) : t, {
@@ -1224,7 +1256,7 @@ function tierOfCheckout(baseSha, headSha) {
  * A merge-queue entry's tier (header, "THE MERGE QUEUE"): the full suite,
  * whatever the change selected. A tier that is already full keeps its own
  * why and `committedPlan` (a COMMITTED_PLAN change runs the committed
- * 4-shard plan). Pure.
+ * 8-shard plan). Pure.
  */
 export function queueFull(t) {
   if (t.scope === "full") return t;
@@ -1252,7 +1284,7 @@ export function withPlan(t, ctx) {
   if (t.scope !== "selected" && t.scope !== "full") return t;
   // A full tier a cost-sized plan cannot vouch for (affected.mjs
   // COMMITTED_PLAN: the runner, the selector, ci.yml, what vitest collects)
-  // gets no plan: the shards run the committed 4-shard plan in the full mode,
+  // gets no plan: the shards run the committed 8-shard plan in the full mode,
   // with its floors.
   if (t.scope === "full" && t.committedPlan) return t;
   const full = t.scope === "full";
@@ -1274,16 +1306,12 @@ export function withPlan(t, ctx) {
 
 /**
  * The shard matrix of a decision: a selection's own count (a PR's selected or
- * full tier, a queue entry's full tier); a push's MAIN_SHARDS (its own
- * committed plan, scripts/ci/shard-plan-8.json); else the committed plan's
- * COMMITTED_SHARDS, 4 (a COMMITTED_PLAN change, no graph: fail-safe).
+ * full tier, a queue entry's full tier); else the full mode's MAIN_SHARDS on
+ * the committed plan, scripts/ci/shard-plan-8.json (a push, a COMMITTED_PLAN
+ * change, no graph).
  */
 export function shardMatrix(d) {
-  const n = d.selection
-    ? d.selection.shards
-    : d.mainPlan
-      ? MAIN_SHARDS
-      : COMMITTED_SHARDS;
+  const n = d.selection ? d.selection.shards : MAIN_SHARDS;
   return Array.from({ length: n }, (_, i) => i + 1);
 }
 

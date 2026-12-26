@@ -430,11 +430,20 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
  * and listing, where its install reaches, and every word of its card are read
  * from the catalog when it is filed. Its settings (`params`, the setup
  * repair) are the author's to change.
+ *
+ * `delete`, `purge`: the record it names is all there is to approve, so
+ * nothing in it is revisable. Withdraw it and ask again.
  */
 export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   Record<string, readonly string[]>
 > = {
   "capability.install": ["params"],
+  delete: [],
+  purge: [],
+  // A step's request: the step, and the finished record an answer reopens
+  // (`reopens`, `refusalReopens`), are what the person answers and what their
+  // answer is checked against. Nothing in it is the author's to change.
+  "playbook.stage_gate": [],
 };
 
 /** The first field a patch changes that is not one it may. */
@@ -492,6 +501,12 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
   "capability.install":
     "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
+  delete:
+    "it names what the person approves deleting. Withdraw it and ask to delete the other one.",
+  purge:
+    "it names what the person approves deleting for good. Withdraw it and ask to delete the other one.",
+  "playbook.stage_gate":
+    "it is what the person answers: which step, and what their answer changes on the record.",
   "personality.create":
     "it names which personality the person approves making. Withdraw it and propose the other one.",
   "personality.update":
@@ -1734,6 +1749,7 @@ async function validateRevisedOperations(
       workspaceId: proposals.workspaceId,
       subjectUserId: proposals.subjectUserId,
       createdBy: proposals.createdBy,
+      agentUserId: proposals.agentUserId,
       data: proposals.data,
     })
     .from(proposals)
@@ -1754,11 +1770,14 @@ async function validateRevisedOperations(
   }
   const { validateCompositeOperations } =
     await import("../capture-agent/submit-capture-graph.js");
+  const { draftingAgentOf } =
+    await import("./materialize-approved-document.js");
   return validateCompositeOperations(db, {
     operations: (candidate as { operations: never }).operations,
     userId: row.subjectUserId ?? row.createdBy ?? params.actorId ?? "",
     workspaceId:
       params.workspaceId !== undefined ? params.workspaceId : row.workspaceId,
+    agentUserId: draftingAgentOf(row.agentUserId, row.subjectUserId),
   });
 }
 

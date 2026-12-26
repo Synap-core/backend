@@ -20,6 +20,23 @@ export interface DeliveryInput {
   attempts: number;
   lastError: string | null;
   nextTryAt: Date | string | null;
+  /** What it became, on a source that belongs to a service; null = a plain source, or not run yet. */
+  arrival?: DeliveryArrival | null;
+}
+
+/** `InboundArrival` of the API door (the link is not drawn here). */
+export type DeliveryArrival =
+  | { kind: "fact"; type: string; subjectRef: string; duplicate?: true }
+  | { kind: "not_used"; reason: string }
+  | { kind: "failed"; reason: string; retry: boolean };
+
+/** Which line says what a delivery became; none for a plain source. */
+export function arrivalView(
+  arrival: DeliveryArrival | null | undefined
+): "none" | "fact" | "not_used" | "failed" | "retry" {
+  if (!arrival) return "none";
+  if (arrival.kind === "failed") return arrival.retry ? "retry" : "failed";
+  return arrival.kind;
 }
 
 /** The ONE thing the section draws, in this order of precedence. */

@@ -145,6 +145,7 @@ import {
 import { canWrite, userPrincipal } from "../../../access/door.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
+import { partialSearchNotice } from "../../../services/knowledge/synthesize.js";
 import {
   limitEnhanceOfError,
   recordLimit,
@@ -153,6 +154,20 @@ import {
   moveHoldArgs,
   moveHoldInputShape,
 } from "../../../services/lifecycle/hold-input.js";
+
+/** What a recall says when its vector half did not answer; else nothing. */
+const partialSearch = async (
+  vectorDown: boolean,
+  asked: Parameters<typeof partialSearchNotice>[1]
+): Promise<{ notice?: string; degraded?: string[] }> => {
+  const degraded = vectorDown ? ["semantic:vector-down"] : [];
+  const notice = await partialSearchNotice(degraded, asked, "hub");
+  return notice ? { notice, degraded } : {};
+};
+const partialSearchSchema = {
+  notice: z.string().optional(),
+  degraded: z.array(z.string()).optional(),
+};
 
 /** The shallow `impact` block attached to an update response (additive). */
 interface UpdateImpactBlock {
@@ -2037,6 +2052,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         content: {
           "application/json": {
             schema: z.object({
+              ...partialSearchSchema,
               entities: z.array(z.record(z.string(), z.unknown())),
               source: z.enum(["hybrid", "typesense"]),
             }),
@@ -2074,7 +2090,11 @@ export function registerEntitiesRoutes(app: HubHono): void {
     // Hybrid recall (pgvector + Typesense + RRF), optionally type-scoped — the
     // ONE canonical implementation, shared with the retrieval engine so the two
     // paths can't drift. (POST /entities/retrieve adds type inference on top.)
-    const { ids: rankedIds, usedVector } = await hybridRecall({
+    const {
+      ids: rankedIds,
+      usedVector,
+      vectorDown,
+    } = await hybridRecall({
       query,
       userId,
       workspaceId,
@@ -2082,9 +2102,18 @@ export function registerEntitiesRoutes(app: HubHono): void {
       limit,
     });
     const source: "hybrid" | "typesense" = usedVector ? "hybrid" : "typesense";
+    const partly = await partialSearch(vectorDown, {
+      userId,
+      query,
+      workspaceId,
+      kind: profileSlug,
+    });
 
     if (rankedIds.length === 0) {
-      return c.json({ entities: [] as Record<string, unknown>[], source }, 200);
+      return c.json(
+        { ...partly, entities: [] as Record<string, unknown>[], source },
+        200
+      );
     }
 
     // ── Fetch full entity rows for top ids ─────────────────────────────────
@@ -2120,7 +2149,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         .filter((r): r is NonNullable<typeof r> => r !== undefined);
 
       return c.json(
-        { entities: ordered as Record<string, unknown>[], source },
+        { ...partly, entities: ordered as Record<string, unknown>[], source },
         200
       );
     } catch (err) {
@@ -2171,6 +2200,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         content: {
           "application/json": {
             schema: z.object({
+              ...partialSearchSchema,
               entities: z.array(z.record(z.string(), z.unknown())),
               understanding: z.record(z.string(), z.unknown()),
               source: z.enum(["hybrid", "typesense"]),
@@ -2229,7 +2259,17 @@ export function registerEntitiesRoutes(app: HubHono): void {
         limit: body.limit,
         catalog,
       });
-      return c.json(result, 200);
+      return c.json(
+        {
+          ...(await partialSearch(result.vectorDown, {
+            userId,
+            query: body.query,
+            workspaceId,
+          })),
+          ...result,
+        },
+        200
+      );
     } catch (err) {
       logger.error({ err, userId }, "POST /entities/retrieve failed");
       return c.json(

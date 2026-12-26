@@ -95,6 +95,8 @@ import {
   useDrawsCell,
 } from "../../_lib/object/content/rendered-object";
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
+import { MakePageDoor } from "../../_lib/make-page/make-page-door";
+import { SourceChangedNote } from "../../_lib/make-page/source-changed-note";
 import { TimeDoor } from "../../_lib/object/time/time-panel";
 import { ReleaseBadge } from "../../_lib/object/time/release-badge";
 import { useCanRelease } from "../../_lib/object/time/use-document-versions";
@@ -310,6 +312,11 @@ export function DocumentView({
                 readBody={readBody}
               />
             )}
+            {!media &&
+              !past &&
+              (doc.type === "markdown" || doc.type === "text") && (
+                <MakePageDoor documentId={id} title={title} />
+              )}
             {!reader && <ShareMenu documentId={id} />}
             <ReleaseBadge documentId={id} />
             <TimeDoor documentId={id} />
@@ -349,6 +356,13 @@ export function DocumentView({
         />
       ) : (
         <InlineDocumentEditProvider value={inlineEdit}>
+          {/* A page made from a document says where it came from, and when
+              the document moved on (slice 1 of "Make a page"). */}
+          {doc.type === "html" && (
+            <div className="px-3 py-1.5">
+              <SourceChangedNote pageId={id} />
+            </div>
+          )}
           <ProposedChangesDoor changes={proposed}>
             {/* Source stays a switch away without tearing Read down: the read
                 body stays mounted (hidden), so a running page or the editor

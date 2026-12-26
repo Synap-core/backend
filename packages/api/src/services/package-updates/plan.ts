@@ -55,6 +55,7 @@ import {
   threeWayMergeFields,
   type ThreeWayMergeResult,
 } from "../capabilities/market-source.js";
+import { setupAccounts } from "../capabilities/pack-needs-setup.js";
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import {
   loadInstalledStandaloneRows,
@@ -64,12 +65,18 @@ import {
   type ResolvedStandaloneRow,
 } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import {
+  isAcceptable,
   listInstalledPackages,
   toStanding,
   type InstalledPackage,
 } from "./standing.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
-import { presentOwners, presentPeople, waitsForOf } from "./space-writers.js";
+import {
+  presentOwners,
+  presentPeople,
+  spacesWritableBy,
+  waitsForOf,
+} from "./space-writers.js";
 import { readHalves } from "./update-halves.js";
 import {
   itemChoices,
@@ -466,7 +473,7 @@ async function spaceChanges(
         workspaceId: ws.id,
         name: PRIVATE_SPACE,
         // Nothing to tick here. An empty list, not none: none would say its
-        // boxes could not be read, and the page then sends no tick at all.
+        // boxes could not be read.
         choices: [],
         changes: [
           {
@@ -495,7 +502,7 @@ async function spaceChanges(
     });
     forAdmin?.push(...(preview.forAdmin ?? []));
     const rows = spaceUpdatePreviewRows(preview);
-    // Not read is not "none": then the page has no boxes, sends no list, and
+    // Not read is not "none": then the page says so, sends no box of it, and
     // the update stays offered.
     const choices = await (
       p.slug === BASE_DEFAULTS_SLUG // they name nothing a space holds
@@ -544,11 +551,11 @@ export async function wholePackagePlan(
   readerId: string | undefined,
   forOwner?: { forAdmin: string[] }
 ): Promise<PackageUpdatePlan> {
-  if (p.hasUpdate !== true) {
+  if (!isAcceptable(p)) {
     throw new TRPCError({
       code: "NOT_FOUND",
       message:
-        p.off && p.reason
+        (p.off || p.hasUpdate === false) && p.reason
           ? `"${p.slug}": ${p.reason}`
           : p.hasUpdate === false
             ? `"${p.slug}" is up to date: no update waits for it.`
@@ -589,6 +596,18 @@ export async function wholePackagePlan(
             return undefined;
           })
       : undefined;
+  const waiting = (p.setupIn ?? []).filter(
+    (s) => p.workspaceIds.includes(s.workspaceId) && readable(s.workspaceId)
+  );
+  const needs = waiting.flatMap((s) => s.needs);
+  const setup = readerId
+    ? await setupAccounts(
+        waiting.flatMap(({ workspaceId, accounts }) =>
+          accounts.map((a) => ({ ...a, workspaceId }))
+        ),
+        readerId
+      )
+    : [];
   return {
     slug: p.slug,
     kind: p.kind,
@@ -600,6 +619,9 @@ export async function wholePackagePlan(
     ...(actions ? { actions } : {}),
     ...(choices ? { choices } : {}),
     ...(p.kind === "workspace" ? { spaces } : {}),
+    ...(p.unfinished && p.reason ? { unfinished: p.reason } : {}),
+    ...(needs.length > 0 ? { waitsForSetup: [...new Set(needs)] } : {}),
+    ...(setup.length > 0 ? { setup } : {}),
     ...(forAdmin ? { forAdmin: [...new Set(forAdmin)] } : {}),
     rows: [],
     ...(items.length > 0
@@ -771,6 +793,23 @@ export async function listPackageUpdates(
       });
     }
   }
+  // Each space by its name, for who may finish it.
+  const waiting =
+    viewer && !viewer.own
+      ? packages.flatMap((p) =>
+          (p.setupIn ?? []).map(({ workspaceId, name, needs }) => ({
+            workspaceId,
+            name,
+            needs,
+            slug: p.slug,
+          }))
+        )
+      : [];
+  const theirs = await spacesWritableBy(
+    viewer ? [viewer.userId] : [],
+    waiting.map((s) => s.workspaceId)
+  );
+  const forSetup = waiting.filter((s) => theirs.has(s.workspaceId));
   // A person is asked; the pod's own read has nobody to ask.
   const toName = viewer && !viewer.own ? await spacesToName(readable) : [];
   const { partsForAdmins } = await import("./admin-part.js");
@@ -780,6 +819,7 @@ export async function listPackageUpdates(
     ...(others > 0 ? { waitingForOthers: others } : {}),
     unreadable,
     ...(toName.length > 0 ? { spacesToName: toName } : {}),
+    ...(forSetup.length > 0 ? { spacesToSetUp: forSetup } : {}),
     installed: packages.map(toStanding),
   };
 }

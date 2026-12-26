@@ -23,7 +23,14 @@ import { Button } from "@heroui/react";
 import { ChevronLeft, ChevronRight, CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { navHref } from "../../../../../lib/console-nav";
@@ -33,6 +40,10 @@ import {
   useT,
 } from "../../../../../lib/i18n/locale-provider";
 import { Breadcrumbs } from "../../../../_lib/object/object-header";
+import {
+  openedSkillOf,
+  SkillOpened,
+} from "../../../../_lib/knowhow/skill-opened";
 import { ObjectPage } from "../../../../_lib/object/object-page";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import {
@@ -41,7 +52,7 @@ import {
   PageSkeleton,
 } from "../../../components/page-header";
 import { ResourceRowError } from "../../../components/resource-row";
-import { catalogKindLabel } from "../../_lib/catalog-model";
+import { catalogDetailHref, catalogKindLabel } from "../../_lib/catalog-model";
 import { en as installEn, fr as installFr } from "../../_lib/install-copy";
 import { updateSteps, type UpdateStepKey } from "../../_lib/install-flow-model";
 import { StepPosition, StepRail } from "../../_lib/step-rail";
@@ -58,6 +69,8 @@ import { en, fr } from "../_lib/copy";
 import { UpdateNotes } from "../_lib/update-notes";
 import { DataChangePreviewBlock } from "../_lib/data-change-preview";
 import { FieldCard } from "../_lib/field-card";
+import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
+import type { SetupAccount } from "@synap-core/types/package-updates";
 import { UpdateMark } from "../_lib/update-mark";
 import { packageUpdateHref } from "../_lib/updates-tab";
 import {
@@ -82,6 +95,11 @@ import {
   initialChoices,
   isWholePackage,
   nextAfter,
+  nothingButSetup,
+  onlyWaitsForSetup,
+  setupIsThere,
+  setupLeft,
+  spacesToShow,
   queuePosition,
   readableVersion,
   recommendedChoice,
@@ -159,6 +177,13 @@ function PackageUpdate() {
   const plan = usePackageUpdatePlan(slug, { space });
   // The pod's list and its queue are an admin's.
   const list = usePackageUpdateList({ enabled: !space });
+  const [reloads, setReloads] = useState(0);
+
+  async function onReload() {
+    const read = await plan.refetch();
+    if (!read.isError) setReloads((n) => n + 1);
+    return read;
+  }
 
   useEffect(() => {
     if (plan.error) redirectToLoginIfUnauthorized(plan.error);
@@ -174,7 +199,8 @@ function PackageUpdate() {
         plan={plan.data}
         list={list.data?.updates ?? null}
         read={{ error: plan.error, dataUpdatedAt: plan.dataUpdatedAt }}
-        onReload={() => plan.refetch()}
+        reloads={reloads}
+        onReload={onReload}
       />
     );
   }
@@ -223,6 +249,8 @@ type Outcome =
       changedNothing: boolean;
       /** When the page they answered was read: a later read says what is left. */
       answeredAt: number;
+      /** The skills they ticked to open to every space. */
+      opened: string[];
     }
   | { kind: "stopped" };
 
@@ -230,12 +258,15 @@ function ReviewUpdate({
   plan,
   list,
   read,
+  reloads,
   onReload,
 }: {
   plan: PackageUpdatePlan;
   list: readonly PackageUpdateSummary[] | null;
   /** How the last read of `plan` went. */
   read: { error: unknown; dataUpdatedAt: number };
+  /** How often "Reload" read it again. */
+  reloads: number;
   onReload: () => Promise<{ isError: boolean }>;
 }) {
   const t = useT(CATALOGS);
@@ -267,6 +298,12 @@ function ReviewUpdate({
     hasNews(plan) ? "news" : "reviewUpdate"
   );
   const [stopping, setStopping] = useState(false);
+  // "Reload" goes once pressed, and a new version draws the page again: the
+  // keyboard goes on at the step's heading.
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (reloads > 0) heading.current?.focus();
+  }, [reloads]);
   const apply = useApplyPackageUpdate(space);
   const detach = useDetachPackage();
 
@@ -286,6 +323,7 @@ function ReviewUpdate({
         result,
         changedNothing: decision.primary === "keep",
         answeredAt: read.dataUpdatedAt,
+        opened: [...accepted].flatMap((id) => openedSkillOf(id) ?? []),
       });
       window.scrollTo({ top: 0 });
     } catch (err) {
@@ -313,6 +351,7 @@ function ReviewUpdate({
   }
 
   const finished = outcome.kind === "receipt" || outcome.kind === "stopped";
+  const waits = onlyWaitsForSetup(plan);
   // What waits for a pod admin keeps the update open after the owner's yes.
   const partly = (plan.forAdmin?.length ?? 0) > 0 && !plan.answered?.admin;
   const ownerDone = plan.answered?.owner === "yes";
@@ -333,6 +372,17 @@ function ReviewUpdate({
           outcome.result.status === "applied" &&
           afterYes === "done" ? (
           <UpdateMark mark={groupMark("current")} label={t("mark.current")} />
+        ) : waits ? (
+          setupIsThere(plan) ? (
+            <UpdateMark
+              mark={groupMark("review")}
+              label={t("setup.readyMark")}
+            />
+          ) : (
+            <UpdateMark mark={groupMark("approval")} label={t("setup.mark")} />
+          )
+        ) : plan.unfinished ? (
+          <UpdateMark mark={groupMark("consent")} label={t("stopped.mark")} />
         ) : (
           <UpdateMark mark={groupMark(group)} label={markLabel} />
         )}
@@ -365,8 +415,8 @@ function ReviewUpdate({
   });
   const STEP_LABEL = {
     news: tf("step.news"),
-    reviewUpdate: tf("step.reviewUpdate"),
-    updated: tf("step.updated"),
+    reviewUpdate: waits ? t("setup.heading") : tf("step.reviewUpdate"),
+    updated: waits ? t("setup.done") : tf("step.updated"),
   } satisfies Record<UpdateStepKey, string>;
   const position = steps.findIndex((s) => s.state === "current");
 
@@ -380,7 +430,9 @@ function ReviewUpdate({
           <StepRail
             steps={steps.map((s) => ({ ...s, label: STEP_LABEL[s.key] }))}
             words={{
-              title: tf("rail.updating", { name: plan.name }),
+              title: waits
+                ? t("setup.rail", { name: plan.name })
+                : tf("rail.updating", { name: plan.name }),
               change: tf("rail.change"),
               done: tf("rail.done"),
               attention: tf("rail.attention"),
@@ -404,7 +456,9 @@ function ReviewUpdate({
           />
           <h2
             id="update-step"
-            className="text-[16px] font-medium tracking-tight text-foreground"
+            ref={heading}
+            tabIndex={-1}
+            className="text-[16px] font-medium tracking-tight text-foreground focus:outline-none"
           >
             {STEP_LABEL[at]}
           </h2>
@@ -562,6 +616,14 @@ function ReviewUpdate({
         </Notice>
       )}
 
+      {plan.waitsForSetup && outcome.kind === "editing" && (
+        <Notice tone="warning">
+          <p className="min-w-0 flex-1 text-foreground">
+            <SetupNeeds t={t} plan={plan} />
+          </p>
+        </Notice>
+      )}
+
       {/* A capability's update, said as actions, and what it can break. */}
       {plan.actions && <ActionChanges t={t} actions={plan.actions} />}
       <ChoiceBoxes
@@ -576,7 +638,7 @@ function ReviewUpdate({
       />
 
       {/* A space's update: what it adds, renames and keeps, before it runs. */}
-      {plan.spaces?.map((space) => (
+      {spacesToShow(plan).map((space) => (
         <SpaceChanges
           key={space.workspaceId}
           t={t}
@@ -898,6 +960,12 @@ function reviewSummary(
   plan: PackageUpdatePlan
 ): string {
   const k = kind.toLowerCase();
+  if (onlyWaitsForSetup(plan) && group !== "consent" && group !== "approval")
+    return setupIsThere(plan)
+      ? t("setup.readySummary")
+      : t("setup.summary", { n: plan.waitsForSetup?.length ?? 1 });
+  if (plan.unfinished && group !== "consent" && group !== "approval")
+    return t("stopped.summary", { edits: editsOf(plan) });
   if (isWholePackage(plan) && group !== "consent" && group !== "approval") {
     return t("review.summary.package", {
       kind: k,
@@ -956,6 +1024,56 @@ function Queue({
     </div>
   );
 }
+
+/** What it waits for: each account the pod knows is a door to its own page. */
+function SetupNeeds({
+  t,
+  plan,
+}: {
+  t: TFunction<typeof en>;
+  plan: PackageUpdatePlan;
+}) {
+  const { missing, unchecked, others } = setupLeft(plan);
+  const doors = (accounts: SetupAccount[]) =>
+    accounts.map((account, i) => (
+      <Fragment key={account.key}>
+        {i > 0 && ", "}
+        <Link
+          href={setupHref(account)}
+          className="font-medium underline underline-offset-2"
+        >
+          {account.need}
+        </Link>
+      </Fragment>
+    ));
+  if (missing.length + unchecked.length + others.length === 0)
+    return t("setup.there");
+  return (
+    <>
+      {missing.length + others.length > 0 && (
+        <>
+          {t("setup.waits")} {doors(missing)}
+          {missing.length > 0 && others.length > 0 && ", "}
+          {others.join(", ")}.{" "}
+          {t("setup.finish", { n: missing.length + others.length })}{" "}
+        </>
+      )}
+      {unchecked.length > 0 && (
+        <>
+          {t("setup.unchecked", { n: unchecked.length })} {doors(unchecked)}.
+        </>
+      )}
+    </>
+  );
+}
+
+/** The add-on's own page takes the key, or signs in. */
+const setupHref = (account: { key: string }) =>
+  catalogDetailHref({
+    kind: "capability",
+    slug: account.key,
+    source: OFFICIAL_SOURCE_ID,
+  });
 
 function Notice({
   tone,
@@ -1022,26 +1140,32 @@ function DecisionBar({
         ? t("bar.version")
         : decision.blocked === "records"
           ? t("bar.records")
-          : isWholePackage(plan)
-            ? t(
-                [plan, ...(plan.spaces ?? [])].some((s) => s.choices?.length)
-                  ? "bar.ticked"
-                  : "bar.package",
-                { edits: editsOf(plan) }
-              )
-            : [
-                decision.primary === "keep"
-                  ? t("bar.nothing")
-                  : t("bar.update", { changing: decision.changing }),
-                decision.primary === "update" && decision.keeping > 0
-                  ? t("bar.keep", { keeping: decision.keeping })
-                  : null,
-                decision.recordsSkipped > 0
-                  ? t("bar.withoutRecords", { n: decision.recordsSkipped })
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ");
+          : nothingButSetup(plan)
+            ? null
+            : isWholePackage(plan)
+              ? t(
+                  [plan, ...(plan.spaces ?? [])].some((s) => s.choices?.length)
+                    ? "bar.ticked"
+                    : "bar.package",
+                  { edits: editsOf(plan) }
+                )
+              : [
+                  decision.primary === "keep"
+                    ? t("bar.nothing")
+                    : t("bar.update", { changing: decision.changing }),
+                  decision.primary === "update" && decision.keeping > 0
+                    ? t("bar.keep", { keeping: decision.keeping })
+                    : null,
+                  decision.recordsSkipped > 0
+                    ? t("bar.withoutRecords", { n: decision.recordsSkipped })
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+  // The next move is the setup, until the pod sees every account there.
+  const toSetUp = onlyWaitsForSetup(plan)
+    ? setupLeft(plan).missing[0]
+    : undefined;
   const primaryLabel =
     decision.primary === "keep"
       ? t("bar.keepMine")
@@ -1057,9 +1181,11 @@ function DecisionBar({
           {failedWhy ?? t("apply.failed")}
         </p>
       )}
-      <p aria-live="polite" className="text-[12.5px] text-foreground/80">
-        {line}
-      </p>
+      {line && (
+        <p aria-live="polite" className="text-[12.5px] text-foreground/80">
+          {line}
+        </p>
+      )}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {/* "Stop updates" detaches rows; a space or capability has none. */}
         {!isWholePackage(plan) && (
@@ -1110,13 +1236,26 @@ function DecisionBar({
         {!plan.waitsFor && (
           <Button
             size="sm"
-            color="primary"
+            {...(toSetUp
+              ? { variant: "light" as const }
+              : { color: "primary" as const })}
             radius="md"
             isDisabled={blocked || busy}
             isLoading={busy}
             onPress={onApply}
           >
             {busy ? t("bar.applying") : primaryLabel}
+          </Button>
+        )}
+        {toSetUp && (
+          <Button
+            as={Link}
+            href={setupHref(toSetUp)}
+            size="sm"
+            color="primary"
+            radius="md"
+          >
+            {t("setup.open", { name: toSetUp.name })}
           </Button>
         )}
       </div>
@@ -1169,6 +1308,9 @@ function SpaceChanges({
         disabled={disabled}
         onTick={onTick}
       />
+      {!space.choices && (
+        <p className="type-meta text-foreground/75">{t("space.unread")}</p>
+      )}
       {space.choices?.some(
         (c) => c.id.startsWith("move:") && (!c.saidNo || ticked.has(c.id))
       ) && (
@@ -1319,6 +1461,9 @@ function Receipt({
                   : t("receipt.undoFailed")}
         </p>
       )}
+      {/* A skill they just opened to every space: who, and its Undo. */}
+      {outcome.kind === "receipt" &&
+        outcome.opened.map((id) => <SkillOpened key={id} skillId={id} />)}
       <div className="mt-1 flex flex-wrap items-center gap-2">
         {onNewChoices ? (
           <Button size="sm" color="primary" radius="md" onPress={onNewChoices}>

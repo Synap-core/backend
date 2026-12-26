@@ -23,6 +23,10 @@ import {
   type PackageUpdatePlan,
   type PackageUpdateSummary,
 } from "./contract";
+import {
+  packageHasUpdate,
+  type SetupAccount,
+} from "@synap-core/types/package-updates";
 
 // ─── The Updates list ────────────────────────────────────────────────────────
 
@@ -621,6 +625,58 @@ export function hasNews(
   );
 }
 
+/** Nothing new: it has all of this version but what waits for a key or an account. */
+export const onlyWaitsForSetup = (
+  plan: Pick<
+    PackageUpdatePlan,
+    "waitsForSetup" | "unfinished" | "installedVersion" | "latestVersion"
+  >
+): boolean =>
+  !!plan.waitsForSetup &&
+  !plan.unfinished &&
+  !packageHasUpdate(plan.installedVersion, plan.latestVersion);
+
+/**
+ * What it still waits for. `missing`: the pod looked, and it is not there; the
+ * first is the next move, on its add-on's own page. `unchecked`: the pod could
+ * not look, so it is not called missing. `others`: named, with no page known.
+ */
+export function setupLeft(
+  plan: Pick<PackageUpdatePlan, "setup" | "waitsForSetup">
+): { missing: SetupAccount[]; unchecked: SetupAccount[]; others: string[] } {
+  const setup = plan.setup ?? [];
+  return {
+    missing: setup.filter((a) => a.ready === false),
+    unchecked: setup.filter((a) => a.ready === undefined),
+    others: (plan.waitsForSetup ?? []).filter(
+      (need) => !setup.some((a) => a.need === need)
+    ),
+  };
+}
+
+/** It waited, and the pod sees all of it there now: only the update is left. */
+export const setupIsThere = (plan: PackageUpdatePlan): boolean =>
+  onlyWaitsForSetup(plan) &&
+  Object.values(setupLeft(plan)).every((left) => left.length === 0);
+
+/** A space's box is drawn for a change, a box, or boxes that were not read. */
+export const spacesToShow = (plan: Pick<PackageUpdatePlan, "spaces">) =>
+  (plan.spaces ?? []).filter(
+    (s) => s.changes.length > 0 || s.choices?.length !== 0
+  );
+
+/**
+ * It only waits, and updating it now touches nothing else: no record, no
+ * listed change, and no box. What could not be read is not "nothing".
+ */
+export const nothingButSetup = (plan: PackageUpdatePlan): boolean =>
+  onlyWaitsForSetup(plan) &&
+  !plan.dataChanges &&
+  !plan.forAdmin?.length &&
+  !plan.waitingForOthers &&
+  !!plan.spaces &&
+  spacesToShow(plan).length === 0;
+
 /** The rows whose content the update writes over a person's edit. */
 const REPLACED_ROWS = [
   "updatePreview.automationsReplaced",
@@ -651,7 +707,8 @@ const boxesOf = (plan: WithBoxes) =>
 
 /**
  * The ticks after the page was read again: theirs stay, and a box that is new
- * on it opens as it would have on a fresh page.
+ * on it opens as it would have on a fresh page. One somebody refused meanwhile
+ * is folded now, and nobody sends a tick they do not see: it goes.
  */
 export function ticksAfterReload(
   ticked: ReadonlySet<string>,
@@ -660,7 +717,13 @@ export function ticksAfterReload(
 ): ReadonlySet<string> {
   const known = new Set(boxesOf(before).map((c) => c.id));
   const fresh = [...initialAccepted(now)].filter((id) => !known.has(id));
-  return fresh.length > 0 ? new Set([...ticked, ...fresh]) : ticked;
+  const folded = new Set(
+    boxesOf(before).flatMap((c) => (c.saidNo ? [c.id] : []))
+  );
+  const refused = new Set(
+    boxesOf(now).flatMap((c) => (c.saidNo && !folded.has(c.id) ? [c.id] : []))
+  );
+  return new Set([...ticked].filter((id) => !refused.has(id)).concat(fresh));
 }
 
 /** Does it still ask something: a new box, or one their yes did not settle? */
@@ -705,7 +768,7 @@ export function applyInput(
   chosen: Readonly<Record<string, ChoiceId>>,
   edits: Readonly<Record<string, string>>,
   accepted: ReadonlySet<string> = new Set(),
-  /** The folded boxes ("You said no before") whose fold was opened. */
+  /** The folded boxes ("Said no before") whose fold was opened. */
   unfolded: ReadonlySet<string> = new Set()
 ): ApplyPackageUpdateInput {
   const choices: Record<string, PackageUpdateChoice> = {};
@@ -716,7 +779,8 @@ export function applyInput(
       choice === "edit" ? { value: edits[key] ?? editStart(field) } : choice;
   }
   const consentable = consentableDataChanges(plan);
-  const withBoxes = plan.choices ? [plan] : (plan.spaces ?? []);
+  const boxes = boxesOf(plan);
+  const read = !!plan.choices || !!plan.spaces?.some((s) => s.choices);
   return {
     slug: plan.slug,
     expectedVersion: plan.latestVersion ?? "",
@@ -729,15 +793,12 @@ export function applyInput(
             .map((c) => c.id),
         }
       : {}),
-    // Only when every space's boxes were shown: a list says the person chose.
-    ...(withBoxes.length > 0 && withBoxes.every((s) => s.choices)
+    // A list says the person chose. A space whose boxes could not be read is
+    // in none: it was not shown (the page says so), and stays a question.
+    ...(read
       ? {
-          acceptItems: withBoxes
-            .flatMap((s) => s.choices ?? [])
-            .map((c) => c.id)
-            .filter((id) => accepted.has(id)),
-          shownItems: withBoxes
-            .flatMap((s) => s.choices ?? [])
+          acceptItems: boxes.map((c) => c.id).filter((id) => accepted.has(id)),
+          shownItems: boxes
             .filter(
               (c) => !c.saidNo || unfolded.has(c.id) || accepted.has(c.id)
             )

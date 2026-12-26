@@ -327,6 +327,16 @@ vi.mock("../../../../lib/trpc", () => {
       presence: {
         sensitivity: { useQuery: () => ({ data: undefined }) },
       },
+      // The spaces the person holds: what names the space of a refused request.
+      workspaces: {
+        list: {
+          useQuery: () => ({
+            data: [
+              { id: "99999999-9999-4999-8999-999999999999", name: "Sales" },
+            ],
+          }),
+        },
+      },
       // The hand-back's picture: a stored image file.
       entities: {
         get: {
@@ -421,6 +431,7 @@ vi.mock("../../../../lib/trpc", () => {
         },
         attestOutput: door("focusSessions.attestOutput"),
         grade: door("focusSessions.grade"),
+        evaluate: door("focusSessions.evaluate"),
         unblockOutput: door("focusSessions.unblockOutput"),
         askAboutSlot: door("focusSessions.askAboutSlot"),
       },
@@ -430,6 +441,7 @@ vi.mock("../../../../lib/trpc", () => {
 
 import {
   CriterionGrade,
+  CriterionVerdict,
   criterionGradeSignals,
   NeedsYouSection,
   ProposedChangesSection,
@@ -609,6 +621,7 @@ describe("Needs you — the session's own asks, answered in place", () => {
           sessionId: SESSION_ID,
           expectedLabel: "Ship it on Friday?",
           askFingerprint: askFingerprint(slot.ask as unknown as Ask),
+          askVersion: 1,
           note: "Yes, but only on staging",
         },
       ],
@@ -790,6 +803,45 @@ describe("Proposed changes over a review set (`/review?ids=`)", () => {
     targetName: "Ada Lovelace",
     data: twinData,
   };
+
+  it("one the person may not decide is listed apart and says who can, on the set and on a session", () => {
+    const theirs = {
+      ...proposalHere,
+      id: "7a000000-0000-4000-8000-000000000005",
+      sessionId: SESSION_ID,
+      targetName: "Quarterly budget",
+      workspaceId: "99999999-9999-4999-8999-999999999999",
+      viewerCanReview: false,
+      viewerCanReviewReason: "not-authorized: requires admin",
+    };
+    seen.proposals = [proposalHere, theirs];
+    for (const section of [
+      <ProposedChangesSection proposalIds={[proposalHere.id, theirs.id]} />,
+      <ProposedChangesSection sessionId={SESSION_ID} />,
+    ]) {
+      const seenText = text(render(section));
+      expect(seenText).toContain("Approve all 1");
+      expect(seenText).toMatch(
+        /Quarterly budget.*You can’t decide this request\. An admin of Sales who is in the job it belongs to can\./
+      );
+      // Said of that one alone.
+      expect(seenText.match(/can’t decide/g)).toHaveLength(1);
+    }
+    // Filed outside any session: the role alone is enough, so no session is named.
+    const filedAlone = { ...theirs, sessionId: null };
+    seen.proposals = [proposalHere, filedAlone];
+    expect(
+      text(
+        render(
+          <ProposedChangesSection
+            proposalIds={[proposalHere.id, filedAlone.id]}
+          />
+        )
+      )
+    ).toMatch(
+      /Quarterly budget.*You can’t decide this request\. An admin of Sales can\./
+    );
+  });
 
   it("reads exactly the set, sweeps everything but what needs input, and lists that apart, each a door", () => {
     seen.proposals = [proposalHere, proposalElsewhere, skill, twin];
@@ -988,6 +1040,53 @@ describe("A criterion's grade — once, in the rail", () => {
         ],
       ]);
     }
+  });
+
+  it("a check the AI could not grade offers the owner's own grade, folded, with no ask filed", () => {
+    seen.signals = [owedHere];
+    const at = (held: "ai" | "stopped") => {
+      buttons.length = 0;
+      render(
+        <CriterionGrade
+          sessionId={SESSION_ID}
+          criterionKey="audit"
+          held={held}
+        />
+      );
+      return buttons.map((b) => b.children);
+    };
+    // At rest: one control a check, never three.
+    expect(at("ai")).toEqual(["Grade it yourself"]);
+    expect(at("stopped")).toEqual(["Grade it, or have it graded again"]);
+  });
+
+  it("opened, it grades by hand; once the pod stopped trying, it can be graded again", () => {
+    const open = (again: boolean) => {
+      buttons.length = 0;
+      render(
+        <CriterionVerdict
+          sessionId={SESSION_ID}
+          criterionKey="audit"
+          again={again}
+          onSettled={() => {}}
+        />
+      );
+      calls.length = 0;
+      return buttons.map((b) => b.children);
+    };
+    expect(open(false)).toEqual(["Pass", "Fail", "Add a note"]);
+    buttons.find((b) => b.children === "Pass")!.onPress!();
+    expect(calls).toEqual([
+      [
+        "focusSessions.grade",
+        { sessionId: SESSION_ID, criterionKey: "audit", verdict: "pass" },
+      ],
+    ]);
+    expect(open(true)).toContain("Have it graded again");
+    buttons.find((b) => b.children === "Have it graded again")!.onPress!();
+    expect(calls).toEqual([
+      ["focusSessions.evaluate", { sessionId: SESSION_ID }],
+    ]);
   });
 
   // backend#2761: a check the AI failed twice files no slot, so its only grade

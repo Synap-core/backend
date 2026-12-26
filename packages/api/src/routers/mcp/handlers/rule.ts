@@ -34,6 +34,7 @@
  * defaulted — a default would silently move a workspace rule pod-wide.
  */
 
+import { getRequestClientName } from "@synap/database";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
@@ -303,14 +304,19 @@ export const ruleHandlers = {
    * THE STANDING RULES on request (K2 W1): the block `synap_orient` and
    * `synap_start_session` hand an agent that connects
    * (`services/knowhow/standing-delivery.ts`), for the space of the session
-   * it names, else the space it pins or its focus. Its words, stamped
-   * `on-request` when sent.
+   * it names, else the space it pins or its focus. Its words, stamped when
+   * sent with how the client gets them (`standingChannelOf`: the bridge
+   * `prompt`, a worker `run`, else `on-request`).
    */
   synap_standing: async (ctx) => {
     const { toolName, args, userId, agentUserId } = ctx;
     requireScope(ctx.apiKeyScopes, "mcp.read", toolName);
-    const { sessionSpaceFor, stampStandingServed, standingBlockFor } =
-      await import("../../../services/knowhow/standing-delivery.js");
+    const {
+      sessionSpaceFor,
+      stampStandingServed,
+      standingBlockFor,
+      standingChannelOf,
+    } = await import("../../../services/knowhow/standing-delivery.js");
     let workspaceId = ctx.requestedWorkspaceId ?? null;
     if (args.sessionId !== undefined) {
       const space = isUuid(args.sessionId)
@@ -337,8 +343,10 @@ export const ruleHandlers = {
     if (standing.status === "served" && agentUserId) {
       await stampStandingServed({
         agentUserId,
-        channel: "on-request",
-        version: standing.version,
+        channel: standingChannelOf(getRequestClientName()),
+        // A block straight from standingBlockFor always carries its version;
+        // only withoutPersonalityWords drops it.
+        version: standing.version!,
       });
     }
     return ok({ standing });
