@@ -1,0 +1,458 @@
+{
+  "workspaceId": "11111111-1111-4111-8111-111111111111",
+  "turnAgentType": "meta",
+  "sentTools": [
+    "search_things",
+    "load_skill"
+  ],
+  "spaceAlwaysSlugs": [
+    "workshop/quote-writing",
+    "workshop/price-book"
+  ],
+  "personality": {
+    "slug": "site-manager",
+    "name": "Site manager",
+    "instructions": "Speak like someone who runs a building site: short, concrete.",
+    "skills": [
+      "site-visit",
+      "vat helper",
+      "not-there"
+    ],
+    "contextRefs": [
+      {
+        "kind": "document",
+        "id": "22222222-2222-4222-8222-222222222222"
+      }
+    ],
+    "toolEmphasis": [
+      "search_things"
+    ]
+  },
+  "rows": [
+    {
+      "id": "r-dates",
+      "kind": "instruction",
+      "name": "Never promise a delivery date",
+      "createdAt": "2026-12-20T08:00:00.000Z",
+      "category": "rule",
+      "slug": "rules/no-dates",
+      "body": "Never promise a delivery date.",
+      "metadata": {
+        "strength": "must"
+      }
+    },
+    {
+      "id": "r-tone",
+      "kind": "instruction",
+      "name": "Tone with clients",
+      "createdAt": "2026-12-19T08:00:00.000Z",
+      "category": "rule",
+      "body": "Write to clients with \"vous\", in short sentences.",
+      "scope": "user"
+    },
+    {
+      "id": "r-loop",
+      "kind": "instruction",
+      "name": "File every quote under its client",
+      "createdAt": "2026-12-18T08:00:00.000Z",
+      "category": "rule",
+      "body": "",
+      "metadata": {
+        "rule": {
+          "v": 1,
+          "intent": "File every quote under its client.",
+          "createdAt": "2026-12-18T08:00:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "r-reaction",
+      "kind": "instruction",
+      "name": "A closed job frees the jobs that waited for it…",
+      "createdAt": "2026-12-17T08:00:00.000Z",
+      "category": "rule",
+      "body": "",
+      "metadata": {
+        "rule": {
+          "v": 1,
+          "intent": {
+            "text": "A closed job frees the jobs that waited for it. ",
+            "times": 80
+          },
+          "createdAt": "2026-12-17T08:00:00.000Z",
+          "behaviours": [],
+          "reaction": {
+            "id": "builtin:job-closed"
+          }
+        }
+      }
+    },
+    {
+      "id": "r-automation",
+      "kind": "instruction",
+      "name": "When an invoice is 30 days late, tell me",
+      "createdAt": "2026-12-17T08:00:00.000Z",
+      "category": "rule",
+      "body": "",
+      "metadata": {
+        "rule": {
+          "v": 1,
+          "intent": "When an invoice is 30 days late, tell me",
+          "createdAt": "2026-12-17T07:00:00.000Z",
+          "behaviours": []
+        }
+      }
+    },
+    {
+      "id": "r-commits",
+      "kind": "instruction",
+      "name": "How a commit is written",
+      "createdAt": "2026-12-09T08:00:00.000Z",
+      "category": "rule",
+      "body": {
+        "text": "A commit message says what changed and how it was checked. ",
+        "times": 45
+      },
+      "slug": "rules/commits"
+    },
+    {
+      "id": "r-photos",
+      "kind": "instruction",
+      "name": "Photos of the site",
+      "createdAt": "2026-12-08T08:00:00.000Z",
+      "category": "rule",
+      "body": {
+        "text": "Every photo of a site is filed under its client, with its date. ",
+        "times": 35
+      }
+    },
+    {
+      "id": "r-branches",
+      "kind": "instruction",
+      "name": "How a branch is named",
+      "createdAt": "2026-12-07T08:00:00.000Z",
+      "category": "rule",
+      "body": {
+        "text": "A branch is named after its lane. ",
+        "times": 55
+      },
+      "slug": "rules/branches"
+    },
+    {
+      "id": "r-handbook",
+      "kind": "instruction",
+      "name": "The whole workshop handbook",
+      "createdAt": "2026-12-16T08:00:00.000Z",
+      "category": "rule",
+      "slug": "rules/handbook",
+      "body": {
+        "text": "Read the handbook. ",
+        "times": 450
+      }
+    },
+    {
+      "id": "r-tests",
+      "kind": "instruction",
+      "name": "Run the tests before a push",
+      "createdAt": "2026-12-15T08:00:00.000Z",
+      "category": "rule",
+      "slug": "rules/tests",
+      "body": "Run the tests before a push.",
+      "agentTypes": [
+        "claude-code"
+      ]
+    },
+    {
+      "id": "r-draft",
+      "kind": "instruction",
+      "name": "Thank a client who pays early",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "category": "rule",
+      "slug": "rules/thanks",
+      "body": "Thank a client who pays early.",
+      "metadata": {
+        "rule": {
+          "v": 1,
+          "intent": "Thank a client who pays early.",
+          "draft": true
+        }
+      }
+    },
+    {
+      "id": "s-slugonly",
+      "kind": "instruction",
+      "name": "Name files by date",
+      "createdAt": "2026-12-13T08:00:00.000Z",
+      "slug": "rules/file-names",
+      "description": "How files are named here.",
+      "body": "Start a file name with its date."
+    },
+    {
+      "id": "s-space",
+      "kind": "instruction",
+      "name": "How a quote is written",
+      "createdAt": "2026-12-12T08:00:00.000Z",
+      "slug": "workshop/quote-writing",
+      "description": "The three parts of a quote.",
+      "body": "A quote has a scope, a price and an end date.",
+      "scope": "workspace",
+      "workspaceId": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+      "id": "s-space-big",
+      "kind": "instruction",
+      "name": "The price book",
+      "createdAt": "2026-12-11T08:00:00.000Z",
+      "slug": "workshop/price-book",
+      "description": "Every price, by trade.",
+      "body": {
+        "text": "Oak shelf: 120. ",
+        "times": 520
+      }
+    },
+    {
+      "id": "s-core",
+      "kind": "instruction",
+      "name": "Where the work is",
+      "createdAt": "2026-12-10T08:00:00.000Z",
+      "slug": "where-the-work-is",
+      "body": "Open quotes first, then late invoices.",
+      "metadata": {
+        "autoLoad": true
+      }
+    },
+    {
+      "id": "s-persona",
+      "kind": "instruction",
+      "name": "Site visit checklist",
+      "createdAt": "2026-12-09T08:00:00.000Z",
+      "slug": "site-visit",
+      "description": "What to check on site.",
+      "body": "Measure twice. Photograph the wall."
+    },
+    {
+      "id": "s-code",
+      "kind": "code",
+      "name": "VAT helper",
+      "createdAt": "2026-12-08T08:00:00.000Z",
+      "slug": "vat-helper",
+      "description": "Adds VAT to a price.",
+      "code": "return price * 1.2;"
+    },
+    {
+      "id": "s-demand",
+      "kind": "instruction",
+      "name": "Chase a late invoice",
+      "createdAt": "2026-12-07T08:00:00.000Z",
+      "slug": "late-invoice",
+      "description": "Three messages, a week apart.",
+      "body": "First a reminder."
+    },
+    {
+      "id": "s-nodesc",
+      "kind": "instruction",
+      "name": "Old notes",
+      "createdAt": "2026-12-06T08:00:00.000Z",
+      "body": "Kept for later."
+    },
+    {
+      "id": "s-long-line",
+      "kind": "instruction",
+      "name": "The archive index",
+      "createdAt": "2026-12-05T08:00:00.000Z",
+      "slug": "archive-index",
+      "description": {
+        "text": "Box after box. ",
+        "times": 1600
+      },
+      "body": "Boxes."
+    },
+    {
+      "id": "g-find",
+      "kind": "instruction",
+      "name": "# Finding things",
+      "createdAt": "2026-12-04T08:00:00.000Z",
+      "slug": "system/synap/finding",
+      "description": "Look before you answer.",
+      "body": "# Finding things\n\nLook before you answer.",
+      "alwaysOn": true,
+      "skillGroup": "core",
+      "teachesTools": [
+        "search_things"
+      ]
+    },
+    {
+      "id": "g-links",
+      "kind": "instruction",
+      "name": "# Links",
+      "createdAt": "2026-12-04T08:00:00.000Z",
+      "slug": "system/synap/links",
+      "description": "Name a record with its link.",
+      "body": "# Links\n\nName a record with its link.",
+      "alwaysOn": true,
+      "skillGroup": "core",
+      "teachesTools": []
+    },
+    {
+      "id": "g-glossary",
+      "kind": "instruction",
+      "name": "# Glossary",
+      "createdAt": "2026-12-04T08:00:00.000Z",
+      "slug": "system/synap/glossary",
+      "description": "Every word, defined.",
+      "body": {
+        "text": "A word and its meaning. ",
+        "times": 1200
+      },
+      "alwaysOn": true,
+      "skillGroup": "core",
+      "teachesTools": []
+    },
+    {
+      "id": "g-voice",
+      "kind": "instruction",
+      "name": "# Voice",
+      "createdAt": "2026-12-04T08:00:00.000Z",
+      "slug": "system/synap/voice",
+      "description": "How the main assistant answers.",
+      "body": "# Voice\n\nAnswer first.",
+      "alwaysOn": true,
+      "skillGroup": "core",
+      "teachesTools": []
+    },
+    {
+      "id": "g-coach",
+      "kind": "instruction",
+      "name": "# Coaching",
+      "createdAt": "2026-12-04T08:00:00.000Z",
+      "slug": "system/synap/coaching",
+      "description": "For the coach only.",
+      "body": "# Coaching\n\nAsk one question.",
+      "alwaysOn": true,
+      "skillGroup": "core",
+      "teachesTools": []
+    },
+    {
+      "id": "g-start",
+      "kind": "instruction",
+      "name": "# Starting from outside",
+      "createdAt": "2026-12-04T08:00:00.000Z",
+      "slug": "system/synap/reflexes",
+      "description": "How an outside agent starts.",
+      "body": "# Starting from outside\n\nOpen a session first.",
+      "alwaysOn": true,
+      "skillGroup": "core",
+      "teachesTools": []
+    },
+    {
+      "id": "g-boards",
+      "kind": "instruction",
+      "name": "# Boards",
+      "createdAt": "2026-12-04T08:00:00.000Z",
+      "slug": "system/synap/boards",
+      "description": "Lay out a board.",
+      "body": "# Boards",
+      "alwaysOn": false,
+      "skillGroup": "build",
+      "teachesTools": [
+        "make_board",
+        "search_things"
+      ]
+    },
+    {
+      "id": "g-feeds",
+      "kind": "instruction",
+      "name": "# Feeds",
+      "createdAt": "2026-12-04T08:00:00.000Z",
+      "slug": "system/synap/feeds",
+      "description": "Follow a source (its tool is not sent).",
+      "body": "# Feeds",
+      "alwaysOn": false,
+      "skillGroup": "feed",
+      "teachesTools": [
+        "follow_source"
+      ]
+    },
+    {
+      "id": "generated:how-we-work-here:11111111-1111-4111-8111-111111111111",
+      "kind": "instruction",
+      "name": "How we work here",
+      "createdAt": "2026-12-26T09:00:00.000Z",
+      "slug": "how-we-work-here",
+      "description": "Derived from this space.",
+      "body": "12 open quotes, 3 late invoices (read at 09:00).",
+      "code": "",
+      "category": "context",
+      "metadata": {
+        "skillType": "instruction",
+        "autoLoad": true,
+        "generated": true
+      }
+    }
+  ],
+  "teaching": {
+    "synap/links": {
+      "teachesTools": [],
+      "skillGroup": "core",
+      "alwaysOn": true,
+      "summary": "Name a record with its link."
+    },
+    "synap/finding": {
+      "teachesTools": [
+        "search_things"
+      ],
+      "skillGroup": "core",
+      "alwaysOn": true,
+      "summary": "Look before you answer."
+    },
+    "synap/reflexes": {
+      "teachesTools": [],
+      "skillGroup": "core",
+      "alwaysOn": true,
+      "summary": "How an outside agent starts."
+    },
+    "synap/voice": {
+      "teachesTools": [],
+      "skillGroup": "core",
+      "alwaysOn": true,
+      "summary": "How the main assistant answers.",
+      "agentTypes": [
+        "meta"
+      ]
+    },
+    "synap/coaching": {
+      "teachesTools": [],
+      "skillGroup": "core",
+      "alwaysOn": true,
+      "summary": "For the coach only.",
+      "agentTypes": [
+        "coach"
+      ]
+    },
+    "synap/glossary": {
+      "teachesTools": [],
+      "skillGroup": "core",
+      "alwaysOn": true,
+      "summary": "Every word, defined."
+    },
+    "synap/feeds": {
+      "teachesTools": [
+        "follow_source"
+      ],
+      "skillGroup": "feed",
+      "alwaysOn": false,
+      "summary": "Follow a source (its tool is not sent)."
+    },
+    "synap/boards": {
+      "teachesTools": [
+        "make_board"
+      ],
+      "skillGroup": "build",
+      "alwaysOn": false,
+      "summary": "Lay out a board."
+    }
+  },
+  "automationLinks": [
+    "r-automation"
+  ]
+}
