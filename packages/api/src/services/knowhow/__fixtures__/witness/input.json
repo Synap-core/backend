@@ -179,6 +179,30 @@
       }
     },
     {
+      "id": "r-twin-b",
+      "kind": "instruction",
+      "name": "Say the price with VAT",
+      "createdAt": "2026-12-13T08:00:00.000Z",
+      "category": "rule",
+      "body": "Say the price with VAT."
+    },
+    {
+      "id": "r-twin-a",
+      "kind": "instruction",
+      "name": "Keep the receipts",
+      "createdAt": "2026-12-13T08:00:00.000Z",
+      "category": "rule",
+      "body": "Keep the receipts."
+    },
+    {
+      "id": "r-odd",
+      "kind": "instruction",
+      "name": "Les « devis » d’Élodie 🧰…",
+      "createdAt": "2026-12-12T08:00:00.000Z",
+      "category": "rule",
+      "body": "Écrire `$&` et ${prix} tels quels, <b>sans</b> balise.\r\n\tPuis : 5 % — « d’accord » 👩‍🔧, \"ok\" \\ fin. Une autre ligne, écrite en deux signes.  "
+    },
+    {
       "id": "s-slugonly",
       "kind": "instruction",
       "name": "Name files by date",
@@ -451,8 +475,5 @@
       "alwaysOn": false,
       "summary": "Lay out a board."
     }
-  },
-  "automationLinks": [
-    "r-automation"
-  ]
+  }
 }

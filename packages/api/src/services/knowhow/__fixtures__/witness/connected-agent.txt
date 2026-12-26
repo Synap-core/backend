@@ -1,6 +1,6 @@
 {
   "status": "served",
-  "version": "cfec199dd868950a",
+  "version": "587f8285e3fb42d3",
   "rules": [
     {
       "id": "r-dates",
@@ -30,6 +30,21 @@
     {
       "id": "r-commits",
       "name": "How a commit is written",
+      "strength": "guidance"
+    },
+    {
+      "id": "r-twin-b",
+      "name": "Say the price with VAT",
+      "strength": "guidance"
+    },
+    {
+      "id": "r-twin-a",
+      "name": "Keep the receipts",
+      "strength": "guidance"
+    },
+    {
+      "id": "r-odd",
+      "name": "Les « devis » d’Élodie 🧰…",
       "strength": "guidance"
     }
   ],
@@ -73,4 +88,8 @@ Follow these on every turn unless the user says otherwise.
 - File every quote under its client.
 - A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it.
 - When an invoice is 30 days late, tell me
+- Say the price with VAT.
+- Keep the receipts.
+- **Les « devis » d’Élodie 🧰…** — Écrire `$&` et ${prix} tels quels, <b>sans</b> balise.
+	Puis : 5 % — « d’accord » 👩‍🔧, "ok" \ fin. Une autre ligne, écrite en deux signes.
 - **How a commit is written** — A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked.

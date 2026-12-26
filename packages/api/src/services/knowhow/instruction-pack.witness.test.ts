@@ -4,15 +4,17 @@
  * invented data (`input.json`). A line that appears or disappears fails here
  * with that line named, so a rule added or lost is seen in review.
  *
- * WHERE THE FILES COME FROM: never from the code under test.
- *   - `app-question`, `pod-chat`, `playbook-run`, `background-task`: written by
- *     running the intelligence service's own loaders (`dynamic-skill-loader.ts`,
- *     `stored-personality.ts`, `skill-loader.ts` at 83868e70) over `input.json`;
- *   - `connected-agent`, `coding-agent`: written by running `standingBlockFor`
- *     of origin/main at bbf9f307, before the pack existed.
+ * WHERE THE FILES COME FROM: never from the code under test, but from
+ * `__fixtures__/witness/generate.mjs`, which runs other code over `input.json`:
+ *   - `app-question`, `pod-chat`, `playbook-run`, `background-task`: the
+ *     intelligence service's own loaders (`dynamic-skill-loader.ts`,
+ *     `stored-personality.ts`, `skill-loader.ts` at 83868e70);
+ *   - `connected-agent`, `coding-agent`: `standingBlockFor` of origin/main at
+ *     bbf9f307, before the pack existed.
  * They change in the commit that means to change what a reader receives.
  *
- * NOT covered: the reads themselves (`agent-reach.pglite.test.ts`); what the
+ * NOT covered: the reads themselves, so an expired rule, which never leaves
+ * the database (`agent-reach.pglite.test.ts`); what the
  * IS adds of its own (its role text, its tool-name table and its own guide
  * files, the usage tips, the context blocks, a channel's instructions, a
  * run's method); and an IS that changes after 83868e70, until it reads the
