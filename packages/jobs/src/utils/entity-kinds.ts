@@ -7,7 +7,7 @@
 import { profiles, eq, type db as Database } from "@synap/database";
 
 /** Profile inheritance is shallow in practice; the walk is bounded anyway. */
-const MAX_ANCESTOR_DEPTH = 8;
+const MAX_ANCESTORS = 8;
 
 export async function entityKindSlugs(
   db: Pick<typeof Database, "select">,
@@ -16,7 +16,7 @@ export async function entityKindSlugs(
   const slugs = new Set<string>();
   if (entity.type) slugs.add(entity.type);
   let profileId = entity.profileId;
-  for (let depth = 0; profileId && depth < MAX_ANCESTOR_DEPTH; depth++) {
+  for (let seen = 0; profileId && seen < MAX_ANCESTORS; seen++) {
     const [p] = await db
       .select({
         slug: profiles.slug,
