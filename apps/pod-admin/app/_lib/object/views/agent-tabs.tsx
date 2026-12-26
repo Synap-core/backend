@@ -39,7 +39,6 @@ import {
 import { trpc } from "../../../../lib/trpc";
 import { navHref, navSection } from "../../../../lib/console-nav";
 import { formatRelative } from "../../../../lib/format";
-import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { personModelWords } from "../../../(admin)/intelligence/_lib/overrides-model";
 import { AgentAccessChooser } from "../../access/agent-access-chooser";
 import type { LiveGrant } from "../../access/agent-access-model";
@@ -55,6 +54,7 @@ import { connectsLineKey, type ReachSentBy } from "../../knowhow/knowhow-model";
 import { DoorChip } from "../door-chip";
 import { SectionTitle } from "../../../(admin)/components/section-title";
 import { useT } from "../../../../lib/i18n/locale-provider";
+import { useAgentPersonalityWrites } from "../../knowhow/agent-personality-writes";
 import { KNOWHOW_CATALOGS } from "../../knowhow/copy";
 import {
   RuleLine,
@@ -576,7 +576,6 @@ export function AgentPersonalities({
 }) {
   const t = objectViewsT();
   const tk = useT(KNOWHOW_CATALOGS);
-  const utils = trpc.useUtils();
   const read = trpc.personalities.forAgent.useQuery(
     { agentUserId },
     { staleTime: 30_000, retry: false }
@@ -588,26 +587,8 @@ export function AgentPersonalities({
     staleTime: 60_000,
     retry: false,
   });
-  const refresh = () => {
-    void utils.personalities.forAgent.invalidate({ agentUserId });
-    void utils.agentUsers.list.invalidate();
-  };
-  const onError = (err: { data?: { code?: string | null } | null }) => {
-    redirectToLoginIfUnauthorized(err);
-  };
-  const setDefault = trpc.personalities.setAgentDefault.useMutation({
-    onSuccess: refresh,
-    onError,
-  });
-  const add = trpc.personalities.addToAgent.useMutation({
-    onSuccess: refresh,
-    onError,
-  });
-  const remove = trpc.personalities.removeFromAgent.useMutation({
-    onSuccess: refresh,
-    onError,
-  });
-  const failed = setDefault.error ?? add.error ?? remove.error;
+  const { setDefault, add, remove, pending, failed } =
+    useAgentPersonalityWrites();
 
   if (read.error?.data?.code === "NOT_FOUND") return null;
   if (read.isLoading)
@@ -645,7 +626,6 @@ export function AgentPersonalities({
     (p) => !p.archived
   );
   const addable = choices.filter((p) => !held.has(p.slug));
-  const pending = setDefault.isPending || add.isPending || remove.isPending;
   return (
     <TabSection title={t("agent.pers.title")}>
       <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 rounded-lg px-3 py-3 ring-1 ring-inset ring-foreground/10">
