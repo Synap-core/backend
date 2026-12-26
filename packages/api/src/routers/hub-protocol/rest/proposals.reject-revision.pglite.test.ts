@@ -111,8 +111,8 @@ async function pending(revisions = 0): Promise<string> {
   }));
   await q(
     `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, agent_user_id, created_by, data, revision_history, created_at, updated_at)
-     values ($1, 'pending', 'composite', 'entity', $1, $2, $3, $3, $4::jsonb, $5::jsonb, now(), now())`,
-    [id, WS, AGENT, JSON.stringify(data), JSON.stringify(history)]
+     values ($1, 'pending', 'composite', 'entity', $2, $3, $4, $5, $6::jsonb, $7::jsonb, now(), now())`,
+    [id, id, WS, AGENT, AGENT, JSON.stringify(data), JSON.stringify(history)]
   );
   return id;
 }
