@@ -103,4 +103,9 @@ describe("the live preview of the person's own items", () => {
       { key: "agent-1", name: "Claude Code", n: 3 },
     ]);
   });
+  it("by project: rows filed in none are counted as No project, no name invented", () => {
+    expect(onboardingPreview(rows, "project")).toEqual([
+      { key: "none", name: "No project", n: 3 },
+    ]);
+  });
 });

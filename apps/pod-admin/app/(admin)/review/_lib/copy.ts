@@ -80,6 +80,51 @@ export const en = {
   "decisions.noIds": "This link names no decision.",
   "decisions.failedRead": "Some of these decisions couldn’t be read.",
   "decisions.untitled": "Untitled decision",
+  // Group by Project, and the one "approve everything" confirm.
+  "project.none": "No project",
+  "project.another": "Another project",
+  "project.open": "Open project",
+  "project.waiting": "{n} waiting · oldest {age}",
+  "project.waitingNoAge": "{n} waiting",
+  "project.namesUnread":
+    "Project names couldn’t be read, so projects show without a name.",
+  "sweep.everything": "Approve everything",
+  "sweep.everythingN": "Approve everything ({n})",
+  "sweep.confirm.title":
+    "{n, plural, one {Approve # request?} other {Approve # requests?}}",
+  "sweep.confirm.label": "Approve {n}",
+  "sweep.confirm.scope.all":
+    "Everything this page lists, across every group, as filtered now.",
+  "sweep.confirm.scope.project": "Everything listed under {name}.",
+  "sweep.confirm.scope.another": "Everything listed under another project.",
+  "sweep.confirm.scope.none": "Everything listed under No project.",
+  "sweep.confirm.byType": "By type",
+  "sweep.confirm.type": "{label}: {n}",
+  "sweep.confirm.pushes":
+    "{n, plural, one {# push to a branch} other {# pushes to a branch}}",
+  "sweep.confirm.publishes":
+    "{n, plural, one {# package publish} other {# package publishes}}",
+  "sweep.confirm.deploys": "{n, plural, one {# deploy} other {# deploys}}",
+  "sweep.confirm.ships": "{n, plural, one {# release} other {# releases}}",
+  "sweep.confirm.irreversible":
+    "{n, plural, one {# change that can’t be undone} other {# changes that can’t be undone}}",
+  "sweep.confirm.highRisk":
+    "{n, plural, one {# change that removes something or changes access} other {# changes that remove something or change access}}",
+  "sweep.confirm.recordsOnly":
+    "Approving a release only records your yes. It does not run the push, the publish or the deploy.",
+  "sweep.confirm.each":
+    "Each one is applied on its own. One that fails, or changed since you saw it, is refused alone and stays on this page.",
+  "sweep.confirm.stays":
+    "{n, plural, one {# stays here: it needs your answer or a look from you.} other {# stay here: they need your answer or a look from you.}}",
+  "sweep.confirm.nothing": "Nothing here can be approved in one press.",
+  "release.records": "Records your yes; nothing runs.",
+  "release.gatePassed": "Gate passed",
+  "release.gateFailed": "Gate failed",
+  "release.step.push": "Push",
+  "release.step.publish": "Publish",
+  "release.step.deploy": "Deploy",
+  "release.step.ship": "Release",
+  "release.commit": "Commit {commit}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -155,4 +200,50 @@ export const fr: Catalog<typeof en> = {
   "decisions.noIds": "Ce lien ne nomme aucune décision.",
   "decisions.failedRead": "Certaines de ces décisions n’ont pas pu être lues.",
   "decisions.untitled": "Décision sans titre",
+  "project.none": "Sans projet",
+  "project.another": "Un autre projet",
+  "project.open": "Ouvrir le projet",
+  "project.waiting": "{n} en attente · la plus ancienne {age}",
+  "project.waitingNoAge": "{n} en attente",
+  "project.namesUnread":
+    "Les noms des projets n’ont pas pu être lus : les projets s’affichent sans nom.",
+  "sweep.everything": "Tout approuver",
+  "sweep.everythingN": "Tout approuver ({n})",
+  "sweep.confirm.title":
+    "{n, plural, one {Approuver # demande ?} other {Approuver # demandes ?}}",
+  "sweep.confirm.label": "Approuver {n}",
+  "sweep.confirm.scope.all":
+    "Tout ce que cette page liste, dans tous les groupes, avec le filtre actuel.",
+  "sweep.confirm.scope.project": "Tout ce qui est listé sous {name}.",
+  "sweep.confirm.scope.another": "Tout ce qui est listé sous un autre projet.",
+  "sweep.confirm.scope.none": "Tout ce qui est listé sous Sans projet.",
+  "sweep.confirm.byType": "Par type",
+  "sweep.confirm.type": "{label} : {n}",
+  "sweep.confirm.pushes":
+    "{n, plural, one {# envoi vers une branche} other {# envois vers une branche}}",
+  "sweep.confirm.publishes":
+    "{n, plural, one {# publication de paquet} other {# publications de paquet}}",
+  "sweep.confirm.deploys":
+    "{n, plural, one {# déploiement} other {# déploiements}}",
+  "sweep.confirm.ships":
+    "{n, plural, one {# mise en production} other {# mises en production}}",
+  "sweep.confirm.irreversible":
+    "{n, plural, one {# changement irréversible} other {# changements irréversibles}}",
+  "sweep.confirm.highRisk":
+    "{n, plural, one {# changement qui supprime quelque chose ou modifie un accès} other {# changements qui suppriment quelque chose ou modifient un accès}}",
+  "sweep.confirm.recordsOnly":
+    "Approuver une mise en production enregistre seulement votre accord. Cela ne lance ni l’envoi, ni la publication, ni le déploiement.",
+  "sweep.confirm.each":
+    "Chacune est appliquée séparément. Une qui échoue, ou qui a changé depuis que vous l’avez vue, est refusée seule et reste sur cette page.",
+  "sweep.confirm.stays":
+    "{n, plural, one {# reste ici : elle attend votre réponse ou un regard de votre part.} other {# restent ici : elles attendent votre réponse ou un regard de votre part.}}",
+  "sweep.confirm.nothing": "Rien ici ne peut être approuvé d’un seul geste.",
+  "release.records": "Enregistre votre accord ; rien ne se lance.",
+  "release.gatePassed": "Contrôle réussi",
+  "release.gateFailed": "Contrôle échoué",
+  "release.step.push": "Envoi",
+  "release.step.publish": "Publication",
+  "release.step.deploy": "Déploiement",
+  "release.step.ship": "Mise en production",
+  "release.commit": "Commit {commit}",
 };
