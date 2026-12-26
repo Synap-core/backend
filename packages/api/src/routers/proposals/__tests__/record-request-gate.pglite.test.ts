@@ -671,6 +671,30 @@ describe("the record's owner, with no seat in the request's space", () => {
     });
   });
 
+  // A yes to one's own request goes as far as one's own rights, and the
+  // record is theirs: no seat in the request's space is asked for.
+  it("decides what their own agent asked for in that space", async () => {
+    const company = await record(KEEPER);
+    const own = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, 'k@example.test', 'agent', $2)`,
+      [own, KEEPER]
+    );
+    const id = await request(
+      "entity/update",
+      company,
+      { id: company, description: ASKED },
+      { agent: own }
+    );
+    await as(KEEPER).approve({ proposalId: id });
+    expect(await statusOf(id)).toBe("approved");
+    const { rows } = await q<{ preview: string }>(
+      `select preview from entities where id = $1`,
+      [company]
+    );
+    expect(rows[0]!.preview).toBe(ASKED);
+  });
+
   it("learns no name of a thread or a rule they may not read", async () => {
     const id = await update(await record(KEEPER));
     const [thread, rule, run, step] = Array.from({ length: 4 }, () =>
