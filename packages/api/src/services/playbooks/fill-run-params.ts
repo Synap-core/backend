@@ -12,9 +12,11 @@ import { entities, eq, type db as Database } from "@synap/database";
 import {
   fillParamsFromSubject,
   needsSubjectKinds,
+  PARAM_FROM_SUBJECT,
   validatePlaybookParams,
   type PlaybookParam,
 } from "@synap/playbooks";
+import { isUuid } from "@synap-core/types/property-render";
 import { subjectKindSlugs } from "./assert-subject-kind.js";
 import type { InferredParam } from "../focus-sessions/param-slots.js";
 
@@ -83,6 +85,30 @@ export async function fillRunParams(input: {
     filledNames: Object.keys(filled),
     subjectTitle: row?.title ?? null,
   };
+}
+
+/**
+ * The record a start names only in its params: the answer to the param that IS
+ * the record (the pure fill's own rule), or `null`. Such a run is about that
+ * record, so it is its subject.
+ */
+export function recordNamedInParams(input: {
+  declared: readonly PlaybookParam[];
+  supplied: Record<string, unknown> | undefined;
+  recordKind: string | null;
+}): string | null {
+  const { declared, supplied, recordKind } = input;
+  if (!recordKind || !supplied) return null;
+  const { filled } = fillParamsFromSubject(declared, undefined, {
+    id: "record",
+    kinds: [recordKind],
+  });
+  for (const [name, from] of Object.entries(filled)) {
+    if (from !== PARAM_FROM_SUBJECT || !Object.hasOwn(supplied, name)) continue;
+    const id = supplied[name];
+    if (typeof id === "string" && isUuid(id.trim())) return id.trim();
+  }
+  return null;
 }
 
 /**

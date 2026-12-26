@@ -162,6 +162,7 @@ import {
  * also an item's fields and the most items a show carries (`commandBarItem`).
  * 60 adds what a board places: the reads `cellInstances.get` and `page.read`,
  * and the error code `ANSWER_TOO_LARGE`.
+ * 61 adds the relation types (`relations.types`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -225,6 +226,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   59: "367bfcf2fd389a3bb411a9d2b0e18a683a8c0fb00ed6f61bcd261e15aeeb73e5",
   // 60: computed from this file's own shape on the Mac; the devbox run checks it.
   60: "7246a22a78163f20a5df0b1c5971e772a56478adefb7f2daa002158f6b790242",
+  // 61: the test's own shape code run with node on the Mac (the same script
+  // reproduces the recorded 60 hash); the devbox run checks it.
+  61: "afedce5ea5c6a3080691863fdba4468adec2a3eb3c7e9ae95a03c717284bf4d7",
 };
 
 describe("the frame contract's version", () => {

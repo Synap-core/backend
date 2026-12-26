@@ -522,6 +522,20 @@ describe("documents.versions.list — every row, releases never dropped", () => 
     expect(out.nextCursor).toBeNull();
   });
 
+  it("an author who set no name reads Member to another reader, never their address", async () => {
+    await h.client!.query(`delete from users where id = $1`, [OWNER]);
+    await h.client!.query(
+      `insert into users (id, email, user_type) values ($1, 'owner@example.test', 'human')`,
+      [OWNER]
+    );
+    const page = await caller(EDITOR).versions.list({ documentId: DOC });
+    expect(page.versions.find((v) => v.authorId === OWNER)?.authorName).toBe(
+      "Member"
+    );
+    await h.client!.query(`delete from users where id = $1`, [OWNER]);
+    expect(JSON.stringify(page)).not.toContain("@example.test");
+  });
+
   it("canRelease follows the promote door's own rule: an owner yes, an editor no", async () => {
     const owner = await caller(OWNER).versions.list({ documentId: DOC });
     const editor = await caller(EDITOR).versions.list({ documentId: DOC });

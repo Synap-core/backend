@@ -16,6 +16,8 @@ import { db, eq, proposals } from "@synap/database";
 import { toolRunEdits } from "@synap-core/types/proposals/capability-run";
 import {
   isCompositeProposalData,
+  planDocumentHomeLine,
+  type PlanDocumentHome,
   type StoredProposalData,
   type CompositeProposalData,
 } from "@synap-core/types/proposals";
@@ -110,7 +112,7 @@ export async function renderProposalForPrompt(
             ? ` as body of ${String(op.entityRef ?? op.entityId)}`
             : "";
         lines.push(
-          `- create document: "${String(op.title ?? "")}" (ref ${String(op.ref)})${on}`
+          `- create document: "${String(op.title ?? "")}" (ref ${String(op.ref)})${on}${op.home ? `, ${planDocumentHomeLine(op.home as PlanDocumentHome)}` : ""}`
         );
       } else if (op.op === "create_track") {
         const edges = [

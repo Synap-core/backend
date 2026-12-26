@@ -110,10 +110,10 @@ export const PostMessageRequestSchema = z
       .max(ROOM_POST_SLOT_LABEL_MAX)
       .optional()
       .describe(
-        "With kind 'question' (agent posts only): the label of the session output the question is about. The question is filed ON that output (the owner's, with the question as its why), and the owner's answer is recorded as its `answer` and hands it back to the agent."
+        "With kind 'question' (agent posts only): the label of the session output the question is about. The question is filed ON that output (the owner's, with the question as its why), and the owner's answer is recorded as its `answer` and hands it back to the agent. Omit it and the question becomes its own ask."
       ),
     ask: AskSchema.optional().describe(
-      "With kind 'question' + slotLabel (agent posts only): HOW the person answers — the output's typed ask (confirm | choose | form | act | provide). Omit for a free-text answer."
+      "With kind 'question' (agent posts only): HOW the person answers — the typed ask (confirm | choose | form | act | provide) of the named output, or of the ask the question becomes. Omit for a free-text answer."
     ),
     intent: z
       .enum(SESSION_POST_INTENTS)
@@ -160,7 +160,7 @@ export const PostMessageResponseSchema = z
       .object({ status: z.string() })
       .optional()
       .describe(
-        "An agent's question naming a slotLabel: 'blocked' when the question is now that output's ask; otherwise why not (unknown_label, already_done, no_session, not_found, failed)."
+        "An agent's question: 'blocked' when the person has it as an ask (the named output's, or its own, then with sessionId and key); otherwise why not (unknown_label, already_done, no_session, not_found, proposed, denied, refused, merged, not_asked, failed)."
       ),
     sessionPost: z
       .object({

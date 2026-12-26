@@ -840,7 +840,7 @@
             "type": "object",
             "properties": { "status": { "type": "string" } },
             "required": ["status"],
-            "description": "An agent's question naming a slotLabel: 'blocked' when the question is now that output's ask; otherwise why not (unknown_label, already_done, no_session, not_found, failed)."
+            "description": "An agent's question: 'blocked' when the person has it as an ask (the named output's, or its own, then with sessionId and key); otherwise why not (unknown_label, already_done, no_session, not_found, proposed, denied, refused, merged, not_asked, failed)."
           },
           "sessionPost": {
             "type": "object",
@@ -901,7 +901,7 @@
           "slotLabel": {
             "type": "string",
             "maxLength": 500,
-            "description": "With kind 'question' (agent posts only): the label of the session output the question is about. The question is filed ON that output (the owner's, with the question as its why), and the owner's answer is recorded as its `answer` and hands it back to the agent."
+            "description": "With kind 'question' (agent posts only): the label of the session output the question is about. The question is filed ON that output (the owner's, with the question as its why), and the owner's answer is recorded as its `answer` and hands it back to the agent. Omit it and the question becomes its own ask."
           },
           "ask": {
             "oneOf": [
@@ -1719,7 +1719,7 @@
                 "required": ["mode", "provide"]
               }
             ],
-            "description": "With kind 'question' + slotLabel (agent posts only): HOW the person answers — the output's typed ask (confirm | choose | form | act | provide). Omit for a free-text answer."
+            "description": "With kind 'question' (agent posts only): HOW the person answers — the typed ask (confirm | choose | form | act | provide) of the named output, or of the ask the question becomes. Omit for a free-text answer."
           },
           "intent": {
             "type": "string",
@@ -2199,7 +2199,7 @@
           },
           "workspaceId": {
             "type": "string",
-            "description": "Target workspace. Falls back to profile.entityScope and the user's first accessible workspace."
+            "description": "The space to keep the record in. Naming one stores the record in that space, even when its kind is pod-wide (a person, a company). Leave it out and a pod-wide kind is stored pod-wide, any other kind in the user's default space."
           },
           "projectId": {
             "type": "string",
@@ -5805,13 +5805,17 @@
                     "url",
                     "image",
                     "document",
-                    "board"
+                    "board",
+                    "note",
+                    "text",
+                    "section",
+                    "arrow"
                   ]
                 }
               },
               "required": ["kind"],
               "additionalProperties": {},
-              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card)."
+              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card), note {text, color?, ref?, parent?} (a sticky), text {text, color?, size?, ref?, parent?}, section {title, ref?}, arrow {from, to, label?} (shape ids or ref:<key>; parent is a section's ref:<key>)."
             },
             "maxItems": 50
           },
@@ -19473,10 +19477,21 @@
             }
           },
           "429": {
-            "description": "AI limit or budget reached",
+            "description": "AI limit or budget reached; `code` is `rate_limited` and `retryAfterSeconds` the wait when the person's limit refused",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/HubError" }
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/HubError" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": { "type": "string" },
+                        "retryAfterSeconds": { "type": "number" }
+                      }
+                    }
+                  ]
+                }
               }
             }
           },
@@ -60425,7 +60440,8 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 500
-                  }
+                  },
+                  "askVersion": { "type": "integer", "exclusiveMinimum": 0 }
                 },
                 "required": ["expectedLabel"]
               }

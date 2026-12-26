@@ -46,9 +46,12 @@ const KEYED = [
 const NOT_A_READ_INPUT: Record<string, string> = {
   isInsideAutomationRun: "whether a write may stand for a person's approval",
   approvesNoDefinition: "whether a write may stand for a person's approval",
+  isApprovedAct: "whether a write is what a person already approved",
   derivedReceiptProjectFor: "where a write is filed (the derived receipt)",
   getDerivedSessionId: "where a write is filed (the guessed session)",
   getNamedSessionId: "where a write is filed (the named session)",
+  isRunSession: "where a write is filed (is it the session of its own run)",
+  getConnectionSpaceId: "where a write is filed (the space of the connection)",
   getRequestClientKey: "which client wrote: the runner and session records",
   getRequestClientName:
     "how the standing rules went out (prompt, run): the served stamp",

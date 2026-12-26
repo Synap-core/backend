@@ -115,8 +115,11 @@ vi.mock("../../agent-dispatch/binding-call.js", () => ({
   postSessionNotice: async (
     sessionId: string,
     content: string,
-    key: string
+    key: string,
+    opts?: { onlyReplace?: boolean }
   ) => {
+    // A rewrite-only call says nothing in a room with no earlier line.
+    if (opts?.onlyReplace) return false;
     h.notices.push({ sessionId, content, key });
     return true;
   },

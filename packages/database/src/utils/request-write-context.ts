@@ -64,6 +64,13 @@ export interface RequestWriteContext {
    * per (client, project)); a session the client started is never re-keyed.
    */
   readonly derivedReceiptProjectId?: string | null;
+  /** That derived session is the one of the RUN this call comes from: known, not guessed. */
+  readonly derivedRunSession?: boolean;
+  /**
+   * The space of the caller's CONNECTION (the MCP URL's `?workspaceId=`), when
+   * the door filled it into a call that named none: a focus, not a choice.
+   */
+  readonly connectionSpaceId?: string;
   /** C1 — which CLIENT is calling (the key it authenticated with). */
   readonly clientKey?: string;
   /** C1 — where the calling conversation runs (a local agent's cwd). */
@@ -88,6 +95,8 @@ export interface RequestWriteContext {
   readonly insideAutomationRun?: true;
   /** 0466 — a person approved a switch, not a flow: nothing is approved. */
   readonly approvesNoDefinition?: true;
+  /** The act a person approved, while its door is replayed (see below). */
+  readonly approvedAct?: ApprovedAct;
   /** 0364 — the usage middleware's slot, filled by the key-auth doors below. */
   readonly usage?: UsageSlot;
   /** D3 — the failed proposal this request's filing replaces (see below). */
@@ -152,6 +161,40 @@ export function approvesNoDefinition(): boolean {
   const store = storage.getStore();
   return (
     store?.insideAutomationRun === true || store?.approvesNoDefinition === true
+  );
+}
+
+/** One act on one record in one space, as it was approved. */
+export interface ApprovedAct {
+  subjectType: string;
+  action: string;
+  targetId: string;
+  workspaceId: string;
+}
+
+/**
+ * Run `fn` as the replay of an act somebody who may decide it has approved.
+ * Entered only by the approval (`services/proposals/approved-act.ts`), never
+ * from a request's input.
+ */
+export function runWithApprovedAct<T>(act: ApprovedAct, fn: () => T): T {
+  return runWithPatch({ approvedAct: act }, fn);
+}
+
+/** Is this exactly the act being replayed from its approval? */
+export function isApprovedAct(act: {
+  subjectType: string;
+  action: string;
+  targetId: unknown;
+  workspaceId: string;
+}): boolean {
+  const approved = storage.getStore()?.approvedAct;
+  return (
+    !!approved &&
+    approved.subjectType === act.subjectType &&
+    approved.action === act.action &&
+    approved.targetId === act.targetId &&
+    approved.workspaceId === act.workspaceId
   );
 }
 
@@ -481,17 +524,38 @@ export type SessionSource = "explicit" | "derived";
 export function runWithDerivedSession<T>(
   sessionId: string,
   fn: () => T,
-  receipt?: { projectId: string | null }
+  receipt?: { projectId: string | null },
+  /** It is the session of the run this call comes from. */
+  run = false
 ): T {
   return runWithPatch(
-    receipt
-      ? {
-          derivedSessionId: sessionId,
-          derivedReceiptProjectId: receipt.projectId,
-        }
-      : { derivedSessionId: sessionId, derivedReceiptProjectId: undefined },
+    {
+      derivedSessionId: sessionId,
+      derivedReceiptProjectId: receipt ? receipt.projectId : undefined,
+      derivedRunSession: run,
+    },
     fn
   );
+}
+
+/** Is this the session of the run the call comes from (never a guess)? */
+export function isRunSession(sessionId: string | null | undefined): boolean {
+  const store = storage.getStore();
+  return (
+    !!sessionId &&
+    store?.derivedSessionId === sessionId &&
+    store.derivedRunSession === true
+  );
+}
+
+/** Run `fn` with the space the door filled in from the connection. */
+export function runWithConnectionSpace<T>(spaceId: string, fn: () => T): T {
+  return runWithPatch({ connectionSpaceId: spaceId }, fn);
+}
+
+/** That space, when the call itself named none. */
+export function getConnectionSpaceId(): string | undefined {
+  return storage.getStore()?.connectionSpaceId;
 }
 
 /**

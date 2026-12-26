@@ -703,6 +703,7 @@ export {
 } from "./services/status/watcher.js";
 export { sweepGoalLoops } from "./services/tracks/goal-loop.js";
 export { registerDocumentDiagnosticsReactor } from "./services/document-patch/diagnostics-reactor.js";
+export { registerPagePreviewHook } from "./services/pages/page-preview-trigger.js";
 // The needs-you projection: facts that change a row queue a job; apps/api
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
 // Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).

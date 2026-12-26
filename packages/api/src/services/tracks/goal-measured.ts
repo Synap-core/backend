@@ -52,6 +52,9 @@ import {
 
 const logger = createLogger({ module: "goal-measured" });
 
+/** The verdict of a check nobody has graded (`goal-first-count.ts`). */
+export const UNGRADED = "none";
+
 export interface MeasuredGrade {
   trackId: string;
   sessionId: string;
@@ -69,6 +72,8 @@ export interface MeasuredGrade {
   goalUserId: string;
   /** The goal's own criteria: as it asks them today, with what a person decided. */
   asked: unknown;
+  /** When the goal began, in ms. */
+  goalBegan: number | string;
 }
 
 export type Counted =
@@ -149,7 +154,8 @@ export async function measuredGrades(p: {
              e.evidence#>>'{result,value}' AS "before",
              e.evidence#>>'{result,scope}' AS "scope",
              t.user_id AS "goalUserId",
-             t.criteria AS "asked"
+             t.criteria AS "asked",
+             extract(epoch FROM t.created_at) * 1000 AS "goalBegan"
       FROM ${sessionEvaluations} e
       JOIN ${focusSessions} s ON s.id = e.session_id
       JOIN ${projectTracks} t ON t.id = s.track_id
@@ -202,7 +208,8 @@ async function count(
     return await runMeasureCheck(
       g.params,
       { userId: g.userId, workspaceId: null },
-      opts
+      // One that reads as met stays so while there is nothing to count.
+      { ...opts, emptyPasses: g.verdict === "pass" }
     );
   } catch (err) {
     if (!isNotMeasurable(err)) throw err;
@@ -222,8 +229,9 @@ async function count(
  * being met a month after they were, with nothing changed. An "at least" that
  * has been met is counted from where it was the FIRST time (the sweeps write
  * passes of their own: the last one would move the window): what had entered by
- * that window and STILL stands there, with no end. So a deal moved back or
- * deleted is missed, and an older one, from before that window, never fills its
+ * that window, or since the goal began if that is earlier (the pod's first
+ * count looks back so far), and STILL stands there, with no end. So a deal
+ * moved back or deleted is missed, and one from before both never fills its
  * place. A check that names its own `windowDays` asks about a period, and falls
  * with it. One that was refused is not counted twice.
  */
@@ -233,10 +241,39 @@ export async function countNow(g: MeasuredGrade): Promise<Counted> {
   if (!leavesByTime(g)) return now;
   const metAt = await firstMetAt(g);
   if (metAt === null) return now;
+  const from = Math.min(
+    metAt - BOARD_WINDOW_DAYS * DAY_MS,
+    Number(g.goalBegan)
+  );
   const since = await count(g, {
-    boardDays: BOARD_WINDOW_DAYS + Math.ceil((Date.now() - metAt) / DAY_MS),
+    boardDays: Math.ceil((Date.now() - from) / DAY_MS),
   });
   return "passed" in since ? since : now;
+}
+
+/**
+ * The check counted by the pod for a goal no run counted for (the founder, 26
+ * December 2026): only what was FINISHED since the goal began, by the day a
+ * thing moved into its status, never its last edit; with no logged move, the
+ * day it was made (an old invoice imported as paid today counts as today's). A
+ * check that names its own window stays inside it too. `null`: not a board, so
+ * nothing says when.
+ */
+export async function countSinceGoalBegan(
+  g: MeasuredGrade
+): Promise<Counted | null> {
+  const began = new Date(Number(g.goalBegan));
+  const { op, params } = g.params as {
+    op?: unknown;
+    params?: Record<string, unknown>;
+  };
+  if (op !== "lifecycle.board") return null;
+  return count(g, {
+    notBefore: began,
+    ...(params?.windowDays === undefined
+      ? { boardDays: Math.ceil((Date.now() - began.getTime()) / DAY_MS) + 1 }
+      : {}),
+  });
 }
 
 /** "At least N" of a board column, with no period of its own. */
@@ -395,6 +432,25 @@ export async function writeMark(
     .where(eq(projectTracks.id, goal.id));
 }
 
+/** Has anybody graded this check, on any run of the goal? */
+async function isGraded(tx: EvaluationTx, g: MeasuredGrade): Promise<boolean> {
+  const rows = await tx
+    .select({ id: sessionEvaluations.id })
+    .from(sessionEvaluations)
+    .innerJoin(
+      focusSessions,
+      eq(focusSessions.id, sessionEvaluations.sessionId)
+    )
+    .where(
+      and(
+        eq(focusSessions.trackId, g.trackId),
+        eq(sessionEvaluations.criterionKey, g.criterionKey)
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
 /**
  * An open goal's check: the new grade, and in the SAME write the line its owner
  * is owed, so a met check never opens without the notice. A decision a person
@@ -424,6 +480,8 @@ export async function correct(
           return "The goal is not open any more.";
         if (decisionOn(goal.criteria, g.criterionKey)?.at !== decidedAt)
           return "A person decided this check on the goal meanwhile.";
+        if (g.verdict === UNGRADED && (await isGraded(tx, g)))
+          return "It was graded meanwhile.";
         if (line) {
           const untold = readRecounted(goal.metadata)?.untold ?? [];
           await writeMark(tx, goal, { untold: [...untold, line] });

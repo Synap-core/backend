@@ -36,6 +36,7 @@ import {
   handleDocumentPassages,
   handleDocumentPassagesSweep,
 } from "./document-passages.js";
+import { PAGE_PREVIEW_QUEUE, handlePagePreview } from "./page-preview.js";
 import { handleWebhookDelivery } from "./webhook-worker.js";
 import { handleAiAnalysis } from "./ai-workers.js";
 import { handleMaterialize } from "./materializer.js";
@@ -395,6 +396,7 @@ const ALL_QUEUES = [
   "entity-embedding",
   // Recall passages of a document body (on-demand per document + the 15-min
   // revision sweep floor; document-passages.ts).
+  PAGE_PREVIEW_QUEUE,
   DOCUMENT_PASSAGES_QUEUE,
   DOCUMENT_PASSAGES_SWEEP_QUEUE,
   "webhook-delivery",
@@ -866,6 +868,12 @@ export async function registerAllWorkers(): Promise<void> {
   });
   logger.info("Registered workers: document-passages, document-passages-sweep");
 
+  // The small picture of an html page version (page-preview.ts).
+  await boss.work(PAGE_PREVIEW_QUEUE, async ([job]: any[]) => {
+    await handlePagePreview(job);
+  });
+  logger.info("Registered worker: page-preview");
+
   // Webhook delivery
   await boss.work("webhook-delivery", async ([job]: any[]) =>
     handleWebhookDelivery(job)
@@ -877,8 +885,11 @@ export async function registerAllWorkers(): Promise<void> {
   logger.info("Registered worker: ai-analysis");
 
   // Materializer (processes .validated events into DB writes)
-  await boss.work("materialize", async ([job]: any[]) =>
-    handleMaterialize(job)
+  // With its metadata: a write that fails on its LAST try is told on its request.
+  await boss.work(
+    "materialize",
+    { includeMetadata: true },
+    async ([job]: any[]) => handleMaterialize(job)
   );
   logger.info("Registered worker: materialize");
 

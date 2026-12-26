@@ -122,7 +122,9 @@ export async function readBoard(
   input: BoardInput,
   ctx: BoardReader,
   /** The lens the caller already resolved for this input (no second read). */
-  resolved?: BoardLens
+  resolved?: BoardLens,
+  /** done/lost columns count nothing that entered them before this moment. */
+  notBefore?: Date
 ): Promise<LifecycleBoardWire> {
   const lens = resolved ?? (await resolveBoardLens(input, ctx));
   const { projectId, lifecycle, subject } = lens;
@@ -138,7 +140,12 @@ export async function readBoard(
       ]
     : lens.conditions;
 
-  const since = new Date(Date.now() - input.window.days * 86_400_000);
+  const since = new Date(
+    Math.max(
+      Date.now() - input.window.days * 86_400_000,
+      notBefore?.getTime() ?? 0
+    )
+  );
   const terminalKeys = lifecycle.options
     .filter((o) => isTerminalLifecycleCategory(o.category))
     .map((o) => o.key);
