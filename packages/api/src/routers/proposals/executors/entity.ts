@@ -862,7 +862,7 @@ export function registerEntityExecutors(): void {
         }
       }
 
-      const { undoBefore, undoAfter } = await applyApprovedEntityPatch({
+      const { undoBefore, undoAfter, status } = await applyApprovedEntityPatch({
         caller: entityCaller,
         userId,
         proposalId: input.proposalId,
@@ -871,6 +871,7 @@ export function registerEntityExecutors(): void {
         patch: innerData,
         propertyDecisions: input.propertyDecisions,
       });
+      assertApplied({ status });
 
       const approved = {
         to: ProposalStatus.APPROVED,
@@ -1000,8 +1001,8 @@ export function registerEntityExecutors(): void {
   // Materialize an approved delete proposal (agents can't delete directly —
   // their role gates auto-execution, so a delete is proposed; this executor is
   // what makes approval actually delete). The APPROVER (userId) authorizes it
-  // with their own role; the delete procedure re-checks and soft-deletes inline
-  // (owner holds `delete`). Without this, an approved delete proposal was a
+  // by their yes (`runApprovedAct`); the delete procedure re-checks and
+  // soft-deletes inline. Without this, an approved delete proposal was a
   // silent no-op.
   registerProposalExecutor({
     key: "entity/delete",
@@ -1033,7 +1034,9 @@ export function registerEntityExecutors(): void {
         ...(wsId ? { workspaceId: wsId } : {}),
         workspaceRole,
       } as unknown as Context);
-      await entityCaller.delete({ id: entityId, source: "system" });
+      assertApplied(
+        await entityCaller.delete({ id: entityId, source: "system" })
+      );
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -1356,7 +1359,7 @@ export function registerEntityExecutors(): void {
         ...(wsId ? { workspaceId: wsId } : {}),
         workspaceRole,
       } as unknown as Context);
-      await entityCaller.attachFacet({
+      const applied = await entityCaller.attachFacet({
         entityId,
         profileSlug: innerData.profileSlug as string | undefined,
         profileId: innerData.profileId as string | undefined,
@@ -1368,6 +1371,7 @@ export function registerEntityExecutors(): void {
         properties: innerData.properties as Record<string, unknown> | undefined,
         source: "system",
       });
+      assertApplied(applied);
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -1439,6 +1443,7 @@ export function registerEntityExecutors(): void {
           (innerData.workspaceId as string | null | undefined) ?? undefined,
         source: "system",
       });
+      assertApplied(done);
 
       const approved = {
         to: ProposalStatus.APPROVED,
@@ -1516,7 +1521,9 @@ export function registerEntityExecutors(): void {
         ...(wsId ? { workspaceId: wsId } : {}),
         workspaceRole,
       } as unknown as Context);
-      await entityCaller.detachFacet({ facetId, source: "system" });
+      assertApplied(
+        await entityCaller.detachFacet({ facetId, source: "system" })
+      );
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,

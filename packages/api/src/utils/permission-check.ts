@@ -46,6 +46,7 @@ import {
   deriveProposalProjectId,
   getActingAgentUserId,
   getRequestGrant,
+  isApprovedAct,
   recordWriteSessionFiling,
   derivedReceiptProjectFor,
   getNamedSessionId,
@@ -1978,7 +1979,21 @@ async function evaluatePermission(
         asAgent: !!agentUserId,
       });
 
-      if (!result.allowed) {
+      // A member whose role is not enough, replaying exactly what somebody who
+      // may decide it approved: that yes is the consent, so it is not asked
+      // for again. Every other rung still runs.
+      const approved =
+        !result.allowed &&
+        !agentUserId &&
+        !!result.role &&
+        isApprovedAct({
+          subjectType,
+          action,
+          targetId: data?.id,
+          workspaceId,
+        });
+
+      if (!result.allowed && !approved) {
         const isMembershipMiss = result.reason === WORKSPACE_MEMBERSHIP_MISS;
         if (isMembershipMiss && agentUserId) {
           return { denied: true, reason: AGENT_PERSON_NOT_MEMBER };
