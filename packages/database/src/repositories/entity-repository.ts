@@ -24,9 +24,11 @@ import {
   ProfileResolutionService,
   PropertyValidationService,
 } from "../services/index.js";
-import type {
-  ModeledField,
-  UnmodeledProperty,
+import {
+  refusedOptionsOf,
+  type ModeledField,
+  type PropertyIssue,
+  type UnmodeledProperty,
 } from "../services/property-validation-service.js";
 import {
   ProfileNotFoundError,
@@ -322,7 +324,9 @@ export async function validateEntityCreateProperties(
             field: `property_${idx}`,
             message: err,
           })),
-          profile.id
+          profile.id,
+          refusedOptionsOf(facetValidation.issues),
+          data.workspaceId ?? null
         );
       }
       unmodeled.push(...facetValidation.unmodeled);
@@ -403,7 +407,12 @@ export async function validateEntityCreateProperties(
         field: `property_${idx}`,
         message: err,
       }));
-      throw new PropertyValidationError(errors, profileId);
+      throw new PropertyValidationError(
+        errors,
+        profileId,
+        refusedOptionsOf(validationResult.issues),
+        data.workspaceId ?? null
+      );
     }
 
     validatedProperties = validationResult.normalized;
@@ -423,6 +432,18 @@ export async function validateEntityCreateProperties(
     unmodeled,
     modeled,
   };
+}
+
+/**
+ * A write the door has decided on a live record: the governance gate granted
+ * it to this caller in `spaceId`. It admits a record another member owns only
+ * while the record is in that space, so one moved out or deleted meanwhile is
+ * not written. `null`: a pod-wide record, its owner's alone, unless the door
+ * decided it for this caller on the record of `ofOwner`.
+ */
+export interface EntityWriteDecision {
+  spaceId: string | null;
+  ofOwner?: string;
 }
 
 export class EntityRepository extends BaseRepository<
@@ -772,18 +793,39 @@ export class EntityRepository extends BaseRepository<
   /**
    * Update an existing entity with profile-based validation
    * Emits: entity.update.completed (`echo`: see `create`)
+   *
+   * Finds only `userId`'s own records, unless the caller hands in the space
+   * it decided the write in (`decided`): who may write is the door's question,
+   * never this one's.
    */
   async update(
     id: string,
     data: UpdateEntityInput,
     userId: string,
-    echo?: EchoReceipt
+    echo?: EchoReceipt,
+    decided?: EntityWriteDecision
   ): Promise<WrittenEntity> {
+    // Its owner's record, or one still in the space the caller decided for.
+    const writable = and(
+      eq(entities.id, id),
+      decided ? isNull(entities.deletedAt) : undefined,
+      decided?.spaceId
+        ? or(
+            eq(entities.userId, userId),
+            eq(entities.workspaceId, decided.spaceId)
+          )
+        : decided?.ofOwner
+          ? and(
+              inArray(entities.userId, [userId, decided.ofOwner]),
+              isNull(entities.workspaceId)
+            )
+          : eq(entities.userId, userId)
+    );
     // Same advisory contract as create() — see WrittenEntity.
     const unmodeled: UnmodeledProperty[] = [];
     // 1. Get existing entity
     const existing = await this.db.query.entities.findFirst({
-      where: and(eq(entities.id, id), eq(entities.userId, userId)),
+      where: writable,
     });
 
     if (!existing) {
@@ -909,15 +951,30 @@ export class EntityRepository extends BaseRepository<
         const isRetype =
           newProfileId !== undefined && newProfileId !== existing.profileId;
         const blocking = isRetype
-          ? validationResult.errors
+          ? {
+              errors: validationResult.errors,
+              issues: validationResult.issues,
+            }
           : await this.patchValidationErrors(
               existing.properties as Record<string, unknown> | null,
               mergedProperties,
               validationProfileId,
               lensWorkspaceId
             );
-        if (blocking.length > 0) {
-          throw new Error(`Property validation failed: ${blocking.join(", ")}`);
+        if (blocking.errors.length > 0) {
+          // The typed refusal (a 400 that names the field and the refused
+          // values), with the sentence this door always said.
+          const refusal = new PropertyValidationError(
+            blocking.errors.map((message, idx) => ({
+              field: `property_${idx}`,
+              message,
+            })),
+            validationProfileId,
+            refusedOptionsOf(blocking.issues),
+            lensWorkspaceId
+          );
+          refusal.message = `Property validation failed: ${blocking.errors.join(", ")}`;
+          throw refusal;
         }
         // No warnings channel exists on the update receipt (only `unmodeled`),
         // so the pre-existing violations are logged, never silently "fixed":
@@ -978,7 +1035,7 @@ export class EntityRepository extends BaseRepository<
         properties: updatedProperties,
         updatedAt: new Date(),
       } as Partial<NewEntity>)
-      .where(and(eq(entities.id, id), eq(entities.userId, userId)))
+      .where(writable)
       .returning();
 
     if (!entity) {
@@ -1013,18 +1070,18 @@ export class EntityRepository extends BaseRepository<
     merged: Record<string, unknown>,
     profileId: string,
     lensWorkspaceId: string | null
-  ): Promise<string[]> {
+  ): Promise<{ errors: string[]; issues: PropertyIssue[] }> {
     const prior = before ?? {};
     const changed = [
       ...new Set([...Object.keys(prior), ...Object.keys(merged)]),
     ].filter((k) => JSON.stringify(prior[k]) !== JSON.stringify(merged[k]));
-    if (changed.length === 0) return [];
+    if (changed.length === 0) return { errors: [], issues: [] };
 
     const written: Record<string, unknown> = {};
     for (const k of changed) {
       if (k in merged) written[k] = merged[k];
     }
-    const { errors } = await this.propertyValidation.validateProperties(
+    const { errors, issues } = await this.propertyValidation.validateProperties(
       written,
       profileId,
       lensWorkspaceId,
@@ -1045,7 +1102,7 @@ export class EntityRepository extends BaseRepository<
         errors.push(`Property '${prop.slug}' is required`);
       }
     }
-    return errors;
+    return { errors, issues };
   }
 
   /**

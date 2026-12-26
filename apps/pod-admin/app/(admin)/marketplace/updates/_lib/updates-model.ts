@@ -23,6 +23,10 @@ import {
   type PackageUpdatePlan,
   type PackageUpdateSummary,
 } from "./contract";
+import {
+  packageHasUpdate,
+  type SetupAccount,
+} from "@synap-core/types/package-updates";
 
 // ─── The Updates list ────────────────────────────────────────────────────────
 
@@ -33,8 +37,7 @@ import {
  * and carries no edit of yours is `current`, counted in one reassuring line
  * rather than listed.
  */
-export type UpdateGroup =
-  PackageUpdateNeeds | "approval" | "auto" | "elsewhere";
+export type UpdateGroup = PackageUpdateNeeds | "approval" | "elsewhere";
 
 /**
  * Most to least urgent. `approval` (the update waits on proposals a person
@@ -46,8 +49,6 @@ export const UPDATE_GROUPS: readonly UpdateGroup[] = [
   "choice",
   "approval",
   "review",
-  // Compared field by field: what nobody edited follows at the next start.
-  "auto",
   // A space no pod admin may write in: its owner accepts, or nobody can.
   "elsewhere",
   "nothing",
@@ -140,7 +141,6 @@ export function updateGroupOf(
     if (s.needs === "review" || s.needs === "nothing") return "approval";
   }
   if (s.needs === "nothing" && s.counts.yours === 0) return "current";
-  if (s.needs === "review" && s.comparedBy === "field") return "auto";
   return s.needs;
 }
 
@@ -182,7 +182,6 @@ const WAITING: ReadonlySet<UpdateGroup> = new Set([
   "choice",
   "approval",
   "review",
-  "auto",
 ]);
 
 /**
@@ -199,8 +198,8 @@ export function waitingUpdates(
 }
 
 /**
- * The updates that need nothing from anyone (the batch primary): field
- * updates only. A space or capability update (`comparedBy: "package"`) is
+ * The updates with nothing to choose (the batch primary, one yes for all of
+ * them): field updates only. A space or capability update (`comparedBy: "package"`) is
  * opened and applied on its own page, never in a batch.
  */
 export function updatesNeedingNothing(
@@ -208,8 +207,9 @@ export function updatesNeedingNothing(
   holds?: UpdateHolds
 ): PackageUpdateSummary[] {
   return (
-    groupUpdates(list, holds).groups.find((g) => g.group === "auto")?.items ??
-    []
+    groupUpdates(list, holds)
+      .groups.find((g) => g.group === "review")
+      ?.items.filter((s) => s.comparedBy === "field") ?? []
   );
 }
 
@@ -291,7 +291,6 @@ const GROUP_MARKS: Readonly<Record<UpdateGroup | "current", Mark>> = {
   consent: { tone: "consent", glyph: "records" },
   approval: { tone: "choose", glyph: "approval" },
   review: FIELD_MARKS.updates,
-  auto: FIELD_MARKS.updates,
   elsewhere: { tone: "same", glyph: "alert" },
   nothing: FIELD_MARKS.yours,
   current: FIELD_MARKS.same,
@@ -445,18 +444,20 @@ export function choiceOptions(
   }));
 }
 
-/** Every both-changed field of the plan, keyed `<rowId>:<field>`. */
+/** Can the person answer it: all but what is the same, or only their edit. */
+const isAsked = (f: PackageUpdateField): boolean =>
+  f.state === "both" || f.state === "updates" || !!f.saidNo;
+
+/** Every field of the plan a person may answer, keyed `<rowId>:<field>`. */
 export function choiceFields(
   plan: Pick<PackageUpdatePlan, "rows">
 ): { key: string; rowId: string; field: PackageUpdateField }[] {
   return plan.rows.flatMap((row) =>
-    row.fields
-      .filter((f) => f.state === "both")
-      .map((field) => ({
-        key: choiceKey(row.rowId, field.key),
-        rowId: row.rowId,
-        field,
-      }))
+    row.fields.filter(isAsked).map((field) => ({
+      key: choiceKey(row.rowId, field.key),
+      rowId: row.rowId,
+      field,
+    }))
   );
 }
 
@@ -482,6 +483,13 @@ export function editStart(field: PackageUpdateField): string {
     : valueText(field.desired);
 }
 
+/** The box of a field the catalog alone changed: does it take the catalog's? */
+export const takesCatalog = (
+  field: PackageUpdateField,
+  choice: ChoiceId | undefined
+): boolean =>
+  field.state === "updates" ? choice !== "mine" : choice === "catalog";
+
 /** What a field holds after the update, for the choice made (or none). */
 export function resultOf(
   field: PackageUpdateField,
@@ -490,8 +498,8 @@ export function resultOf(
 ): unknown {
   switch (field.state) {
     case "updates":
-      return field.desired;
     case "yours":
+      return takesCatalog(field, choice) ? field.desired : field.live;
     case "same":
       return field.live;
     case "both":
@@ -553,8 +561,8 @@ export function decisionOf(
       const choice = chosen[key];
       if (field.state === "both" && !choice) missing.push(field.label);
       if (
-        field.state === "yours" ||
-        (field.state === "both" && choice === "mine")
+        choice === "mine" ||
+        (field.state === "yours" && choice !== "catalog")
       ) {
         keeping += 1;
       }
@@ -617,6 +625,58 @@ export function hasNews(
   );
 }
 
+/** Nothing new: it has all of this version but what waits for a key or an account. */
+export const onlyWaitsForSetup = (
+  plan: Pick<
+    PackageUpdatePlan,
+    "waitsForSetup" | "unfinished" | "installedVersion" | "latestVersion"
+  >
+): boolean =>
+  !!plan.waitsForSetup &&
+  !plan.unfinished &&
+  !packageHasUpdate(plan.installedVersion, plan.latestVersion);
+
+/**
+ * What it still waits for. `missing`: the pod looked, and it is not there; the
+ * first is the next move, on its add-on's own page. `unchecked`: the pod could
+ * not look, so it is not called missing. `others`: named, with no page known.
+ */
+export function setupLeft(
+  plan: Pick<PackageUpdatePlan, "setup" | "waitsForSetup">
+): { missing: SetupAccount[]; unchecked: SetupAccount[]; others: string[] } {
+  const setup = plan.setup ?? [];
+  return {
+    missing: setup.filter((a) => a.ready === false),
+    unchecked: setup.filter((a) => a.ready === undefined),
+    others: (plan.waitsForSetup ?? []).filter(
+      (need) => !setup.some((a) => a.need === need)
+    ),
+  };
+}
+
+/** It waited, and the pod sees all of it there now: only the update is left. */
+export const setupIsThere = (plan: PackageUpdatePlan): boolean =>
+  onlyWaitsForSetup(plan) &&
+  Object.values(setupLeft(plan)).every((left) => left.length === 0);
+
+/** A space's box is drawn for a change, a box, or boxes that were not read. */
+export const spacesToShow = (plan: Pick<PackageUpdatePlan, "spaces">) =>
+  (plan.spaces ?? []).filter(
+    (s) => s.changes.length > 0 || s.choices?.length !== 0
+  );
+
+/**
+ * It only waits, and updating it now touches nothing else: no record, no
+ * listed change, and no box. What could not be read is not "nothing".
+ */
+export const nothingButSetup = (plan: PackageUpdatePlan): boolean =>
+  onlyWaitsForSetup(plan) &&
+  !plan.dataChanges &&
+  !plan.forAdmin?.length &&
+  !plan.waitingForOthers &&
+  !!plan.spaces &&
+  spacesToShow(plan).length === 0;
+
 /** The rows whose content the update writes over a person's edit. */
 const REPLACED_ROWS = [
   "updatePreview.automationsReplaced",
@@ -647,7 +707,8 @@ const boxesOf = (plan: WithBoxes) =>
 
 /**
  * The ticks after the page was read again: theirs stay, and a box that is new
- * on it opens as it would have on a fresh page.
+ * on it opens as it would have on a fresh page. One somebody refused meanwhile
+ * is folded now, and nobody sends a tick they do not see: it goes.
  */
 export function ticksAfterReload(
   ticked: ReadonlySet<string>,
@@ -656,14 +717,34 @@ export function ticksAfterReload(
 ): ReadonlySet<string> {
   const known = new Set(boxesOf(before).map((c) => c.id));
   const fresh = [...initialAccepted(now)].filter((id) => !known.has(id));
-  return fresh.length > 0 ? new Set([...ticked, ...fresh]) : ticked;
+  const folded = new Set(
+    boxesOf(before).flatMap((c) => (c.saidNo ? [c.id] : []))
+  );
+  const refused = new Set(
+    boxesOf(now).flatMap((c) => (c.saidNo && !folded.has(c.id) ? [c.id] : []))
+  );
+  return new Set([...ticked].filter((id) => !refused.has(id)).concat(fresh));
 }
 
-/** Did a question come up after the page was drawn, that no answer covers? */
-export const hasNewQuestions = (before: WithBoxes, now: WithBoxes): boolean => {
-  const known = new Set(boxesOf(before).map((c) => c.id));
-  return boxesOf(now).some((c) => !c.saidNo && !known.has(c.id));
-};
+/** Does it still ask something: a new box, or one their yes did not settle? */
+export const stillAsks = (plan: WithBoxes): boolean =>
+  boxesOf(plan).some((c) => !c.saidNo);
+
+/**
+ * Where an update stands after a yes, by the read that follows every answer.
+ * A pod has no plan for a finished one ("not found"); a plan read again means
+ * it is still open. `unread`: that read failed, which says neither.
+ */
+export type AfterYes = "done" | "open" | "unread";
+
+export function afterYesOf(
+  answeredAt: number,
+  read: { error: unknown; dataUpdatedAt: number }
+): AfterYes {
+  if (read.error)
+    return updateFailureOf(read.error) === "gone" ? "done" : "unread";
+  return read.dataUpdatedAt > answeredAt ? "open" : "unread";
+}
 
 /** The boxes ticked when the page opens: only what nobody changed. */
 export function initialAccepted(plan: WithBoxes): ReadonlySet<string> {
@@ -687,7 +768,7 @@ export function applyInput(
   chosen: Readonly<Record<string, ChoiceId>>,
   edits: Readonly<Record<string, string>>,
   accepted: ReadonlySet<string> = new Set(),
-  /** The folded boxes ("You said no before") whose fold was opened. */
+  /** The folded boxes ("Said no before") whose fold was opened. */
   unfolded: ReadonlySet<string> = new Set()
 ): ApplyPackageUpdateInput {
   const choices: Record<string, PackageUpdateChoice> = {};
@@ -698,7 +779,8 @@ export function applyInput(
       choice === "edit" ? { value: edits[key] ?? editStart(field) } : choice;
   }
   const consentable = consentableDataChanges(plan);
-  const withBoxes = plan.choices ? [plan] : (plan.spaces ?? []);
+  const boxes = boxesOf(plan);
+  const read = !!plan.choices || !!plan.spaces?.some((s) => s.choices);
   return {
     slug: plan.slug,
     expectedVersion: plan.latestVersion ?? "",
@@ -711,15 +793,12 @@ export function applyInput(
             .map((c) => c.id),
         }
       : {}),
-    // Only when every space's boxes were shown: a list says the person chose.
-    ...(withBoxes.length > 0 && withBoxes.every((s) => s.choices)
+    // A list says the person chose. A space whose boxes could not be read is
+    // in none: it was not shown (the page says so), and stays a question.
+    ...(read
       ? {
-          acceptItems: withBoxes
-            .flatMap((s) => s.choices ?? [])
-            .map((c) => c.id)
-            .filter((id) => accepted.has(id)),
-          shownItems: withBoxes
-            .flatMap((s) => s.choices ?? [])
+          acceptItems: boxes.map((c) => c.id).filter((id) => accepted.has(id)),
+          shownItems: boxes
             .filter(
               (c) => !c.saidNo || unfolded.has(c.id) || accepted.has(c.id)
             )

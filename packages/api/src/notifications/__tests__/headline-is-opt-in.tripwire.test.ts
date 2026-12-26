@@ -37,7 +37,6 @@ const HEADLINE_TYPES = [
   "session.arm_unmatched",
   "session.blocker_goal_ended",
   "space.update_waiting",
-  "system.capability_update_available",
   "track.blocker_ended",
   "track.close_proposed",
   "track.commitment_asked",
@@ -54,6 +53,7 @@ const HEADS_UP_BY_DEFAULT = [
   "decision.decided_by_timeout",
   "handoff.to_phone",
   "track.kpi_reached",
+  "track.recounted",
 ];
 
 describe("a headline needs-you item is opt-in per type (founder D3)", () => {

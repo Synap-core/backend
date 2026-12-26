@@ -22,6 +22,7 @@
  * gone. A layer-2 failure is never thrown here: it is recorded on the space
  * and reported in `layers` (founder decision 3, 2026-10-13).
  */
+import type { GuidesOff } from "@synap-core/types/package-updates";
 import { TRPCError } from "@trpc/server";
 import {
   assertMayInstallTemplate,
@@ -79,6 +80,7 @@ export interface TrpcTemplateApplyInput {
   targetWorkspaceId?: string;
   identity: ApplyTemplateInput["identity"];
   catalogVersion?: ApplyTemplateInput["catalogVersion"];
+  fromCatalog?: ApplyTemplateInput["fromCatalog"];
   sentDefinition?: ApplyTemplateInput["sentDefinition"];
   itemChoicesMade?: ApplyTemplateInput["itemChoicesMade"];
   /** The space's owner, checked by the caller (`package-updates/owner-update.ts`). */
@@ -289,6 +291,7 @@ export async function applyTemplateForTrpc(
       targetWorkspaceId: input.targetWorkspaceId,
       identity,
       catalogVersion: input.catalogVersion,
+      fromCatalog: input.fromCatalog,
       sentDefinition: input.sentDefinition,
       itemChoicesMade: input.itemChoicesMade,
       withinSpace: input.withinSpace,
@@ -407,6 +410,8 @@ export interface TemplateDoorReply {
   dependencies: ResolvedPackageDependency[];
   /** The pod's sentence for why the apply is not finished; null when it is. */
   warning: string | null;
+  /** The guides it brought that are off; null when none is. */
+  guidesOff: GuidesOff | null;
 }
 
 export function templateDoorReply(
@@ -433,5 +438,6 @@ export function templateDoorReply(
         : [],
     dependencies: result.dependencies,
     warning: result.warning,
+    guidesOff: result.guidesOff ?? null,
   };
 }

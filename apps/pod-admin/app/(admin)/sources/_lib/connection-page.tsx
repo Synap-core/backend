@@ -4,36 +4,40 @@
  * ONE page for ONE connection of any kind (`/sources/<id>`): an account, a
  * key, an events hook, a feed or a GitHub account. It reads the one
  * `connectors.connection` door, draws the read's own answers (loading, failed,
- * not yours) once, and gives every kind the same two closing sections (last
+ * not found) once, and gives every kind the same two closing sections (last
  * used, what uses it) after that kind's own body. A key has no body of its own
  * beyond what comes in, so it is drawn here, with its moves taken from the
  * server's `actions` (`controlsOf`: the ONE filled button is Reconnect when a
  * sign-in broke; the rest, destructive last, sit behind ⋯).
  *
  * The other kinds keep their body in their own file and carry the shared
- * sections as `extras`; their own header moves (choose a space, rotate…) are
- * still theirs.
+ * sections as `extras` and take the same `actions`: every kind draws its header
+ * moves through `controlsOf` (`ConnectionMenu`, `ReconnectButton`).
  */
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import {
-  addToast,
-  Button,
-  Dropdown,
-  DropdownItem,
-  DropdownMenu,
-  DropdownTrigger,
-} from "@heroui/react";
-import { MoreHorizontal, Plug } from "lucide-react";
+import { addToast } from "@heroui/react";
+import { Plug } from "lucide-react";
 import { resolveObjectIdentity } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { readableError } from "../../../../lib/format";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { ConnectionExtras } from "../../../_lib/connections/connection-extras";
+import {
+  ConnectionMenu,
+  ReconnectButton,
+} from "../../../_lib/connections/connection-menu";
+import {
+  kindLabelOf,
+  personOf,
+  type ConnectionIdentity,
+} from "../../../_lib/connections/connection-words";
+import { addAnotherHref } from "../../../_lib/connections/connection-row-model";
 import { CONNECTION_CATALOGS } from "../../../_lib/connections/connection-copy";
 import {
   controlsOf,
@@ -46,7 +50,9 @@ import { SectionCard } from "../../components/section-card";
 import { StopNote } from "../../components/stop-note";
 import { FeedSourcePage } from "./feed-source-page";
 import { GithubAccountPage } from "./github-account-page";
+import { DisconnectModal } from "./disconnect-connection";
 import { SourcePage } from "./source-page";
+import { useConnectionFacts } from "./use-source-name";
 import type { Crumb } from "./service-page-model";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 import { serviceHref, toneOfState, type CardState } from "./source-list-model";
@@ -64,7 +70,7 @@ export function ConnectionPage({ id }: { id: string }) {
     retry: false,
   });
   const crumbs = (title: string): Crumb[] => [
-    { label: navLabel("sources"), href: navHref("sources") },
+    { label: navWord("sources"), href: navHref("sources") },
     { label: title },
   ];
 
@@ -98,7 +104,16 @@ export function ConnectionPage({ id }: { id: string }) {
     );
   }
 
-  const { connection: c, service, usedBy, actions, lastUsedAt } = read.data;
+  const {
+    connection: c,
+    connectionIds,
+    disconnectId,
+    service,
+    usedBy,
+    actions,
+    lastUsedAt,
+    inboundService,
+  } = read.data;
   const serviceCrumb: Crumb | null = service.key.startsWith("address:")
     ? null
     : { label: service.name, href: serviceHref(service.key) };
@@ -116,6 +131,8 @@ export function ConnectionPage({ id }: { id: string }) {
     return (
       <WebhookSourcePage
         row={c}
+        actions={actions}
+        service={inboundService}
         serviceCrumb={serviceCrumb}
         spaceName={spaceName}
         extras={extras}
@@ -126,6 +143,7 @@ export function ConnectionPage({ id }: { id: string }) {
       <FeedSourcePage
         id={c.id}
         state={c.state}
+        actions={actions}
         serviceCrumb={serviceCrumb}
         extras={extras}
       />
@@ -134,6 +152,7 @@ export function ConnectionPage({ id }: { id: string }) {
     return (
       <GithubAccountPage
         row={c}
+        actions={actions}
         serviceCrumb={serviceCrumb}
         spaceName={spaceName}
         extras={extras}
@@ -148,8 +167,134 @@ export function ConnectionPage({ id }: { id: string }) {
         extras={extras}
       />
     );
+  const plain = (
+    <PlainConnection
+      row={c}
+      serviceName={service.name}
+      serviceKey={serviceCrumb ? service.key : null}
+      actions={actions}
+      disconnectId={disconnectId}
+      serviceCrumb={serviceCrumb}
+      extras={extras}
+    />
+  );
+  // Sync rows are the caller's own: another member's has none to read.
+  if (!c.ownedByCaller) return plain;
   return (
-    <SourcePage connectionId={id} serviceCrumb={serviceCrumb} extras={extras} />
+    <SourcePage
+      connectionIds={connectionIds}
+      disconnectId={disconnectId}
+      noSync={plain}
+      actions={actions}
+      serviceCrumb={serviceCrumb}
+      extras={extras}
+    />
+  );
+}
+
+/**
+ * A connection that brings nothing in (an account no tool syncs), or another
+ * member's seen by an admin: who it is, what uses it and the caller's moves.
+ */
+export function PlainConnection({
+  row,
+  serviceName,
+  serviceKey,
+  actions,
+  disconnectId,
+  serviceCrumb,
+  extras,
+}: {
+  row: ConnectionIdentity & {
+    id: string;
+    state: CardState;
+    /** Its own mark id (`google-calendar`): what a reconnect signs in to. */
+    provider?: string;
+  };
+  serviceName: string;
+  /** The service's id for signing in again; null = it names none. */
+  serviceKey: string | null;
+  actions: readonly ConnectionAction[];
+  disconnectId: string | null;
+  serviceCrumb: Crumb | null;
+  extras?: ReactNode;
+}) {
+  const t = useT(CONNECTION_CATALOGS);
+  const tList = useT(SOURCE_LIST_CATALOGS);
+  const router = useRouter();
+  // An admin's read: a removed tool changes what disconnecting says.
+  const orphan = useConnectionFacts().factsOf(row.id)?.orphan ?? false;
+  const [disconnecting, setDisconnecting] = useState(false);
+  const controls = controlsOf(actions);
+  const who = row.ownedByCaller
+    ? personOf(row, t)
+    : t("person.belongsTo", { person: personOf(row, t) });
+  return (
+    <PageShell width="wide">
+      <ObjectPage
+        header={{
+          kind: "source",
+          title: serviceName,
+          summary: [who, row.account, kindLabelOf(row, t)]
+            .filter(Boolean)
+            .join(" · "),
+          status: {
+            kind: toneOfState(row.state),
+            label: tList(`state.${row.state}`),
+          },
+          primaryAction: (
+            <ReconnectButton
+              controls={controls}
+              href={addAnotherHref({
+                service:
+                  serviceKey && row.provider && row.provider !== "generic"
+                    ? row.provider
+                    : serviceKey,
+                // The replaced account's page goes with it: no way back there.
+                returnTo: disconnectId
+                  ? null
+                  : `/sources/${encodeURIComponent(row.id)}`,
+                replaces: disconnectId,
+              })}
+            />
+          ),
+          overflow: (
+            <ConnectionMenu
+              controls={controls}
+              handlers={{
+                disconnect: disconnectId
+                  ? () => setDisconnecting(true)
+                  : undefined,
+              }}
+            />
+          ),
+          breadcrumb: [
+            { label: navWord("sources"), href: navHref("sources") },
+            ...(serviceCrumb ? [serviceCrumb] : []),
+            { label: row.account ?? serviceName },
+          ],
+        }}
+      >
+        {disconnectId && (
+          <DisconnectModal
+            brokerConnectionId={disconnectId}
+            name={serviceName}
+            orphan={orphan}
+            isOpen={disconnecting}
+            onClose={() => setDisconnecting(false)}
+            onDone={() => router.push(navHref("sources"))}
+          />
+        )}
+        {row.ownedByCaller && (
+          <SectionCard title={t("comesIn.title")}>
+            <p className="text-[12.5px] text-foreground/65">
+              {t("comesIn.nothing")}
+            </p>
+          </SectionCard>
+        )}
+        {extras}
+      </ObjectPage>
+    </PageShell>
   );
 }
 
@@ -172,7 +317,6 @@ export function KeyConnection({
   };
 }) {
   const t = useT(WEBHOOK_SOURCE_CATALOGS);
-  const tc = useT(CONNECTION_CATALOGS);
   const tList = useT(SOURCE_LIST_CATALOGS);
   const router = useRouter();
   const utils = trpc.useUtils();
@@ -218,37 +362,14 @@ export function KeyConnection({
             kind: toneOfState(row.state),
             label: tList(`state.${row.state}`),
           },
-          overflow:
-            controls.menu.length > 0 ? (
-              <Dropdown placement="bottom-end">
-                <DropdownTrigger>
-                  <Button
-                    isIconOnly
-                    size="sm"
-                    variant="light"
-                    radius="md"
-                    aria-label={tc("more.label")}
-                    title={tc("more.label")}
-                  >
-                    <MoreHorizontal className="h-4 w-4" aria-hidden />
-                  </Button>
-                </DropdownTrigger>
-                <DropdownMenu aria-label={tc("more.label")}>
-                  {controls.menu.map((m) => (
-                    <DropdownItem
-                      key={m.action}
-                      className={m.destructive ? "text-danger" : undefined}
-                      color={m.destructive ? "danger" : "default"}
-                      onPress={() => m.action === "remove" && setRemoving(true)}
-                    >
-                      {tc(`action.${m.action}`)}
-                    </DropdownItem>
-                  ))}
-                </DropdownMenu>
-              </Dropdown>
-            ) : undefined,
+          overflow: (
+            <ConnectionMenu
+              controls={controls}
+              handlers={{ remove: () => setRemoving(true) }}
+            />
+          ),
           breadcrumb: [
-            { label: navLabel("sources"), href: navHref("sources") },
+            { label: navWord("sources"), href: navHref("sources") },
             ...(serviceCrumb ? [serviceCrumb] : []),
             { label: row.name },
           ],

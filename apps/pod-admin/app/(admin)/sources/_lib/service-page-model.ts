@@ -9,42 +9,7 @@
  * one move that belongs to the service, "Add a connection".
  */
 
-import {
-  connectionDoor,
-  serviceHref,
-  toneOfState,
-  type CardState,
-  type ConnectionInput,
-  type ServiceInput,
-} from "./source-list-model";
-import type { SourceTone } from "./source-page-model";
-
-/** The word of a connection's kind (a catalog key suffix, `kind.<key>`). */
-export type ConnectionKindWord =
-  "account" | "key" | "webhook" | "feed" | "githubAccount";
-
-export interface ConnectionRow {
-  id: string;
-  /** Its own exact mark (`google-calendar`). */
-  provider: string;
-  kind: ConnectionKindWord;
-  /** Its name from the package or the hook, never a vault id. */
-  name: string;
-  /** The account it signs in as, when it has one. */
-  accountHint: string | null;
-  /**
-   * Whose it is, for an admin's view only (`null` for a member: they see
-   * their own and nothing else).
-   */
-  owner: "mine" | "other" | null;
-  state: CardState;
-  tone: SourceTone;
-  /** What comes in (intake types, deduped). */
-  kinds: string[];
-  workspaceId: string | null;
-  /** Its own detail page; null = it has none. */
-  href: string | null;
-}
+import { serviceHref, type ServiceInput } from "./source-list-model";
 
 export function findService(
   services: readonly ServiceInput[],
@@ -104,46 +69,12 @@ export function serviceCrumbOf(
     : null;
 }
 
-function kindWord(c: ConnectionInput): ConnectionKindWord {
-  return c.store === "code_host" ? "githubAccount" : c.kind;
-}
-
-function accountHintOf(c: ConnectionInput): string | null {
-  const hint = c.account?.trim();
-  if (!hint) return null;
-  return hint.toLowerCase() === c.name.trim().toLowerCase() ? null : hint;
-}
-
-export function connectionRows(
-  entry: ServiceInput,
-  viewer: { isAdmin: boolean; mineIds: ReadonlySet<string> }
-): ConnectionRow[] {
-  return entry.connections.map((c) => ({
-    id: c.id,
-    provider: c.provider,
-    kind: kindWord(c),
-    name: c.name,
-    // Null renders as nothing, never an id; the same word as the name is said once.
-    accountHint: accountHintOf(c),
-    owner: viewer.isAdmin
-      ? viewer.mineIds.has(c.id)
-        ? "mine"
-        : "other"
-      : null,
-    state: c.state,
-    tone: toneOfState(c.state),
-    kinds: [...new Set(c.intakes.map((i) => i.type))],
-    workspaceId: c.workspaceId,
-    href: connectionDoor(c),
-  }));
-}
-
 /**
- * "Add a connection": Add a source, naming this service when it is one the
- * marks know (its family), plain otherwise.
+ * "Add a connection": the connect step of this service when it is one the
+ * marks know (its family; Add a source resolves it), plain otherwise.
  */
 export function addConnectionHref(entry: ServiceInput): string {
   return entry.kind === "service" && entry.provider !== "generic"
-    ? `/sources/add?service=${encodeURIComponent(entry.provider)}`
+    ? `/sources/add?step=service&service=${encodeURIComponent(entry.provider)}&add=1`
     : "/sources/add";
 }

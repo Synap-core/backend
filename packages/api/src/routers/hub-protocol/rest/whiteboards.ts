@@ -222,12 +222,16 @@ export const PlacementResourceDoc = zOpenapi
       "image",
       "document",
       "board",
+      "note",
+      "text",
+      "section",
+      "arrow",
     ]),
   })
   .passthrough()
   .openapi({
     description:
-      "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card).",
+      "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card), note {text, color?, ref?, parent?} (a sticky), text {text, color?, size?, ref?, parent?}, section {title, ref?}, arrow {from, to, label?} (shape ids or ref:<key>; parent is a section's ref:<key>).",
   });
 /** Exported for the parity tripwire (same keys as `PlaceOnBoardRequestObject`). */
 export const PlacementRequestDoc = zOpenapi
@@ -628,7 +632,7 @@ export function registerWhiteboardsRoutes(app: HubHono) {
     tags: ["Views"],
     summary: "The board of a place: find it, or make it",
     description:
-      "The ONE resolver of a place's board (`resolveBoardOfPlace`; tRPC `views.resolveScopedSurface` calls the same function). Places: your pod (your own board, one per person), a space, a project, or a space within a project (each shared with its members). `create` defaults to true: the board is made when the place has none (`created: true`) and you may write the place (the space's writers; the project's writing members, owner or the writers of its space); a reader of a place with no board gets `viewId: null`. With `create: false` it only looks and writes nothing: `viewId` is null when the place has no board yet. The space must be readable and the project visible; a key bound to a space reaches only that space's places, and a key whose grant names spaces reaches no place outside them. A place's board is separate from its Home.",
+      "The ONE resolver of a place's board (`resolveBoardOfPlace`; tRPC `views.resolveScopedSurface` calls the same function). Places: your pod (your own board, one per person), a space, a project, or a space within a project (each shared with its members). `create` defaults to true: the board is made when the place has none (`created: true`) and you may write the place (the space's writers; the project's writing members, owner or the writers of its space); a reader of a place with no board gets `viewId: null`. With `create: false` it only looks and writes nothing: `viewId` is null when the place has no board yet. The space must be readable and the project visible; a key bound to a space reaches only that space's places, and a key must hold `view.read` at the place: one reading views only in named spaces reaches no place outside them, a pod-wide `view.read` reaches the pod's and a project's board. A place's board is separate from its Home.",
     request: { body: BoardResolveRequestDoc },
     responses: {
       200: { description: "The board, or null", schema: BoardResolveReplyDoc },

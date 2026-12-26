@@ -58,6 +58,7 @@ export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
 export * from "./utils/html-page.js";
+export * from "./utils/page-preview.js";
 export * from "./utils/skill-version-context.js";
 export * from "./utils/ask-definition-guard.js";
 export * from "./utils/document-content-replaced.js";
@@ -568,6 +569,8 @@ export {
   STUCK_AFTER_DAYS_MAX,
   parseLifecycleOptions,
   findLifecycleOption,
+  reopensFinished,
+  reopensSentence,
   canonicalLifecycleOptionKey,
   classifyLifecycleMove,
   type LifecycleCategory,
@@ -767,6 +770,13 @@ export {
   type ProposalCreatedFact,
   type ProposalFactDoor,
 } from "./utils/proposal-fact-door.js";
+export {
+  bindPendingProposalSession,
+  readPendingSessionBind,
+  registerProposalSessionBinder,
+  type ProposalBindCause,
+  type ProposalSessionBinder,
+} from "./utils/proposal-session-binder.js";
 // THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
 export {
   cancelWait,
@@ -817,6 +827,19 @@ export {
   type StageChildWaitBackfillCounts,
   type StageChildWaitSubject,
 } from "./services/waits/stage-child-waits.js";
+// A cron automation's slot is a Wait: armed by the doors that move
+// its schedule, fired by @synap/jobs' `run_flow` effect.
+export {
+  SCHEDULE_WAIT_ORIGIN,
+  armScheduleWait,
+  sameScheduleSlot,
+  scheduleWaitInput,
+  scheduleWaitSlotOf,
+  syncScheduleWaits,
+  waitingScheduleWaits,
+  type ScheduleWaitSlot,
+  type WaitingScheduleWait,
+} from "./services/waits/schedule-waits.js";
 // A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
 // slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
 // what @synap/jobs' evaluator reads is exported.
@@ -933,6 +956,12 @@ export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";
 export * from "./utils/person-time-zone.js";
 export * from "./utils/usable-in-space.js";
+export {
+  subjectKeptPrivate,
+  subjectReachInSpace,
+  subjectsFromElsewhereWhere,
+  type SubjectReach,
+} from "./utils/subject-reach.js";
 export * from "./utils/preferences.js";
 
 // Export sync materializer (shared between API receive + pull worker)

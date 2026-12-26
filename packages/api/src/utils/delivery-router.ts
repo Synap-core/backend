@@ -60,6 +60,11 @@ import {
 } from "../services/DeliveryService.js";
 import { NotificationService } from "../notifications/NotificationService.js";
 import { sendExternalMessage } from "../connectors/external-dispatch.js";
+import {
+  askToAllowTargetOnce,
+  deliveryTargetKey,
+  personAllowedTarget,
+} from "../services/delivery-settings.js";
 import { resolveExternalChannel } from "../services/connectors/inbound-recorder.js";
 import { ensureAgentThread, getAgentIdBySlug } from "./personal-channel.js";
 import { emitChatEvent } from "./chat-realtime-broadcast.js";
@@ -94,10 +99,9 @@ export interface RouteSignalInput {
   /** Additional metadata to embed in delivered messages */
   metadata?: Record<string, unknown>;
   /**
-   * The AI-agent identity, when this signal is agent-initiated. Threaded to the
-   * external-send capability gate (`sendExternalMessage`) so an agent's external
-   * delivery is governed (approved+grant → run, else → propose). ABSENT → owner
-   * delivery → the gate is skipped (byte-identical to before W3b).
+   * The AI-agent identity, when this signal is agent-initiated: named on the
+   * request and on the pod's copy of a post that leaves the pod. Whether such a
+   * post asks is decided by its target, never by this field.
    */
   agentUserId?: string | null;
   /**
@@ -115,6 +119,8 @@ export interface RouteSignalInput {
    * external) leaves it to the caller (`factOwed` tells which wrote one).
    */
   oweNudge?: boolean;
+  /** One id for this post on every surface: what the limits count. */
+  postId?: string;
 }
 
 /** A surface kind a result can report against (includes `external`). */
@@ -410,17 +416,36 @@ async function deliverToExternal(
 
     // Same outbound door as the proposal executor. Discord ignores accountId
     // (server-managed bot token); sendExternalMessage resolves the connector
-    // from the channel's externalSource. Thread the agent identity + workspace so
-    // an agent-initiated external delivery is governed by the capability gate (an
-    // owner delivery — no agentUserId — skips the gate, byte-identical).
+    // from the channel's externalSource. A target a person allowed is their
+    // standing yes; a post to any other is a request, and the pod asks once
+    // whether that target is fine from now on.
+    const agentUserId = input.agentUserId ?? null;
+    const allowed = await personAllowedTarget(
+      input.workspaceId,
+      deliveryTargetKey(provider, channelRef)
+    );
     const { success, messageId, proposed } = await sendExternalMessage({
       threadId: channelRef,
       accountId: "",
       body: input.content,
       userId: input.userId,
-      agentUserId: input.agentUserId ?? null,
+      ...(allowed ? {} : { agentUserId, mustPropose: true }),
       workspaceId: input.workspaceId,
+      delivery: {
+        postId: input.postId ?? randomUUID(),
+        workspaceId: input.workspaceId,
+        agentUserId,
+      },
     });
+    if (proposed && !allowed) {
+      await askToAllowTargetOnce({
+        workspaceId: input.workspaceId,
+        provider,
+        channelRef,
+        userId: input.userId,
+        agentUserId,
+      });
+    }
 
     return {
       surface: "external",

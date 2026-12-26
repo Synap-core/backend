@@ -103,7 +103,10 @@ import type {
   CatalogListing,
   PackageCellRendererType,
 } from "@synap/database/schema";
-import type { CatalogSource } from "@synap/jobs/workers/cp-catalog-sync.js";
+import {
+  officialCatalogToAsk,
+  type CatalogSource,
+} from "@synap/jobs/workers/cp-catalog-sync.js";
 import {
   decideMarketInstall,
   qualifiedPackageId,
@@ -142,6 +145,12 @@ import { fetchCPCapabilityTemplate } from "./cp-template-client.js";
 // Type-only: the enabler is imported at its call site, only when an install
 // turns something on (it pulls the enable doors' graph).
 import type { EnableOnInstall } from "./enable-on-install.js";
+import {
+  guideWritten,
+  nameInstalling,
+  tellGuides,
+  type GuidesOff,
+} from "./guides-left-off.js";
 import type { EnableManyItemResult } from "./enable-many.js";
 // Type-only: the resolver is imported dynamically at its call site (it imports
 // this module for its cell and skill dependencies).
@@ -160,6 +169,10 @@ import {
   summarizePostWorkspaceLayers,
   installedTrackTemplates,
 } from "./install-layers.js";
+import {
+  approvalLeftBy,
+  setupLeftBy,
+} from "../template-apply/waits-for-setup.js";
 import {
   marketSourceGate,
   provenanceSlug,
@@ -193,7 +206,6 @@ import {
   installAgentTemplate,
   isOfficialAgentTemplate,
 } from "../agent-templates/install.js";
-import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import {
@@ -382,18 +394,18 @@ async function resolveDefinition(
  * package never enters the cache, but the CP still serves it by slug at
  * `GET {CP}/api/packages/:slug` — so a cache miss RE-RESOLVES from the CP instead
  * of dead-ending in NOT_FOUND (the gap this wave closes). Throws a clear NOT_FOUND
- * only when no CP is configured to resolve from; a reachable-but-failing CP
+ * only when the catalog is switched off; a reachable-but-failing CP
  * surfaces `fetchFullPackageDefinition`'s retryable INTERNAL_SERVER_ERROR.
  */
 async function resolveDefinitionByKey(
   slug: string,
   version?: string | null
 ): Promise<Record<string, unknown>> {
-  const source = controlPlaneBaseUrl();
+  const source = await officialCatalogToAsk();
   if (!source) {
     throw new TRPCError({
       code: "NOT_FOUND",
-      message: `Marketplace entry "${slug}" isn't in the catalog cache and no Control Plane is configured to re-resolve it — search first with market.search.`,
+      message: `Marketplace entry "${slug}" isn't in the pod's copy of the catalog, and Synap's catalog is switched off on this pod. Nothing was installed.`,
     });
   }
   return fetchFullPackageDefinition(source, slug, version, false);
@@ -459,7 +471,7 @@ interface CellCatalogDef {
  * with no package segment is matched on cellKey alone, same fallback
  * `cells.ts` uses.
  *
- * Throws NOT_FOUND when no CP is configured, or when the CP is reachable but
+ * Throws NOT_FOUND when the catalog is switched off, or when the CP is reachable but
  * genuinely has no matching cell — an absent cell must never resolve to a
  * silent skip. A reachable-but-failing CP surfaces
  * `fetchFullPackageDefinition`-style retryable INTERNAL_SERVER_ERROR.
@@ -471,11 +483,11 @@ async function resolveCellDefinitionByKey(slug: string): Promise<{
   def: CellCatalogDef;
   packageVersion: string | null;
 }> {
-  const source = controlPlaneBaseUrl();
+  const source = await officialCatalogToAsk();
   if (!source) {
     throw new TRPCError({
       code: "NOT_FOUND",
-      message: `Marketplace entry "${slug}" (cell) isn't in the catalog cache and no Control Plane is configured to re-resolve it — search first with market.search({query, kind:"cell"}).`,
+      message: `Marketplace entry "${slug}" (cell) isn't in the pod's copy of the catalog, and Synap's catalog is switched off on this pod. Nothing was installed.`,
     });
   }
   const [packageSlug, cellKey] = slug.includes("/")
@@ -648,8 +660,30 @@ export async function applyCapabilityDefinition(
   CreateCapabilityResult & {
     webhooks: InstalledToolWebhook[];
     dependencies?: ResolvedPackageDependency[];
+    /** The guides it brought that are off, and who may turn them on. */
+    guidesOff?: GuidesOff;
   }
 > {
+  const element = capabilityElementOf(definition) as {
+    key: string;
+    name?: string;
+  };
+  const { result, guidesOff } = await tellGuides(
+    {
+      pack: { slug: element.key, name: element.name ?? element.key },
+      userId: requireUserId(ctx.userId),
+    },
+    () => applyCapabilityOnce(definition, params, ctx, opts)
+  );
+  return { ...result, ...(guidesOff ? { guidesOff } : {}) };
+}
+
+async function applyCapabilityOnce(
+  definition: unknown,
+  params: Record<string, unknown> | undefined,
+  ctx: Context,
+  opts: CreateCapabilityOptions
+) {
   const dependencies = await ensureCapabilityDependencies(
     definition,
     ctx,
@@ -1569,6 +1603,16 @@ export async function installedConnectionOf(input: {
 export async function applyMarketInstall(
   input: ApplyMarketInstallInput
 ): Promise<Record<string, unknown>> {
+  const { result, guidesOff } = await tellGuides(
+    { pack: { slug: input.slug, name: input.slug }, userId: input.userId },
+    () => installOne(input)
+  );
+  return { ...result, ...(guidesOff ? { guidesOff } : {}) };
+}
+
+async function installOne(
+  input: ApplyMarketInstallInput
+): Promise<Record<string, unknown>> {
   // RC4 payload-in: when the caller supplies the definition, it IS the resolved
   // definition — skip lookupCatalogEntry AND every resolve/fetch path below (so
   // a PRIVATE package the pod can't fetch unauthenticated still installs). With
@@ -1592,6 +1636,7 @@ export async function applyMarketInstall(
     : await lookupCatalogEntry(input.kind, input.slug, source.cacheKey);
   // The identity everything this install creates is stamped with.
   const pslug = provenanceSlug(source, input.slug);
+  nameInstalling({ slug: pslug, name: entry?.name });
 
   // An approved proposal installs exactly the listing its reviewer was shown.
   if (
@@ -1906,8 +1951,15 @@ export async function applyMarketInstall(
         // body the CALLER sent (RC4) is versioned by the hash of what it sent
         // (`applyTemplate`).
         ...(input.definition
-          ? { sentDefinition: input.definition }
-          : { catalogVersion: entry?.version ?? input.version ?? undefined }),
+          ? {
+              sentDefinition: input.definition,
+              applySentBody: true,
+              sentLabel: input.version ?? undefined,
+            }
+          : {
+              catalogVersion: entry?.version ?? input.version ?? undefined,
+              fromCatalog: true,
+            }),
         identity: {
           packageSlug: pslug,
           ...(input.definition && input.version
@@ -1997,6 +2049,7 @@ export async function applyMarketInstall(
               },
             ]
           : summarizePostWorkspaceLayers(postWorkspace);
+      const waitsForSetup = setupLeftBy(postWorkspace);
       return {
         kind: "template",
         workspaceId: applied.workspaceId,
@@ -2006,6 +2059,10 @@ export async function applyMarketInstall(
         // `capability.install` executor, which stores the object opaquely).
         ...(postWorkspace ? { postWorkspace } : {}),
         ...(layers.length > 0 ? { layers } : {}),
+        // All of it is there but these: not a failure, and no reason to add it again.
+        ...(waitsForSetup.length > 0
+          ? { waitsForSetup, waitsForApproval: approvalLeftBy(postWorkspace) }
+          : {}),
         ...(applied.warning ? { templateApplyWarning: applied.warning } : {}),
         // W3b: the project-scope playbooks this install made startable, read
         // through the same pure derivation `createFromDefinition` uses. A
@@ -2265,6 +2322,11 @@ export async function applyMarketInstall(
           : qualifiedPackageId(source.id, definition.slug ?? input.slug),
         metadata,
       });
+      if (result.status === "created" && definition.kind === "instruction")
+        await guideWritten(result.id, {
+          fresh: true,
+          from: { slug: pslug, name: skillFields.name },
+        });
       return { kind: "skill", ...result };
     }
 

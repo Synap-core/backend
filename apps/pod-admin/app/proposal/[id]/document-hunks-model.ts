@@ -227,7 +227,7 @@ function hunkEdit(
 /** Blank-line runs and the ends do not change what a document reads as. */
 const normalized = (s: string) =>
   s
-    .replace(/[ \t]+$/gm, "")
+    .replace(/(?<![ \t])[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 

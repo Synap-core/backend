@@ -28,6 +28,7 @@ import {
   focusSessions,
   inArray,
   isNull,
+  ne,
   links,
   LINK_UNIQUE_EDGE_CONFLICT,
   proposals,
@@ -40,12 +41,16 @@ import { opRef } from "@synap-core/types/proposals";
 import { readMaterializedOps } from "@synap-core/types/proposals/landed";
 import { createLogger } from "@synap-core/core";
 import {
+  CompositePlanApplyError,
+  linkRemovalId,
+  readFailedPlanRun,
   readPartialMaterialization,
   type MaterializeResult,
   type PartialMaterialization,
 } from "../../utils/materialize-composite.js";
 import {
   computeEntityUpdateDiff,
+  diffTargetKey,
   entityBodyChange,
   entityBodyFields,
   type EntityDiffField,
@@ -152,6 +157,14 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
   failedOps?: MaterializedFailedOp[];
   /** Ops not tried because they wait on a failed member: `on` = its keys. */
   waiting?: MaterializedWaitingOp[];
+  /**
+   * How EVERY op of the plan ended, one entry per op in plan order. Stamped by
+   * every run, a fully successful one included (the four fields above exist
+   * only for a stopped one). The newest run's is kept, except that an op an
+   * earlier attempt landed stays `landed` while its row is there. It says how
+   * the apply ended: an op undone later is marked on its `byOp` entry.
+   */
+  receipt?: MaterializedReceiptEntry[];
 }
 
 /** One op of a run, addressed the way `byOp` keys it. */
@@ -184,6 +197,28 @@ export interface MaterializedWaitingOp extends MaterializedOpRef {
 export interface MaterializedSkippedOp extends MaterializedOpRef {
   /** Why it was left out — redacted at write. */
   reason: string;
+}
+
+/** How one op of the plan ended: its line on the receipt. */
+export interface MaterializedReceiptEntry {
+  /** As {@link MaterializedOpRef.key}; the op's row, when it has one, is `byOp[key]`. */
+  key: string;
+  /** Its index in the plan's `operations`. */
+  opIndex: number;
+  op: string;
+  /**
+   * `landed`: applied. `linked`: it matched an object that already existed.
+   * `skipped`: left out, the run went on. `not_run`: it did not apply, because
+   * it failed (`failed`) or because of a step that did.
+   */
+  state: "landed" | "linked" | "skipped" | "not_run";
+  /**
+   * Always set for `skipped` and `not_run`; on `landed`, only for a failed
+   * plan's row that could not be rolled back. Safe to show.
+   */
+  reason?: string;
+  /** Set on a `not_run` op that was tried and failed itself. */
+  failed?: true;
 }
 
 /** The fields only a stopped run stamps — owned by the NEWEST stamp. */
@@ -345,6 +380,9 @@ type RecordSource = Pick<MaterializeResult, "entities" | "relations"> &
       | "tracks"
       | "crossLinks"
       | "sessionUpdates"
+      | "linkRemovals"
+      | "operations"
+      | "opNotes"
     >
   >;
 
@@ -405,8 +443,15 @@ export function materializedIdsOf(
  */
 export function buildMaterializedRecord(
   result: RecordSource,
-  extra?: { facetIds?: string[]; propertyDiffs?: EntityPropertyDiff[] }
+  extra?: {
+    facetIds?: string[];
+    propertyDiffs?: EntityPropertyDiff[];
+    /** The plan as filed, when per-item choices dropped ops from the run. */
+    reviewed?: ReviewedPlan;
+  }
 ): CompleteMaterializedRecord {
+  const operations = result.operations as unknown as LooseOp[] | undefined;
+  const keys = operations ? runKeys(operations, extra?.reviewed) : undefined;
   // A retry's link to a row THIS proposal created (lineage-checked by the
   // materializer) is the run's own creation — a crash before the stamp.
   const created = result.entities.filter((e) => !e.linked || e.linkedByRetry);
@@ -439,7 +484,10 @@ export function buildMaterializedRecord(
     ...rowPatchFields(result),
     ...documentEditFields(result),
     ...planRecordFields(result),
-    byOp: buildByOp(result),
+    byOp: buildByOp(result, keys),
+    ...(operations
+      ? { receipt: buildReceipt(operations, result, extra?.reviewed) }
+      : {}),
   };
   // A relation op that landed as THE dependency edge (`blocks` /
   // `depends_on` → links `blocked_by`) is a link this run created.
@@ -591,19 +639,23 @@ function planOnlyRecordFields(
   };
 }
 
-function buildByOp(result: RecordSource): Record<string, MaterializedOpRecord> {
+/** `keys`: each op's key ({@link runKeys}); absent on a result built by hand. */
+function buildByOp(
+  result: RecordSource,
+  keys?: readonly string[]
+): Record<string, MaterializedOpRecord> {
   const byOp: Record<string, MaterializedOpRecord> = {};
   // A ref-less entity is keyed by the CANONICAL positional ref — `opRef(n)` is
   // the Nth create_entity op, the id space dispositions and the scanner use —
   // never by its index among ALL ops (a rule op before it would shift it).
   //
-  // LIMIT, stated: the ordinal counts entity RESULTS. A create_entity op the
-  // materializer skips (the relation-slug guard) has no result, so a ref-less
-  // entity after it is keyed one lower than the canonical ref.
+  // Read from `keys`, the ONE derivation the receipt uses too. LIMIT of a
+  // result with no `operations`: its ordinal counts entity RESULTS, so a
+  // ref-less entity after a skipped one is keyed one too low.
   const entityKeyByIndex = new Map<number, string>();
   let entityOrdinal = 0;
   for (const e of [...result.entities].sort((a, b) => a.opIndex - b.opIndex)) {
-    const key = e.ref ?? opRef(entityOrdinal);
+    const key = keys?.[e.opIndex] ?? e.ref ?? opRef(entityOrdinal);
     entityOrdinal++;
     entityKeyByIndex.set(e.opIndex, key);
     byOp[key] = {
@@ -849,6 +901,78 @@ const ID_FIELDS = [
   "trackIds",
 ] as const satisfies ReadonlyArray<keyof CompleteMaterializedRecord>;
 
+/**
+ * The newest run's receipt, except that an op an earlier attempt LANDED stays
+ * `landed` while its row is still there, however the retry ended it: linked it,
+ * left it out, or never reached it. "Still there" is read from the older
+ * record: its own `byOp` row, not reverted alone (`revertedAt`) nor with the
+ * whole proposal (an undo takes the id out of the record's lists). A run that
+ * stopped while the request stayed undecided kept its receipt and no rows
+ * (`stampStoppedReceipt`): then the older receipt says it.
+ */
+function mergeReceipt(
+  older: CompleteMaterializedRecord | null | undefined,
+  newer: MaterializedReceiptEntry[]
+): MaterializedReceiptEntry[] {
+  if (!older) return newer;
+  const live = new Set<string>([
+    ...ID_FIELDS.flatMap((field) => older[field] ?? []),
+    ...(older.workspaceIds ?? []),
+    ...(older.profileIds ?? []),
+    ...(older.propertyDiffs ?? []).map((d) => d.entityId),
+    ...(older.rowPatches ?? []).map((p) => p.id),
+  ]);
+  const landedBefore = new Set(
+    (older.receipt ?? []).flatMap((e) =>
+      e.state === "landed" && !older.byOp?.[e.key] ? [e.key] : []
+    )
+  );
+  for (const [key, row] of Object.entries(older.byOp ?? {})) {
+    if (row.revertedAt || row.linked || row.preExisting) continue;
+    // Nothing undoes a declared lifecycle, so no list names one.
+    if (
+      row.op === "declare_lifecycle" ||
+      opRowIds(row).some((id) => live.has(id))
+    ) {
+      landedBefore.add(key);
+    }
+  }
+  return newer.map((entry) =>
+    entry.state !== "landed" && landedBefore.has(entry.key)
+      ? {
+          key: entry.key,
+          opIndex: entry.opIndex,
+          op: entry.op,
+          state: "landed" as const,
+        }
+      : entry
+  );
+}
+
+/** The ids of the row an op made or changed. */
+function opRowIds(row: MaterializedOpRecord): string[] {
+  return [
+    row.entityId,
+    row.relationId,
+    row.linkId,
+    row.skillId,
+    row.automationId,
+    row.ruleId,
+    row.playbookId,
+    row.workspaceId,
+    row.profileId,
+    row.propertyDefId,
+    row.viewId,
+    row.cellId,
+    row.rendererBindingId,
+    row.sessionId,
+    row.projectId,
+    row.documentId,
+    row.trackId,
+    row.update?.id,
+  ].filter((id): id is string => typeof id === "string");
+}
+
 /** Union two records. Keeps any fields a record carries that this module does not own (e.g. `merge`). */
 export function mergeMaterializedRecords(
   older: CompleteMaterializedRecord | null | undefined,
@@ -864,8 +988,9 @@ export function mergeMaterializedRecords(
     ...(older?.propertyDiffs ?? []),
     ...(newer.propertyDiffs ?? []),
   ]) {
-    const prior = diffs.get(diff.entityId);
-    diffs.set(diff.entityId, prior ? mergeDiff(prior, diff) : diff);
+    const target = diffTargetKey(diff);
+    const prior = diffs.get(target);
+    diffs.set(target, prior ? mergeDiff(prior, diff) : diff);
   }
   merged.propertyDiffs = [...diffs.values()];
   if (older?.rowPatches || newer.rowPatches) {
@@ -909,6 +1034,7 @@ export function mergeMaterializedRecords(
     }
     merged.byOp = byOp;
   }
+  if (newer.receipt) merged.receipt = mergeReceipt(older, newer.receipt);
   merged.stampedAt = newer.stampedAt ?? older?.stampedAt;
   // How the LATEST run ended is the newer stamp's to say: a retry that
   // completed must not keep reading "1 could not be filed".
@@ -934,14 +1060,30 @@ function opTitle(op: LooseOp): string | undefined {
 
 /**
  * Every op's `byOp` key, the way `buildByOp` keys a result: a create_entity
- * by its ref or `opRef(n)` (n = its ordinal among create_entity ops), a
- * relation by the edge it asked for, anything else by its ref.
+ * by its ref or `opRef(n)` (n = its ordinal among ALL create_entity ops, those
+ * with a ref counted), a relation or a link by the edge it asked for, anything
+ * else by its ref.
  */
 function opKeys(operations: readonly LooseOp[]): string[] {
   let entityOrdinal = 0;
   return operations.map((op, index) => {
     const ref = typeof op.ref === "string" && op.ref ? op.ref : undefined;
-    if (op.op === "create_entity") return ref ?? opRef(entityOrdinal++);
+    if (op.op === "create_entity") {
+      const positional = opRef(entityOrdinal++);
+      return ref ?? positional;
+    }
+    if (op.op === "create_link") {
+      const crossKind =
+        op.toEntityRef || op.toEntityId || op.toTrackRef || op.toTrackId;
+      return linkOpKey({
+        requested: {
+          from: String(op.fromRef || op.fromSessionId || ""),
+          to: String(crossKind || op.toRef || op.toSessionId || ""),
+        },
+        // A step's wait on a decision or a goal is always `blocked_by`.
+        type: crossKind ? "blocked_by" : String(op.type ?? ""),
+      });
+    }
     if (op.op === "create_relation") {
       return relationOpKey({
         sourceRef: String(op.sourceRef ?? ""),
@@ -953,15 +1095,176 @@ function opKeys(operations: readonly LooseOp[]): string[] {
   });
 }
 
+/** The plan as it was filed, when the reviewer's per-item choices dropped ops from it. */
+export interface ReviewedPlan {
+  operations: readonly { op: string }[];
+  /** For each op the run was given, its index in `operations`. */
+  keptIndexes: readonly number[];
+}
+
+/**
+ * The key of each op a run was given. The PLAN is canonical: a run given only
+ * the ops a reviewer kept keys them as the whole plan does, so a dropped op
+ * never lends its key to a kept one. `byOp`, the stopped-run lists and the
+ * receipt all take their keys from here.
+ */
+function runKeys(
+  operations: readonly LooseOp[],
+  reviewed?: ReviewedPlan
+): string[] {
+  if (!reviewed) return opKeys(operations);
+  const plan = opKeys(reviewed.operations as unknown as LooseOp[]);
+  return reviewed.keptIndexes.map((at) => plan[at]!);
+}
+
+/**
+ * How each op of a run ended, by its index: its row was made (`landed`) or
+ * matched one that existed (`linked`), or it was left out with a reason. An op
+ * in none of them did not run. The ONE reading: a stopped run's `notRun` /
+ * `skipped` and every run's receipt both come from it.
+ */
+function settleOps(
+  operations: readonly LooseOp[],
+  result: RecordSource
+): {
+  landed: Set<number>;
+  linked: Set<number>;
+  skippedAt: Map<number, string>;
+} {
+  const landed = new Set<number>();
+  const linked = new Set<number>();
+  const skippedAt = new Map<number, string>();
+  const settle = (
+    rows: ReadonlyArray<{ opIndex: number }> | undefined,
+    matched = false
+  ) => {
+    for (const row of rows ?? []) {
+      (matched ? linked : landed).add(row.opIndex);
+    }
+  };
+  const settleMatched = (
+    rows: ReadonlyArray<{ opIndex: number; linked?: boolean }> | undefined
+  ) => {
+    settle(rows?.filter((r) => !r.linked));
+    settle(
+      rows?.filter((r) => r.linked),
+      true
+    );
+  };
+
+  settleMatched(
+    result.entities.map((e) => ({
+      opIndex: e.opIndex,
+      // A retry's link to a row this proposal made is its own creation.
+      linked: e.linked && !e.linkedByRetry,
+    }))
+  );
+  settleMatched(result.workspaces);
+  settleMatched(result.kinds);
+  settleMatched(result.projects);
+  settleMatched(result.sessions);
+  settleMatched(result.tracks);
+  settleMatched(
+    result.cells?.map((c) => ({ opIndex: c.opIndex, linked: !c.created }))
+  );
+  // A `create_session` op declares edges too: only a link op ends as its edge.
+  settleMatched(
+    [...(result.links ?? []), ...(result.crossLinks ?? [])]
+      .filter((l) => operations[l.opIndex]?.op === "create_link")
+      .map((l) => ({ opIndex: l.opIndex, linked: l.preExisting === true }))
+  );
+  settle(result.lifecycles);
+  settle(result.skills);
+  settle(result.automations);
+  settle(result.rules);
+  settle(result.playbooks);
+  settle(result.views);
+  settle(result.renderers);
+  settle(result.updates);
+  settle(result.documents);
+  settle(result.sessionUpdates);
+  for (const r of result.linkRemovals ?? []) {
+    if (r.removed) landed.add(r.opIndex);
+    else skippedAt.set(r.opIndex, "There was no such link to remove.");
+  }
+
+  // Edges this proposal made: a repeat that finds one is not someone else's.
+  const ownEdges = new Set(
+    result.relations.flatMap((r) =>
+      r.requested && !r.preExisting ? [relationOpKey(r.requested)] : []
+    )
+  );
+  const keys = opKeys(operations);
+  for (const note of result.opNotes ?? []) {
+    const at = note.opIndex;
+    // The op's own row wins (an entity whose facet did not attach landed).
+    if (landed.has(at) || linked.has(at)) continue;
+    if (note.outcome === "created") landed.add(at);
+    else if (note.outcome === "linked") {
+      (ownEdges.has(keys[at]!) ? landed : linked).add(at);
+    } else {
+      skippedAt.set(
+        at,
+        redactForStorage(note.reason ?? "It was left out.", SKIPPED_REASON_MAX)
+      );
+    }
+  }
+  return { landed, linked, skippedAt };
+}
+
+/**
+ * One entry per op of the plan, in plan order. With `reviewed`, the ops the
+ * reviewer dropped before the run are on it as `skipped`; they have no `byOp`
+ * row. `unrun` says why an unsettled op did not run.
+ */
+function buildReceipt(
+  operations: readonly LooseOp[],
+  result: RecordSource,
+  reviewed?: ReviewedPlan,
+  unrun?: ReadonlyMap<number, { reason: string; failed?: true }>
+): MaterializedReceiptEntry[] {
+  const { landed, linked, skippedAt } = settleOps(operations, result);
+  const keys = runKeys(operations, reviewed);
+  const ran = operations.map((op, opIndex): MaterializedReceiptEntry => {
+    const base = { key: keys[opIndex]!, opIndex, op: op.op };
+    if (landed.has(opIndex)) return { ...base, state: "landed" };
+    if (linked.has(opIndex)) return { ...base, state: "linked" };
+    const skipped = skippedAt.get(opIndex);
+    if (skipped !== undefined) {
+      return { ...base, state: "skipped", reason: skipped };
+    }
+    return {
+      ...base,
+      state: "not_run",
+      ...(unrun?.get(opIndex) ?? {
+        reason: "It was not applied, and the run recorded no reason.",
+      }),
+    };
+  });
+  if (!reviewed) return ran;
+  const ranAt = new Map(ran.map((e) => [reviewed.keptIndexes[e.opIndex], e]));
+  const planKeys = opKeys(reviewed.operations as unknown as LooseOp[]);
+  return reviewed.operations.map((op, opIndex) => {
+    const entry = ranAt.get(opIndex);
+    return entry
+      ? { ...entry, opIndex }
+      : {
+          key: planKeys[opIndex]!,
+          opIndex,
+          op: op.op,
+          state: "skipped" as const,
+          reason: "Left out in the review.",
+        };
+  });
+}
+
 /**
  * The record of a run that STOPPED part-way: what landed (the same shape
  * {@link buildMaterializedRecord} stamps for a complete run), the op that
  * threw, the ops it never reached, and the ops it left out on the way.
  *
- * What landed is read from the result's own `opIndex`es (a relation, which
- * has none, by its edge key). LIMIT, stated: a create_entity op the
- * relation-slug guard dropped leaves no result and no `relationsFailed` row,
- * so it reads as `notRun` although it was reached.
+ * What landed is read by {@link settleOps}, the same reading a complete run's
+ * receipt uses.
  */
 export function buildStoppedRunRecord(
   partial: PartialMaterialization,
@@ -970,11 +1273,12 @@ export function buildStoppedRunRecord(
    * How one failed member's error reads (sentence, class, fix inputs), for a
    * capture that applied what it could. Absent: each reads as `failure`.
    */
-  classifyMember?: (err: unknown) => MemberFailureReading
+  classifyMember?: (err: unknown) => MemberFailureReading,
+  reviewed?: ReviewedPlan
 ): CompleteMaterializedRecord {
   const operations = partial.operations as unknown as LooseOp[];
   const { result } = partial;
-  const keys = opKeys(operations);
+  const keys = runKeys(operations, reviewed);
   const ref = (index: number): MaterializedOpRef => {
     const op = operations[index]!;
     const title = opTitle(op);
@@ -986,78 +1290,22 @@ export function buildStoppedRunRecord(
     };
   };
 
-  const landed = new Set<number>();
-  const skippedAt = new Map<number, string>();
-  for (const rows of [
-    result.entities,
-    result.skills ?? [],
-    result.automations ?? [],
-    result.rules ?? [],
-    result.playbooks ?? [],
-    result.views ?? [],
-    result.cells ?? [],
-    result.renderers ?? [],
-    result.updates ?? [],
-    result.projects ?? [],
-    result.sessions ?? [],
-    result.links ?? [],
-    result.documents ?? [],
-  ] as Array<ReadonlyArray<{ opIndex: number }>>) {
-    for (const row of rows) landed.add(row.opIndex);
-  }
-  // An edge carries no index: claim the first create_relation op asking for it.
-  const claimEdge = (key: string): number | undefined => {
-    const index = operations.findIndex(
-      (op, i) =>
-        op.op === "create_relation" &&
-        keys[i] === key &&
-        !landed.has(i) &&
-        !skippedAt.has(i)
-    );
-    return index >= 0 ? index : undefined;
-  };
-  for (const r of result.relations) {
-    if (!r.requested) continue;
-    const at = claimEdge(relationOpKey(r.requested));
-    if (at !== undefined) landed.add(at);
-  }
-  for (const f of result.relationsFailed ?? []) {
-    const at = claimEdge(relationOpKey(f));
-    if (at !== undefined) {
-      skippedAt.set(at, redactForStorage(f.reason, SKIPPED_REASON_MAX));
-    }
-  }
-  for (const twin of result.entitiesSkipped ?? []) {
-    const at = keys.findIndex(
-      (k, i) =>
-        k === twin.ref &&
-        operations[i]!.op === "create_entity" &&
-        !landed.has(i) &&
-        !skippedAt.has(i)
-    );
-    if (at >= 0) {
-      skippedAt.set(
-        at,
-        "A record with this name already exists, so it was left out."
-      );
-    }
-  }
+  const { landed, linked, skippedAt } = settleOps(operations, result);
+  // Its row is there, made or matched: neither left out nor still to do.
+  const settled = (i: number): boolean =>
+    landed.has(i) || linked.has(i) || skippedAt.has(i);
 
   const failedAt =
     partial.failedOpIndex >= 0 &&
     partial.failedOpIndex < operations.length &&
-    !landed.has(partial.failedOpIndex) &&
-    !skippedAt.has(partial.failedOpIndex)
+    !settled(partial.failedOpIndex)
       ? partial.failedOpIndex
       : undefined;
   // A capture that applied what it could: every member that failed, and
   // every op that waits on one. Neither is "not run".
   const failedMembers = (partial.memberFailures ?? []).filter(
     (m) =>
-      m.opIndex >= 0 &&
-      m.opIndex < operations.length &&
-      !landed.has(m.opIndex) &&
-      !skippedAt.has(m.opIndex)
+      m.opIndex >= 0 && m.opIndex < operations.length && !settled(m.opIndex)
   );
   const failedSet = new Set(failedMembers.map((m) => m.opIndex));
   const waiting: MaterializedWaitingOp[] = (partial.waiting ?? [])
@@ -1067,8 +1315,7 @@ export function buildStoppedRunRecord(
   const notRun: MaterializedOpRef[] = [];
   operations.forEach((_, i) => {
     if (
-      !landed.has(i) &&
-      !skippedAt.has(i) &&
+      !settled(i) &&
       i !== failedAt &&
       !failedSet.has(i) &&
       !waitingSet.has(i)
@@ -1092,8 +1339,35 @@ export function buildStoppedRunRecord(
     };
   });
 
+  const nameOf = (index: number): string => {
+    const { key, title } = ref(index);
+    return `"${title ?? key}"`;
+  };
+  // Why each op that neither landed nor was left out did not run.
+  const unrun = new Map<number, { reason: string; failed?: true }>();
+  for (const op of notRun) {
+    unrun.set(op.opIndex, {
+      reason:
+        failedAt !== undefined
+          ? `An earlier step failed: ${nameOf(failedAt)}.`
+          : "The run stopped before this step.",
+    });
+  }
+  for (const w of partial.waiting ?? []) {
+    unrun.set(w.opIndex, {
+      reason: `It waits for ${w.on.map(nameOf).join(" and ")}, which could not be filed.`,
+    });
+  }
+  if (failedAt !== undefined) {
+    unrun.set(failedAt, { reason: failure.reason, failed: true });
+  }
+  for (const f of failedOps) {
+    unrun.set(f.opIndex, { reason: f.reason, failed: true });
+  }
+
   return {
-    ...buildMaterializedRecord(result),
+    ...buildMaterializedRecord(result, reviewed ? { reviewed } : undefined),
+    receipt: buildReceipt(operations, result, reviewed, unrun),
     opCount: operations.length,
     // The op being applied is unknown when the throw came between ops (the
     // index then names one that landed): no failedOp is better than a wrong one.
@@ -1113,6 +1387,113 @@ export function buildStoppedRunRecord(
     ...(failedOps.length > 0 ? { failedOps } : {}),
     ...(waiting.length > 0 ? { waiting } : {}),
   };
+}
+
+/**
+ * The record of a connected PLAN that failed: the row's own record with the
+ * receipt, and no rows, because every step that had applied was rolled back.
+ * The step that failed says why; the others name it. A row compensation could
+ * NOT take back is still live, so its op reads `landed`, with that reason; one
+ * an earlier attempt left live keeps reading `landed` (`mergeReceipt`).
+ */
+export function failedPlanRecord(
+  err: CompositePlanApplyError,
+  operations: readonly { op: string }[],
+  older: unknown
+): CompleteMaterializedRecord {
+  const ops = operations as unknown as LooseOp[];
+  const keys = opKeys(ops);
+  const run = readFailedPlanRun(err);
+  const stayed = new Set(err.compensation.notCompensated.map((r) => r.id));
+  const byOp = run && stayed.size > 0 ? buildByOp(run.applied, keys) : {};
+  // A dropped edge has no `byOp` row: its op is found by the id it is named by.
+  const edgesStillGone = new Set(
+    (run?.applied.linkRemovals ?? []).flatMap((r) =>
+      r.removed && stayed.has(linkRemovalId(r)) ? [r.opIndex] : []
+    )
+  );
+  const failedAt = err.steps[0]?.opIndex ?? -1;
+  const failedOp = ops[failedAt];
+  const others = failedOp
+    ? `The plan applies as a whole, and "${opTitle(failedOp) ?? keys[failedAt]}" failed.`
+    : "The plan applies as a whole, and a step of it failed.";
+  const before =
+    older && typeof older === "object"
+      ? (older as CompleteMaterializedRecord)
+      : undefined;
+  const receipt = ops.map((op, opIndex): MaterializedReceiptEntry => {
+    const base = { key: keys[opIndex]!, opIndex, op: op.op };
+    if (opIndex === failedAt) {
+      return {
+        ...base,
+        state: "not_run",
+        reason: run?.shown ?? "This step failed.",
+        failed: true,
+      };
+    }
+    const row = byOp[base.key];
+    if (
+      edgesStillGone.has(opIndex) ||
+      (row && opRowIds(row).some((id) => stayed.has(id)))
+    ) {
+      return {
+        ...base,
+        state: "landed",
+        reason: "The plan failed, and this could not be rolled back.",
+      };
+    }
+    return { ...base, state: "not_run", reason: others };
+  });
+  return { ...before, receipt: mergeReceipt(before, receipt) };
+}
+
+/**
+ * Keep the receipt of a graph that stopped while its request stays UNDECIDED:
+ * an import or a rebuild whose op threw, a same-name twin the reviewer must
+ * answer. The door re-throws and the status does not move.
+ *
+ * ONLY the receipt, not the stopped-run record: `opCount` / `byOp` would make
+ * the next approval resume by id (`resumeStoppedOperations`), where these
+ * graphs resume by idempotency key, which is also what tells a file's sibling
+ * from a twin. Written into the row in place: a revision made while it ran is
+ * kept. Best-effort: it never replaces the error the caller is about to throw.
+ */
+export async function stampStoppedReceipt(args: {
+  proposalId: string;
+  err: unknown;
+  older: unknown;
+  reviewed?: ReviewedPlan;
+  database?: Pick<typeof db, "update">;
+}): Promise<void> {
+  try {
+    const meta = classifyThrownFailure(args.err);
+    const receipt = stoppedRunRecordOf(
+      args.err,
+      meta,
+      safeFailureSentence(args.err, meta),
+      args.older,
+      args.reviewed
+    )?.receipt;
+    if (!receipt) return;
+    await (args.database ?? db)
+      .update(proposals)
+      .set({
+        data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object('materialized', COALESCE(${proposals.data} -> 'materialized', '{}'::jsonb) || jsonb_build_object('receipt', ${JSON.stringify(receipt)}::jsonb))`,
+      })
+      // Like the other failure writers: a concurrent approval that won keeps
+      // its own receipt.
+      .where(
+        and(
+          eq(proposals.id, args.proposalId),
+          ne(proposals.status, ProposalStatus.APPROVED)
+        )
+      );
+  } catch (stampErr) {
+    logger.warn(
+      { err: stampErr, proposalId: args.proposalId },
+      "a stopped graph's receipt was not stored (the approval's own error is unchanged)"
+    );
+  }
 }
 
 /** One failed member's error, as its record entry carries it. */
@@ -1161,16 +1542,26 @@ const SKIPPED_REASON_MAX = 300;
 /**
  * The stopped-run record a thrown materialization carries, merged over the
  * row's own record — or undefined when the throw carried no partial result
- * (a refusal before any op, a plan, a non-graph door).
+ * (a refusal before any op, a non-graph door). A failed plan kept no rows: its
+ * record is its receipt ({@link failedPlanRecord}).
  */
 export function stoppedRunRecordOf(
   err: unknown,
   meta: ProposalFailureMeta,
   sentence: string,
-  older: unknown
+  older: unknown,
+  reviewed?: ReviewedPlan
 ): CompleteMaterializedRecord | undefined {
   const partial = readPartialMaterialization(err);
-  if (!partial) return undefined;
+  if (!partial) {
+    const plan =
+      err instanceof CompositePlanApplyError
+        ? readFailedPlanRun(err)?.applied.operations
+        : undefined;
+    return plan
+      ? failedPlanRecord(err as CompositePlanApplyError, plan, older)
+      : undefined;
+  }
   const record = buildStoppedRunRecord(
     partial,
     {
@@ -1189,13 +1580,17 @@ export function stoppedRunRecordOf(
           ? { providerRef: memberMeta.providerRef }
           : {}),
       };
-    }
+    },
+    reviewed
   );
   return mergeMaterializedRecords(
     older && typeof older === "object"
       ? (older as CompleteMaterializedRecord)
       : undefined,
-    { ...record, stampedAt: new Date().toISOString() }
+    {
+      ...record,
+      stampedAt: new Date().toISOString(),
+    }
   );
 }
 
@@ -1223,10 +1618,10 @@ export function subtractFromRecord(
     );
   }
   const undoneDiffs = new Map(
-    (undone.propertyDiffs ?? []).map((d) => [d.entityId, d])
+    (undone.propertyDiffs ?? []).map((d) => [diffTargetKey(d), d])
   );
   remaining.propertyDiffs = (record.propertyDiffs ?? []).flatMap((diff) => {
-    const gone = undoneDiffs.get(diff.entityId);
+    const gone = undoneDiffs.get(diffTargetKey(diff));
     if (!gone) return [diff];
     const keys = Object.keys(diff.after).filter((k) => !(k in gone.after));
     const goneAbsentAfter = new Set(gone.absentAfter ?? []);
@@ -1254,6 +1649,7 @@ export function subtractFromRecord(
     return [
       {
         entityId: diff.entityId,
+        ...(diff.facetId ? { facetId: diff.facetId } : {}),
         before: Object.fromEntries(
           beforeKeys
             .filter((k) => k in diff.before)
@@ -1418,6 +1814,35 @@ export async function stampEntityUpdate(args: {
   return stampMaterialized({
     proposalId: args.proposalId,
     record: { propertyDiffs: diff ? [diff] : [] },
+    ...(args.database ? { database: args.database } : {}),
+    ...(args.baseData !== undefined ? { baseData: args.baseData } : {}),
+    ...(args.transition ? { transition: args.transition } : {}),
+  });
+}
+
+/**
+ * Stamp what a change to a ROLE's fields changed: the role twin of
+ * {@link stampEntityUpdate}, the same record with the role's row named.
+ */
+export async function stampFacetUpdate(args: {
+  proposalId: string;
+  entityId: string;
+  facetId: string;
+  before: unknown;
+  after: unknown;
+  database?: StampDatabase;
+  baseData?: Record<string, unknown> | null;
+  transition?: StampTransition;
+}): Promise<CompleteMaterializedRecord> {
+  const columns = { title: null, preview: null };
+  const diff = computeEntityUpdateDiff(
+    args.entityId,
+    { ...columns, properties: args.before },
+    { ...columns, properties: args.after }
+  );
+  return stampMaterialized({
+    proposalId: args.proposalId,
+    record: { propertyDiffs: diff ? [{ ...diff, facetId: args.facetId }] : [] },
     ...(args.database ? { database: args.database } : {}),
     ...(args.baseData !== undefined ? { baseData: args.baseData } : {}),
     ...(args.transition ? { transition: args.transition } : {}),

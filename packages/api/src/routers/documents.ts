@@ -41,6 +41,7 @@ import {
   eventRepository,
   createDocumentWithContent,
   createHtmlPage,
+  pagePreviewKeys,
   isHtmlPageBody,
   resolveWorkspacePlacement,
   filedDocumentWhere,
@@ -48,6 +49,13 @@ import {
   drizzleSql,
 } from "@synap/database";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
+import { isAgentCaller } from "../services/library/agent-door.js";
+import {
+  isSourceChanged,
+  makePageFromDocument,
+  readMadeFrom,
+} from "../services/make-page/make-page.js";
+import { PAGE_LOOKS } from "../services/make-page/markdown-to-page.js";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { requireUserId } from "../utils/user-scoped.js";
@@ -427,6 +435,105 @@ export const documentsRouter = router({
     }),
 
   /**
+   * MAKE A PAGE FROM A DOCUMENT (slice 1): a plain template fill of the
+   * document's text into one of three looks, written through the ONE html
+   * page door as a page that remembers its source (`metadata.madeFrom`).
+   * Again for the same document and look = a NEW VERSION of that page, the
+   * old one kept in its history. A person's write: it applies. An agent is
+   * refused here (`isAgentCaller`): it writes pages through the Hub door,
+   * where a write is a proposal.
+   */
+  makePage: podProcedure
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        look: z.enum(PAGE_LOOKS),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      // A person's door (the library's rule, `agent-door.ts`): an agent's page
+      // is written through `create_document`, where a write is a proposal; it
+      // never makes one here, so nothing it does skips governance.
+      if (
+        isAgentCaller({ agentUserId: ctx.agentUserId, keyType: ctx.keyType })
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A person makes a page from a document. An agent writes a page with create_document, where the write is a proposal.",
+        });
+      }
+      const userId = requireUserId(ctx.userId);
+      const source = await loadReadableDocument(userId, input.documentId);
+      // The page lands where its document lives; writing there is checked on
+      // that space, never on a request-supplied id.
+      await assertWorkspaceWrite(db, userId, {
+        workspaceId: source.workspaceId,
+        ownerId: userId,
+      });
+      const body = await readCurrentDocumentBody(source);
+      if (body.omitted || !readsAsMarkdown(source, body.content)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `A ${source.type} document cannot be made into a page: only a text document can.`,
+        });
+      }
+      const result = await makePageFromDocument({
+        userId,
+        sessionId: ctx.sessionId ?? null,
+        source: {
+          id: source.id,
+          title: source.title,
+          workspaceId: source.workspaceId,
+          contentRevision: source.contentRevision,
+        },
+        markdown: readableMarkdown(body.content),
+        look: input.look,
+      });
+      return result;
+    }),
+
+  /**
+   * Where a made page came from: its source document (when the caller may
+   * read it) and whether the source moved on since the page was made.
+   * `madeFrom: null` = this page was not made from a document.
+   */
+  pageSource: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const userId = requireUserId(ctx.userId);
+      const page = await loadReadableDocument(userId, input.documentId);
+      const madeFrom = readMadeFrom(page.metadata);
+      if (!madeFrom) return { madeFrom: null };
+      let source: { id: string; title: string; revision: number } | null = null;
+      try {
+        const row = await loadReadableDocument(userId, madeFrom.documentId);
+        source = {
+          id: row.id,
+          title: row.title,
+          revision: row.contentRevision,
+        };
+      } catch (error) {
+        // Only "you cannot read it / it is gone" reads as no source; any
+        // other failure fails the read.
+        if (!(error instanceof TRPCError && error.code === "NOT_FOUND")) {
+          throw error;
+        }
+      }
+      return {
+        madeFrom: {
+          documentId: madeFrom.documentId,
+          revision: madeFrom.revision,
+          look: madeFrom.look,
+        },
+        source,
+        changed: source
+          ? isSourceChanged(madeFrom.revision, source.revision)
+          : false,
+      };
+    }),
+
+  /**
    * Get document by ID
    */
   get: protectedProcedure
@@ -788,6 +895,7 @@ export const documentsRouter = router({
       await Promise.allSettled(
         versions
           .map((version) => version.storageKey)
+          .concat(pagePreviewKeys(document.metadata))
           .filter((key): key is string => !!key)
           .map((key) => storage.delete(key))
       );

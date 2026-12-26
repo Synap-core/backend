@@ -47,6 +47,12 @@ describe("cannotApplyYet: a held message, as the pod reads it", () => {
     );
   });
 
+  it("no account to send from (no_connection) reads as no_account", () => {
+    expect(
+      cannotApplyYet(heldSend({ errorClass: "no_connection" }), NOW)
+    ).toEqual({ reason: "no_account", held: true, until: null });
+  });
+
   it("a hold written before its class was stored reads as not_connected", () => {
     expect(cannotApplyYet(heldSend({}), NOW)?.reason).toBe("not_connected");
   });

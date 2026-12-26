@@ -19,6 +19,12 @@
  * behaviour — returns, events, ordering, idempotency — is identical.
  */
 
+import {
+  deletesItsTarget,
+  isDeletion,
+} from "../../services/proposals/deletion-target.js";
+import { runApprovedAct } from "../../services/proposals/approved-act.js";
+import type { GuidesOff } from "@synap-core/types/package-updates";
 import type { ProposalPartialApply } from "../../services/proposals/member-fixes.js";
 import type {
   ProposalLandedKind,
@@ -81,6 +87,8 @@ type ProposalRow = {
   sessionId: string | null;
   projectId: string | null;
   agentUserId: string | null;
+  /** The person who asked, when a person did. */
+  proposedByUserId?: string | null;
   createdBy?: string | null;
   /** The owner floor (0248) — see `proposals.subjectUserId` in the schema. */
   subjectUserId?: string | null;
@@ -127,7 +135,9 @@ export interface ProposalExecutorDeps {
   ) => Promise<void>;
   resolveMessagingAccountForPlatform: (
     userId: string,
-    platform?: string
+    platform?: string,
+    /** The account the request was filed for: that one, or none. */
+    named?: string | null
   ) => Promise<{ id: string; externalId: string } | null>;
   /** Anything else an executor needs that is cheaper to inject than re-import. */
   [key: string]: unknown;
@@ -259,6 +269,8 @@ export interface ProposalExecutorResult {
    * field exists to stop, so an entry without a reason is worse than none.
    */
   refusals?: string[];
+  /** The guides an approved install left off: for the approver, never stored. */
+  guidesOff?: GuidesOff;
   /**
    * A capture that applied PART of itself (`success: false`): how much
    * landed, each member that could not be filed with the fix to offer first,
@@ -496,7 +508,26 @@ export async function dispatchProposalApproval(
   // A credential-widening approval is a console act, never a device token's.
   if (executor.widensCredential) assertFreshAuthentication(args.ctx);
 
+  return runApprovedAct(args.proposal, args.userId, () =>
+    executeOrRecordFailure(executor, args, onApprovalFailed)
+  );
+}
+
+/** Run the executor; a failure is recorded on the request, then told. */
+async function executeOrRecordFailure(
+  executor: ProposalExecutor,
+  args: ProposalExecutorArgs,
+  onApprovalFailed: Parameters<typeof dispatchProposalApproval>[1]
+): Promise<ProposalExecutorResult> {
   try {
+    // The last word on what a deletion deletes, whatever door approves it.
+    if (isDeletion(args.proposal) && !deletesItsTarget(args.proposal)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message:
+          "This request names two different records, so nothing was deleted. Reject it and ask again for the right one.",
+      });
+    }
     return executor.holdsItemDecisions
       ? await executeUnderApplyLock(executor, args)
       : await executor.execute(args);

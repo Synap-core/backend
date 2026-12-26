@@ -9,6 +9,7 @@ export const ATTACHMENT_FOLD_TEST_SCHEMA = `
 CREATE TABLE IF NOT EXISTS entities (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS user_id text;
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS workspace_id uuid;
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS home_workspace_id uuid;
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS system_data jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 CREATE TABLE IF NOT EXISTS views (id uuid PRIMARY KEY DEFAULT gen_random_uuid());

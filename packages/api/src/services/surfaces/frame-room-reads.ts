@@ -78,8 +78,9 @@ export async function readChatProposals(
 
 /**
  * The people named on a `proposals.list` row (who filed it, the agent, whom
- * it acts for, who decided it). The list names a person with no display
- * name by their EMAIL (`displayNameForUser`), which never reaches a frame.
+ * it acts for, who decided it). The list calls a person with no display
+ * name "Member" (`displayNameForUser`); a name that IS an email, typed as
+ * one, never reaches a frame.
  */
 const PERSON_NAME_KEYS = [
   "authorName",

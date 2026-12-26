@@ -21,6 +21,10 @@
  * file that declares one, and the reactor's worker, must hold no raw
  * write (`.update(`, `.delete(`, `UPDATE …`, `DELETE FROM`) and its effect
  * must call one of the status doors. Comments are stripped first.
+ *
+ * NOT covered: an INSERT. Effects legitimately insert (a document section, a
+ * wait, a notification), so the scan does not look for `.insert(` or
+ * `INSERT INTO`: an effect that inserts a row is not flagged.
  */
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -93,6 +97,39 @@ const DOORS = [
   // S4's act: the asks merged into one that ended, through the answer doors
   // (`answerSessionSlot`, `attestSessionSlot`) and the slot door.
   "settleMergedAsks",
+  // ── The proposal acts ──
+  // A decided proposal's bell rows: THE bell-settle door (tripwire
+  // `proposal-settle-one-caller`, `mark-proposal-notifications-actioned.ts`).
+  "markProposalNotificationsActioned",
+  // The proposals a move made moot: THE retire rule, which expires them
+  // through the proposal door (`transitionProposal`).
+  "retireProposalsSatisfiedBy",
+  // A declined import run: its close through the close door
+  // (`completeFocusSession` → `setSessionStatus`).
+  "closeDeclinedImportRun",
+  // ── The notice and access acts ──
+  // The needs-you push: the producer, then THE notification door.
+  "pushNeedsYouRaised",
+  // THE blocks door (`session-blocks.ts`).
+  "liftSessionBlocks",
+  // Wake through the status door, then THE notification door.
+  "unblockAfterClose",
+  "unblockAfterEntityDelivered",
+  // The criteria, grade-card and evidence doors (never a verdict).
+  "recheckAnsweredTarget",
+  // What a session's end owes. Grade an ended run: a pg-boss job send, nothing written here.
+  "enqueueEndedRunGrade",
+  // A goal counted again after an approval: a pg-boss job send too.
+  "enqueueGoalCount",
+  // Wake whoever waits on a session's news: the Waits door (`createWait`).
+  "bindSessionNewsWakes",
+  // The closing report: the session document's section door.
+  "writeClosingReport",
+  // The goal loop: the session start, notification and capture-graph doors.
+  "runGoalLoopFor",
+  // A proposal's late session: the insert door's own second step, which
+  // writes only a row still marked and unbound.
+  "bindPendingProposalSession",
   // The room's question cards: THE room projector, their one writer.
   "projectRoomAsks",
 ];

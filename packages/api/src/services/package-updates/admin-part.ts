@@ -17,7 +17,11 @@ import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import { finishBothHalves, ownerPlan } from "./owner-update.js";
 import { refuseAgentCaller } from "./refusals.js";
 import { presentOwners, waitsForOf } from "./space-writers.js";
-import { listSpacePackages, type InstalledPackage } from "./standing.js";
+import {
+  isAcceptable,
+  listSpacePackages,
+  type InstalledPackage,
+} from "./standing.js";
 import { isFor, shownAsk } from "./admin-asks.js";
 import {
   notAnswered,
@@ -60,7 +64,7 @@ const isEmpty = ({ lines, asks }: AdminHalf): boolean =>
 async function halvesNow(slug?: string): Promise<Part[]> {
   const waits = (await listSpacePackages()).filter(
     (p) =>
-      p.hasUpdate === true &&
+      isAcceptable(p) &&
       p.latestVersion &&
       p.slug !== BASE_DEFAULTS_SLUG &&
       (slug === undefined || p.slug === slug)
@@ -81,6 +85,8 @@ async function halvesNow(slug?: string): Promise<Part[]> {
         // given by its owner is still finished.
         const forAdmins = who.get(workspaceId) === "owner";
         if (!forAdmins && !said.owner) continue;
+        // It waits for its owner's key: nobody is asked before they say it is there.
+        if (pkg.hasUpdate !== true && !said.owner) continue;
         const by = said.owner?.by;
         const ownerId = by && others.includes(by) ? by : firstOwner;
         const { half } = await ownerPlan(ownerId, pkg, workspaceId);

@@ -961,7 +961,10 @@ describe("Agents, review round 3", () => {
       unavailable: [],
     });
     const html = renderToStaticMarkup(<AgentPage />);
-    expect(html).toMatch(/data-where="space"[\s\S]*?Sillage/);
+    // The row is Know-how's own skill row; its place is its secondary line.
+    const row = html.slice(html.indexOf('data-row-id="s-6"'));
+    expect(row.slice(0, 2000)).toMatch(/Sillage/);
+    expect(text(row.slice(0, 2000))).not.toMatch(/Everywhere/);
     expect(text(html)).not.toContain("Everywhere");
   });
 
@@ -973,6 +976,22 @@ describe("Agents, review round 3", () => {
       defaultSlug: null,
       default: null,
       available: [],
+    });
+    // When the default is worn follows how the agent gets its know-how.
+    h.answers.set("knowhow.agentReach", {
+      agent: {
+        id: h.id,
+        name: null,
+        personUserId: ME,
+        delivery: "turn",
+        agentType: null,
+      },
+      workspaceId: null,
+      personality: null,
+      skills: [],
+      rules: [],
+      hiddenPersonal: 0,
+      unavailable: [],
     });
     expect(text(renderToStaticMarkup(<AgentPage />))).toContain(
       "Used in chat unless a space or channel sets one"

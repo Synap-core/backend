@@ -17,8 +17,7 @@
  *
  * Every read has its own loading, failed (with Retry) and empty answer: a
  * failed read is never drawn as empty. The doors behind the page are the
- * owner's, so another member's connection says so instead of drawing a page
- * that fails section by section.
+ * owner's: with no sync row of theirs, the connection page's `noSync` draws.
  */
 
 import Link from "next/link";
@@ -33,7 +32,7 @@ import {
   Input,
   addToast,
 } from "@heroui/react";
-import { MoreHorizontal, Plug } from "lucide-react";
+import { MoreHorizontal } from "lucide-react";
 import {
   resolveObjectNoun,
   resolveObjectNounPlural,
@@ -43,7 +42,8 @@ import { DAY_MS } from "@synap-core/types/time";
 import type { TFunction } from "@synap-core/types/i18n";
 import type { SourceRemedy } from "@synap-core/types/failures";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import {
   formatDate,
   formatRelative,
@@ -53,6 +53,14 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { FormModal } from "../../components/form-modal";
+import {
+  ConnectionMenu,
+  ReconnectButton,
+} from "../../../_lib/connections/connection-menu";
+import {
+  controlsOf,
+  type ConnectionAction,
+} from "../../../_lib/connections/connection-model";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { FactsGrid } from "../../../_lib/object/facts-grid";
 import { objectPage } from "../../../_lib/object/content/markdown-model";
@@ -65,11 +73,11 @@ import {
 import { SectionCard } from "../../components/section-card";
 import { SegmentedChoice } from "../../components/segmented-choice";
 import { FilterChip, ListCard, ListToolbar } from "../../components/list-page";
-import { StopNote } from "../../components/stop-note";
 import { REACH_CATALOGS } from "./reach-copy";
 import { ReachDetail } from "./reach-view";
 import { SOURCE_CATALOGS } from "./source-copy";
 import {
+  replacingHref,
   connectionRows,
   lastRunSkippedLine,
   landsIn,
@@ -119,11 +127,21 @@ type Side =
   { type: "rest" } | { type: "rules" } | { type: "trail"; row: FeedRowInput };
 
 export function SourcePage({
-  connectionId,
+  connectionIds,
+  disconnectId,
+  noSync,
+  actions,
   serviceCrumb = null,
   extras,
 }: {
-  connectionId: string;
+  /** Every registry id of this connection (`connectors.connection`). */
+  connectionIds: readonly string[];
+  /** What a disconnect names; null = the caller cannot disconnect it. */
+  disconnectId: string | null;
+  /** Drawn when none of them has a sync row. */
+  noSync: ReactNode;
+  /** The moves the server offers this caller (`connectors.connection`). */
+  actions: readonly ConnectionAction[];
   /** The connection page's shared sections (last used, what uses it). */
   extras?: ReactNode;
   /** The service step of the breadcrumb; null = it names no service. */
@@ -136,7 +154,7 @@ export function SourcePage({
   });
   useReauthOnUnauthorized(status.error);
   const crumbs = (title: string) => [
-    { label: navLabel("sources"), href: navHref("sources") },
+    { label: navWord("sources"), href: navHref("sources") },
     ...(serviceCrumb ? [serviceCrumb] : []),
     { label: title },
   ];
@@ -144,7 +162,7 @@ export function SourcePage({
   if (status.isLoading) {
     return (
       <PageShell width="wide">
-        <PageSkeleton rows={4} label={navLabel("sources")} />
+        <PageSkeleton rows={4} label={navWord("sources")} />
       </PageShell>
     );
   }
@@ -166,96 +184,35 @@ export function SourcePage({
       </PageShell>
     );
   }
-  const rows = connectionRows(status.data, connectionId);
-  if (rows.length === 0) {
-    return (
-      <PageShell width="wide">
-        <ObjectPage
-          header={{
-            kind: "source",
-            title: t("notYours.title"),
-            breadcrumb: crumbs(t("notYours.title")),
-          }}
-        >
-          <StopNote
-            icon={Plug}
-            title={t("notYours.title")}
-            body={t("notYours.body")}
-          />
-          <Link
-            href={navHref("sources")}
-            className="self-start text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
-          >
-            {t("notYours.back")}
-          </Link>
-          <RemoveOrphan connectionId={connectionId} />
-        </ObjectPage>
-      </PageShell>
-    );
-  }
+  const rows = connectionRows(status.data, connectionIds);
+  if (rows.length === 0) return <>{noSync}</>;
   return (
     <SourceBody
-      connectionId={connectionId}
+      disconnectId={disconnectId}
       rows={rows}
+      actions={actions}
       crumbs={crumbs}
       extras={extras}
     />
   );
 }
 
-/**
- * A connection whose tool was removed brings nothing in, so it has no rows and
- * no page of its own: its owner (a pod admin reads it) can still remove it
- * from here.
- */
-function RemoveOrphan({ connectionId }: { connectionId: string }) {
-  const t = useT(SOURCE_CATALOGS);
-  const router = useRouter();
-  const facts = useConnectionFacts().factsOf(connectionId);
-  const [open, setOpen] = useState(false);
-  if (!facts?.orphan || !facts.ownedByCaller) return null;
-  return (
-    <>
-      <Button
-        size="sm"
-        variant="flat"
-        color="danger"
-        radius="md"
-        className="self-start"
-        onPress={() => setOpen(true)}
-      >
-        {t("disconnect.orphanItem")}
-      </Button>
-      <DisconnectModal
-        brokerConnectionId={facts.connectionId}
-        name={facts.sourceName}
-        orphan
-        isOpen={open}
-        onClose={() => setOpen(false)}
-        onDone={() => router.push(navHref("sources"))}
-      />
-    </>
-  );
-}
-
 function SourceBody({
-  connectionId,
+  disconnectId,
   rows,
+  actions,
   crumbs,
   extras,
 }: {
   extras?: ReactNode;
-  connectionId: string;
+  actions: readonly ConnectionAction[];
+  disconnectId: string | null;
   rows: SyncRowInput[];
   crumbs: (title: string) => { label: string; href?: string }[];
 }) {
   const t = useT(SOURCE_CATALOGS);
   const tReach = useT(REACH_CATALOGS);
   const tList = useT(SOURCE_LIST_CATALOGS);
-  const intake = trpc.connectors.intakeRules.useQuery(
-    { connectionId },
-    { staleTime: 30_000, retry: false }
-  );
   const facts = useConnectionFacts();
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     staleTime: 60_000,
@@ -269,6 +226,12 @@ function SourceBody({
   const kinds = useMemo(() => [...new Set(rows.map((r) => r.kind))], [rows]);
   const [picked, setPicked] = useState<string | null>(null);
   const kind = picked && kinds.includes(picked) ? picked : kinds[0]!;
+  // The registry id that syncs the picked kind: what its doors take.
+  const connectionId = rows.find((r) => r.kind === kind)!.connectionId!;
+  const intake = trpc.connectors.intakeRules.useQuery(
+    { connectionId },
+    { staleTime: 30_000, retry: false }
+  );
   const [side, setSide] = useState<Side>({ type: "rest" });
 
   const intakeKinds: KindIntakeInput[] = intake.data?.kinds ?? [];
@@ -301,6 +264,13 @@ function SourceBody({
       ? ((spaces.data ?? []).find((s) => s.id === id)?.name ??
         resolveObjectNoun("workspace"))
       : t("space.pod");
+  const controls = controlsOf(actions);
+  // Reconnect goes where the failure says; a failure with no connect door
+  // draws no Reconnect (its sentence says where).
+  const reconnectHref =
+    state.failure?.action.kind === "reconnect" && state.failure.action.href
+      ? replacingHref(state.failure.action.href, disconnectId)
+      : null;
   const skipReason = (reason: string) =>
     skipWhy(reason, labels, t("trial.byMapping"));
 
@@ -403,7 +373,9 @@ function SourceBody({
             // The list's word for the same connection (one state vocabulary).
             label: tList(`state.${cardStateOfPhase(state.phase)}`),
           },
-          primaryAction: (
+          primaryAction: reconnectHref ? (
+            <ReconnectButton controls={controls} href={reconnectHref} />
+          ) : (
             <PrimaryMove
               state={state}
               service={name}
@@ -420,63 +392,39 @@ function SourceBody({
             />
           ),
           overflow: (
-            <Dropdown placement="bottom-end">
-              <DropdownTrigger>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="light"
-                  radius="md"
-                  aria-label={t("more.label")}
-                  title={t("more.label")}
-                >
-                  <MoreHorizontal className="h-4 w-4" aria-hidden />
-                </Button>
-              </DropdownTrigger>
-              <DropdownMenu aria-label={t("more.label")}>
-                {[
-                  <DropdownItem key="sync" onPress={runSync}>
-                    {t("more.syncNow")}
-                  </DropdownItem>,
-                  ...(connection?.capabilityId
-                    ? [
-                        <DropdownItem
-                          key="tool"
-                          href={
-                            objectPage("capability", connection.capabilityId) ??
-                            undefined
-                          }
-                        >
-                          {t("more.openTool")}
-                        </DropdownItem>,
-                      ]
-                    : []),
-                  ...(connection?.ownedByCaller
-                    ? [
-                        <DropdownItem
-                          key="disconnect"
-                          className="text-danger"
-                          color="danger"
-                          onPress={() => setDisconnecting(true)}
-                        >
-                          {t("disconnect.item")}
-                        </DropdownItem>,
-                      ]
-                    : []),
-                ]}
-              </DropdownMenu>
-            </Dropdown>
+            <ConnectionMenu
+              controls={controls}
+              handlers={{
+                refresh: runSync,
+                disconnect: disconnectId
+                  ? () => setDisconnecting(true)
+                  : undefined,
+              }}
+              extra={
+                connection?.capabilityId
+                  ? [
+                      {
+                        key: "tool",
+                        label: t("more.openTool"),
+                        href:
+                          objectPage("capability", connection.capabilityId) ??
+                          "",
+                      },
+                    ].filter((e) => e.href !== "")
+                  : []
+              }
+            />
           ),
           breadcrumb: crumbs(name),
         }}
         rail={rail}
         railLabel={name}
       >
-        {connection?.ownedByCaller && (
+        {disconnectId && (
           <DisconnectModal
-            brokerConnectionId={connection.connectionId}
+            brokerConnectionId={disconnectId}
             name={name}
-            orphan={connection.orphan}
+            orphan={connection?.orphan ?? false}
             isOpen={disconnecting}
             onClose={() => setDisconnecting(false)}
             onDone={() => router.push(navHref("sources"))}
@@ -714,11 +662,8 @@ function RemedyAction({
   const a = failure.action;
   switch (a.kind) {
     case "reconnect":
-      return a.href ? (
-        <Button as={Link} size="sm" radius="md" color="primary" href={a.href}>
-          {t("action.reconnect")}
-        </Button>
-      ) : null;
+      // Drawn by the header from the server's `actions` (`ReconnectButton`).
+      return null;
     case "provider_setup":
       return isAdmin && a.href ? (
         <Button

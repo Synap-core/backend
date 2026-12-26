@@ -32,6 +32,7 @@ import {
 } from "./github-account-page";
 import type { GithubAccountRow } from "./github-account-model";
 import { en } from "./github-account-copy";
+import type { ConnectionAction } from "../../../_lib/connections/connection-model";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -75,7 +76,11 @@ const READY: InstallationRead = {
   },
 };
 
-function draw(row: Partial<GithubAccountRow>, onChooseSpace = vi.fn()) {
+function draw(
+  row: Partial<GithubAccountRow>,
+  onChooseSpace = vi.fn(),
+  actions?: readonly ConnectionAction[]
+) {
   act(() => {
     root = createRoot(host);
     root.render(
@@ -85,6 +90,7 @@ function draw(row: Partial<GithubAccountRow>, onChooseSpace = vi.fn()) {
         installation={READY}
         onChooseSpace={onChooseSpace}
         onDisconnect={() => {}}
+        actions={actions}
       />
     );
   });
@@ -156,6 +162,20 @@ describe("the GitHub account page", () => {
     );
     expect(host.textContent).toContain("suspended on GitHub");
     expect(controls()).toBeLessThanOrEqual(15);
+  });
+
+  it("the server offering Reconnect makes it the ONE filled button (to GitHub's settings); Disconnect stays behind ⋯", () => {
+    draw({ state: "needs_you" }, vi.fn(), ["reconnect", "disconnect"]);
+    expect(headerActions()).toEqual(["Reconnect", "More actions"]);
+    const a = host.querySelector<HTMLAnchorElement>("[data-header-actions] a");
+    expect(a?.getAttribute("href")).toBe(
+      "https://github.com/organizations/acme/settings/installations/4242"
+    );
+  });
+
+  it("the server offering no Disconnect draws no ⋯ at all", () => {
+    draw({}, vi.fn(), []);
+    expect(headerActions()).toEqual([]);
   });
 
   it("a failed read of the installation says so with Try again, never an empty rail", () => {

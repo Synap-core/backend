@@ -19,12 +19,11 @@
  *  - a subject write that FAILS is reported on the reply and the session is
  *    still created (never swallowed, never a failed start).
  *
- * A BIRTH THAT REOPENS PROPOSES (finding 2d84febb): an agent starting a
- * session on a subject already done (or lost) took it straight back to the
- * first stage's status, with no proposal. Now the move is filed for the
- * person (`LIFECYCLE_REOPEN`, rung 2.076): nothing written, the reply says
- * `proposed` with the proposal. An agent's birth on an OPEN subject still
- * writes, and a person's own start (the person IS the one reopening) writes.
+ * A BIRTH NEVER GOES BACKWARDS (founder, 25 Dec 2026, replacing the proposed
+ * reopen of finding 2d84febb): a session started on a subject already done, or
+ * lost, writes nothing and proposes nothing, whoever starts it; the reply says
+ * it is finished, and the session keeps the sentence for a run the pod works
+ * itself. A birth on an OPEN subject still writes.
  *
  * Harness: as process-follows-kind-lifecycle.pglite.test.ts (the session's own
  * `focus_session` gate stubbed so the start is granted; every entity move
@@ -152,7 +151,18 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
 import { createFocusSession } from "../create-session.js";
+import {
+  writeStageReachedStatus,
+  writeStageSubjectStatus,
+} from "../stage-subject-status.js";
+import {
+  loadBoundPlaybookMethod,
+  STANDING_LEAD,
+  loadStartStanding,
+  renderPlaybookMethod,
+} from "../../playbooks/playbook-method.js";
 
 const migration = (f: string) =>
   readFileSync(
@@ -348,45 +358,154 @@ describe("a session born into its first stage moves its subject", () => {
   });
 });
 
-const pendingProposal = async (id: string) =>
-  (
-    await q<{ id: string; status: string; governance_reason: string | null }>(
-      `select id, status, governance_reason from proposals where id = $1`,
-      [id]
-    )
-  ).rows[0];
+describe("a playbook started on a record of another kind", () => {
+  // The task's lifecycle is on the same field, with the same words: nothing but
+  // its kind keeps the playbook's steps from moving it.
+  const stages = [
+    { key: "fix", name: "Fix", subjectStatus: "fixing", onApproved: "fixed" },
+    { key: "merged", name: "Merged", subjectStatus: "fixed" },
+  ];
+  const seedOther = async (slug: string, parent: string | null) => {
+    const profile = randomUUID();
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, parent_profile_id, is_active, ui_hints, created_at, updated_at)
+       values ($1, $2, $2, 'kind', 'system', 'pod', null, $3, true, '{}'::jsonb, now(), now())`,
+      [profile, slug, parent]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id, is_lifecycle) values ($1, $2, true)`,
+      [profile, STATUS_DEF]
+    );
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, profile_id, title, workspace_id, status, status_category, properties, created_at, updated_at)
+       values ($1, $2, $3, $4, 'Another', null, 'open', 'open', '{"status":"open"}'::jsonb, now(), now())`,
+      [id, USER, slug, profile]
+    );
+    return id;
+  };
 
-describe("a session birth that would reopen a done or lost subject proposes", () => {
+  it("starts, says its steps do not move it, and no step does", async () => {
+    const task = await seedOther("task", null);
+    const playbook = await seedPlaybook(stages);
+    const res = await startOn(task, playbook, { agentUserId: AGENT });
+    expect(res.session.subjectEntityId).toBe(task);
+    expect(res.session.currentStage).toBe("fix");
+    expect(res.subjectMove).toMatchObject({
+      status: "skipped",
+      reason: "not_its_kind",
+    });
+    expect((res.subjectMove as { say: string }).say).toMatch(
+      /it is of kind "task", the playbook works on "finding".+do not move its status/
+    );
+    expect(await statusOf(task)).toBe("open");
+
+    const session = {
+      id: res.session.id,
+      playbookId: playbook,
+      subjectEntityId: task,
+      workspaceId: null,
+    };
+    const before = await proposalsOn();
+    for (const move of [
+      await writeStageSubjectStatus({
+        session,
+        toStage: "merged",
+        userId: USER,
+      }),
+      await writeStageReachedStatus({
+        session,
+        stageKey: "fix",
+        signal: "output_approved",
+        approver: { kind: "person", userId: USER },
+      }),
+    ])
+      expect(move).toMatchObject({ reason: "not_its_kind" });
+    expect(await statusOf(task)).toBe("open");
+    expect(await proposalsOn()).toBe(before);
+    // Nor does the task's own status move the run (`process-sync` follows the
+    // process's property, and there is none on it).
+    expect(
+      await loadSessionProcess({
+        sessionId: res.session.id,
+        playbookId: playbook,
+      })
+    ).toMatchObject({ statusProperty: null, offKind: { is: "task" } });
+  });
+
+  it("says it at the start when a later step would have moved it", async () => {
+    const task = await seedOther("chore", null);
+    const res = await startOn(
+      task,
+      await seedPlaybook([
+        { key: "notes", name: "Notes" },
+        { key: "fix", name: "Fix", subjectStatus: "fixing" },
+      ])
+    );
+    expect(res.subjectMove).toMatchObject({ reason: "not_its_kind" });
+    const silent = await startOn(
+      task,
+      await seedPlaybook([{ key: "notes", name: "Notes" }])
+    );
+    expect(silent.subjectMove).toBeUndefined();
+  });
+
+  it("CONTROL: a kind that extends the playbook's is moved", async () => {
+    const child = await seedOther("bug-finding", FINDING);
+    const res = await startOn(child, await seedPlaybook(stages));
+    expect(res.subjectMove).toMatchObject({ status: "written" });
+    expect(await statusOf(child)).toBe("fixing");
+  });
+});
+
+const proposalsOn = async () =>
+  (await q<{ id: string }>(`select id from proposals`)).rows.length;
+
+describe("a session birth never reopens a done or lost subject", () => {
   const fixStages = [
     { key: "fix", name: "Fix", subjectStatus: "fixing" },
     { key: "merged", name: "Merged", subjectStatus: "fixed" },
   ];
 
-  for (const settled of ["fixed", "dropped"]) {
-    it(`an agent's start on a subject in "${settled}" files the reopen and writes nothing`, async () => {
-      const finding = await seedFinding(settled);
-      const playbook = await seedPlaybook(fixStages);
-      const res = await startOn(finding, playbook, { agentUserId: AGENT });
-      expect(res.session.currentStage).toBe("fix");
-      // Nothing written: the subject is still where the person left it.
-      expect(await statusOf(finding)).toBe(settled);
-      expect(res.subjectMove).toMatchObject({
-        status: "proposed",
-        property: "status",
-        value: "fixing",
-        via: "status_door",
+  for (const settled of ["fixed", "dropped"])
+    for (const [who, opts] of [
+      ["an agent", { agentUserId: AGENT }],
+      ["a person", {}],
+    ] as const)
+      it(`${who}'s start on a subject in "${settled}" moves and proposes nothing, and says so`, async () => {
+        const finding = await seedFinding(settled);
+        const playbook = await seedPlaybook(fixStages);
+        const before = await proposalsOn();
+        const res = await startOn(finding, playbook, opts);
+        expect(res.session.currentStage).toBe("fix");
+        expect(await statusOf(finding)).toBe(settled);
+        expect(await proposalsOn()).toBe(before);
+        expect(res.subjectMove).toMatchObject({
+          status: "skipped",
+          reason: "subject_finished",
+          now: settled,
+        });
+        const { say } = res.subjectMove as { say: string };
+        expect(say).toContain("needs the person's word");
+        // What the kickoff of a run the pod works itself renders.
+        expect(await loadStartStanding(res.session.id, () => undefined)).toBe(
+          say
+        );
+        // And the packet of an agent that picks the run up.
+        const method = await loadBoundPlaybookMethod({
+          playbookId: playbook,
+          stageKey: "fix",
+          stages: fixStages,
+          userId: USER,
+          sessionId: res.session.id,
+        });
+        expect(method).toMatchObject({ status: "ok" });
+        expect((method as { text: string }).text).toContain(
+          `${STANDING_LEAD} ${say}`
+        );
       });
-      const proposalId = (res.subjectMove as { proposalId?: string })
-        .proposalId;
-      expect(proposalId).toBeTruthy();
-      expect(await pendingProposal(proposalId!)).toMatchObject({
-        status: "pending",
-        governance_reason: "LIFECYCLE_REOPEN",
-      });
-    });
-  }
 
-  it("an agent's start on an OPEN subject still writes the first stage's status", async () => {
+  it("an agent's start on an OPEN subject still writes the first stage's status, and keeps no sentence", async () => {
     const finding = await seedFinding("open");
     const playbook = await seedPlaybook(fixStages);
     const res = await startOn(finding, playbook, { agentUserId: AGENT });
@@ -396,13 +515,17 @@ describe("a session birth that would reopen a done or lost subject proposes", ()
       value: "fixing",
       via: "status_door",
     });
+    expect(await loadStartStanding(res.session.id, () => undefined)).toBeNull();
   });
+});
 
-  it("a person's own start on a done subject writes: the person is the one reopening", async () => {
-    const finding = await seedFinding("fixed");
-    const playbook = await seedPlaybook(fixStages);
-    const res = await startOn(finding, playbook);
-    expect(await statusOf(finding)).toBe("fixing");
-    expect(res.subjectMove).toMatchObject({ status: "written" });
+describe("the kickoff says where the subject stood", () => {
+  it("after the stage, and adds nothing when there is nothing to say", () => {
+    const stage = { key: "fix", name: "Fix" } as never;
+    const without = renderPlaybookMethod({ stage });
+    expect(renderPlaybookMethod({ stage, standing: null })).toBe(without);
+    expect(renderPlaybookMethod({ stage, standing: "It is paid." })).toBe(
+      `${without}\n\n${STANDING_LEAD} It is paid.`
+    );
   });
 });

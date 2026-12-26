@@ -312,8 +312,8 @@ export interface DedupeRelationDefsOp extends BaseOp {
  * Re-null the `workspace_id` of entities whose profile is now pod-scope
  * (`profiles.entity_scope = 'pod'`) but that still carry a stamped
  * `workspace_id` from before the scope changed — so an entity's stored scope
- * matches its profile's current `entityScope` and the pod-wide lens sees it
- * everywhere. Only the pod→NULL direction (the safe, unambiguous one): a
+ * matches its profile's current `entityScope`. The space it leaves becomes its
+ * home (`home_workspace_id`), so that space's members still read it. Only the pod→NULL direction (the safe, unambiguous one): a
  * workspace-scope entity with a NULL `workspace_id` is left alone, since which
  * workspace to stamp is not derivable here.
  *
@@ -1277,6 +1277,7 @@ export const CONVERSION_MANIFEST: ConversionManifest = {
     {
       op: "reconcileEntityScope",
       opKey: "w4.reconcile-entity-scope",
+      deferAtBoot: true,
     },
 
     // ── W5: drift repair ─────────────────────────────────────────────────
@@ -1377,6 +1378,7 @@ export const CONVERSION_MANIFEST: ConversionManifest = {
       op: "reconcileEntityScope",
       opKey: "w4.reconcile.campaign",
       slug: "campaign",
+      deferAtBoot: true,
     },
 
     // ─── Wave 6: Decision 1 — revert the knowledge-workflow family to KINDS ────
@@ -1593,21 +1595,24 @@ export const CONVERSION_MANIFEST: ConversionManifest = {
     // campaign precedent above (`w4.reconcile.campaign`): a slug-scoped reconcile
     // added because the global one ran earlier and could not reach these rows.
     //
-    // Fresh unique opKeys so they run once on the next boot; scoped to the slug so
-    // they only touch entities on the pod-scope company/person profiles. Pod→NULL
-    // only (advisory severity → auto-applies on boot), idempotent (a second run
-    // finds no pod-scope company/person entity with a non-null workspace_id), and
-    // NON-DESTRUCTIVE (no profile-row deactivation, no data deleted). No schema
-    // migration — the `entity_scope` column already exists.
+    // Fresh unique opKeys, scoped to the slug so they only touch entities on the
+    // pod-scope company/person profiles. DEFERRED AT BOOT, like every op of this
+    // type: a start leaves existing records in the space where they are. Pod→NULL
+    // only (advisory severity), idempotent (a second run finds no pod-scope
+    // company/person entity with a non-null workspace_id), and NON-DESTRUCTIVE
+    // (no profile-row deactivation, no data deleted). No schema migration — the
+    // `entity_scope` column already exists.
     {
       op: "reconcileEntityScope",
       opKey: "w8.reconcile.company",
       slug: "company",
+      deferAtBoot: true,
     },
     {
       op: "reconcileEntityScope",
       opKey: "w8.reconcile.person",
       slug: "person",
+      deferAtBoot: true,
     },
 
     // ─── Wave 10: `note` is a protected primary kind (the fold is cancelled) ────

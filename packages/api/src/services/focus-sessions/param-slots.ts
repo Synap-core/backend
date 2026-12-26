@@ -197,6 +197,115 @@ export function missingParamsRefusal(
 }
 
 /**
+ * How to come by the record a playbook starts on: ONE wording, for the start
+ * that refuses without it and for the next step of a goal, which says it before
+ * (`tracks/goal-next-steps.ts`). `role`: the kind is a role a record wears.
+ */
+export function recordFirstWords(record: {
+  kind: string;
+  role: boolean;
+  /** For a role: the only kinds that may wear it; empty = any. */
+  wornBy?: readonly string[] | null;
+  /** Where the work is: unfiled, the next reading would miss it again. */
+  projectId?: string | null;
+  /**
+   * The work is in a goal, which lists and counts only what is filed in its
+   * project: a record from elsewhere goes in there too.
+   */
+  inGoal?: boolean;
+}): string {
+  const filed = record.projectId ? `, projectId ${record.projectId}` : "";
+  const worn = record.wornBy?.length
+    ? ` with profileSlug ${record.wornBy.map((k) => `"${k}"`).join(" or ")}`
+    : "";
+  const make = record.role
+    ? `make it from what the person told you and give it the role "${record.kind}" (synap_create_entity${worn}${filed}, then synap_attach_facet)`
+    : `make it from what the person told you (synap_create_entity, profileSlug "${record.kind}"${filed})`;
+  const too =
+    record.inGoal && record.projectId
+      ? `, filed into this project too (synap_file_into_project, projectId ${record.projectId})`
+      : "";
+  return `Use one that fits from elsewhere in the pod${too}, else ${make}; then start with its id as subjectEntityId.`;
+}
+
+/**
+ * The words an AGENT gets when its start names no record for a playbook that
+ * works on one: what it is and how to come by it. "guide" (entity) alone told
+ * it neither. It says none was NAMED: a start does not look for one.
+ */
+export function missingRecordRefusal(
+  record: Parameters<typeof recordFirstWords>[0] & { label: string },
+  /** What it needs besides, to be given in params. */
+  others: readonly PlaybookParam[],
+  sourceName: string
+): string {
+  const also =
+    others.length > 0
+      ? ` It also needs ${others.map((p) => `"${p.name}" (${p.type})`).join(", ")}, in params.`
+      : "";
+  return `"${sourceName}" works on one ${record.label}, and none was named. Nothing was started. ${recordFirstWords(record)}${also}`;
+}
+
+/**
+ * The words an AGENT gets when the record its start names is not of the kind
+ * the playbook works on: what each is, and how to go on.
+ */
+export function wrongRecordRefusal(
+  record: Parameters<typeof recordFirstWords>[0] & { label: string },
+  /** What the named record is: its kind, that kind's parents, its roles. */
+  actual: readonly string[],
+  sourceName: string
+): string {
+  const mayWear =
+    record.role &&
+    (!record.wornBy?.length || record.wornBy.some((k) => actual.includes(k)));
+  const other = recordFirstWords(record);
+  return `"${sourceName}" works on one ${record.label}, and the record you named is a "${actual[0]}". Nothing was started. ${
+    mayWear
+      ? `If it is one, give it the role "${record.kind}" (synap_attach_facet) and start again. If not, ${other.charAt(0).toLowerCase()}${other.slice(1)}`
+      : other
+  }`;
+}
+
+/**
+ * The declared params still written as a PLACEHOLDER (`{name}` or
+ * `@{arg:name}`) in the text a run reads: its goal, title or rendered prompt.
+ * A placeholder left in is a run that starts reading "about {count} accounts"
+ * (live: two prospect-list runs, sessions a43c5ed9 and d3cae694, then asked the
+ * person to confirm the agent's guess). `{{mustache}}` is another grammar and
+ * never counts.
+ */
+export function unfilledPlaceholders(
+  texts: ReadonlyArray<string | null | undefined>,
+  declared: readonly PlaybookParam[]
+): PlaybookParam[] {
+  const text = texts.filter((t): t is string => !!t).join("\n");
+  if (!text.includes("{")) return [];
+  return declared.filter((p) => {
+    const name = p.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(
+      `(?<!\\{)\\{${name}\\}(?!\\})|@\\{arg:${name}(?::[^}]*)?\\}`
+    ).test(text);
+  });
+}
+
+/**
+ * The refusal for a start whose goal or title still holds `{input}`: which
+ * input, and how to give it. Same voice as {@link missingParamsRefusal}.
+ */
+export function unfilledPlaceholderRefusal(
+  found: readonly PlaybookParam[],
+  sourceName: string,
+  door: "start" | "follow" = "start"
+): string {
+  const named = found.map((p) => `{${p.name}}`).join(", ");
+  const them = found.length === 1 ? "it" : "them";
+  return door === "follow"
+    ? `"${sourceName}": the goal still reads ${named}. Nothing was changed: write the value in the goal (synap_update_session goal), pass ${them} in params, and follow again.`
+    : `"${sourceName}": the goal still reads ${named}. Nothing was started: write the value in the goal, pass ${them} in params, and start again.`;
+}
+
+/**
  * The params a slot still asks the person for: its form's fields that open
  * empty, else its one `paramName`. Empty when it asks nothing any more. Pure.
  */

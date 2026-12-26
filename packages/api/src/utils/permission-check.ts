@@ -38,6 +38,7 @@ import {
   entities,
   ProfileResolutionService,
   insertPendingProposal,
+  registerProposalSessionBinder,
   findExistingPendingDuplicate,
   resolveOrCreateAgentProposalSession,
   deriveAgentProposalSessionGoal,
@@ -45,6 +46,7 @@ import {
   deriveProposalProjectId,
   getActingAgentUserId,
   getRequestGrant,
+  isApprovedAct,
   recordWriteSessionFiling,
   derivedReceiptProjectFor,
   getNamedSessionId,
@@ -220,10 +222,20 @@ import {
   HELD_WRITES_PROPOSAL_TYPE,
 } from "./held-writes-pack.js";
 import { outsideAgentWriteModeAsks } from "../services/chat-turns/outside-agent-write-mode.js";
+import { bindProposalToStandingSession } from "../services/proposals/proposal-session-binder.js";
 export type { ChannelCapabilityGrant };
 export type { ChannelCapabilityDecision } from "@synap/governance-policy";
 
 const logger = createLogger({ module: "permission-check" });
+
+// Registered at api load as well as at boot: a pending proposal filed with no
+// session is bound to one (`insertPendingProposal`). The catch is for a test
+// that mocks `@synap/database` whole, where reading the export throws.
+try {
+  registerProposalSessionBinder(bindProposalToStandingSession);
+} catch (err) {
+  logger.warn({ err }, "the proposal session binder was not registered");
+}
 
 /** 4d's refusal for a human who is not a pod admin — says what to do instead. */
 const POD_ADMIN_SCHEMA_DENY_REASON =
@@ -1967,7 +1979,21 @@ async function evaluatePermission(
         asAgent: !!agentUserId,
       });
 
-      if (!result.allowed) {
+      // A member whose role is not enough, replaying exactly what somebody who
+      // may decide it approved: that yes is the consent, so it is not asked
+      // for again. Every other rung still runs.
+      const approved =
+        !result.allowed &&
+        !agentUserId &&
+        !!result.role &&
+        isApprovedAct({
+          subjectType,
+          action,
+          targetId: data?.id,
+          workspaceId,
+        });
+
+      if (!result.allowed && !approved) {
         const isMembershipMiss = result.reason === WORKSPACE_MEMBERSHIP_MISS;
         if (isMembershipMiss && agentUserId) {
           return { denied: true, reason: AGENT_PERSON_NOT_MEMBER };

@@ -48,7 +48,12 @@ import { Button, Checkbox, Input, Select, SelectItem } from "@heroui/react";
 import { ArrowLeft, CheckCircle2, CircleAlert, Clock } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { resolveServiceName } from "@synap-core/types/service-marks";
+import {
+  resolveServiceFamily,
+  resolveServiceName,
+} from "@synap-core/types/service-marks";
+import { usePathname } from "next/navigation";
+import { ConnectionsOf } from "../../../_lib/connections";
 import { resolveToolLabel } from "@synap-core/types/vocabulary";
 import {
   capabilityPresentationOf,
@@ -93,6 +98,7 @@ import {
   type InstallConnection,
   type InstallSummary,
 } from "./catalog-model";
+import { GuidesLeftOff } from "./guides-left-off";
 import { en, fr } from "./install-copy";
 import {
   addActionOf,
@@ -614,16 +620,19 @@ function GuidedInstall({
           )}
 
           {step === "ready" && done && (
-            <ReadyStep
-              t={t}
-              pkg={pkg}
-              done={done}
-              spaceId={space?.id ?? null}
-              plan={connectPlan}
-              connect={connect}
-              catalog={catalog}
-              cards={cards}
-            />
+            <>
+              <ReadyStep
+                t={t}
+                pkg={pkg}
+                done={done}
+                spaceId={space?.id ?? null}
+                plan={connectPlan}
+                connect={connect}
+                catalog={catalog}
+                cards={cards}
+              />
+              <GuidesLeftOff guidesOff={done.summary.guidesOff} />
+            </>
           )}
 
           {step === "ready" && done && onDone && (
@@ -1263,7 +1272,11 @@ function ReadyStep({
       <TruthLine
         tone={pending ? "stale" : "healthy"}
         headline={
-          pending ? summary.sentence : t("ready.installed", { name: pkg.name })
+          summary.waitsForSetup
+            ? t("ready.waits", { needs: summary.waitsForSetup.join(", ") })
+            : pending
+              ? summary.sentence
+              : t("ready.installed", { name: pkg.name })
         }
         why={null}
       />
@@ -1275,6 +1288,20 @@ function ReadyStep({
           >
             {t("ready.openSpace")}
           </Link>
+          {summary.waitsForSetup && (
+            <Link
+              href={`/marketplace/updates/${encodeURIComponent(pkg.slug)}`}
+              prefetch={false}
+              className={`w-fit ${QUIET_LINK}`}
+            >
+              {t("ready.finish")}
+            </Link>
+          )}
+          {summary.waitsForApproval && (
+            <Link href={navHref("review")} className={`w-fit ${QUIET_LINK}`}>
+              {t("ready.alsoApproval")}
+            </Link>
+          )}
           {firstSession && (
             <p className="text-[12.5px] text-foreground/70">
               {t("ready.firstSession", { title: firstSession.title })}
@@ -1367,6 +1394,7 @@ function ReadyTool({
   const name = card?.name ?? pkg.name;
   const service = plan ? resolveServiceName(plan.way.provider) : name;
   const viewerIsPodAdmin = useConsoleRole() === "admin";
+  const pathname = usePathname();
   const truth = installTruthOf(t, {
     connection,
     client: plan && connect ? connect.view.kind : null,
@@ -1414,6 +1442,15 @@ function ReadyTool({
           connect={connect}
           withAction
           viewerIsPodAdmin={viewerIsPodAdmin}
+        />
+      )}
+      {!inSection && plan && connect?.view.kind === "connected" && (
+        <ConnectionsOf
+          anchor={{
+            kind: "service",
+            id: resolveServiceFamily(plan.way.provider) ?? plan.way.provider,
+          }}
+          returnTo={pathname}
         />
       )}
       {truth.primary === "retry" && (

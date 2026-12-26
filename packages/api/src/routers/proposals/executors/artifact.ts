@@ -10,6 +10,12 @@ import {
 import { ProposalStatus } from "@synap/database/schema";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
+import { assertMayRecordOutput } from "../../../services/focus-sessions/assert-may-record-output.js";
+import type { SessionArtifactKind } from "../../../services/focus-sessions/record-session-artifact.js";
+import {
+  propsHoldReservedLabel,
+  RESERVED_OUTPUT_LABEL_REFUSAL,
+} from "../../../services/session-document/label.js";
 
 /** Register the artifact/* approve executors. */
 export function registerArtifactExecutors(): void {
@@ -51,6 +57,13 @@ export function registerArtifactExecutors(): void {
         });
       }
 
+      if (propsHoldReservedLabel(inner.props)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: RESERVED_OUTPUT_LABEL_REFUSAL,
+        });
+      }
+
       const workspaceId =
         (inner.workspaceId as string | undefined) ??
         proposal.workspaceId ??
@@ -74,6 +87,14 @@ export function registerArtifactExecutors(): void {
       }
 
       const owner = await ownerOfProposal(db, proposal, userId);
+      // The same check as when it was filed.
+      await assertMayRecordOutput({
+        userId: owner.ownerId,
+        agentUserId: proposal.agentUserId,
+        kind: kind as SessionArtifactKind,
+        refId: inner.refId as string | null | undefined,
+        sessionId: inner.sessionId as string | null | undefined,
+      });
       const [created] = await db
         .insert(artifacts)
         .values({

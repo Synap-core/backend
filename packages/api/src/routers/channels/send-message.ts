@@ -14,7 +14,7 @@ import { protectedProcedure } from "../../trpc.js";
 import { getPodCallback } from "../../utils/pod-callback.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 
-import { aiRateLimitMiddleware } from "../../middleware/ai-rate-limit.js";
+import { aiChatRateLimitMiddleware } from "../../middleware/ai-rate-limit.js";
 import {
   describeAiFailure,
   describePartialTurnFailure,
@@ -192,7 +192,7 @@ async function withProposalSessionId<P extends { proposalId: string }>(
  * When threadId is omitted, the backend creates a new channel and attaches the message.
  */
 export const sendMessageProcedure = protectedProcedure
-  .use(aiRateLimitMiddleware)
+  .use(aiChatRateLimitMiddleware)
   .input(channelSendMessageInputSchema)
   .mutation(async ({ input, ctx }) => {
     // protectedProcedure guarantees userId — narrow type for Drizzle compatibility
@@ -792,6 +792,10 @@ export const sendMessageProcedure = protectedProcedure
     //   thread/external: AI active when assignedAgentId (or legacy senderAgentId) is set.
     //   agent_collab: always AI-active.
     //   feed: never AI-driven from user message.
+    //   an app's turn (Hub `POST /chat/turns`) on the person's own thread:
+    //   always AI-active, agent or not — it is a question to their Synap AI,
+    //   answered as /chat/stream answers it. An outside AI's turn keeps the
+    //   rules above.
     const effectiveAgentRef = channel.assignedAgentId ?? channel.senderAgentId;
     const channelKind: "pm" | "group" =
       channel.channelType === ChannelType.PERSONAL ||
@@ -801,7 +805,13 @@ export const sendMessageProcedure = protectedProcedure
     // ── Single-responder AI gate (THREAD / PERSONAL / EXTERNAL — unchanged) ─
     // For these channel types the prior single-agent behaviour is preserved.
     // GROUP and AGENT_COLLAB are handled by the routing engine below.
+    const isOwnAppThread =
+      !!ctx.appTurn &&
+      !ctx.outsideAgentTurn &&
+      channel.channelType === ChannelType.THREAD &&
+      channel.userId === userId;
     const isAiChannel =
+      isOwnAppThread ||
       channel.channelType === ChannelType.AGENT_COLLAB ||
       (channel.channelType === ChannelType.PERSONAL && !!effectiveAgentRef) ||
       (channel.channelType === ChannelType.THREAD && !!effectiveAgentRef) ||

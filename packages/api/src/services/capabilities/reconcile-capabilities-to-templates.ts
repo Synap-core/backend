@@ -73,12 +73,14 @@ import {
   GRANT_DEFAULT_EXEC_MODE,
   type CapabilityDefinitionWithPlaybooks,
 } from "./create-from-definition.js";
+import { deepEqual } from "./market-source.js";
 import { readPlaybookProcess } from "../../schemas/playbook-process.js";
 import { knownIntentSetFor } from "./intent-registry.js";
 import {
   capabilityDefinitionDrift,
   capabilityVerbCatalogDrift,
   capabilityToolMergeDrift,
+  capabilityToolDeclarationDrift,
   capabilityComputerDrift,
   DRIFT_COMPARATOR_VERSION,
   installTimePlaceholders,
@@ -410,6 +412,14 @@ export async function reconcileCapabilitiesToTemplates(
      * `updatesAvailable`.)
      */
     applyNotifyPolicy?: boolean;
+    /**
+     * An operator asked for this pass (Hub `POST /capabilities/reconcile`):
+     * what changed lands, except what is held for the update's own page.
+     * Without it, and without `applyNotifyPolicy`, the pass is the pod's own
+     * (a start, a catalog sync) and what a new version changes waits for a
+     * person's yes (founder, 24 Dec 2026).
+     */
+    personAsked?: boolean;
   } = {}
 ): Promise<CapabilityReconcileReport> {
   const dryRun = !!opts.dryRun;
@@ -624,6 +634,7 @@ export async function reconcileCapabilitiesToTemplates(
           capabilityCatalog: tools.capabilities,
           config: tools.config,
           metadata: tools.metadata,
+          description: tools.description,
         })
         .from(links)
         // `tools.id` is uuid, `links.fromId` is text — same cast trap
@@ -679,6 +690,31 @@ export async function reconcileCapabilitiesToTemplates(
         cachedDef.tools ?? []
       );
 
+      // Tool description and ways to connect (comparator v20). A way row is
+      // not a member of the container: it hangs off its anchor by `methodOf`.
+      const anchorIds = (cachedDef.tools ?? []).some(
+        (t) => (t as { methods?: unknown }).methods !== undefined
+      )
+        ? memberToolRows.map((r) => r.id)
+        : [];
+      const wayRows =
+        anchorIds.length > 0
+          ? await db
+              .select({
+                methodOf: tools.methodOf,
+                authMethod: tools.authMethod,
+                credentialRef: tools.credentialRef,
+                metadata: tools.metadata,
+              })
+              .from(tools)
+              .where(inArray(tools.methodOf, anchorIds))
+          : [];
+      const toolDeclarationDrift = capabilityToolDeclarationDrift(
+        memberToolRows,
+        wayRows,
+        cachedDef
+      );
+
       // The container's computer blocks (comparator v15): what a computer
       // installs, checks and runs (its recipes). The pod's definition only:
       // what runs on a computer is its installation's approved snapshot, and
@@ -726,7 +762,42 @@ export async function reconcileCapabilitiesToTemplates(
         drift.drifted.length > 0 ||
         missingTools.length > 0 ||
         catalogDrift.drifted.length > 0 ||
-        toolMergeDrift.drifted.length > 0;
+        toolMergeDrift.drifted.length > 0 ||
+        toolDeclarationDrift.drifted.length > 0;
+
+      // The pod's own pass brings nobody a new version. What this pod now
+      // reads better of the version it already has is not one.
+      const newVersion =
+        !storedContentHash || cachedDef.contentHash !== storedContentHash;
+      const waitsForAYes =
+        newVersion && !opts.personAsked && !opts.applyNotifyPolicy;
+      // What is written on the container itself, beside its parts: its
+      // settings, what it fills, its computer blocks.
+      const declared = declaredContainerMetadata(cachedDef);
+      const settingsDrift = Object.keys(declared).some(
+        (k) => k !== "computer" && !deepEqual(metadata[k], declared[k])
+      );
+
+      if (!hasDrift && waitsForAYes && (computerDrift || settingsDrift)) {
+        // Its key is no change: kept, so the update can be offered by it.
+        if (backfilled && !dryRun)
+          await stampContainerMetadata(
+            container.id,
+            metadata,
+            templateKey,
+            undefined
+          );
+        report.updatesAvailable.push({
+          containerId: container.id,
+          name: container.name,
+          templateKey,
+          reason: `drifted=[${[
+            ...(computerDrift ? ["computerBlocks"] : []),
+            ...(settingsDrift ? ["settings"] : []),
+          ].join(",")}]`,
+        });
+        continue;
+      }
 
       if (!hasDrift) {
         // Nothing to converge, but a legacy container may still be missing
@@ -756,19 +827,21 @@ export async function reconcileCapabilitiesToTemplates(
             metadata,
             templateKey,
             stampedHash,
-            declaredContainerMetadata(cachedDef)
+            declared
           );
         }
         if (heldStarters.length > 0) {
           report.updatesAvailable.push(heldEntry);
           continue;
         }
-        if (computerDrift) {
+        // A person's yes to its settings is an update like any other.
+        const settingsLanded = settingsDrift && newVersion;
+        if (computerDrift || settingsLanded) {
           report.applied.push({
             containerId: container.id,
             name: container.name,
             templateKey,
-            reason: `${dryRun ? "would reconcile" : "reconciled"}: computerBlocks`,
+            reason: `${dryRun ? "would reconcile" : "reconciled"}: ${computerDrift ? "computerBlocks" : "settings"}`,
           });
           continue;
         }
@@ -782,7 +855,7 @@ export async function reconcileCapabilitiesToTemplates(
       }
 
       const updatePolicy = cachedDef.updatePolicy ?? "auto";
-      const driftReason = `missing=[${drift.missing.join(",")}] drifted=[${drift.drifted.join(",")}]${missingTools.length > 0 ? ` missingToolMembership=[${missingTools.join(",")}]` : ""}${catalogDrift.drifted.length > 0 ? ` verbCatalogDrift=[${catalogDrift.drifted.join(",")}]` : ""}${toolMergeDrift.drifted.length > 0 ? ` toolMergeDrift=[${toolMergeDrift.drifted.join(",")}]` : ""}${newStarters.length > 0 ? ` newStarters=[${newStarters.join(",")}]` : ""}`;
+      const driftReason = `missing=[${drift.missing.join(",")}] drifted=[${drift.drifted.join(",")}]${missingTools.length > 0 ? ` missingToolMembership=[${missingTools.join(",")}]` : ""}${catalogDrift.drifted.length > 0 ? ` verbCatalogDrift=[${catalogDrift.drifted.join(",")}]` : ""}${toolMergeDrift.drifted.length > 0 ? ` toolMergeDrift=[${toolMergeDrift.drifted.join(",")}]` : ""}${toolDeclarationDrift.drifted.length > 0 ? ` toolDeclarationDrift=[${toolDeclarationDrift.drifted.join(",")}]` : ""}${newStarters.length > 0 ? ` newStarters=[${newStarters.join(",")}]` : ""}`;
 
       // A template that carries an install-time `{{param}}` on ANY field a
       // re-apply writes needs params this reconcile does not have — re-projecting
@@ -853,7 +926,17 @@ export async function reconcileCapabilitiesToTemplates(
         }
       }
 
-      if (updatePolicy === "notify" && !opts.applyNotifyPolicy) {
+      if (
+        waitsForAYes ||
+        (updatePolicy === "notify" && !opts.applyNotifyPolicy)
+      ) {
+        if (backfilled && !dryRun)
+          await stampContainerMetadata(
+            container.id,
+            metadata,
+            templateKey,
+            undefined
+          );
         report.updatesAvailable.push({
           containerId: container.id,
           name: container.name,

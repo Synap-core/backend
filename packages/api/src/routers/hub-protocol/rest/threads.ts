@@ -23,7 +23,6 @@ import { sessionContextStampRefusal } from "../../../services/focus-sessions/ses
 import {
   ROOM_POST_META_KEY,
   roomPostMeta,
-  type RoomPostSlotRef,
 } from "../../../services/messaging/room-post-kind.js";
 import {
   SESSION_POST_META_KEY,
@@ -43,11 +42,7 @@ import {
   grantWriteDenial,
   type GrantWriteInput,
 } from "../../../utils/grant-write-check.js";
-import {
-  checkRoomQuestionSlot,
-  fileRoomQuestionOnSlot,
-} from "../../../services/focus-sessions/room-question-slot.js";
-import { roomQuestionSlotRefusal } from "../../../services/focus-sessions/room-question-slot-refusal.js";
+import { postChannelMessage } from "../../../services/messaging/post-message.js";
 import type { SlotAsk } from "@synap/playbooks";
 import { createRoute, z } from "@hono/zod-openapi";
 import {
@@ -1301,13 +1296,10 @@ export function registerThreadsRoutes(app: HubHono): void {
     }
     const { threadId } = c.req.valid("param");
     const body = c.req.valid("json");
-    // A typed ask only rides a question ABOUT A SLOT — it becomes that slot's
-    // ask (`fileRoomQuestionOnSlot`). Refused before anything is written.
-    if (body.ask && (body.kind !== "question" || !body.slotLabel?.trim())) {
-      return c.json(
-        { error: "ask goes with kind 'question' and a slotLabel" },
-        400
-      );
+    // A typed ask only rides a QUESTION — the named slot's, or the one the
+    // question becomes. Refused before anything is written.
+    if (body.ask && body.kind !== "question") {
+      return c.json({ error: "ask goes with kind 'question'" }, 400);
     }
     try {
       // SECURITY — acting identity MUST come from the verified auth context,
@@ -1340,28 +1332,64 @@ export function registerThreadsRoutes(app: HubHono): void {
         return c.json({ error: anchorGate.error }, anchorGate.status);
       }
 
-      let slotRef: RoomPostSlotRef | undefined;
-      // An AGENT's question about a slot is refused BEFORE the insert when the
-      // slot cannot take it — undeclared or a room of no session: the same
-      // check and wording as the MCP post door (`postChannelMessage`). What
-      // the answer unblocks is advised by the filing, never refused. EVERY
-      // agent question, slotless too, meets the escalation stop (P11).
+      // AN AGENT'S QUESTION is posted by THE post service the MCP door calls
+      // (`postChannelMessage`): the slot check and the escalation stop before
+      // the insert, the push, and the ask filed on its slot. No question logic
+      // lives in this door. (With `intent` / `cause` it is refused below.)
+      const questionAgentId = c.get("agentUserId") as string | undefined;
       if (
-        c.get("agentUserId") &&
+        questionAgentId &&
+        body.kind === "question" &&
         body.intent === undefined &&
-        body.cause === undefined &&
-        body.kind === "question"
+        body.cause === undefined
       ) {
-        const check = await checkRoomQuestionSlot({
+        const clientMetadata = withoutServerOwnedMessageMeta(
+          anchorGate.metadata
+        );
+        const posted = await postChannelMessage({
           channelId: threadId,
-          slotLabel: body.slotLabel,
+          content: body.content,
+          role: body.role,
           userId,
-          agentUserId: c.get("agentUserId") as string | undefined,
+          floorUserId: authUserId,
+          agentUserId: questionAgentId,
+          kind: "question",
+          slotLabel: body.slotLabel,
           ...(body.ask ? { ask: body.ask as SlotAsk } : {}),
+          ...(clientMetadata ? { clientMetadata } : {}),
+          separateCards: true,
         });
-        if (check.status === "ok") slotRef = check.slotRef;
-        const refusal = roomQuestionSlotRefusal(check, body.slotLabel);
-        if (refusal) return c.json({ error: refusal }, 400);
+        if (body.autoRespond === true && body.role === "user") {
+          const meta = body.metadata as Record<string, unknown> | undefined;
+          await triggerAutoRespond({
+            channelId: threadId,
+            userMessageId: posted.messageId,
+            content: body.content,
+            sourceUserId: userId,
+            agentType:
+              typeof meta?.agentType === "string" ? meta.agentType : undefined,
+          });
+        }
+        const { slot } = posted;
+        return c.json(
+          {
+            success: true as const,
+            messageId: posted.messageId,
+            ...(slot
+              ? {
+                  slot: {
+                    status: slot.status,
+                    ...(slot.sessionId ? { sessionId: slot.sessionId } : {}),
+                    ...(slot.key ? { key: slot.key } : {}),
+                    ...(slot.proposalId ? { proposalId: slot.proposalId } : {}),
+                    ...(slot.deduped ? { deduped: slot.deduped } : {}),
+                    ...(slot.warnings ? { warnings: slot.warnings } : {}),
+                  },
+                }
+              : {}),
+          },
+          200
+        );
       }
 
       const { randomUUID } = await import("crypto");
@@ -1444,23 +1472,7 @@ export function registerThreadsRoutes(app: HubHono): void {
       // post gets its kind (+ the slot a question is about) persisted, so the
       // owner's reply can answer it — and, for a coordination post, the stamp
       // the codec built.
-      // An agent's question to the person: who it needs is read here, and
-      // owed with the message below.
-      const roomQuestion =
-        ctxAgentUserId && body.kind === "question" && !sessionPost
-          ? await import("../../../services/messaging/room-question-needs-you.js")
-          : null;
-      const questionPlan = roomQuestion
-        ? await roomQuestion.planRoomQuestion({
-            channelId: threadId,
-            content: body.content,
-            userId,
-            agentUserId: ctxAgentUserId,
-            kind: body.kind,
-          })
-        : null;
-
-      const { owed, needsYou } = await db.transaction(async (tx) => {
+      const { owed } = await db.transaction(async (tx) => {
         // The wake is decided HERE, in the insert's transaction, under the
         // pair lock (`ResolvedSessionPost.settle`).
         if (sessionPost) await sessionPost.settle(tx, msgId);
@@ -1470,12 +1482,8 @@ export function registerThreadsRoutes(app: HubHono): void {
         const postMetadata = ctxAgentUserId
           ? {
               ...(clientMetadata ?? {}),
-              [ROOM_POST_META_KEY]: roomPostMeta(
-                body.kind,
-                body.slotLabel,
-                undefined,
-                slotRef
-              ),
+              // Never a question here (posted above), so no slot.
+              [ROOM_POST_META_KEY]: roomPostMeta(body.kind),
               ...(sessionPost
                 ? { [SESSION_POST_META_KEY]: sessionPost.meta }
                 : {}),
@@ -1513,10 +1521,7 @@ export function registerThreadsRoutes(app: HubHono): void {
           messageId: msgId,
           data: { role: body.role },
         });
-        const needsYou = roomQuestion
-          ? await roomQuestion.owePlannedRoomQuestion(tx, questionPlan)
-          : null;
-        return { owed, needsYou };
+        return { owed };
       });
       await dispatchMessageEvent(owed);
 
@@ -1533,13 +1538,6 @@ export function registerThreadsRoutes(app: HubHono): void {
         agentUserId: ctxAgentUserId,
         sessionPost: Boolean(sessionPost),
       });
-      // After the mentions, so one person hears once about this post.
-      if (needsYou) {
-        const { dispatchNeedsYou } =
-          await import("../../../services/focus-sessions/needs-you-raised.js");
-        await dispatchNeedsYou(needsYou);
-      }
-
       // THE ANSWER LOOP: a HUMAN key's post (never an agent's) may be the
       // session owner answering an agent's open question in its room — the
       // same one service the tRPC send door calls. No wake when this post
@@ -1552,50 +1550,6 @@ export function registerThreadsRoutes(app: HubHono): void {
           userId,
           wake: body.autoRespond !== true,
         });
-      }
-
-      // An AGENT's question about a slot is filed ON the slot as its ask —
-      // the same service the MCP post door reaches (`post-message.ts`). The
-      // slot was checked before the insert; a filing that still lands nothing
-      // (already delivered, a race) leaves the question standing, and says so.
-      let slot:
-        | {
-            status: string;
-            warnings?: string[];
-            deduped?: { key: string | null; label: string; asked: string };
-          }
-        | undefined;
-      if (
-        ctxAgentUserId &&
-        body.kind === "question" &&
-        body.slotLabel?.trim()
-      ) {
-        try {
-          const filed = await fileRoomQuestionOnSlot({
-            channelId: threadId,
-            slotLabel: body.slotLabel,
-            question: body.content,
-            ...(body.ask ? { ask: body.ask as SlotAsk } : {}),
-            agentUserId: ctxAgentUserId,
-            userId,
-            messageId: msgId,
-          });
-          slot = {
-            status: filed.status,
-            ...("deduped" in filed && filed.deduped
-              ? { deduped: filed.deduped }
-              : {}),
-            ...("warnings" in filed && filed.warnings?.length
-              ? { warnings: filed.warnings }
-              : {}),
-          };
-        } catch (err) {
-          logger.warn(
-            { err, threadId, messageId: msgId },
-            "question post: filing the question on its slot failed — the post stands"
-          );
-          slot = { status: "failed" };
-        }
       }
 
       if (body.autoRespond === true && body.role === "user") {
@@ -1620,7 +1574,6 @@ export function registerThreadsRoutes(app: HubHono): void {
         {
           success: true as const,
           messageId: msgId,
-          ...(slot ? { slot } : {}),
           ...(sessionPost
             ? {
                 sessionPost: {

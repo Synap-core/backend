@@ -48,6 +48,7 @@
  * (team/platform/playbooks-capability-substrate.mdx).
  */
 
+import { START_STANDING_META_KEY } from "../focus-sessions/session-metadata.js";
 import { dispatchOwed, type OweExecutor, type OwedEvent } from "@synap/events";
 import {
   askerOnSlot,
@@ -100,6 +101,7 @@ import {
 import {
   paramOwedSlots,
   PARAM_SLOT_CIRCUMSTANCE,
+  unfilledPlaceholders,
 } from "../focus-sessions/param-slots.js";
 import { fileAskList } from "../focus-sessions/file-ask-list.js";
 import { createLogger } from "@synap-core/core";
@@ -116,6 +118,7 @@ import {
   withBirthStageSlots,
   writeSessionBirthSubjectMove,
 } from "../focus-sessions/session-birth.js";
+import { readFittingStart } from "../focus-sessions/fitting-start.js";
 import { parseCommandTemplate } from "../../utils/command-template.js";
 import { authoringMisses } from "../../utils/template-diagnostics.js";
 import {
@@ -344,7 +347,7 @@ export async function runWorksOnLabel(
  * visible. The floor matters: a param id was not checked by the run door (only
  * the subject is), so naming it unread would leak a title past it.
  */
-async function visibleObjectName(
+export async function visibleObjectName(
   db: Awaited<ReturnType<typeof getDb>>,
   userId: string,
   id: string
@@ -746,20 +749,25 @@ export async function instantiateSessionRow(
   // callers and only one of them resolves the subject. The same title is what
   // an entity param holding the subject renders as in the prompt.
   const subjectTitle: string | null = subjectFill.subjectTitle;
+  const promptValues = withDeclaredParamsDefaulted(
+    declaredParams,
+    renderSubjectParamValues(
+      declaredParams,
+      paramResolution.values,
+      input.subjectId ? { id: input.subjectId, title: subjectTitle } : null
+    )
+  );
+  // An override handed over already "resolved" by the caller's own grammar
+  // ({{mustache}}) still reads `{audience}` when the author wrote the other
+  // one: nothing rendered it, so the agent got the braces (two prospect-list
+  // runs, sessions a43c5ed9 and d3cae694). A run never starts on a placeholder
+  // of its own params: that text is rendered here, with the same values.
   const prompt =
-    input.goalOverride ??
-    resolveGoal(
-      playbook.goalTemplate,
-      withDeclaredParamsDefaulted(
-        declaredParams,
-        renderSubjectParamValues(
-          declaredParams,
-          paramResolution.values,
-          input.subjectId ? { id: input.subjectId, title: subjectTitle } : null
-        )
-      ),
-      playbook.id
-    );
+    input.goalOverride != null
+      ? unfilledPlaceholders([input.goalOverride], declaredParams).length > 0
+        ? resolveGoal(input.goalOverride, promptValues, playbook.id)
+        : input.goalOverride
+      : resolveGoal(playbook.goalTemplate, promptValues, playbook.id);
   const goal =
     input.ownGoal?.trim() || buildRunSessionTitle(playbook.name, subjectTitle);
   // The display NAME. `goal` above stays exactly as it was — it is the
@@ -804,9 +812,26 @@ export async function instantiateSessionRow(
         )
       : [];
   // Every one of them is the method's ask (a param slot names its own cause).
+  // A record already further on: born at the step that fits it, owing nothing
+  // of the steps behind (`fitting-start.ts`). An appointment starts later.
+  const fitting =
+    (input.status ?? "active") === "active"
+      ? await readFittingStart({
+          playbook,
+          subjectEntityId: input.subjectId,
+          workspaceId: input.workspaceId,
+        })
+      : null;
   const filed = fileAskList(
     [],
-    [...withBirthStageSlots(playbook, declaredOutputs), ...paramSlots],
+    [
+      ...withBirthStageSlots(
+        playbook,
+        fitting?.outputs(declaredOutputs) ?? declaredOutputs,
+        fitting?.stageKey
+      ),
+      ...paramSlots,
+    ],
     { door: "playbook_run" }
   );
   const bornSlots = stampPlaybookAsks(filed, filed);
@@ -835,13 +860,15 @@ export async function instantiateSessionRow(
         expectedOutputs: bornSlots,
         // Written in this body, so the approved-proposal path grades against
         // the same list as a direct instantiate (checked above).
-        criteria: sessionCriteria,
+        criteria: fitting?.criteria(sessionCriteria) ?? sessionCriteria,
+        startStageKey: fitting?.stageKey,
         channelId: input.channelId ?? null,
         agentIds: input.agentIds ?? [],
         status: input.status ?? "active",
         ...(input.oneLivePerSubject ? { oneLivePerSubject: true } : {}),
         metadata: {
           ...(input.metadata ?? {}),
+          ...(fitting ? { [START_STANDING_META_KEY]: fitting.say } : {}),
           [RUN_PROMPT_METADATA_KEY]: prompt,
           // The answers the run was actually given — see RUN_PARAMS_METADATA_KEY.
           // Written unconditionally (an empty object for a param-less playbook) so
@@ -885,7 +912,8 @@ export async function instantiateSessionRow(
   // run was born into its first stage, so that stage's `subjectStatus` moves
   // the subject now, governed as whoever started it. Only a LIVE session: an
   // appointment (`scheduled`) is work nobody has started yet.
-  if (session.status === "active") {
+  // Born further on, its record's status already stands.
+  if (session.status === "active" && !fitting) {
     await writeSessionBirthSubjectMove({
       session,
       userId: input.userId,

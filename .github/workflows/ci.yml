@@ -7,7 +7,8 @@ on:
     # now gets the Release gate; the suites hold red until it targets main.
     # ready_for_review: a draft runs the Release gate only (see `changes`); the
     # suites start when it is marked ready. Until then "Full suite" and "API
-    # e2e" report red ("suites not run: draft"), never a skip that reads green.
+    # e2e" are not reported at all (the jobs take other names), so the ruleset
+    # waits for them; never a skip that reads green.
     types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue tests each PR once against the real next main.
   merge_group:
@@ -680,16 +681,17 @@ jobs:
   # shards sized from their measured cost (`shards`,
   # scripts/test-ratchet-shards.mjs planSelection), a merge-queue entry's full
   # tier in up to 12 (QUEUE_MAX_SHARDS); a push (main, develop, release/**)
-  # runs the full mode in 8 shards on its own committed plan (MAIN_SHARDS,
-  # scripts/ci/shard-plan-8.json, 2026-12-17); everything else (a
-  # COMMITTED_PLAN change, `changes` failed) runs the 4-shard plan. Measured
+  # runs the full mode in 8 shards on the committed plan (MAIN_SHARDS,
+  # scripts/ci/shard-plan-8.json, 2026-12-17), and so does every full suite
+  # without a cost-sized plan (a COMMITTED_PLAN change, `changes` failed:
+  # 2026-12-25, shard 1 of 4 outgrew its step limit). Measured
   # 2026-10-27: one job took 65 min, of which packages/api (1,950 files) was
   # ~38 min of critical path; split 4 ways it is ~10 min per shard. Since
   # 2026-10-28 every packages/api file and every other package has a shard from
   # a committed plan balanced by measured time (scripts/ci/shard-plan.json; see
   # scripts/test-ratchet-shards.mjs); the root tripwires run in shard 1.
   full-suite-shard:
-    name: Full suite (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
+    name: Full suite (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }})
     needs: [changes, preflight]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.suites == 'true') }}
     runs-on: ubuntu-latest
@@ -701,7 +703,7 @@ jobs:
       # Kill switch: repo variable QUEUE_FAIL_FAST=off.
       fail-fast: ${{ github.event_name == 'merge_group' && vars.QUEUE_FAIL_FAST != 'off' }}
       matrix:
-        shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.shards || '[1,2,3,4]') }}
+        shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.shards || '[1,2,3,4,5,6,7,8]') }}
 
     services:
       postgres:
@@ -762,9 +764,9 @@ jobs:
           name: selection
           path: ${{ runner.temp }}/selection
 
-      - name: Test (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
+      - name: Test (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }})
         timeout-minutes: 45
-        run: node scripts/test-ratchet.mjs --shard=${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }}
+        run: node scripts/test-ratchet.mjs --shard=${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
           NODE_ENV: test
@@ -869,7 +871,7 @@ jobs:
   # equal by scripts/test-ratchet-infra.tripwire.test.ts); it is never re-run
   # again.
   full-suite-shard-rerun:
-    name: Full suite re-run (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
+    name: Full suite re-run (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }})
     needs: [changes, preflight, full-suite-infra]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && needs.full-suite-infra.result == 'success' && needs.full-suite-infra.outputs.rerun != '' && needs.full-suite-infra.outputs.rerun != '[]' }}
     runs-on: ubuntu-latest
@@ -925,9 +927,9 @@ jobs:
           name: selection
           path: ${{ runner.temp }}/selection
 
-      - name: Test (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
+      - name: Test (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }})
         timeout-minutes: 45
-        run: node scripts/test-ratchet.mjs --shard=${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }}
+        run: node scripts/test-ratchet.mjs --shard=${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
           NODE_ENV: test
@@ -946,7 +948,12 @@ jobs:
   # (docs only, a same-tree queue entry) passes through the "Not affected"
   # step, which names the decision in the run's summary.
   full-suite:
-    name: Full suite
+    # On a draft this job takes ANOTHER name, so the draft run reports nothing
+    # called "Full suite": the required check reads "Expected" (blocks the merge,
+    # never green). Check runs belong to the commit, not the PR: a red one from
+    # the draft run stayed the latest "Full suite" on a PR marked ready until the
+    # ready run CREATED this job, 10 to 45 min later (#2829, #2867, #2870).
+    name: ${{ needs.changes.outputs.hold == 'draft' && 'Full suite not run (draft)' || 'Full suite' }}
     # One line: the tripwires read a job's `needs:` as one line.
     # prettier-ignore
     needs: [changes, preflight, full-suite-shard, full-suite-infra, full-suite-shard-rerun]
@@ -956,11 +963,11 @@ jobs:
     env:
       RUN_WORK: ${{ needs.changes.result != 'success' || needs.changes.outputs.suites != 'false' }}
     steps:
-      # A draft: this required check FAILS instead of being skipped, because
-      # GitHub counts a job skipped by its `if:` as passed ("A job that is
-      # skipped will report its status as Success. It will not prevent a pull
-      # request from merging, even if it is a required check."). backend#382
-      # and #394 merged on a draft run's skipped suites. See ci-changes.mjs.
+      # A hold stands in for suites that did not run. It is never a skip:
+      # GitHub counts a job skipped by its `if:` as passed, and backend#382 and
+      # #394 merged on a draft run's skipped suites. A stack or a negctl branch
+      # FAILS the required check. A draft passes, under the job's OTHER name
+      # (see `name:` above), which no ruleset requires.
       - name: Suites not run (${{ needs.changes.outputs.hold }})
         if: ${{ needs.changes.outputs.hold != '' }}
         env:
@@ -969,7 +976,7 @@ jobs:
           case "$HOLD" in
             negctl) echo "::error::A negctl/* branch never merges: this required check reports red on purpose. Its own tests ran in 'Targeted tests'. Close the PR and delete the branch; better, run the negative control inside the devbox job (NEG_REF) and open no PR." ;;
             stacked) echo "::error::Suites not run: this PR's base is not main. Retarget it to main (then push, or 'gh pr ready --undo <n>' and 'gh pr ready <n>') to run them." ;;
-            *) echo "::error::Suites not run: this run is for a draft. Mark the PR ready to run them. Already ready? A draft run superseded the ready run: run 'gh pr ready --undo <n>' then 'gh pr ready <n>', or push." ;;
+            draft) echo "::notice::Suites not run: this run is for a draft, so it does not report this required check. Mark the PR ready to run them."; exit 0 ;;
           esac
           exit 1
 
@@ -1044,7 +1051,7 @@ jobs:
       # Judged with the shards' own scope (the same selection file and count).
       - name: Test ratchet (all shards, against the known-red baseline)
         if: ${{ env.RUN_WORK == 'true' }}
-        run: node scripts/test-ratchet.mjs --reports="$RUNNER_TEMP/ratchet" --shards=${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }}
+        run: node scripts/test-ratchet.mjs --reports="$RUNNER_TEMP/ratchet" --shards=${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }}
         env:
           TEST_RATCHET_SELECT: ${{ needs.changes.result == 'success' && needs.changes.outputs.select == 'true' && format('{0}/selection/selection.json', runner.temp) || '' }}
 
@@ -1260,7 +1267,12 @@ jobs:
   # step does, and judges the e2e files against the same baseline
   # (scripts/test-ratchet-baseline.txt, entries under packages/test-e2e/).
   api-e2e:
-    name: API e2e
+    # On a draft this job takes ANOTHER name, so the draft run reports nothing
+    # called "API e2e": the required check reads "Expected" (blocks the merge,
+    # never green). Check runs belong to the commit, not the PR: a red one from
+    # the draft run stayed the latest "API e2e" on a PR marked ready until the
+    # ready run CREATED this job, 10 to 45 min later (#2829, #2867, #2870).
+    name: ${{ needs.changes.outputs.hold == 'draft' && 'API e2e not run (draft)' || 'API e2e' }}
     needs: [changes, preflight]
     # NEVER SKIPPED (2026-10-29, three CI tiers): a PR whose change does not
     # touch the API surface (scripts/ci/affected.mjs API_SURFACE) passes
@@ -1304,11 +1316,11 @@ jobs:
           - 8108:8108
 
     steps:
-      # A draft: this required check FAILS instead of being skipped, because
-      # GitHub counts a job skipped by its `if:` as passed ("A job that is
-      # skipped will report its status as Success. It will not prevent a pull
-      # request from merging, even if it is a required check."). backend#382
-      # and #394 merged on a draft run's skipped suites. See ci-changes.mjs.
+      # A hold stands in for suites that did not run. It is never a skip:
+      # GitHub counts a job skipped by its `if:` as passed, and backend#382 and
+      # #394 merged on a draft run's skipped suites. A stack or a negctl branch
+      # FAILS the required check. A draft passes, under the job's OTHER name
+      # (see `name:` above), which no ruleset requires.
       - name: Suites not run (${{ needs.changes.outputs.hold }})
         if: ${{ needs.changes.outputs.hold != '' }}
         env:
@@ -1317,7 +1329,7 @@ jobs:
           case "$HOLD" in
             negctl) echo "::error::A negctl/* branch never merges: this required check reports red on purpose. Its own tests ran in 'Targeted tests'. Close the PR and delete the branch; better, run the negative control inside the devbox job (NEG_REF) and open no PR." ;;
             stacked) echo "::error::Suites not run: this PR's base is not main. Retarget it to main (then push, or 'gh pr ready --undo <n>' and 'gh pr ready <n>') to run them." ;;
-            *) echo "::error::Suites not run: this run is for a draft. Mark the PR ready to run them. Already ready? A draft run superseded the ready run: run 'gh pr ready --undo <n>' then 'gh pr ready <n>', or push." ;;
+            draft) echo "::notice::Suites not run: this run is for a draft, so it does not report this required check. Mark the PR ready to run them."; exit 0 ;;
           esac
           exit 1
 
@@ -1737,12 +1749,12 @@ jobs:
           git diff --no-renames --name-only "$BASE" HEAD > "$RUNNER_TEMP/cp-parity-changed.txt"
           node scripts/ci/cp-parity.mjs affected --cp .cp-parity-checkout --changed "$RUNNER_TEMP/cp-parity-changed.txt"
 
-      # control-plane-api's own Node (its ci.yml: Node 20, pnpm 9).
-      - name: "Control plane parity: Node 20"
+      # control-plane-api's own Node (its ci.yml: Node 22, pnpm 9).
+      - name: "Control plane parity: Node 22"
         if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: "Control plane parity: pnpm store path"
         id: cp-store

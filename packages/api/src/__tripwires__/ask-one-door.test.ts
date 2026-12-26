@@ -81,7 +81,7 @@ const HUMAN_SLOT_BUILDERS: Record<string, { count: number; reaches: string }> =
     },
     [`${FOCUS}/evaluations/record.ts`]: {
       count: 1,
-      reaches: "criterion_grade, criterion_escalation",
+      reaches: "criterion_grade, criterion_question",
     },
     [`${FOCUS}/start-orchestrator.ts`]: {
       count: 1,
@@ -95,6 +95,10 @@ const HUMAN_SLOT_BUILDERS: Record<string, { count: number; reaches: string }> =
       count: 1,
       reaches:
         "output_mutations (updateFocusSession), session_start (createFocusSession)",
+    },
+    [`${FOCUS}/slotless-room-question.ts`]: {
+      count: 1,
+      reaches: "output_mutations (updateFocusSession)",
     },
     "packages/api/src/services/document-patch/ask-slots.ts": {
       count: 1,

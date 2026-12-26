@@ -47,14 +47,16 @@ import {
   focusSessions,
   links,
   liveLinkWhere,
+  workspaces,
   type db,
 } from "@synap/database";
 import type { LinkEndpointType } from "@synap/database/schema";
 import type { Context } from "../context.js";
-import type {
-  MaterializeResult,
-  PlanCallers,
-  PlanCompensationReport,
+import {
+  linkRemovalId,
+  type MaterializeResult,
+  type PlanCallers,
+  type PlanCompensationReport,
 } from "./materialize-composite.js";
 
 /** Why a re-plan releases a blocker it no longer lists (L5). */
@@ -303,13 +305,28 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
       create: async (input) => {
         const { startTrack } =
           await import("../services/tracks/tracks-service.js");
+        // Unreadable is refused, never started as a goal written by hand.
+        const { readGoalOrigin } =
+          await import("../services/tracks/goal-template.js");
+        const goalOrigin = readGoalOrigin(input.goalOrigin);
+        if (input.goalOrigin && !goalOrigin)
+          throw new Error(
+            `goal "${input.name}" names a template that cannot be read`
+          );
         const out = await startTrack({
           projectId: input.projectId,
           name: input.name,
+          ...(goalOrigin
+            ? { goalOrigin, id: input.id, params: input.params }
+            : {}),
           ...(input.direction ? { direction: input.direction } : {}),
           ...(input.kpi ? { kpi: input.kpi } : {}),
           ...(input.criteria ? { criteria: input.criteria } : {}),
           ...(input.workKind ? { workKind: input.workKind } : {}),
+          ...(input.uncertainty ? { uncertainty: input.uncertainty } : {}),
+          ...(input.dropConditions
+            ? { dropConditions: input.dropConditions }
+            : {}),
           ...(input.endState ? { endState: input.endState } : {}),
           ...(input.parentGoalId ? { parentGoalId: input.parentGoalId } : {}),
           // The plan's owner starts it, as a person: the approval (or a
@@ -494,7 +511,33 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
         entityId,
         sessionId,
         expectedLabel,
+        home,
       }) => {
+        // What the card said, while the person may still write there and no
+        // more people read that space than the card said; else kept for the
+        // person alone.
+        const { canWrite, userPrincipal } = await import("../access/door.js");
+        const { isPodReadableWorkspace } =
+          await import("../routers/workspaces/helpers.js");
+        const placed = !workspaceId && !entityId ? home?.workspaceId : null;
+        const asShown = async (id: string) => {
+          const [space] = await database
+            .select({ settings: workspaces.settings })
+            .from(workspaces)
+            .where(eq(workspaces.id, id))
+            .limit(1);
+          return (
+            !!space &&
+            (home?.openToPod === true ||
+              !isPodReadableWorkspace(space.settings))
+          );
+        };
+        const storedIn =
+          placed &&
+          (await canWrite(userPrincipal(userId), { workspace: placed })) &&
+          (await asShown(placed))
+            ? placed
+            : workspaceId;
         const { draftingAgentOf, materializeApprovedDocument } =
           await import("../services/proposals/materialize-approved-document.js");
         const { id } = await materializeApprovedDocument({
@@ -502,7 +545,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
           title,
           content,
           userId,
-          workspaceId,
+          workspaceId: storedIn,
           sourceProposalId: ctx.proposal.id,
           // The plan's author: a plan filed before `submitCaptureGraph`
           // refused question definitions is refused here, not stored raw.
@@ -528,7 +571,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
             await import("../services/focus-sessions/record-session-artifact.js");
           const artifactId = await recordSessionArtifact({
             sessionId,
-            workspaceId,
+            workspaceId: storedIn,
             userId,
             kind: "document",
             refId: id,
@@ -611,7 +654,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
       const restoredLinks: string[] = [];
       for (const r of applied.linkRemovals ?? []) {
         if (!r.removed) continue;
-        const key = `${r.fromSessionId}>${r.toKind}:${r.toId}`;
+        const key = linkRemovalId(r);
         try {
           if (r.toKind === "session") {
             const { addSessionBlocker } =

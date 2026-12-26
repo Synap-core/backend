@@ -109,6 +109,7 @@ import {
   formFieldErrors,
   initialFormDraft,
   slotCall,
+  handBackCall,
   type AnswerCall,
   type AskControlView,
   type AskSlot,
@@ -321,11 +322,12 @@ function AskAnswerCard({
       setFailure(kept ? `${refusal.message} ${kept}` : refusal.message);
       return;
     }
-    // Stale is not a failure: re-read, and say so calmly. A changed question
-    // shows the banner below once the fresh read lands.
+    // Stale is not a failure: re-read, and say so calmly, a changed question
+    // in the pod's own words. It shows the banner below once the fresh read
+    // lands.
     addToast({
       title:
-        refusal.kind === "ask_changed" ? ASK_COPY.askChanged : ASK_COPY.movedOn,
+        refusal.kind === "ask_changed" ? refusal.message : ASK_COPY.movedOn,
       ...(kept ? { description: kept } : {}),
       color: "default",
     });
@@ -646,10 +648,7 @@ function AskAnswerCard({
               attesting={attest.isPending}
               onHandBack={() => {
                 setFailure(null);
-                handBack.mutate({
-                  sessionId: seen.sessionId,
-                  expectedLabel: slotRefOf(seen),
-                });
+                handBack.mutate(handBackCall(seen));
               }}
               handingBack={handBack.isPending}
               onProvide={(ref, extras) => {
@@ -1830,9 +1829,7 @@ function ConnectionProvide({
         providerId: sheet.connectProviderId,
         answerFor: connectSessionCall({
           providerId: sheet.connectProviderId,
-          sessionId: slot.sessionId,
-          expectedLabel: slotRefOf(slot),
-          askFingerprint: askFingerprint(slot.ask),
+          ...slotCall(slot),
         }).answerFor,
       },
       {

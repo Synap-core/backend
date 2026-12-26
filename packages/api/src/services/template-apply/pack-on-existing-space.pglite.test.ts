@@ -69,7 +69,7 @@ vi.mock("../capabilities/resolve-workspace-template.js", () => ({
     return body
       ? {
           slug,
-          version: "1",
+          version: body.builtIn ? undefined : "1",
           workspaceDefinition: body,
           packageDefinition: body,
           dependencies: body.dependencies ?? [],
@@ -107,6 +107,7 @@ import {
   linksUniqueEdgeDdl,
   pgliteAllTablesDdl,
 } from "../../__tests__/pglite-ddl.js";
+import { automationsRefusedLines } from "../automations/refused-in-package.js";
 import { readSpaceExtensions } from "../extensions/switch.js";
 import { resolvePreflightComposeTarget } from "../preflight-compose-target.js";
 import { templateStateWire } from "../template-health.js";
@@ -177,7 +178,10 @@ const refused = {
   },
 };
 
-const install = (body: { _meta: { slug: string } }, userId = OWNER) =>
+const install = (
+  body: { _meta: { slug: string; version?: string } },
+  userId = OWNER
+) =>
   applyTemplate({
     definition: body as never,
     actor: { userId },
@@ -438,6 +442,99 @@ describe("one click on an empty pod: the pack, the space and the extension it re
   });
 });
 
+describe("the check before an install, on the pack's automations", () => {
+  const lines = (definition: object, workspaceId?: string) =>
+    automationsRefusedLines({ definition, userId: OWNER, workspaceId });
+
+  it("says which will be refused, with the reason the install then gives", async () => {
+    h.catalog.club = club();
+    const { workspaceId } = await install(club());
+    const said = await lines(clubEvents([refused]), workspaceId);
+    expect(said).toHaveLength(1);
+    // It only read.
+    expect(await q(`select id from automations`)).toEqual([]);
+    await install(clubEvents([refused]));
+    const [item] = (await entryOf(workspaceId, "club-events")).notAdded!.items;
+    expect(said).toEqual([
+      `Automation "Chase members" will not be added: ${item!.why}`,
+    ]);
+  });
+
+  it("a process or a tool that comes with it, or with what it requires, is not missing", async () => {
+    const write = { playbooks: [{ name: "Write" }] };
+    h.catalog.club = club();
+    expect(await lines({ ...clubEvents([refused]), ...write })).toEqual([]);
+    h.catalog.club = { ...club(), ...write } as never;
+    expect(await lines(clubEvents([refused]))).toEqual([]);
+
+    h.catalog.club = club();
+    const [trigger] = refused.flowDefinition.nodes;
+    const runs = {
+      ...refused,
+      flowDefinition: {
+        ...refused.flowDefinition,
+        nodes: [
+          trigger,
+          { id: "write", type: "capability", data: { verbId: "club_mail" } },
+        ],
+      },
+    };
+    expect(await lines(clubEvents([runs]))).toHaveLength(1);
+    const capabilities = [
+      { definition: { key: "mail", skills: [{ name: "club_mail" }] } },
+    ];
+    expect(await lines({ ...clubEvents([runs]), capabilities })).toEqual([]);
+  });
+
+  it("a skill it requires is installed first: a step that names it is not said to be refused", async () => {
+    h.catalog.club = club();
+    const [trigger] = refused.flowDefinition.nodes;
+    const says = {
+      ...refused,
+      flowDefinition: {
+        ...refused.flowDefinition,
+        nodes: [
+          trigger,
+          { id: "write", type: "skill", data: { skillName: "greeter" } },
+        ],
+      },
+    };
+    const pack = clubEvents([says]);
+    expect(await lines(pack)).toHaveLength(1);
+    const greeter = { slug: "greeter", kind: "skill", relation: "require" };
+    expect(
+      await lines({
+        ...pack,
+        dependencies: [...pack.dependencies, greeter],
+      })
+    ).toEqual([]);
+  });
+
+  it("what it requires is known only from an older copy, or is another source's: nothing is claimed missing", async () => {
+    h.catalog.club = club();
+    const pack = clubEvents([refused]);
+    expect(await lines(pack)).toHaveLength(1);
+    expect(
+      await automationsRefusedLines({
+        definition: pack,
+        userId: OWNER,
+        fromSource: true,
+      })
+    ).toEqual([]);
+    h.catalog.club = { ...club(), builtIn: true };
+    expect(await lines(pack)).toEqual([]);
+  });
+
+  it("what it requires cannot be read: a missing name is not claimed, a wrong trigger still is", async () => {
+    expect(await lines(clubEvents([refused]))).toEqual([]);
+    const badTrigger = {
+      ...refused,
+      triggerConfig: { cron: "0 9 * * 1", timezone: "Moon/Base" },
+    };
+    expect(await lines(clubEvents([badTrigger]))).toHaveLength(1);
+  });
+});
+
 describe("what an extension could not add", () => {
   async function clubWithRefusal() {
     const { workspaceId } = await install(club());
@@ -512,6 +609,68 @@ describe("what an extension could not add", () => {
     const entry = await entryOf(workspaceId, "club-events");
     expect(entry.version).not.toBeNull();
     expect(entry.notAdded).toBeUndefined();
+  });
+
+  it("a guide it links and the pod does not have is named; the extension is up to date all the same", async () => {
+    const { workspaceId } = await install(club());
+    const withGuide = {
+      ...clubEvents(),
+      skills: [{ slug: "system/club/host", mode: "on-demand" }],
+    };
+    await install(withGuide);
+    const entry = await entryOf(workspaceId, "club-events");
+    expect(entry.version).toBeTruthy();
+    expect(entry.notAdded?.items).toEqual([
+      {
+        name: "system/club/host",
+        why: expect.stringContaining("not on this pod"),
+      },
+    ]);
+    const [shown] = await readSpaceExtensions(workspaceId, OWNER);
+    expect(shown!.notAdded!.items).toHaveLength(1);
+
+    await q(
+      `insert into skills (id, name, slug, kind, scope, user_id, approved, status, body) values ($1,'host','system/club/host','instruction','pod',$2,true,'active','Greet.')`,
+      [randomUUID(), OWNER]
+    );
+    await install({
+      ...withGuide,
+      _meta: { ...withGuide._meta, version: "2" },
+    });
+    expect(
+      (await entryOf(workspaceId, "club-events")).notAdded
+    ).toBeUndefined();
+    await q(`delete from skills`);
+  });
+
+  it("complete but for such a guide, and needed by another install: it is not touched", async () => {
+    const { workspaceId } = await install(club());
+    const withGuide = {
+      ...clubEvents(),
+      skills: [{ slug: "system/club/host", mode: "on-demand" }],
+    };
+    await install(withGuide);
+    const before = await entryOf(workspaceId, "club-events");
+    expect(before.notAdded?.items).toHaveLength(1);
+    // The catalog's is newer: applied again, its new type would come.
+    h.catalog = {
+      club: club(),
+      "club-events": {
+        ...clubEvents(),
+        profiles: [
+          type("club-event", "Club event"),
+          type("club-late", "Late entry"),
+        ],
+      },
+    };
+    expect((await install(clubKit())).workspaceId).toBe(workspaceId);
+    expect(await q(`select title from entities`)).toEqual([
+      { title: "Summer party" },
+    ]);
+    expect(
+      await q(`select slug from profiles where slug = 'club-late'`)
+    ).toEqual([]);
+    expect(await entryOf(workspaceId, "club-events")).toEqual(before);
   });
 
   it("a choice that waits for the person is not something refused", async () => {

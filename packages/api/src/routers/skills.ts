@@ -78,12 +78,25 @@ import {
   type EditBase,
 } from "../services/proposals/edit-base.js";
 import { parseBoxDeclaration } from "../services/box-runs/box-spec.js";
+import { noteBuiltInRemoved } from "../services/capabilities/built-in-tools-seeded.js";
 import { declaredReadOnly } from "../services/capabilities/capability-drift.js";
 import { checkPodFilesAtAsk } from "../services/capabilities/file-parameters.js";
 import { describeParameterRepair } from "../services/capabilities/validate-verb-parameters.js";
 import { isQueuedBoxRunResult } from "../services/box-runs/box-runs.js";
 import { auditLog } from "../utils/audit-log.js";
+import {
+  readSkillOpening,
+  type SkillOpening,
+} from "../services/capabilities/skill-opened-record.js";
+import { undoSkillOpening } from "../services/capabilities/open-skill-everywhere.js";
+import { assertHumanSession } from "../services/sharing/share-service.js";
+import { shareActorFromCtx } from "./shares.js";
 import { setSkillApproved } from "../services/capabilities/set-skill-approved.js";
+import {
+  leaveGuidesOff,
+  listGuidesOff,
+  withoutCameWith,
+} from "../services/capabilities/guides-left-off.js";
 import { skillBornApproved } from "../services/capabilities/skill-born-approved.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { randomUUID } from "crypto";
@@ -389,8 +402,11 @@ export async function insertSkillGoverned(
     id: _ignoredId,
     approved: _ignoredApproved,
     status: _ignoredStatus,
-    ...values
+    metadata: sentMetadata,
+    ...sent
   } = input;
+  // A filed request holds whatever its author sent: never the pod's own mark.
+  const values = { ...sent, metadata: withoutCameWith(sentMetadata) };
   let adoptedId: string | null = null;
   // A uuid only: comparing the uuid column to other text throws in Postgres.
   if (adoptId && z.string().uuid().safeParse(adoptId).success) {
@@ -1609,8 +1625,8 @@ export const skillsRouter = router({
         kind,
         metadata:
           input.everyTurn === undefined
-            ? input.metadata
-            : { ...input.metadata, autoLoad: input.everyTurn },
+            ? withoutCameWith(input.metadata)
+            : { ...withoutCameWith(input.metadata), autoLoad: input.everyTurn },
       });
 
       // A declared tool must exist and be visible to the author NOW — a
@@ -1935,7 +1951,7 @@ export const skillsRouter = router({
         id,
         agentUserId: _agentUserId,
         reasoning,
-        metadata: rawMetadataPatch,
+        metadata: sentMetadataPatch,
         everyTurn,
         requiredToolIds: requestedToolIds,
         __editBase: filedBase,
@@ -1957,6 +1973,7 @@ export const skillsRouter = router({
       }
       // The delivery lives in the bag, so it is patched (and replayed from an
       // approved proposal) as metadata.
+      const rawMetadataPatch = withoutCameWith(sentMetadataPatch);
       const metadataPatch =
         everyTurn === undefined
           ? rawMetadataPatch
@@ -2382,6 +2399,9 @@ export const skillsRouter = router({
       //    (durable events W-d2).
       const owed = await db.transaction(async (tx) => {
         await tx.delete(skills).where(eq(skills.id, input.id));
+        // A removed built-in tool stays away: the next seed reads this.
+        if (existingSkill.kind === "builtin" && !existingSkill.workspaceId)
+          await noteBuiltInRemoved(tx, existingSkill.name);
         return oweEvent(tx, {
           subjectType: "skill",
           action: "delete",
@@ -2686,6 +2706,56 @@ export const skillsRouter = router({
         door: "trpc.skills.setApproved",
       });
       return { skill };
+    }),
+
+  /** The guides a package brought that wait, off, for this person's switch. */
+  guidesOff: protectedProcedure
+    .input(z.object({ slug: z.string().min(1).max(300) }))
+    .query(async ({ ctx, input }) => {
+      const [pack] = await listGuidesOff({
+        userId: requireUserId(ctx.userId),
+        slug: input.slug,
+      });
+      return { pack: pack ?? null };
+    }),
+
+  /** "Leave them off": a person's act, by the switch's own check. */
+  leaveGuidesOff: protectedProcedure
+    .input(z.object({ ids: z.array(z.string().uuid()).min(1).max(200) }))
+    .mutation(({ ctx, input }) =>
+      leaveGuidesOff({
+        userId: requireUserId(ctx.userId),
+        ids: input.ids,
+        agentUserId: ctx.agentUserId,
+      })
+    ),
+
+  /**
+   * Who opened this skill to every space, when and from where; null when
+   * nobody did, or the caller may not know (`readSkillOpening`).
+   */
+  opening: protectedProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .query(({ ctx, input }): Promise<SkillOpening | null> =>
+      readSkillOpening({
+        skillId: input.id,
+        userId: requireUserId(ctx.userId),
+      })
+    ),
+
+  /** Undo that opening: a person's act, as opening it is. */
+  undoOpening: protectedProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      assertHumanSession(
+        shareActorFromCtx({ ...ctx, userId: requireUserId(ctx.userId) }),
+        "Undoing a skill's opening to every space"
+      );
+      await undoSkillOpening({
+        skillId: input.id,
+        userId: requireUserId(ctx.userId),
+      });
+      return { undone: true as const };
     }),
 
   /**

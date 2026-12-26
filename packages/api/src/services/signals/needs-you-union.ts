@@ -124,6 +124,9 @@ import {
  */
 export const DECISION_SET_TARGET_KIND = "decision-set";
 
+/** A package's guides that are off: `target.id` is its slug, what `/review?guides=` reads. */
+export const GUIDE_SET_TARGET_KIND = "guide-set";
+
 /** What a signal points AT — an object-nav address the browser can dispatch. */
 export interface SignalTarget {
   /** An `objectNavTarget` kind: `proposal`, `channel`, `entity`, `automation`… */
@@ -406,6 +409,12 @@ export interface Signal {
    * and kind.
    */
   paramName?: string;
+  /**
+   * The stored ask version of an `owed-slot` (`ExpectedOutput.askVersion`):
+   * an answer sends it back, so a question revised since is refused
+   * (`ask_revised`). Absent when the slot has none, and on every other kind.
+   */
+  askVersion?: number;
   /**
    * `owed-slot`: what the ask is CAUSED by (`askCauseKeyOf`): rows with one
    * cause are one thing for the person to do (`distinctKeyOf`). Its `count`
@@ -692,6 +701,7 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "keptOwedAt",
   "laterUntil",
   "paramName",
+  "askVersion",
   "causeKey",
   "class",
   "lifetimeHours",
@@ -927,6 +937,7 @@ export const NOTIFICATION_DOOR_RULES: Readonly<
   "track.commitment_asked": "source",
   "track.blocker_ended": { opens: "track" },
   "track.loop_stopped": "source",
+  "track.recounted": "source",
   "proposal.created": "source",
   "proposal.approval_failed": "source",
   "governance.proposal_stale": "source",
@@ -940,7 +951,6 @@ export const NOTIFICATION_DOOR_RULES: Readonly<
   "pod.update_available": UPDATES,
   "pod.update_rollback_failed": UPDATES,
   "pod.service_heal_exhausted": { door: "pod-admin:health" },
-  "system.capability_update_available": { door: "capabilities:updates" },
   "space.update_waiting": "link",
   "ai.unavailable": { opens: "credits" },
   "workspace.invite": {
@@ -1545,6 +1555,8 @@ export interface OwedSlotSignalInput {
   laterUntil?: string;
   /** A param slot's param, straight from `listOwedSlots`. */
   paramName?: string;
+  /** The stored ask version, straight from `listOwedSlots`. */
+  askVersion?: number;
   /** The ask's cause, straight from `listOwedSlots`. */
   causeKey?: string;
   /**
@@ -1617,6 +1629,8 @@ export interface OwedSlotSignalInput {
  *                                      (past) wears a "Back" mark (D3).
  *   paramName                       → `paramName` — the param a param slot
  *                                      asks for; the card adapter reads it.
+ *   askVersion                      → `askVersion` — the version the person
+ *                                      is shown; their answer sends it back
  *   causeKey                        → `causeKey` — one cause, one thing
  *   askCount                        → `count` — the asks merged into this
  *                                      card, itself included
@@ -1678,6 +1692,7 @@ const _PROJECTED_OWED_SLOT_FIELDS = [
   "unblocks",
   "keptOwedAt",
   "paramName",
+  "askVersion",
   "causeKey",
   "askCount",
   "blocksOpenPr",
@@ -1744,7 +1759,7 @@ function owedInstant(owedSince: string): Date {
  * person sees the moment the draft is accepted (answering one accepts it):
  *   kind, icon, blockedReason, why, claimedDone, criterionKey, ref, ask,
  *   pendingRelay, askedBy, askedByName, askCause, keptOwedAt, paramName,
- *   causeKey, askCount →
+ *   askVersion, causeKey, askCount →
  *     one row stands for N asks, and any single ask's reason/pointer/answer
  *     region on it would misdescribe the other N-1. The row is a door to the
  *     session, where every ask renders in full.
@@ -1777,6 +1792,7 @@ const _WITHHELD_DRAFT_ASK_FIELDS = [
   "unblocks",
   "keptOwedAt",
   "paramName",
+  "askVersion",
   "causeKey",
   "askCount",
   "sessionStatus",
@@ -1955,6 +1971,7 @@ export function signalFromOwedSlot(
     ...(row.keptOwedAt ? { keptOwedAt: row.keptOwedAt } : {}),
     ...(row.laterUntil ? { laterUntil: row.laterUntil } : {}),
     ...(row.paramName ? { paramName: row.paramName } : {}),
+    ...(row.askVersion !== undefined ? { askVersion: row.askVersion } : {}),
     ...(causeKey ? { causeKey } : {}),
     ...(row.askedBy && row.askedByName
       ? {
@@ -2437,6 +2454,16 @@ export interface AccessRequestsInput {
   landed?: readonly LandedNeedSignalInput[];
   /** AIs held on their old limit the viewer decides (absent = none read). */
   held?: readonly HeldAgentSignalInput[];
+  /** Packages whose guides are off and wait for the viewer's switch (absent = none read). */
+  guides?: readonly GuidesOffSignalInput[];
+}
+
+/** One package that brought guides which are off, as `listGuidesOff` reads it. */
+export interface GuidesOffSignalInput {
+  slug: string;
+  name: string;
+  at: Date;
+  guides: ReadonlyArray<unknown>;
 }
 
 /**
@@ -2699,6 +2726,31 @@ export function signalFromHeldAgent(
   });
 }
 
+/**
+ * A package's guides that are off → ONE row: 'Read 3 guides that came with
+ * "Club kit" and choose'. Its door is their list (`/review?guides=`),
+ * where each opens on its page with the switch and "Leave them off" ends the
+ * row. Derived each read, for the people the switch works for; no lifetime.
+ */
+export function signalFromGuidesOff(
+  row: GuidesOffSignalInput,
+  now: Date = new Date()
+): Signal {
+  const n = row.guides.length;
+  return {
+    ...accessRequestSignal({
+      id: `access:guides:${row.slug}`,
+      target: { kind: GUIDE_SET_TARGET_KIND, id: row.slug },
+      access: { subject: "capability", name: row.name, from: "" },
+      occurredAt: row.at,
+      lifetimeHours: null,
+      now,
+      action: "review",
+    }),
+    title: `Read ${n === 1 ? "1 guide" : `${n} guides`} that came with "${row.name}" and choose`,
+  };
+}
+
 /** Every access-request row, issuers, apps, keys, broken connections, landed objects, then held AIs (the union orders them). */
 export function signalsFromAccessRequests(
   input: AccessRequestsInput | undefined,
@@ -2720,6 +2772,7 @@ export function signalsFromAccessRequests(
       .map((r) => signalFromLandedNeed(r, now)),
     ...signalsFromDecisionsToReview(toReview, now),
     ...(input.held ?? []).map((r) => signalFromHeldAgent(r, now)),
+    ...(input.guides ?? []).map((r) => signalFromGuidesOff(r, now)),
   ];
 }
 

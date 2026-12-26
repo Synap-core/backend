@@ -168,7 +168,8 @@ import {
 } from "@synap/database";
 import { runGoalLoop, sweepGoalLoops } from "../goal-loop.js";
 import { asRunCriterion } from "../goal-run-criteria.js";
-import { goalLoopReactor } from "../goal-loop-reactor.js";
+import { goalLoopReactionEffect } from "../../reactions/goal-loop-effect.js";
+import { runSessionRule } from "../../../__tests__/session-rule.js";
 import { setTrackDirection, startTrack } from "../tracks-service.js";
 
 const OWNER = "user-owner";
@@ -259,8 +260,8 @@ async function run(
   status: string,
   grades: Array<{
     key: string;
-    verdict: "pass" | "fail";
-    kind?: "judge" | "human";
+    verdict: "pass" | "fail" | "unmeasured";
+    kind?: "judge" | "human" | "capability";
     at?: string;
   }> = []
 ): Promise<string> {
@@ -454,6 +455,44 @@ describe("runGoalLoop — proposes the next run", () => {
     };
     expect(data.criteria.map((c) => c.key)).toEqual(["links", "polish"]);
     expect(data.goal).not.toContain("All 12 pages migrated");
+  });
+
+  it("a check a person accepted is not proposed again because a later count could not be made", async () => {
+    const minutesAgo = (n: number) =>
+      new Date(Date.now() - n * 60_000).toISOString();
+    const accepted = CRITERIA.map((c) =>
+      c.key === "pages"
+        ? {
+            ...c,
+            acceptance: { by: OWNER, at: minutesAgo(60), decision: "accepted" },
+          }
+        : c
+    );
+    const rows = (last: "unmeasured" | "fail") => [
+      { key: "links", verdict: "pass" as const, kind: "human" as const },
+      {
+        key: "pages",
+        verdict: "pass" as const,
+        kind: "capability" as const,
+        at: minutesAgo(90),
+      },
+      {
+        key: "pages",
+        verdict: last,
+        kind: "capability" as const,
+        at: minutesAgo(10),
+      },
+    ];
+    const kept = await goal({ criteria: accepted });
+    await run(kept, "closed", rows("unmeasured"));
+    expect(await runGoalLoop(kept)).toMatchObject({ hold: "nothing_unmet" });
+    // A count that was made and fell still is.
+    const fell = await goal({ criteria: accepted });
+    await run(fell, "closed", rows("fail"));
+    expect(await runGoalLoop(fell)).toMatchObject({
+      status: "proposed",
+      carry: expect.arrayContaining(["pages"]),
+    });
   });
 
   it("holds while a run filed into the goal is open", async () => {
@@ -790,19 +829,12 @@ describe("the seams that run it", () => {
   it("a run of the goal closing makes it propose its next run", async () => {
     const id = await goal({});
     const closed = await run(id, "closed", [{ key: "pages", verdict: "fail" }]);
-    await goalLoopReactor.handler(
-      {
-        subjectType: "focus_session",
-        action: "closed",
-        subjectId: closed,
-        userId: OWNER,
-        workspaceId: null,
-        data: { sessionId: closed },
-      } as never,
-      {} as never
-    );
+    await runSessionRule(goalLoopReactionEffect, closed, OWNER);
     expect(loopCalls()).toHaveLength(1);
     expect((loopCalls()[0]!.data as { trackId: string }).trackId).toBe(id);
+    // The same fact again: the pending proposal holds it (one outcome).
+    await runSessionRule(goalLoopReactionEffect, closed, OWNER);
+    expect(loopCalls()).toHaveLength(1);
   });
 
   it("the hourly sweep re-checks every active goal whose loop is on", async () => {

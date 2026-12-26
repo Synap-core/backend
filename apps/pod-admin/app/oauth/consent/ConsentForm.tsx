@@ -303,6 +303,8 @@ export function ConsentForm({
                   ? [...(contract?.places.write.suggestedSpaceIds ?? [])]
                   : [],
             projects: [],
+            // A short ask never reaches the pod place (an added write never joins it).
+            podPlace: false,
           },
         })
       : null;

@@ -13,9 +13,11 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
+import { NO_SPACE_PLACE } from "@synap-core/types/grants";
+import { resolvePlaceLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { agentAccessHref } from "../../../../lib/console-nav";
-import { formatRelative, shortId, readableError } from "../../../../lib/format";
+import { formatRelative, readableError } from "../../../../lib/format";
 import { openIn } from "../../../../lib/open-in";
 import { permissionLabel } from "../../../oauth/consent/consent-model";
 import { DetailDrawer } from "../../components/detail-drawer";
@@ -32,6 +34,9 @@ import {
 import { KeyPermissionsModal } from "./key-permissions-modal";
 import { AccessPanel } from "../../../_lib/access/access-panel";
 import { ResourceRowError } from "../../components/resource-row";
+import { AdvancedPanel } from "../../../_lib/object/advanced-panel";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { KEYS_CATALOGS } from "./copy";
 
 export function KeyDrawer({
   apiKey,
@@ -44,6 +49,7 @@ export function KeyDrawer({
     { keyId: apiKey?.id ?? "" },
     { enabled: apiKey !== null, staleTime: 30_000 }
   );
+  const t = useT(KEYS_CATALOGS);
   if (!apiKey) return null;
   const status = keyStatus(apiKey);
   const holderPage = keyHref(apiKey);
@@ -54,9 +60,7 @@ export function KeyDrawer({
       isOpen
       onClose={onClose}
       title={apiKey.keyName}
-      subtitle={`${categoryLabel(categorize(apiKey))} · ${
-        apiKey.keyPrefix ? `${apiKey.keyPrefix}…` : shortId(apiKey.id)
-      }`}
+      subtitle={categoryLabel(categorize(apiKey))}
       headerRight={<StatusPill {...status} />}
       footer={
         holderPage ? (
@@ -175,6 +179,12 @@ export function KeyDrawer({
             </Section>
           </>
         ) : null}
+
+        {apiKey.keyPrefix ? (
+          <AdvancedPanel
+            ids={[{ label: t("detail.prefix"), value: apiKey.keyPrefix }]}
+          />
+        ) : null}
       </div>
     </DetailDrawer>
   );
@@ -232,10 +242,14 @@ type Grant =
   inferRouterOutputs<AppRouter>["apiKeys"]["adminKeyDetail"]["grants"][number];
 
 function GrantCard({ grant }: { grant: Grant }) {
+  const t = useT(KEYS_CATALOGS);
   const pins = [
-    grant.workspaces
-      ? `Spaces: ${grant.workspaces.map((w) => w.name ?? shortId(w.id)).join(", ")}`
-      : "Every space",
+    // The pod place has no space list: never "Every space" (decision 097415a5).
+    grant.place.kind === "podPlace"
+      ? resolvePlaceLabel(NO_SPACE_PLACE)
+      : grant.workspaces
+        ? `Spaces: ${grant.workspaces.map((w) => w.name ?? t("detail.unnamedSpace")).join(", ")}`
+        : "Every space",
     grant.projectIds ? `${grant.projectIds.length} project(s)` : null,
     grant.entityIds ? `${grant.entityIds.length} object(s)` : null,
   ].filter(Boolean);
@@ -245,7 +259,7 @@ function GrantCard({ grant }: { grant: Grant }) {
         {grant.label && (
           <span className="font-medium text-foreground">{grant.label}</span>
         )}
-        <span>For {grant.onBehalfOf.name ?? shortId(grant.onBehalfOf.id)}</span>
+        <span>For {grant.onBehalfOf.name ?? t("detail.someone")}</span>
         <span>·</span>
         <span>{pins.join(" · ")}</span>
         <span>·</span>
