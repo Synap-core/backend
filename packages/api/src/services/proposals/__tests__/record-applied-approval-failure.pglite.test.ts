@@ -147,4 +147,20 @@ describe("recordAppliedApprovalFailure", () => {
     expect(h.handBack).not.toHaveBeenCalled();
     expect(h.notify).not.toHaveBeenCalled();
   });
+
+  it("with no class given, reads it from what was thrown", async () => {
+    await h.client!.query(
+      `update proposals set status = 'approved' where id = $1`,
+      [PENDING]
+    );
+    expect(
+      await recordAppliedApprovalFailure({
+        proposalId: PENDING,
+        err: new Error("connection reset"),
+        sentence: "Not made.",
+      })
+    ).toBe(true);
+    const { failure } = (await row(PENDING)).data as { failure: Row["data"] };
+    expect(typeof failure.errorClass).toBe("string");
+  });
 });
