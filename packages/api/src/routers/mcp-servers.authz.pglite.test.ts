@@ -77,7 +77,9 @@ import {
   projectMembers,
   users,
 } from "@synap/database/schema";
+import { router } from "../trpc.js";
 import { mcpServersRouter } from "./mcp-servers.js";
+import { mcpServersProcedures } from "./workspaces/mcp-servers.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -113,6 +115,8 @@ const POD_ADMIN = "user-pod-admin";
 const WS_OWNER = "user-ws-owner";
 const WS_ADMIN = "user-ws-admin";
 const NOBODY = "user-plain"; // signed in, member of nothing relevant
+const WS_VIEWER = "user-ws-viewer";
+const WS_EDITOR = "user-ws-editor";
 const WS_MEMBER = "user-ws-member"; // plain member of WS — sees rows, manages none
 
 const caller = (userId: string) =>
@@ -167,6 +171,14 @@ beforeAll(async () => {
       WS_MEMBER,
     ]
   );
+  for (const [user, role] of [
+    [WS_VIEWER, "viewer"],
+    [WS_EDITOR, "editor"],
+  ])
+    await h.client!.query(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), WS, user, role]
+    );
 }, 120_000);
 
 beforeEach(async () => {
@@ -356,33 +368,178 @@ describe("listTools: a failed read is an error, never 'no tools'", () => {
   });
 });
 
-describe("list masks env for callers who cannot manage the row", () => {
-  const ENV = { API_TOKEN: "sk-live-secret" };
-  const envOf = async (user: string, id: string) =>
-    (await caller(user).list({ workspaceId: WS })).servers.find(
+describe("a server's settings are for who may manage it, and a key's value for nobody", () => {
+  const KEY = "sk-live-secret";
+  async function seedWithKeys(workspaceId: string | null) {
+    const id = await seedStdio(workspaceId, true, { API_TOKEN: KEY });
+    await h.client!.query(
+      `update mcp_servers set args = $2, url = $3, error_message = $4, metadata = $5 where id = $1`,
+      [
+        id,
+        JSON.stringify(["--token", `arg-${KEY}`]),
+        `https://mcp.example.test/?key=url-${KEY}`,
+        `failed at https://mcp.example.test/?key=err-${KEY}`,
+        JSON.stringify({ note: `meta-${KEY}` }),
+      ]
+    );
+    return id;
+  }
+  const seenBy = async (user: string, id: string, ws: string | null = WS) =>
+    (await caller(user).list({ workspaceId: ws })).servers.find(
       (s) => s.id === id
-    )?.env;
+    );
+  const stored = async (id: string) =>
+    (
+      await h.client!.query<{ env: Record<string, string> }>(
+        `select env from mcp_servers where id = $1`,
+        [id]
+      )
+    ).rows[0]!.env;
 
-  it("a plain member sees the keys, never the values", async () => {
-    const id = await seedStdio(WS, true, ENV);
-    const env = await envOf(WS_MEMBER, id);
-    expect(env).toEqual({ API_TOKEN: "••••" });
-    expect(JSON.stringify(env)).not.toContain("sk-live-secret");
+  it.each([WS_VIEWER, WS_EDITOR, WS_MEMBER])(
+    "%s reads its name and state alone",
+    async (user) => {
+      const id = await seedWithKeys(WS);
+      const seen = await seenBy(user, id);
+      expect(seen).toMatchObject({ name: "S", approved: true, enabled: true });
+      expect(JSON.stringify(seen)).not.toContain(KEY);
+      expect(seen).toMatchObject({ command: null, url: null, args: [] });
+    }
+  );
+
+  it("an outsider reads nothing of it", async () => {
+    const id = await seedWithKeys(WS);
+    expect(await seenBy(NOBODY, id)).toBeUndefined();
   });
 
-  it("a workspace admin sees the values", async () => {
-    const id = await seedStdio(WS, true, ENV);
-    expect(await envOf(WS_ADMIN, id)).toEqual(ENV);
+  it.each([WS_ADMIN, WS_OWNER])(
+    "%s reads the settings, never a key's value",
+    async (user) => {
+      const id = await seedWithKeys(WS);
+      const seen = await seenBy(user, id);
+      expect(seen).toMatchObject({
+        command: "npx",
+        env: { API_TOKEN: "••••" },
+      });
+      expect(seen!.url).toContain("https://mcp.example.test/");
+    }
+  );
+
+  it("a pod-wide one is a pod admin's to read, not a space admin's", async () => {
+    const id = await seedWithKeys(null);
+    expect(JSON.stringify(await seenBy(WS_ADMIN, id))).not.toContain(KEY);
+    expect(await seenBy(POD_ADMIN, id, null)).toMatchObject({
+      command: "npx",
+      env: { API_TOKEN: "••••" },
+    });
   });
 
-  it("a pod-wide row: a workspace admin is masked, a pod admin is not", async () => {
-    const id = await seedStdio(null, true, ENV);
-    expect(await envOf(WS_ADMIN, id)).toEqual({ API_TOKEN: "••••" });
-    const podAdmin = (
-      await caller(POD_ADMIN).list({ workspaceId: null })
-    ).servers.find((s) => s.id === id)?.env;
-    expect(podAdmin).toEqual(ENV);
+  it("the mask sent back is no change: an approved server stays approved", async () => {
+    const id = await seedWithKeys(WS);
+    await caller(WS_ADMIN).update({ id, env: { API_TOKEN: "••••" } });
+    expect((await row(id)).approved).toBe(true);
+    await caller(WS_ADMIN).update({ id, env: { API_TOKEN: "another" } });
+    expect((await row(id)).approved).toBe(false);
   });
+
+  it("no answer to a write carries the value, and a save that sends the mask keeps it", async () => {
+    const id = await seedWithKeys(WS);
+    const said = [
+      await caller(WS_ADMIN).update({
+        id,
+        name: "Renamed",
+        env: { API_TOKEN: "••••", OTHER: "new-value" },
+      }),
+      await caller(WS_OWNER).setApproved({ id, approved: true }),
+      await caller(WS_ADMIN).ping({ id }),
+      await caller(WS_ADMIN).create({
+        workspaceId: WS,
+        slug: "made",
+        name: "Made",
+        transport: "http",
+        url: "https://mcp.example.test",
+        env: { MADE: "made-value" },
+      }),
+    ];
+    for (const { server } of said)
+      expect(JSON.stringify(server!.env)).not.toMatch(
+        /sk-live|new-value|made-value/
+      );
+    expect(await stored(id)).toEqual({ API_TOKEN: KEY, OTHER: "new-value" });
+  });
+});
+
+/** The older list, kept in the space's own settings. */
+describe("the servers in a space's settings", () => {
+  const SERVER = {
+    id: "crm",
+    name: "CRM tools",
+    transport: "http" as const,
+    url: "https://mcp.example.test/?key=url-old-secret",
+    args: ["old-secret-arg"],
+    env: { TOKEN: "old-secret" },
+    enabled: true,
+  };
+  const door = (userId: string) =>
+    router(mcpServersProcedures).createCaller({
+      authenticated: true,
+      userId,
+    } as never);
+  const inSettings = async () =>
+    (
+      await h.client!.query<{ settings: Record<string, unknown> }>(
+        `select settings from workspaces where id = $1`,
+        [WS]
+      )
+    ).rows[0]!.settings;
+  beforeEach(() =>
+    h.client!.query(`update workspaces set settings = $2 where id = $1`, [
+      WS,
+      JSON.stringify({ keep: "me", mcpServers: [SERVER] }),
+    ])
+  );
+
+  it.each([WS_VIEWER, WS_EDITOR, WS_MEMBER])(
+    "%s reads its name and state, and changes nothing",
+    async (user) => {
+      expect(await door(user).getMcpServers({ workspaceId: WS })).toEqual([
+        { id: "crm", name: "CRM tools", transport: "http", enabled: true },
+      ]);
+      const before = await inSettings();
+      await expect(
+        door(user).updateMcpServers({ workspaceId: WS, servers: [] })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(await inSettings()).toEqual(before);
+    }
+  );
+
+  it.each([NOBODY, POD_ADMIN])(
+    "%s, not in the space: refused",
+    async (user) => {
+      await expect(
+        door(user).getMcpServers({ workspaceId: WS })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+  );
+
+  it.each([WS_ADMIN, WS_OWNER])(
+    "%s reads the settings without the key's value, and a save keeps it",
+    async (user) => {
+      const [seen] = await door(user).getMcpServers({ workspaceId: WS });
+      expect(seen).toEqual({ ...SERVER, env: { TOKEN: "••••" } });
+      const { env: _env, ...noEnv } = seen!;
+      for (const sent of [seen!, noEnv]) {
+        await door(user).updateMcpServers({
+          workspaceId: WS,
+          servers: [{ ...sent, name: "Renamed" }],
+        });
+        expect(await inSettings()).toEqual({
+          keep: "me",
+          mcpServers: [{ ...SERVER, name: "Renamed" }],
+        });
+      }
+    }
+  );
 });
 
 /**

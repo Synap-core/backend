@@ -119,6 +119,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import { emitSideEffects } from "@synap/events";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import {
@@ -258,7 +259,9 @@ beforeEach(async () => {
   resetReactionRegistryForTests();
   resetReactionEffectsForTests();
   registerReactionEffect(createNextOccurrenceReactionEffect);
-  // A done move also reaches the unblock rule (W1 S4), as at boot.
+  // The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
+  registerInertProposalRules();
+  // A done move also reaches the unblock rule, as at boot.
   registerReactionEffect(tellUnblockedReactionEffect);
 });
 

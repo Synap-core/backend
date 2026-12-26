@@ -8,6 +8,10 @@
  * captured locals → `ctx` fields) changed.
  */
 
+import {
+  START_RULE,
+  STARTABLES_UNREAD,
+} from "../../../services/playbooks/start-rule.js";
 import { withProposalTargetPlace } from "../../../access/proposal-target-place.js";
 import { hiddenViewsNote } from "../../../services/extensions/hidden.js";
 import { ASK_SKILL_HINT } from "../tools/ask-wire-schema.js";
@@ -404,6 +408,94 @@ export function matchScopeNote(p: {
     ? ` projectId ${p.projectId} only lifts that project's track templates in the ranking; it does not choose the workspace.`
     : "";
   return why + project;
+}
+
+/**
+ * What else can be started, beside the ranked rows: every goal template and
+ * playbook the caller may use, by name and what it is for. `undefined` when
+ * there is nothing more to offer.
+ */
+async function alsoStartable(p: {
+  userId: string;
+  agentUserId?: string | null;
+  /** The ranked rows the reply already carries. */
+  ranked: ReadonlyArray<{ id: string }>;
+  /** The record asked about: what does not fit its state is not listed. */
+  entityId?: string;
+}) {
+  const { readStartables, startableLine, startableRow } =
+    await import("../../../services/playbooks/startable.js");
+  let found: Awaited<ReturnType<typeof readStartables>>;
+  try {
+    found = await readStartables(p);
+  } catch (err) {
+    // The ranked rows still stand; "nothing else" would be a guess.
+    logger.warn({ err }, "match_playbooks: startable list NOT read");
+    return STARTABLES_UNREAD;
+  }
+  if (!found) return undefined;
+  const rest = (rows: typeof found.goals) =>
+    rows.filter((r) => !p.ranked.some((m) => m.id === r.id));
+  const goals = rest(found.goals);
+  const unfit = p.entityId
+    ? await (
+        await import("../../../services/playbooks/record-state.js")
+      ).unfitForRecord({
+        userId: p.userId,
+        entityId: p.entityId,
+        offered: found.work,
+      })
+    : new Set<string>();
+  const work = rest(found.work).filter((w) => !unfit.has(w.id));
+  if (goals.length + work.length === 0) return undefined;
+  const listedGoals = goals.slice(0, ALSO_GOALS_LISTED).map((g) => ({
+    ...startableRow(g),
+    ...paramsOf(g.params),
+  }));
+  // One line a playbook, "id name: what it is for": there can be a hundred,
+  // and the reply is capped whole. What the rest of the reply leaves is their
+  // budget: the "for" shortens first, so every NAME is still offered; then
+  // the last names go, counted.
+  const size = (v: unknown) => JSON.stringify(v).length;
+  const budget = ALSO_REPLY_BUDGET - size(p.ranked) - size(listedGoals);
+  const lines = (cap: number) =>
+    work.map((w) => {
+      const line = cap > 0 ? startableLine(w.description, cap) : undefined;
+      return `${w.id} ${w.name}${line ? `: ${line}` : ""}`;
+    });
+  const listed =
+    ALSO_WORK_LINE_CAPS.map(lines).find((rows) => size(rows) <= budget) ??
+    lines(0);
+  while (listed.length > 0 && size(listed) > budget) listed.pop();
+  return {
+    howTo: `\`playbooks\` share a word with the request; these may fit it better. Choose by meaning, in any language. ${START_RULE} \`work\`: synap_start_session with templateId (the id before its name), and subjectEntityId when it is about one record. A goal: synap_start_track with playbookId and params (newProject when its project does not exist). None fits: say so, and make your own.`,
+    goals: listedGoals,
+    work: listed,
+    ...(goals.length > ALSO_GOALS_LISTED
+      ? { moreGoals: goals.length - ALSO_GOALS_LISTED }
+      : {}),
+    ...(work.length > listed.length
+      ? { moreWork: work.length - listed.length }
+      : {}),
+  };
+}
+
+/** The "what it is for" of a listed playbook, in characters: the longest that fits. */
+const ALSO_WORK_LINE_CAPS = [60, 40, 25];
+/** The whole reply but its notes; `REPLY_CAP_CHARS` caps it at 16,000. */
+const ALSO_REPLY_BUDGET = 14_000;
+const ALSO_GOALS_LISTED = 24;
+
+/** A goal template's questions, by name: what `params` answers. */
+function paramsOf(params: unknown): { params?: Record<string, string> } {
+  if (!Array.isArray(params) || params.length === 0) return {};
+  return {
+    params: Object.fromEntries(
+      (params as Array<{ name?: string; label?: string }>)
+        .filter((q) => q.name)
+        .map((q) => [q.name!, q.label ?? q.name!])
+    ),
+  };
 }
 
 export const buildHandlers = {
@@ -886,6 +978,9 @@ export const buildHandlers = {
         return ok({
           id: one.result.id,
           name: one.result.name,
+          // Its main text whole: a start's reply that had no room for it
+          // sends the reader here (`buildMainTextSection`).
+          goalTemplate: one.result.goalTemplate,
           stages: page,
           paging,
           ...(page.length === stages.length ? revision : {}),
@@ -1054,6 +1149,16 @@ export const buildHandlers = {
     // The agent door's envelope: default 5 rows, trimmed goals, no row carried
     // by a shared word alone (the UI keeps the full pool).
     const result = compactPlaybookMatches(matched, args.limit);
+    // Words miss a wish said another way or in another language: with a
+    // person's words, the rest of what can be started rides along by name.
+    const also = args.intentText?.trim()
+      ? await alsoStartable({
+          userId,
+          agentUserId,
+          ranked: result,
+          ...(args.entityId?.trim() ? { entityId: args.entityId } : {}),
+        })
+      : undefined;
     // Only reshape in the AMBIGUOUS case (auto-picked among several member
     // workspaces) — the explicit-workspaceId and resolved-entity-workspace
     // paths stay byte-identical to the prior array shape.
@@ -1065,9 +1170,14 @@ export const buildHandlers = {
         projectId:
           args.projectId && isUuid(args.projectId) ? args.projectId : undefined,
       });
-      return ok({ playbooks: result, scopedWorkspaceId: matchWsId, note });
+      return ok({
+        playbooks: result,
+        ...(also ? { alsoStartable: also } : {}),
+        scopedWorkspaceId: matchWsId,
+        note,
+      });
     }
-    return ok(result);
+    return ok(also ? { playbooks: result, alsoStartable: also } : result);
   },
   synap_create_playbook: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, requestedWorkspaceId } = ctx;

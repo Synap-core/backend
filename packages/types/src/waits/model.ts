@@ -64,6 +64,8 @@ export const WAIT_EFFECT_KINDS = [
   "settle_stage_child",
   "settle_arms",
   "regrade_gate",
+  // Criteria the AI judge could not grade, on a session that is not paused.
+  "regrade_checks",
   "meet_outcome",
   "close_proposal",
   "stale_session",

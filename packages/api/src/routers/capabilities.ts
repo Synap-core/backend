@@ -22,7 +22,9 @@ import {
   router,
   publicProcedure,
   protectedProcedure,
+  assertPodAdmin,
   credentialProcedure,
+  podAdminProcedure,
 } from "../trpc.js";
 import {
   db,
@@ -117,6 +119,10 @@ import {
 import { reconcileCapabilitiesToTemplates } from "../services/capabilities/reconcile-capabilities-to-templates.js";
 import { POD_WIDE_UPDATES_ARE_ADMINS } from "../services/package-updates/refusals.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
+import {
+  putBackBuiltInTool,
+  removedBuiltInTools,
+} from "../services/capabilities/ensure-synap-core.js";
 import {
   addCredentialWithKeyUse,
   listCredentials,
@@ -1096,6 +1102,30 @@ export const capabilitiesRouter = router({
       await syncSpaceUpdateNotices();
 
       return report;
+    }),
+
+  /** The built-in tools somebody removed from this pod. A pod admin's page. */
+  removedBuiltIns: podAdminProcedure.query(async () => ({
+    tools: await removedBuiltInTools(),
+  })),
+
+  /** Put one of them back, switched on. A pod admin's act, with their proof of presence. */
+  putBackBuiltIn: credentialProcedure
+    .input(
+      z.object({
+        name: z.string().min(1).max(200),
+        /** Read by the gate (`SENSITIVE_ACTIONS`). */
+        presence: presenceProofSchema.optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      await assertPodAdmin(requireUserId(ctx.userId));
+      if (!(await putBackBuiltInTool(input.name)))
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `"${input.name}" is not a removed built-in tool. Nothing was changed.`,
+        });
+      return { status: "put_back" as const, name: input.name };
     }),
 
   /**

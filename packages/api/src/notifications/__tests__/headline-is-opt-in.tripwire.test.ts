@@ -53,6 +53,7 @@ const HEADS_UP_BY_DEFAULT = [
   "decision.decided_by_timeout",
   "handoff.to_phone",
   "track.kpi_reached",
+  "track.recounted",
 ];
 
 describe("a headline needs-you item is opt-in per type (founder D3)", () => {

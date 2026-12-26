@@ -48,6 +48,13 @@ export interface AuthErrorEnvelope {
   keyIdPrefix?: string | null;
 }
 
+/** The body of the 503 a door answers when it cannot tell who the user is. */
+export const OUTSIDE_USER_UNAVAILABLE = {
+  error: "outside_user_unavailable",
+  message:
+    "Who this request is for could not be checked. Nothing was done. Please try again.",
+} as const;
+
 /** Default human-readable copy for each reason. Operators see this directly. */
 const DEFAULT_MESSAGES: Record<AuthErrorReason, string> = {
   no_auth:

@@ -7542,6 +7542,8 @@
                       "binding": { "type": ["string", "null"] },
                       "workspaceId": { "type": ["string", "null"] },
                       "ownerUserId": { "type": ["string", "null"] },
+                      "ownerName": { "type": ["string", "null"] },
+                      "ownedByCaller": { "type": "boolean" },
                       "intakes": {
                         "type": "array",
                         "items": {
@@ -7589,6 +7591,8 @@
                       "binding",
                       "workspaceId",
                       "ownerUserId",
+                      "ownerName",
+                      "ownedByCaller",
                       "intakes",
                       "state",
                       "href"
@@ -15017,6 +15021,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
+                    "degraded": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
                     "entities": {
                       "type": "array",
                       "items": { "type": "object", "additionalProperties": {} }
@@ -15111,6 +15120,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
+                    "degraded": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
                     "entities": {
                       "type": "array",
                       "items": { "type": "object", "additionalProperties": {} }
@@ -27141,7 +27155,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Execute a registered capability (agnostic capability launcher)",
-        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. It may name `pod_health.read_section` the same way when its grant holds `health.read` (else 403 GRANT_PERMISSION_MISSING with `missing: ['health.read']`). Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
+        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. It may name `pod_health.read_section` the same way when its grant holds `health.read` (else 403 GRANT_PERMISSION_MISSING with `missing: ['health.read']`), and `perf.report` when it holds `perf.read` and has no space, project or object limit. Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -33056,6 +33070,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "query": { "type": "string" },
                     "routedTo": {
                       "type": "array",
@@ -33671,6 +33686,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "query": { "type": "string" },
                     "routedTo": {
                       "type": "array",
@@ -33964,6 +33980,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "answer": { "type": ["string", "null"] },
                     "detail": {
                       "type": "string",
@@ -62146,7 +62163,7 @@
       "get": {
         "tags": ["Lifecycle"],
         "summary": "The pipeline of a kind or role",
-        "description": "Things of `profileSlug` grouped by their declared lifecycle status, in option order (`lifecycle.board`). `workedBy=true` adds who is on each card.",
+        "description": "Things of `profileSlug` grouped by their declared lifecycle status, in option order (`lifecycle.board`). `trackId` without `projectId` reads the goal's project across every space the caller may read, and `workspaceId` is then ignored. `workedBy=true` adds who is on each card.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -63259,7 +63276,7 @@
       "get": {
         "tags": ["Lifecycle"],
         "summary": "Things into done / lost per bucket",
-        "description": "The goal line of a kind or role (`lifecycle.throughput`): every bucket, zeros included, oldest first.",
+        "description": "The goal line of a kind or role (`lifecycle.throughput`): every bucket, zeros included, oldest first. `trackId` without `projectId` reads the goal's project across every space the caller may read, and `workspaceId` is then ignored.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {

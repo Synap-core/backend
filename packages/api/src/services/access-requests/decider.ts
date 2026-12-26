@@ -19,10 +19,15 @@ import { covers } from "@synap-core/types/grants";
  * only with the read that enforces it:
  *  - `health.read`: the pod health sections (`services/diagnose/health-section.ts`,
  *    `isPodAdmin`): pod-wide numbers no space bounds.
+ *  - `perf.read`: the perf report (`services/perf/perf-report.ts`,
+ *    `isPodAdmin`): every statement and tool of the pod, with the statements'
+ *    text. In no preset: the owner gives it to one agent at a time.
  */
 export const HEALTH_READ_PERMISSION = "health.read" as const;
+export const PERF_READ_PERMISSION = "perf.read" as const;
 export const ADMIN_FLOOR_PERMISSIONS: readonly string[] = [
   HEALTH_READ_PERMISSION,
+  PERF_READ_PERMISSION,
 ];
 
 /** Does this requested permission need the pod-admin role to hold? */

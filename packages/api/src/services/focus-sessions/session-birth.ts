@@ -32,12 +32,18 @@ const logger = createLogger({ module: "focus-sessions/session-birth" });
  */
 export function withBirthStageSlots(
   playbook: { stages: unknown } | null | undefined,
-  slots: ExpectedOutput[]
+  slots: ExpectedOutput[],
+  /** The step it is born at, when not the first (`fitting-start.ts`). */
+  startStageKey?: string | null
 ): ExpectedOutput[] {
   if (!playbook) return slots;
   return [
     ...slots,
-    ...stageSlotsToAdd(playbook.stages, firstStageKey(playbook.stages), slots),
+    ...stageSlotsToAdd(
+      playbook.stages,
+      startStageKey ?? firstStageKey(playbook.stages),
+      slots
+    ),
   ];
 }
 

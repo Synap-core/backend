@@ -34,6 +34,7 @@ import {
 import {
   synthesizeAnswer,
   type AskDetail,
+  partialSearchNotice,
 } from "../../../services/knowledge/synthesize.js";
 import { capBriefEnvelope } from "../../../services/knowledge/brief-envelope.js";
 import { resolveKnowledgeLens } from "../../../services/knowledge/resolve-lens.js";
@@ -96,6 +97,7 @@ import {
   PROFILES_PAGE_DEFAULT,
   ENTITIES_PAGE_MAX,
 } from "./shared.js";
+import { askCouldStart } from "./ask-could-start.js";
 import type { ToolArgs } from "../define-tool.js";
 
 /**
@@ -303,6 +305,22 @@ export const readHandlers = {
       : {};
     // A queue question's answer (what is waiting on the person), additive.
     const queueBlock = retrieved.queue ? { queue: retrieved.queue } : {};
+    // What these words could start (`ask-could-start.ts`), additive.
+    const couldStart = await askCouldStart({
+      query: args.query,
+      userId,
+      agentUserId,
+      sources: capped.sources,
+    });
+    const startBlock = couldStart ? { couldStart } : {};
+
+    // First in the reply: with no prose answer nothing else says it in words.
+    const notice = partialSearchNotice(
+      retrieved.degraded,
+      retrieved.understanding?.profileTypes,
+      "mcp"
+    );
+    const noticeFirst = notice ? { notice } : {};
 
     // Surface synthesis outages loudly instead of returning a null answer that
     // looks like "no results". Retrieval/sources still stand.
@@ -317,12 +335,14 @@ export const readHandlers = {
         envelope,
       });
       return ok({
+        ...noticeFirst,
         ...shown,
         ...sourcesBlock,
         ...pendingBlock,
         ...spacesBlock,
         ...librariesBlock,
         ...queueBlock,
+        ...startBlock,
         degraded: retrieved.degraded,
         lens: retrieved.lens,
         ...windowBlock,
@@ -351,6 +371,7 @@ export const readHandlers = {
     // degraded one. `truncated` rides along inside `...synthesis`, and under
     // brief `sourcesBlock` replaces it with the capped one.
     return ok({
+      ...noticeFirst,
       ...synthesis,
       ...(fromLibrary
         ? {
@@ -365,6 +386,7 @@ export const readHandlers = {
       ...spacesBlock,
       ...librariesBlock,
       ...queueBlock,
+      ...startBlock,
       degraded: retrieved.degraded,
       lens: retrieved.lens,
       ...windowBlock,
