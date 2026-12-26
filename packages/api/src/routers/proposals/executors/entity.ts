@@ -1088,7 +1088,7 @@ export function registerEntityExecutors(): void {
             "Only a pod admin can approve deleting a record for good. Nothing was deleted.",
         });
       }
-      const purged = await purgeEntityForGood(entityId);
+      const purged = await purgeEntityForGood(entityId, userId);
       if (!purged) {
         throw new TRPCError({
           code: "NOT_FOUND",
@@ -1242,8 +1242,11 @@ export function registerEntityExecutors(): void {
           winnerId: raw.winnerId,
           loserId: raw.loserId,
           ownerUserId,
+          deciderId: userId,
         });
       } catch (err) {
+        // A role that may never delete is said in its own words.
+        if (err instanceof TRPCError && err.code === "FORBIDDEN") throw err;
         logger.warn(
           {
             proposalId: input.proposalId,

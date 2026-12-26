@@ -25,6 +25,7 @@ import {
 } from "@synap/database";
 import { entities, workspaces } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
+import { assertRoleMayRemove } from "../../utils/record-delete-answer.js";
 
 export const adminProcs = {
   adminList: podAdminProcedure
@@ -170,10 +171,10 @@ export const adminProcs = {
    */
   adminDelete: podAdminProcedure
     .input(z.object({ id: z.string().uuid() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       // The one permanent-delete body, shared with the `entity/purge`
       // approval (an AI's request to delete for good, founder decision 3).
-      const deleted = await purgeEntityForGood(input.id);
+      const deleted = await purgeEntityForGood(input.id, ctx.userId);
       if (!deleted) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
       }
@@ -200,7 +201,7 @@ export const adminProcs = {
           "Provide ids or profileSlug"
         )
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const database = await getDb();
       const conditions: any[] = [];
       if (input.ids?.length) {
@@ -214,6 +215,15 @@ export const adminProcs = {
       } else if (input.workspaceId) {
         conditions.push(eq(entities.workspaceId, input.workspaceId));
       }
+      // A pod admin is still asked by their role in each space it removes from.
+      const spaces = await database
+        .selectDistinct({ workspaceId: entities.workspaceId })
+        .from(entities)
+        .where(and(...conditions));
+      await assertRoleMayRemove(
+        ctx.userId,
+        spaces.map((row) => row.workspaceId)
+      );
       const deleted = await database
         .delete(entities)
         .where(and(...conditions))

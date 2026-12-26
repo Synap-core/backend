@@ -1985,18 +1985,20 @@ async function evaluatePermission(
 
       // Deleting a record: what the person's roles answer, from the one table
       // for answers, when they say something (`record-delete-answer.ts`); else
-      // the role check as before. "Never" also refuses the AI acting for them;
-      // an AI keeps its own rungs for the rest, so it never gains by it.
-      const deleteAnswer =
+      // the role check as before. "Never" also refuses the AI acting for them,
+      // and a purge; an AI and a purge keep their own rungs for the rest, so
+      // neither gains by it.
+      const removes =
         subjectType === "entity" &&
-        judged.action === "delete" &&
-        checked.role
+        (judged.action === "delete" || judged.action === "purge");
+      const deleteAnswer =
+        removes && checked.role
           ? await recordDeleteAnswer(userId, workspaceId)
           : null;
       if (deleteAnswer?.answer === "never")
         return { denied: true, reason: ROLE_NEVER_DELETES };
       const result =
-        deleteAnswer && !agentUserId
+        deleteAnswer && !agentUserId && judged.action === "delete"
           ? { ...checked, allowed: deleteAnswer.answer === "goes_ahead" }
           : checked;
 

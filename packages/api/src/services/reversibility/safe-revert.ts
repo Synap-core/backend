@@ -82,6 +82,7 @@ import {
   type LinkWrite,
 } from "../links/links-service.js";
 import { documentOwnedByAnotherObject } from "../entity-body/document-ownership.js";
+import { assertRoleMayRemove } from "../../utils/record-delete-answer.js";
 
 export type RevertTarget =
   | { kind: "entity"; id: string }
@@ -1289,6 +1290,22 @@ export async function safeRevert(
     actor: opts.actor,
     linkWrites: [],
   };
+
+  // Undoing a creation removes the record: where the person's role may never
+  // delete, it may not undo one either (`record-delete-answer.ts`).
+  const removed = opts.targets.flatMap((t) =>
+    t.kind === "entity" ? [t.id] : []
+  );
+  if (removed.length > 0) {
+    const spaces = await database
+      .select({ workspaceId: entities.workspaceId })
+      .from(entities)
+      .where(inArray(entities.id, removed));
+    await assertRoleMayRemove(
+      opts.actor.userId,
+      spaces.map((row) => row.workspaceId)
+    );
+  }
 
   const result = await database.transaction(async (tx) => {
     // Checked on the transaction, rows locked: nothing can change a target

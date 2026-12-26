@@ -20,6 +20,11 @@
  *    person", both ways;
  *  - the space's owner is not asked: a "never" for admins leaves them as they
  *    are; rules out "an owner can be locked out";
+ *  - a purge: "never" refuses it, "goes ahead" does not let it through; rules
+ *    out "deleting for good escapes the answer" and "goes ahead loosens it";
+ *  - the check of the other removing doors (merge, undo of a creation, a pod
+ *    admin's removal): "never" refuses in words, a space that says nothing and
+ *    a record in no space pass, "asks first" leaves them their own way;
  *  - the table cannot be read: refused, nothing filed; rules out "a failed read
  *    falls back to a default".
  */
@@ -92,7 +97,10 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import { checkPermissionOrPropose } from "./permission-check.js";
-import { ROLE_NEVER_DELETES } from "./record-delete-answer.js";
+import {
+  assertRoleMayRemove,
+  ROLE_NEVER_DELETES,
+} from "./record-delete-answer.js";
 
 const OWNER = randomUUID();
 const ADMIN = randomUUID();
@@ -272,6 +280,39 @@ describe("deleting a record asks the person's role in the one table for answers"
       denied: true,
       reason: ROLE_NEVER_DELETES,
     });
+  });
+
+  it("a purge is refused where deleting is never, and never let through by goes ahead", async () => {
+    const purge = async () =>
+      checkPermissionOrPropose({
+        userId: EDITOR,
+        workspaceId: SPACE,
+        subjectType: "entity",
+        action: "purge",
+        source: "user",
+        data: { id: await seedRecord(SPACE) },
+      });
+    await answer("space:editor/record.delete", "goes_ahead");
+    expect(await purge()).not.toEqual({ granted: true });
+    await h.client!.exec(`delete from place_answers; delete from proposals;`);
+    await answer("space:editor/record.delete", "never");
+    expect(await purge()).toEqual({ denied: true, reason: ROLE_NEVER_DELETES });
+    expect(await filed()).toBe(0);
+  });
+
+  it("the other removing doors' check: never refuses in words; elsewhere and in no space it passes", async () => {
+    await answer("space:editor/record.delete", "never", { workspaceId: SPACE });
+    await expect(assertRoleMayRemove(EDITOR, [SPACE])).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: ROLE_NEVER_DELETES,
+    });
+    await expect(
+      assertRoleMayRemove(EDITOR, [OTHER_SPACE, null])
+    ).resolves.toBeUndefined();
+    // "Asks first" is the deletion door's own: a merge or an undo keeps its way.
+    await h.client!.exec(`delete from place_answers;`);
+    await answer("space:editor/record.delete", "asks_first");
+    await expect(assertRoleMayRemove(EDITOR, [SPACE])).resolves.toBeUndefined();
   });
 
   it("the table cannot be read: refused, nothing filed", async () => {

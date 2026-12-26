@@ -8,6 +8,7 @@
  */
 import { db, getWorkspaceMembership, podRoleOf, roleAnswerOf } from "@synap/database";
 import type { Resolved } from "@synap-core/types/place-answers";
+import { TRPCError } from "@trpc/server";
 
 export async function recordDeleteAnswer(
   personId: string,
@@ -29,3 +30,22 @@ export async function recordDeleteAnswer(
 /** What somebody whose role may never delete here is told. */
 export const ROLE_NEVER_DELETES =
   "Your role in this space may not delete records. Its owners and admins can change that in Permissions.";
+
+/**
+ * Every other door that removes a record (merging two, undoing a creation, a
+ * purge, a pod admin's batch delete) asks this: where the person's role may
+ * never delete, it may not remove a record either. "Asks first" and "goes
+ * ahead" are the deletion door's alone: those doors keep their own way of
+ * asking. A record in no space has no role in a space to ask.
+ */
+export async function assertRoleMayRemove(
+  personId: string,
+  workspaceIds: readonly (string | null)[]
+): Promise<void> {
+  for (const workspaceId of new Set(workspaceIds)) {
+    if (!workspaceId) continue;
+    const said = await recordDeleteAnswer(personId, workspaceId);
+    if (said?.answer === "never")
+      throw new TRPCError({ code: "FORBIDDEN", message: ROLE_NEVER_DELETES });
+  }
+}
