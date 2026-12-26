@@ -733,7 +733,7 @@ export async function paletteSearch(
     if (!had || row.score > had.score) byId.set(row.id, row);
   }
   const rows = [...byId.values()]
-    .sort(comparePaletteRows)
+    .sort((a, b) => b.score - a.score)
     .slice(0, limit);
   const pinned = rows.find((r) => r.score >= PALETTE_TOP_FLOOR);
   return {
