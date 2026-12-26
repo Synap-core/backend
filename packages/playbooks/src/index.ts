@@ -655,6 +655,11 @@ export interface ExpectedOutput {
    */
   anchor?: SlotAnchor;
   /**
+   * When the person handed it back ("Not mine", the unblock door). SERVER-
+   * STAMPED receipt: the room projector stamps the cards posted before it.
+   */
+  handedBackAt?: string;
+  /**
    * The `SessionCriterion.key` this slot STANDS FOR. Set only on a slot whose
    * `kind` is the criterion-slot kind (`CRITERION_SLOT_KIND`, `@synap-core/types`),
    * written once by the door that files the slot

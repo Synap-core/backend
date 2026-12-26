@@ -34,6 +34,7 @@
  *              (a confirm value)                        approved | rejected
  *            attested (`done` by the person)    answer, state answered
  *            retired lapsed | dropped           state expired, closed withdrawn
+ *            handed back by the person          state withdrawn, closed withdrawn
  *              withdrawn | not_asked            state withdrawn, closed withdrawn
  *              superseded                       state superseded, closed withdrawn
  *              resolved | merged | answered_elsewhere |
@@ -69,6 +70,7 @@ import type { ExpectedOutput, OutputRetiredReason } from "@synap/playbooks";
 import {
   askCardSlotOf,
   askCardView,
+  type AskSettledBy,
   type QuestionClosed,
   type QuestionState,
   type RoomPostMeta,
@@ -202,6 +204,7 @@ interface Stamp {
   answer?: NonNullable<RoomPostMeta["answer"]>;
   closed?: QuestionClosed;
   state?: QuestionState;
+  settledBy?: AskSettledBy;
 }
 
 /** The terminal stamp `card` owes, read off its slot and session. Pure. */
@@ -227,6 +230,7 @@ function terminalStamp(
       confirmedAt,
     } = answer;
     return {
+      settledBy: "answer",
       state:
         value?.type === "confirm"
           ? value.confirmed
@@ -255,6 +259,7 @@ function terminalStamp(
     isBefore(card, attestedAt)
   ) {
     return {
+      settledBy: "attested",
       state: "answered",
       answer: {
         messageId: p.receiptId(
@@ -269,9 +274,12 @@ function terminalStamp(
   if (slot?.retiredReason && slot.retiredAt) {
     const state = RETIRED_STATE[slot.retiredReason] ?? null;
     const at = slot.retiredAt;
-    if (!state) return { closed: { reason: "session_ended", at } };
+    const settledBy = "withdrawn" as const;
+    if (!state) {
+      return { settledBy, closed: { reason: "session_ended", at } };
+    }
     if (slot.retiredReason !== "withdrawn") {
-      return { state, closed: { reason: "withdrawn", at } };
+      return { settledBy, state, closed: { reason: "withdrawn", at } };
     }
     // Another agent's own words on the slot are not the asker's to withdraw.
     const others =
@@ -281,6 +289,7 @@ function terminalStamp(
       card.askedBy !== slot.askedBy;
     if (!others) {
       return {
+        settledBy,
         state,
         closed: {
           reason: "withdrawn",
@@ -291,8 +300,25 @@ function terminalStamp(
       };
     }
   }
+  // "Not mine": no longer the person's, with no answer of theirs.
+  const back = slot?.owner !== "human" ? slot?.handedBackAt : undefined;
+  if (
+    back &&
+    !slot?.answer &&
+    slot?.status !== "done" &&
+    isBefore(card, back)
+  ) {
+    return {
+      settledBy: "handed_back",
+      state: "withdrawn",
+      closed: { reason: "withdrawn", at: back },
+    };
+  }
   return p.endedAt
-    ? { closed: { reason: "session_ended", at: p.endedAt } }
+    ? {
+        settledBy: "withdrawn",
+        closed: { reason: "session_ended", at: p.endedAt },
+      }
     : null;
 }
 
@@ -306,7 +332,7 @@ async function stampCard(
   if (stamp.answer) {
     metadata = drizzleSql`(${metadata}) #- ${roomPostPath("pendingRelay")}::text[]`;
   }
-  for (const key of ["answer", "closed", "state"] as const) {
+  for (const key of ["answer", "closed", "state", "settledBy"] as const) {
     if (stamp[key] === undefined) continue;
     metadata = drizzleSql`jsonb_set(${metadata}, ${roomPostPath(key)}::text[], ${JSON.stringify(stamp[key])}::jsonb, true)`;
   }
@@ -543,19 +569,33 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
     (c) => isOpen(c) && (c.meta.slotKey || c.meta.slotLabel)
   );
   for (const card of slotCards) {
-    const stamp = terminalStamp(
-      card,
-      outputs[slotIndexOf(card, outputs, keys)],
-      {
-        sessionId,
-        // Another room is nobody else's to keep open.
-        endedAt:
-          card.channelId === channelId || !ended
-            ? endedAt
-            : (session.closedAt ?? now).toISOString(),
-        receiptId: (key) => door.postedMessageIdFor(card.channelId, key),
-      }
-    );
+    const at = slotIndexOf(card, outputs, keys);
+    // An agent taking its room question back closes that one card itself
+    // (`closed.by`); the thread at the passage is the same question.
+    const takenBack = card.thread
+      ? cards.find(
+          (c) =>
+            !c.thread &&
+            c.meta.closed?.by &&
+            slotIndexOf(c, outputs, keys) === at &&
+            isBefore(card, c.meta.closed.at)
+        )?.meta.closed
+      : undefined;
+    const stamp = takenBack
+      ? {
+          settledBy: "withdrawn" as const,
+          state: "withdrawn" as const,
+          closed: takenBack,
+        }
+      : terminalStamp(card, outputs[at], {
+          sessionId,
+          // Another room is nobody else's to keep open.
+          endedAt:
+            card.channelId === channelId || !ended
+              ? endedAt
+              : (session.closedAt ?? now).toISOString(),
+          receiptId: (key) => door.postedMessageIdFor(card.channelId, key),
+        });
     if (stamp && (await stampCard(card.channelId, card, stamp))) {
       wrote = true;
       await tellRail(card, session.userId);

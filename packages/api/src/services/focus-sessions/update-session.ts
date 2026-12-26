@@ -894,6 +894,8 @@ export const expectedOutputWireSchema = z.object({
   ask: AskSchema.nullable().optional(),
   // WHERE it was asked — stamped by `slot-anchor.ts`, never authored. On the
   // wire for the same round-trip reason as `owedSince`.
+  // The person's "Not mine" receipt — stamped by the unblock door only.
+  handedBackAt: z.string().optional(),
   // Lazy: the anchor module sits in an import cycle with this one's graph.
   anchor: z.lazy(() => ObjectCommentAnchorSchema).optional(),
   // WHO asked / WHAT raised the ask — stamped by the door that handed the slot
@@ -1132,6 +1134,9 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // dress its own as the person's decision note.
   "askedBy",
   "askCause",
+  // The hand-back receipt. An agent that could author it would close the
+  // person's card as handed back by them.
+  "handedBackAt",
   // Where it was asked. An agent that could author it would pin its question
   // to a passage of a document it may not read.
   "anchor",

@@ -478,6 +478,8 @@ describe("how a thread's question was settled, without reading the words", () =>
   ] as const)("%s", async (settledBy, settle) => {
     const s = await seed();
     const res = await askInDocument(s, "Have you rotated the key?");
+    // The session room's card, before anything settles it.
+    await projectRoomAsks(s.sessionId);
     expect(await askOf(s.documentId)).toMatchObject({
       settledBy: null,
       canAnswer: true,
@@ -487,6 +489,11 @@ describe("how a thread's question was settled, without reading the words", () =>
     expect(await askOf(s.documentId)).toMatchObject({
       settledBy,
       canAnswer: false,
+    });
+    // One value, stamped on both renderings.
+    expect((await rootOf(res.rootId)).roomPost).toMatchObject({ settledBy });
+    expect((await cardOf(s.channelId))[0]!.metadata.roomPost).toMatchObject({
+      settledBy,
     });
   });
 });

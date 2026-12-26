@@ -53,7 +53,12 @@ import {
   messages,
   ChannelType,
 } from "@synap/database/schema";
-import type { Ask, QuestionState, RoomPostMeta } from "@synap-core/types/ask";
+import type {
+  AskSettledBy,
+  Ask,
+  QuestionState,
+  RoomPostMeta,
+} from "@synap-core/types/ask";
 import { EventNames } from "@synap-core/types/events";
 import {
   postChannelMessage,
@@ -721,36 +726,6 @@ export interface CommentThread extends CommentReply {
   ask?: CommentThreadAsk;
 }
 
-/**
- * How a thread's question was settled: the person answered it (typed, tapped,
- * relayed, or refused), did it ("I did this"), handed it back ("Not mine"), or
- * it closed with no answer (`state` / `closed` say why).
- */
-export type AskSettledBy = "answer" | "attested" | "handed_back" | "withdrawn";
-
-/**
- * Read off the root's stamp and the slot's own receipts, never off the words.
- * A hand-back stamps no card, so only the slot says it: no longer the person's,
- * with no answer and not closed. Null while it waits.
- */
-function settledByOf(
-  meta: RoomPostMeta,
-  slot: ExpectedOutput | undefined
-): AskSettledBy | null {
-  if (meta.answer) {
-    // An attestation's stamp carries its instant (`terminalStamp`).
-    return slot?.attestedAt === meta.answer.answeredAt ? "attested" : "answer";
-  }
-  if (meta.closed || meta.state) return "withdrawn";
-  return slot &&
-    slot.owner !== "human" &&
-    !slot.answer &&
-    !slot.retiredAt &&
-    slot.status !== "done"
-    ? "handed_back"
-    : null;
-}
-
 export interface CommentThreadAsk {
   sessionId: string;
   slotKey: string;
@@ -859,10 +834,11 @@ export async function listObjectComments(params: {
     const outputs = Array.isArray(session?.outputs)
       ? (session.outputs as ExpectedOutput[])
       : [];
-    const settledBy = settledByOf(
-      meta,
-      outputs[findSlotIndex(outputs, { key: ref.slotKey })]
-    );
+    const slot = outputs[findSlotIndex(outputs, { key: ref.slotKey })];
+    // The projector's stamp; a card another door closed says only that it did.
+    const settledBy =
+      meta.settledBy ??
+      (meta.answer ? "answer" : meta.closed || meta.state ? "withdrawn" : null);
     return {
       sessionId: ref.sessionId,
       slotKey: ref.slotKey,
@@ -871,7 +847,11 @@ export async function listObjectComments(params: {
       answer: meta.answer ?? null,
       closed: meta.closed ?? null,
       settledBy,
-      canAnswer: !agent && !settledBy && session?.userId === params.userId,
+      canAnswer:
+        !agent &&
+        !settledBy &&
+        slot?.owner === "human" &&
+        session?.userId === params.userId,
     };
   };
   const rootIds = roots.map((r) => r.id);

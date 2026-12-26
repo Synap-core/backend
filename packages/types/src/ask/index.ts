@@ -2007,6 +2007,7 @@ export {
   type RoomPostRecord,
   type RoomPostKind,
   type RoomPostMeta,
+  type AskSettledBy,
 } from "./room-post.js";
 
 /** A decision entity's ask record → the shared outcome rule — see `./decision-record.ts`. */
