@@ -23,7 +23,7 @@ import {
   gte,
   lt,
   inArray,
-  spacesReadByAllOf,
+  subjectsFromElsewhereWhere,
   getDb,
   ProfileResolutionService,
   eventRepository,
@@ -109,9 +109,9 @@ const entityListInput = paginatedInput.extend({
    */
   workspaceId: z.string().uuid().nullable().optional(),
   /**
-   * With a space lens and a `profileSlug` naming a pod-wide kind or a role:
-   * also the records kept in ANOTHER space that a run in this one can be about
-   * (`subjectReachInSpace`), for a form that chooses a run's subject.
+   * With a space lens: also the records kept in ANOTHER space that a run in
+   * this one can be about (`subjectsFromElsewhereWhere`), for a form that
+   * chooses a run's subject.
    */
   forRunHere: z.boolean().optional(),
   /**
@@ -328,19 +328,16 @@ async function entityListConditions(
     workspaceScopeCondition = entityLensWhere(ctx.userId, lensWorkspaceId, {
       includePodWide: includePodWideEffective,
     });
-    if (input.forRunHere && podScopeKindFilter) {
-      const elsewhere = await spacesReadByAllOf(
+    if (input.forRunHere) {
+      const elsewhere = await subjectsFromElsewhereWhere(
         await getDb(),
         lensWorkspaceId,
         ctx.userId
       );
-      if (elsewhere.length > 0)
+      if (elsewhere)
         workspaceScopeCondition = or(
           workspaceScopeCondition,
-          and(
-            entityReadVisibleWhere(ctx.userId),
-            inArray(entities.workspaceId, elsewhere)
-          )
+          and(entityReadVisibleWhere(ctx.userId), elsewhere)
         );
     }
   } else {

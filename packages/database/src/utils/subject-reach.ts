@@ -14,8 +14,18 @@
  * Whether the thing is of the playbook's subject kind or role is judged after
  * this, by `assertRunSubjectMatchesPlaybook` (@synap/api).
  */
-import { type SQL, and, eq, inArray, isNull, ne } from "drizzle-orm";
+import {
+  type SQL,
+  and,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  ne,
+  or,
+} from "drizzle-orm";
 import type { db as Db } from "../client-pg.js";
+import { entities } from "../schema/entities.js";
 import { entityFacets } from "../schema/entity-facets.js";
 import { profiles } from "../schema/profiles.js";
 import { users } from "../schema/users.js";
@@ -152,19 +162,21 @@ export async function subjectReachInSpace(
 }
 
 /**
- * The other spaces everybody of this one reads: a thing of a pod-wide kind, or
- * wearing a role of this space, is usable here when it is kept in one of them
- * (the list form of {@link subjectReachInSpace}). None for someone outside this
- * space, as there.
+ * The list form of {@link subjectReachInSpace}: over `entities`, the records
+ * kept in ANOTHER space that a run in this one can be about. Everybody here
+ * reads the space it is kept in, and this space knows it by role: its own kind
+ * is pod-wide, or it wears a role shared with this space. Null when there is
+ * no such space, or for someone outside this one. The caller adds the person's
+ * read floor and this space's own records.
  */
-export async function spacesReadByAllOf(
+export async function subjectsFromElsewhereWhere(
   database: Pick<typeof Db, "select">,
   workspaceId: string,
   userId: string
-): Promise<string[]> {
-  if (!(await seatIn(database, workspaceId, userId))) return [];
+): Promise<SQL | null> {
+  if (!(await seatIn(database, workspaceId, userId))) return null;
   const people = new Set([userId, ...(await peopleOf(database, workspaceId))]);
-  const rows = await database
+  const spaces = await database
     .select({ id: workspaces.id })
     .from(workspaces)
     .where(
@@ -173,7 +185,45 @@ export async function spacesReadByAllOf(
         ...[...people].map((id) => userVisibleWhere(workspaces.id, id))
       )
     );
-  return rows.map((r) => r.id);
+  if (spaces.length === 0) return null;
+  // Asked of each record: a pod-wide kind may have a sub-kind of one space.
+  const kindIsPodWide = exists(
+    database
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(
+        and(
+          eq(profiles.entityScope, "pod"),
+          or(
+            eq(profiles.id, entities.profileId),
+            and(
+              isNull(entities.profileId),
+              eq(profiles.slug, entities.type),
+              isNull(profiles.workspaceId)
+            )
+          )
+        )
+      )
+  );
+  const wearsASharedRole = exists(
+    database
+      .select({ id: entityFacets.id })
+      .from(entityFacets)
+      .where(
+        and(
+          eq(entityFacets.entityId, entities.id),
+          isNull(entityFacets.deletedAt),
+          podSharedFacetForSpacesWhere([workspaceId])
+        )
+      )
+  );
+  return and(
+    inArray(
+      entities.workspaceId,
+      spaces.map((r) => r.id)
+    ),
+    or(kindIsPodWide, wearsASharedRole)
+  )!;
 }
 
 /** Why a `private` thing cannot be used, for the person who reads it. */
