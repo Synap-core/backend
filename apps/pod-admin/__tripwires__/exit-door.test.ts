@@ -63,6 +63,10 @@ function code(text: string): string {
   return stripComments(text, "ts");
 }
 
+/** The old web app: its address, its env name, the constant that held it. */
+const OLD_WEB_APP =
+  /hub\.synap\.live|NEXT_PUBLIC_SYNAP_HUB_URL|DEFAULT_FRAME_ANCESTOR/;
+
 /** The desktop download, as a call site would hand-write it. */
 const DOWNLOAD_SPELLING = /Get the desktop app|download\/browser/i;
 
@@ -79,10 +83,9 @@ describe("pod-admin exit door", () => {
 
   it("never links to the deprecated fluid web app", () => {
     // hub.synap.live is live but 307s to a second login, and never read the
-    // ?ws param four CTAs sent it. Retargeted to browser + landing.
-    const hits = FILES.filter((f) =>
-      /hub\.synap\.live|NEXT_PUBLIC_SYNAP_HUB_URL/.test(f.body)
-    );
+    // ?ws param four CTAs sent it. Retargeted to browser + landing. Nothing in
+    // pod admin names it, a link and the console's frame policy alike.
+    const hits = FILES.filter((f) => OLD_WEB_APP.test(f.body));
     expect(hits.map((h) => h.path)).toEqual([]);
   });
 
@@ -203,6 +206,15 @@ describe("the guards catch their own evasions", () => {
     ["window", 'window.confirm("x")'],
   ])("OS confirm dialog — %s", (_label, input) => {
     expect(CONFIRM.test(input)).toBe(true);
+  });
+
+  it.each([
+    ["a link by address", '<a href="https://hub.synap.live">Open</a>'],
+    ["an address in a constant", 'const D = "https://hub.synap.live";'],
+    ["the constant's name", "<a href={DEFAULT_FRAME_ANCESTOR}>Open</a>"],
+    ["the env name", "process.env.NEXT_PUBLIC_SYNAP_HUB_URL"],
+  ])("the old web app — %s", (_label, input) => {
+    expect(OLD_WEB_APP.test(code(input))).toBe(true);
   });
 
   it.each([
