@@ -16,7 +16,9 @@
  *     reads, which runs nothing. Code, declarative and builtin skills run:
  *     their home stays Tools.
  *
- * How a skill reaches an agent ("Every turn" / "When it fits") says only what
+ * The Skills list reads delivery from the pod (`knowhow.overview`, grouped
+ * here by `skillGroupsOf`). The surfaces that still read `skills.list` (the
+ * home, a skill's page and its edit form) say only what
  * the turn honours (`skillReach`): the skill's `metadata.autoLoad`, a seeded
  * `system/*` row's `alwaysOn`, or its space declaring it `always`, each only
  * while the skill is small enough to be sent. Nothing else is guessed.
@@ -249,6 +251,96 @@ export function matchesKnowhowSearch(
     .join("\n")
     .toLowerCase();
   return words.every((w) => text.includes(w));
+}
+
+// ─── Skills, as the pod delivers them (`knowhow.overview`) ──────────────────
+
+/** How the pod delivers an item (`KnowhowDelivery`). */
+export type Delivery =
+  "every-turn" | "when-it-fits" | "off" | "draft" | "ended";
+
+/** A home row's delivery, from the reach it was derived with. */
+export function deliveryOfRow(row: {
+  on: boolean;
+  reach: Pick<SkillReach, "how">;
+}): Delivery {
+  if (!row.on) return "off";
+  return row.reach.how === "every-turn" ? "every-turn" : "when-it-fits";
+}
+
+/** Why a skill is in every turn (`EveryTurnCause`). */
+export type EveryTurnCauseLike =
+  | { kind: "pod" }
+  | { kind: "space"; workspaceId: string }
+  | { kind: "personality"; slug: string; name: string };
+
+/** The `knowhow.overview` item fields the Skills list reads (structural). */
+export interface OverviewItemLike {
+  id: string;
+  kind: "skill" | "rule";
+  name: string;
+  slug: string | null;
+  when: string | null;
+  noTrigger?: true;
+  appliesIn:
+    | { kind: "everywhere" }
+    | { kind: "space"; workspaceId: string }
+    | { kind: "person"; userId: string };
+  delivery: Delivery;
+  everyTurnBecause: readonly EveryTurnCauseLike[];
+  skipped?: "too-long" | "no-room";
+}
+
+/** One row of Know-how › Skills. */
+export interface SkillListRow {
+  id: string;
+  name: string;
+  slug: string | null;
+  /** When it is used, as the pod says it. */
+  when: string | null;
+  /** `whereKeyOf`'s values: `"pod"`, `"user"`, or the space's id. */
+  where: string;
+  delivery: Delivery;
+  causes: readonly EveryTurnCauseLike[];
+  noTrigger: boolean;
+  skipped: "too-long" | "no-room" | null;
+}
+
+/** The overview's skills (its rules live under Rules), in the read's order. */
+export function skillListRowsOf(
+  items: readonly OverviewItemLike[]
+): SkillListRow[] {
+  return items
+    .filter((i) => i.kind === "skill")
+    .map((i) => ({
+      id: i.id,
+      name: i.name,
+      slug: i.slug,
+      when: i.when,
+      where:
+        i.appliesIn.kind === "space"
+          ? i.appliesIn.workspaceId
+          : i.appliesIn.kind === "person"
+            ? "user"
+            : "pod",
+      delivery: i.delivery,
+      causes: i.everyTurnBecause,
+      noTrigger: i.noTrigger === true,
+      skipped: i.skipped ?? null,
+    }));
+}
+
+/** The list's three groups. "Off" holds everything that delivers nothing. */
+export function skillGroupsOf<T extends { delivery: Delivery }>(
+  rows: readonly T[]
+): { everyTurn: T[]; whenItFits: T[]; off: T[] } {
+  return {
+    everyTurn: rows.filter((r) => r.delivery === "every-turn"),
+    whenItFits: rows.filter((r) => r.delivery === "when-it-fits"),
+    off: rows.filter(
+      (r) => r.delivery !== "every-turn" && r.delivery !== "when-it-fits"
+    ),
+  };
 }
 
 // ─── Rules (the rule half lives in `rules-model.ts`) ─────────────

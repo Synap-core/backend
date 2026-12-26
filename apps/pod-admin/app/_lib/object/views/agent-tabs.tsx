@@ -462,18 +462,13 @@ function ReachList({
             reach === "always"
               ? ("every-turn" as const)
               : reach === "when-it-fits"
-                ? ("fits" as const)
+                ? ("when-it-fits" as const)
                 : null;
           return r.kind === "skill" ? (
             <SkillLine
               key={r.id}
               {...shared}
-              row={{
-                id: r.id,
-                name: r.name,
-                on: true,
-                reach: how && { how, when: null },
-              }}
+              row={{ id: r.id, name: r.name, delivery: how, when: null }}
               notes={notes}
               status={
                 status ??
@@ -497,7 +492,8 @@ function ReachList({
                 strength: r.strength ?? "guidance",
               }}
               skillOff={r.blockedBy === "skill-off"}
-              notes={[how === "fits" ? tk("reach.fits") : null, ...notes]}
+              delivery={how === "when-it-fits" ? how : null}
+              notes={notes}
               status={status}
             />
           );
@@ -530,14 +526,17 @@ export function PersonalityChip({
   p,
   onRemove,
   removeLabel,
+  readOnly = false,
 }: {
   p: PersonalityLike;
+  /** The reader may not open its page (a member): the chip, with no door. */
+  readOnly?: boolean;
   onRemove?: () => void;
   removeLabel?: string;
 }) {
   return (
     <DoorChip
-      href={personalityHref(p.slug)}
+      href={readOnly ? null : personalityHref(p.slug)}
       Icon={VenetianMask}
       label={p.name}
       onRemove={onRemove}
