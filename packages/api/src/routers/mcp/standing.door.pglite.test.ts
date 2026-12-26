@@ -163,8 +163,11 @@ vi.mock("./adapter.js", async (importOriginal) => ({
   }),
 }));
 
+import type { drizzle } from "drizzle-orm/pglite";
+import { readEvents, type EventsRead } from "@synap/database/read-events";
 import {
   apiKeys,
+  events,
   governanceRules,
   personalities,
   podMembers,
@@ -258,6 +261,7 @@ beforeAll(async () => {
     podMembers,
     projectMembers,
     spaceAccess,
+    events,
   ]) {
     await h.client!.exec(pgliteTableDdl(table));
   }
@@ -540,12 +544,17 @@ describe("delivery history", () => {
     await vi.waitFor(async () => expect(await history()).toHaveLength(1));
     const [row] = await history();
     expect(row).toMatchObject({
-      type: "standing.send.completed",
+      type: "standing.send.recorded",
       payload: {
         delivery: "log",
         agentUserId: OUTSIDE,
-        sessionId: SESSION,
-        data: { channel: "session-start", version: s.version },
+        // Never the row's session: a delivery is not the session's work.
+        sessionId: null,
+        data: {
+          channel: "session-start",
+          version: s.version,
+          sessionId: SESSION,
+        },
       },
     });
     const sent = s.rules as Array<{ id: string }>;
@@ -563,6 +572,26 @@ describe("delivery history", () => {
     await call("synap_start_session", { goal: "Ship it" });
     // The third send is recorded: the second, had it been, would be here too.
     await vi.waitFor(async () => expect(await history()).toHaveLength(2));
+  });
+
+  it("no general read returns a record; a read naming its type does", async () => {
+    await call("synap_start_session", { goal: "Ship it" });
+    await vi.waitFor(async () => expect(await history()).toHaveLength(1));
+    const [{ type }] = await history();
+    // The row its delivery appends, under the type the door owed.
+    await h.client!.query(
+      `insert into events (type, subject_id, subject_type, user_id, data)
+       values ($1, $2, 'standing', $3, '{}')`,
+      [type, OUTSIDE, PERSON]
+    );
+    const db = h.db as ReturnType<typeof drizzle>;
+    const read = (selector: { types?: string[] }) =>
+      readEvents(
+        { since: new Date(Date.now() - 60_000), ...selector } as EventsRead,
+        (ev) => db.select({ type: ev.c.type }).from(ev.from).where(ev.where)
+      );
+    expect(await read({})).toEqual([]);
+    expect(await read({ types: [type] })).toEqual([{ type }]);
   });
 
   it("a history write that fails still delivers the rules", async () => {
@@ -599,7 +628,7 @@ describe("delivery history", () => {
       );
       await vi.waitFor(async () => expect(await history()).toHaveLength(1));
       expect((await history())[0]).toMatchObject({
-        type: "skill.load.completed",
+        type: "skill.load.recorded",
         payload: {
           agentUserId: OUTSIDE,
           data: {

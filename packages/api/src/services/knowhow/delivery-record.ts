@@ -6,6 +6,11 @@
  * the revision of each skill. Owned by the person.
  * A resend that sends no words (`unchanged`, `deferred`) records nothing.
  *
+ * A record of its own reader (`OWN_READER_EVENT_TYPES`): no general read, list,
+ * live stream or pod sync returns it. Its session is in `data.sessionId` only,
+ * never the row's `session_id`: a delivery is not the agent's work, so it must
+ * not count as the session's activity or keep it alive (0549, 0550).
+ *
  * The owed delivery never sets `is_agent`, so a read does not spend the
  * agent's daily write ceiling.
  *
@@ -13,6 +18,10 @@
  */
 import { createLogger } from "@synap-core/core";
 import { db, inArray } from "@synap/database";
+import {
+  SKILL_LOAD_RECORD_TYPE,
+  STANDING_SENT_RECORD_TYPE,
+} from "@synap/database/read-events";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { skills, type AgentStandingChannel } from "@synap/database/schema";
 import {
@@ -73,10 +82,11 @@ export function recordStandingDelivery(
     const owed = await oweEvent(db, {
       subjectType: "standing",
       action: "send",
+      type: STANDING_SENT_RECORD_TYPE,
       subjectId: input.agentUserId,
       userId: input.personUserId,
       agentUserId: input.agentUserId,
-      sessionId: sessionId ?? null,
+      sessionId: null,
       data: {
         agentUserId: input.agentUserId,
         channel: input.channel,
@@ -110,10 +120,11 @@ export function recordSkillLoad(
     const owed = await oweEvent(db, {
       subjectType: "skill",
       action: "load",
+      type: SKILL_LOAD_RECORD_TYPE,
       subjectId: input.skillId,
       userId: input.personUserId,
       agentUserId: input.agentUserId ?? null,
-      sessionId: sessionId ?? null,
+      sessionId: null,
       data: {
         skillId: input.skillId,
         revision: input.revision,

@@ -32,11 +32,11 @@ import type { EventDefinition } from "./event-types.js";
 
 export const LoggedEventTypes = {
   STANDING_RULES_SENT: {
-    type: "standing.send.completed",
+    type: "standing.send.recorded",
     label: "Standing rules sent",
     domain: "Agents",
     description:
-      "An agent's standing rules were sent to it, each with its revision.",
+      "An agent's standing rules were sent to it, each with its revision. No list, search or sync returns it.",
     subject: { type: "standing", id: "the agent's user" },
     payload: P.StandingSentPayload,
     source: "pod",
@@ -45,11 +45,11 @@ export const LoggedEventTypes = {
     waitable: false,
   },
   SKILL_LOADED: {
-    type: "skill.load.completed",
+    type: "skill.load.recorded",
     label: "Skill loaded",
     domain: "Agents",
     description:
-      "A skill was loaded through synap_load_skill, at one revision.",
+      "A skill was loaded through synap_load_skill, at one revision. No list, search or sync returns it.",
     subject: { type: "skill", id: "the skill" },
     payload: P.SkillLoadedPayload,
     source: "pod",

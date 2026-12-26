@@ -58,6 +58,9 @@ export const EVENTS_EPOCH = new Date(0);
 export const GOAL_MOVE_RECORD_TYPE = "track.move.recorded";
 /** Who opened a skill to every space or undid it (`skill-opened-record.ts`). */
 export const SKILL_REACH_RECORD_TYPE = "skill.reach.recorded";
+/** One send of the standing rules, one skill load (`delivery-record.ts`). */
+export const STANDING_SENT_RECORD_TYPE = "standing.send.recorded";
+export const SKILL_LOAD_RECORD_TYPE = "skill.load.recorded";
 
 /**
  * Records the pod keeps for ONE reader of its own, in the log because they are
@@ -70,6 +73,8 @@ export const SKILL_REACH_RECORD_TYPE = "skill.reach.recorded";
 export const OWN_READER_EVENT_TYPES = [
   GOAL_MOVE_RECORD_TYPE,
   SKILL_REACH_RECORD_TYPE,
+  STANDING_SENT_RECORD_TYPE,
+  SKILL_LOAD_RECORD_TYPE,
 ] as const;
 
 /**
