@@ -882,6 +882,35 @@ const OPEN_QUESTION_CUES =
   "open question*|question*|unclear|to be confirmed|tbd|à voir|à confirmer|à clarifier|à définir|à creuser|we don['’]t know|we do not know|no idea|on ne sait pas|je ne sais pas";
 
 /**
+ * The records of `kept`'s section that would take its place, best first, as
+ * `recordsPastSectionLimit` ranks them: each is the one kept when every record
+ * before it is set aside. Empty for a record that rule does not limit. A
+ * section too short to give a record without signal still gives none. Pure.
+ */
+export function sectionRunnersUp(
+  records: Parameters<typeof recordsPastSectionLimit>[0],
+  body: string,
+  kept: number
+): number[] {
+  const first = recordsPastSectionLimit(records, body);
+  const aside = new Set([kept]);
+  const order: number[] = [];
+  for (;;) {
+    const past = recordsPastSectionLimit(
+      records.map((r, i) => (aside.has(i) ? { ...r, keep: false } : r)),
+      body
+    );
+    // Only the section of what was set aside can give a record back.
+    const next = records.findIndex(
+      (r, i) => r.keep && first.has(i) && !past.has(i) && !aside.has(i)
+    );
+    if (next < 0) return order;
+    order.push(next);
+    aside.add(next);
+  }
+}
+
+/**
  * What makes a passage a point of its own (round 27, founder default:
  * English and French word lists): a need, options or possible solutions, a
  * decision, an open question, a strategy point. Each matches whole words,
