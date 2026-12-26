@@ -47,6 +47,8 @@ export interface GridFrameCell {
   readonly ariaLabel: string;
   readonly content: ReactNode;
   readonly className?: string;
+  /** Nothing to open or change here: no pointer, no hover. */
+  readonly inert?: boolean;
 }
 
 export interface GridFrameProps<
@@ -260,8 +262,11 @@ export function GridFrame<R extends GridFrameRow, C extends GridFrameColumn>({
                       onWhy(row, column);
                     }}
                     className={[
-                      "h-10 cursor-pointer border-b border-l border-foreground/[0.06] px-3 text-left",
-                      "outline-none transition-colors hover:bg-foreground/[0.04]",
+                      "h-10 border-b border-l border-foreground/[0.06] px-3 text-left",
+                      "outline-none transition-colors",
+                      c.inert
+                        ? ""
+                        : "cursor-pointer hover:bg-foreground/[0.04]",
                       "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
                       row.isGroup ? "bg-content2" : "",
                       c.className ?? "",

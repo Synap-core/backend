@@ -55,4 +55,35 @@ mkdir -p "$OUT_DIR"
 } > "${OUT}.tmp"
 mv -f "${OUT}.tmp" "$OUT"
 
+# A UI lab (SYNAP_LAB_POD=1) also serves its three preview consoles, each at
+# preview-<n>.<DOMAIN> (compose services pod-admin-preview-<n>). Same shape as
+# the pod-admin blocks of the Caddyfile. No other pod gets these sites.
+LAB_OUT="${OUT_DIR}/lab-previews.caddy"
+lab_host="$(lower "${DOMAIN:-}")"
+if [ "${SYNAP_LAB_POD:-}" = 1 ] && is_host "$lab_host"; then
+    {
+        echo "# Written by caddy-entrypoint.sh at container start. Do not edit."
+        for n in 1 2 3; do
+            cat <<EOF
+preview-${n}.${lab_host}:80 {
+	import security_headers SAMEORIGIN
+	@cleartext_from_outside {
+		not remote_ip private_ranges
+		not path /.well-known/acme-challenge/*
+	}
+	redir @cleartext_from_outside https://{host}{uri} 308
+	reverse_proxy pod-admin-preview-${n}:3000
+}
+preview-${n}.${lab_host} {
+	reverse_proxy pod-admin-preview-${n}:3000
+	import security_headers SAMEORIGIN
+}
+EOF
+        done
+    } > "${LAB_OUT}.tmp"
+    mv -f "${LAB_OUT}.tmp" "$LAB_OUT"
+else
+    rm -f "$LAB_OUT"
+fi
+
 exec "$@"

@@ -31,7 +31,9 @@
  * a file: the document's own read floor (`loadReadableDocument`), its readable
  * form (`readableMarkdown`: every embed becomes its prose, so no `:::synap`
  * directive reaches the engine) sent as a `.md` to the Markdown route, then
- * the same steps 4-5, linked `derived_from` the document's entity. A document
+ * the same steps 4-5, linked `derived_from` the document's entity. An HTML page
+ * is sent as stored, as a `.html` to the HTML route: no pod read answers it
+ * there and no host hands it the reader's theme (`--synap-*` values). A document
  * with a RELEASE prints the release (not a newer draft) and records which one
  * (`sourceVersionId`, `releaseNumber`, and on the edge's metadata).
  *
@@ -265,8 +267,9 @@ export async function runPdfVerb(
 
 /**
  * `pdf.from_document` — one pod DOCUMENT printed as a new PDF file: its
- * readable Markdown, on the engine's Markdown route, linked `derived_from` the
- * document's entity and homed where the document is read.
+ * readable Markdown on the engine's Markdown route, or an HTML page on its
+ * HTML route, linked `derived_from` the document's entity and homed where the
+ * document is read.
  */
 export async function runPdfFromDocument(
   params: Record<string, unknown>,
@@ -279,22 +282,23 @@ export async function runPdfFromDocument(
 
   const source = await loadSourceDocument(ctx.userId, documentId);
   await assertMayKeepIn(ctx.userId, source.home);
-  const bytes = Buffer.from(source.markdown, "utf8");
+  const route = toPdfRouteFor(source.mimeType)!;
+  const bytes = Buffer.from(source.content, "utf8");
   // The engine reads its parts from storage; this document's readable form is
   // stored nowhere, so its one part is served from memory under a key that
   // names nothing in the pod's storage.
-  const key = `pdf-from-document/${documentId}.md`;
+  const key = `pdf-from-document/${documentId}.${route.extension}`;
   const result = await callStirling(
-    stirlingCallFor("pdf.from_document", { documentId }),
+    stirlingCallFor("pdf.from_document", { documentId }, route),
     [
       {
         storageKey: key,
-        filename: `${safeFileStem(baseName(source.title))}.md`,
-        contentType: "text/markdown",
+        filename: `${safeFileStem(baseName(source.title))}.${route.extension}`,
+        contentType: source.mimeType,
         size: bytes.length,
       },
     ],
-    { ...deps, storage: memoryPart(key, bytes, "text/markdown") }
+    { ...deps, storage: memoryPart(key, bytes, source.mimeType) }
   );
 
   return fileTheResult({
@@ -492,13 +496,14 @@ async function sourceHomes(ids: readonly string[]): Promise<(string | null)[]> {
 
 interface SourceDocument {
   title: string;
-  /** The readable Markdown the engine is sent. */
-  markdown: string;
+  /** What the engine is sent: the readable Markdown, or the page's HTML. */
+  content: string;
+  mimeType: "text/markdown" | "text/html";
   /** The document's entity (the `derived_from` target), when it has one. */
   entityId: string | null;
   /** Where its readers are decided (`sourceHomeOf`). */
   home: string | null;
-  /** Set when `markdown` is the document's RELEASE, not its live body. */
+  /** Set when `content` is the document's RELEASE, not its live body. */
   release?: SourceRelease;
 }
 
@@ -544,7 +549,8 @@ async function releaseBodyOf(
  * `documents.get` reads through (`loadReadableDocument`: owner, space member,
  * a share; a key's grant ANDed), so an unreadable document is refused here,
  * before anything is sent to the engine. Only a text document under the
- * markdown read bound (`readsAsMarkdown`) is parsed.
+ * markdown read bound (`readsAsMarkdown`) is parsed. An HTML page is never
+ * parsed here: it goes as stored, under the page door's own size cap.
  */
 async function loadSourceDocument(
   userId: string,
@@ -563,9 +569,10 @@ async function loadSourceDocument(
     );
   // A stored body that is not text is refused from the ROW, never downloaded.
   const mime = doc.mimeType?.trim().toLowerCase() ?? "";
+  const isPage = doc.type === "html";
   if (
     readOmitsStoredBody(doc) ||
-    (doc.type !== "markdown" && doc.type !== "text") ||
+    (doc.type !== "markdown" && doc.type !== "text" && !isPage) ||
     (mime !== "" && !isTextMediaType(mime))
   ) {
     throw notText();
@@ -589,11 +596,12 @@ async function loadSourceDocument(
     if (body?.kind === "external") throw notText();
   }
   // The one parse bound (`read-never-parses-unbounded-content`).
-  if (!readsAsMarkdown(doc, content)) throw notText();
+  if (!isPage && !readsAsMarkdown(doc, content)) throw notText();
 
   return {
     title,
-    markdown: printableMarkdown(content),
+    content: isPage ? content : printableMarkdown(content),
+    mimeType: isPage ? "text/html" : "text/markdown",
     ...(released ? { release: released.release } : {}),
     ...(await documentHolder(documentId, doc)),
   };
