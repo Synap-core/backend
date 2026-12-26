@@ -124,6 +124,7 @@ export * from "./utils/home-space-visibility.js";
 export * from "./utils/pod-membership.js";
 export * from "./utils/pod-role.js";
 export * from "./utils/place-answers.js";
+export * from "./utils/place-answers-write.js";
 export * from "./utils/invite-acceptance.js";
 export * from "./utils/user-visible-where.js";
 export * from "./utils/catalog-sync-stamps.js";
