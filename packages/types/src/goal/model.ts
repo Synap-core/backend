@@ -41,6 +41,7 @@ import {
   trackVerdictsFor,
   TRACK_COMMITMENT_MOVE_KEYS,
   TRACK_VERDICTS_NEEDING_REASON,
+  isPersonsOwnCheck,
   OUTSIDE_DECIDED_MEANINGS,
   type GoalCriterionClaim,
   type GoalCriterionServer,
@@ -380,6 +381,11 @@ export interface GoalCriterionRow extends Pick<
    */
   acceptWithSource: boolean;
   /**
+   * Offer "Accept…": the check is a person's own to answer and nobody claimed
+   * it (`isPersonsOwnCheck`). The judge's word answers it, a note or none.
+   */
+  acceptOwn: boolean;
+  /**
    * WHO WORKS IT: the open sessions serving this criterion, as the pod read
    * them (`GoalCriterionView.servedBy`, oldest first). `[]` = read, and
    * nobody is on it; `null` = not read (a write's fallback view, or a pod
@@ -471,6 +477,13 @@ export function goalCriterionRows(
     const raw = c.acceptanceState ?? null;
     const state = raw && !ACCEPTANCE_THE_MARK_SAYS.has(raw) ? raw : null;
     const servedBy = c.servedBy ? [...c.servedBy] : null;
+    // Nothing waits on the judge here, and it is not met: only then may they
+    // decide it themselves.
+    const unclaimed =
+      judge && c.mark !== "claimed" && c.mark !== "met" && c.mark !== null;
+    const outside = (OUTSIDE_DECIDED_MEANINGS as readonly string[]).includes(
+      c.meaning
+    );
     return {
       key: c.key,
       statement: c.statement,
@@ -492,12 +505,12 @@ export function goalCriterionRows(
           ? claimView(c.claim, locale)
           : null,
       judgeable: judge && c.mark === "claimed",
-      acceptWithSource:
-        judge &&
-        (OUTSIDE_DECIDED_MEANINGS as readonly string[]).includes(c.meaning) &&
-        c.mark !== "claimed" &&
-        c.mark !== "met" &&
-        c.mark !== null,
+      acceptWithSource: unclaimed && outside,
+      acceptOwn:
+        unclaimed &&
+        !outside &&
+        !isTrackClosed(goal) &&
+        isPersonsOwnCheck(c, goal.workKind),
       servedBy,
       servedByLabel: servedByLabel(servedBy, locale),
     };

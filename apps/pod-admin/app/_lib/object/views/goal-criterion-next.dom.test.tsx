@@ -374,6 +374,18 @@ describe("no playbook fits", () => {
     expect(host.textContent).toContain(en["goal.next.noneHuman"]);
   });
 
+  it("a check that is theirs to answer: Accept leads, a job is the quiet way", async () => {
+    h.read = reads([]);
+    const own = vi.fn();
+    show({ judgedByPerson: true, onAcceptOwn: own });
+    expect(host.textContent).toContain(en["goal.next.noneOwn"]);
+    expect(button(en["goal.next.startPlain"])).toBeTruthy();
+    expect(filled()).toBe(1);
+    await press("Accept…");
+    expect(own).toHaveBeenCalledOnce();
+    expect(h.creates).toEqual([]);
+  });
+
   it("an outside decision is recorded, not started", () => {
     h.read = reads([]);
     show({ onAcceptWithSource: () => {} });

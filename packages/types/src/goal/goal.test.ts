@@ -352,6 +352,29 @@ describe("Done when", () => {
     ).toBe(false);
   });
 
+  it("the judge may answer a person's own check nobody claimed; no other check, nobody else, no weekly or closed goal", () => {
+    const criteria = [
+      crit("own", "not_started"),
+      crit("worked", "under_way"),
+      crit("done", "met"),
+      crit("claimed", "claimed"),
+      crit("unread", null),
+      crit("outside", "not_started", { meaning: "decided_outside" }),
+      crit("ai", "not_started", { check: { kind: "judge" } }),
+      crit("count", "not_met", { check: { kind: "capability" } }),
+      crit("proof", "not_met", { check: { kind: "evidence" } }),
+    ];
+    const offered = (over: Partial<GoalLike>, viewer: GoalViewer) =>
+      goalCriterionRows(goal({ criteria, ...over }), viewer)
+        .filter((r) => r.acceptOwn)
+        .map((r) => r.key);
+    expect(offered({}, person(JUDGE))).toEqual(["own", "worked"]);
+    expect(offered({}, person(OWNER))).toEqual([]);
+    expect(offered({}, agent)).toEqual([]);
+    expect(offered({ workKind: "operation" }, person(JUDGE))).toEqual([]);
+    expect(offered({ status: "completed" }, person(JUDGE))).toEqual([]);
+  });
+
   it("an agent holding the judge id is still never offered a judgement (R9)", () => {
     const g = goal({
       participants: [part("p1", OWNER, "owner"), part("p2", AGENT, "judge")],

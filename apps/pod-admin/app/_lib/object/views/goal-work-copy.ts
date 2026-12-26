@@ -82,6 +82,8 @@ export const en = {
     "No playbook fits this check yet. A person judges it: start a job for it, and judge it there.",
   "goal.next.noneOutside":
     "No playbook fits this check. Someone outside decides it: record their answer.",
+  "goal.next.noneOwn":
+    "This check is yours to answer: accept it once it is true.",
   "goal.next.startPlain": "Start a job",
   "goal.next.startNamed": "Start {name}",
   "goal.next.failed": "The playbooks for this check couldn’t be loaded.",
@@ -166,6 +168,8 @@ export const fr: Catalog<typeof en> = {
     "Aucun playbook ne convient encore à ce critère. Une personne en juge : démarrez un travail, puis jugez-le là.",
   "goal.next.noneOutside":
     "Aucun playbook ne convient à ce critère. Quelqu’un d’extérieur en décide : notez sa réponse.",
+  "goal.next.noneOwn":
+    "C’est à vous de répondre à ce critère : acceptez-le quand c’est vrai.",
   "goal.next.startPlain": "Démarrer un travail",
   "goal.next.startNamed": "Démarrer {name}",
   "goal.next.failed": "Les playbooks de ce critère n’ont pas pu être chargés.",

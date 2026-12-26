@@ -1005,8 +1005,11 @@ function CriterionItem({
     [onStarting, key]
   );
   // The note the judge is writing: sending back (what should change) or
-  // accepting an outside decision (who or what decided it).
-  const [asking, setAsking] = useState<"send_back" | "source" | null>(null);
+  // accepting an outside decision (who or what decided it) or their own check
+  // (how they know, if they want to say).
+  const [asking, setAsking] = useState<"send_back" | "source" | "own" | null>(
+    null
+  );
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const run = async (decision: "accepted" | "changes_asked", text?: string) => {
@@ -1118,10 +1121,14 @@ function CriterionItem({
             onAcceptWithSource={
               row.acceptWithSource ? () => setAsking("source") : undefined
             }
+            onAcceptOwn={row.acceptOwn ? () => setAsking("own") : undefined}
           />
         </div>
       )}
-      {(row.judgeable || (row.acceptWithSource && !(work && open))) &&
+      {(row.judgeable ||
+        ((row.acceptWithSource || row.acceptOwn) &&
+          !steppedBack &&
+          !(work && open))) &&
         asking === null && (
           <div className="flex flex-wrap gap-2">
             {row.judgeable && (
@@ -1157,6 +1164,16 @@ function CriterionItem({
                 {GOAL_VIEW_COPY.acceptWithSource}
               </Button>
             )}
+            {row.acceptOwn && (
+              <Button
+                size="sm"
+                radius="md"
+                variant="flat"
+                onPress={() => setAsking("own")}
+              >
+                {GOAL_VIEW_COPY.acceptOwn}
+              </Button>
+            )}
           </div>
         )}
       {asking && (
@@ -1166,7 +1183,9 @@ function CriterionItem({
             label={
               asking === "send_back"
                 ? GOAL_VIEW_COPY.sendBackAsk
-                : GOAL_VIEW_COPY.sourceAsk
+                : asking === "own"
+                  ? GOAL_VIEW_COPY.acceptOwnAsk
+                  : GOAL_VIEW_COPY.sourceAsk
             }
             value={note}
             onValueChange={setNote}
@@ -1179,7 +1198,7 @@ function CriterionItem({
               {...(filled
                 ? { color: "primary" as const }
                 : { variant: "flat" as const })}
-              isDisabled={!note.trim()}
+              isDisabled={asking !== "own" && !note.trim()}
               isLoading={busy}
               onPress={() =>
                 void run(

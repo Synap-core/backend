@@ -89,6 +89,7 @@ export function CriterionNext({
   primary,
   onStarted,
   onAcceptWithSource,
+  onAcceptOwn,
   onAsking,
 }: {
   goalId: string;
@@ -102,6 +103,8 @@ export function CriterionNext({
   onStarted: (sessionId: string) => void;
   /** Its judge records an outside decision here (`row.acceptWithSource`). */
   onAcceptWithSource?: () => void;
+  /** Its judge answers their own check here (`row.acceptOwn`). */
+  onAcceptOwn?: () => void;
   /** Its start form opened or closed: the page keeps to that one job. */
   onAsking?: (open: boolean) => void;
 }) {
@@ -489,13 +492,25 @@ export function CriterionNext({
       {GOAL_VIEW_COPY.acceptWithSource}
     </Button>
   );
+  const own = onAcceptOwn && (
+    <Button
+      size="sm"
+      radius="md"
+      {...look(primary && !lead && !settled)}
+      onPress={onAcceptOwn}
+    >
+      {GOAL_VIEW_COPY.acceptOwn}
+    </Button>
+  );
   const none = source
     ? "goal.next.noneOutside"
-    : playbooks.length > 0
-      ? "goal.next.noneStarts"
-      : judgedByPerson
-        ? "goal.next.noneHuman"
-        : "goal.next.none";
+    : own && playbooks.length === 0
+      ? "goal.next.noneOwn"
+      : playbooks.length > 0
+        ? "goal.next.noneStarts"
+        : judgedByPerson
+          ? "goal.next.noneHuman"
+          : "goal.next.none";
   return (
     <div
       ref={box}
@@ -513,11 +528,12 @@ export function CriterionNext({
         )}
         {lead && !settled && act(lead, primary)}
         {source}
+        {own}
         {!lead && !source && !settled && (
           <Button
             size="sm"
             radius="md"
-            {...look(primary)}
+            {...look(primary && !own)}
             isLoading={pending}
             onPress={() => void startPlain()}
           >

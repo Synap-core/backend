@@ -118,6 +118,7 @@ import {
   type TrackStage,
   type TrackStageHistoryEntry,
   goalAcceptanceRefusal,
+  isPersonsOwnCheck,
   mayAcceptGoalCriterion,
   criterionMeaning,
   type GoalAcceptanceDecision,
@@ -3641,7 +3642,7 @@ export async function acceptGoalCriterion(input: {
   // What the judge may record depends on where the criterion stands NOW —
   // derived by the read every goal view uses (F14): accepting needs a claim,
   // or, for an outside party's decision, a note naming its source (stored on
-  // the acceptance).
+  // the acceptance), or a check that is the person's own to answer.
   const view = (await loadTrackGoalFacts([track], input.actor.userId))
     .get(track.id)
     ?.criteria.find((c) => c.key === criterion.key);
@@ -3665,6 +3666,7 @@ export async function acceptGoalCriterion(input: {
     mark: view.mark,
     meaning: view.meaning,
     note,
+    ownCheck: isPersonsOwnCheck(criterion, readTrackWorkKind(track.workKind)),
   });
   if (stand) throw new TRPCError({ code: "BAD_REQUEST", message: stand });
   const updated = await (

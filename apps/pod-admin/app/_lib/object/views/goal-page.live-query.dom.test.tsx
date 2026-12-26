@@ -36,6 +36,8 @@ const h = vi.hoisted(() => ({
   /** The read of that move fails; how many times it was asked again. */
   moveUnread: false,
   askedAgain: 0,
+  /** What the page wrote, by door. */
+  sent: [] as Array<{ path: string; input: unknown }>,
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -99,7 +101,13 @@ vi.mock("../../../../lib/trpc", () => {
       get: (_t, key) => {
         if (key === "useUtils") return () => door("utils");
         if (key === "useMutation")
-          return () => ({ isPending: false, mutateAsync: async () => ({}) });
+          return () => ({
+            isPending: false,
+            mutateAsync: async (input: unknown) => {
+              h.sent.push({ path, input });
+              return {};
+            },
+          });
         if (key === "useQuery" && path === "tracks.criterionPlaybooks") {
           // The page's OWN options: taking its `retry: false` away must show.
           return (_input: unknown, opts: object) =>
@@ -170,6 +178,7 @@ beforeEach(() => {
   h.movedAt = null;
   h.moveUnread = false;
   h.askedAgain = 0;
+  h.sent = [];
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -276,6 +285,40 @@ describe("a goal's page over the real React Query", () => {
     await settle(20);
     expect(host.querySelector("textarea")).toBeTruthy();
     expect(filled().map((b) => b.textContent)).toEqual(["Accept"]);
+  });
+
+  it("a check that is theirs to answer is accepted here, with a note or none, and no run", async () => {
+    const press = async (label: string, at = 0) => {
+      const b = [...host.querySelectorAll("button")].filter(
+        (x) => x.textContent === label
+      )[at]!;
+      await act(async () => b.click());
+      await settle(20);
+    };
+    h.criteria = [
+      { ...criterion("a", "not_started"), check: { kind: "judge" } },
+      criterion("b", "not_started"),
+      criterion("c", "not_met"),
+    ];
+    h.playbooks = { criterionKey: "a", subjectId: null, playbooks: [] };
+    await open();
+    // The AI's check has none; both of the person's have one, at rest.
+    const offers = () =>
+      [...host.querySelectorAll("button")].filter(
+        (b) => b.textContent === "Accept…"
+      ).length;
+    expect(offers()).toBe(2);
+    expect(filled()).toHaveLength(1);
+    await press("Accept…");
+    expect(host.textContent).toContain("How do you know? (optional)");
+    expect(filled()).toHaveLength(1);
+    await press("Accept");
+    expect(h.sent).toEqual([
+      {
+        path: "tracks.acceptCriterion",
+        input: { id: h.GOAL, criterionKey: "b", decision: "accepted" },
+      },
+    ]);
   });
 
   it("whether its move can be undone was not read: said, with Try again; never on a goal that did not move", async () => {
