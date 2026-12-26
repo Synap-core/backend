@@ -1,5 +1,5 @@
 /**
- * The answers of a pod or a space, read from the tables migration 0586 makes,
+ * The answers of a pod or a space, read from the tables migration 0589 makes,
  * and held to the one rule (`resolveAnswers`) over every mix of a pod's and a
  * space's row.
  */
@@ -20,10 +20,10 @@ import { drizzle } from "drizzle-orm/pglite";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { answerOf, placeAnswerIs, roleAnswerOf } from "./place-answers.js";
 
-const M0586 = readFileSync(
+const M0589 = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
-    "../../migrations/0586_place_answers.sql"
+    "../../migrations/0589_place_answers.sql"
   ),
   "utf8"
 );
@@ -58,8 +58,8 @@ const put = (
 beforeAll(async () => {
   await client.exec(`create table workspaces (id uuid primary key);
      create table things (name text not null, workspace_id uuid);`);
-  await client.exec(M0586);
-  await client.exec(M0586); // a second run changes nothing
+  await client.exec(M0589);
+  await client.exec(M0589); // a second run changes nothing
   await client.query(`insert into workspaces values ($1), ($2)`, [A, B]);
   await client.query(
     `insert into things values ('in A', $1), ('in B', $2), ('in none', null)`,
