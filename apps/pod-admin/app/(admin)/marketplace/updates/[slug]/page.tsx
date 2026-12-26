@@ -23,7 +23,14 @@ import { Button } from "@heroui/react";
 import { ChevronLeft, ChevronRight, CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { navHref } from "../../../../../lib/console-nav";
@@ -63,6 +70,7 @@ import { UpdateNotes } from "../_lib/update-notes";
 import { DataChangePreviewBlock } from "../_lib/data-change-preview";
 import { FieldCard } from "../_lib/field-card";
 import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
+import type { SetupAccount } from "@synap-core/types/package-updates";
 import { UpdateMark } from "../_lib/update-mark";
 import { packageUpdateHref } from "../_lib/updates-tab";
 import {
@@ -87,9 +95,9 @@ import {
   initialChoices,
   isWholePackage,
   nextAfter,
-  missingAccounts,
   nothingButSetup,
   onlyWaitsForSetup,
+  setupLeft,
   spacesToShow,
   queuePosition,
   readableVersion,
@@ -1015,29 +1023,35 @@ function SetupNeeds({
   t: TFunction<typeof en>;
   plan: PackageUpdatePlan;
 }) {
-  const missing = missingAccounts(plan);
-  if (plan.setup?.length && missing.length === 0) return t("setup.there");
-  if (missing.length === 0)
-    return `${t("setup.needs", { needs: plan.waitsForSetup!.join(", ") })}. ${t("setup.finish")}`;
+  const { missing, unchecked, others } = setupLeft(plan);
+  const doors = (accounts: SetupAccount[]) =>
+    accounts.map((account, i) => (
+      <Fragment key={account.key}>
+        {i > 0 && ", "}
+        <Link
+          href={setupHref(account)}
+          className="font-medium underline underline-offset-2"
+        >
+          {account.need}
+        </Link>
+      </Fragment>
+    ));
+  if (missing.length + unchecked.length + others.length === 0)
+    return t("setup.there");
   return (
     <>
-      {t("setup.waits")}{" "}
-      {missing.map((account, i) => (
-        <span key={account.key}>
-          {i > 0 && ", "}
-          <Link
-            href={setupHref(account)}
-            className="font-medium underline underline-offset-2"
-          >
-            {account.need}
-          </Link>
-        </span>
-      ))}
-      {/* One the pod knows no page for is still named. */}
-      {plan.waitsForSetup
-        ?.filter((need) => !plan.setup?.some((a) => a.need === need))
-        .map((need) => `, ${need}`)}
-      . {t("setup.finish")}
+      {missing.length + others.length > 0 && (
+        <>
+          {t("setup.waits")} {doors(missing)}
+          {missing.length > 0 && others.length > 0 && ", "}
+          {others.join(", ")}. {t("setup.finish")}{" "}
+        </>
+      )}
+      {unchecked.length > 0 && (
+        <>
+          {t("setup.unchecked")} {doors(unchecked)}.
+        </>
+      )}
     </>
   );
 }
@@ -1139,7 +1153,7 @@ function DecisionBar({
                   .join(" · ");
   // The next move is the setup, until the pod sees every account there.
   const toSetUp = onlyWaitsForSetup(plan)
-    ? missingAccounts(plan)[0]
+    ? setupLeft(plan).missing[0]
     : undefined;
   const primaryLabel =
     decision.primary === "keep"

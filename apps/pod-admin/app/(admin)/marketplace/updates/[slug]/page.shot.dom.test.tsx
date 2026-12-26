@@ -116,9 +116,19 @@ describe("an update's page, for a space that did not get all of it", () => {
     [
       "waits-not-checked",
       waits({ ...APIFY, ready: undefined as never }),
-      [door("apify")],
-      ["is there now"],
-      "Set up Apify",
+      [door("apify"), "The pod could not check whether this is there"],
+      ["is there now", "Waits for:", "Set up"],
+      "Update space",
+    ],
+    [
+      "waits-one-without-a-page",
+      {
+        ...waits({ ...APIFY, ready: true }),
+        waitsForSetup: ["Apify API token", "A key of your own"],
+      },
+      ["Waits for: A key of your own."],
+      [door("apify"), "is there now"],
+      "Update space",
     ],
     [
       "waits-an-edit-replaced",

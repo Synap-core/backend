@@ -637,13 +637,22 @@ export const onlyWaitsForSetup = (
   !packageHasUpdate(plan.installedVersion, plan.latestVersion);
 
 /**
- * Its accounts that are not there yet, as far as the pod could tell: the first
- * is the next move, on its add-on's own page. One it could not check counts as
- * missing, and its page says what is true.
+ * What it still waits for. `missing`: the pod looked, and it is not there; the
+ * first is the next move, on its add-on's own page. `unchecked`: the pod could
+ * not look, so it is not called missing. `others`: named, with no page known.
  */
-export const missingAccounts = (
-  plan: Pick<PackageUpdatePlan, "setup">
-): SetupAccount[] => (plan.setup ?? []).filter((a) => a.ready !== true);
+export function setupLeft(
+  plan: Pick<PackageUpdatePlan, "setup" | "waitsForSetup">
+): { missing: SetupAccount[]; unchecked: SetupAccount[]; others: string[] } {
+  const setup = plan.setup ?? [];
+  return {
+    missing: setup.filter((a) => a.ready === false),
+    unchecked: setup.filter((a) => a.ready === undefined),
+    others: (plan.waitsForSetup ?? []).filter(
+      (need) => !setup.some((a) => a.need === need)
+    ),
+  };
+}
 
 /** A space's box is drawn for a change, a box, or boxes that were not read. */
 export const spacesToShow = (plan: Pick<PackageUpdatePlan, "spaces">) =>

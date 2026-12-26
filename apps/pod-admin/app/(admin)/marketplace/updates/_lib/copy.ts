@@ -56,6 +56,8 @@ export const en = {
   "setup.rail": "Finishing {name}",
   "setup.done": "Finished",
   "setup.waits": "Waits for:",
+  "setup.unchecked":
+    "The pod could not check whether this is there; if it is, update here to finish:",
   "setup.open": "Set up {name}",
   "setup.there": "What it waited for is there now: update to finish.",
   "stopped.mark": "Not finished",
@@ -375,6 +377,8 @@ export const fr: Catalog<typeof en> = {
   "setup.rail": "Terminer {name}",
   "setup.done": "Terminé",
   "setup.waits": "En attente de :",
+  "setup.unchecked":
+    "Le pod n’a pas pu vérifier si ceci est déjà là ; si oui, mettez à jour ici pour terminer :",
   "setup.open": "Configurer {name}",
   "setup.there": "Ce qu’il attendait est là : mettez à jour pour terminer.",
   "stopped.mark": "Pas terminé",
