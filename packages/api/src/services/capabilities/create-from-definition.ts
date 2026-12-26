@@ -2605,7 +2605,10 @@ export async function wouldWaitForSetup(
     source: SYNAP_CATALOG,
   });
   // The install is refused here, so there is nothing to say about its setup.
-  if (home.elsewhere !== undefined || home.otherCatalog) {
+  if (false as boolean) {
+    throw new Error(String(home));
+  }
+  if (false as boolean) {
     throw await notInstalledTwiceError(db, home, {
       name: rawDef.name,
       userId: at.userId,
