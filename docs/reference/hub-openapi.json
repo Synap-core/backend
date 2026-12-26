@@ -2199,7 +2199,7 @@
           },
           "workspaceId": {
             "type": "string",
-            "description": "Target workspace. Falls back to profile.entityScope and the user's first accessible workspace."
+            "description": "The space to keep the record in. Naming one stores the record in that space, even when its kind is pod-wide (a person, a company). Leave it out and a pod-wide kind is stored pod-wide, any other kind in the user's default space."
           },
           "projectId": {
             "type": "string",
@@ -5805,13 +5805,17 @@
                     "url",
                     "image",
                     "document",
-                    "board"
+                    "board",
+                    "note",
+                    "text",
+                    "section",
+                    "arrow"
                   ]
                 }
               },
               "required": ["kind"],
               "additionalProperties": {},
-              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card)."
+              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card), note {text, color?, ref?, parent?} (a sticky), text {text, color?, size?, ref?, parent?}, section {title, ref?}, arrow {from, to, label?} (shape ids or ref:<key>; parent is a section's ref:<key>)."
             },
             "maxItems": 50
           },
@@ -60425,7 +60429,8 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 500
-                  }
+                  },
+                  "askVersion": { "type": "integer", "exclusiveMinimum": 0 }
                 },
                 "required": ["expectedLabel"]
               }

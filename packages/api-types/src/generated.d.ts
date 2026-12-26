@@ -14998,6 +14998,8 @@ export interface ProposalReviewGraph {
 		sessionId?: string;
 		/** Recorded as this session's output (in-graph ref or existing id). */
 		sessionRef?: string;
+		/** Where it goes and who reads it (`planDocumentHomeLine`). */
+		storedIn?: string;
 		title: string;
 	}>;
 	/**
@@ -15858,6 +15860,19 @@ export interface CompositeCreateDocumentOp {
 	sessionId?: string;
 	/** The declared output slot of that session this document claims (as `synap_create_document`). */
 	expectedLabel?: string;
+	/**
+	 * Where an agent's document of a named session goes when the plan names no
+	 * space. Set by the pod at propose/revise time, shown on the card, and what
+	 * the approval applies.
+	 */
+	home?: PlanDocumentHome;
+}
+/** The space a plan's document goes to; none = the person alone reads it. */
+export interface PlanDocumentHome {
+	workspaceId: string | null;
+	/** The space's name, and whether everyone on the pod reads what it holds. */
+	space?: string;
+	openToPod?: boolean;
 }
 /** The pod's evidence verdict on a `create_project` step, stamped at propose/revise time. */
 export interface PlanProjectEvidence {
@@ -26810,6 +26825,11 @@ export interface SubmitCaptureGraphResult {
 	 * refused (D3.2). Omitted when nothing is missing (`clear`).
 	 */
 	requiredLinks?: RequiredLinkCheck;
+	/** Where each document of a named session goes, by its `ref`. */
+	documentHomes?: Array<{
+		ref: string;
+		said: string;
+	}>;
 	/**
 	 * One sentence per item refused onto an open near-twin (`nearTwinWarnings`,
 	 * founder decision a74280cf), one per record an item may be the same as
@@ -27016,7 +27036,9 @@ export type MoveStatusResult = ApplyStatusMoveResult | {
 	reason: string;
 	status: "denied";
 } | {
-	code: "HOLD_INVALID" | "HOLD_NOT_A_PAUSE" | "HOLD_REQUIRED" | "NOT_FOUND" | "NOT_THE_LIFECYCLE" | "NO_LIFECYCLE" | "OCCURRED_AT_INVALID" | "ROLE_NOT_ATTACHED" | "STAGE_GATE" | "UNKNOWN_OPTION";
+	code: "HOLD_INVALID" | "HOLD_NOT_A_PAUSE" | "HOLD_REQUIRED" | "NOT_FOUND" | "NOT_THE_LIFECYCLE" | "NO_LIFECYCLE" | "OCCURRED_AT_INVALID" | "ROLE_NOT_ATTACHED" | "STAGE_GATE" | "UNKNOWN_OPTION"
+	/** The mover may read the thing, not change it: `reason` says who may. */
+	 | "READ_ONLY";
 	reason: string;
 	/** STAGE_GATE: the session whose stage gate refused or held the move. */
 	sessionId?: string;
@@ -55541,6 +55563,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				answerFor?: {
 					askFingerprint: string;
+					askVersion?: number | undefined;
 					expectedLabel: string;
 					sessionId: string;
 				} | undefined;
@@ -56766,6 +56789,22 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[];
 				};
 			}>;
+			preview: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					documentId: string;
+					versionId?: string | undefined;
+				};
+				meta: object;
+				output: {
+					current: boolean;
+					dataUrl: null;
+					previewId: null;
+				} | {
+					current: boolean;
+					dataUrl: string;
+					previewId: string;
+				};
+			}>;
 			promote: import("@trpc/server").TRPCMutationProcedure<{
 				input: {
 					documentId: string;
@@ -57022,6 +57061,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				facetProfileId?: string | undefined;
 				facetSlug?: string | undefined;
 				filters?: unknown[] | undefined;
+				forRunHere?: boolean | undefined;
 				globalOnly?: boolean | undefined;
 				includeDescendants?: boolean | undefined;
 				includeNever?: boolean | undefined;
@@ -57454,6 +57494,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				facetProfileId?: string | undefined;
 				facetSlug?: string | undefined;
 				filters?: unknown[] | undefined;
+				forRunHere?: boolean | undefined;
 				globalOnly?: boolean | undefined;
 				includeDescendants?: boolean | undefined;
 				includeFacets?: boolean | undefined;
@@ -58942,6 +58983,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		askAboutSlot: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				askFingerprint?: string | undefined;
+				askVersion?: number | undefined;
 				expectedLabel: string;
 				note?: string | undefined;
 				sessionId: string;
@@ -59040,6 +59082,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		attestOutput: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				askFingerprint?: string | undefined;
+				askVersion?: number | undefined;
 				expectedLabel: string;
 				sessionId: string;
 			};
@@ -60916,6 +60959,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		unblockOutput: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				askVersion?: number | undefined;
 				expectedLabel: string;
 				sessionId: string;
 			};

@@ -52,7 +52,9 @@ function ruleFor(table: object, userId: string): SQL | undefined {
 
 /**
  * The document read floor as SQL, correlated to `documentId` — true exactly
- * when `loadReadableDocument(userId, documentId)` would return the row.
+ * when `loadReadableDocument(userId, documentId)` would return the row, but for
+ * a session's report opened through its session: that one's conversation is the
+ * session's own room.
  */
 export function documentReadableWhere(
   userId: string,

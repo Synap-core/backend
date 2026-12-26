@@ -87,8 +87,7 @@ async function readOp(
   op: MeasureOp,
   p: Params,
   lens: { userId: string; workspaceId: string | null },
-  /** {@link MeasureOptions.boardDays}. */
-  boardDays?: number
+  { boardDays, notBefore }: MeasureOptions = {}
 ): Promise<unknown> {
   const callerCtx = {
     db,
@@ -131,12 +130,15 @@ async function readOp(
         workedBy: bool(p.workedBy),
         workspaceId: ws,
       });
-      if (boardDays) {
-        // Past the procedure's cap on a window: the same read, called itself.
+      if (boardDays || notBefore) {
+        // What the procedure does not take: the same read, called itself.
         const { boardInput, readBoard } = await import("../lifecycle/board.js");
+        const parsed = boardInput.parse(input);
         return readBoard(
-          { ...boardInput.parse(input), window: { days: boardDays } },
-          { userId: lens.userId, workspaceId: null }
+          boardDays ? { ...parsed, window: { days: boardDays } } : parsed,
+          { userId: lens.userId, workspaceId: null },
+          undefined,
+          notBefore
         );
       }
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
@@ -185,6 +187,12 @@ export interface MeasureOptions {
    * input.
    */
   boardDays?: number;
+  /**
+   * `lifecycle.board`: a done/lost column counts nothing that entered it
+   * before this moment, whatever the window. The pod's own first count sets
+   * it (`tracks/goal-first-count.ts`), never a wire input.
+   */
+  notBefore?: Date;
 }
 
 /**
@@ -215,7 +223,7 @@ export async function runMeasureCheck(
       userId: ctx.userId,
       workspaceId: ctx.workspaceId,
     },
-    opts.boardDays
+    opts
   );
   const measured = measureValue(spec.op, answer, params);
   if ("reason" in measured) throw new NotMeasurable(measured.reason);

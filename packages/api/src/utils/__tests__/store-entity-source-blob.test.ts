@@ -94,7 +94,12 @@ import {
  */
 function makeDb(
   returning: Array<{ id: string }>,
-  docRow: { id: string; userId: string; storageKey: string | null } | null = {
+  docRow: {
+    id: string;
+    userId: string;
+    storageKey: string | null;
+    metadata?: Record<string, unknown>;
+  } | null = {
     id: "doc-1",
     userId: "u1",
     storageKey: "users/u1/entity/e1.wav",
@@ -495,6 +500,21 @@ describe("cross-tenant refusal", () => {
     expect(storageDeleteMock).not.toHaveBeenCalledWith(
       "users/victim/secret.pdf"
     );
+  });
+
+  it("discard deletes the page pictures with the body", async () => {
+    const { db } = makeDb([], {
+      id: "doc-1",
+      userId: "u1",
+      storageKey: "users/u1/entity/page.html",
+      metadata: { pagePreviews: { "sha256:a": { key: "preview-obj" } } },
+    });
+    await discardSourceBlob({
+      database: db,
+      userId: "u1",
+      staged: { documentId: "doc-1", storageKey: "ignored" },
+    });
+    expect(storageDeleteMock).toHaveBeenCalledWith("preview-obj");
   });
 
   it("a system scan (userId null) deletes as the document's OWN owner", async () => {

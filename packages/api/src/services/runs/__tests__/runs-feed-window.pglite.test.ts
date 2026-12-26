@@ -218,8 +218,8 @@ describe("runs feed window", () => {
     // the one a cursor-anchored floor used to move the events window under.
     await h.client!.query(
       `insert into proposals (id, proposal_type, target_type, target_id, status,
-         correlation_id, session_id, workspace_id, project_id, created_at, reviewed_at, data)
-       values ($1,'capability.run','capability','t','approved',$2,null,null,null,$3,$3,$4::jsonb)`,
+         correlation_id, session_id, workspace_id, project_id, created_at, reviewed_at, data, created_by)
+       values ($1,'capability.run','capability','t','approved',$2,null,null,null,$3,$3,$4::jsonb,'${USER}')`,
       [
         P50,
         randomUUID(),

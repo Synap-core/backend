@@ -21,7 +21,12 @@ import { profiles } from "../schema/profiles.js";
 import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { CONVERSION_MANIFEST } from "./manifest.js";
 import { selectManifestOps } from "./select.js";
-import { pendingTemplateDataChanges } from "./data-changes.js";
+import {
+  dataChangeConsent,
+  holdsTemplateStamp,
+  pendingTemplateDataChanges,
+} from "./data-changes.js";
+import { entityFacets } from "../schema/entity-facets.js";
 
 // ─── postgres.js-shaped `Sql` shim over PGlite ───────────────────────────────
 // Same contract as engine.integration.test.ts / dedupe-field-plan.pglite.test.ts.
@@ -85,6 +90,7 @@ const SCHEMA = `
 ${pgliteTableDdl(profiles)}
 ${pgliteTableDdl(events)}
 ${pgliteTableDdl(entities)}
+${pgliteTableDdl(entityFacets)}
 `;
 
 const OP_KEY = "w2b.reconcile.question";
@@ -117,7 +123,7 @@ beforeAll(async () => {
 }, 120_000);
 beforeEach(async () => {
   await db.exec(
-    `DROP TABLE IF EXISTS "_conversions"; TRUNCATE entities, events;`
+    `DROP TABLE IF EXISTS "_conversions"; TRUNCATE entities, events, entity_facets;`
   );
 });
 afterAll(async () => {
@@ -171,7 +177,8 @@ describe("w2b.reconcile.question leaves a template's own seeds alone", () => {
     const seed = await question();
     const mine = await question({ marker: false, by: "human" });
     const markerOnly = await question({ by: "human" });
-    expect((await ask())?.affected).toBe(2);
+    // An update does not ask for it; the operator's run still counts it.
+    expect(await ask()).toBeUndefined();
     const run = await runConversions(sql, ops(), OPERATOR);
     expect(run.results[0].counts).toMatchObject({ entitiesRescoped: 2 });
     expect(await wsOf(seed)).toBe(SPACE);
@@ -195,5 +202,120 @@ describe("w2b.reconcile.question leaves a template's own seeds alone", () => {
     await question({ marker: false, by: "human" });
     const boot = await runConversions(sql, ops(), BOOT);
     expect(boot.results[0].status).toBe("deferred");
+  });
+});
+
+/** The types that take a record, or a role it wears, out of its space. */
+const TAKES_OUT = ["reconcileEntityScope", "reconcileFacetScope"];
+
+describe("an update and a start leave existing records where they are", () => {
+  const profile = async (slug: string, role = false) =>
+    (
+      await q(
+        `INSERT INTO profiles (slug, entity_scope, scope, profile_kind)
+         VALUES ($1, 'pod', 'system', $2) RETURNING id`,
+        [slug, role ? "role" : "kind"]
+      )
+    )[0].id as string;
+  /** A person or a company somebody made in SPACE, wearing a role there. */
+  const inSpace = async (profileId: string, roleId: string) => {
+    const [e] = await q(
+      `INSERT INTO entities (profile_id, workspace_id, created_by_kind, properties)
+       VALUES ($1, $2, 'human', '{}'::jsonb) RETURNING id`,
+      [profileId, SPACE]
+    );
+    await q(
+      `INSERT INTO entity_facets (entity_id, profile_id, workspace_id) VALUES ($1, $2, $3)`,
+      [e.id, roleId, SPACE]
+    );
+    return e.id as string;
+  };
+  const places = async () => [
+    ...(await q(`SELECT workspace_id FROM entities`)),
+    ...(await q(`SELECT workspace_id FROM entity_facets`)),
+  ];
+  const ledger = () => q(`SELECT op_key FROM "_conversions"`);
+
+  let KINDS: string[];
+  let ROLE: string;
+  beforeAll(async () => {
+    KINDS = [
+      await profile("person"),
+      await profile("company"),
+      await profile("campaign"),
+    ];
+    ROLE = await profile("client", true);
+  });
+  beforeEach(async () => {
+    for (const kind of KINDS) await inSpace(kind, ROLE);
+  });
+
+  const SLUGS = ["person", "company", "campaign", "client"];
+
+  it("the operator's run would move them: the records are really of that sort", async () => {
+    const run = await runConversions(
+      sql,
+      selectManifestOps(CONVERSION_MANIFEST, [
+        "w4.reconcile-entity-scope",
+        "w2b.reconcile-facet-scope.shared-roles",
+      ]),
+      DRY
+    );
+    expect(run.results.map((r) => r.counts)).toMatchObject([
+      { entitiesRescoped: 3 },
+      { facetsRescoped: 3 },
+    ]);
+  });
+
+  it("an update asks for none of it, needs no yes, and its version is not held", async () => {
+    const takesOut = {
+      ...CONVERSION_MANIFEST,
+      ops: CONVERSION_MANIFEST.ops.filter((o) => TAKES_OUT.includes(o.op)),
+    };
+    const pending = await pendingTemplateDataChanges(sql, SLUGS, takesOut);
+    expect(pending).toEqual([]);
+    // A client that still agrees to an old key runs nothing.
+    expect(dataChangeConsent(pending, ["w2b.reconcile.person"])).toMatchObject({
+      ok: true,
+      toRun: [],
+    });
+    expect(holdsTemplateStamp(pending)).toBe(false);
+    expect(await ledger()).toEqual([]);
+    for (const p of await places()) expect(p.workspace_id).toBe(SPACE);
+  });
+
+  it("another kind of change is still asked for", async () => {
+    await q(
+      `UPDATE entities SET properties = '{"old":"a"}'::jsonb WHERE profile_id = $1`,
+      [KINDS[0]]
+    );
+    const rename = {
+      op: "renamePropertyKey",
+      opKey: "t.rename",
+      slug: "person",
+      sourceKey: "old",
+      targetKey: "new",
+    };
+    const pending = await pendingTemplateDataChanges(sql, SLUGS, {
+      ...CONVERSION_MANIFEST,
+      ops: [
+        ...CONVERSION_MANIFEST.ops.filter((o) => TAKES_OUT.includes(o.op)),
+        rename,
+      ],
+    } as never);
+    expect(pending.map((c) => c.opKey)).toEqual(["t.rename"]);
+    expect(dataChangeConsent(pending, undefined).ok).toBe(false);
+  });
+
+  it("a start on a pod that recorded none of them leaves them too", async () => {
+    const ops = CONVERSION_MANIFEST.ops.filter((o) => TAKES_OUT.includes(o.op));
+    expect(ops.length).toBeGreaterThan(11);
+    const boot = await runConversions(
+      sql,
+      { ...CONVERSION_MANIFEST, ops },
+      BOOT
+    );
+    expect(boot.results.filter((r) => r.status !== "deferred")).toEqual([]);
+    for (const p of await places()) expect(p.workspace_id).toBe(SPACE);
   });
 });

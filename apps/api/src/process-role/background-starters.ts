@@ -471,6 +471,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // Any content save (a person's autosave, a restore, an approval): re-check
       // which embeds will not render, stamped with the revision it checked.
       api.registerDocumentDiagnosticsReactor();
+      // An html page created: queue its small picture (updates are heard by
+      // the after-save reactor above).
+      api.registerPagePreviewHook();
       // Any entity create/update (applied, never proposed): copy the external
       // images it names into the pod — off the request path.
       api.registerEntityMediaCopyReactor();
