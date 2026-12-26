@@ -199,16 +199,17 @@ export function registerCapabilityCredentialExecutors(): void {
   // /capabilities/:id/credentials`). The request holds no key: a person adds it
   // on the request, and approving writes it through the same service door as
   // their own call, as them.
-  for (const key of [
-    "capability/add_credential",
-    "capability/update_credential",
-  ]) {
-    registerProposalExecutor({
-      key,
-      widensCredential: true,
-      execute: applyCredentialRequest,
-    });
-  }
+  // Two literal keys: `credential-writes-are-floored` reads them from source.
+  registerProposalExecutor({
+    key: "capability/add_credential",
+    widensCredential: true,
+    execute: applyCredentialRequest,
+  });
+  registerProposalExecutor({
+    key: "capability/update_credential",
+    widensCredential: true,
+    execute: applyCredentialRequest,
+  });
 
   // ── capability/delete_credential ───────────────────────────────────────────
   // An agent asked to remove a credential (`DELETE

@@ -13,29 +13,50 @@ import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
   process.env.VAULT_SERVER_KEY = "ab".repeat(32);
-  return {
+  const state = {
     client: null as null | {
       exec: (sql: string) => Promise<unknown>;
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
-    applied: [] as string[],
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        const db = drizzle(client, { schema: schema as never });
+        (db as unknown as { transaction: unknown }).transaction = async (
+          fn: (tx: unknown) => Promise<unknown>
+        ) => fn(db);
+        state.db = db;
+      }
+      return state.db;
+    },
+    // The gate's reads inside @synap/database import `db` from its client
+    // module, not from the package entry: route that onto the same PGlite.
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
     vaultCreates: [] as Array<Record<string, unknown>>,
   };
+  return state;
 });
 
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  const schema = await import("@synap/database/schema");
-  const { PGlite } = await import("@electric-sql/pglite");
-  const { drizzle } = await import("drizzle-orm/pglite");
-  const client = new PGlite();
-  h.client = client as unknown as typeof h.client;
-  const db = drizzle(client, { schema: schema as never });
-  h.db = db;
-  (db as unknown as { transaction: unknown }).transaction = async (
-    fn: (tx: unknown) => Promise<unknown>
-  ) => fn(db);
+  const db = await h.init();
   return { ...actual, db, getDb: async () => db };
 });
 
