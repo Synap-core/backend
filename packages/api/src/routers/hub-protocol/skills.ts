@@ -80,13 +80,30 @@ export const skillsRouter = router({
       // and run there. Every page is read, so dropping it after the page
       // cannot cost another row its place.
       const PAGE = 100;
+      const { workspaceId } = input;
+      const generatedSkill = async () =>
+        workspaceId && input.approved === true && input.status === "active"
+          ? readHowWeWorkHere(
+              {
+                userId: input.userId,
+                agentUserId: ctx.agentUserId ?? null,
+                isHubProtocol: true,
+              },
+              workspaceId,
+              // The IS races the WHOLE skills read (this door's paged queries
+              // and this wait) against 5 s (`SKILL_FETCH_TIMEOUT_MS`,
+              // dynamic-skill-loader.ts): a slow derivation must cost only this
+              // skill ("could not be read"), never every skill of the turn.
+              { timeoutMs: GENERATED_SKILL_WAIT_MS }
+            )
+          : null;
       type Row = {
         kind: string | null;
         createdAt: Date | string;
         [k: string]: unknown;
       };
-      const rows: Row[] = [];
-      for (const kind of ["code", "instruction"] as const) {
+      const readKind = async (kind: "code" | "instruction"): Promise<Row[]> => {
+        const rows: Row[] = [];
         for (let offset = 0; ; offset += PAGE) {
           const { skills: page } = await caller.list({
             workspaceId: input.workspaceId,
@@ -102,11 +119,18 @@ export const skillsRouter = router({
                 r.executionMode !== "box"
             )
           );
-          if (page.length < PAGE) break;
+          if (page.length < PAGE) return rows;
         }
-      }
+      };
+      // THE GENERATED ALWAYS-ON SKILL is read beside the two kinds (it never
+      // rejects, `readHowWeWorkHere`): every AI turn waits for this door.
+      const [code, instruction, how] = await Promise.all([
+        readKind("code"),
+        readKind("instruction"),
+        generatedSkill(),
+      ]);
       // One list, newest first — the order the single query used to return.
-      const sorted = rows.sort(
+      const sorted = [...code, ...instruction].sort(
         (a: Row, b: Row) =>
           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
@@ -117,50 +141,31 @@ export const skillsRouter = router({
       // space works is appended HERE: derived from the space's declarations at
       // read time, never stored, never in a listing a person edits (only this
       // IS-only door adds it). `autoLoad` puts it in the IS's core tier.
-      if (
-        input.workspaceId &&
-        input.approved === true &&
-        input.status === "active"
-      ) {
-        const how = await readHowWeWorkHere(
-          {
-            userId: input.userId,
-            agentUserId: ctx.agentUserId ?? null,
-            isHubProtocol: true,
+      if (how && input.workspaceId) {
+        const at = new Date().toISOString();
+        sorted.push({
+          id: `generated:${how.slug}:${input.workspaceId}`,
+          slug: how.slug,
+          userId: input.userId,
+          workspaceId: input.workspaceId,
+          kind: "instruction",
+          name: how.name,
+          description: how.description,
+          body: how.body,
+          code: "",
+          category: "context",
+          executionMode: "sync",
+          timeoutSeconds: 0,
+          status: "active",
+          approved: true,
+          metadata: {
+            skillType: "instruction",
+            autoLoad: true,
+            generated: true,
           },
-          input.workspaceId,
-          // The IS races the WHOLE skills read (this door's two paged queries
-          // and this wait) against 5 s (`SKILL_FETCH_TIMEOUT_MS`,
-          // dynamic-skill-loader.ts): a slow derivation must cost only this
-          // skill ("could not be read"), never every skill of the turn.
-          { timeoutMs: GENERATED_SKILL_WAIT_MS }
-        );
-        if (how) {
-          const at = new Date().toISOString();
-          sorted.push({
-            id: `generated:${how.slug}:${input.workspaceId}`,
-            slug: how.slug,
-            userId: input.userId,
-            workspaceId: input.workspaceId,
-            kind: "instruction",
-            name: how.name,
-            description: how.description,
-            body: how.body,
-            code: "",
-            category: "context",
-            executionMode: "sync",
-            timeoutSeconds: 0,
-            status: "active",
-            approved: true,
-            metadata: {
-              skillType: "instruction",
-              autoLoad: true,
-              generated: true,
-            },
-            createdAt: at,
-            updatedAt: at,
-          });
-        }
+          createdAt: at,
+          updatedAt: at,
+        });
       }
       // Every page was read, so dropping a row the grant does not reach here
       // cannot cost another row its place (as the box filter above).
