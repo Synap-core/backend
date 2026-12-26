@@ -77,6 +77,11 @@ export const packageUpdateHandlers = {
         "CANNOT_COMPARE",
         `"${slug}" cannot be compared with the catalog: ${pkg.reason ?? "no reason recorded"}`
       );
+    if (pkg.hasUpdate === false && pkg.waitsForSetup)
+      return refused(
+        "ALREADY_CURRENT",
+        `"${slug}" has no update: all of it is here but what waits for the person's setup (${pkg.waitsForSetup.join("; ")}). They set it up, then finish it on pod admin.`
+      );
     if (pkg.hasUpdate === false)
       return refused(
         "ALREADY_CURRENT",

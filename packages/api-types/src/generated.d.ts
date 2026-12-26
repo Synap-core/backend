@@ -5909,6 +5909,11 @@ export interface TemplatePackNotAdded {
 	/** Who ran that apply: the items were worded for them, and name things. */
 	by: string;
 	items: TemplatePackNotAddedItem[];
+	/**
+	 * The version that apply brought, when all it could not add waits on the
+	 * person's setup. Gone once another apply starts.
+	 */
+	setupFor?: string;
 }
 export interface TemplatePackNotAddedItem {
 	/** The item's own name; absent when the reason speaks for the whole. */
@@ -17497,6 +17502,12 @@ export interface PackageStanding {
 	/** An extension switched off wherever it is installed: never an update. */
 	off?: true;
 	reason?: string;
+	/**
+	 * A space has all of this version but what waits on its person (a key, an
+	 * account), one line each. Not an update; accepting it finishes the space
+	 * once that is set up.
+	 */
+	waitsForSetup?: string[];
 }
 /** Who may accept a space's update when no pod admin may. */
 export type PackageUpdateWaitsFor = "nobody" | "owner";
@@ -17538,6 +17549,26 @@ export interface SpaceToName {
 		slug: string;
 	}>;
 }
+/** An account a space waits for, and the add-on whose page takes it. */
+export interface SetupAccount {
+	/** The add-on's catalog key. */
+	key: string;
+	/** Its name ("Apify"). */
+	name: string;
+	/** What it asks for, as the person says it ("Apify API token"). */
+	need: string;
+	/** It is there now. Absent = the pod could not check. */
+	ready?: boolean;
+}
+/** A space that has all of a template but what waits on its person's setup. */
+export interface SpaceToSetUp {
+	workspaceId: string;
+	name: string;
+	/** The template, or the extension: its page finishes the space. */
+	slug: string;
+	/** What it waits for, as the person says it ("Apify API token"). */
+	needs: string[];
+}
 /**
  * What a private space's update brings to every space: a pod admin's half of
  * it. Never says which space.
@@ -17574,6 +17605,11 @@ export interface PackageUpdateList {
 	 * (`packageUpdates.nameTemplate`). Absent = none, or the pod's own read.
 	 */
 	spacesToName?: SpaceToName[];
+	/**
+	 * Spaces that wait only for a key or an account, for a pod admin who is in
+	 * them. Not updates, and in no count. Absent = none, or the pod's own read.
+	 */
+	spacesToSetUp?: SpaceToSetUp[];
 	/**
 	 * How many more items have a new version but are not this person's to
 	 * update: in a private space, or somebody's own. Only their number is told.
@@ -17818,6 +17854,10 @@ export interface PackageUpdatePlan {
 	 * are missing by name); with `forAdmin`, why one both answered did not.
 	 */
 	unfinished?: string;
+	/** What a space of it still waits for: a key, an account, by its name. */
+	waitsForSetup?: string[];
+	/** The same by add-on, where the pod knows it: where to set each one up. */
+	setup?: SetupAccount[];
 	/**
 	 * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
 	 * `catalog` when the pod's edit is already inside the catalog's text,
@@ -45688,6 +45728,11 @@ export interface MarketplacePreflight extends MarketInstallSummary {
 	blockers: string[];
 	/** Template only: the write-free workspace plan (profiles, links, views). */
 	report: WorkspacePreflightReport | null;
+	/**
+	 * template: its capabilities that need the person's own key or account, by
+	 * name. They stop nothing: the rest is added, and they wait. Absent = none.
+	 */
+	needsAccounts?: string[];
 	/** Template only: the install order, each part and what it would do. */
 	plan: PlanMember[];
 	/** What the package brings: code, network reach, connectors. */

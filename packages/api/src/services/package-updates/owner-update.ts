@@ -57,6 +57,7 @@ import {
   answerFor,
   readHalves,
   recordHalf,
+  tellAnew,
   UPDATE_LOCK,
   type AdminAnswer,
   type AdminHalf,
@@ -81,6 +82,7 @@ import { templateApplyWarningFor } from "../template-health.js";
 import { presentOwners } from "./space-writers.js";
 import {
   asChoiceFor,
+  isAcceptable,
   listSpacePackages,
   type InstalledPackage,
 } from "./standing.js";
@@ -239,9 +241,12 @@ export async function getOwnSpaceUpdatePlan(
     pkg.latestVersion ?? ""
   );
   const admin = said.admin && answerFor(said.admin, half);
-  // Both answered and still here: why, for the one whose space it is.
+  // Both answered and still here: why, for the one whose space it is. One that
+  // only waits for their setup says that instead (`waitsForSetup`).
   const unfinished =
-    admin && !said.owner ? await whyUnfinished(input.workspaceId) : null;
+    admin && !said.owner && !plan.waitsForSetup
+      ? await whyUnfinished(input.workspaceId)
+      : null;
   return {
     ...plan,
     ...(unfinished ? { unfinished } : {}),
@@ -261,7 +266,7 @@ const landedOn = async (slug: string, workspaceId: string): Promise<boolean> =>
     (p) =>
       p.slug !== slug ||
       (!p.differsIn?.includes(workspaceId) &&
-        (!p.workspaceIds.includes(workspaceId) || p.hasUpdate !== true))
+        (!p.workspaceIds.includes(workspaceId) || !isAcceptable(p)))
   );
 
 /**
@@ -403,7 +408,11 @@ async function applyOwnUnderLock(
 ): Promise<PackageUpdateApplyResult> {
   const { workspaceId, expectedVersion } = input;
   const { userId, pkg } = await ownedUpdate(ctx, input, choice);
-  if (pkg.hasUpdate === false && pkg.latestVersion === expectedVersion)
+  if (
+    !isAcceptable(pkg) &&
+    pkg.hasUpdate === false &&
+    pkg.latestVersion === expectedVersion
+  )
     return DONE;
   assertUpdateStillWaits(pkg, expectedVersion);
   const at = { workspaceId, slug: pkg.slug, version: expectedVersion };
@@ -483,7 +492,7 @@ async function applyOwnUnderLock(
   if (
     answeredAll &&
     ((waits && !ownPartFailed) || (await landedOn(pkg.slug, workspaceId)))
-  )
+  ) {
     await recordHalf(
       at,
       { owner: { said: "yes", by: userId, at: new Date().toISOString() } },
@@ -491,6 +500,11 @@ async function applyOwnUnderLock(
       // which a pod admin is asked about.
       { settles: choice }
     );
+    // It waited for their key, and was nobody else's. Now an admin's part of it
+    // is asked, also of one who was told of this version before, or said
+    // "Not now" to it: this part does wait for an answer.
+    if (pkg.hasUpdate !== true) await tellAnew(at);
+  }
   return {
     status: "applied",
     receipt: null,
@@ -550,7 +564,7 @@ export async function sayNotNow(
       slug: input.slug,
       workspaceId: input.workspaceId,
     });
-    if (pkg.hasUpdate && pkg.latestVersion)
+    if (isAcceptable(pkg) && pkg.latestVersion)
       await answerForNow(
         userId,
         pkg.slug,

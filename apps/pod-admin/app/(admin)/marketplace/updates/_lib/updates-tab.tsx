@@ -15,9 +15,9 @@
  */
 
 import { Button } from "@heroui/react";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { formatRelative } from "@synap-core/types/value-format";
 import { kindIcon } from "../../../../_lib/object/kind-icon";
 import { personError } from "../../../../_lib/person-error";
@@ -33,6 +33,7 @@ import {
   type PackageUpdateSummary,
   type PackageUpdateUnreadable,
   type SpaceToName,
+  type SpaceToSetUp,
 } from "./contract";
 import { en, fr } from "./copy";
 import { UpdateMark } from "./update-mark";
@@ -209,6 +210,8 @@ export function UpdatesTab({ admin = true }: { admin?: boolean }) {
           })}
         </p>
       )}
+
+      <SpacesToSetUp spaces={list.data.spacesToSetUp ?? []} />
     </div>
   );
 }
@@ -285,6 +288,69 @@ function UpdateRow({
             </Link>
           ))}
         </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The spaces that wait only for the person's key or account, under one closed
+ * line: no update, so in no count. Each opens the page that finishes it.
+ */
+function SpacesToSetUp({ spaces }: { spaces: readonly SpaceToSetUp[] }) {
+  const t = useT(CATALOGS);
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  if (spaces.length === 0) return null;
+  const Chevron = open ? ChevronDown : ChevronRight;
+  const Icon = kindIcon("workspace");
+  return (
+    <div className="flex flex-col gap-1">
+      <Button
+        size="sm"
+        variant="light"
+        radius="md"
+        className="self-start"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        startContent={<Chevron size={14} aria-hidden />}
+        onPress={() => setOpen((o) => !o)}
+      >
+        {t("setup.fold", { n: spaces.length })}
+      </Button>
+      {open && (
+        <ul
+          id={id}
+          className="flex flex-col divide-y divide-foreground/[0.05] rounded-lg bg-foreground/[0.02] ring-1 ring-inset ring-foreground/10"
+        >
+          {spaces.map((space) => (
+            <li key={`${space.workspaceId}:${space.slug}`}>
+              <Link
+                href={packageUpdateHref(space.slug)}
+                prefetch={false}
+                className="group flex min-h-14 items-center gap-x-3 px-3 py-2 transition-colors hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+              >
+                <Icon
+                  aria-hidden
+                  className="h-4 w-4 shrink-0 text-foreground/40"
+                  strokeWidth={2}
+                />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate type-caption font-medium text-foreground">
+                    {space.name}
+                  </span>
+                  <span className="type-meta text-foreground/65">
+                    {t("setup.needs", { needs: space.needs.join(", ") })}
+                  </span>
+                </span>
+                <ChevronRight
+                  aria-hidden
+                  className="h-4 w-4 shrink-0 text-foreground/30"
+                />
+              </Link>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
