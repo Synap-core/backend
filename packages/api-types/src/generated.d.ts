@@ -40663,8 +40663,11 @@ export type UnlinkImpact = "email_recovery_only" | "keeps_a_way_in" | "no_way_in
  * are read THROUGH those keys: who connected one, how many keys it holds, when
  * one was last used.
  *
- * Revoke = stop every key minted for the client (and their grants) and burn
- * any authorization code still waiting to be exchanged. The client row is
+ * Revoke = stop every key minted for the client (and their grants), burn any
+ * authorization code still waiting to be exchanged, and end whatever would
+ * renew one: a client of any kind may be named here, and a pod app holds
+ * refresh tokens (per connection), or a signed-in device when it signs people
+ * in on their computers. The client row is
  * KEPT: deleting it would only make the next registration a new row (claude.ai
  * re-registers on demand) while erasing the record of what was cut off. A
  * revoked client reaches nothing until a person consents again — the same
