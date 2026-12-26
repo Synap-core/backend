@@ -12,7 +12,7 @@ import { db, eq, focusSessions } from "@synap/database";
 import { runGoalLoopFor } from "../tracks/goal-loop-reactor.js";
 import { readEffectTarget } from "./effect-targets.js";
 
-export const goalLoopEffect: TargetedEffect<"run_goal_loop"> = {
+const goalLoopEffect: TargetedEffect<"run_goal_loop"> = {
   key: "run_goal_loop",
   async planFor(target) {
     if (target.subjectType !== "focus_session") return null;

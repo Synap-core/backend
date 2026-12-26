@@ -162,6 +162,7 @@ import {
   answerSessionSlot,
   attestSessionSlot,
   attestReceiptText,
+  notMineSessionSlot,
 } from "../session-answer.js";
 import { askAboutSlot } from "../ask-about-slot.js";
 import { FOCUS_SESSION_SLOT_ATTESTED_EVENT_TYPE } from "../lifecycle-events.js";
@@ -773,6 +774,39 @@ describe("W2 typed ask doors", () => {
     });
     expect(await roomMessages(channelId)).toHaveLength(1);
     expect(h.triggers).toHaveLength(0);
+  });
+
+  // ── the version the person saw ────────────────────────────────────────────
+  // The seeded slot stores no `askVersion`, so it is at version 1.
+
+  const versionedDoors = [
+    ["attestOutput", attestSessionSlot, "attested"],
+    ["unblockOutput (Not mine)", notMineSessionSlot, "unblocked"],
+    ["askAboutSlot", askAboutSlot, "asked"],
+  ] as const;
+
+  describe.each(versionedDoors)("%s and askVersion", (_name, door, done) => {
+    const call = (sessionId: string, askVersion?: number) =>
+      door({
+        sessionId,
+        userId: OWNER,
+        expectedLabel: LABEL,
+        ...(askVersion !== undefined ? { askVersion } : {}),
+      });
+
+    it("refuses another version: nothing written, nothing posted", async () => {
+      const { sessionId, channelId } = await seedAsk(null);
+      const before = await slot(sessionId);
+      expect((await call(sessionId, 2)).status).toBe("ask_revised");
+      expect(await slot(sessionId)).toEqual(before);
+      expect(await roomMessages(channelId)).toHaveLength(0);
+      expect(h.triggers).toHaveLength(0);
+    });
+
+    it.each([1, undefined])("accepts version %s", async (askVersion) => {
+      const { sessionId } = await seedAsk(null);
+      expect((await call(sessionId, askVersion)).status).toBe(done);
+    });
   });
 
   // ── ask about it ──────────────────────────────────────────────────────────

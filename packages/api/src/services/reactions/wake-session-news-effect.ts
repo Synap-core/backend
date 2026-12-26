@@ -32,7 +32,7 @@ function newsOf(fact: ReactionFact): SessionNewsFact {
   };
 }
 
-export const wakeSessionNewsEffect: TargetedEffect<"wake_session_news"> = {
+const wakeSessionNewsEffect: TargetedEffect<"wake_session_news"> = {
   key: "wake_session_news",
   async planFor(target, _params, { transition }) {
     if (target.subjectType !== "focus_session") return null;

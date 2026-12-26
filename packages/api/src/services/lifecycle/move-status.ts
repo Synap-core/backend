@@ -64,6 +64,7 @@ import {
   reopensOwnClose,
 } from "../governance/own-organise.js";
 import { mayWriteStatusTarget } from "./status-write-floor.js";
+import { readOnlyStatusReason } from "../../utils/read-only-words.js";
 import { appSignInPublicId } from "../app-sign-in-policy.js";
 import type { GatedStageEntry } from "../focus-sessions/subject-move-gate.js";
 import {
@@ -243,7 +244,9 @@ export type MoveStatusResult =
         | "HOLD_INVALID"
         | "HOLD_NOT_A_PAUSE"
         | "OCCURRED_AT_INVALID"
-        | "STAGE_GATE";
+        | "STAGE_GATE"
+        /** The mover may read the thing, not change it: `reason` says who may. */
+        | "READ_ONLY";
       reason: string;
       /** STAGE_GATE: the session whose stage gate refused or held the move. */
       sessionId?: string;
@@ -270,17 +273,17 @@ export async function moveStatus(
   // too, and governance below runs on the CALLER's lens for a pod-wide row,
   // so a reader of a shared pod-wide row (home space, facet, pod share) could
   // otherwise move its owner's status. Server code (`system`) and an approved
-  // replay already hold a decision. Same answer as those doors: NOT_FOUND.
+  // replay already hold a decision. A reader is told they only read it; to
+  // anybody else it is NOT_FOUND.
   if (
     input.actor.kind !== "system" &&
     !input.approvedProposalId &&
     !(await mayWriteStatusTarget(target, input.actor.userId))
   ) {
-    return {
-      status: "refused",
-      code: "NOT_FOUND",
-      reason: "Entity not found",
-    };
+    const readOnly = await readOnlyStatusReason(target, input.actor.userId);
+    return readOnly
+      ? { status: "refused", code: "READ_ONLY", reason: readOnly }
+      : { status: "refused", code: "NOT_FOUND", reason: "Entity not found" };
   }
   if (input.property && input.property !== target.lifecycle.propertySlug) {
     return {
@@ -389,6 +392,8 @@ export async function moveStatus(
   // treat it so); server code, a replay and a session's birth move already
   // run the session's own lifecycle.
   let gateEntries: GatedStageEntry[] | null = null;
+  /** The checks a finishing move leaves unproven, for the person's request. */
+  let unproven: string | undefined;
   if (agent && !input.approvedProposalId && !input.atSessionBirth) {
     // Dynamic: the advance door reaches this door back (its subject write).
     const { planSubjectMoveGates } =
@@ -398,6 +403,7 @@ export async function moveStatus(
       role: target.role ?? null,
       property: target.lifecycle.propertySlug,
       to,
+      userId: input.actor.userId,
     });
     if (plan.kind === "refused") {
       return {
@@ -408,6 +414,7 @@ export async function moveStatus(
       };
     }
     if (plan.kind === "enter") gateEntries = plan.entries;
+    unproven = plan.unproven;
   }
 
   const governanceWorkspaceId = target.workspaceId ?? input.workspaceId ?? null;
@@ -528,11 +535,13 @@ export async function moveStatus(
       forcePropose: podProposes ? true : input.forcePropose,
       ...(podProposes ? { machineAuthor: input.proposeAs } : {}),
       ...(ownWorkOrganise ? { ownWorkOrganise: true } : {}),
-      reasoning:
+      reasoning: [
         input.reason ??
-        (reopens
-          ? reopensSentence(target.lifecycle, target.current, to)
-          : `Move ${target.lifecycle.propertySlug} from "${target.current ?? "none"}" to "${to}".`),
+          (reopens
+            ? reopensSentence(target.lifecycle, target.current, to)
+            : `Move ${target.lifecycle.propertySlug} from "${target.current ?? "none"}" to "${to}".`),
+        ...(unproven ? [unproven] : []),
+      ].join(" "),
       sessionId: input.sessionId ?? undefined,
       data,
     };
@@ -628,7 +637,7 @@ export async function moveStatus(
     // Owed in the move's transaction; a failed delivery stays owed (sweeper).
     // The pending proposals this move made stale (any actor's move, F16) are
     // retired by the one transition reactor this delivery runs
-    // (`services/proposals/retire-satisfied-reactor.ts`), as for every
+    // (`services/reactions/retire-moot-effect.ts`), as for every
     // writer's move: a failure there never fails the move.
     await dispatchLifecycleTransition(result.transition.transitionId);
   }

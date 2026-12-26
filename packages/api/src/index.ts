@@ -576,7 +576,6 @@ export {
 // widen-lane scanner) still reaches the pod owner + admins without jobs ever
 // importing api. Called from apps/api/src/index.ts.
 export { registerPodWideProposalReactor } from "./notifications/pod-wide-proposal-reactor.js";
-export { registerProposalSettleReactor } from "./notifications/proposal-settle-reactor.js";
 // Same boot-time IoC for the session unblock notification: the close door emits
 // `focus_session.closed`, this reactor derives whether the LAST open blocker
 // just went away and notifies once. See session-unblock-reactor.ts.
@@ -609,16 +608,14 @@ export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-un
 // rule now);
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
 export { registerGoalLoopReactor } from "./services/tracks/goal-loop-reactor.js";
-export { registerRetireSatisfiedProposalsReactor } from "./services/proposals/retire-satisfied-reactor.js";
-// An import run whose every proposal was declined closes on the decision
-// (import-run-declined-reactor.ts); the ended-run sweep stays its backstop.
-export { registerImportRunDeclinedReactor } from "./services/import/import-run-declined-reactor.js";
 // An observation's follow-ups (plan c9b5b7ac D5a): its automation trigger and
 // the pod's own sweep, run from its owed delivery (record-observation.ts).
 export { registerObservationReactors } from "./services/observations/record-observation.js";
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
+// Criteria the AI judge could not grade are graded again (`regrade_checks`).
+export { regradeChecksWaitEffect } from "./services/focus-sessions/held-grade.js";
 // THE wake door as a Wait's effect (`wake_session`), registered at boot.
 export { wakeSessionWaitEffect } from "./services/focus-sessions/wake-session-wait.js";
 export { staleSessionWaitEffect } from "./services/focus-sessions/stale-session-wait.js";
@@ -706,6 +703,7 @@ export {
 } from "./services/status/watcher.js";
 export { sweepGoalLoops } from "./services/tracks/goal-loop.js";
 export { registerDocumentDiagnosticsReactor } from "./services/document-patch/diagnostics-reactor.js";
+export { registerPagePreviewHook } from "./services/pages/page-preview-trigger.js";
 // The needs-you projection: facts that change a row queue a job; apps/api
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
 // Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).

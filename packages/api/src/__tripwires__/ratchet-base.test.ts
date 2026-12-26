@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdtempSync,
   mkdirSync,
+  readFileSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -228,6 +229,54 @@ describe("readBase in a shallow CI clone", () => {
     const base = readBase(gitIn(clone), matcher, { env: { CI: "true" } });
     if ("error" in base) throw new Error(base.error);
     expect(base.ref).toBe(c2);
+  });
+
+  /** HEAD's own fetches; `replaced`: GitHub's answer for a commit no ref names. */
+  function headFetches(clone: string, replaced: boolean) {
+    const g = gitIn(clone);
+    const head = raw(clone, ["rev-parse", "HEAD"]);
+    const boundary = join(clone, ".git", "shallow");
+    const fetched: string[] = [];
+    const base = readBase(
+      (args, input, ms) => {
+        const ofHead = args[0] === "fetch" && args.at(-1) === head;
+        const how = args.find((a) => /^--(deepen|depth)=/.test(a)) ?? "";
+        if (ofHead) fetched.push(how);
+        if (ofHead && replaced && how.startsWith("--deepen="))
+          return Buffer.from("");
+        const out = g(args, input, ms);
+        // Some versions of git deepen HEAD along with main; GitHub does not.
+        if (replaced && args[0] === "fetch" && !ofHead) {
+          // No boundary left: git has taken the file away.
+          const cut = existsSync(boundary)
+            ? readFileSync(boundary, "utf8")
+            : "";
+          if (!cut.includes(head)) writeFileSync(boundary, `${cut}${head}\n`);
+        }
+        return out;
+      },
+      matcher,
+      { env: { CI: "true" } }
+    );
+    return { base, fetched };
+  }
+
+  // Plain git deepens such a commit; GitHub does nothing and says nothing
+  // (six replaced merge commits tried, 2026-12-25), so its answer is played.
+  it("a merge commit GitHub replaced while the run waited: the base is still found", () => {
+    const { clone, c2 } = shallowClone();
+    const { base, fetched } = headFetches(clone, true);
+    if ("error" in base) throw new Error(base.error);
+    expect(base.ref).toBe(c2);
+    expect(fetched).toEqual(["--deepen=50", "--depth=51"]);
+  });
+
+  it("a HEAD that deepens is fetched once per step", () => {
+    const { clone, c2 } = shallowClone();
+    const { base, fetched } = headFetches(clone, false);
+    if ("error" in base) throw new Error(base.error);
+    expect(base.ref).toBe(c2);
+    expect(fetched).toEqual(["--deepen=50"]);
   });
 
   it("fails clearly at the cap instead of using main's tip", () => {

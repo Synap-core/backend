@@ -20,6 +20,8 @@ export interface InviteSubject {
   inviterName: string;
   role: string;
   workspaceName?: string;
+  /** A pod invite: the spaces accepting gets them into, by name. */
+  spaceNames?: string[] | null;
   /** A record shared by email (`project`): its title, when it has one. */
   resourceTitle?: string | null;
   /** A record shared by email: where it opens once accepted. */
@@ -93,6 +95,19 @@ export function inviteLine(subject: InviteSubject): string {
       ? `the ${space} ${subject.workspaceName}`
       : "this pod";
   return `${subject.inviterName} invited you to ${what} as ${roleInSentence(subject.role)}.`;
+}
+
+/**
+ * A pod invite: the spaces the person gets into, or that there is none yet.
+ * Null for any other invite, and when the pod did not say.
+ */
+export function inviteSpacesLine(
+  subject: Pick<InviteSubject, "type" | "spaceNames">
+): string | null {
+  if (subject.type !== "pod" || !subject.spaceNames) return null;
+  return subject.spaceNames.length > 0
+    ? `You get into: ${subject.spaceNames.join(", ")}.`
+    : "You join the pod first; its people then invite you to their spaces.";
 }
 
 /** The Done headline: what was joined, and where. */

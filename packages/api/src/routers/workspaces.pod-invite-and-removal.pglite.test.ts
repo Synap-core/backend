@@ -5,9 +5,10 @@
  *   - `createInvite` type "pod": a POD owner/admin only. Owning an ordinary
  *     space is not enough, because any signed-in person can create one and a
  *     pod invite can carry role admin into every space.
- *   - `acceptInvite` type pod: fans the invitee out over ORDINARY spaces only.
- *     A system space (`pod-admin`) is never fanned into, so an invite whose
- *     role is admin cannot make its invitee a pod admin.
+ *   - `acceptInvite` type pod: seats the invitee in the spaces OPEN TO THE POD
+ *     only. A members-only space, one that never said, an archived one and a
+ *     system space (`pod-admin`, so an invite whose role is admin cannot make
+ *     its invitee a pod admin) are never entered this way.
  *   - `removeFromPod`: removal removes memberships. The identity (users row +
  *     Kratos) is deleted only by a pod admin, and only when
  *     `readIdentityKeepers` is empty. A one-space admin's removal never
@@ -171,7 +172,7 @@ beforeAll(async () => {
   );
   await q(
     `insert into workspaces (id, name, owner_id, settings) values
-       ($1, 'Studio', $2, '{}'::jsonb), ($3, 'Pia space', $4, '{}'::jsonb)`,
+       ($1, 'Studio', $2, '{"workspaceVisibility":"pod_visible"}'::jsonb), ($3, 'Pia space', $4, '{"workspaceVisibility":"pod_joinable"}'::jsonb)`,
     [WS_A, POD_OWNER, WS_PLAIN, PLAIN_OWNER]
   );
   await q(
@@ -397,7 +398,7 @@ describe("removeFromPod ends pod access (0357)", () => {
 });
 
 describe("acceptInvite type pod", () => {
-  it("gives the invite's role in ordinary spaces and NEVER in the pod-admin space", async () => {
+  it("gives the invite's role in the open spaces and NEVER in the pod-admin space", async () => {
     await q(
       `insert into users (id, email, name, user_type) values ('invitee', 'inv@example.test', 'Ivy', 'human')`
     );
@@ -411,7 +412,7 @@ describe("acceptInvite type pod", () => {
     ).resolves.toMatchObject({
       status: "accepted",
       type: "pod",
-      // The two ordinary spaces; pod-admin is not counted.
+      // The two open spaces; pod-admin is not counted.
       workspacesJoined: 2,
     });
 
@@ -423,5 +424,110 @@ describe("acceptInvite type pod", () => {
     expect(roleIn(WS_A)).toBe("admin");
     expect(roleIn(WS_PLAIN)).toBe("admin");
     expect(roleIn(POD_ADMIN_WS)).toBeUndefined();
+  });
+
+  describe("only the spaces open to the pod", () => {
+    const OPEN_NAMES = ["Pia space", "Studio"];
+    /** Every space a pod invite must leave alone, and why. */
+    const LEFT_ALONE: Array<[string, string, string, boolean]> = [
+      ["Members only", '{"workspaceVisibility":"members"}', "", false],
+      ["Private", '{"workspaceVisibility":"private"}', "", false],
+      ["By public link", '{"workspaceVisibility":"public_link"}', "", false],
+      ["Never said", "{}", "", false],
+      ["A word nobody knows", '{"workspaceVisibility":"open"}', "", false],
+      ["Archived", '{"workspaceVisibility":"pod_visible"}', "", true],
+      ["System", '{"workspaceVisibility":"pod_visible"}', "agents", false],
+    ];
+    const idOf = new Map<string, string>();
+
+    beforeAll(async () => {
+      for (const [name, settings, slug, archived] of LEFT_ALONE) {
+        const id = randomUUID();
+        idOf.set(name, id);
+        await q(
+          `insert into workspaces (id, name, owner_id, settings, system_slug, archived_at)
+           values ($1, $2, $3, $4::jsonb, $5, ${archived ? "now()" : "null"})`,
+          [id, name, POD_OWNER, settings, slug || null]
+        );
+      }
+    });
+
+    async function accept(id: string, role: string) {
+      const token = `tok-${randomUUID()}`;
+      await q(
+        `insert into invites (id, type, workspace_id, email, role, token, invited_by, expires_at)
+         values ($1, 'pod', null, $2, $3, $4, $5, now() + interval '7 days')`,
+        [randomUUID(), `${id}@x`, role, token, POD_OWNER]
+      );
+      const preview = await as(id).previewInvite({ token });
+      return { preview, accepted: await as(id).acceptInvite({ token }) };
+    }
+    const seatsOf = (id: string) =>
+      q<{ name: string; role: string }>(
+        `select w.name, m.role from workspace_members m join workspaces w on w.id = m.workspace_id
+         where m.user_id = $1 order by w.name`,
+        [id]
+      );
+    const addPerson = (id: string) =>
+      q(
+        `insert into users (id, email, name, user_type) values ($1, $1 || '@x', $1, 'human')`,
+        [id]
+      );
+
+    it.each(["viewer", "editor", "admin"])(
+      "invited as %s: seated in the open spaces, as the invitation said",
+      async (role) => {
+        const id = randomUUID();
+        await addPerson(id);
+        const { preview, accepted } = await accept(id, role);
+        expect(await seatsOf(id)).toEqual(
+          OPEN_NAMES.map((name) => ({ name, role }))
+        );
+        expect(preview).toMatchObject({ type: "pod", spaceNames: OPEN_NAMES });
+        expect(accepted).toMatchObject({
+          type: "pod",
+          workspacesJoined: 2,
+          spaces: OPEN_NAMES.map((name) => ({ name })),
+        });
+      }
+    );
+
+    it("let back in after a removal: the open spaces again, no other", async () => {
+      const id = randomUUID();
+      await addPerson(id);
+      await q(
+        `insert into pod_members (user_id, pod_role, removed_at) values ($1, 'member', now())`,
+        [id]
+      );
+      await accept(id, "editor");
+      expect((await seatsOf(id)).map((s) => s.name)).toEqual(OPEN_NAMES);
+    });
+
+    it("a seat they already hold in a members-only space stays, and is not counted", async () => {
+      const id = randomUUID();
+      await addPerson(id);
+      for (const ws of [idOf.get("Members only")!, WS_A])
+        await q(
+          `insert into workspace_members (id, workspace_id, user_id, role)
+           values (gen_random_uuid(), $1, $2, 'viewer')`,
+          [ws, id]
+        );
+      const { accepted } = await accept(id, "editor");
+      expect(await seatsOf(id)).toEqual([
+        { name: "Members only", role: "viewer" },
+        { name: "Pia space", role: "editor" },
+        { name: "Studio", role: "viewer" },
+      ]);
+      expect(accepted).toMatchObject({ workspacesJoined: 1 });
+    });
+
+    it("the form that sends the invite reads the same list; a member may not", async () => {
+      expect(
+        (await as(POD_OWNER).podInviteSpaces()).map((s) => s.name)
+      ).toEqual(OPEN_NAMES);
+      await expect(as(WS_ADMIN).podInviteSpaces()).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    });
   });
 });

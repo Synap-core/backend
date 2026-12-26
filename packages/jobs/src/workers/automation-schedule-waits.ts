@@ -1,5 +1,5 @@
 /**
- * A CRON SLOT FIRES FROM ITS WAIT (W1-S5b, R3 "time as events").
+ * A CRON SLOT FIRES FROM ITS WAIT (R3 "time as events").
  *
  * Each active cron automation waits for its next slot as one Wait (origin
  * `schedule`, `@synap/database` `schedule-waits.ts`): the exact-time job the
@@ -58,7 +58,7 @@ const logger = createLogger({ module: "automation-schedule-waits" });
  * How long a firing holds its Wait (`claimWait`): the run door, one update
  * and one Wait take well under it; a runner that died is re-sent after it.
  */
-export const SCHEDULE_WAIT_LEASE_SECONDS = 120;
+const SCHEDULE_WAIT_LEASE_SECONDS = 120;
 
 type AutomationRow = typeof automations.$inferSelect;
 
@@ -76,7 +76,7 @@ export type ScheduleSlotStanding =
  * microseconds), its rule not expired (the predicate the poll and the
  * matcher share). Anything else ended or moved the slot first.
  */
-export async function scheduleSlotStanding(
+async function scheduleSlotStanding(
   automation: AutomationRow | undefined,
   slot: Date,
   now: Date

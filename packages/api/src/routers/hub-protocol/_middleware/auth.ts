@@ -86,7 +86,11 @@ import {
   isSubTokenFeatureEnabled,
   resolveExternalUserMapping,
 } from "../../../services/external-user-mapping.js";
-import { authErrorResponse, shortenKeyId } from "../../../utils/auth-error.js";
+import {
+  authErrorResponse,
+  OUTSIDE_USER_UNAVAILABLE,
+  shortenKeyId,
+} from "../../../utils/auth-error.js";
 import {
   GUEST_REFUSED_BODY,
   isGuestPrincipal,
@@ -605,8 +609,8 @@ export const hubAuthMiddleware = async (
       return c.json({ error: "Rate limit exceeded" }, 429);
     }
 
-    // Default — pass-through. Used both as the "feature disabled" path and
-    // as the safe fallback when the sub-token resolver fails for any reason.
+    // Default — pass-through: the "feature disabled" path, and every request
+    // that names no external user.
     let resolvedUserId = keyRecord.userId;
     const resolvedScopes = keyRecord.scope;
     // TRUE only once the X-External-User-Id remap below has actually resolved
@@ -652,12 +656,13 @@ export const hubAuthMiddleware = async (
           c.set("parentKeyId", keyRecord.id);
           c.set("externalUserId", externalUserId);
         } else {
-          // Lookup/create failed — never fail closed. Fall back to the
-          // parent key's owner with a warning so operators can investigate.
+          // Lookup/create failed: who this request is for is not known, so it
+          // is not run at all.
           logger.warn(
             { parentKeyId: keyRecord.id, externalUserId },
-            "Sub-token mapping unavailable — falling back to parent key owner"
+            "Sub-token mapping unavailable — request refused"
           );
+          return c.json(OUTSIDE_USER_UNAVAILABLE, 503);
         }
       }
     } else if (
