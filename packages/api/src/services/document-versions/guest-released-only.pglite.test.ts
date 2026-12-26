@@ -121,7 +121,7 @@ async function version(
   await q(
     `insert into document_versions (id, document_id, version, content, storage_key, mime_type,
        size, author, author_id, kind, release_number, released_by, released_at, created_at)
-     values ($1,$2,$3,'x',$4,'text/markdown',0,'user',$5,$6,$7,$8,$9,now() + ($3 || ' seconds')::interval)`,
+     values ($1,$2,$3,'x',$4,'text/markdown',0,'user',$5,$6,$7,$8,$9,now() + $3::int * interval '1 second')`,
     [
       id,
       documentId,
