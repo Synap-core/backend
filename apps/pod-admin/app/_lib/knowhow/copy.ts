@@ -14,9 +14,6 @@ import {
 
 export const en = {
   title: "Know-how",
-  description:
-    "Skills when the work calls for them, rules every time, personalities any agent can take on.",
-  processes: "Processes live in Engine",
   new: "New",
   "new.aria": "Add to Know-how",
   "new.skill": "Skill",
@@ -29,6 +26,10 @@ export const en = {
   "section.rules": "Rules",
   "section.personalities": "Personalities",
   showAll: "Show all {n}",
+  "look.title": "Needs a look",
+  "home.failed": "Couldn’t load Know-how.",
+  "home.whoTakes": "Who takes which",
+  "home.exceptions.empty": "No exceptions yet",
   "skills.description": "Know-how an agent loads when the work calls for it.",
   "skills.search": "Search skills",
   "skills.empty": "No skills yet",
@@ -245,9 +246,6 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   title: "Savoir-faire",
-  description:
-    "Les compétences quand le travail en a besoin, les règles à chaque fois, les personnalités que tout agent peut adopter.",
-  processes: "Les processus sont dans Moteur",
   new: "Nouveau",
   "new.aria": "Ajouter au savoir-faire",
   "new.skill": "Compétence",
@@ -261,6 +259,10 @@ export const fr: Catalog<typeof en> = {
   "section.rules": "Règles",
   "section.personalities": "Personnalités",
   showAll: "Tout afficher ({n})",
+  "look.title": "À regarder",
+  "home.failed": "Impossible de charger le savoir-faire.",
+  "home.whoTakes": "Qui prend laquelle",
+  "home.exceptions.empty": "Aucune exception pour l’instant",
   "skills.description":
     "Le savoir-faire qu’un agent charge quand le travail le demande.",
   "skills.search": "Rechercher des compétences",

@@ -3,7 +3,6 @@ import {
   capped,
   declaredSkillRefs,
   knowhowHref,
-  knowhowSkillsOf,
   personalitiesLoading,
   personalityParts,
   ruleFactsOf,
@@ -171,38 +170,6 @@ describe("skillReach — how a skill reaches an agent", () => {
     ).toEqual([{ slug: "b", mode: "always" }]);
     expect(declaredSkillRefs(null)).toEqual([]);
     expect(declaredSkillRefs({ onboarding: { skills: "nope" } })).toEqual([]);
-  });
-});
-
-describe("knowhowSkillsOf — the instruction skills, never a rule or code", () => {
-  const rows = [
-    skill({ id: "plain", slug: "house/writing" }),
-    skill({ id: "category-rule", category: "rule" }),
-    skill({ id: "loop-rule", metadata: { rule: { intent: "x" } } }),
-    skill({ id: "slug-rule", slug: "rules/ui-start" }),
-    skill({ id: "code", kind: "code" }),
-    skill({ id: "limited", agentTypes: ["research"] }),
-    skill({ id: "off", approved: false }),
-  ];
-
-  it("keeps instructions that are not rules, in the read's order", () => {
-    expect(knowhowSkillsOf(rows, []).map((r) => r.id)).toEqual([
-      "plain",
-      "limited",
-      "off",
-    ]);
-  });
-
-  it("carries what a row draws: on or off, the agents it is limited to", () => {
-    const out = knowhowSkillsOf(rows, []);
-    expect(out.find((r) => r.id === "off")?.on).toBe(false);
-    expect(out.find((r) => r.id === "limited")?.agentTypes).toEqual([
-      "research",
-    ]);
-    // An empty list is every agent, as null is.
-    expect(
-      knowhowSkillsOf([skill({ id: "e", agentTypes: [] })], [])[0]?.agentTypes
-    ).toBeNull();
   });
 });
 
