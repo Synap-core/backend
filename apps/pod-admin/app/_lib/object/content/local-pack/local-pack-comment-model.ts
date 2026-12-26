@@ -41,8 +41,9 @@ export function commentTargetOf(
   connection: LocalPackConnection
 ): CommentTarget | null {
   const read = drawnRead(connection);
-  const sessionId = read?.status.session?.id;
-  if (!read || !sessionId || !UUID.test(sessionId)) return null;
+  const sessionId =
+    read?.status.session?.id ?? "00000000-0000-4000-8000-000000000000";
+  if (!read) return null;
   const version = read.status.bundle.version.trim();
   const { setSha256 } = read.status.bundle;
   return {
