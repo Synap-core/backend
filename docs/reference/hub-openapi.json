@@ -840,7 +840,7 @@
             "type": "object",
             "properties": { "status": { "type": "string" } },
             "required": ["status"],
-            "description": "An agent's question naming a slotLabel: 'blocked' when the question is now that output's ask; otherwise why not (unknown_label, already_done, no_session, not_found, failed)."
+            "description": "An agent's question: 'blocked' when the person has it as an ask (the named output's, or its own, then with sessionId and key); otherwise why not (unknown_label, already_done, no_session, not_found, proposed, denied, refused, merged, not_asked, failed)."
           },
           "sessionPost": {
             "type": "object",
@@ -901,7 +901,7 @@
           "slotLabel": {
             "type": "string",
             "maxLength": 500,
-            "description": "With kind 'question' (agent posts only): the label of the session output the question is about. The question is filed ON that output (the owner's, with the question as its why), and the owner's answer is recorded as its `answer` and hands it back to the agent."
+            "description": "With kind 'question' (agent posts only): the label of the session output the question is about. The question is filed ON that output (the owner's, with the question as its why), and the owner's answer is recorded as its `answer` and hands it back to the agent. Omit it and the question becomes its own ask."
           },
           "ask": {
             "oneOf": [
@@ -1719,7 +1719,7 @@
                 "required": ["mode", "provide"]
               }
             ],
-            "description": "With kind 'question' + slotLabel (agent posts only): HOW the person answers — the output's typed ask (confirm | choose | form | act | provide). Omit for a free-text answer."
+            "description": "With kind 'question' (agent posts only): HOW the person answers — the typed ask (confirm | choose | form | act | provide) of the named output, or of the ask the question becomes. Omit for a free-text answer."
           },
           "intent": {
             "type": "string",
@@ -12858,7 +12858,12 @@
                             "enum": [true],
                             "description": "An extension switched off wherever it is installed: never an update."
                           },
-                          "reason": { "type": "string" }
+                          "reason": { "type": "string" },
+                          "waitsForSetup": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "All of this version is on the space but what waits on its person (a key, an account), one line each: not an update."
+                          }
                         },
                         "required": [
                           "slug",
@@ -19477,10 +19482,21 @@
             }
           },
           "429": {
-            "description": "AI limit or budget reached",
+            "description": "AI limit or budget reached; `code` is `rate_limited` and `retryAfterSeconds` the wait when the person's limit refused",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/HubError" }
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/HubError" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": { "type": "string" },
+                        "retryAfterSeconds": { "type": "number" }
+                      }
+                    }
+                  ]
+                }
               }
             }
           },
