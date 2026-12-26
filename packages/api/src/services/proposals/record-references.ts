@@ -291,6 +291,8 @@ function shownOf(value: unknown, ids: ReadonlySet<string>): Shown {
       notShown.push(...call.notShown);
     } else if (key === "data" && !ops) {
       shown[key] = inner; // One new record: this is what will be made.
+      // A project bound to a hidden record writes on it.
+      if (isHidden(bag(inner)?.subjectEntityId, ids)) changesHidden = true;
     } else if (key === "materialized") {
       shown[key] = receiptOf(inner);
     } else if (SHOWN_WHOLE.has(key)) {

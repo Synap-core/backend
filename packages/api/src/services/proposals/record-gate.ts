@@ -292,8 +292,9 @@ async function gateBy<R extends RecordRequestRow>(
       (id) => exists.has(id) && !mayRead.has(id)
     );
     // The one record it made (or would make) is the request itself.
+    // A set's target is a made-up id that never is a record, so no set is
+    // caught here; a row read for a short list carries only its ids.
     const isItsOwn =
-      !row.isSet &&
       operationsOf(row.data) === null &&
       unread.includes(row.targetId?.toLowerCase() ?? "");
     if (unread.length > 0 && creates(row) && !isItsOwn) {

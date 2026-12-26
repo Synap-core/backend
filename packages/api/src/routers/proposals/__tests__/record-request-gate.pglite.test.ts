@@ -148,6 +148,7 @@ vi.mock("../../../utils/property-relation-sync.js", async (importOriginal) => ({
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 import { proposalsRouter } from "../../proposals.js";
+import { renderProposalForPrompt } from "../render-for-prompt.js";
 import { leaveUnreadableRequestsUnnamed } from "../../../services/proposals/record-gate.js";
 import { UPDATE_PACK_SCHEMA } from "@synap-core/types/proposals/item-pack";
 import { partsNotShown } from "../../../services/proposals/record-references.js";
@@ -426,6 +427,37 @@ describe("somebody who may not read the record", () => {
           "Quillfeather"
         );
     }
+  });
+
+  it("a project bound to a record they cannot open is not theirs to decide", async () => {
+    const id = await request(
+      "project/create",
+      randomUUID(),
+      { name: "Harbour works", subjectEntityId: await record(KEEPER) },
+      { space: W }
+    );
+    const row = (await listed(EDITOR)).find((r) => r.id === id)!;
+    expect(row.viewerCanReview).toBe(false);
+    await expect(as(EDITOR).approve({ proposalId: id })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+
+  // What a create made is its own record: the request is about it.
+  it("a short list says nothing of a record a decided create made where they cannot read", async () => {
+    const made = await record(KEEPER);
+    const id = await request("entity/create", made, {
+      title: SECRET,
+      properties: { sector: ASKED },
+    });
+    await q(`update proposals set status = 'approved' where id = $1`, [id]);
+    const [line] = await leaveUnreadableRequestsUnnamed(
+      [{ id, summary: `Made ${SECRET}`, data: { title: SECRET } }],
+      { userId: EDITOR }
+    );
+    expect(line).toEqual({ id, summary: null, data: {} });
+    const told = await renderProposalForPrompt(id, { readerUserId: EDITOR });
+    expect(JSON.stringify(told)).not.toMatch(/Quillfeather/);
   });
 
   it("a request of any other kind that names the record is withheld too", async () => {
