@@ -875,6 +875,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "move: a bound key's write targets' spaces, by id (TF-1)",
   "utils/identity-resolve-response.ts": "strong-match recheck, by id (dedup)",
   "utils/project-subject.ts": "a project's subject name + bind gate",
+  "utils/record-write-rule.ts":
+    "write target: may somebody note on this one person that they want no contact, by id",
 };
 
 const API_SRC = join(__dirname, "..");

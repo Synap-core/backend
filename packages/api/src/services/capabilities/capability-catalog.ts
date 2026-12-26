@@ -667,9 +667,9 @@ export { capabilityNextAction } from "./capability-enable-link.js";
 
 /**
  * The ONE derivation of the user's live provider → connectionId map from the
- * broker's connection list (FIRST connection wins: the reconcile revokes the
- * connections a reconnect leaves behind, `staleConnectionIds`, so a duplicate
- * provider is a transient anomaly, not a real fork). `loadProviderConnections`
+ * broker's connection list: one entry per provider (the first listed), answering
+ * "which providers are connected", not which account a call runs as.
+ * `loadProviderConnections`
  * (the catalog card and the agent listing `listCapabilities`) and both
  * `connectors.providers` doors (tRPC + Hub REST) read THIS projection, so
  * "which providers are connected, and to what" can never fork across surfaces.

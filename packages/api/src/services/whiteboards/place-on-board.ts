@@ -61,6 +61,7 @@ import {
   EMBED_CELL_GRID_SIZE,
   HTML_CELL_KEY,
   URL_CELL_KEY,
+  assertBoardLinks,
   boardPlacementContext,
   buildPlacementRecords,
   planBoardApply,
@@ -355,7 +356,11 @@ export async function materializeBoardResources(
       r.kind !== "cellInstance" &&
       r.kind !== "image" &&
       r.kind !== "document" &&
-      r.kind !== "board"
+      r.kind !== "board" &&
+      r.kind !== "note" &&
+      r.kind !== "text" &&
+      r.kind !== "section" &&
+      r.kind !== "arrow"
   );
   if (needsCell && !ctx.workspaceId) {
     throw new BoardPlaceError(
@@ -375,7 +380,11 @@ export async function materializeBoardResources(
       if (
         r.kind === "entity" ||
         r.kind === "view" ||
-        r.kind === "cellInstance"
+        r.kind === "cellInstance" ||
+        r.kind === "note" ||
+        r.kind === "text" ||
+        r.kind === "section" ||
+        r.kind === "arrow"
       ) {
         out.push(r);
       } else if (r.kind === "board") {
@@ -472,7 +481,8 @@ export async function materializeBoardResources(
           cellInstanceId: id,
           cellKey: URL_CELL_KEY,
           props,
-          title: r.title ?? r.url,
+          // Untitled: the card names the site itself.
+          title: r.title,
           defaultSize: { ...EMBED_CELL_GRID_SIZE },
         });
       } else {
@@ -1209,6 +1219,18 @@ export async function placeOnBoard(
   const current = await readBoard(() =>
     loadBoardRecords(board.roomId, board.documentId)
   );
+  if (resources.length > 0) {
+    try {
+      assertBoardLinks(
+        resources,
+        boardPlacementContext(current.records).shapeType
+      );
+    } catch (err) {
+      if (err instanceof BoardBuildError)
+        throw new BoardPlaceError(err.reason, err.message);
+      throw err;
+    }
+  }
   const frameId = request.options?.frameId;
   if (frameId && resources.length > 0) {
     const ctx = boardPlacementContext(current.records);

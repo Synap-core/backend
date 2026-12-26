@@ -22,8 +22,10 @@
  * through `scopedDb`, a key's grant ANDed), drawn as a `cell` shape of the
  * `document` cell with `cellProps.documentId` (no cell row).
  *
- * Every pattern below is linear (no nested quantifier): an SVG at the size cap
- * is checked in one pass per rule.
+ * Every check below runs in linear time on an SVG at the size cap
+ * (`board-pieces.linear.test.ts`). Watch for two shapes when adding one: two
+ * runs that can share the same characters (`\s*x?\s*`), and a scan to a closing
+ * character that many start positions would each repeat.
  */
 
 import { inArray } from "@synap/database";
@@ -53,9 +55,12 @@ const SVG_REFUSALS: ReadonlyArray<[RegExp, string]> = [
   [/[\s"'/]on[a-z]+\s*=/i, "an event handler attribute (on…=)"],
   [/javascript\s*:/i, "a javascript: address"],
   [/@import\b/i, "a CSS @import"],
-  [/url\(\s*(?!['"]?\s*#)/i, "a url(…) that is not a #fragment"],
+  [/url\((?!\s*#|['"]\s*#)/i, "a url(…) that is not a #fragment"],
   [/\ssrc\s*=/i, "a src attribute"],
-  [/attributeName\s*=\s*["']?\s*(?:xlink:)?href\b/i, "an animation of an href"],
+  [
+    /attributeName\s*=\s*(?:["']\s*)?(?:xlink:)?href\b/i,
+    "an animation of an href",
+  ],
 ];
 
 /** Every `href=` / `xlink:href=` value: each must name a #fragment. */
@@ -63,10 +68,21 @@ const SVG_HREF = /(?:^|[\s"'])(?:xlink:)?href\s*=\s*(["']?)\s*([^"'\s>]*)/gi;
 
 function svgNumber(raw: string | undefined): number | null {
   if (!raw) return null;
-  const m = /^\s*([0-9]+(?:\.[0-9]+)?)\s*(?:px)?\s*$/.exec(raw);
+  const m = /^\s*([0-9]+(?:\.[0-9]+)?)\s*(?:px\s*)?$/.exec(raw);
   if (!m) return null;
   const n = Number(m[1]);
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * The first `<svg …>` tag. Its end is searched once, from the first `<svg`:
+ * if no `>` follows that one, none follows a later one either.
+ */
+function svgOpenTag(svg: string): string | null {
+  const start = /<\s*svg\b/i.exec(svg);
+  if (!start) return null;
+  const end = svg.indexOf(">", start.index + start[0].length);
+  return end === -1 ? null : svg.slice(start.index, end + 1);
 }
 
 function svgAttribute(tag: string, name: string): string | undefined {
@@ -81,8 +97,8 @@ function svgAttribute(tag: string, name: string): string | undefined {
 export function checkBoardSvg(
   svg: string
 ): { ok: true; w: number; h: number } | { ok: false; error: string } {
-  const open = /<\s*svg\b[^>]*>/i.exec(svg);
-  if (!open) return { ok: false, error: "it holds no <svg> element" };
+  const tag = svgOpenTag(svg);
+  if (tag === null) return { ok: false, error: "it holds no <svg> element" };
   for (const [pattern, what] of SVG_REFUSALS) {
     if (pattern.test(svg)) return { ok: false, error: `it holds ${what}` };
   }
@@ -96,7 +112,6 @@ export function checkBoardSvg(
       };
     }
   }
-  const tag = open[0];
   const w = svgNumber(svgAttribute(tag, "width"));
   const h = svgNumber(svgAttribute(tag, "height"));
   if (w && h) return { ok: true, w, h };
