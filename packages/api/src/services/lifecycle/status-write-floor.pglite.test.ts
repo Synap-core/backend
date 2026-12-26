@@ -275,7 +275,7 @@ describe("a status move needs the WRITE floor, not the read floor", () => {
   it("in no space, a viewer of its project does not move it and an editor does", async () => {
     expect(await move(PROJECT_VIEWER, UNPLACED, "decided")).toMatchObject({
       status: "refused",
-      code: "NOT_FOUND",
+      code: "READ_ONLY",
     });
     expect(await statusOf(UNPLACED)).toBe("open");
     expect((await move(PROJECT_EDITOR, UNPLACED, "decided")).status).toBe(
