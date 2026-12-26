@@ -28,6 +28,10 @@ import {
   TIME_READ_CAPS,
   pickBridgeParams,
 } from "@synap-core/types/cell-bridge";
+import {
+  nounInSentence,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
 import type { Context } from "../../context.js";
 import type { BuiltinVerbContext } from "./builtin-verbs.js";
 import {
@@ -64,7 +68,7 @@ export class NotAllSeen extends NotMeasurable {}
 
 /** What a goal's check says while its project holds nothing of that kind. */
 export const nothingToCountYet = (profileSlug: string): string =>
-  `Nothing to count yet: this goal's project holds no "${profileSlug}" record. File them into this project, and the check counts them.`;
+  `Nothing to count yet: this goal's project holds no ${nounInSentence(resolveObjectNoun(profileSlug))}. File each one into this project, and the check counts them.`;
 
 /** What a pod read refuses BY NAME. tRPC wraps a plain failure in another code. */
 const REFUSED: ReadonlySet<TRPCError["code"]> = new Set([

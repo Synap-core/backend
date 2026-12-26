@@ -831,11 +831,20 @@ export function deriveGoalCriteria(
     const decision = c.acceptance ?? null;
     const decidedAt = decision ? ms(decision.at) : 0;
     if (decision?.decision === "accepted") {
-      // An acceptance stands until the work regresses after it.
+      // An acceptance stands until the work regresses after it. A grade that
+      // could not tell says nothing of the work: it neither takes a yes back
+      // nor hides a fail that did. An operation is asked anew every week: last
+      // week's yes never covers one nobody could measure.
+      const told = ctx.operation
+        ? current
+        : currentGrade(
+            c,
+            rows.filter((e) => e.verdict !== "unmeasured")
+          );
       const regressed =
-        current !== null &&
-        current.verdict !== "pass" &&
-        ms(current.createdAt) > decidedAt;
+        told !== null &&
+        told.verdict !== "pass" &&
+        ms(told.createdAt) > decidedAt;
       // An operation: that yes was about the week it answered, not this pass.
       const answered = passAccepted(c, rows, decidedAt);
       const claimedAgain =

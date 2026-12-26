@@ -504,7 +504,7 @@ describe("a goal's check counts the project, whatever space the run is in", () =
 
 describe("none left of nothing is not met", () => {
   const nothing =
-    /Nothing to count yet: this goal's project holds no "invoice" record/;
+    /Nothing to count yet: this goal's project holds no invoice\. File each one/;
 
   it("an empty project: not measured, and it says what to do; one record that is done: met; one open: not met", async () => {
     const w = await work((t) => [noneOverdue(t)]);
@@ -542,6 +542,46 @@ describe("none left of nothing is not met", () => {
       "pass",
     ]);
     expect(h.notices).toEqual([]);
+  });
+
+  it("work finished long ago is something: one paid 60 days ago and nothing else, met", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    const id = await record(w.projectId, B, "paid");
+    await q(
+      `update entities set created_at = now() - interval '60 days', updated_at = now() - interval '60 days' where id = $1`,
+      [id]
+    );
+    expect((await evaluate(w)).overdue!.verdict).toBe("pass");
+  });
+
+  it("a person's yes, then a new session on the empty project: the goal still reads met", async () => {
+    const w = await work((t) => [noneOverdue(t)], { runStatus: "closed" });
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    await q(
+      `update project_tracks set criteria = jsonb_set(criteria, '{0,acceptance}', $2::jsonb) where id = $1`,
+      [
+        w.trackId,
+        JSON.stringify({
+          decision: "accepted",
+          by: OWNER,
+          at: new Date(Date.now() - 30 * 60_000).toISOString(),
+        }),
+      ]
+    );
+    const next = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, project_id, track_id, status, goal, criteria, expected_outputs, metadata, created_at, updated_at)
+       select $2, user_id, workspace_id, project_id, track_id, 'active', goal, criteria, expected_outputs, metadata, now(), now() from focus_sessions where id = $1`,
+      [w.sessionId, next]
+    );
+    const again = await evaluate({ ...w, sessionId: next });
+    expect(again.overdue!.verdict).toBe("unmeasured");
+    const { rows } = await q(
+      `select id, user_id as "userId", criteria, work_kind as "workKind" from project_tracks where id = $1`,
+      [w.trackId]
+    );
+    const facts = await loadTrackGoalFacts(rows as never, OWNER);
+    expect(facts.get(w.trackId)!.criteria[0]!.mark).toBe("met");
   });
 
   it("one that already reads as met stays met, and nobody is told", async () => {
