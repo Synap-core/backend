@@ -959,6 +959,7 @@ export * from "./utils/usable-in-space.js";
 export {
   subjectKeptPrivate,
   subjectReachInSpace,
+  subjectsFromElsewhereWhere,
   type SubjectReach,
 } from "./utils/subject-reach.js";
 export * from "./utils/preferences.js";
