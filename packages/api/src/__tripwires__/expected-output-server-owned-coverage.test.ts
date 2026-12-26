@@ -48,7 +48,7 @@ const SAMPLE: Required<
   key: "the-stored-slot",
   anchor: {
     kind: "document",
-    documentId: "44444444-4444-4444-4444-444444444444",
+    documentId: "44444444-4444-4444-8444-444444444444",
   },
   handedBackAt: "2026-09-08T12:00:00.000Z",
   status: "done",
