@@ -529,9 +529,22 @@ describe("a person with no access to the pod gets no key", () => {
       )
     ).rows;
     expect(seats.length).toBeGreaterThan(0);
+    // Owning a live space is access too: their spaces go to someone else.
+    const owned = (
+      await q<{ id: string }>(
+        `update workspaces set owner_id = 'someone-else' where owner_id = $1 returning id`,
+        [OWNER]
+      )
+    ).rows;
     try {
       return await run();
     } finally {
+      for (const w of owned) {
+        await q(`update workspaces set owner_id = $1 where id = $2`, [
+          OWNER,
+          w.id,
+        ]);
+      }
       for (const s of seats) {
         await q(
           `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
