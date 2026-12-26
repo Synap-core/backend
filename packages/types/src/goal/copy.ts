@@ -14,6 +14,8 @@ import { ambientCatalogLocale } from "../i18n/ambient.js";
 import { createT, type Catalog, type Locale } from "../i18n/index.js";
 
 export const en = {
+  /** The judge took their own answer back: it does not hold yet. */
+  "goal.criterion.notYet": "Not yet",
   /** Who works a criterion (`servedBy`), read and empty: no open session serves it. */
   "goal.criterion.servedBy.nobody": "Nobody on it",
   /** Who works a criterion, more than one session: the first one's title and how many more. */
@@ -27,6 +29,7 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "goal.criterion.notYet": "Pas encore",
   "goal.criterion.servedBy.nobody": "Personne dessus",
   "goal.criterion.servedBy.more": "{title} +{more}",
   "goal.criterion.claim.otherCheck":
