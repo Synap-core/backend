@@ -27,6 +27,7 @@ import {
   getWorkspaceMembership,
   inArray,
   isNull,
+  liveRelationWhere,
   membershipHolderIds,
   or,
   personOfOwner,
@@ -272,6 +273,7 @@ export async function mayWorkOnRecord(
       and(
         eq(relations.sourceEntityId, record.id),
         eq(relations.type, BELONGS_TO_PROJECT),
+        liveRelationWhere(),
         inArray(projectMembers.userId, membershipHolderIds(userId)),
         inArray(projectMembers.role, [...rolesThatMay(action, "project")])
       )

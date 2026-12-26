@@ -5038,6 +5038,80 @@ declare const relations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: false;
 			tableName: "relations";
 		}, {}, {}>;
+		releaseReason: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "release_reason";
+			notNull: false;
+			tableName: "relations";
+		}, {}, {}>;
+		releasedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "released_at";
+			notNull: false;
+			tableName: "relations";
+		}, {}, {}>;
+		releasedBy: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "released_by";
+			notNull: false;
+			tableName: "relations";
+		}, {}, {}>;
+		replacedByLinkId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "replaced_by_link_id";
+			notNull: false;
+			tableName: "relations";
+		}, {}, {}>;
 		sourceCellId: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgUUID";
@@ -5111,6 +5185,28 @@ declare const relations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: false;
 			tableName: "relations";
 		}, {}, {}>;
+		state: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: "active" | "released" | "voided";
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "state";
+			notNull: true;
+			tableName: "relations";
+		}, {}, {
+			$type: "active" | "released" | "voided";
+		}>;
 		targetCellId: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgUUID";
@@ -5185,6 +5281,23 @@ declare const relations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			isPrimaryKey: false;
 			name: "type";
 			notNull: true;
+			tableName: "relations";
+		}, {}, {}>;
+		updatedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "updated_at";
+			notNull: false;
 			tableName: "relations";
 		}, {}, {}>;
 		userId: import("drizzle-orm/pg-core").PgColumn<{
@@ -63668,14 +63781,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdByUserId: string | null;
 					id: string;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
 					sourceCellId: string | null;
 					sourceEntityId: string | null;
 					sourceKind: RelationEndpointKind;
 					sourceProposalId: string | null;
+					state: "active" | "released" | "voided";
 					targetCellId: string | null;
 					targetEntityId: string | null;
 					targetKind: RelationEndpointKind;
 					type: string;
+					updatedAt: Date | null;
 					userId: string;
 					workspaceId: string | null;
 				}[];
@@ -63759,14 +63878,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdByUserId: string | null;
 					id: string;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
 					sourceCellId: string | null;
 					sourceEntityId: string | null;
 					sourceKind: RelationEndpointKind;
 					sourceProposalId: string | null;
+					state: "active" | "released" | "voided";
 					targetCellId: string | null;
 					targetEntityId: string | null;
 					targetKind: RelationEndpointKind;
 					type: string;
+					updatedAt: Date | null;
 					userId: string;
 					workspaceId: string | null;
 				}[];
@@ -82852,14 +82977,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdByUserId: string | null;
 					id: string;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
 					sourceCellId: string | null;
 					sourceEntityId: string | null;
 					sourceKind: RelationEndpointKind;
 					sourceProposalId: string | null;
+					state: "active" | "released" | "voided";
 					targetCellId: string | null;
 					targetEntityId: string | null;
 					targetKind: RelationEndpointKind;
 					type: string;
+					updatedAt: Date | null;
 					userId: string;
 					workspaceId: string | null;
 				}[] | undefined;

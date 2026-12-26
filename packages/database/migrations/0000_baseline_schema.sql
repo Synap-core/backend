@@ -1259,6 +1259,19 @@ ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "source_kind" text NOT NULL DEF
 ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "target_kind" text NOT NULL DEFAULT 'entity';
 ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "source_cell_id" uuid;
 ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "target_cell_id" uuid;
+-- History (0565): a state, the release facts and a successor, the same as
+-- `links` (0495). See schema/relations.ts RELATION_STATES.
+ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "state" text NOT NULL DEFAULT 'active'
+  CONSTRAINT "relations_state_check" CHECK ("state" IN ('active', 'released', 'voided'));
+ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz DEFAULT now();
+ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "released_at" timestamptz;
+ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "released_by" text;
+ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "release_reason" text;
+ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "replaced_by_link_id" uuid
+  REFERENCES "relations"("id") ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS "idx_relations_replaced_by"
+  ON "relations" ("replaced_by_link_id")
+  WHERE "replaced_by_link_id" IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS "relations_source_entity_id_idx"
   ON "relations" ("source_entity_id");
