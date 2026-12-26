@@ -86,6 +86,8 @@ export interface RecordRequestRow {
   data: unknown;
   /** Whether it creates things, for a row whose `data` is only its ids. */
   isSet?: boolean;
+  /** Whether it is a set of operations, for a row whose `data` is only its ids. */
+  hasOperations?: boolean;
 }
 
 const UUID_SQL =
@@ -292,10 +294,9 @@ async function gateBy<R extends RecordRequestRow>(
       (id) => exists.has(id) && !mayRead.has(id)
     );
     // The one record it made (or would make) is the request itself.
-    // A set's target is a made-up id that never is a record, so no set is
-    // caught here; a row read for a short list carries only its ids.
+    // Not a set: one read for a short list carries only its ids, so it says.
     const isItsOwn =
-      operationsOf(row.data) === null &&
+      !(row.hasOperations ?? operationsOf(row.data) !== null) &&
       unread.includes(row.targetId?.toLowerCase() ?? "");
     if (unread.length > 0 && creates(row) && !isItsOwn) {
       const ids = new Set(unread);
@@ -330,6 +331,9 @@ async function namedIdRows(proposalIds: readonly string[]) {
       targetId: proposals.targetId,
       proposalType: proposals.proposalType,
       data: namedIdsSql(),
+      // As `operationsOf`: a set has at least one operation.
+      hasOperations: drizzleSql<boolean>`coalesce(jsonb_typeof(${proposals.data} -> 'operations') = 'array'
+        and jsonb_array_length(case when jsonb_typeof(${proposals.data} -> 'operations') = 'array' then ${proposals.data} -> 'operations' else '[]'::jsonb end) > 0, false)`,
       isSet: drizzleSql<boolean>`(jsonb_typeof(${proposals.data} -> 'operations') is not distinct from 'array'
         or (${proposals.targetType} in ${drizzleSql.raw(`('${CREATES_ONE.join("', '")}')`)}
           and ${proposals.proposalType} in ('create', ${proposals.targetType} || '.create')))`,
