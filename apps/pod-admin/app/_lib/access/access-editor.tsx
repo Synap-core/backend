@@ -79,6 +79,8 @@ export interface AccessEditorSubmit {
   readonly levels: Partial<Record<AccessAreaId, AreaLevel>>;
   /** The computer's limit rises with it (the sentence above Save said so). */
   readonly raiseComputer: boolean;
+  /** The areas the dialog said rise on the computer: the consent is to these. */
+  readonly areasRaised: Partial<Record<AccessAreaId, AreaLevel>>;
 }
 
 export function AccessEditor({
@@ -167,7 +169,11 @@ export function AccessEditor({
     if (submit) {
       setSubmitting(true);
       try {
-        return await submit({ levels: summary.changed, raiseComputer });
+        return await submit({
+          levels: summary.changed,
+          raiseComputer,
+          areasRaised: summary.raise,
+        });
       } finally {
         setSubmitting(false);
       }

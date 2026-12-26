@@ -46023,6 +46023,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | undefined;
 					raiseComputer?: boolean | undefined;
 					shown?: {
+						areas?: {
+							activity?: "change" | "full" | "none" | "see" | undefined;
+							agents?: "change" | "full" | "none" | "see" | undefined;
+							content?: "change" | "full" | "none" | "see" | undefined;
+							records?: "change" | "full" | "none" | "see" | undefined;
+							schema?: "change" | "full" | "none" | "see" | undefined;
+							secrets?: "change" | "full" | "none" | "see" | undefined;
+							work?: "change" | "full" | "none" | "see" | undefined;
+						} | undefined;
 						computer: string[];
 						permissions: string[];
 					} | undefined;

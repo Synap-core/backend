@@ -1006,6 +1006,26 @@ describe("access.requests", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
+  it("Allow less raises the computer's areas only as far as was shown", async () => {
+    const w = await world();
+    const id = await filed(w.agentKey, ["agent.read"]);
+    const shown = shownIn(await as(ADMIN).requests.get({ id }));
+    const before = [await livePerms(w.macKey), await livePerms(w.agentKey)];
+    const allowLess = (areas: { agents?: "see" }) =>
+      as(ADMIN).requests.allow({
+        id,
+        levels: { agents: "see" },
+        raiseComputer: true,
+        shown: { ...shown, areas },
+      });
+    await expect(allowLess({})).rejects.toMatchObject({ code: "CONFLICT" });
+    expect([await livePerms(w.macKey), await livePerms(w.agentKey)]).toEqual(
+      before
+    );
+    await allowLess({ agents: "see" });
+    expect(await livePerms(w.agentKey)).toContain("agent.read");
+  });
+
   it("Allow is all-or-nothing: where the limit check would propose, the person's Allow still widens the limit in the same act, so the retried write passes (report 0a74701a)", async () => {
     const w = await world();
     const id = await filed(w.macKey, ["document.update"]);

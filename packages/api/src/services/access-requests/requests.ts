@@ -688,6 +688,8 @@ export async function allowAccessRequest(args: {
   shown?: {
     readonly permissions: readonly string[];
     readonly computer: readonly string[];
+    /** "Allow less…": the areas it said rise on the computer. */
+    readonly areas?: AreaLevelInput;
   };
   now?: number;
   /** The actor's language, for the reading the change returns. */
@@ -823,6 +825,7 @@ export async function allowAccessRequest(args: {
         levels: args.levels!,
         raiseComputer: args.raiseComputer,
         raiseExactly,
+        raiseAreasShown: args.shown?.areas ?? {},
       },
       actorId: args.actorId,
       now,

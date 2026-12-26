@@ -188,7 +188,14 @@ export function AccessRequestReview({
   ): Promise<AccessChangeOutcome> {
     const out = await allowDoor.mutateAsync({
       id: requestId,
-      ...(shown ? { shown } : {}),
+      ...(shown
+        ? {
+            shown: {
+              ...shown,
+              ...(args.areasRaised ? { areas: args.areasRaised } : {}),
+            },
+          }
+        : {}),
       ...(args.levels && Object.keys(args.levels).length > 0
         ? { levels: args.levels }
         : {}),

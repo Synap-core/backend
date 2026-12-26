@@ -112,6 +112,11 @@ export type AccessChangeInput =
        * (`KeyAccessGap.hostNeeds`); same consent, `raiseComputer`.
        */
       readonly raiseExactly?: readonly HostNeed[];
+      /**
+       * The area rises the person was shown. The computer may have been
+       * lowered since: a rise beyond these is refused, never made unsaid.
+       */
+      readonly raiseAreasShown?: AreaLevelInput;
     }
   | {
       /** "By kind…": a key's exact grant set (the key editor's rows). */
@@ -670,6 +675,20 @@ export async function changeHolderAccess(args: {
       change.kind === "grants" && change.raiseExactly
         ? {}
         : raiseNeeded(wanted, reading.ceiling?.levels);
+    const shownRaise =
+      change.kind === "areas" ? change.raiseAreasShown : undefined;
+    if (
+      shownRaise &&
+      change.raiseComputer &&
+      (Object.entries(needed) as [AccessAreaId, AreaLevel][]).some(
+        ([area, level]) => levelAbove(level, shownRaise[area] ?? "none")
+      )
+    )
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Its computer's limit changed since this was shown. Read it again, then allow it.",
+      });
     assertMayRaise(
       needed,
       change.raiseComputer,

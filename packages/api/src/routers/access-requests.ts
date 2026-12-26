@@ -73,6 +73,7 @@ export const accessRequestsRouter = router({
           .object({
             permissions: ShownPermissions,
             computer: ShownPermissions,
+            areas: AreaLevelsSchema.optional(),
           })
           .optional(),
       })
