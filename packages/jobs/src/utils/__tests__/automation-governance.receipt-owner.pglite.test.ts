@@ -46,8 +46,8 @@ vi.mock("../realtime-broadcast.js", () => ({
   broadcastNotification: async () => undefined,
 }));
 
-import { is, SQL } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import { is } from "drizzle-orm";
+import { PgTable } from "drizzle-orm/pg-core";
 import {
   and,
   db,
@@ -56,6 +56,7 @@ import {
   unplacedRequestVisibleWhere,
 } from "@synap/database";
 import * as schema from "@synap/database/schema";
+import { pgliteTableDdl } from "@synap/database/testing/pglite-table-ddl";
 import {
   __resetAutomationAutoApproveReceipts,
   checkAutomationWriteOrPropose,
@@ -64,46 +65,6 @@ import {
 const [OWNER, COLLEAGUE, STRANGER, THEIR_AI] = [1, 2, 3, 4].map(() =>
   randomUUID()
 ) as [string, string, string, string];
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function sqlDefault(d: unknown): string {
-  if (is(d, SQL)) {
-    return (d as SQL).queryChunks
-      .map((c) => {
-        const v = (c as { value?: unknown }).value;
-        return Array.isArray(v) ? v.join("") : "";
-      })
-      .join("");
-  }
-  if (typeof d === "string") return `'${d.replace(/'/g, "''")}'`;
-  if (typeof d === "number" || typeof d === "boolean") return String(d);
-  if (d && typeof d === "object") return `'${JSON.stringify(d)}'::jsonb`;
-  return "";
-}
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]")
-      ? t
-      : BASIC.test(t)
-        ? t.replace(/\(.*\)/, "")
-        : "text";
-    const def =
-      !c.hasDefault ||
-      (c.default !== null &&
-        typeof c.default === "object" &&
-        !is(c.default, SQL) &&
-        !/^json/.test(type))
-        ? ""
-        : sqlDefault(c.default);
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def ? ` default ${def}` : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 /** A write of the owner's automation in no space, set off by `producer`. */
 async function runSetOffBy(producer: string) {
@@ -133,7 +94,7 @@ const finds = async (userId: string, runId: string) =>
 
 beforeAll(async () => {
   for (const value of Object.values(schema))
-    if (is(value, PgTable)) await h.client!.exec(ddlFor(value as PgTable));
+    if (is(value, PgTable)) await h.client!.exec(pgliteTableDdl(value));
   for (const [id, type, by] of [
     [OWNER, "human", null],
     [COLLEAGUE, "human", null],
