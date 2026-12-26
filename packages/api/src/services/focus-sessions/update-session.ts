@@ -59,6 +59,7 @@ import {
   sessionCriterionSchema,
   storedSessionCriteriaSchema,
 } from "../../schemas/session-criteria.js";
+import { ObjectCommentAnchorSchema } from "../../utils/message-anchor.js";
 import { outputLandingSchema } from "../../schemas/playbook-definition.js";
 import { openLink } from "../../utils/deep-links.js";
 import { isHttpUrl } from "@synap/shared-utils";
@@ -891,6 +892,12 @@ export const expectedOutputWireSchema = z.object({
   // act urls. `.nullable()` for the same reason as `ref`: silence KEEPS it, so
   // "clear the ask" needs an explicit `null`.
   ask: AskSchema.nullable().optional(),
+  // WHERE it was asked — stamped by `slot-anchor.ts`, never authored. On the
+  // wire for the same round-trip reason as `owedSince`.
+  // The person's "Not mine" receipt — stamped by the unblock door only.
+  handedBackAt: z.string().optional(),
+  // Lazy: the anchor module sits in an import cycle with this one's graph.
+  anchor: z.lazy(() => ObjectCommentAnchorSchema).optional(),
   // WHO asked / WHAT raised the ask — stamped by the door that handed the slot
   // to the person (`stampAskProvenance`), never authored. On the wire for the
   // same round-trip reason as `owedSince`.
@@ -1127,6 +1134,12 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // dress its own as the person's decision note.
   "askedBy",
   "askCause",
+  // The hand-back receipt. An agent that could author it would close the
+  // person's card as handed back by them.
+  "handedBackAt",
+  // Where it was asked. An agent that could author it would pin its question
+  // to a passage of a document it may not read.
+  "anchor",
   // The ask's revision count (`stampAskProvenance`). An agent that could
   // author it would rewrite the room's card at will, or freeze it.
   "askVersion",

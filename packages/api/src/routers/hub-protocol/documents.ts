@@ -61,6 +61,7 @@ import {
 } from "../../services/document-patch/apply-document-patch.js";
 import { DocumentPatchOpsSchema } from "../../services/document-patch/patch-ops.js";
 import { materializeAskDefinitions } from "../../services/document-patch/materialize-asks.js";
+import { stampDocumentAskAnchors } from "../../services/focus-sessions/slot-anchor.js";
 import { askNudgeFor } from "../../services/document-patch/ask-nudge.js";
 import {
   documentHomeFor,
@@ -470,6 +471,15 @@ export const documentsRouter = router({
         if (materialized.changed) {
           input.content = materialized.texts[0]!;
           gateOpts.data.content = input.content;
+        }
+        if (materialized.filed) {
+          // `documentId` is chosen above, before the row exists, so the card
+          // can link back to the passage from the start.
+          await stampDocumentAskAnchors({
+            documentId,
+            markdown: input.content!,
+            ...materialized.filed,
+          });
         }
       }
       const perm = await checkPermissionOrPropose(gateOpts);

@@ -101,6 +101,7 @@ import {
   materializeAskDefinitionsInOps,
   opsHoldAskDefinition,
 } from "./materialize-asks.js";
+import { stampDocumentAskAnchors } from "../focus-sessions/slot-anchor.js";
 import { askNudgeFor, patchOpTexts } from "./ask-nudge.js";
 import {
   DRAFT_BASE_FIELD,
@@ -1078,6 +1079,14 @@ export async function applyDocumentPatch(
         doc,
         input.userId
       );
+    }
+    if (materialized.filed) {
+      // The question's card links back to the passage (`slot.anchor`).
+      await stampDocumentAskAnchors({
+        documentId: doc.id,
+        markdown: rendered.markdown,
+        ...materialized.filed,
+      });
     }
   }
   // The DOCUMENT after the edit is judged, not only the text the ops carry:

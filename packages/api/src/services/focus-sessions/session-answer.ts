@@ -425,7 +425,7 @@ async function dropRelayedQuestionStamp(
   const dropped = await executor
     .update(messages)
     .set({
-      metadata: drizzleSql`${messages.metadata} #- ${roomPostPath("answer")}::text[] #- ${roomPostPath("state")}::text[]`,
+      metadata: drizzleSql`${messages.metadata} #- ${roomPostPath("answer")}::text[] #- ${roomPostPath("state")}::text[] #- ${roomPostPath("settledBy")}::text[]`,
     })
     .where(
       and(
