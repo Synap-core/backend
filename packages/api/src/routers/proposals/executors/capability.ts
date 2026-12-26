@@ -44,6 +44,7 @@ import type { ProposalExecutorArgs } from "../execution-registry.js";
 import { recordApprovedAgentStart } from "../../../services/agent-dispatch/approved-start.js";
 import { answeringSkillsWhere } from "../../../services/capabilities/verb-skill.js";
 import { approvalRefusesRun } from "@synap/capability-gate";
+import { liveSourceVerbColumn } from "../../../services/event-sync/live-verbs.js";
 import { keepRowAsRecorded } from "../failure-classification.js";
 import {
   holdPendingSend,
@@ -83,6 +84,9 @@ async function loadApprovedRunnableSkill(
       // (`send-recipient-consent.ts`), read through the verb's input map.
       intent: skills.intent,
       inputMap: skills.inputMap,
+      // Whether a live source is read through this verb: an approved run of it
+      // is refused (`runResolvedSkill`, `live-verbs.ts`).
+      liveSource: liveSourceVerbColumn,
       approved: skills.approved,
     })
     .from(skills)

@@ -86,7 +86,7 @@ import {
 /** The most records a dry run reads (one provider page). */
 export const INTAKE_DRY_RUN_MAX = 50;
 
-const NOT_FOUND = {
+export const NOT_FOUND = {
   ok: false as const,
   reason: "not_found" as const,
   error: "Connection not found",
@@ -109,7 +109,10 @@ function invalidRules(
 type Owned = NonNullable<Awaited<ReturnType<typeof ownedSyncConnection>>>;
 
 /** The caller's live registry row and the provider tool its sync runs on. */
-async function ownedSyncConnection(userId: string, connectionId: string) {
+export async function ownedSyncConnection(
+  userId: string,
+  connectionId: string
+) {
   const [row] = await db
     .select({
       id: secrets.id,
@@ -390,6 +393,15 @@ export async function dryRunConnectionIntake(input: {
   if (kindMapping.status === "invalid") {
     return { ok: false, reason: "invalid", error: kindMapping.message };
   }
+  // A live kind is read only through `liveRecords`, never by a trial that
+  // hands its records to whoever called.
+  if (handler.live) {
+    return {
+      ok: false,
+      reason: "invalid",
+      error: `${input.kind} is read live and has no intake to try`,
+    };
+  }
   // The rules under test: the ones given, else the ones stored.
   let exclude: IntakeRule[];
   if (input.exclude !== undefined) {
@@ -493,6 +505,13 @@ export async function rereadConnectionKind(input: {
       ok: false,
       reason: "unknown_kind",
       error: `This connection brings no ${input.kind}`,
+    };
+  }
+  if (handler.live) {
+    return {
+      ok: false,
+      reason: "unknown_kind",
+      error: `${input.kind} is read live: nothing is kept to bring in again`,
     };
   }
   const sync = owned.metadata.sync as ProviderSyncConfig | undefined;

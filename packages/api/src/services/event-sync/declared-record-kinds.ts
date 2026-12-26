@@ -663,6 +663,11 @@ function declaredRecordHandler(
     defaults: { enabled: true, windowDays: 90, itemLimit: 200, sources: [] },
     profileSlugs: [slug],
     openableProfileSlugs: opensUpstream ? [slug] : [],
+    ...(probe.status === "declared" &&
+    probe.mapping.form === "declared" &&
+    probe.mapping.mode === "live"
+      ? { live: true }
+      : {}),
     ...(probe.status === "declared" && probe.mapping.read.pageBy === "offset"
       ? { continuesAfterFirstImport: true }
       : {}),
