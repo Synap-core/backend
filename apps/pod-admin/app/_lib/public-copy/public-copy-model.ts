@@ -102,7 +102,7 @@ export function parsePublicCopy(data: unknown): PublicCopy | null {
     publishedOn: d.publishedOn,
     properties,
     body,
-    ...(file ? { file } : {}),
+    
   };
 }
 

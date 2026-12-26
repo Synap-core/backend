@@ -7,6 +7,7 @@
 
 import { trpc } from "../../../lib/trpc";
 
+export const PAGE_LOOKS = ["page", "slides", "report"];
 export function useMakePage() {
   const utils = trpc.useUtils();
   return trpc.documents.makePage.useMutation({

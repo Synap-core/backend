@@ -421,7 +421,7 @@ export async function readPublishedShare(
     ...(title !== undefined ? { title } : {}),
     properties,
     body,
-    ...(pinned.file ? { file: pinned.file } : {}),
+    
     publishedOn: row.publishedAt.toISOString().slice(0, 10),
   };
 
