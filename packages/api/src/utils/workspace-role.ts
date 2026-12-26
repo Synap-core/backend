@@ -193,22 +193,67 @@ export async function assertMayManageMember(args: {
         : "Only the space's owners and admins can change or remove its members.",
     });
   }
-  if (targetRole === "owner" && newRole !== "owner") {
-    const owners = await db.query.workspaceMembers.findMany({
-      where: and(
-        eq(workspaceMembers.workspaceId, workspaceId),
-        eq(workspaceMembers.role, "owner")
-      ),
-      columns: { userId: true },
+  const endsLastOwner =
+    newRole === null
+      ? await isLastOwner({
+          workspaceId,
+          userId: targetUserId,
+          role: targetRole,
+        })
+      : targetRole === "owner" &&
+        newRole !== "owner" &&
+        !(await hasAnotherOwner(workspaceId, targetUserId));
+  if (endsLastOwner) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "Cannot demote or remove the last owner of a space. Make another member an owner first.",
     });
-    if (owners.length <= 1) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message:
-          "Cannot demote or remove the last owner of a space. Make another member an owner first.",
-      });
-    }
   }
+}
+
+/** Is `userId` the owner the space NAMES (`owner_id`), whatever their seat? */
+async function isNamedOwner(
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  const space = await db.query.workspaces.findFirst({
+    where: eq(workspaces.id, workspaceId),
+    columns: { ownerId: true },
+  });
+  return space?.ownerId === userId;
+}
+
+/** Is somebody other than `userId` seated as owner of the space? */
+async function hasAnotherOwner(
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  const owners = await db.query.workspaceMembers.findMany({
+    where: and(
+      eq(workspaceMembers.workspaceId, workspaceId),
+      eq(workspaceMembers.role, "owner")
+    ),
+    columns: { userId: true },
+  });
+  return owners.some((o) => o.userId !== userId);
+}
+
+/**
+ * Would removing this member leave the space with no owner? True for its only
+ * seated owner, and for the owner it names when nobody else is seated as one
+ * (their name could go to no one, and would let them back in). The last-owner
+ * rule `assertMayManageMember` and `removeFromPod` share.
+ */
+export async function isLastOwner(args: {
+  workspaceId: string;
+  userId: string;
+  role: string | null | undefined;
+}): Promise<boolean> {
+  const { workspaceId, userId, role } = args;
+  if (role !== "owner" && !(await isNamedOwner(workspaceId, userId)))
+    return false;
+  return !(await hasAnotherOwner(workspaceId, userId));
 }
 
 /**
