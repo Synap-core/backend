@@ -167,6 +167,7 @@ import {
   loadGoalRunsForRead,
   readGoalCriteria,
 } from "../goal-content.js";
+import { openGoalCriteria } from "../goal-run-criteria.js";
 import { deriveGoalCriteria } from "@synap-core/types/units";
 import { recordSessionEvaluation } from "../../focus-sessions/evaluations/record.js";
 import {
@@ -876,6 +877,114 @@ describe("F4 — the list read of a goal's runs is bounded, and derives the same
     // …and it read fewer runs than the goal has.
     expect(full.length).toBe(9);
     expect(bounded.length).toBeLessThan(full.length);
+  });
+
+  /** A goal of counted checks, each accepted by its judge 60 minutes ago. */
+  async function acceptedGoal(name: string, keys: string[]) {
+    const counted = (key: string) => ({
+      ...crit(key),
+      check: { kind: "capability", verbId: "measure.check" },
+      checkKind: "measured",
+      acceptance: {
+        by: OWNER,
+        at: new Date(Date.now() - 60 * 60_000).toISOString(),
+        decision: "accepted",
+      },
+    });
+    const id = await goal(name, PROJECT, person(OWNER), {
+      criteria: keys.map(crit),
+    });
+    await q(`update project_tracks set criteria = $2::jsonb where id = $1`, [
+      id,
+      JSON.stringify(keys.map(counted)),
+    ]);
+    return id;
+  }
+  const viewFor = async (id: string, userId: string) =>
+    loadTrackView((await getTrack(id, person(userId)))!, person(userId));
+
+  it("after a yes, a count that could not be made hides no count before it, in either read", async () => {
+    const id = await acceptedGoal("Counted after a yes", ["fell", "kept"]);
+    const run = await closedRun(id, ["fell", "kept"]);
+    const count = (
+      key: string,
+      verdict: "pass" | "fail" | "unmeasured",
+      ago: number,
+      why: string
+    ) => grade(run, key, verdict, "capability", "measure.check", ago, why);
+    await count("fell", "pass", 90, "9 of 9 pages");
+    await count("fell", "fail", 40, "7 of 9 pages");
+    await count("fell", "unmeasured", 10, "The site did not answer.");
+    await count("kept", "pass", 90, "9 of 9 pages");
+    await count("kept", "unmeasured", 10, "The site did not answer.");
+
+    const track = (await getTrack(id, person(OWNER)))!;
+    const criteria = readGoalCriteria(track.criteria);
+    const ctx = { judgeId: OWNER };
+    const full = (await loadGoalRuns([track])).runsOf.get(id)!;
+    const bounded = (await loadGoalRunsForRead([track])).runsOf.get(id)!;
+    expect(deriveGoalCriteria(criteria, bounded, ctx)).toEqual(
+      deriveGoalCriteria(criteria, full, ctx)
+    );
+    // The count that fell since the yes still opens the check; the one that
+    // could not be made does not.
+    expect(
+      (await viewFor(id, OWNER)).criteria.map((c) => [
+        c.key,
+        c.mark,
+        c.currentValue,
+      ])
+    ).toEqual([
+      ["fell", "not_met", "7 of 9 pages"],
+      ["kept", "met", "9 of 9 pages"],
+    ]);
+    // A start in the goal is offered the one that fell alone, and neither
+    // waits for the person again.
+    expect((await openGoalCriteria(track)).map((c) => c.key)).toEqual(["fell"]);
+    expect((await refreshGoalJudgements(id))?.claimed).toEqual([]);
+    await expect(
+      setTrackStatus({
+        trackId: id,
+        status: "completed",
+        verdict: "met",
+        actor: person(OWNER),
+      })
+    ).rejects.toThrow(/fell/);
+  });
+
+  it("the page says it beside the mark, its reason only to who may open the run, and the goal closes as met", async () => {
+    const id = await acceptedGoal("Kept after a yes", ["pages", "tone"]);
+    const run = await closedRun(id, ["pages"]);
+    const why = "The site did not answer.";
+    await grade(run, "pages", "pass", "capability", "measure.check", 90, "9");
+    await grade(
+      run,
+      "pages",
+      "unmeasured",
+      "capability",
+      "measure.check",
+      10,
+      why
+    );
+    expect((await viewFor(id, OWNER)).criteria[0]).toMatchObject({
+      mark: "met",
+      acceptanceState: "accepted",
+      uncounted: { at: expect.any(String), reason: why },
+      evidenceWithheld: false,
+    });
+    // An editor of the space sees the goal, not the owner's run.
+    expect((await viewFor(id, STAFFER)).criteria[0]).toMatchObject({
+      mark: "met",
+      uncounted: { at: expect.any(String), reason: null },
+      evidenceWithheld: true,
+    });
+    const closed = await setTrackStatus({
+      trackId: id,
+      status: "completed",
+      verdict: "met",
+      actor: person(OWNER),
+    });
+    expect(closed.status).toBe("updated");
   });
 
   it("equal where a grade that could not tell came after the fail that took a yes back", async () => {

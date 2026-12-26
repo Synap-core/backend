@@ -55,7 +55,7 @@ import {
   waitsOnAPerson,
 } from "../units/index.js";
 import type { Locale } from "../i18n/index.js";
-import { lensScopeFactLabel, type LensRow } from "../lens/index.js";
+import { lensScopeFactLabel, shortDate, type LensRow } from "../lens/index.js";
 import {
   humanizeToken,
   resolveActionLabel,
@@ -360,6 +360,11 @@ export interface GoalCriterionRow extends Pick<
   /** A measured criterion's latest value, in the check's words ("9 of 12 held"). */
   currentValue: string | null;
   /**
+   * "You accepted this; it could not be counted on 25 Dec: …": the yes stands,
+   * and the last count could not be made. `null` = nothing to say.
+   */
+  uncounted: string | null;
+  /**
    * The judge's decision WHEN it is worth saying — sent back or rejected,
    * with the note, or their own answer's note (`answered`: no run says it).
    * `null` when otherwise accepted (the mark already says Met), while a claim
@@ -468,6 +473,24 @@ function servedByLabel(
     : t("goal.criterion.servedBy.more", { title, more: servers.length - 1 });
 }
 
+/** The words for a yes that stands over a count that could not be made. */
+function uncountedLabel(
+  c: Pick<GoalCriterionLike, "uncounted" | "acceptance">,
+  viewer: GoalViewer,
+  locale?: Locale
+): string | null {
+  if (!c.uncounted) return null;
+  const mine = !!viewer.userId && c.acceptance?.by === viewer.userId;
+  const said = goalT(locale)(
+    mine
+      ? "goal.criterion.uncounted.yours"
+      : "goal.criterion.uncounted.accepted",
+    { day: shortDate(c.uncounted.at) ?? "" }
+  );
+  const reason = c.uncounted.reason?.trim();
+  return reason ? `${said}: ${reason}` : `${said}.`;
+}
+
 /**
  * The "Done when" rows for one viewer. `locale` names the language of the
  * row's own words (`servedByLabel`); without it, the ambient catalog locale.
@@ -507,6 +530,7 @@ export function goalCriterionRows(
       meaning: checkMeaningMark(c.meaning),
       aboutMethod: c.about === "method" || c.meaning === "learning",
       currentValue: c.currentValue?.trim() || null,
+      uncounted: uncountedLabel(c, viewer, locale),
       acceptance: said
         ? {
             state: said,

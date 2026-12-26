@@ -36,6 +36,12 @@
  */
 import { createLogger } from "@synap-core/core";
 import { getDb, personTimeZone } from "@synap/database";
+import { factJobId, getBoss } from "@synap/events";
+import {
+  GOAL_COUNT_DELAY_SECONDS,
+  GOAL_COUNT_QUEUE,
+  type GoalCountJobData,
+} from "@synap/jobs/workers/goal-count-worker.js";
 import { todayInTimeZone } from "@synap-core/types/time";
 import { sameCriterionCheck } from "@synap-core/types/units";
 import {
@@ -48,6 +54,7 @@ import {
   countNow,
   countedLine,
   decisionOn,
+  markAndTell,
   measuredGrades,
   stoodOnCount,
   tellOwed,
@@ -95,6 +102,53 @@ export async function recheckGoalCounts(
   });
   // No more: the round is over, and the next tick starts at the first goal.
   after = more ? (grades.at(-1)?.trackId ?? null) : null;
+  const out = await recheckGrades(grades);
+  if (tell) out.failed += (await tellOwed(limit)).failed;
+  return out;
+}
+
+/**
+ * The same for ONE goal, now: an approval may have changed what it counts
+ * (`count-goal-effect.ts`). The hourly round keeps its place. THROWS when the
+ * goal cannot be listed or its owner told; both stay due for the hour.
+ */
+export async function recheckGoal(
+  trackId: string
+): Promise<{ checked: number; changed: number; failed: number }> {
+  const { grades } = await measuredGrades({
+    listing: "measured",
+    limit: GOAL_RECHECK_PER_TICK,
+    trackId,
+  });
+  const out = await recheckGrades(grades);
+  await markAndTell(trackId);
+  return out;
+}
+
+/**
+ * Queue {@link recheckGoal} for shortly after an approval. The job id comes
+ * from the approval's fact, so a second delivery queues nothing more.
+ */
+export async function enqueueGoalCount(
+  trackId: string,
+  factId: string,
+  reactionId: string
+): Promise<void> {
+  await getBoss().send(
+    GOAL_COUNT_QUEUE,
+    { trackId } satisfies GoalCountJobData,
+    {
+      id: factJobId(factId, reactionId, GOAL_COUNT_QUEUE, 0),
+      startAfter: GOAL_COUNT_DELAY_SECONDS,
+      retryLimit: 3,
+      retryDelay: 60,
+    }
+  );
+}
+
+async function recheckGrades(
+  grades: readonly MeasuredGrade[]
+): Promise<{ checked: number; changed: number; failed: number }> {
   let checked = 0;
   let changed = 0;
   let failed = 0;
@@ -149,6 +203,5 @@ export async function recheckGoalCounts(
       );
     }
   }
-  if (tell) failed += (await tellOwed(limit)).failed;
   return { checked, changed, failed };
 }
