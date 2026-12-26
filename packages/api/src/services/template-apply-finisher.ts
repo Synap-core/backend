@@ -333,7 +333,9 @@ function overlayPacks(
   packs: TemplatePackEntry[] | undefined,
   items: TemplatePackNotAddedItem[],
   /** What is left waits on the person: the apply did end. */
-  ended = false
+  ended = false,
+  /** The version brought, when all that is left is their setup. */
+  setupFor?: string
 ): { packs: TemplatePackEntry[] } | null {
   const slug = input.pendingPack?.slug ?? input.overlaySlug;
   const entry = packs?.find((p) => p.slug === slug);
@@ -346,7 +348,14 @@ function overlayPacks(
         slug: entry.slug,
         ...(ended ? { started: false } : {}),
         notAdded:
-          items.length > 0 ? { at: now, by: input.userId, items } : null,
+          items.length > 0
+            ? {
+                at: now,
+                by: input.userId,
+                items,
+                ...(setupFor ? { setupFor } : {}),
+              }
+            : null,
       },
       now
     ),
@@ -505,7 +514,12 @@ async function finishTemplateApplyOutcome(
           !converged &&
             !!pack &&
             landed.failures.length === 0 &&
-            needsSetup.length === 0
+            needsSetup.length === 0,
+          needsSetup.length > 0 &&
+            failures.length === 0 &&
+            proposals.length === 0
+            ? pendingPack?.version
+            : undefined
         );
       if (current?.state === "failed") {
         failed = true;

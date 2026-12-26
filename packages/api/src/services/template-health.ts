@@ -770,7 +770,7 @@ export function templateApplyWarning(
       const failures = (recorded?.failures ?? []).map(keptLine);
       const needsSetup = recorded?.needsSetup ?? [];
       if (failures.length === 0 && needsSetup.length > 0)
-        return `Not finished: part of ${slug} waits on your setup (${listReasons(needsSetup)}). Set it up, then run ${run}.`;
+        return `Not finished: part of ${slug} waits on your setup (${listReasons(needsSetup)}). Set it up, then finish it: ${packageUpdateLink(slug)} (or run ${run}).`;
       const reasons = [...failures, ...needsSetup];
       return reasons.length > 0
         ? `Not finished: part of ${slug} did not apply (${listReasons(reasons)}). Run ${run} to retry.`
