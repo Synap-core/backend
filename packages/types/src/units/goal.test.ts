@@ -494,6 +494,95 @@ describe("deriveGoalCriteria — one mark per criterion", () => {
     expect(later("fail", "judge", true).mark).toBe("not_met");
   });
 
+  describe("a count that could not be made never takes a person's yes back", () => {
+    const NEXT_WEEK = "2026-10-28T10:00:00.000Z";
+    const count = (
+      verdict: "pass" | "fail" | "unmeasured",
+      at: string,
+      why: string | null = null
+    ) => row("invoices", verdict, "capability", at, "measure.check", why);
+    const stateOf = (
+      evaluations: GoalRunFacts["evaluations"],
+      over: { operation?: boolean; accepted?: boolean } = {}
+    ) =>
+      deriveGoalCriteria(
+        [
+          {
+            key: "invoices",
+            statement: "All invoices are paid",
+            check: { kind: "capability" as const },
+            checkKind: "measured",
+            acceptance:
+              over.accepted === false
+                ? null
+                : { decision: "accepted", by: "user-1", at: T1 },
+          },
+        ],
+        [run({ criterionKeys: ["invoices"], evaluations })],
+        { judgeId: "user-1", operation: over.operation ?? false }
+      )[0]!;
+
+    it("the yes stands, the last real count is shown, and why there is none now", () => {
+      expect(
+        stateOf([
+          count("pass", T0, "0 left"),
+          count("unmeasured", T2, "Records not visible"),
+        ])
+      ).toMatchObject({
+        mark: "met",
+        acceptanceState: "accepted",
+        currentValue: "0 left",
+        uncounted: { at: T2, note: "Records not visible", sessionId: "s1" },
+      });
+    });
+
+    it("a clear no before it is not hidden: the check opens, as for the no alone", () => {
+      const no = count("fail", "2026-10-21T12:00:00.000Z", "2 left");
+      for (const rows of [[no], [no, count("unmeasured", T2)]]) {
+        expect(stateOf([count("pass", T0), ...rows])).toMatchObject({
+          mark: "not_met",
+          uncounted: null,
+        });
+      }
+    });
+
+    it("counted again since: nothing more to say", () => {
+      expect(
+        stateOf([
+          count("pass", T0),
+          count("unmeasured", "2026-10-21T12:00:00.000Z"),
+          count("pass", T2, "0 left"),
+        ])
+      ).toMatchObject({ mark: "met", uncounted: null });
+    });
+
+    it("nobody said yes: it is not met, as before", () => {
+      expect(
+        stateOf([count("pass", T0), count("unmeasured", T2)], {
+          accepted: false,
+        })
+      ).toMatchObject({ mark: "not_met", uncounted: null });
+    });
+
+    it("an operation: kept in the week of the yes, anew in the next", () => {
+      const at = (when: string) =>
+        stateOf([count("pass", T0), count("unmeasured", when)], {
+          operation: true,
+        });
+      expect(at(T2)).toMatchObject({ mark: "met", uncounted: { at: T2 } });
+      expect(at(NEXT_WEEK)).toMatchObject({ mark: "not_met", uncounted: null });
+    });
+
+    it("so the goal may still close as met", () => {
+      const s = stateOf([count("pass", T0), count("unmeasured", T2)]);
+      expect(
+        checkTrackClose("completed", { verdict: "met" }, [
+          { key: s.key, mark: s.mark },
+        ])
+      ).toBeNull();
+    });
+  });
+
   it("a later grade that could not tell takes no yes back, nor hides a fail that did; an operation asks anew", () => {
     const accepted: GoalCriterionAcceptance = {
       decision: "accepted",

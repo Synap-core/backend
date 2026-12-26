@@ -30,7 +30,12 @@ import { reviewLaterProposalWhere } from "../services/proposals/proposal-fate.js
 import { z } from "zod";
 import { resolveSheetTarget } from "../services/proposal-sheet-target.js";
 import { randomUUID } from "crypto";
-import { router, protectedProcedure, workspaceProcedure } from "../trpc.js";
+import {
+  router,
+  podAdminProcedure,
+  protectedProcedure,
+  workspaceProcedure,
+} from "../trpc.js";
 import type { Context } from "../context.js";
 import { TRPCError } from "@trpc/server";
 import {
@@ -1825,12 +1830,13 @@ export const proposalsRouter = router({
    * is the SAME canonical value `groups({ status: 'rejected' })` returns, so a
    * mute matches a cluster exactly and stops it surfacing there.
    *
-   * POD-SCOPED (no workspace) — a rejection shape is pod-wide, like the
+   * POD-SCOPED (no workspace), so a pod admin's: it stops surfacing for
+   * everybody. A rejection shape is pod-wide, like the
    * duplicate-cluster recommender. Idempotent: re-muting an already-active
    * fingerprint is a no-op (ON CONFLICT DO NOTHING against the partial unique
    * index). Mirrors the governance-rules door style.
    */
-  muteRejectionCluster: protectedProcedure
+  muteRejectionCluster: podAdminProcedure
     .input(z.object({ fingerprint: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
@@ -1851,7 +1857,7 @@ export const proposalsRouter = router({
    * resurfaces in the rejected-clusters read. Stamps `revoked_at` (never
    * deletes), keeping the audit trail. No-op if nothing is actively muted.
    */
-  unmuteRejectionCluster: protectedProcedure
+  unmuteRejectionCluster: podAdminProcedure
     .input(z.object({ fingerprint: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       requireUserId(ctx.userId);

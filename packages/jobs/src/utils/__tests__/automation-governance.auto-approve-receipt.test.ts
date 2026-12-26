@@ -139,6 +139,7 @@ describe("automation auto-approve receipt", () => {
       targetType: "automation_run",
       targetId: "run-1",
       agentUserId: "agent-owner",
+      subjectUserId: "agent-owner",
       sessionId: "sess-1",
       stepRunId: "step-1",
       nodeId: "node-1",

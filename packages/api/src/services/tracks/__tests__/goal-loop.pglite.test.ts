@@ -260,8 +260,8 @@ async function run(
   status: string,
   grades: Array<{
     key: string;
-    verdict: "pass" | "fail";
-    kind?: "judge" | "human";
+    verdict: "pass" | "fail" | "unmeasured";
+    kind?: "judge" | "human" | "capability";
     at?: string;
   }> = []
 ): Promise<string> {
@@ -455,6 +455,44 @@ describe("runGoalLoop — proposes the next run", () => {
     };
     expect(data.criteria.map((c) => c.key)).toEqual(["links", "polish"]);
     expect(data.goal).not.toContain("All 12 pages migrated");
+  });
+
+  it("a check a person accepted is not proposed again because a later count could not be made", async () => {
+    const minutesAgo = (n: number) =>
+      new Date(Date.now() - n * 60_000).toISOString();
+    const accepted = CRITERIA.map((c) =>
+      c.key === "pages"
+        ? {
+            ...c,
+            acceptance: { by: OWNER, at: minutesAgo(60), decision: "accepted" },
+          }
+        : c
+    );
+    const rows = (last: "unmeasured" | "fail") => [
+      { key: "links", verdict: "pass" as const, kind: "human" as const },
+      {
+        key: "pages",
+        verdict: "pass" as const,
+        kind: "capability" as const,
+        at: minutesAgo(90),
+      },
+      {
+        key: "pages",
+        verdict: last,
+        kind: "capability" as const,
+        at: minutesAgo(10),
+      },
+    ];
+    const kept = await goal({ criteria: accepted });
+    await run(kept, "closed", rows("unmeasured"));
+    expect(await runGoalLoop(kept)).toMatchObject({ hold: "nothing_unmet" });
+    // A count that was made and fell still is.
+    const fell = await goal({ criteria: accepted });
+    await run(fell, "closed", rows("fail"));
+    expect(await runGoalLoop(fell)).toMatchObject({
+      status: "proposed",
+      carry: expect.arrayContaining(["pages"]),
+    });
   });
 
   it("holds while a run filed into the goal is open", async () => {
