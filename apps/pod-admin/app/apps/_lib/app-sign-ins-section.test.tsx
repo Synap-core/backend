@@ -8,12 +8,15 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { catalogProblems, createT, type Locale } from "@synap-core/types/i18n";
 
-const state: {
-  data: unknown;
-  isError: boolean;
-  locale: Locale;
-} = { data: undefined, isError: false, locale: "en" };
-const mutation = () => ({ mutate: () => {}, isPending: false });
+// The mocks below are hoisted above every import: what they read is too.
+const { state, mutation } = vi.hoisted(() => ({
+  state: { data: undefined, isError: false, locale: "en" } as {
+    data: unknown;
+    isError: boolean;
+    locale: Locale;
+  },
+  mutation: () => ({ mutate: () => {}, isPending: false }),
+}));
 vi.mock("../../../lib/trpc", () => ({
   trpc: {
     apps: {

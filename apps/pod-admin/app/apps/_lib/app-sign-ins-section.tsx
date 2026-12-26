@@ -71,7 +71,8 @@ export function AppSignInsSection({
     },
   });
 
-  function confirm() {
+  /** The confirm modal's answer: sign out what it is about. */
+  function signOutPending() {
     if (!pending) return;
     if (pending.kind === "all") signOutAll.mutate({ publicId });
     else signOutOne.mutate({ publicId, signInId: pending.id });
@@ -168,7 +169,7 @@ export function AppSignInsSection({
       <ConfirmModal
         isOpen={pending !== null}
         onClose={() => setPending(null)}
-        onConfirm={confirm}
+        onConfirm={signOutPending}
         title={
           pending?.kind === "all"
             ? t("signIns.confirmAllTitle", { app: appName })
