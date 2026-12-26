@@ -26,6 +26,7 @@ import {
   rowsInView,
   rejectedRows,
   summarizeBatch,
+  whereOf,
   NEEDS_YOU_PAGE_LIMIT,
   type ProposalFacts,
   type ReviewSignal,
@@ -1268,5 +1269,35 @@ describe("Review reads the session page's sweep rule and title", () => {
     );
     expect(seen).toMatchObject({ inlineApprove: true, batchIds: ["u"] });
     expect(seen!.title).toContain("backend#1950");
+  });
+});
+
+describe("whereOf", () => {
+  it.each([
+    ["workspace", "Space: Garden"],
+    ["project", "Project: Garden"],
+    ["track", "Goal: Garden"],
+    ["session", "Garden"],
+    [null, "Garden"],
+  ])("a %s is said as %s", (whereKind, said) => {
+    expect(whereOf({ where: "Garden", whereKind }, "en")).toBe(said);
+  });
+
+  it("no place, no word", () => {
+    expect(whereOf({ where: null, whereKind: "project" }, "en")).toBeNull();
+  });
+
+  it("a request filed in a space names the space as one", () => {
+    const [row] = reviewRows(
+      [
+        cluster("u", {
+          title: "Update",
+          target: { kind: "proposal", id: "u" },
+          proposalIds: ["u"],
+        }),
+      ],
+      new Map([facts("u", { workspaceName: "Garden" })])
+    );
+    expect(whereOf(row!, "en")).toBe("Space: Garden");
   });
 });

@@ -134,9 +134,10 @@ export function EditableIdentityMark({
           variant="light"
           radius="lg"
           aria-label={t("icon.change", { name })}
-          className="h-auto min-h-0 w-auto min-w-0 shrink-0 p-0"
+          // The mark draws hover and focus in its own shape.
+          className="group/mark h-auto min-h-0 w-auto min-w-0 shrink-0 overflow-visible p-0 data-[hover=true]:bg-transparent data-[focus-visible=true]:outline-0"
         >
-          <IdentityMark place={place} size={size} />
+          <IdentityMark kind={kind} place={place} size={size} />
         </Button>
       </PopoverTrigger>
       <PopoverContent>{body}</PopoverContent>

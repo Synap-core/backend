@@ -1233,6 +1233,22 @@ export function resolveObjectNoun(
 }
 
 /**
+ * A name with the word for what it is, set apart so the two never read as one
+ * name: "Goal: Train twice a week", « Objectif : … ». For a row where a space,
+ * a project and a goal can stand in the same place.
+ */
+export function nameWithKind(
+  kind: string,
+  name: string,
+  locale?: Locale
+): string {
+  return sentences(catalogLocaleOf(locale))("vocabulary.nameWithKind", {
+    ...nounParams(resolveNoun(kind, locale)),
+    name,
+  });
+}
+
+/**
  * The English words a kind was called before a rename (`formerLabels` on its
  * registry row), to RECOGNISE durable stored text that still spells them
  * (never to show them). Empty for a kind never renamed or unknown.

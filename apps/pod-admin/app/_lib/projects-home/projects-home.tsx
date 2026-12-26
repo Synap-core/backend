@@ -65,6 +65,7 @@ import {
   rowOpenHref,
   type ProposalFacts,
   type ReviewRow,
+  whereOf,
 } from "../../(admin)/review/_lib/review-rows";
 import { kindIcon, kindLabel } from "../object/kind-icon";
 import { IdentityMark } from "../identity-mark/identity-mark";
@@ -235,6 +236,7 @@ function ProjectRowCardView({
       )}
       mark={
         <IdentityMark
+          kind="project"
           place={{
             id: p.id,
             name: p.name,
@@ -366,10 +368,10 @@ export function NeedsYouRow({ row }: { row: ReviewRow }) {
             <span className="truncate text-[12px] text-foreground/65">
               {row.where && row.who
                 ? t("needs.where", {
-                    where: row.where,
+                    where: whereOf(row, locale)!,
                     who: row.who,
                   })
-                : (row.where ?? row.who)}
+                : (whereOf(row, locale) ?? row.who)}
             </span>
           )}
         </span>

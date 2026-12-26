@@ -74,6 +74,7 @@ import {
   selectedProject,
   withProjectParam,
 } from "../../../_lib/space-project-filter/model";
+import { IdentityMarkSkeleton } from "../../../_lib/identity-mark/identity-mark";
 import { settingsIdentity } from "../../../_lib/identity-mark/identity-mark-model";
 import {
   SPACE_TABS,
@@ -326,7 +327,7 @@ function WorkspaceDetailInner() {
               }}
             />
           ) : (
-            <div className="h-10 w-10 shrink-0 rounded-xl bg-foreground/[0.08] shimmer-pulse" />
+            <IdentityMarkSkeleton kind="workspace" />
           )}
           <div className="flex flex-col gap-0.5 min-w-0">
             {ws ? (

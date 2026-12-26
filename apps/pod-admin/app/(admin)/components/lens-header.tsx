@@ -235,7 +235,11 @@ function PlaceDoor({
       data-lens-place={kind}
       className="inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1 hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
-      <IdentityMark place={place} size="xs" />
+      <IdentityMark
+        kind={kind === "space" ? "workspace" : "project"}
+        place={place}
+        size="xs"
+      />
       <span
         className={`truncate text-[13px] font-medium text-foreground ${
           narrow
