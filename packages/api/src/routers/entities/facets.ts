@@ -49,6 +49,7 @@ import {
 } from "../../services/lifecycle/hold-input.js";
 import { moveFactsWithoutMoveMessage } from "@synap-core/types/lifecycle";
 import { canWriteFacet } from "../../utils/facet-write-gate.js";
+import { mayWorkOnRecord } from "../../utils/record-write-rule.js";
 import { readOnlyRoleReason } from "../../utils/read-only-words.js";
 import {
   entityWriteVisibleWhere,
@@ -117,12 +118,29 @@ export const facetProcs = {
           isNull(entities.deletedAt),
           entityWriteVisibleWhere(ctx.userId)
         ),
-        columns: { id: true, workspaceId: true, type: true, title: true },
+        columns: {
+          id: true,
+          userId: true,
+          workspaceId: true,
+          type: true,
+          title: true,
+        },
       });
       if (!parent) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: `Entity not found: ${input.entityId}`,
+        });
+      }
+      // In no space, no role decides: its owner, or an editor of its project.
+      if (
+        parent.workspaceId === null &&
+        !(await mayWorkOnRecord(parent, ctx.userId, "role.add"))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person this record belongs to, or somebody who may edit a project it is filed in, can add a role to it. Nothing was changed.",
         });
       }
 
@@ -549,7 +567,7 @@ export const facetProcs = {
       // of that workspace); a pod-wide role answers to the pod owner/admins.
       const existing = await facetRepo.getById(input.facetId);
       const mayWrite = existing
-        ? await canWriteFacet(existing, ctx.userId)
+        ? await canWriteFacet(existing, ctx.userId, "role.change")
         : false;
       const readOnly =
         existing && !mayWrite
@@ -821,7 +839,7 @@ export const facetProcs = {
 
       const existing = await facetRepo.getById(input.facetId);
       const mayWrite = existing
-        ? await canWriteFacet(existing, ctx.userId)
+        ? await canWriteFacet(existing, ctx.userId, "role.remove")
         : false;
       const readOnly =
         existing && !mayWrite

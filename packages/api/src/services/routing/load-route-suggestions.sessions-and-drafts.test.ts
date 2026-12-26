@@ -148,6 +148,25 @@ describe("draft-process offer", () => {
     expect(lifecycle).not.toHaveBeenCalled();
   });
 
+  it("is NOT offered for a record its playbook no longer fits: one IS set up for the kind", async () => {
+    const built = {
+      id: "pb-track",
+      name: "Prepare track",
+      goalTemplate: "prep",
+      subjectProfileSlug: "track",
+    };
+    // Judged on the record's state, none fits; asked for the kind, there is one.
+    const playbooks = vi.fn(async (args: { entityId?: string }) =>
+      args.entityId ? [] : [built]
+    );
+    const lifecycle = vi.fn(async () => "track-status");
+    expect(await suggestionsFor(base({ playbooks, lifecycle }))).toEqual([]);
+    expect(playbooks).toHaveBeenLastCalledWith({
+      profileSlug: "track",
+      workspaceId: WS,
+    });
+  });
+
   it("is NOT offered for a kind with no lifecycle", async () => {
     const got = await suggestionsFor(base());
     expect(got).toEqual([]);

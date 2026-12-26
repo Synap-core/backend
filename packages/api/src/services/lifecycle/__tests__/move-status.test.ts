@@ -310,7 +310,7 @@ describe("moveStatus door", () => {
 
   // F16, every actor: the door no longer expires stale proposals itself (it
   // did for a person's move only). It delivers the move, and the one
-  // transition reactor (`retire-satisfied-reactor.ts`, its own test) retires
+  // transition reactor (`retire-moot-effect.ts`, its own test) retires
   // them for every writer's move; a failure there never fails this one.
   it("a moved write is delivered, whoever moved it: the retire reactor runs there (F16)", async () => {
     h.perm.mockResolvedValue({ granted: true });

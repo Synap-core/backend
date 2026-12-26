@@ -84,6 +84,10 @@ const MEMBER = "floor-member";
 const X = randomUUID();
 const HOMED = randomUUID();
 const IN_X = randomUUID();
+const UNPLACED = randomUUID(); // filed in PROJECT, kept in no space
+const PROJECT = randomUUID();
+const PROJECT_VIEWER = "floor-project-viewer";
+const PROJECT_EDITOR = "floor-project-editor";
 
 const MIGRATION_0319 = readFileSync(
   resolve(
@@ -146,7 +150,7 @@ beforeAll(async () => {
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
   await h.client!.exec(MIGRATION_0319);
 
-  for (const u of [OWNER, MEMBER]) {
+  for (const u of [OWNER, MEMBER, PROJECT_VIEWER, PROJECT_EDITOR]) {
     await q(`insert into users (id, email) values ($1, $2)`, [
       u,
       `${u}@x.test`,
@@ -207,6 +211,7 @@ beforeAll(async () => {
   for (const [id, ws, home] of [
     [HOMED, null, X],
     [IN_X, X, null],
+    [UNPLACED, null, null],
   ] as const) {
     await q(
       `insert into entities (id, user_id, workspace_id, home_workspace_id, profile_id, type, title, status, status_category, properties, system_data, version)
@@ -214,6 +219,18 @@ beforeAll(async () => {
       [id, OWNER, ws, home, profile.id]
     );
   }
+  for (const [user, role] of [
+    [PROJECT_VIEWER, "viewer"],
+    [PROJECT_EDITOR, "editor"],
+  ])
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), PROJECT, user, role]
+    );
+  await q(
+    `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project')`,
+    [randomUUID(), OWNER, UNPLACED, PROJECT]
+  );
 }, 120_000);
 
 describe("a status move needs the WRITE floor, not the read floor", () => {
@@ -253,6 +270,17 @@ describe("a status move needs the WRITE floor, not the read floor", () => {
     });
     expect(out.status).toBe("failed");
     expect(await statusOf(HOMED)).toBe("open");
+  });
+
+  it("in no space, a viewer of its project does not move it and an editor does", async () => {
+    expect(await move(PROJECT_VIEWER, UNPLACED, "decided")).toMatchObject({
+      status: "refused",
+      code: "NOT_FOUND",
+    });
+    expect(await statusOf(UNPLACED)).toBe("open");
+    expect((await move(PROJECT_EDITOR, UNPLACED, "decided")).status).toBe(
+      "moved"
+    );
   });
 
   it("the owner still moves it, and a member still moves a row stored in the space", async () => {

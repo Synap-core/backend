@@ -457,7 +457,7 @@ describe("deriveGoalCriteria — one mark per criterion", () => {
     ).toBe("claimed");
   });
 
-  it("the judge's acceptance makes a claim met; a later regression undoes it", () => {
+  it("what a person accepted is taken back by a person or a count, never by the AI judge", () => {
     const accepted: GoalCriterionAcceptance = {
       decision: "accepted",
       by: "user-1",
@@ -469,13 +469,28 @@ describe("deriveGoalCriteria — one mark per criterion", () => {
         run({ evaluations: [claim] }),
       ])
     ).toMatchObject({ mark: "met", acceptanceState: "accepted" });
-    const regressed = markOf({ ...judged, acceptance: accepted }, [
-      run({
-        open: true,
-        evaluations: [claim, row("tone", "fail", "judge", T2, "model-x")],
-      }),
-    ]);
-    expect(regressed.mark).toBe("under_way");
+    const later = (
+      verdict: "fail" | "unmeasured",
+      kind: "judge" | "capability" | "human",
+      operation = false
+    ) =>
+      deriveGoalCriteria(
+        [{ ...judged, acceptance: accepted }],
+        [run({ evaluations: [claim, row("tone", verdict, kind, T2, "x")] })],
+        { judgeId: "user-1", operation }
+      )[0]!;
+    for (const verdict of ["fail", "unmeasured"] as const) {
+      // Still met, and still shown with the pass the person accepted.
+      expect(later(verdict, "judge")).toMatchObject({
+        mark: "met",
+        acceptanceState: "accepted",
+        claim: { evaluatorKind: "judge" },
+      });
+    }
+    expect(later("fail", "capability").mark).toBe("not_met");
+    expect(later("fail", "human").mark).toBe("not_met");
+    // An operation is judged anew each week: its own rule, as before.
+    expect(later("fail", "judge", true).mark).toBe("not_met");
   });
 
   it("sent back: stands until a NEWER claim reopens review", () => {

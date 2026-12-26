@@ -20,6 +20,7 @@ import {
   eq,
   inArray,
   isNull,
+  isNotNull,
   drizzleSql,
   liveLinkWhere,
 } from "@synap/database";
@@ -64,6 +65,13 @@ export type UsedBy =
 
 export interface ConnectionRead {
   connection: ServiceConnection;
+  /** Every registry id merged into this connection (its sync rows are keyed by any). */
+  connectionIds: string[];
+  /**
+   * What `connectors.disconnect` takes: the broker's connection id, never the
+   * registry row id. Its owner only; null for anything else.
+   */
+  disconnectId: string | null;
   /** The service step of a breadcrumb: its key and name. */
   service: { key: string; name: string };
   usedBy: UsedBy;
@@ -243,8 +251,26 @@ export async function readConnection(
         .filter((a): a is string => !!a)
         .sort()
         .at(-1) ?? null;
+    let disconnectId: string | null = null;
+    if (connection.store === "connection" && connection.ownedByCaller) {
+      const [own] = await db
+        .select({ accountHint: secrets.accountHint })
+        .from(secrets)
+        .where(
+          and(
+            inArray(secrets.id, ids),
+            eq(secrets.userId, input.userId),
+            isNotNull(secrets.accountHint),
+            isNull(secrets.deletedAt)
+          )
+        )
+        .limit(1);
+      disconnectId = own?.accountHint ?? null;
+    }
     return {
       connection,
+      connectionIds: ids,
+      disconnectId,
       service: { key: service.key, name: service.name },
       usedBy,
       actions: actionsOf(connection, input.userId, admin, inboundService),

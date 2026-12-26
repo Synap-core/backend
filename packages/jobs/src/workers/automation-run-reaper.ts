@@ -206,7 +206,6 @@ export async function handleAutomationRunReaper(): Promise<void> {
       await settleAutomationRunCounters({
         automationId,
         status: "failed",
-        reason: STALE_RUN_ERROR_MESSAGE,
       });
     }
 

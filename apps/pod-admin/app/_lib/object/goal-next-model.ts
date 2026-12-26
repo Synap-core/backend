@@ -1,15 +1,14 @@
 /**
  * THE NEXT MOVE of each criterion of a goal, and the one the page leads with
- * (concept 3adcbe61, slice 4). PURE: no React, no tRPC.
- *
- *   met, or marks not read     nothing to do here
- *   claimed                    Accept, for the goal's judge; for anyone else
- *                              it waits on the judge
- *   a session is on it         that session, as a door: never a second Start
- *   anything else              Start
+ * (concept 3adcbe61, slice 4). PURE: no React, no tRPC. The move of ONE
+ * criterion is `criterionMove` (@synap-core/types/goal), shared with the pod's
+ * answers to an AI (`goal-next-steps.ts`).
  */
-import type { GoalCriterionRow } from "@synap-core/types/goal";
-import type { GoalCriterionServer } from "@synap-core/types/units";
+import {
+  criterionMove,
+  type CriterionMove,
+  type GoalCriterionRow,
+} from "@synap-core/types/goal";
 import {
   processAct,
   unaskableInput,
@@ -18,33 +17,7 @@ import {
   type ProcessMatchLike,
 } from "../command-bar/routes-model";
 
-export type CriterionMove =
-  | { kind: "none" }
-  | { kind: "accept" }
-  | { kind: "judge" }
-  /** `session: null`: someone works on it in a session this reader cannot open. */
-  | { kind: "working"; session: GoalCriterionServer | null }
-  | { kind: "start" };
-
-export function criterionMove(
-  row: Pick<GoalCriterionRow, "mark" | "judgeable" | "servedBy">
-): CriterionMove {
-  switch (row.mark.state) {
-    case "claimed":
-      return { kind: row.judgeable ? "accept" : "judge" };
-    case "under_way":
-    case "not_met":
-    case "not_started": {
-      const session = row.servedBy?.[0] ?? null;
-      return session || row.mark.state === "under_way"
-        ? { kind: "working", session }
-        : { kind: "start" };
-    }
-    // Met, or a mark that was not read: never a guessed Start.
-    default:
-      return { kind: "none" };
-  }
-}
+export { criterionMove, type CriterionMove };
 
 export interface NextCriterion {
   key: string;

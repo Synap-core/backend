@@ -181,14 +181,31 @@ beforeAll(async () => {
   await client.exec(RUNS_MIGRATION);
   holder.db = drizzle(client, { schema });
   holder.query = (text, params) => client.query(text, params);
-  // The approved row's bell settle is a reaction on the move, registered at
-  // boot; its delivery needs a queue.
+  // The approved row's bell settle is a rule on the move
+  // (`builtin:decided-proposal-settles`, its effect registered at boot): the
+  // move's delivery queues its reactions job, which this queue runs.
+  const { REACTIONS_QUEUE, handleReactions, registerReactionsReactor } =
+    await import("@synap/jobs/workers/reactions.js");
+  const { registerReactionEffect } =
+    await import("@synap/jobs/utils/reaction-effects.js");
+  const { settleProposalReactionEffect } =
+    await import("../../../services/reactions/settle-proposal-effect.js");
+  const { registerInertProposalRules } =
+    await import("../../../__tests__/inert-proposal-rules.js");
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
-    send: async () => randomUUID(),
+    send: async (queue: string, data: unknown) => {
+      if (queue === REACTIONS_QUEUE) {
+        // Fire and forget, as a queue is, but a failed job is said.
+        void handleReactions(data as never).catch((err) =>
+          console.error("reactions job failed", err)
+        );
+      }
+      return randomUUID();
+    },
   };
-  const { registerProposalSettleReactor } =
-    await import("../../../notifications/proposal-settle-reactor.js");
-  registerProposalSettleReactor();
+  registerReactionsReactor();
+  registerInertProposalRules();
+  registerReactionEffect(settleProposalReactionEffect);
   // The agent's human owner: who an agent's proposal notifies.
   await client.query(
     `insert into users (id, email, created_by_user_id) values ($1, 'agent@example.test', $2)`,

@@ -183,6 +183,7 @@ import { criterionVerdictOf } from "./evaluations/record.js";
 import {
   answerExpectedOutput,
   selectSlotToAnswer,
+  retiredQuestionSaid,
   SLOT_ANSWER_TEXT_MAX,
   type AnswerExpectedOutputResult,
 } from "./answer-slot.js";
@@ -1561,7 +1562,14 @@ export async function answerSessionSlot(p: {
     ? (session.expectedOutputs as ExpectedOutput[])
     : [];
   const chosen = selectSlotToAnswer(outputs, p.expectedLabel);
-  if ("refused" in chosen) return { status: chosen.refused };
+  if ("refused" in chosen) {
+    return chosen.refused === "retired"
+      ? {
+          status: "retired",
+          said: retiredQuestionSaid(outputs, p.expectedLabel),
+        }
+      : { status: chosen.refused };
+  }
   const slot = outputs[chosen.index]!;
   const label = slot.label;
   // Every write below names the slot by KEY: labels are not unique, so its
@@ -2190,7 +2198,7 @@ export function describeAnswerRefusal(
     case "retired":
       return {
         code: "BAD_REQUEST",
-        message: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired} with its cancelled session`,
+        message: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired}${"said" in result && result.said ? `: ${result.said}` : "."}`,
       };
     case "empty_answer":
       return { code: "BAD_REQUEST", message: "The answer is empty" };
