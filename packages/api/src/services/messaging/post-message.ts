@@ -510,8 +510,15 @@ export async function editRoomAskCard(
     )
     .returning({ id: messages.id });
   if (rows.length === 0) return null;
+  return oweRoomPostEdit(tx, p);
+}
+
+/** The edit's fact (search re-index), as the person's own edit door owes. */
+async function oweRoomPostEdit(
+  tx: RoomAskCardTx,
+  p: { messageId: string; channelId: string; userId: string }
+) {
   const { oweEvent } = await import("@synap/events");
-  // The edit's fact (search re-index), as the person's own edit door owes.
   return oweEvent(tx, {
     subjectType: "channel_message",
     action: "update",
@@ -522,7 +529,51 @@ export async function editRoomAskCard(
   });
 }
 
-/** Deliver an {@link editRoomAskCard} edit and tell the room's readers. */
+/**
+ * The same in-place edit for a pod NOTICE (a `system` line, no agent): its
+ * words are replaced by the later state of the thing it is about, so the room
+ * keeps one line per thing. `onlyUnedited` leaves a line that was already
+ * replaced. Returns `missing` when no such live line exists (the caller posts),
+ * `kept` when nothing had to change.
+ */
+export async function replacePodNotice(p: {
+  messageId: string;
+  channelId: string;
+  userId: string;
+  content: string;
+  onlyUnedited?: boolean;
+}): Promise<"missing" | "kept" | "replaced"> {
+  const [row] = await db
+    .select({ content: messages.content, editedAt: messages.editedAt })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.id, p.messageId),
+        eq(messages.channelId, p.channelId),
+        isNull(messages.deletedAt)
+      )
+    )
+    .limit(1);
+  if (!row) return "missing";
+  if (row.content === p.content || (p.onlyUnedited && row.editedAt)) {
+    return "kept";
+  }
+  const owed = await db.transaction(async (tx) => {
+    await tx
+      .update(messages)
+      .set({
+        content: p.content,
+        hash: computeMessageHash(p.messageId, p.content),
+        editedAt: new Date(),
+      })
+      .where(eq(messages.id, p.messageId));
+    return oweRoomPostEdit(tx, p);
+  });
+  await announceRoomAskCardEdit(owed, p);
+  return "replaced";
+}
+
+/** Deliver an in-place edit of a room post and tell the room's readers. */
 export async function announceRoomAskCardEdit(
   owed: NonNullable<Awaited<ReturnType<typeof editRoomAskCard>>>,
   p: { channelId: string; messageId: string }
