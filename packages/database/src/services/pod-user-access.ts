@@ -25,7 +25,6 @@ import {
   workspaceMembers,
   workspaces,
 } from "../schema/workspaces.js";
-import { livePodMemberWhere } from "../utils/pod-membership.js";
 import { notePodRoleDrift } from "../utils/pod-role.js";
 
 export type PodUserAccess = {
@@ -128,8 +127,11 @@ export function projectPodUserAccess(
  * A live space they OWN with no member row reads as a scope with the role
  * `owner`; where a member row exists, its role is the answer. A system space
  * never counts this way: the Pod role comes from a seat, never from `owner_id`.
+ * Nor does any space for a person REMOVED from the pod (`removed_at` set): the
+ * name a space still carries must not let them back in. A seat given since
+ * does, on its own; a new pod invite clears the removal.
  *
- * `pod_members` counts only while LIVE (`livePodMemberWhere`): the row records
+ * `pod_members` counts only while LIVE (`removed_at` null): the row records
  * how a person joined, and `removeFromPod` stamps `removed_at` instead of
  * deleting it.
  */
@@ -163,9 +165,12 @@ export async function readPodUserAccess(
         .leftJoin(workspaces, eq(workspaces.id, projects.workspaceId))
         .where(eq(projectMembers.userId, userId)),
       conn
-        .select({ id: podMembers.id, podRole: podMembers.podRole })
+        .select({
+          podRole: podMembers.podRole,
+          removedAt: podMembers.removedAt,
+        })
         .from(podMembers)
-        .where(livePodMemberWhere(userId))
+        .where(eq(podMembers.userId, userId))
         .limit(1),
       conn
         .select({ workspaceId: workspaces.id })
@@ -178,16 +183,19 @@ export async function readPodUserAccess(
           )
         ),
     ]);
+  const [podMember] = podMemberRows;
+  const removed = !!podMember?.removedAt;
+  const live = podMember && !removed ? podMember : null;
   const seated = new Set(memberships.map((m) => m.workspaceId));
   const access = projectPodUserAccess(
     [
       ...memberships,
       ...owned
-        .filter((space) => !seated.has(space.workspaceId))
+        .filter((space) => !removed && !seated.has(space.workspaceId))
         .map((space) => ({ ...space, role: "owner", systemSlug: null })),
     ],
     projectMemberships,
-    podMemberRows.length > 0
+    live !== null
   );
   // The pod role answers from the Pod Admin space (R3 W2); the record
   // (`pod_members`, read just above) is compared in shadow and a
@@ -195,7 +203,7 @@ export async function readPodUserAccess(
   notePodRoleDrift(
     userId,
     access.podRole,
-    podMemberRows[0]?.podRole ?? null,
+    live?.podRole ?? null,
     "readPodUserAccess"
   );
   return access;

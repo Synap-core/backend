@@ -87,6 +87,7 @@ import {
   hasActivePodAccess,
   podParticipantWhere,
   readPodUserAccess,
+  WorkspaceMemberRepository,
 } from "@synap/database";
 import { workspacesRouter } from "./workspaces.js";
 
@@ -254,6 +255,10 @@ describe("removeFromPod", () => {
     });
     expect(await userRow(id)).toHaveLength(0);
     expect(h.deleteIdentity).toHaveBeenCalledWith({ id });
+    // The removal's own record goes with the person it was about.
+    expect(
+      await q(`select 1 from pod_members where user_id = $1`, [id])
+    ).toHaveLength(0);
   });
 
   it.each([
@@ -436,17 +441,89 @@ describe("removeFromPod ends pod access (0357)", () => {
     expect(h.deleteIdentitySessions).not.toHaveBeenCalled();
   });
 
-  it("a removed person whose space still names them its owner loses their keys and sessions all the same", async () => {
-    const id = randomUUID();
-    await podInvitedPerson(id);
+  /** In WS_A by a seat, no `pod_members` row, and a private space names them. */
+  async function namedOnly(id: string): Promise<string> {
+    await personInWsA(id);
+    const theirs = randomUUID();
     await q(
       `insert into workspaces (id, name, owner_id, settings) values ($1, 'Theirs', $2, '{}'::jsonb)`,
-      [randomUUID(), id]
+      [theirs, id]
     );
-    expect(await activeKeys(id)).toBe(2);
+    await q(
+      `insert into api_keys (id, user_id, is_active) values (gen_random_uuid(), $1, true)`,
+      [id]
+    );
+    return theirs;
+  }
+  const podRow = async (id: string) =>
+    (
+      await q<{ removed_at: string | null }>(
+        `select removed_at from pod_members where user_id = $1`,
+        [id]
+      )
+    ).map((r) => r.removed_at !== null);
+
+  it("a space nobody else owns still names them: the removal goes through, is recorded, and the name lets them back in nowhere", async () => {
+    const id = randomUUID();
+    const theirs = await namedOnly(id);
+    expect(await podRow(id)).toEqual([]);
+
     await as(WS_ADMIN).removeFromPod({ userId: id });
+
+    expect(await podRow(id)).toEqual([true]);
+    expect(await holdsAccess(id)).toBe(false);
     expect(await activeKeys(id)).toBe(0);
     expect(h.deleteIdentitySessions).toHaveBeenCalledWith({ id });
+    // Their private space is theirs still: handed to nobody.
+    expect(
+      await q(`select owner_id from workspaces where id = $1`, [theirs])
+    ).toEqual([{ owner_id: id }]);
+  });
+
+  it("removed before owner_id was handed over (stamped, no seat, still named): no access; a new pod invite gives it back", async () => {
+    const id = randomUUID();
+    await namedOnly(id);
+    await q(`delete from workspace_members where user_id = $1`, [id]);
+    // Never removed: an owner with no seat is in.
+    expect(await holdsAccess(id)).toBe(true);
+    await q(
+      `insert into pod_members (user_id, pod_role, removed_at) values ($1, 'member', now())`,
+      [id]
+    );
+    expect(await holdsAccess(id)).toBe(false);
+
+    await q(
+      `insert into invites (id, type, workspace_id, email, role, token, invited_by, expires_at)
+       values ($1, 'pod', null, $2, 'viewer', $3, $4, now() + interval '7 days')`,
+      [randomUUID(), `${id}@x`, `tok-named-${id}`, POD_OWNER]
+    );
+    await as(id).acceptInvite({ token: `tok-named-${id}` });
+    expect(await podRow(id)).toEqual([false]);
+    expect(await holdsAccess(id)).toBe(true);
+  });
+
+  it("a seat a space owner gives a removed person is access while it lasts, and does not undo the removal; removing them again is harmless", async () => {
+    const id = randomUUID();
+    await namedOnly(id);
+    await as(WS_ADMIN).removeFromPod({ userId: id });
+    // Nothing left to remove them from: refused, nothing changes.
+    await expect(
+      as(WS_ADMIN).removeFromPod({ userId: id })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await podRow(id)).toEqual([true]);
+
+    await new WorkspaceMemberRepository(
+      h.db as never,
+      {
+        append: async () => undefined,
+      } as never
+    ).add({ workspaceId: WS_PLAIN, userId: id, role: "editor" }, PLAIN_OWNER);
+    expect(await holdsAccess(id)).toBe(true);
+    expect(await podRow(id)).toEqual([true]);
+
+    await as(PLAIN_OWNER).removeFromPod({ userId: id });
+    expect(await podRow(id)).toEqual([true]);
+    expect(await holdsAccess(id)).toBe(false);
   });
 
   it("a new pod invite lets a removed person back in", async () => {

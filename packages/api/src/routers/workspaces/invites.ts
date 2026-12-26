@@ -1588,23 +1588,34 @@ export const inviteProcedures = {
           // owner without seating them goes to an owner seated there, and
           // their devices end: a device is judged by access on each use, so
           // it must not outlive this removal on a name left behind.
-          const isOut = await db.transaction(async (tx) => {
+          const { isOut, stampedNew } = await db.transaction(async (tx) => {
             await tx
               .update(podMembers)
               .set({ removedAt: new Date() })
               .where(livePodMemberWhere(input.userId));
+            // Somebody who never joined through a pod invite holds no row:
+            // the removal is recorded all the same, for what reads it later.
+            const inserted = await tx
+              .insert(podMembers)
+              .values({
+                userId: input.userId,
+                podRole: "member",
+                removedAt: new Date(),
+              })
+              .onConflictDoNothing()
+              .returning({ id: podMembers.id });
+            const stampedNew = inserted.length > 0;
             await handOverNamedSpaces(tx, { userId: input.userId });
             // Their last SEAT is gone. A space nobody else owns still names
-            // them (the caller cannot take it): it is not counted here, so
-            // everything they were signed in to ends all the same.
-            const left = await readPodUserAccess(input.userId, tx);
-            if (hasActivePodAccess({ ...left, workspaceScopes: [] }))
-              return false;
+            // them (the caller cannot take it): with the removal recorded it
+            // is no access (`readPodUserAccess`), now or at a next sign-in.
+            if (hasActivePodAccess(await readPodUserAccess(input.userId, tx)))
+              return { isOut: false, stampedNew };
             await revokeAllPersonDevices(tx, {
               userId: input.userId,
               reason: "Removed from the pod",
             });
-            return true;
+            return { isOut: true, stampedNew };
           });
           // Nothing else lets them in (a project membership would): their
           // keys and Kratos sessions end too (founder Q-B3). The request-time
@@ -1637,7 +1648,11 @@ export const inviteProcedures = {
             }
           }
           identityKeptBy = (await isPodAdmin(ctx.userId))
-            ? await readIdentityKeepers(input.userId, db)
+            ? (await readIdentityKeepers(input.userId, db)).filter(
+                // The row just written records the removal, not how they
+                // joined: it keeps nobody's identity.
+                (keeper) => !(stampedNew && keeper === "pod_member")
+              )
             : ["caller_is_not_a_pod_admin"];
         }
         if (!remainingMembership && identityKeptBy.length === 0) {
@@ -1662,6 +1677,9 @@ export const inviteProcedures = {
             );
           }
           await db.delete(users).where(eq(users.id, input.userId));
+          await db
+            .delete(podMembers)
+            .where(eq(podMembers.userId, input.userId));
           identity = "deleted";
         }
       }
