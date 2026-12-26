@@ -180,3 +180,19 @@ export async function readableBoardDocuments(
     columns: { id: true, title: true, workspaceId: true },
   });
 }
+
+/** The stored page pictures of the documents this caller can read (same rule). */
+export async function readableBoardPagePictures(
+  userId: string,
+  ids: readonly string[]
+): Promise<Array<{ id: string; metadata: unknown; contentRevision: number }>> {
+  if (ids.length === 0) return [];
+  return scopedDb(AccessContext.operator({ userId })).findMany<{
+    id: string;
+    metadata: unknown;
+    contentRevision: number;
+  }>(documents, {
+    where: inArray(documents.id, [...ids]),
+    columns: { id: true, metadata: true, contentRevision: true },
+  });
+}

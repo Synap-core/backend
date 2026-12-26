@@ -135,11 +135,11 @@ x-backend-env: &backend-env
   BRIDGE_SECRET: ${BRIDGE_SECRET:-}
   T3CODE_URL: ${T3CODE_URL:-}
   T3CODE_API_KEY: ${T3CODE_API_KEY:-}
-  # RSS Feed Provider Configuration
   # The headless browser that draws the small picture of each html page
   # version (service `page-render`). Unreachable or unset = no picture; a save
   # is never affected.
   PAGE_RENDER_URL: ${PAGE_RENDER_URL:-http://page-render:3000}
+  # RSS Feed Provider Configuration
   RSSHUB_URL: ${RSSHUB_URL:-http://rsshub:1200}
   RSSHUB_ACCESS_KEY: ${RSSHUB_ACCESS_KEY:-}
   CP_RSSHUB_PROXY_URL: ${CP_RSSHUB_PROXY_URL:-}

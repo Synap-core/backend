@@ -63,7 +63,20 @@ vi.mock("@synap/storage", async (importOriginal) => ({
   },
 }));
 
-import { handlePagePreview, withFrameCsp } from "./page-preview.js";
+import {
+  handlePagePreview,
+  screenshotRequest,
+  withFrameCsp,
+} from "./page-preview.js";
+
+/** The page as the browser reads it out of the wrapper's `srcdoc`. */
+const innerPage = (wrapper: string) =>
+  (/ srcdoc="([^"]*)"><\/iframe>$/.exec(wrapper)?.[1] ?? "")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
 
 const job = { data: { documentId: "doc-1" } };
 const fetchMock = vi.fn();
@@ -121,7 +134,27 @@ describe("handlePagePreview", () => {
     expect(refused.test("ws://10.0.0.1/")).toBe(true);
     expect(refused.test("data:image/png;base64,AA")).toBe(false);
     expect(refused.test("blob:null/abc")).toBe(false);
-    expect(body.html).toContain("connect-src 'none'");
+    expect(innerPage(body.html)).toContain("connect-src 'none'");
+  });
+
+  it("draws the page in a frame that may run scripts and nothing else", () => {
+    const { html } = screenshotRequest("<!doctype html><p>hi</p>");
+    expect(html.match(/sandbox="[^"]*"/g)).toEqual(['sandbox="allow-scripts"']);
+    // A CSP on the wrapper would be inherited and block the page's scripts.
+    expect(html.slice(0, html.indexOf("<iframe"))).not.toContain(
+      "Content-Security-Policy"
+    );
+    expect(innerPage(html)).toMatch(
+      /^<!doctype html><meta http-equiv="Content-Security-Policy"/
+    );
+  });
+
+  it("escapes a page that tries to leave the attribute", () => {
+    const page = `<p title='a'>"</iframe><iframe src="https://example.com">&amp;</p>`;
+    const { html } = screenshotRequest(page);
+    expect(html.match(/<iframe/g)).toHaveLength(1);
+    expect(html.match(/<\/iframe>/g)).toHaveLength(1);
+    expect(innerPage(html).endsWith(page)).toBe(true);
   });
 
   it.each([

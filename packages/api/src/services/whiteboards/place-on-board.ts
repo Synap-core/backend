@@ -47,7 +47,6 @@ import {
   getActingAgentUserId,
   ownerPrivateVisibleWhere,
   latestPagePreview,
-  documents,
 } from "@synap/database";
 import { readHtmlPage } from "../document-patch/html-page-check.js";
 import {
@@ -107,6 +106,7 @@ import {
   checkBoardSvg,
   readBoardImageFile,
   readableBoardDocuments,
+  readableBoardPagePictures,
   svgDataUrl,
 } from "./board-pieces.js";
 
@@ -809,17 +809,10 @@ export async function resolveBoardReferences(
       : []
   );
   const previewByDocument = new Map(
-    (pageIds.length
-      ? await db
-          .select({
-            id: documents.id,
-            metadata: documents.metadata,
-            contentRevision: documents.contentRevision,
-          })
-          .from(documents)
-          .where(inArray(documents.id, pageIds))
-      : []
-    ).map((d) => [d.id, latestPagePreview(d.metadata, d.contentRevision)])
+    (await readableBoardPagePictures(ctx.userId, pageIds)).map((d) => [
+      d.id,
+      latestPagePreview(d.metadata, d.contentRevision),
+    ])
   );
   const automationRows = automationIds.size
     ? await db

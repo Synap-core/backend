@@ -4,9 +4,11 @@
  *
  * The job renders the STORED body in the `page-render` headless browser and
  * keeps a JPEG keyed by the content's checksum (`utils/page-preview.ts` in
- * @synap/database). Scripts run; the network does not: the frame's own CSP is
- * put in the page, every request but data:/blob:/about: is refused in the
- * render request, and the service sits on a network with no egress.
+ * @synap/database). Scripts run; the network does not: the page is drawn inside
+ * an `allow-scripts` sandboxed frame (no popups, so no `window.open` request),
+ * the frame's own CSP is put in the page, every request but data:/blob:/about:
+ * is refused in the render request, and the service sits on a network with no
+ * egress.
  *
  * A render that fails is recorded on `metadata.pagePreviewError` and the job
  * ends: the save already happened and nothing retries in a loop. A storage or
@@ -52,10 +54,32 @@ export function withFrameCsp(html: string): string {
   return doctype + meta + html.slice(doctype.length);
 }
 
+function escapeAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * The page inside the sandboxed frame pod admin draws it in. The wrapper has
+ * NO CSP of its own: a srcdoc frame inherits its parent's, which would block
+ * the page's scripts. `sandbox` stays exactly `allow-scripts`: a popup escapes
+ * the render request's network block.
+ */
+function sandboxedPage(html: string): string {
+  return (
+    "<!doctype html><style>html,body{margin:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%;display:block}</style>" +
+    `<iframe sandbox="allow-scripts" srcdoc="${escapeAttr(withFrameCsp(html))}"></iframe>`
+  );
+}
+
 /** The `POST /screenshot` body (browserless v1): 1280x800 drawn at 640x400. */
 export function screenshotRequest(html: string) {
   return {
-    html: withFrameCsp(html),
+    html: sandboxedPage(html),
     viewport: { width: 1280, height: 800, deviceScaleFactor: 0.5 },
     options: { type: "jpeg", quality: 60, fullPage: false },
     // Network OFF: a request that is not data:, blob: or about: is aborted.
