@@ -81,7 +81,7 @@ import {
   resourceShares,
   automations,
 } from "@synap/database/schema";
-import { ProjectRepository } from "@synap/database";
+import { ProjectMemberRepository, ProjectRepository } from "@synap/database";
 import { AccessContext, scopedDb } from "./index.js";
 import { relationsRouter } from "../routers/relations.js";
 import { viewsRouter, assertViewAccess } from "../routers/views.js";
@@ -362,6 +362,72 @@ describe("T2 — the guest floor is gated on participation, not removed", () => 
     expect(await audience(GP)).toBe("member");
     expect(await audience(PV_)).toBe("member");
     expect(await audience(X)).toBe("unknown");
+  });
+});
+
+describe("a person with no seat is not a pod reader", () => {
+  const SEATLESS = randomUUID(); // a person: an account and nothing else
+  const FORMER = randomUUID(); // a person: a guest of P whose seat is removed
+  const VIEWER = randomUUID(); // a person: a viewer of P
+  const AGENT = randomUUID(); // an agent: holds no seat by design
+  const OPEN_DOC = randomUUID(); // a document in the pod-visible space
+
+  const audience = (u: string) =>
+    AccessContext.operator({ userId: u }).audience();
+  const readsPodLevel = async (u: string) => ({
+    entity: (await seen(u, entities)).has(F),
+    global: (await seen(u, automations)).has(AUTO),
+    document: await codeOf(loadReadableDocument(u, OPEN_DOC)),
+  });
+  const NOTHING = { entity: false, global: false, document: "NOT_FOUND" };
+  const EVERYTHING = { entity: true, global: true, document: "OK" };
+
+  beforeAll(async () => {
+    // `user_type` is set: the generated DDL has no defaults (real: 'human').
+    for (const [id, type] of [
+      [SEATLESS, "human"],
+      [FORMER, "human"],
+      [VIEWER, "human"],
+      [AGENT, "agent"],
+    ]) {
+      await q(
+        `insert into users (id, email, user_type) values ($1, $1::text || '@example.test', $2)`,
+        [id, type]
+      );
+    }
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'guest'),($4,$2,$5,'viewer')`,
+      [randomUUID(), P, FORMER, randomUUID(), VIEWER]
+    );
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision) values ($1,$2,$3,'Open','markdown',1,1)`,
+      [OPEN_DOC, A, PV_WS]
+    );
+  });
+
+  it("an account alone reads no pod-level row", async () => {
+    expect(await audience(SEATLESS)).toBe("unknown");
+    expect(await readsPodLevel(SEATLESS)).toEqual(NOTHING);
+  });
+
+  it("removing a guest's seat never widens what they read", async () => {
+    expect(await audience(FORMER)).toBe("guest");
+    expect(await readsPodLevel(FORMER)).toEqual(NOTHING);
+    // The one write every removal door makes (`removeGuest`, `revokeLink`).
+    await new ProjectMemberRepository(
+      h.db as never,
+      { append: async () => undefined } as never
+    ).remove({ projectId: P, userId: FORMER }, A);
+    expect(await audience(FORMER)).toBe("unknown");
+    expect(await readsPodLevel(FORMER)).toEqual(NOTHING);
+    expect(await seen(FORMER, entities)).toEqual(new Set());
+  });
+
+  it("a project viewer, an agent and a participant read as before", async () => {
+    for (const u of [VIEWER, AGENT, M]) {
+      expect(await audience(u)).toBe("member");
+      expect(await readsPodLevel(u)).toEqual(EVERYTHING);
+    }
   });
 });
 
