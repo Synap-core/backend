@@ -173,7 +173,7 @@ export const en = {
   "review.keyAfterApprove":
     "It gets a key only after you approve, and its writes still follow your review rules.",
   "review.doublesSpace":
-    'This doubles your space "{name}", which is already the home of this. Something that should become true is a goal; one piece of work is a session.',
+    'This doubles your space "{name}", which is already the home of this. Something that should become true is a goal; one piece of work is a job.',
   "review.doublesProject":
     'This has the name of your project "{name}". A space is the home of one main thing and never ends; the work on something stays in its project.',
   "review.turnsOnUnread":
@@ -539,7 +539,7 @@ export const fr: Catalog<typeof en> = {
   "review.keyAfterApprove":
     "Elle ne reçoit une clé qu’après votre approbation, et ses écritures suivent toujours vos règles de revue.",
   "review.doublesSpace":
-    "Ceci fait doublon avec votre espace « {name} », qui en est déjà la maison. Ce qui doit devenir vrai est un objectif ; un travail précis est une session.",
+    "Ceci fait doublon avec votre espace « {name} », qui en est déjà la maison. Ce qui doit devenir vrai est un objectif ; une seule chose à faire est un travail.",
   "review.doublesProject":
     "Ceci porte le nom de votre projet « {name} ». Un espace est la maison d’une seule grande chose et ne finit jamais ; le travail reste dans son projet.",
   "review.turnsOnUnread":

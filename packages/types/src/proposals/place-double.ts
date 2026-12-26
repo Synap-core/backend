@@ -28,7 +28,7 @@ export interface PlaceDouble {
 /** What it says to a person, on the card and in every reply. THE one copy. */
 export function placeDoubleSentence(double: PlaceDouble): string {
   return double.why === "doubles_space"
-    ? `This doubles your space "${double.name}", which is already the home of this. Something that should become true is a goal; one piece of work is a session.`
+    ? `This doubles your space "${double.name}", which is already the home of this. Something that should become true is a goal; one piece of work is a job.`
     : `This has the name of your project "${double.name}". A space is the home of one main thing and never ends; the work on something stays in its project.`;
 }
 
