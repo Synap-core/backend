@@ -48,20 +48,19 @@ function clause(text: string): string {
   return text.trim().replace(/(?<!\.)\.+$/, "");
 }
 
+/** Every room-line key of this sweeper starts here (dedupe and replace). */
+const NOTICE_KEY = "dev-loop";
+
 /** `repo#7 merged into main` / `repo#7 closed without merging`. */
-function fateOf(kind: SweepKind, event: PullRequestEvent): string {
+function fateOf(kind: SweepKind, name: string, base?: string): string {
   return kind === "merged"
-    ? `${prName(event)} merged${event.base ? ` into ${event.base}` : ""}`
-    : `${prName(event)} closed without merging`;
+    ? `${name} merged${base ? ` into ${base}` : ""}`
+    : `${name} closed without merging`;
 }
 
 /** What replaces an unverified line when the verified verdict adds nothing. */
-function settledLine(
-  kind: SweepKind,
-  event: PullRequestEvent,
-  outcome: MergeSweepOutcome
-): string {
-  return `${fateOf(kind, event)}: "${outcome.slotKey}" was already settled.`;
+function settledLine(fate: string, outcome: MergeSweepOutcome): string {
+  return `${fate}: "${outcome.slotKey}" was already settled.`;
 }
 
 /**
@@ -77,7 +76,7 @@ export function sweepNoticeLine(
 ): string | null {
   const slot = outcome.slotKey ? `"${outcome.slotKey}"` : null;
   const reason = outcome.reason ? clause(outcome.reason) : null;
-  const fate = fateOf(kind, event);
+  const fate = fateOf(kind, prName(event), event.base);
   // An unverified source's word is never presented as the fact.
   const told = unverified
     ? `An unverified source says ${fate}: the pod did not act on it. `
@@ -141,7 +140,13 @@ export async function postSweepNotices(p: {
     // Settled by someone else meanwhile: an unverified line must not keep
     // saying it waits for the person.
     return !unverified && o.result === "already_settled"
-      ? [{ o, line: settledLine(p.kind, p.event, o), onlyReplace: true }]
+      ? [
+          {
+            o,
+            line: settledLine(fateOf(p.kind, prName(p.event), p.event.base), o),
+            onlyReplace: true,
+          },
+        ]
       : [];
   });
   if (lines.length === 0) return;
@@ -150,14 +155,14 @@ export async function postSweepNotices(p: {
       await import("../agent-dispatch/binding-call.js");
     for (const { o, line, onlyReplace } of lines) {
       const thing = `${o.sessionId}:${o.slotKey ?? "none"}`;
-      const unverifiedKey = `dev-loop:unverified:${p.kind}:${prName(p.event).toLowerCase()}:${thing}`;
+      const unverifiedKey = `${NOTICE_KEY}:unverified:${p.kind}:${prName(p.event).toLowerCase()}:${thing}`;
       if (unverified) {
         await postSessionNotice(o.sessionId, line, unverifiedKey);
       } else {
         await postSessionNotice(
           o.sessionId,
           line,
-          `dev-loop:${p.eventId}:${thing}`,
+          `${NOTICE_KEY}:${p.eventId}:${thing}`,
           { replaces: unverifiedKey, onlyReplace }
         );
       }
