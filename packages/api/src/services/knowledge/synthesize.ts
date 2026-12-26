@@ -402,6 +402,8 @@ export async function partialSearchNotice(
   const nothing = `${what} An empty or short answer does not mean there is nothing`;
   if (asked.kind)
     return `${nothing}: before you say so, look with ${list(asked.kind)}.`;
+  if (asked.query)
+    return `${nothing}: before you say so, look with ${list("client")}.`;
   const there = await whatIsThere(asked, door);
   if (there) return `${nothing}: before you say so, read it. ${there}`;
   return `${nothing}: before you say so, look with ${list("<kind>")}, with a kind from ${door === "mcp" ? "synap_list_profiles" : "GET /api/hub/profiles"}.`;
