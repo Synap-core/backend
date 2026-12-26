@@ -141,6 +141,7 @@ export * from "./connection-sync-state.js";
 // Code-host landings (0574): the space each of a person's GitHub installations
 // brings its facts into, chosen on the GitHub account page.
 export * from "./code-host-landings.js";
+export * from "./place-answers.js";
 
 // NEW: Session-Scoped Memory System
 // Sessions group messages into bounded interaction periods.

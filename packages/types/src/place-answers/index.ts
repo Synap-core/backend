@@ -98,6 +98,7 @@ export function questionOf(name: QuestionName): Question {
 /** A row as it is stored. */
 export interface StoredAnswer {
   answer: string;
+  /** The pod's lock limits the spaces. A space's only guards who changes it. */
   locked: boolean;
 }
 

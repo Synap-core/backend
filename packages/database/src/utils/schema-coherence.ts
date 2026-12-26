@@ -53,6 +53,7 @@ import { writeReceipts } from "../schema/write-receipts.js";
 import { connectionSyncState } from "../schema/connection-sync-state.js";
 import { views } from "../schema/views.js";
 import { codeHostLandings } from "../schema/code-host-landings.js";
+import { placeAnswers } from "../schema/place-answers.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -2819,6 +2820,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "workspace_id",
     addedBy: "0574_code_host_landings.sql",
   },
+  // The answers of a pod or a space (0586): absence means whoever asks for one
+  // refuses, and none can be changed (42P01).
+  {
+    table: "place_answers",
+    column: "locked_by",
+    addedBy: "0586_place_answers.sql",
+  },
+  {
+    table: "place_answer_changes",
+    column: "locked_after",
+    addedBy: "0586_place_answers.sql",
+  },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
   // means every wait named by a conversation would fail its runner stamp
@@ -4124,6 +4137,9 @@ const REQUIRED_INDEX_TABLES = [
   // Code-host landings (0574): `connectors.sources` and a deleted space's
   // cascade look rows up by `code_host_landings_workspace_idx`.
   codeHostLandings,
+  // Answers (0586): the two partial unique indexes ARE "one answer per place
+  // and question"; the writer conflicts on them.
+  placeAnswers,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */
