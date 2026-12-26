@@ -1768,6 +1768,27 @@ export async function runFrameReadOp(
         params: pageReadParams(str(p.params)),
       });
     }
+    // The viewer's own live source (frame contract 62): the door let only a
+    // signed-in person through.
+    case "source.live":
+    case "source.image": {
+      const reads = await import("./frame-source-reads.js");
+      const parentId = str(p.parentId);
+      const at = {
+        userId: viewerCtx.userId!,
+        provider: required(op, "a provider", str(p.provider)),
+        kind: required(op, "a kind", str(p.kind)),
+        ...(parentId ? { parentId } : {}),
+      };
+      if (op === "source.image") {
+        return reads.readSourceImage({
+          ...at,
+          id: required(op, "an id", str(p.id)),
+        });
+      }
+      const cursor = str(p.cursor);
+      return reads.readSourceLive({ ...at, ...(cursor ? { cursor } : {}) });
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;

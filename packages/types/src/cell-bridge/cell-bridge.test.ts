@@ -564,6 +564,9 @@ describe("the read allowlist", () => {
         // Frame contract 60: what a board places.
         "cellInstances.get",
         "page.read",
+        // Frame contract 62: a live source.
+        "source.live",
+        "source.image",
       ].sort()
     );
   });
