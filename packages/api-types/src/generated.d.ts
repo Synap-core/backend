@@ -37645,7 +37645,7 @@ export interface FormSummary {
 	createdAt: Date;
 	updatedAt: Date;
 }
-declare const ObjectCommentAnchorSchema: z.ZodDiscriminatedUnion<[
+declare const CommentDoorAnchorSchema: z.ZodDiscriminatedUnion<[
 	z.ZodObject<{
 		blockRef: z.ZodOptional<z.ZodObject<{
 			kind: z.ZodLiteral<"heading">;
@@ -37698,18 +37698,58 @@ declare const ObjectCommentAnchorSchema: z.ZodDiscriminatedUnion<[
 				}>;
 			}, z.core.$strict>
 		], "surface">>;
+	}, z.core.$strict>,
+	z.ZodObject<{
+		kind: z.ZodLiteral<"session">;
+		screen: z.ZodObject<{
+			build: z.ZodDiscriminatedUnion<[
+				z.ZodObject<{
+					setSha256: z.ZodOptional<z.ZodString>;
+					source: z.ZodLiteral<"local-pack">;
+					version: z.ZodOptional<z.ZodString>;
+				}, z.core.$strict>,
+				z.ZodObject<{
+					sha: z.ZodOptional<z.ZodString>;
+					source: z.ZodLiteral<"preview">;
+					tag: z.ZodString;
+				}, z.core.$strict>
+			], "source">;
+			route: z.ZodString;
+			selection: z.ZodOptional<z.ZodObject<{
+				text: z.ZodString;
+			}, z.core.$strict>>;
+			shown: z.ZodUnion<readonly [
+				z.ZodObject<{
+					kind: z.ZodLiteral<"page">;
+				}, z.core.$strict>,
+				z.ZodObject<{
+					id: z.ZodString;
+					kind: z.ZodString;
+				}, z.core.$strict>
+			]>;
+			viewport: z.ZodObject<{
+				h: z.ZodNumber;
+				w: z.ZodNumber;
+			}, z.core.$strict>;
+		}, z.core.$strict>;
+		sessionId: z.ZodString;
 	}, z.core.$strict>
 ], "kind">;
-export type ObjectCommentAnchor = z.infer<typeof ObjectCommentAnchorSchema>;
+export type CommentDoorAnchor = z.infer<typeof CommentDoorAnchorSchema>;
 export interface ObjectRef {
 	type: ObjectRoomType;
 	id: string;
 }
+/** What a thread is about: an object (its room), or a work session (its room). */
+export type CommentTarget = ObjectRef | {
+	id: string;
+	type: "session";
+};
 export interface PostCommentResult {
 	messageId: string;
 	rootId: string;
 	channelId: string;
-	object: ObjectRef;
+	object: CommentTarget;
 	ackState: "applied" | "duplicate-ignored";
 }
 export interface CommentReply {
@@ -37721,7 +37761,7 @@ export interface CommentReply {
 	timestamp: Date;
 }
 export interface CommentThread extends CommentReply {
-	anchor: ObjectCommentAnchor;
+	anchor: CommentDoorAnchor;
 	/** May the VIEWER resolve / re-open it (the same rule the door enforces)? */
 	canResolve: boolean;
 	resolvedAt: Date | null;
@@ -37730,7 +37770,8 @@ export interface CommentThread extends CommentReply {
 	replies: CommentReply[];
 }
 export interface ObjectCommentsListing {
-	/** The object room, or null when nobody has spoken about the object yet. */
+	/** The room, or null when nobody has spoken about the object yet (a
+	 *  session with no room yet). */
 	channelId: string | null;
 	counts: {
 		open: number;
@@ -55202,6 +55243,34 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						surface: "story";
 						viewport: "desktop" | "phone" | "tablet";
 					} | undefined;
+				} | {
+					kind: "session";
+					screen: {
+						build: {
+							setSha256?: string | undefined;
+							source: "local-pack";
+							version?: string | undefined;
+						} | {
+							sha?: string | undefined;
+							source: "preview";
+							tag: string;
+						};
+						route: string;
+						selection?: {
+							text: string;
+						} | undefined;
+						shown: {
+							kind: "page";
+						} | {
+							id: string;
+							kind: string;
+						};
+						viewport: {
+							h: number;
+							w: number;
+						};
+					};
+					sessionId: string;
 				};
 				clientRequestId?: string | undefined;
 				content: string;
@@ -55213,7 +55282,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity";
+					type: "document" | "entity" | "session";
 				};
 				state?: "open" | "resolved" | undefined;
 			};
