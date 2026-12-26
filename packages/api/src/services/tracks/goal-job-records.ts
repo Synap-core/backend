@@ -78,7 +78,8 @@ export interface JobRecords {
   jobUnseen?: true;
   /**
    * Of this kind, belonging to the job, filed in the goal's project: the ids
-   * the reader may read, and how many more there are.
+   * the reader may read, and how many more there are (for the pod's own count
+   * alone, as `unseen`).
    */
   filed: string[];
   filedUnseen: number;
@@ -320,7 +321,10 @@ export async function jobRecords(p: {
     );
   const above = await projectsAbove(db, projectId);
   for (const row of rows) {
-    const in_ = filings.filter((f) => f.id === row.id).map((f) => f.projectId);
+    // A filing that names no project files it nowhere.
+    const in_ = filings.flatMap((f) =>
+      f.id === row.id && f.projectId ? [f.projectId] : []
+    );
     if (in_.includes(projectId)) {
       if (readable.has(row.id)) out.filed.push(row.id);
       else out.filedUnseen++;
