@@ -237,6 +237,7 @@ import {
   loadTrackViews,
 } from "../tracks-service.js";
 import { getProjectPath } from "../../projects/project-path.js";
+import { tracksRouter } from "../../../routers/tracks.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 import { registerTrackExecutors } from "../../../routers/proposals/executors/track.js";
 import type { ProposalExecutorArgs } from "../../../routers/proposals/execution-registry.js";
@@ -2736,7 +2737,7 @@ describe("what a goal holds (W2) — content, derived marks, acceptance, the clo
         trackId: id,
         criterionKey: "client-confirmed",
         decision: "accepted",
-        actor: human,
+        actor: { ...human, signedIn: true },
         ...over,
       });
     // Nobody else: not an agent, not a member who does not judge the goal.
@@ -2757,7 +2758,26 @@ describe("what a goal holds (W2) — content, derived marks, acceptance, the clo
       message: expect.stringMatching(/Nothing claims/),
     });
 
-    await expect(say({ note: "Her mail of 3 Dec" })).resolves.toMatchObject({
+    // Through the page's door: the person in their session, not a key of
+    // theirs (nor one with no session at all).
+    const byDoor = (ctx: object) =>
+      tracksRouter
+        .createCaller({ userId: USER, authenticated: true, ...ctx } as never)
+        .acceptCriterion({
+          id,
+          criterionKey: "client-confirmed",
+          decision: "accepted",
+          note: "Her mail of 3 Dec",
+        });
+    for (const ctx of [
+      { session: {}, keyType: "user_pat" },
+      { session: {}, isHubProtocol: true },
+      {},
+    ])
+      await expect(byDoor(ctx)).rejects.toMatchObject({
+        message: expect.stringMatching(/signed in, on the goal's page/),
+      });
+    await expect(byDoor({ session: {} })).resolves.toMatchObject({
       status: "updated",
     });
     await say({ criterionKey: "on-time" });
@@ -2824,7 +2844,7 @@ describe("what a goal holds (W2) — content, derived marks, acceptance, the clo
         trackId: id,
         criterionKey: "felt-right",
         decision: "accepted",
-        actor: human,
+        actor: { ...human, signedIn: true },
       })
     ).rejects.toMatchObject({
       message: expect.stringMatching(/Nothing claims/),

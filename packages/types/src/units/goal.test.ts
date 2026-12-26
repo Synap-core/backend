@@ -630,8 +630,17 @@ describe("goalAcceptanceRefusal — F14, the judge decides about CLAIMS", () => 
     mark: Parameters<typeof goalAcceptanceRefusal>[0]["mark"],
     meaning: Parameters<typeof goalAcceptanceRefusal>[0]["meaning"],
     note: string | null = null,
-    ownCheck = false
-  ) => goalAcceptanceRefusal({ decision, mark, meaning, note, ownCheck });
+    ownCheck = false,
+    signedIn = true
+  ) =>
+    goalAcceptanceRefusal({
+      decision,
+      mark,
+      meaning,
+      note,
+      ownCheck,
+      signedIn,
+    });
   it("accepting needs a claim — not a criterion nobody worked or already met", () => {
     expect(ask("accepted", "claimed", "judged")).toBeNull();
     expect(ask("accepted", "not_started", "judged")).toMatch(/Nothing claims/);
@@ -651,6 +660,11 @@ describe("goalAcceptanceRefusal — F14, the judge decides about CLAIMS", () => 
     for (const mark of ["not_started", "not_met", "under_way"] as const) {
       expect(ask("accepted", mark, "judged", null, true)).toBeNull();
     }
+    // By a key of theirs it still waits for a run, and a claim is theirs to take.
+    expect(ask("accepted", "not_started", "judged", null, true, false)).toMatch(
+      /^Nothing claims this criterion yet.+signed in, on the goal's page/
+    );
+    expect(ask("accepted", "claimed", "judged", null, true, false)).toBeNull();
     // Decided outside: the source is still asked, whoever records it.
     expect(
       ask("accepted", "not_started", "decided_outside", null, true)

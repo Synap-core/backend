@@ -258,6 +258,11 @@ export interface TrackActor {
   /** Provenance for the proposal (e.g. `mcp`, `hub-rest`). */
   source?: string;
   reasoning?: string;
+  /**
+   * The person themselves, in their own session (`isSignedInPerson`), said by
+   * the door that knows it. Absent = a key, or not known: never assumed.
+   */
+  signedIn?: boolean;
 }
 
 export interface ProposedOutcome {
@@ -3667,6 +3672,7 @@ export async function acceptGoalCriterion(input: {
     meaning: view.meaning,
     note,
     ownCheck: isPersonsOwnCheck(criterion, readTrackWorkKind(track.workKind)),
+    signedIn: input.actor.signedIn === true,
   });
   if (stand) throw new TRPCError({ code: "BAD_REQUEST", message: stand });
   const updated = await (

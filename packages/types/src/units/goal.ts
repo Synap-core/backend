@@ -445,7 +445,8 @@ export function isPersonsOwnCheck(
  * judge — except a criterion an outside party decides or a third party
  * certifies, which the judge records with a note naming the source, and except
  * a person's own check ({@link isPersonsOwnCheck}), which their word answers, a
- * note or none. Sending back and rejecting stay open (a send-back needs its note). `null` =
+ * note or none, when they are there to give it: signed in, not by a key of
+ * theirs, which an assistant can hold. Sending back and rejecting stay open (a send-back needs its note). `null` =
  * allowed; otherwise why not, in words a person or an agent can act on.
  */
 export function goalAcceptanceRefusal(input: {
@@ -455,6 +456,8 @@ export function goalAcceptanceRefusal(input: {
   note: string | null | undefined;
   /** {@link isPersonsOwnCheck}. */
   ownCheck: boolean;
+  /** The judge themselves, in their own session: no key. */
+  signedIn: boolean;
 }): string | null {
   const note = input.note?.trim() || null;
   if (input.decision === "changes_asked") {
@@ -471,7 +474,11 @@ export function goalAcceptanceRefusal(input: {
       ? null
       : "Recording an outside decision needs its source — say who decided or certified it, and where it is written.";
   }
-  if (input.ownCheck) return null;
+  if (input.ownCheck) {
+    return input.signedIn
+      ? null
+      : "Nothing claims this criterion yet — accept it once a run passes it, or answer it signed in, on the goal's page.";
+  }
   return "Nothing claims this criterion yet — accept it once a run passes it.";
 }
 
