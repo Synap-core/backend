@@ -144,6 +144,7 @@ import {
   GOVERNANCE_POLICY_SENTENCES,
   defaultAskSentence,
   updateOperationTargetId,
+  planDocumentHomeLine,
 } from "@synap-core/types/proposals";
 import {
   buildRunSessionStartTitle,
@@ -3497,6 +3498,7 @@ function buildPlanReviewGraph(
           ...(op.sessionRef ? { sessionRef: op.sessionRef } : {}),
           ...(op.sessionId ? { sessionId: op.sessionId } : {}),
           ...(op.expectedLabel ? { expectedLabel: op.expectedLabel } : {}),
+          ...(op.home ? { storedIn: planDocumentHomeLine(op.home)! } : {}),
         });
         return;
       case "create_link":
