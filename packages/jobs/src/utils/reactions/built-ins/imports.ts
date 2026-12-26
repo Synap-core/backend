@@ -5,8 +5,9 @@
  * the fixed order (`order`, then `id`).
  */
 import type { BuiltInReaction } from "../../reactions.js";
+import { HEARS_EVERY_FACT } from "./hears.js";
 
-/** Pod rule: an import run whose every proposal was declined closes (W1 S2). */
+/** Pod rule: an import with no proposal left to decide closes. */
 export const DECLINED_IMPORT_RUN_REACTION_ID =
   "builtin:declined-import-run-closes";
 
@@ -17,7 +18,7 @@ export const IMPORTS_REACTIONS: readonly BuiltInReaction<"imports">[] = [
     // at review, nothing pending or owed) are read from its rows by its close
     // or commit doors. The ended-run sweep stays the backstop.
     id: DECLINED_IMPORT_RUN_REACTION_ID,
-    title: "An import whose every proposal you declined closes",
+    title: "An import with no proposal left to decide closes",
     when: {
       subjectType: "proposal",
       to: ["rejected", "withdrawn", "expired"],
@@ -25,16 +26,15 @@ export const IMPORTS_REACTIONS: readonly BuiltInReaction<"imports">[] = [
     via: { link: "subject" },
     do: { effect: "close_declined_import_run" },
     order: 120,
-    // Its write is an act, so a proposal another rule expired settles the run too.
-    hearsUnchained: true,
+    // Its write is an act, so a proposal another rule expired settles the run
+    // too. Exempt from the depth cap: it closes or commits one run once,
+    // through doors that re-read the run, so it cannot loop.
+    ...HEARS_EVERY_FACT,
     // The run's close carries this rule as its cause, so the rules about an
     // ended session still hear it, one link deeper.
     chains: true,
-    // Exempt from the depth cap: it closes or commits one run once, through
-    // doors that re-read the run, so it cannot loop.
-    underChainGuard: false,
     alwaysOn: {
-      why: "Without it an import whose every proposal you declined would stay at review instead of closing.",
+      why: "Without it an import with nothing left to decide stays waiting for review.",
     },
     source: "built_in",
     area: "imports",

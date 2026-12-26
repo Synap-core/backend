@@ -39,6 +39,7 @@ import {
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { canWrite, userPrincipal } from "../../access/door.js";
 import { selectSlotToAnswer } from "./answer-slot.js";
+import { askRevised } from "./ask-version.js";
 import { describeAnswerRefusal } from "./session-answer.js";
 import { listOwnHandableSecrets } from "../vault-handable-secrets.js";
 import {
@@ -67,7 +68,7 @@ export interface OwedProvideAsk {
 export type OwedProvideAskRefusal =
   | { status: "not_found" }
   | { status: "unknown_label" | "already_done" | "retired" }
-  | { status: "ask_changed" }
+  | { status: "ask_changed" | "ask_revised" }
   | { status: "ask_invalid"; code: "not_provide"; message: string };
 
 /**
@@ -81,6 +82,8 @@ export async function loadOwedProvideAsk(p: {
   expectedLabel: string;
   /** The ask the client rendered; a mismatch is `ask_changed`. */
   askFingerprint?: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }): Promise<OwedProvideAsk | OwedProvideAskRefusal> {
   const session = await db.query.focusSessions.findFirst({
     where: and(
@@ -101,6 +104,7 @@ export async function loadOwedProvideAsk(p: {
   const chosen = selectSlotToAnswer(outputs, p.expectedLabel);
   if ("refused" in chosen) return { status: chosen.refused };
   const slot = outputs[chosen.index]!;
+  if (askRevised(slot, p.askVersion)) return { status: "ask_revised" };
   const ask = effectiveSlotAsk(slot);
   const fingerprint = askFingerprint(ask);
   if (p.askFingerprint !== undefined && p.askFingerprint !== fingerprint) {

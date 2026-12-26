@@ -978,6 +978,9 @@ export const buildHandlers = {
         return ok({
           id: one.result.id,
           name: one.result.name,
+          // Its main text whole: a start's reply that had no room for it
+          // sends the reader here (`buildMainTextSection`).
+          goalTemplate: one.result.goalTemplate,
           stages: page,
           paging,
           ...(page.length === stages.length ? revision : {}),
@@ -1752,6 +1755,13 @@ export const buildHandlers = {
       if (args.channelId || args.toSessionId || args.intent) {
         return toolError(
           `Tool '${toolName}': pass either channelId / toSessionId (a post) or comment (a comment on an object), not both.`
+        );
+      }
+      // A comment is speech: it asks nobody. Posting a question as one would
+      // report success while the person is never asked.
+      if (args.kind === "question" || args.ask !== undefined) {
+        return toolError(
+          `Tool '${toolName}': a comment cannot ask a question (kind 'question' / ask) — a question on a document: write it as a :::synap-ask in synap_update_document, or post it to the session room.`
         );
       }
       const { postComment } =

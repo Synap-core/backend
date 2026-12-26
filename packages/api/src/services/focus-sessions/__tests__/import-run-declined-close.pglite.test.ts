@@ -4,7 +4,7 @@
  * instead of reading "Review" until the ended-run sweep's idle window.
  *
  * Through the REAL `closeDeclinedImportRun` on PGlite, and the REAL rule's
- * match, plan and apply (W1 S2: it was a hand-wired reactor, now the rule
+ * match, plan and apply (the rule
  * `builtin:declined-import-run-closes`; the close door is captured: its own
  * suites). Each row
  * rules a candidate rule out:

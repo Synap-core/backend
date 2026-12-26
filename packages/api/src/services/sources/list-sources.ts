@@ -60,6 +60,7 @@ import {
   sourceConfigs,
   sourceSubscriptions,
   tools,
+  users,
   webhookSubscriptions,
 } from "@synap/database/schema";
 import { resolveIntakeType } from "@synap-core/types/capability-intents";
@@ -155,12 +156,16 @@ export const ServiceConnectionSchema = z.object({
   name: z.string(),
   /**
    * The account it signs in as, only when the row holds a real label (an
-   * email or a login) and the caller owns it; never a broker's connection id.
+   * email or a login), shown to its owner and to a signed-in pod admin;
+   * never a broker's connection id.
    */
   account: z.string().nullable(),
   binding: z.string().nullable(),
   workspaceId: z.string().nullable(),
   ownerUserId: z.string().nullable(),
+  /** The owner's display name (their name, else email); null = no such user. */
+  ownerName: z.string().nullable(),
+  ownedByCaller: z.boolean(),
   intakes: z.array(SourceIntakeSchema),
   /** Its health. */
   state: z.enum(SOURCE_STATES),
@@ -831,6 +836,7 @@ export async function listSources(
           };
     })
     .filter((r) => r.store !== "tool_webhook" || !merged.has(r.id));
+  const ownerNames = await readOwnerNames(kept);
   return {
     sources: kept.map(
       ({
@@ -842,9 +848,28 @@ export async function listSources(
         ...row
       }) => row
     ),
-    services: groupByService(kept, scope.userId),
+    services: groupByService(kept, scope, ownerNames),
     unavailable,
   };
+}
+
+async function readOwnerNames(
+  rows: readonly ReadRow[]
+): Promise<Map<string, string>> {
+  const ids = [
+    ...new Set(rows.flatMap((r) => (r.ownerUserId ? [r.ownerUserId] : []))),
+  ];
+  if (ids.length === 0) return new Map();
+  const people = await db
+    .select({ id: users.id, name: users.name, email: users.email })
+    .from(users)
+    .where(inArray(users.id, ids));
+  return new Map(
+    people.flatMap((p) => {
+      const name = p.name?.trim() || p.email;
+      return name ? [[p.id, name] as const] : [];
+    })
+  );
 }
 
 /** An email-shaped hint (a label a person recognises), not a broker's id. */
@@ -853,11 +878,12 @@ const EMAIL_SHAPED = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /**
  * The account a connection signs in as, for a person to read. A code host's
  * login is one. A mirrored broker account's hint is the broker's connection
- * id: shown only if it is an email. Another member's label never shows, an
- * admin's `everyone` read included.
+ * id: shown only if it is an email. Another member's label shows only to a
+ * signed-in pod admin reading `everyone` (never to a key).
  */
-function accountLabelOf(row: ReadRow, callerId: string): string | null {
-  if (row.ownerUserId !== callerId) return null;
+function accountLabelOf(row: ReadRow, scope: SourcesScope): string | null {
+  const adminRead = scope.whose === "everyone" && scope.signedInPerson;
+  if (row.ownerUserId !== scope.userId && !adminRead) return null;
   const hint = row.accountHint?.trim();
   if (!hint) return null;
   if (row.store === "code_host") return hint;
@@ -883,7 +909,8 @@ const connectionKindOf = (row: ReadRow): ConnectionKind =>
  */
 function groupByService(
   rows: readonly ReadRow[],
-  callerId: string
+  scope: SourcesScope,
+  ownerNames: ReadonlyMap<string, string>
 ): ServiceEntry[] {
   const entries = new Map<string, ServiceEntry>();
   for (const row of rows) {
@@ -909,10 +936,14 @@ function groupByService(
       // A key is its package, never its vault id; an account is the service's
       // own name; a hook or a feed keeps the name it was given.
       name: kind === "key" ? (row.packageName ?? row.name) : row.name,
-      account: accountLabelOf(row, callerId),
+      account: accountLabelOf(row, scope),
       binding: row.binding,
       workspaceId: row.workspaceId,
       ownerUserId: row.ownerUserId,
+      ownerName: row.ownerUserId
+        ? (ownerNames.get(row.ownerUserId) ?? null)
+        : null,
+      ownedByCaller: row.ownerUserId === scope.userId,
       intakes: row.intakes,
       state: row.state,
       href: row.href,

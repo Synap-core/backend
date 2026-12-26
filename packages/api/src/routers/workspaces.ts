@@ -1852,6 +1852,7 @@ export const workspacesRouter = router({
   backfillTeamPersonBridge: inviteProcedures.backfillTeamPersonBridge,
   updateMemberRole: inviteProcedures.updateMemberRole,
   createInvite: inviteProcedures.createInvite,
+  podInviteSpaces: inviteProcedures.podInviteSpaces,
   listMyInvites: inviteProcedures.listMyInvites,
   listInvites: inviteProcedures.listInvites,
   acceptInvite: inviteProcedures.acceptInvite,

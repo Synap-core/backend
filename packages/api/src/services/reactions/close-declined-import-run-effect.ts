@@ -55,7 +55,7 @@ export const closeDeclinedImportRunEffect: ReactionEffect = {
         say: {
           // No name read: this plans on every declined proposal in a session.
           name: "",
-          applied: "Closed the import: you declined every proposal it made.",
+          applied: "Closed the import: none of its proposals was approved.",
         },
       },
     ];

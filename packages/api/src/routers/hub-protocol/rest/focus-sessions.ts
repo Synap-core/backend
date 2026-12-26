@@ -932,6 +932,8 @@ const BlockOutputBodySchema = z.object({
 
 const UnblockOutputBodySchema = z.object({
   expectedLabel: z.string().min(1).max(500),
+  /** The `askVersion` of the card handed back (absent there = 1). */
+  askVersion: z.number().int().positive().optional(),
 });
 
 /**
@@ -5178,6 +5180,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
                 error: `"${parsed.data.expectedLabel}" is already delivered`,
               },
               400
+            );
+          case "ask_revised":
+            return c.json(
+              {
+                error: describeAnswerRefusal(
+                  result,
+                  parsed.data.expectedLabel,
+                  id
+                ).message,
+              },
+              409
             );
           case "ref_unreachable":
           case "ask_refused":

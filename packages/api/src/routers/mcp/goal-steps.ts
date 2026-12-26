@@ -118,7 +118,7 @@ async function boardRecords(
   } catch (err) {
     // A kind with no lifecycle has no board: its records are not known here.
     if (err instanceof TRPCError && err.code === "PRECONDITION_FAILED")
-      return { open: 0, records: [] };
+      return { open: 0, records: [], unknown: true };
     throw err;
   }
 }

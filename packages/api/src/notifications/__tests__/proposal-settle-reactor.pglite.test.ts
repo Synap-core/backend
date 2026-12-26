@@ -4,10 +4,10 @@
  * bell once and enqueues one channel message, and a redelivery changes
  * nothing. A reopened proposal keeps its bell row.
  *
- * W1 S2: the settle reactor became the rule `builtin:decided-proposal-settles`.
- * A delivery now queues the move's reactions job (the REAL reactions reactor
- * in the fan-out), and the test runs each queued job (`handleReactions`), a
- * redelivery's included: that is the only change to how it is triggered.
+ * The settle is the rule `builtin:decided-proposal-settles`. A delivery
+ * queues the move's reactions job (the REAL reactions reactor in the
+ * fan-out), and the test runs each queued job (`handleReactions`), a
+ * redelivery's included.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -109,7 +109,7 @@ beforeAll(async () => {
     },
   };
   registerReactionsReactor();
-  // Only the settle rule is under test; the other two W1 S2 rules plan nothing.
+  // Only the settle rule is under test; the other proposal rules plan nothing.
   registerInertProposalRules();
   registerReactionEffect(settleProposalReactionEffect);
 }, 180_000);

@@ -12,8 +12,9 @@
  * OBSERVE the lifecycle call), the event log, and `auditLog` (to OBSERVE the
  * audit line: its writer is a raw postgres client this file cannot reach).
  *
- * Also pinned (console-security #72, kept by the door): a pod invite never
- * fans out into a system space (pod-admin).
+ * Also pinned (console-security #72, kept by the door): a pod invite seats the
+ * person in the spaces open to the pod, never in a members-only one, nor in a
+ * system space (pod-admin).
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -54,8 +55,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     // package's own client, which the export swap above does not reach.
     recordInviteAcceptance: (invite: unknown, userId: string) =>
       call(actual.recordInviteAcceptance, invite, userId, h.db),
-    listPodInviteFanOutWorkspaceIds: () =>
-      call(actual.listPodInviteFanOutWorkspaceIds, h.db),
   };
 });
 
@@ -93,6 +92,7 @@ import { workspacesRouter } from "./workspaces.js";
 const OWNER = "owner-1";
 const STUDIO = randomUUID();
 const PLAZA = randomUUID();
+const CLOSED = randomUUID();
 const POD_ADMIN = randomUUID();
 
 const BASIC =
@@ -158,17 +158,18 @@ beforeAll(async () => {
     `create unique index on invite_acceptances (invite_id);`
   );
   await h.client!.exec(`create unique index on pod_members (user_id);`);
-  for (const [id, name, slug] of [
-    [STUDIO, "Studio", null],
-    [PLAZA, "Plaza", null],
-    [POD_ADMIN, "Pod admin", "pod-admin"],
+  for (const [id, name, slug, visibility] of [
+    [STUDIO, "Studio", null, "pod_visible"],
+    [PLAZA, "Plaza", null, "pod_visible"],
+    [CLOSED, "Closed", null, "members"],
+    [POD_ADMIN, "Pod admin", "pod-admin", "pod_visible"],
   ])
     await h.client!.query(
       `insert into workspaces (id, name, owner_id, settings, system_slug, created_at, updated_at)
-       values ($1, $2, $3, '{}'::jsonb, $4, now(), now())`,
-      [id, name, OWNER, slug]
+       values ($1, $2, $3, jsonb_build_object('workspaceVisibility', $5::text), $4, now(), now())`,
+      [id, name, OWNER, slug, visibility]
     );
-  for (const ws of [STUDIO, PLAZA, POD_ADMIN])
+  for (const ws of [STUDIO, PLAZA, CLOSED, POD_ADMIN])
     await h.client!.query(
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
       [randomUUID(), ws, OWNER]
@@ -240,7 +241,7 @@ describe("Create account and join goes through the one accept door", () => {
     ).toEqual([]);
   });
 
-  it("a pod invite: pod member, every ORDINARY space, never pod-admin, CP told", async () => {
+  it("a pod invite: pod member, every OPEN space, never a closed one or pod-admin, CP told", async () => {
     const created = await owner().createInvite({
       type: "pod",
       email: "carol@example.com",
