@@ -27262,6 +27262,11 @@ export interface PostChannelMessageResult {
 			label: string;
 		};
 		hint?: string;
+		key?: string;
+		/** `status: "proposed"`: the proposal the person reviews first. */
+		proposalId?: string;
+		/** A question with no `slotLabel`: the session and key of the ask it became. */
+		sessionId?: string;
 		status: string;
 		warnings?: string[];
 	};

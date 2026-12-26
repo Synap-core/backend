@@ -80,6 +80,9 @@ const DOCUMENT_DOORS_HONEST =
 
 const BOARD_TOOLS_HONEST =
   "the board tools say what they do (whiteboard report 42c47956, #4 #17): place takes image and document pieces and says x/y are the centre; update_view_content's version is the format (always 1) and a required baseContentVersion refuses a board changed since it was read, after the manifest was frozen";
+const EVERY_QUESTION_ASKS =
+  "a question with no slotLabel is its own ask (one ask path, D2): synap_post_message's kind and slotLabel say so, after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -184,6 +187,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,
+  "synap_post_message.properties.kind.description": EVERY_QUESTION_ASKS,
+  "synap_post_message.properties.slotLabel.description": EVERY_QUESTION_ASKS,
   "synap_update_session.properties.reason": RETIRE_REASON,
   "synap_update_session.properties.retireOutput.description": RETIRE_REASON,
   "synap_post_message.properties.intent.enum": REPLY_WAKES_ASKER,
