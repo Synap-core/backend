@@ -1029,9 +1029,10 @@ export async function applyDocumentPatch(
   const rewritesWholeBody = (): boolean =>
     Boolean(agentUserId) &&
     (hasReplaceAll ||
-      (!rewritable && isWholeRewrite(baseContent, rendered.markdown, {
-        html: doc.type === "html",
-      })));
+      (!rewritable &&
+        isWholeRewrite(baseContent, rendered.markdown, {
+          html: doc.type === "html",
+        })));
   // Everything the gate reads except the subject, the action and the data:
   // shared by the dry-run check below and the real gate call.
   const gateBase = () => ({

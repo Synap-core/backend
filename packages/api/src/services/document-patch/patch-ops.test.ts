@@ -719,15 +719,21 @@ describe("isWholeRewrite: what the measure counts", () => {
       Array.from({ length: 20 }, (_, n) => section(tag(n), n)).join("\n\n");
     const base = report(() => "a");
     // One section replaced.
-    expect(isWholeRewrite(base, report((n) => (n === 7 ? "b" : "a")))).toBe(
-      false
-    );
+    expect(
+      isWholeRewrite(
+        base,
+        report((n) => (n === 7 ? "b" : "a"))
+      )
+    ).toBe(false);
     // Text only added, at both ends.
     const grown = `${words("n", 0, 1100)}\n\n${base}\n\n${words("m", 0, 1100)}\n`;
     expect(isWholeRewrite(base, grown)).toBe(false);
     // The share still counts: 11 of 20 sections replaced.
-    expect(isWholeRewrite(base, report((n) => (n < 11 ? "b" : "a")))).toBe(
-      true
-    );
+    expect(
+      isWholeRewrite(
+        base,
+        report((n) => (n < 11 ? "b" : "a"))
+      )
+    ).toBe(true);
   });
 });

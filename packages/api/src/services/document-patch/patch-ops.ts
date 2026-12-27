@@ -589,10 +589,7 @@ export function isWholeRewrite(
   let changed = 0;
   let i = 0;
   let j = 0;
-  const ends: Array<[number, number]> = [
-    ...lines,
-    [was.length, now.length],
-  ];
+  const ends: Array<[number, number]> = [...lines, [was.length, now.length]];
   for (const [pi, pj] of ends) {
     const gone = wordsOf(was.slice(i, pi));
     if (gone.length > 0) {
