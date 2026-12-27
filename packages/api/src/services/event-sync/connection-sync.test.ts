@@ -54,6 +54,8 @@ const h = vi.hoisted(() => ({
   owned: new Set<string>(),
   findApproved: vi.fn(),
   lookup: vi.fn(),
+  /** The log row of each owed write (`auditLog`). */
+  log: vi.fn(),
   record: vi.fn(),
   dbUpdate: vi.fn(),
   findRejected: vi.fn(),
@@ -111,6 +113,10 @@ vi.mock("../../utils/domain-mutation.js", async (importOriginal) => {
     await importOriginal<typeof import("../../utils/domain-mutation.js")>();
   return { ...actual, recordDomainMutation: h.record };
 });
+vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: h.log,
+}));
 
 vi.mock("./sync-state-store.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sync-state-store.js")>();
@@ -452,8 +458,8 @@ beforeEach(() => {
   h.relTx = [];
   h.dispatched = [];
   h.failOwe = null;
-  h.record.mockImplementation(async (o: { owed?: { id: string } }) => {
-    h.steps.push(`record:${o.owed?.id ?? "unowed"}`);
+  h.log.mockImplementation(async (o: { id?: string }) => {
+    h.steps.push(`record:${o.id ?? "unowed"}`);
     return null;
   });
   h.sync = { enabled: true, kinds: {} };
@@ -1120,7 +1126,7 @@ describe("steady run under an auto rule", () => {
           externalProvider: "google",
         },
       },
-      delivery: "shadow",
+      delivery: "full",
     });
     // ONE CHAIN per item: the event is the item's own record, its fact's id
     // heads the chain; the attendee extracted from it joins that chain.
@@ -1151,7 +1157,7 @@ describe("steady run under an auto rule", () => {
         subjectType: "relation",
         action: "create",
         origin: "sync",
-        delivery: "shadow",
+        delivery: "full",
         // The fan-out keys the matcher reads, plus where it came from: the
         // edge joins its source entity's chain.
         data: expect.objectContaining({
@@ -1323,7 +1329,7 @@ describe("steady run under an auto rule", () => {
     expect(fact).toMatchObject({
       subjectType: "entity",
       action: "create",
-      delivery: "shadow",
+      delivery: "full",
       data: {
         profileSlug: "mail",
         sync: {
@@ -1442,31 +1448,27 @@ describe("steady run under an auto rule", () => {
       `record:${id}`,
       `dispatch:${id}`,
     ]);
-    expect(h.record).toHaveBeenCalledWith({
+    expect(h.log).toHaveBeenCalledWith({
       subjectType: "entity",
       action: "create",
       subjectId: "id:google:ev1",
       userId: "u1",
       workspaceId: "ws-1",
       source: "sync",
+      phase: "completed",
       data: expect.objectContaining({ profileSlug: "event", source: "google" }),
-      origin: "sync",
-      owed: { id, at: new Date("2026-09-12T08:00:00.000Z") },
+      id,
+      timestamp: new Date("2026-09-12T08:00:00.000Z"),
     });
-    expect(h.record).toHaveBeenCalledWith(
+    expect(h.log).toHaveBeenCalledWith(
       expect.objectContaining({
         subjectType: "relation",
         action: "create",
-        origin: "sync",
-        // The fan-out carries the relation door's keys: the interaction
-        // reactor (@synap/events) reads `relationType` to see a synced
-        // meeting's attendee.
-        data: expect.objectContaining({ relationType: "attended_by" }),
-        logData: expect.objectContaining({
+        data: expect.objectContaining({
           type: "attended_by",
           sync: expect.objectContaining({ connectionId: "conn-1" }),
         }),
-        owed: expect.objectContaining({ id: expect.stringMatching(/^owed-/) }),
+        id: expect.stringMatching(/^owed-/),
       })
     );
     // Every write's fact is dispatched; no bare fan-out (progress is a signal).
@@ -1486,7 +1488,7 @@ describe("steady run under an auto rule", () => {
       phase: "failed",
       error: "outbox insert failed",
     });
-    expect(h.record).not.toHaveBeenCalledWith(
+    expect(h.log).not.toHaveBeenCalledWith(
       expect.objectContaining({ subjectType: "entity" })
     );
   });
@@ -1539,24 +1541,20 @@ describe("steady run under an auto rule", () => {
 
   it("a synced meeting's attendee edge reaches the interaction reactor (the seam: this producer's fan-out → the REAL reactor)", async () => {
     await runConnectionSync({ provider: "google" });
-    const relationWrites = h.record.mock.calls
+    const relationWrites = h.owe.mock.calls
       .map((c) => c[0] as Record<string, unknown>)
-      .filter((o) => {
-        // The edge's type from whichever payload carries it, so this test
-        // still FINDS the edge if the fan-out shape regresses — and then fails.
-        const logged = (o.logData ?? o.data) as { type?: string } | undefined;
-        return (
+      .filter(
+        (o) =>
           o.subjectType === "relation" &&
           o.action === "create" &&
-          logged?.type === "attended_by"
-        );
-      });
+          (o.data as { relationType?: string }).relationType === "attended_by"
+      );
     expect(relationWrites.length).toBeGreaterThan(0);
     const { getReactors } =
       await vi.importActual<typeof import("@synap/events")>("@synap/events");
     const reactor = getReactors().find((r) => r.id === "interaction-note");
     expect(reactor).toBeDefined();
-    // `recordDomainMutation` fans out `data` as the payload's data (domain-mutation.ts).
+    // The delivery fans the fact's `data` out as the payload's data.
     for (const o of relationWrites) {
       expect(
         reactor!.match!({
@@ -1612,7 +1610,7 @@ describe("steady run under an auto rule", () => {
       })
     );
     expect(h.dbUpdate).not.toHaveBeenCalled();
-    expect(h.record).not.toHaveBeenCalledWith(
+    expect(h.log).not.toHaveBeenCalledWith(
       expect.objectContaining({ action: "update" })
     );
     expect(res.connections?.[0]?.kinds.event).toMatchObject({
@@ -1660,7 +1658,7 @@ describe("steady run under an auto rule", () => {
         )
       ]
     );
-    expect(h.record).not.toHaveBeenCalledWith(
+    expect(h.log).not.toHaveBeenCalledWith(
       expect.objectContaining({ subjectId: "existing-ev1" })
     );
     expect(h.dispatched).toContain(`owed-${i + 1}`);
@@ -1696,18 +1694,18 @@ describe("steady run under an auto rule", () => {
       subjectType: "entity",
       action: "update",
       origin: "sync",
-      delivery: "shadow",
+      delivery: "full",
       data: {
         sync: expect.objectContaining({ externalId: "ev1", match: "identity" }),
       },
     });
     expect(h.oweTx[i]).toBe(tx);
-    expect(h.record).toHaveBeenCalledWith(
+    expect(h.log).toHaveBeenCalledWith(
       expect.objectContaining({
         subjectType: "entity",
         action: "update",
         subjectId: "existing-ev1",
-        owed: expect.objectContaining({ id: `owed-${i + 1}` }),
+        id: `owed-${i + 1}`,
       })
     );
   });
@@ -2868,7 +2866,7 @@ describe("intake rules act before the write (Sources S3)", () => {
     expect(written.some((id) => id.includes("shop.example"))).toBe(false);
     // No event for anything the rule skipped.
     expect(
-      h.record.mock.calls.some((c) =>
+      [...h.record.mock.calls, ...h.log.mock.calls].some((c) =>
         JSON.stringify(c[0]).includes("shop.example")
       )
     ).toBe(false);

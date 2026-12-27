@@ -128,6 +128,10 @@ vi.mock("../../utils/domain-mutation.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   recordDomainMutation: vi.fn(async () => null),
 }));
+vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: vi.fn(async () => null),
+}));
 
 // The filing door: the proposal row, written as the SSOT insert writes it,
 // with the operations the runner built and the proposal data builder's shape.
