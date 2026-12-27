@@ -210,8 +210,10 @@ describe("connectors.setupOffers, in the pod", () => {
   });
 
   it("is NOT_FOUND for a tool the caller cannot see", async () => {
+    // The read's own refusal, not tRPC's "no such procedure" (also NOT_FOUND).
     await expect(offers({ toolId: randomUUID() })).rejects.toMatchObject({
       code: "NOT_FOUND",
+      message: "Tool not found",
     });
   });
 });
