@@ -380,7 +380,8 @@ export function useCellDefinition(cellKey: string): CellDefinitionRead {
   const parts = readLocalPackCellKey(cellKey);
   const pod = trpc.widgetDefinitions.get.useQuery(
     { typeKey: cellKey },
-    { retry: false, enabled: parts === null }
+    // "" names no cell (`useDrawsProposedEdit`): nothing is read.
+    { retry: false, enabled: parts === null && cellKey !== "" }
   );
   const read = drawnRead(local.connection);
   const url = local.settings?.url ?? null;

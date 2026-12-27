@@ -704,6 +704,21 @@ export function useDrawsCell(
 }
 
 /**
+ * Whether the cell drawing `subject` declared it draws a document edit over
+ * the document (`proposed-edit`, frame contract 54): the check `CellByKey`
+ * makes before it hands one over, from the same read. False while it is read.
+ */
+export function useDrawsProposedEdit(
+  subject: RendererSubject,
+  workspaceId: string | null
+): boolean {
+  const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
+  const cellKey = state.state === "resolved" ? drawn.cellKey : null;
+  const cell = useCellDefinition(cellKey ?? "");
+  return cellKey !== null && cellDeclaresInput(cell.data, "proposed-edit");
+}
+
+/**
  * A frame identity naming only its anchor (none: an empty identity), and,
  * when the page shows the selected step beside the flow (`hostSelects`), the
  * host filter that asks the frame for it (`MAP_HOST_SELECTS`: a frame that

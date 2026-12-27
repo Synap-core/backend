@@ -482,6 +482,7 @@ export function TextDiff({
   title,
   code = false,
   defaultReading = "changes",
+  readingsBehindMore = false,
   aside,
 }: {
   change: TextChange;
@@ -489,12 +490,18 @@ export function TextDiff({
   code?: boolean;
   /** The reading it opens in (a template update's "Side by side" tab). */
   defaultReading?: Reading;
+  /**
+   * The switch between readings waits behind "More" (a change drawn on its
+   * object's own page: the marks are the diff). Default: the switch is shown.
+   */
+  readingsBehindMore?: boolean;
   /** Drawn after each change in the rendered readings (`ChangeAside`). */
   aside?: ChangeAside;
 }) {
   const [reading, setReading] = useState<Reading>(
     code ? "lines" : defaultReading
   );
+  const [more, setMore] = useState(false);
   const rows = useMemo(
     () => lineDiff(change.before, change.after),
     [change.before, change.after]
@@ -511,7 +518,18 @@ export function TextDiff({
           )}
           <Counts rows={rows} />
         </div>
-        {!code && (
+        {!code && readingsBehindMore && !more && (
+          <Button
+            size="sm"
+            variant="light"
+            radius="full"
+            data-more-readings=""
+            onPress={() => setMore(true)}
+          >
+            {t("diff.more")}
+          </Button>
+        )}
+        {!code && (!readingsBehindMore || more) && (
           <Tabs
             size="sm"
             aria-label={t("diff.reading.label")}
