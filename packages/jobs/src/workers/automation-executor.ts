@@ -121,7 +121,7 @@ import {
   LIST_TOOL,
   type QueryStepData,
 } from "./steps/query.js";
-import { READ_ONLY_NODE_TYPES } from "./node-effects.js";
+import { READ_ONLY_NODE_TYPES, unverifiedHoldOutput } from "./node-effects.js";
 import { NOT_LISTED_KEY } from "../utils/not-listed.js";
 import {
   executeEntityReadStep,
@@ -1187,6 +1187,16 @@ async function executeAutomationFlow(params: {
             break; // Exit retry loop
           }
 
+          // UNVERIFIED RUN: a step that writes or reaches outside is held, and
+          // records why (decision bc17d17f). Read-only steps run below.
+          const held = unverifiedHoldOutput(runContext, node);
+          if (held) {
+            output = held;
+            succeeded = true;
+            lastError = undefined;
+            break; // Exit retry loop
+          }
+
           switch (node.type) {
             case "command": {
               // Normalize the LEGACY authored field names (`prompt` / `input`)
@@ -1519,6 +1529,25 @@ async function executeAutomationFlow(params: {
                       context.steps[childNode.id] = {
                         output: previewed.output,
                       };
+                      continue;
+                    }
+
+                    // UNVERIFIED RUN: a body step that writes is held, as in
+                    // the main pass.
+                    const childHeld = unverifiedHoldOutput(
+                      runContext,
+                      childNode
+                    );
+                    if (childHeld) {
+                      iterationResults.push({
+                        iteration: i,
+                        nodeId: childNode.id,
+                        output: childHeld,
+                      });
+                      context.steps[`${childNode.id}_iter${i}`] = {
+                        output: childHeld,
+                      };
+                      context.steps[childNode.id] = { output: childHeld };
                       continue;
                     }
 

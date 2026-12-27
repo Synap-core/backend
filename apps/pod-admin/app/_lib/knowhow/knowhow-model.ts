@@ -17,8 +17,8 @@
  *     their home stays Tools.
  *
  * The Skills list reads delivery from the pod (`knowhow.overview`, grouped
- * here by `skillGroupsOf`). The surfaces that still read `skills.list` (the
- * home, a skill's page and its edit form) say only what
+ * here by `skillGroupsOf`; the home too, `home-model.ts`). The surfaces that
+ * still read `skills.list` (a skill's page and its edit form) say only what
  * the turn honours (`skillReach`): the skill's `metadata.autoLoad`, a seeded
  * `system/*` row's `alwaysOn`, or its space declaring it `always`, each only
  * while the skill is small enough to be sent. Nothing else is guessed.
@@ -201,45 +201,6 @@ export function skillReach(
   return { how: everyTurn ? "every-turn" : "fits", bySpace, when };
 }
 
-/** One row of Know-how › Skills. */
-export interface KnowhowSkillRow {
-  id: string;
-  name: string;
-  slug: string | null;
-  description: string | null;
-  /** `whereKeyOf`. */
-  where: string;
-  on: boolean;
-  reach: SkillReach;
-  /** The agent types it is limited to; null = every agent. */
-  agentTypes: string[] | null;
-}
-
-/** Is this row an instruction skill (Know-how's), not a rule and not code? */
-export function isKnowhowSkill(
-  s: Pick<KnowhowSkillSource, "kind" | "category" | "metadata" | "slug">
-): boolean {
-  return s.kind === "instruction" && !isRuleSkill(s);
-}
-
-/** Every instruction skill among the rows, in the read's order (newest first). */
-export function knowhowSkillsOf(
-  skills: readonly KnowhowSkillSource[],
-  spaces: readonly KnowhowSpaceLike[]
-): KnowhowSkillRow[] {
-  return skills.filter(isKnowhowSkill).map((s) => ({
-    id: s.id,
-    name: s.name,
-    slug: s.slug?.trim() || null,
-    description: s.description?.trim() || null,
-    where: whereKeyOf(s),
-    on: s.approved,
-    reach: skillReach(s, spaces),
-    agentTypes:
-      s.agentTypes && s.agentTypes.length > 0 ? [...s.agentTypes] : null,
-  }));
-}
-
 /** Every word of the query in the row's name, slug or description (any case). */
 export function matchesKnowhowSearch(
   row: { name: string; slug?: string | null; description?: string | null },
@@ -259,7 +220,7 @@ export function matchesKnowhowSearch(
 export type Delivery =
   "every-turn" | "when-it-fits" | "off" | "draft" | "ended";
 
-/** A home row's delivery, from the reach it was derived with. */
+/** A skill page's delivery, from the reach derived from its own row. */
 export function deliveryOfRow(row: {
   on: boolean;
   reach: Pick<SkillReach, "how">;

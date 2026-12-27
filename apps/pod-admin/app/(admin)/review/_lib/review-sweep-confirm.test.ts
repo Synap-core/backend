@@ -138,6 +138,8 @@ describe("the confirm's counts come from the plan the sweep sends", () => {
     expect(c.deploys).toBe(1);
     expect(c.publishes).toBe(0);
     expect(c.irreversible).toBe(1);
+    // Named, not only counted: b is the one that cannot be undone.
+    expect(c.irreversibleTitles).toEqual([expect.stringContaining("Goal b")]);
     expect(c.highRisk).toBe(1);
     expect(c.byPackage).toEqual(
       expect.arrayContaining([
@@ -157,6 +159,19 @@ describe("the confirm's counts come from the plan the sweep sends", () => {
     expect(one.total).toBe(2);
     expect(one.stays).toBe(0);
     expect(one.pushes + one.deploys).toBe(0);
+  });
+
+  it("a request the page could not read is said as unread, never as waiting on the person", () => {
+    const without = new Map([...FACTS].filter(([id]) => id !== "a-p"));
+    const c2 = sweepConfirmOf(
+      reviewRows(SIGNALS, without),
+      [...without.values()] as unknown as SweepRow[],
+      null
+    );
+    expect(c.unread).toBe(0);
+    expect(c2.unread).toBe(1);
+    expect(c2.stays).toBe(c.stays);
+    expect(c2.total).toBe(c.total - 1);
   });
 
   it("offers the button only when two things are eligible", () => {
