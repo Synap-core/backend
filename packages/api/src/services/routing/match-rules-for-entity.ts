@@ -19,9 +19,9 @@
  * disagree. Only PROPOSE rules are returned (`ruleActMode`): an auto rule needs
  * no suggestion, it ran.
  *
- * The event is the one `capture.execute` emits per created entity
- * (`emitSideEffects({ subjectType: "entity", action: "create", data: { source:
- * "capture", profileSlug } })`) — reconstructed, not re-invented.
+ * The event is the `entity.create` fact the entity door owes for each record a
+ * capture creates (`data: { profileSlug, title }`), reconstructed by its
+ * declared filter key.
  *
  * Also returns the playbook ids a visible propose rule already targets, so the
  * "Always propose this" offer on a playbook chip is withheld when a standing
@@ -50,7 +50,7 @@ import {
 } from "@synap-core/types/automations";
 import { AccessContext, scopedDb } from "../../access/index.js";
 
-/** The event `capture.execute` emits for each entity it creates. */
+/** The fact owed for each entity `capture.execute` creates. */
 export const CAPTURE_ENTITY_EVENT = "entity.create.completed";
 
 export interface RuleCandidateRow {
@@ -100,7 +100,7 @@ export function selectProposeRuleMatches(input: {
   profileSlug: string;
   projectIds: ReadonlySet<string> | null;
 }): ProposeRuleMatches {
-  const data = { source: "capture", profileSlug: input.profileSlug };
+  const data = { profileSlug: input.profileSlug };
   const subjectId = input.entityId ?? "";
   const scopeFacts = {
     entityId: deriveEventScopeEntityId({
@@ -186,7 +186,7 @@ export async function matchProposeRulesForEntity(input: {
       typeof (r.triggerConfig as AutomationTriggerConfig | null)?.projectId ===
       "string"
   );
-  const data = { source: "capture", profileSlug: input.profileSlug };
+  const data = { profileSlug: input.profileSlug };
   const projectIds =
     needsProjects && input.entityId
       ? await resolveEventProjectIds({

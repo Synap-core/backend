@@ -212,11 +212,12 @@ import { writeRelationAsDependency } from "../services/links/dependency-links.js
 import { nameCapturedSubject } from "../services/captures/captured-subject.js";
 import { computeCaptureGraphIdempotencyKey } from "../utils/pending-capture-dedup.js";
 import { markServiceCredentialError } from "../utils/credential-auto-repair.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
+import { commitEntityWrite, echoAs } from "../services/entities/entity-fact.js";
+import { setBodyOwingFact } from "../services/entity-body/create-document-fact.js";
 import {
   eventRepository,
   linkEntityToProject,
-  EntityBodyService,
   getRequestGrant,
   assertNoUnfiledAskDefinition,
 } from "@synap/database";
@@ -294,9 +295,9 @@ function readCapturedLink(
  *     the returned `documentId`;
  *   - short content → returned as `inlineContent` for the caller to place into
  *     `properties.content`.
- * The service owns the Document + Storage half only; the Typesense side-effect
- * (which `materializeContentDocument` used to fire internally) stays a caller
- * concern and is fired here. A materialization failure folds back to inline
+ * The document's `document.create` fact (search indexing, webhooks) is owed in
+ * its own transaction (`setBodyOwingFact`). A materialization failure folds
+ * back to inline
  * inside the service, so capture is never blocked. The prior path stamped the
  * document with default `human` provenance — preserved here.
  */
@@ -305,8 +306,7 @@ export async function resolveCapturedBody(params: {
   title?: string;
   userId: string;
   workspaceId?: string | null;
-  db: unknown;
-  eventRepo: typeof eventRepository;
+  db: Pick<typeof db, "transaction">;
   /**
    * The agent whose capture this is (`ctx.agentUserId`). The body keeps its
    * `human` stamp (above), so the body door cannot see the agent: its words
@@ -314,10 +314,10 @@ export async function resolveCapturedBody(params: {
    */
   agentUserId: string | null | undefined;
 }): Promise<{ documentId?: string; inlineContent?: string }> {
-  const { content, title, userId, workspaceId, db, eventRepo } = params;
+  const { content, title, userId, workspaceId } = params;
   if (!content) return {};
   assertNoUnfiledAskDefinition([content], params.agentUserId, "write", "body");
-  const body = await new EntityBodyService(db, eventRepo).setBody({
+  const body = await setBodyOwingFact(params.db, {
     // Storage-path key only (mirrors the old random-uuid path — the entity does
     // not exist yet at this pre-create point).
     entityId: randomUUID(),
@@ -327,21 +327,6 @@ export async function resolveCapturedBody(params: {
     provenance: { createdByKind: "human", createdByUserId: userId },
     text: content,
   });
-  if (body.documentId) {
-    const documentId = body.documentId;
-    emitSideEffects({
-      subjectType: "document",
-      action: "create",
-      subjectId: documentId,
-      userId,
-      workspaceId: workspaceId ?? undefined,
-    }).catch((err) =>
-      logger.warn(
-        { err, documentId },
-        "Document Typesense indexing failed (document still persisted)"
-      )
-    );
-  }
   return { documentId: body.documentId, inlineContent: body.inlineContent };
 }
 
@@ -1072,10 +1057,6 @@ const captureBaseRouter = router({
       // project-linking, session `produced` links, property→relation sync,
       // identity-signal registration, and emit chain every other creator gets.
       const database = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
 
       // Long-form thought body → real versioned document (storage + v1 +
       // Typesense), linked via documentId. Short content is kept inline as
@@ -1087,7 +1068,6 @@ const captureBaseRouter = router({
         userId,
         workspaceId,
         db: database,
-        eventRepo,
         agentUserId: ctx.agentUserId,
       });
       if (inlineContent !== undefined) {
@@ -4399,7 +4379,6 @@ const captureBaseRouter = router({
             userId,
             workspaceId,
             db: database,
-            eventRepo,
             agentUserId: ctx.agentUserId,
           });
           const properties: Record<string, unknown> = {
@@ -5284,20 +5263,8 @@ const captureBaseRouter = router({
           linkedCount: created.filter((c) => c.linked).length,
         };
 
-        // Per-entity side-effects: search indexing, embeddings, webhooks.
-        // source='capture' in data so event consumers can distinguish provenance.
-        for (const c of created) {
-          if (!c.linked) {
-            emitSideEffects({
-              subjectType: "entity",
-              action: "create",
-              subjectId: c.entityId,
-              userId,
-              workspaceId: workspaceId ?? undefined,
-              data: { source: "capture", profileSlug: c.profileSlug },
-            }).catch(() => {});
-          }
-        }
+        // Each created entity's own `entity.create` fact was owed by the
+        // entity door that wrote it (`entities.create`).
 
         // pg-boss side-effects → automation-trigger-matcher receives capture.complete.completed
         emitSideEffects({
@@ -5491,7 +5458,6 @@ const captureBaseRouter = router({
       const eventRepo = eventRepository;
       const profileService = new ProfileResolutionService(database);
       const propDefRepo = new PropertyDefRepository(database);
-      const upsertService = new EntityUpsertService(database, eventRepo);
       const relationRepo = new RelationRepository(database, eventRepo);
       // ONE batch: every role this apply attaches announces it, so a
       // propose-mode activator ("Qualify a lead") files ONE proposal for the
@@ -5621,19 +5587,50 @@ const captureBaseRouter = router({
         try {
           // workspaceId may be null — pod-wide profiles resolve entityScope
           // inside EntityRepository and may still persist with workspace_id=null.
-          const result = await upsertService.upsert({
-            profileSlug: entity.profileSlug,
-            title: entity.title,
-            properties,
-            source,
-            externalId,
-            signals,
-            workspaceId,
-            userId,
-            provenance,
-            projectId: ctx.projectId,
-            batchId,
-          });
+          // A created record and its fact commit together; the upsert's own
+          // echo is the fact's one `events` row (`echoAs`).
+          const fact = { id: randomUUID(), at: new Date() };
+          const landed = await commitEntityWrite(
+            database,
+            async (tx, events) => {
+              const upserted = await new EntityUpsertService(
+                tx as unknown as typeof database,
+                echoAs(events, "entity.create.completed", fact)
+              ).upsert({
+                profileSlug: entity.profileSlug,
+                title: entity.title,
+                properties,
+                source,
+                externalId,
+                signals,
+                workspaceId,
+                userId,
+                provenance,
+                projectId: ctx.projectId,
+                batchId,
+              });
+              const owed =
+                upserted.action === "created"
+                  ? await oweEvent(tx, {
+                      ...fact,
+                      subjectType: "entity",
+                      action: "create",
+                      subjectId: upserted.entity.id,
+                      userId,
+                      workspaceId: workspaceId ?? null,
+                      data: {
+                        source: "import",
+                        profileSlug: entity.profileSlug,
+                      },
+                      delivery: "full",
+                    })
+                  : null;
+              return { upserted, owed };
+            }
+          );
+          await landed.afterCommit();
+          if (landed.result.owed) await dispatchOwed(landed.result.owed);
+          const result = landed.result.upserted;
           tempToReal[entity.tempId] = result.entity.id;
           created.push({
             tempId: entity.tempId,
@@ -5737,20 +5734,6 @@ const captureBaseRouter = router({
           entityCount: created.filter((c) => c.action !== "linked").length,
           linkedCount: created.filter((c) => c.action === "linked").length,
         };
-
-        // Per-entity side-effects: search indexing, embeddings, webhooks.
-        for (const c of created) {
-          if (c.action === "created") {
-            emitSideEffects({
-              subjectType: "entity",
-              action: "create",
-              subjectId: c.entityId,
-              userId,
-              workspaceId: workspaceId ?? undefined,
-              data: { source: "import", profileSlug: c.profileSlug },
-            }).catch(() => {});
-          }
-        }
 
         emitSideEffects({
           subjectType: "capture",

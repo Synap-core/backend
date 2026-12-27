@@ -99,6 +99,26 @@ export function owedOfReceipt(receipt: EchoReceipt): {
 }
 
 /**
+ * An event repository that appends the echo of `type` under the owed fact's id
+ * and time: for a repository whose write takes no receipt, so its echo is still
+ * the fact's one `events` row.
+ */
+export function echoAs(
+  events: EventRepository,
+  type: string,
+  fact: { id: string; at: Date }
+): EventRepository {
+  return {
+    append: (event: Parameters<EventRepository["append"]>[0]) =>
+      events.append(
+        event.type === type
+          ? { ...event, id: fact.id, timestamp: fact.at }
+          : event
+      ),
+  } as unknown as EventRepository;
+}
+
+/**
  * Run an entity write in ONE transaction whose repository echoes and
  * notices wait for its commit. `write` gets the transaction and the event
  * repository to build every repository on. Call `afterCommit()` once the
