@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
+  ASK_DEFERRAL_NUDGE,
   ASK_NUDGE,
   askNudgeFor,
+  findDeferredQuestions,
   findProseQuestion,
   patchOpTexts,
 } from "./ask-nudge.js";
@@ -36,6 +38,40 @@ describe("ask nudge", () => {
   it("is quiet when the document already holds an ask the patch does not touch", () => {
     expect(
       askNudgeFor(patchOpTexts([{ op: "append", body: Q } as never]), ASK + Q)
+    ).toBeNull();
+  });
+  it("tells a document that sends the reader elsewhere for its questions to hold them", () => {
+    // The founder's case (27 Dec 2026): a proposal that ended this way.
+    const deferred =
+      "# Review inside the editor\n\n## Two things I need from you\n\nSee the questions on the session page.\n";
+    expect(askNudgeFor([deferred])).toBe(ASK_DEFERRAL_NUDGE);
+    expect(findDeferredQuestions(deferred)).toBe(
+      "See the questions on the session page."
+    );
+    expect(askNudgeFor(["Answer the asks in the room when you can.\n"])).toBe(
+      ASK_DEFERRAL_NUDGE
+    );
+    expect(askNudgeFor(["Les deux questions sont sur la session.\n"])).toBe(
+      ASK_DEFERRAL_NUDGE
+    );
+    // The heading alone now reads as a question section.
+    expect(
+      findProseQuestion(
+        "## Two things I need from you\n\n- Ship it on Friday?\n"
+      )
+    ).toBe("Ship it on Friday?");
+  });
+  it("is quiet on a deferral once the document holds the asks, and on prose about sessions", () => {
+    const deferred =
+      "## What I need from you\n\nSee the questions on the session page.\n";
+    expect(
+      askNudgeFor([deferred + ':::synap-ask{sessionId="s" slot="k"}\n:::\n'])
+    ).toBeNull();
+    expect(
+      askNudgeFor(["The session page lists runs; a room shows messages.\n"])
+    ).toBeNull();
+    expect(
+      askNudgeFor(["```\nsee the questions on the session page\n```\n"])
     ).toBeNull();
   });
   it("reads a section op's title as its heading", () => {
