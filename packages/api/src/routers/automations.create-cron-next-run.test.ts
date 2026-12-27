@@ -1,8 +1,8 @@
 /**
  * Focused contract test for `automations.create`'s cron `nextRunAt` computation.
  *
- * The cron scheduler (packages/jobs/src/workers/automation-cron-scheduler.ts)
- * only selects automations WHERE status='active' AND nextRunAt <= now. So a cron
+ * A schedule fires from the Wait on its slot, `nextRunAt`
+ * (packages/jobs/src/workers/automation-schedule-waits.ts). So a cron
  * automation born `active` (a direct operator create, OR an agent-proposed create
  * materialized through the shared preparation path) MUST carry a non-null
  * `nextRunAt`, or it silently never fires. This test pins that:

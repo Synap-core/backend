@@ -218,7 +218,7 @@ export async function insertAutomation(
       .returning({ id: automations.id });
     if (row) {
       // A live cron row waits for its first slot (S5b): best effort, never
-      // throws (the poll and the waits tick's coverage pass are the net).
+      // throws (the waits tick's coverage pass is the net).
       if (nextRunAt) {
         await armScheduleWait(db, {
           automationId: row.id,

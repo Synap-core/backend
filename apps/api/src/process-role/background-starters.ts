@@ -969,9 +969,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerWaitEffect("close_proposal", api.closeProposalWaitEffect);
         registerWaitEffect("stale_session", api.staleSessionWaitEffect);
         registerWaitCoveragePass("moot", (now) => api.coverMootWaits(now));
-        // A cron automation's slot fires from its Wait (S5b): `run_flow`
-        // starts the slot's run with the minute poll's own claim (one run
-        // whoever fires first), and the `schedule` pass arms a missing slot.
+        // A cron automation's slot fires only from its Wait: `run_flow`
+        // starts the slot's run, and the `schedule` pass arms a missing slot.
         const { coverScheduleWaits, scheduleRunFlowWaitEffect } =
           await import("@synap/jobs/workers/automation-schedule-waits.js");
         registerWaitEffect("run_flow", scheduleRunFlowWaitEffect);

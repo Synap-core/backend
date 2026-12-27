@@ -42,8 +42,8 @@
  *
  * ── Where the schedule lives ────────────────────────────────────────────────
  * Nowhere new. A playbook's `schedule` activator compiles to a rule whose cron
- * automation the EXISTING `automation-cron-scheduler` worker fires off
- * `triggerConfig.expression`. `mode: "appointment"` only changes what the flow's
+ * automation fires from its slot's Wait (`automation-schedule-waits`), planned
+ * from `triggerConfig.expression`. `mode: "appointment"` only changes what the flow's
  * `playbook_run` node does when it fires. No second scheduler, no appointments
  * table, no new cron parser.
  *
@@ -181,7 +181,7 @@ function readMissedCount(metadata: unknown): number {
  *
  * ── IDEMPOTENCY, and what happens to an appointment nobody opened ───────────
  * These are ONE question, and answering them separately is how you get two
- * competing rules. The cron scheduler fires every minute; an automation run can
+ * competing rules. A cron slot can be fired twice after a crash; an automation run can
  * be retried; a weekly appointment comes round again whether or not you did last
  * week's. All three are the same danger: a second `scheduled` row for the same
  * thing.

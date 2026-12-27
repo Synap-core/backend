@@ -277,10 +277,6 @@ export async function registerCronSchedules(): Promise<void> {
   await scheduleSafe(boss, "api-key-rotation-check", "0 4 * * *", {});
   logger.info("Registered cron: api-key-rotation-check (daily at 04:00 UTC)");
 
-  // Automation cron scheduler (every 1 minute — checks due cron-triggered automations)
-  await scheduleSafe(boss, "automation-cron-scheduler", "* * * * *", {});
-  logger.info("Registered cron: automation-cron-scheduler (every 1min)");
-
   // Automation run reaper (every ~5min — finalizes stale "running" automation
   // runs orphaned by a setup-window throw or worker death; delay-suspended exempt)
   await scheduleSafe(

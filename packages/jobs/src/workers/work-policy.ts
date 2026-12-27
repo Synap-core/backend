@@ -57,7 +57,6 @@ export const IDLE_POLLING_SECONDS = DURATIONS.jobIdleFallbackPoll.seconds;
 export const SCHEDULED_ONLY_QUEUES: ReadonlySet<string> = new Set([
   "api-key-rotation-check",
   "api-usage-retention",
-  "automation-cron-scheduler",
   "automation-run-reaper",
   "blocked-slot.recurrence-scan",
   "broken-automation-cron",
