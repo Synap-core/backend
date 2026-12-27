@@ -415,6 +415,26 @@ describe("connectors.sources — intakes and failures", () => {
     }
   });
 
+  it("a key reading `everyone` gets the account name nowhere in the answer, rows included", async () => {
+    await q(`update secrets set account_label = $2 where id = $1`, [
+      S1,
+      "me@acme.test",
+    ]);
+    try {
+      h.admins.add(ADMIN);
+      const res = await listSources({
+        userId: ADMIN,
+        signedInPerson: false,
+        access: {} as never,
+        whose: "everyone",
+      });
+      expect(res.sources.length).toBeGreaterThan(0);
+      expect(JSON.stringify(res)).not.toContain("me@acme.test");
+    } finally {
+      await q(`update secrets set account_label = null where id = $1`, [S1]);
+    }
+  });
+
   it("a leftover connection (its capability names no service) joins the service its mirrored name came from", async () => {
     const CAP_OLD = randomUUID();
     const SL = randomUUID();

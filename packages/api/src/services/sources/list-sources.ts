@@ -858,6 +858,7 @@ export async function listSources(
       ({
         keyToolIds,
         accountHint,
+        accountLabel,
         capabilityId,
         packageName,
         groupProvider,
