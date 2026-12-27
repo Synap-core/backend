@@ -818,20 +818,6 @@ export const AppLifecyclePayload = z.looseObject({
   rederivedKeys: z.unknown().optional(),
 });
 
-export const InboxItemReceivedPayload = z.object({
-  provider: z.string(),
-  account: z.string().optional(),
-  externalId: z.string(),
-  type: z.string(),
-  title: z.string().optional(),
-  preview: z.string().optional(),
-  timestamp: z.string().optional(),
-  deepLink: z.string().optional(),
-  rawData: z.unknown().optional(),
-  /** The stored delivery this item was built from (`inbound_deliveries.id`). */
-  inboundDeliveryId: id.optional(),
-});
-
 export const InboxItemAnalyzedPayload = z.object({
   requestId: id,
   analysis: z.unknown(),

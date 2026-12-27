@@ -4,9 +4,7 @@
  *
  * The generic inbound door (api `routers/webhooks-inbound.ts`) stores each
  * authenticated delivery in `inbound_deliveries` BEFORE it answers 200, then
- * calls `dispatchInboundDelivery`; so does the n8n inbox door for each item
- * (apps/api `webhooks/n8n.ts`, rows with `source = 'n8n'`, 0500), whose
- * event is `inbox_item.received` (`n8nInboxItemSideEffect`). The `external_webhook.received` fan-out is
+ * calls `dispatchInboundDelivery`. The `external_webhook.received` fan-out is
  * built FROM that row, never from the request, so the door's inline attempt
  * and the sweeper's retry send the same event. A fan-out that did not reach
  * the queue (pg-boss down, a reactor that threw, a process that died
@@ -38,9 +36,6 @@ const logger = createLogger({ module: "inbound-delivery" });
 /** Why a stored delivery fired nothing, when its subscription has no space. */
 export const INBOUND_NO_WORKSPACE =
   "the inbound source has no space, so no automation can fire";
-
-/** The n8n inbox door's rows (`source = 'n8n'`, 0500; apps/api webhooks/n8n.ts). */
-export const N8N_INBOX_SOURCE = "n8n" satisfies InboundDeliverySource;
 
 /**
  * The code-host events door's rows (`source = 'github-app'`; api
@@ -156,42 +151,6 @@ export function inboundDeliverySideEffect(
 }
 
 /**
- * The event an n8n inbox item is: `inbox_item.received`, the same event the
- * n8n door emitted inline before it stored its items (`data` = the item's
- * fields, `rawData` its `data`), now built FROM the stored row, so a retry
- * sends the same event. The subject is the row: stable across retries.
- */
-export function n8nInboxItemSideEffect(
-  row: StoredInboundDelivery
-): SideEffectPayload {
-  return {
-    subjectType: "inbox_item",
-    action: "received",
-    subjectId: row.id,
-    userId: row.userId,
-    workspaceId: row.workspaceId,
-    data: n8nInboxItemData(row),
-  };
-}
-
-/** The item's fields, as the n8n door emitted them (`rawData` = its `data`). */
-function n8nInboxItemData(row: StoredInboundDelivery): Record<string, unknown> {
-  const item = (row.payload ?? {}) as Record<string, unknown>;
-  return {
-    provider: item.provider,
-    account: item.account,
-    externalId: item.externalId,
-    type: item.type,
-    title: item.title,
-    preview: item.preview,
-    timestamp: item.timestamp,
-    deepLink: item.deepLink,
-    rawData: item.data,
-    inboundDeliveryId: row.id,
-  };
-}
-
-/**
  * Deliver one stored delivery: claim, fan out (skipping reactors an earlier
  * attempt delivered), settle. Never throws; `false` = not delivered by this
  * call (held by another, already done, or left owed for the sweeper).
@@ -200,8 +159,10 @@ export async function dispatchInboundDelivery(id: string): Promise<boolean> {
   try {
     const row = await claimInboundDelivery(db, id);
     if (!row) return false;
-    // A door with its own act (no automation fan-out, no space needed).
-    if (row.source && row.source !== N8N_INBOX_SOURCE) {
+    // A door with its own act (no automation fan-out, no space needed). A row
+    // whose door no longer exists has no handler: it is retried, then given up
+    // with that reason.
+    if (row.source) {
       const handler = sourceHandlers.get(row.source);
       let error: string | null = null;
       let note: string | null = null;
@@ -257,10 +218,7 @@ export async function dispatchInboundDelivery(id: string): Promise<boolean> {
       return actFailure === null;
     }
     const skip = new Set(row.delivered ?? []);
-    const r =
-      row.source === N8N_INBOX_SOURCE
-        ? await fanOutSideEffects(n8nInboxItemSideEffect(row), skip)
-        : await fanOutSideEffects(inboundDeliverySideEffect(row), skip);
+    const r = await fanOutSideEffects(inboundDeliverySideEffect(row), skip);
     const delivered = [
       ...(row.delivered ?? []),
       ...r.delivered,

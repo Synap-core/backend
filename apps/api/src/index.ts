@@ -1237,14 +1237,11 @@ app.route("/api/code-host", codeHostEventsRouter);
 // Unified inbound webhook surface — all third-party providers under /api/webhooks/*
 // Auth is per-provider (HMAC, Bearer token, or static secret — handled inside each router).
 // /api/webhooks/messaging  → Unipile (messaging events)
-// /api/webhooks/n8n        → N8N inbox ingestion
 // /api/webhooks/kratos     → Ory Kratos identity updates
 // /api/webhooks/intelligence → IS analysis callbacks
-import { n8nWebhookRouter } from "./webhooks/n8n.js";
 import { kratosWebhookRouter } from "./webhooks/kratos.js";
 import { intelligenceWebhookRouter } from "./webhooks/intelligence.js";
 app.route("/api/webhooks", webhooksInboundRouter);
-app.route("/api/webhooks/n8n", n8nWebhookRouter);
 app.route("/api/webhooks/kratos", kratosWebhookRouter);
 app.route("/api/webhooks/intelligence", intelligenceWebhookRouter);
 

@@ -56,7 +56,6 @@ import {
   dispatchInboundDelivery,
   dispatchDueInboundDeliveries,
   INBOUND_NO_WORKSPACE,
-  N8N_INBOX_SOURCE,
   CODE_HOST_EVENTS_SOURCE,
   inboundSourceHandlerMissing,
   registerInboundSourceHandler,
@@ -179,57 +178,6 @@ describe("dispatchInboundDelivery", () => {
     expect(r).toEqual({ due: 2, delivered: 2, pruned: 0 });
   });
 
-  it("an n8n inbox row fans out inbox_item.received FROM the row (0500)", async () => {
-    h.rows.set(
-      "row-n",
-      row({
-        id: "row-n",
-        subscriptionId: null,
-        source: N8N_INBOX_SOURCE,
-        deliveryId: "gmail:me@x:msg-1",
-        event: "inbox_item",
-        payload: {
-          provider: "gmail",
-          account: "me@x",
-          externalId: "msg-1",
-          type: "email",
-          title: "Invoice",
-          timestamp: "2026-12-09T10:00:00.000Z",
-          data: { from: "a@b" },
-        },
-      })
-    );
-    expect(await dispatchInboundDelivery("row-n")).toBe(true);
-    const trigger = h.fanned.find(
-      (f) => f.reactor === "automation-trigger-match"
-    );
-    expect(trigger?.payload).toMatchObject({
-      subjectType: "inbox_item",
-      action: "received",
-      subjectId: "row-n",
-      userId: "owner-1",
-      workspaceId: "ws-1",
-      data: {
-        provider: "gmail",
-        externalId: "msg-1",
-        title: "Invoice",
-        rawData: { from: "a@b" },
-        inboundDeliveryId: "row-n",
-      },
-    });
-    expect(h.settled[0]).toMatchObject({ complete: true });
-  });
-
-  it("an n8n inbox row the queue did not take stays owed", async () => {
-    h.queueDown = true;
-    h.rows.set(
-      "row-n",
-      row({ id: "row-n", subscriptionId: null, source: N8N_INBOX_SOURCE })
-    );
-    expect(await dispatchInboundDelivery("row-n")).toBe(false);
-    expect(h.settled[0]).toMatchObject({ complete: false });
-  });
-
   describe("a door with its own act (github-app)", () => {
     const codeHostRow = () =>
       row({
@@ -293,17 +241,18 @@ describe("dispatchInboundDelivery", () => {
       });
     });
 
-    it("a source with no handler in this process stays owed", async () => {
-      h.rows.set(
-        "row-x",
-        row({ id: "row-x", subscriptionId: null, source: "unregistered-door" })
-      );
-      expect(await dispatchInboundDelivery("row-x")).toBe(false);
-      expect(h.settled[0]).toMatchObject({
-        complete: false,
-        error: inboundSourceHandlerMissing("unregistered-door"),
-      });
-      expect(h.fanned).toEqual([]);
-    });
+    // "n8n": a pod may still hold rows of the removed inbox door.
+    it.each(["unregistered-door", "n8n"])(
+      "a row of a door with no handler (%s) stays owed with the reason",
+      async (source) => {
+        h.rows.set("row-x", row({ id: "row-x", subscriptionId: null, source }));
+        expect(await dispatchInboundDelivery("row-x")).toBe(false);
+        expect(h.settled[0]).toMatchObject({
+          complete: false,
+          error: inboundSourceHandlerMissing(source),
+        });
+        expect(h.fanned).toEqual([]);
+      }
+    );
   });
 });

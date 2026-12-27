@@ -46,8 +46,8 @@ import { validateEventPattern } from "@synap-core/types/events/unified";
  *   (`services/focus-sessions/close-event.ts:14`) — `focus_session` would have
  *   needed a hand-written exemption. Const aliases are RESOLVED instead.
  * • A `workspaceId:` regex misses the SHORTHAND `workspaceId,`, which is how
- *   `feed`, `command`, `proactive` and `inbox_item` actually pass it. Matching
- *   only the colon form declared four live subjects inert. Both forms match.
+ *   `feed`, `command` and `proactive` actually pass it. Matching only the colon
+ *   form declared live subjects inert. Both forms match.
  * • A line-window scan around the call reads the wrong object when a call spans
  *   more than the window, or when a nested object contains the key. The call's
  *   argument object is BRACE-BALANCED instead.
@@ -60,16 +60,9 @@ const REPO = path.resolve(__dirname, "../../../..");
 /**
  * Roots that can hold a real producer — `packages/*\/src` AND `apps/*\/src`.
  *
- * ⚠️ A `packages/`-only scan has produced a false "no producer" verdict THREE
- * times in one day. `inbox_item`'s producers are both in `apps/`
- * (`apps/api/src/webhooks/intelligence.ts:72`, and the n8n inbox door's, now
- * fanned out from its stored row by `packages/events/src/inbound-delivery.ts`
- * `n8nInboxItemSideEffect`, 0500) and `user`'s
- * only producer is `packages/api/src/utils/kratos-sync.ts`. `inbox_item` was
- * reported as the "second unproducible trigger" on the strength of such a scan;
- * it is not, and the n8n item passes a workspace, so it genuinely reaches the
- * matcher. Do not narrow this walk back to one root, and do not "fix"
- * `inbox_item` out of `TRIGGER_SUBJECT_CATEGORIES` on a `packages/`-only grep.
+ * ⚠️ Do not narrow this walk to `packages/`: `inbox_item`'s only producer is
+ * `apps/api/src/webhooks/intelligence.ts`, and a `packages/`-only scan reports
+ * a live producer as missing.
  */
 function sourceRoots(): string[] {
   const roots: string[] = [];
@@ -330,7 +323,7 @@ describe("every offered rule subject can actually fire", () => {
   // ── PATTERN granularity ───────────────────────────────────────────────────
   //
   // Everything above is SUBJECT-level, and a subject-level guard is blind to a
-  // per-VERB hole: `inbox_item.received` fires, `inbox_item.analyzed` does not.
+  // per-VERB hole: one verb of a subject fires while another does not.
   // For ~10 of the 25 subjects the emitted action is a DOMAIN verb
   // (`stage_changed`, `entity_extract`, `imported`, `post`, `execute` …) that is
   // not an `ActionVerb` at all, so EVERY verb-picked pattern for them is inert
@@ -439,28 +432,6 @@ describe("every offered rule subject can actually fire", () => {
     }
   });
 
-  it("the grammar cannot author `inbox_item.analyzed`, which has no workspace", () => {
-    // The asymmetry the subject-level pass cannot see, pinned from BOTH ends.
-    // `apps/api/src/webhooks/intelligence.ts:72` emits `inbox_item.analyzed`
-    // with no workspace, so it never reaches the matcher; the n8n item emits
-    // `inbox_item.received` WITH one, so the subject stays.
-    expect(emitted.has("inbox_item.received")).toBe(true);
-    expect(emitted.has("inbox_item.analyzed")).toBe(false);
-
-    // And no verb the grammar accepts can compile to the inert one — the
-    // PATTERN_MAP entry pins `inbox_item` to `.received.completed`, and an
-    // absent verb gives the wildcard.
-    for (const actionVerb of ACTION_VERBS) {
-      expect(
-        buildEventPattern({
-          triggerType: "event",
-          subjectCategory: "inbox_item",
-          actionVerb,
-        })
-      ).toBe("inbox_item.received.completed");
-    }
-  });
-
   it("subjects deliberately WITHHELD are still unfireable (so re-adding one is a decision)", () => {
     const verdict = (s: string) => {
       const mine = producers.filter((p) => p.subject === s);
@@ -483,7 +454,7 @@ describe("every offered rule subject can actually fire", () => {
         "(see the comment above) instead of leaving it silently withheld."
     ).toBe(0);
     // Producers exist but NONE passes a workspace → cannot reach the matcher.
-    for (const s of ["user"]) {
+    for (const s of ["user", "inbox_item"]) {
       expect(verdict(s).producers, `${s} lost its producer`).toBeGreaterThan(0);
       expect(
         verdict(s).reaching,

@@ -3,7 +3,7 @@
  *
  * One row per authenticated delivery to the generic inbound door
  * (`POST /api/webhooks/inbound/:subscriptionId`), or to a door with no
- * inbound source (`source`, 0500: the n8n inbox), written BEFORE the door
+ * inbound source (`source`, 0500), written BEFORE the door
  * answers 200. The automation event is fanned out FROM the row
  * (`dispatchInboundDelivery`, @synap/events); a fan-out that does not reach
  * the queue leaves the row owed with a backoff and the sweeper delivers it.

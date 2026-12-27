@@ -100,8 +100,6 @@ export {
 // The delivery of a stored inbound webhook (0372, pipeline-health W1).
 export {
   inboundDeliverySideEffect,
-  n8nInboxItemSideEffect,
-  N8N_INBOX_SOURCE,
   CODE_HOST_EVENTS_SOURCE,
   registerInboundSourceHandler,
   registerInboundSubscriptionAct,
