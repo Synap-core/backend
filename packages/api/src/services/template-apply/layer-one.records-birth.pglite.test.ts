@@ -126,7 +126,8 @@ beforeAll(async () => {
 }, 120_000);
 
 // Whatever door applies it (tRPC, Hub, MCP, an approval): they all build here.
-// Negative control: owe in a door instead of `claimBuiltSpace`, and none is found.
+// Negative control: drop `oweBirth` in `createWorkspaceFromDefinition`, and none
+// is found.
 it("a space built from a template owes one workspace.create, with its key", async () => {
   const { workspaceId } = await applyLayerOne({
     definition: {
@@ -168,6 +169,35 @@ it("a space built from a template owes one workspace.create, with its key", asyn
     [workspaceId]
   );
   expect(key.rows[0]!.provisioning_proposal_id).toBe("studio-announced");
+});
+
+it("a fact that cannot be owed leaves no space", async () => {
+  await h.client!.exec(`alter table event_outbox rename to event_outbox_away`);
+  try {
+    await expect(
+      applyLayerOne({
+        definition: {
+          ...DEFINITION,
+          workspaceName: "Unannounced studio",
+          profiles: [],
+          views: [],
+          bentoViewBlocks: [],
+          layoutConfig: undefined,
+        } as never,
+        userId: OWNER,
+        packageSlug: "studio-unannounced",
+        createdBy: "user",
+      })
+    ).rejects.toThrow();
+  } finally {
+    await h.client!.exec(
+      `alter table event_outbox_away rename to event_outbox`
+    );
+  }
+  const { rows } = await h.client!.query(
+    `select id from workspaces where name = 'Unannounced studio'`
+  );
+  expect(rows).toEqual([]);
 });
 
 it("a birth records every item, by the names an update reads them under", async () => {
