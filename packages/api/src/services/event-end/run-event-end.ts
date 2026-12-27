@@ -11,8 +11,8 @@
  * the event through the `session --produced--> entity` edge. When the event's
  * `endDate` crosses `now`, THIS runner advances that session to the `post` stage:
  *   updateFocusSession({ currentStage: 'post' })  →  emits
- *   `focus_session.stage_changed.post`  →  the session-recap reactor
- *   (@synap/events side-effects) enqueues the `session-recap` worker.
+ *   `focus_session.stage_changed.post`  →  the built-in rule
+ *   `builtin:ended-event-gets-its-recap` enqueues the `session-recap` worker.
  *
  * We flip the stage as the SESSION OWNER (no agentUserId) so it auto-applies —
  * the stage flip is a system mechanic, not an agent write; governance lives on

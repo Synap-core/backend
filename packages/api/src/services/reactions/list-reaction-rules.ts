@@ -196,6 +196,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "is graded on its criteria, if the pod ran it";
     case "write_closing_report":
       return "gets its closing report written into its document";
+    case "recap_session":
+      return "gets a recap in its room, with the follow-ups to decide";
     case "wake_session_news":
       return "wakes the agents waiting to hear about it";
     case "run_goal_loop":

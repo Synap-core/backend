@@ -121,8 +121,8 @@ export interface ReactionFactWhen {
    * Equality on the fact's TOP-LEVEL `data` keys: every key named must hold
    * one of its listed strings (`{ toStage: ["post"] }`). A key the fact does
    * not carry, or carries as anything but a string, does not match. Read by
-   * the job ({@link factReactionMatches}); the reactor's queue gate reads
-   * only the type, so a fact that misses it costs one job and plans nothing.
+   * the reactor's queue gate and again by the job
+   * ({@link factReactionMatches}), so a fact that misses it queues nothing.
    */
   where?: Readonly<Record<string, readonly string[]>>;
 }
@@ -354,6 +354,8 @@ export type ReactionDo =
   | { effect: "grade_ended_run" }
   /** Write the closing report into the session's document. */
   | { effect: "write_closing_report" }
+  /** Queue the ONE recap of a session whose event is over (queue `session-recap`). */
+  | { effect: "recap_session" }
   /** Bind the wake Waits a run's end or a close owes (`createWait`). */
   | { effect: "wake_session_news" }
   /**
@@ -590,14 +592,19 @@ export function someDeclaredRuleHears(subjectType: string): boolean {
   return types.has(subjectType) || types.has("*");
 }
 
-/** The fact types some rule listens to: the built-ins' and every source's (R4). */
-export function listenedFactTypes(): ReadonlySet<string> {
-  return new Set([
-    ...BUILT_IN_REACTIONS.flatMap((r) =>
-      isFactWhen(r.when) ? r.when.type : []
-    ),
-    ...sources.flatMap((s) => s.factTypes ?? []),
-  ]);
+/**
+ * Does some rule listen to this fact (R4)? THE reactor's queue gate: a
+ * built-in rule is matched whole (its WHEN is static, `where` included), a
+ * source's declared rules by their fact types.
+ */
+export function someRuleHearsFact(
+  f: Parameters<typeof factReactionMatches>[1]
+): boolean {
+  return (
+    isReactableFactType(f.type) &&
+    (BUILT_IN_REACTIONS.some((r) => factReactionMatches(r, f)) ||
+      sources.some((s) => s.factTypes?.includes(f.type)))
+  );
 }
 
 /**

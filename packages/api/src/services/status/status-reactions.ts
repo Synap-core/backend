@@ -94,6 +94,7 @@ const EFFECT_TARGET: Record<
   // What a session's end owes: none moves a status.
   grade_ended_run: null,
   write_closing_report: null,
+  recap_session: null,
   wake_session_news: null,
   run_goal_loop: null,
   // A goal's checks counted again: a grade, no status.

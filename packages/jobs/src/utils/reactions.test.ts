@@ -26,7 +26,6 @@ import {
   isFactWhen,
   isReactableFactType,
   isReactionEnabled,
-  listenedFactTypes,
   listReactions,
   nextCause,
   reactionAlwaysOnWhy,
@@ -35,6 +34,7 @@ import {
   registerReactionSource,
   registerReactionStateSource,
   resetReactionRegistryForTests,
+  someRuleHearsFact,
   type PlannedWrite,
   type ReactionDeclaration,
 } from "./reactions.js";
@@ -151,6 +151,11 @@ describe("the built-in rules", () => {
         "builtin:approved-change-is-counted",
         "What you approve is counted in its goal",
         56,
+      ],
+      [
+        "builtin:ended-event-gets-its-recap",
+        "A session whose event is over gets its recap",
+        57,
       ],
       [
         REPEAT_NEXT_REACTION_ID,
@@ -382,7 +387,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, a run that could not start, slots, sessions, things and a goal's update only", () => {
+  it("the built-ins listen to proposals, runs, a run that could not start, slots, sessions and their steps, things and a goal's update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -407,6 +412,7 @@ describe("the built-in rules", () => {
         "focus_session.relay_corrected.completed",
         "focus_session.needs_you_raised.completed",
       ].join(","),
+      "fact:focus_session.stage_changed.completed",
       "fact:proposal.approved.completed",
       "fact:proposal.created.completed",
       "fact:track.update.completed",
@@ -508,6 +514,7 @@ describe("the one list", () => {
       "builtin:recounted-goal-told",
       "builtin:run-without-its-subject-told",
       "builtin:approved-change-is-counted",
+      "builtin:ended-event-gets-its-recap",
       REPEAT_NEXT_REACTION_ID,
       LANE_ROLLUP_REACTION_ID,
       ANSWER_ROUTER_REACTION_ID,
@@ -577,6 +584,7 @@ describe("the one list", () => {
       "builtin:delivered-thing-unblocks-waiting",
       "builtin:answer-rechecks-what-it-named",
       "builtin:ended-goal-tells-waiting",
+      "builtin:ended-event-gets-its-recap",
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
@@ -835,6 +843,7 @@ describe("the guards", () => {
     "builtin:answer-rechecks-what-it-named",
     "builtin:ended-goal-tells-waiting",
     "builtin:pod-wide-proposal-told",
+    "builtin:ended-event-gets-its-recap",
   ])("%s still applies at and past the cap", (id) => {
     const rule = BUILT_IN_REACTIONS.find((r) => r.id === id)!;
     const act: PlannedWrite = { ...write("e1", "x"), kind: "act" };
@@ -880,6 +889,7 @@ describe("the guards", () => {
       "builtin:answer-rechecks-what-it-named",
       "builtin:ended-goal-tells-waiting",
       "builtin:run-without-its-subject-told",
+      "builtin:ended-event-gets-its-recap",
       LANE_ROLLUP_REACTION_ID,
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",
@@ -1271,13 +1281,21 @@ describe("R4: a durable fact as a trigger", () => {
   it("the reactor listens to the fact types its sources declare", () => {
     // A reactable type no built-in hears (built-ins now hear both a session's
     // close and a proposal's creation).
-    expect(listenedFactTypes().has("entity.create.completed")).toBe(false);
+    expect(someRuleHearsFact({ type: "entity.create.completed" })).toBe(false);
     registerReactionSource({
       id: "facts",
       subjectTypes: [],
       factTypes: ["entity.create.completed"],
       list: async () => [onFact],
     });
-    expect(listenedFactTypes().has("entity.create.completed")).toBe(true);
+    expect(someRuleHearsFact({ type: "entity.create.completed" })).toBe(true);
+  });
+
+  it("a fact that misses a built-in's `where` queues nothing", () => {
+    const type = "focus_session.stage_changed.completed";
+    expect(someRuleHearsFact({ type, data: { toStage: "post" } })).toBe(true);
+    expect(someRuleHearsFact({ type, data: { toStage: "during" } })).toBe(
+      false
+    );
   });
 });

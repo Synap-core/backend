@@ -21,6 +21,7 @@ import { goalLoopReactionEffect } from "../goal-loop-effect.js";
 import { gradeEndedRunReactionEffect } from "../grade-ended-run-effect.js";
 import { wakeSessionNewsReactionEffect } from "../wake-session-news-effect.js";
 import { reachStageStatusReactionEffect } from "../reach-stage-status-effect.js";
+import { recapSessionReactionEffect } from "../recap-session-effect.js";
 
 export const SESSIONS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   // An agent's hand-over is pushed; what a close, a delivered thing or
@@ -33,6 +34,8 @@ export const SESSIONS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   reachStageStatusReactionEffect,
   // W6: a step whose work is all met moves on, through THE advance door.
   advanceStageReactionEffect,
+  // A session whose event is over gets its recap.
+  recapSessionReactionEffect,
   // What a session's end owes, in this order: the ended run graded,
   // its closing report written, whoever waits on the news woken, its goal
   // moved on.

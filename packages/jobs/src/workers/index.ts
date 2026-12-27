@@ -1370,7 +1370,7 @@ export async function registerAllWorkers(): Promise<void> {
   );
   logger.info("Registered worker: compute-lease-sweeper");
 
-  // Session recap (on-demand) — enqueued by the session-recap reactor when a
+  // Session recap (on-demand) — enqueued by a built-in rule when a
   // focus session advances to the `post` stage. Delegates to the api-side runner
   // (IoC slot) which summarizes the session's captures + posts a governed recap.
   await boss.work(SESSION_RECAP_QUEUE, async ([job]: any[]) =>
