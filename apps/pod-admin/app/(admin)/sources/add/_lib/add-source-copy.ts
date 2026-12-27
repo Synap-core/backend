@@ -191,6 +191,8 @@ export const en = {
   "success.offers.applied": "Switched on",
   "success.offers.proposed": "Waiting for your yes",
   "success.offers.failed": "It didn’t switch on.",
+  "success.offers.modeNotSet":
+    "Whether it asks you first couldn’t be set for this one.",
   "success.offers.readFailed": "What else could be switched on couldn’t be read.",
   "success.offers.inPodFailed":
     "Your own setups that could be switched on couldn’t be read.",
@@ -406,6 +408,8 @@ export const fr: Catalog<typeof en> = {
   "success.offers.applied": "Activé",
   "success.offers.proposed": "Attend votre accord",
   "success.offers.failed": "Il ne s’est pas activé.",
+  "success.offers.modeNotSet":
+    "Le fait qu’il vous demande d’abord n’a pas pu être réglé pour celui-ci.",
   "success.offers.readFailed":
     "Ce qui pourrait être activé n’a pas pu être lu.",
   "success.offers.inPodFailed":

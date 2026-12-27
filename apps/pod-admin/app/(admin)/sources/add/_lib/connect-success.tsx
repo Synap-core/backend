@@ -54,6 +54,7 @@ import {
   offersViewOf,
   pendingCount,
   resultsByKey,
+  trpcErrorOf,
   type OfferRow,
   type OffersView,
   type RowResult,
@@ -262,9 +263,7 @@ function useSetupOffers(service: string, enabled: boolean) {
           ),
         }));
       } catch (error) {
-        redirectToLoginIfUnauthorized(
-          error as Parameters<typeof redirectToLoginIfUnauthorized>[0]
-        );
+        redirectToLoginIfUnauthorized(trpcErrorOf(error));
         setFailedRequest(rows);
       }
     },
@@ -316,26 +315,34 @@ function OfferResult({
   busy: boolean;
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
-  if (result.status === "applied")
+  if (result.status === "applied" || result.status === "proposed") {
+    const applied = result.status === "applied";
     return (
-      <span
-        data-offer-result="applied"
-        className="inline-flex items-center gap-1 type-caption text-status-healthy"
-      >
-        <Check className="h-3.5 w-3.5" aria-hidden />
-        {t("success.offers.applied")}
+      <span className="flex flex-col gap-0.5">
+        <span
+          data-offer-result={result.status}
+          className={`inline-flex items-center gap-1 type-caption ${
+            applied ? "text-status-healthy" : "text-status-stale"
+          }`}
+        >
+          {applied ? (
+            <Check className="h-3.5 w-3.5" aria-hidden />
+          ) : (
+            <Clock className="h-3.5 w-3.5" aria-hidden />
+          )}
+          {t(applied ? "success.offers.applied" : "success.offers.proposed")}
+        </span>
+        {result.modeNotSet && (
+          <span
+            data-offer-mode-not-set=""
+            className="type-caption text-foreground/75"
+          >
+            {t("success.offers.modeNotSet")}
+          </span>
+        )}
       </span>
     );
-  if (result.status === "proposed")
-    return (
-      <span
-        data-offer-result="proposed"
-        className="inline-flex items-center gap-1 type-caption text-status-stale"
-      >
-        <Clock className="h-3.5 w-3.5" aria-hidden />
-        {t("success.offers.proposed")}
-      </span>
-    );
+  }
   return (
     <span
       data-offer-result="failed"

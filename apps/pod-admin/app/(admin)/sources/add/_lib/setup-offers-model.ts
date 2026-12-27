@@ -138,13 +138,26 @@ export function applyOffersOf(
 }
 
 export type RowResult =
-  | { status: "applied" }
-  | { status: "proposed" }
+  | { status: "applied"; modeNotSet: boolean }
+  | { status: "proposed"; modeNotSet: boolean }
   | { status: "failed"; reason: string | null };
 
 interface ApplyResultLike {
   status: "applied" | "proposed" | "failed";
   reason?: string | null;
+  /** False when the asked-for writes mode could not be put in effect. */
+  writesApplied?: boolean;
+}
+
+/** The error shape `redirectToLoginIfUnauthorized` reads, narrowed from unknown. */
+export function trpcErrorOf(
+  error: unknown
+): { data?: { code?: string | null } | null } | null {
+  if (typeof error !== "object" || error === null) return null;
+  const data = (error as { data?: unknown }).data;
+  if (typeof data !== "object" || data === null) return {};
+  const code = (data as { code?: unknown }).code;
+  return { data: { code: typeof code === "string" ? code : null } };
 }
 
 /**
@@ -163,7 +176,7 @@ export function resultsByKey(
       ? { status: "failed", reason: null }
       : r.status === "failed"
         ? { status: "failed", reason: r.reason?.trim() || null }
-        : { status: r.status };
+        : { status: r.status, modeNotSet: r.writesApplied === false };
   });
   return out;
 }

@@ -525,6 +525,27 @@ describe("setup offers", () => {
     ).toEqual(["applied", "proposed", "applied"]);
   });
 
+  it("a result whose writes mode could not be set says so, never claims asks first", async () => {
+    h.reads[OFFERS] = read(
+      level([offer({ readOnly: false }), offer({ id: ID2, name: "Offer two", readOnly: false })]),
+      level([])
+    );
+    h.mutations[APPLY] = {
+      results: [
+        { status: "applied", writes: "ask_first", writesApplied: true },
+        { status: "proposed", writes: "ask_first", writesApplied: false },
+      ],
+    };
+    open("gmail");
+    await act(async () => button("Turn on 2")!.click());
+    const rows = [...host.querySelectorAll("[data-offer]")];
+    expect(rows[0]!.querySelector("[data-offer-mode-not-set]")).toBeNull();
+    expect(
+      rows[1]!.querySelector("[data-offer-mode-not-set]")?.textContent
+    ).toContain("couldn’t be set");
+    expect(rows[1]!.querySelector("[data-asks-first]")).toBeNull();
+  });
+
   it("a request that did not go through says so, with a retry, and keeps Turn on", async () => {
     h.reads[OFFERS] = read(level([offer({})]), level([]));
     h.mutations[APPLY] = new Error("network");
