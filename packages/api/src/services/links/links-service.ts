@@ -66,11 +66,8 @@ import {
   LINK_STATUS_DECLARATION,
   isTransitioningLinkType,
 } from "@synap-core/types/units";
-import { createLogger } from "@synap-core/core";
 import type { SQL } from "drizzle-orm";
 import { workspaceLensWhere } from "../../utils/user-visible-where.js";
-
-const logger = createLogger({ module: "links-door" });
 
 // ── THE WRITE DOOR ──────────────────────────────────────────────────────────
 
