@@ -30894,16 +30894,36 @@ export interface DocumentExportStatus {
 	 */
 	keep: "ok" | "read_only" | "unread";
 }
-/** A recipe the person kept from the Page panel ("Save as my template"). */
-export interface SavedPageTemplate {
-	id: string;
-	name: string;
-	recipe: PageRecipe;
-}
-export type PageTemplate = "blank" | "report" | "update" | "onepager" | "pitch" | "status" | "recap" | "memo" | "brief";
+declare const PAGE_TYPES: readonly [
+	"page",
+	"slides",
+	"pdf"
+];
+export type PageType = (typeof PAGE_TYPES)[number];
+declare const PAGE_TEMPLATES: {
+	readonly page: readonly [
+		"blank",
+		"report",
+		"update",
+		"onepager"
+	];
+	readonly pdf: readonly [
+		"blank",
+		"report",
+		"memo",
+		"brief"
+	];
+	readonly slides: readonly [
+		"blank",
+		"pitch",
+		"status",
+		"recap"
+	];
+};
+export type PageTemplate = (typeof PAGE_TEMPLATES)[PageType][number];
 export type PageSettings = Readonly<Record<string, string | boolean>>;
 export interface PageRecipe {
-	type: "page" | "slides" | "pdf";
+	type: PageType;
 	template: PageTemplate;
 	/** Every setting of the type, in its declared order. */
 	settings: PageSettings;
@@ -37812,6 +37832,11 @@ export type ExternalApp = {
 } | Extract<YourApp, {
 	kind: "website";
 }>;
+export interface SavedPageTemplate {
+	id: string;
+	name: string;
+	recipe: PageRecipe;
+}
 export interface ConsoleView {
 	/** `owner` / `admin` of the pod-admin space, or null. */
 	podRole: PodAdminRoleName | null;
@@ -73399,6 +73424,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				homeLastSeenAt: string;
 			};
 		}>;
+		pageTemplates: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				templates: SavedPageTemplate[];
+			};
+		}>;
 		pinSurface: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId?: string | undefined;
@@ -73424,6 +73456,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				pins: RailPin[];
 			};
 		}>;
+		removePageTemplate: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+			};
+			meta: object;
+			output: {
+				templates: SavedPageTemplate[];
+			};
+		}>;
 		reorderRailPins: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				includeDocuments?: boolean | undefined;
@@ -73433,6 +73474,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				pins: RailPin[];
+			};
+		}>;
+		savePageTemplate: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				name: string;
+				settings?: Record<string, string | boolean> | undefined;
+				template: string;
+				type: string;
+			};
+			meta: object;
+			output: {
+				templates: SavedPageTemplate[];
 			};
 		}>;
 		setAgentGithubPush: import("@trpc/server").TRPCMutationProcedure<{
@@ -73619,34 +73672,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					[x: string]: string;
 				};
 				success: boolean;
-			};
-		}>;
-		pageTemplates: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
-			meta: object;
-			output: {
-				templates: SavedPageTemplate[];
-			};
-		}>;
-		savePageTemplate: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				name: string;
-				settings?: Record<string, string | boolean> | undefined;
-				template: string;
-				type: string;
-			};
-			meta: object;
-			output: {
-				templates: SavedPageTemplate[];
-			};
-		}>;
-		removePageTemplate: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				id: string;
-			};
-			meta: object;
-			output: {
-				templates: SavedPageTemplate[];
 			};
 		}>;
 		updateDocumentPage: import("@trpc/server").TRPCMutationProcedure<{
