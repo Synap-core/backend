@@ -61,7 +61,9 @@ import type { AccessReadingLike } from "../../../_lib/access/access-view";
 import {
   allowAnswerOf,
   allowPendingProposalId,
+  lessRaiseSentences,
   requestView,
+  shownOf,
   type AccessRequestLike,
   type DoorSentence,
 } from "../../../_lib/access/request-view";
@@ -148,7 +150,10 @@ export function AccessRequestReview({
     proposalId: string | null;
     keyChanged: boolean;
   } | null>(null);
-  const [editing, setEditing] = useState(false);
+  // What was shown when "Allow less…" opened (a refetch never moves it).
+  const [editing, setEditing] = useState<ReturnType<typeof shownOf> | null>(
+    null
+  );
   // "Show all N": the rest of the change, opened in place.
   const [allLines, setAllLines] = useState(false);
 
@@ -178,10 +183,19 @@ export function AccessRequestReview({
   }
 
   async function allowWith(
-    args: Partial<AccessEditorSubmit>
+    args: Partial<AccessEditorSubmit>,
+    shown = data ? shownOf(data) : null
   ): Promise<AccessChangeOutcome> {
     const out = await allowDoor.mutateAsync({
       id: requestId,
+      ...(shown
+        ? {
+            shown: {
+              ...shown,
+              ...(args.areasRaised ? { areas: args.areasRaised } : {}),
+            },
+          }
+        : {}),
       ...(args.levels && Object.keys(args.levels).length > 0
         ? { levels: args.levels }
         : {}),
@@ -230,7 +244,7 @@ export function AccessRequestReview({
 
   function openAllowLess() {
     setError(null);
-    if (keyAccess.data) setEditing(true);
+    if (keyAccess.data && data) setEditing(shownOf(data));
     else {
       setError({ title: t("access.panel.loadFailed") });
       void keyAccess.refetch();
@@ -459,8 +473,26 @@ export function AccessRequestReview({
         <AccessEditor
           reading={keyAccess.data as AccessReadingLike}
           initialLevels={{ ...data.preview.levels }}
-          submit={(args) => allowWith(args)}
-          onClose={() => setEditing(false)}
+          submit={async (args) => {
+            try {
+              return await allowWith(args, editing);
+            } catch (err) {
+              // The page says why, over the request as it is now.
+              setEditing(null);
+              failed(err, t("access.request.failed"));
+              throw err;
+            }
+          }}
+          raisesToo={(changed, areasRaised) =>
+            lessRaiseSentences(
+              t,
+              data.preview?.ceilingRaise ?? null,
+              changed,
+              areasRaised,
+              locale
+            )
+          }
+          onClose={() => setEditing(null)}
           presets={allowLessPresets(ta, data.preview.levels, {
             // An app's key (its reading says its access is changed on the
             // app's page): What it asks for plus Customise only.
