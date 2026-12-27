@@ -1,0 +1,154 @@
+/**
+ * `connectors.applySetupOffers`: switch on the offers a person kept on the
+ * success step, each through the door that already exists for it.
+ *
+ *   automation (in pod)  `automations.activate`
+ *   playbook (in pod)    `playbooks.update({ status: "active" })`
+ *   package (catalog)    `marketplace.install`
+ *
+ * NO second governance mechanism lives here. Who may switch it on, and whether
+ * that becomes a proposal (an agent's key always does, `proposeAgentActivation`;
+ * a package from a source that needs a review), is each door's own answer and is
+ * returned as `proposed`. What the thing DOES once on is judged per verb at run
+ * time by the capability gate (`capability-gate`: a verb that only reads runs by
+ * itself, a write is proposed unless its approval row is `auto`), and per
+ * principal for an automation (`resolveAutomationPrincipal`: an agent's flow the
+ * person never approved keeps meeting the agent's ladder). `readOnly` on an offer
+ * is the read's claim of which of the two it is, nothing here widens it.
+ *
+ * The caller names WHAT it kept (`kind` + `id`/`slug`); every one is re-matched
+ * against the offers the read returns NOW, so a stale or invented id is
+ * `failed`, never switched on blind.
+ */
+
+import { z } from "zod";
+import type { Context } from "../../types/context.js";
+import {
+  listSetupOffers,
+  type SetupOffer,
+  type SetupOffersInput,
+} from "./setup-offers.js";
+
+export const ApplySetupOffersInputSchema = z
+  .object({
+    toolId: z.string().uuid().optional(),
+    provider: z.string().min(1).max(100).optional(),
+    offers: z
+      .array(
+        z
+          .object({
+            kind: z.enum(["automation", "playbook", "package"]),
+            id: z.string().uuid().optional(),
+            slug: z.string().min(1).max(200).optional(),
+          })
+          .refine((o) => (o.kind === "package" ? !!o.slug : !!o.id), {
+            message: "A package is named by slug, an automation or playbook by id",
+          })
+      )
+      .min(1)
+      .max(50),
+  })
+  .refine((v) => !!v.toolId !== !!v.provider, {
+    message: "Give exactly one of toolId or provider",
+  });
+export type ApplySetupOffersInput = z.infer<typeof ApplySetupOffersInputSchema>;
+
+export type AppliedOfferStatus = "applied" | "proposed" | "failed";
+
+export interface AppliedOffer {
+  kind: SetupOffer["kind"];
+  id?: string;
+  slug?: string;
+  name: string | null;
+  readOnly: boolean;
+  status: AppliedOfferStatus;
+  /** `proposed`: the proposal waiting for the person. */
+  proposalId?: string;
+  /** `failed`: why, in words. */
+  reason?: string;
+}
+
+/** The three doors, passed in so this module imports no router. */
+export interface SetupOfferDoors {
+  activateAutomation(
+    id: string
+  ): Promise<{ status: string; proposalId?: string }>;
+  activatePlaybook(
+    id: string
+  ): Promise<{ status: string; proposalId?: string }>;
+  installPackage(input: {
+    kind: string;
+    slug: string;
+  }): Promise<{ status: string; proposalId?: string }>;
+}
+
+const reasonOf = (err: unknown): string =>
+  err instanceof Error && err.message ? err.message : "It could not be switched on.";
+
+export async function applySetupOffers(
+  ctx: Context,
+  input: ApplySetupOffersInput,
+  doors: SetupOfferDoors
+): Promise<{ results: AppliedOffer[] } | "not_found"> {
+  const toolRef: SetupOffersInput = input.toolId
+    ? { toolId: input.toolId }
+    : { provider: input.provider! };
+  const listed = await listSetupOffers(ctx, toolRef);
+  if (listed === "not_found") return "not_found";
+  const now: SetupOffer[] = [
+    ...(listed.inPod.ok ? listed.inPod.offers : []),
+    ...(listed.catalog.ok ? listed.catalog.offers : []),
+  ];
+
+  const results: AppliedOffer[] = [];
+  for (const asked of input.offers) {
+    const offer = now.find((o) =>
+      asked.kind === "package"
+        ? o.level === "installable" && o.slug === asked.slug
+        : o.level === "in_pod_off" && o.kind === asked.kind && o.id === asked.id
+    );
+    const base = {
+      kind: asked.kind,
+      ...(asked.id ? { id: asked.id } : {}),
+      ...(asked.slug ? { slug: asked.slug } : {}),
+    };
+    if (!offer) {
+      results.push({
+        ...base,
+        name: null,
+        readOnly: false,
+        status: "failed",
+        reason: "It is no longer offered for this tool. Nothing was changed.",
+      });
+      continue;
+    }
+    try {
+      const out =
+        offer.kind === "automation"
+          ? await doors.activateAutomation(offer.id!)
+          : offer.kind === "playbook"
+            ? await doors.activatePlaybook(offer.id!)
+            : await doors.installPackage({
+                kind: offer.catalogKind ?? "automation",
+                slug: offer.slug!,
+              });
+      const proposed = out.status === "proposed";
+      results.push({
+        ...base,
+        name: offer.name,
+        readOnly: offer.readOnly,
+        status: proposed ? "proposed" : "applied",
+        ...(proposed && out.proposalId ? { proposalId: out.proposalId } : {}),
+      });
+    } catch (err) {
+      results.push({
+        ...base,
+        name: offer.name,
+        readOnly: offer.readOnly,
+        status: "failed",
+        reason: reasonOf(err),
+      });
+    }
+  }
+  return { results };
+}

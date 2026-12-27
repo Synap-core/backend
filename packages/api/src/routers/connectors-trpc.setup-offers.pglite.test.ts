@@ -63,6 +63,10 @@ vi.mock("../middleware/audit-log.js", async () => {
 });
 
 import { connectorsRouter } from "./connectors-trpc.js";
+import {
+  applySetupOffers,
+  type SetupOfferDoors,
+} from "../services/capabilities/apply-setup-offers.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import type { Context } from "../types/context.js";
 
@@ -81,11 +85,19 @@ const flow = (verbId: string) =>
     nodes: [{ id: "n1", type: "capability", data: { verbId } }],
     edges: [],
   });
-const automation = (name: string, status: string, verbId: string) =>
-  q(
-    `insert into automations (id, name, status, flow_definition) values ($1,$2,$3,$4::jsonb)`,
-    [randomUUID(), name, status, flow(verbId)]
+const automation = async (
+  name: string,
+  status: string,
+  verbId: string,
+  flowJson: string = flow(verbId)
+): Promise<string> => {
+  const id = randomUUID();
+  await q(
+    `insert into automations (id, name, status, flow_definition, created_by) values ($1,$2,$3,$4::jsonb,$5)`,
+    [id, name, status, flowJson, MEMBER]
   );
+  return id;
+};
 const playbook = (
   name: string,
   cols: { tools?: unknown; stages?: unknown; requires?: unknown },
@@ -257,5 +269,242 @@ describe("connectors.setupOffers, from the catalog", () => {
     const out = await offers({ toolId: TOOL });
     expect(out.catalog).toEqual({ ok: false, reason: expect.any(String) });
     expect(out.inPod.ok && out.inPod.offers).toHaveLength(1);
+  });
+});
+
+describe("connectors.setupOffers, readOnly", () => {
+  const read = async () => {
+    const out = await offers({ toolId: TOOL });
+    const byName = new Map(
+      (out.inPod.ok ? out.inPod.offers : []).map((o) => [o.name, o.readOnly])
+    );
+    return byName;
+  };
+
+  it("is true when every verb it calls is a read verb of the tool", async () => {
+    await automation("Reads only", "draft", "gh_get");
+    await playbook("Reads too", { tools: ["gh_get"] });
+    const r = await read();
+    expect(r.get("Reads only")).toBe(true);
+    expect(r.get("Reads too")).toBe(true);
+  });
+
+  it("is false when it calls a write verb of the tool", async () => {
+    await automation("Merges", "draft", "gh_merge");
+    await playbook("Merges too", { tools: ["gh_get", "gh_merge"] });
+    const r = await read();
+    expect(r.get("Merges")).toBe(false);
+    expect(r.get("Merges too")).toBe(false);
+  });
+
+  it("is false when it also calls a verb of another tool", async () => {
+    await automation(
+      "Reads then posts",
+      "draft",
+      "gh_get",
+      JSON.stringify({
+        nodes: [
+          { id: "n1", type: "capability", data: { verbId: "gh_get" } },
+          { id: "n2", type: "capability", data: { verbId: "slack_post" } },
+        ],
+        edges: [],
+      })
+    );
+    await playbook("Reads then posts too", {
+      tools: ["gh_get"],
+      stages: [{ name: "s", tools: ["slack_post"] }],
+    });
+    const r = await read();
+    expect(r.get("Reads then posts")).toBe(false);
+    expect(r.get("Reads then posts too")).toBe(false);
+  });
+
+  it("is false for a step it cannot classify, and for no known verb", async () => {
+    await automation(
+      "Has an output step",
+      "draft",
+      "gh_get",
+      JSON.stringify({
+        nodes: [
+          { id: "n1", type: "capability", data: { verbId: "gh_get" } },
+          { id: "n2", type: "output", data: {} },
+        ],
+        edges: [],
+      })
+    );
+    await playbook("Requires only", { requires: ["gh"] });
+    const r = await read();
+    expect(r.get("Has an output step")).toBe(false);
+    expect(r.get("Requires only")).toBe(false);
+  });
+
+  it("is false for a catalog package", async () => {
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, definition)
+       values ('https://cp.test','automation','pr-digest','PR digest',$1::jsonb)`,
+      [
+        JSON.stringify({
+          dependencies: [
+            { kind: "capability", slug: "gh", relation: "require" },
+          ],
+        }),
+      ]
+    );
+    const out = await offers({ toolId: TOOL });
+    expect(out.catalog.ok && out.catalog.offers).toEqual([
+      expect.objectContaining({
+        slug: "pr-digest",
+        readOnly: false,
+        catalogKind: "automation",
+      }),
+    ]);
+  });
+});
+
+describe("connectors.applySetupOffers", () => {
+  const apply = (
+    offersIn: Array<{ kind: string; id?: string; slug?: string }>
+  ) =>
+    connectorsRouter
+      .createCaller({
+        authenticated: true,
+        userId: MEMBER,
+      } as unknown as Context)
+      .applySetupOffers({ toolId: TOOL, offers: offersIn as never });
+  const statusOf = async (id: string) =>
+    (
+      (await q(`select status from automations where id = $1`, [id])) as {
+        rows: Array<{ status: string }>;
+      }
+    ).rows[0]?.status;
+
+  it("switches an automation on through the automations door", async () => {
+    const id = await automation("Reads only", "draft", "gh_get");
+    const out = await apply([{ kind: "automation", id }]);
+    expect(out.results).toEqual([
+      expect.objectContaining({
+        kind: "automation",
+        id,
+        name: "Reads only",
+        readOnly: true,
+        status: "applied",
+      }),
+    ]);
+    expect(await statusOf(id)).toBe("active");
+  });
+
+  it("fails an id that is not offered, and touches nothing", async () => {
+    const live = await automation("Already on", "active", "gh_get");
+    const out = await apply([
+      { kind: "automation", id: randomUUID() },
+      { kind: "automation", id: live },
+    ]);
+    expect(out.results.map((r) => r.status)).toEqual(["failed", "failed"]);
+    expect(await statusOf(live)).toBe("active");
+  });
+
+  it("a name the read no longer offers is not switched on blind", async () => {
+    const other = await automation("Other tool", "draft", "slack_post");
+    const out = await apply([{ kind: "automation", id: other }]);
+    expect(out.results[0]).toMatchObject({ status: "failed" });
+    expect(await statusOf(other)).toBe("draft");
+  });
+
+  it("is NOT_FOUND for a tool the caller cannot see", async () => {
+    await expect(
+      connectorsRouter
+        .createCaller({
+          authenticated: true,
+          userId: MEMBER,
+        } as unknown as Context)
+        .applySetupOffers({
+          toolId: randomUUID(),
+          offers: [{ kind: "automation", id: randomUUID() }],
+        })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("applySetupOffers, results per door", () => {
+  const ctx = { authenticated: true, userId: MEMBER } as unknown as Context;
+  const doors = (over: Partial<SetupOfferDoors>): SetupOfferDoors => ({
+    activateAutomation: async () => ({ status: "activated" }),
+    activatePlaybook: async () => ({ status: "applied" }),
+    installPackage: async () => ({ status: "installed" }),
+    ...over,
+  });
+
+  it("returns proposed for a door that files a proposal, failed for one that throws, and goes on", async () => {
+    const a = await automation("Needs review", "draft", "gh_get");
+    const b = await automation("Breaks", "draft", "gh_merge");
+    const pb = randomUUID();
+    await q(
+      `insert into playbooks (id, name, status, tools, created_by) values ($1,'Digest','draft',$2::jsonb,$3)`,
+      [pb, JSON.stringify(["gh_get"]), MEMBER]
+    );
+    const out = await applySetupOffers(
+      ctx,
+      {
+        toolId: TOOL,
+        offers: [
+          { kind: "automation", id: a },
+          { kind: "automation", id: b },
+          { kind: "playbook", id: pb },
+        ],
+      },
+      doors({
+        activateAutomation: async (id) => {
+          if (id === b) throw new Error("boom");
+          return { status: "proposed", proposalId: "p1" };
+        },
+      })
+    );
+    expect(out).not.toBe("not_found");
+    expect((out as { results: unknown[] }).results).toEqual([
+      expect.objectContaining({
+        id: a,
+        status: "proposed",
+        proposalId: "p1",
+        readOnly: true,
+      }),
+      expect.objectContaining({
+        id: b,
+        status: "failed",
+        reason: "boom",
+        readOnly: false,
+      }),
+      expect.objectContaining({ id: pb, status: "applied", readOnly: true }),
+    ]);
+  });
+
+  it("installs a catalog package with its catalog kind", async () => {
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, definition)
+       values ('https://cp.test','automation','pr-digest','PR digest',$1::jsonb)`,
+      [
+        JSON.stringify({
+          dependencies: [
+            { kind: "capability", slug: "gh", relation: "require" },
+          ],
+        }),
+      ]
+    );
+    const calls: unknown[] = [];
+    const out = await applySetupOffers(
+      ctx,
+      { toolId: TOOL, offers: [{ kind: "package", slug: "pr-digest" }] },
+      doors({
+        installPackage: async (i) => {
+          calls.push(i);
+          return { status: "proposed", proposalId: "p2" };
+        },
+      })
+    );
+    expect(calls).toEqual([{ kind: "automation", slug: "pr-digest" }]);
+    expect((out as { results: unknown[] }).results[0]).toMatchObject({
+      status: "proposed",
+      proposalId: "p2",
+      readOnly: false,
+    });
   });
 });
