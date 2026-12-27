@@ -20,10 +20,10 @@ export function UpdateNotes({
   if (!notes || notes.length === 0) return null;
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+      <h2 className="type-row-title font-medium tracking-tight text-foreground">
         {t("review.notes")}
       </h2>
-      <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] leading-relaxed text-foreground/80">
+      <ul className="flex list-disc flex-col gap-1 pl-5 type-caption leading-relaxed text-foreground/80">
         {notes.map((note) => (
           <li key={note}>{note}</li>
         ))}

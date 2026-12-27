@@ -71,7 +71,7 @@ function WhereThePodMayCallSection() {
       actions={
         <Link
           href="/security?section=network"
-          className="inline-flex items-center gap-0.5 text-[12px] font-medium text-primary underline-offset-2 hover:underline"
+          className="inline-flex items-center gap-0.5 type-meta font-medium text-primary underline-offset-2 hover:underline"
         >
           {t("hosts.manage")}
           <ArrowUpRight className="h-3 w-3" aria-hidden />
@@ -112,7 +112,7 @@ function WhereThePodMayCallSection() {
         )}
       </div>
       {bySkill.data?.truncated && (
-        <p className="mt-3 text-[12px] text-foreground/65">
+        <p className="mt-3 type-meta text-foreground/65">
           {t("hosts.skillsTruncated", { n: skills.length })}
         </p>
       )}
@@ -140,20 +140,18 @@ function HostLine({
         {href ? (
           <Link
             href={href}
-            className="text-[12.5px] font-medium text-foreground underline-offset-2 hover:underline"
+            className="type-meta font-medium text-foreground underline-offset-2 hover:underline"
           >
             {label}
           </Link>
         ) : (
-          <span className="text-[12.5px] font-medium text-foreground">
-            {label}
-          </span>
+          <span className="type-meta font-medium text-foreground">{label}</span>
         )}
         <span className="flex flex-wrap gap-1">
           {hosts.map((host) => (
             <code
               key={host}
-              className="rounded bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground/85"
+              className="rounded bg-foreground/[0.06] px-1.5 py-0.5 font-mono type-label text-foreground/85"
             >
               {host}
             </code>

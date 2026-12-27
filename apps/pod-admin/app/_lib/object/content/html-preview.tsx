@@ -57,7 +57,7 @@ export function HtmlPagePreview({
       className="flex min-w-0 flex-col gap-2 rounded-md bg-background/60 p-2 ring-1 ring-inset ring-foreground/10"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[12px] text-foreground/60">
+        <p className="type-meta text-foreground/60">
           {note ?? hostNote ?? t("preview.note")}
         </p>
         <div className="flex items-center gap-2">
@@ -79,7 +79,7 @@ export function HtmlPagePreview({
             onSelectionChange={(key) => setView(key as HtmlPageView)}
             classNames={{
               tabList: "bg-foreground/[0.04] rounded-lg",
-              tab: "text-[12px]",
+              tab: "type-meta",
             }}
           >
             <Tab key="page" title={t("toggle.page")} />

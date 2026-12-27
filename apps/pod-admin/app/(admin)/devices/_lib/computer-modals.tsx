@@ -159,7 +159,7 @@ export function ComputerKeyLifetimeModal({
         });
       }}
     >
-      <p className="text-[12.5px] leading-relaxed text-foreground/65">
+      <p className="type-meta leading-relaxed text-foreground/65">
         How long a key made for {computer.name} and its agents lasts. The
         computer renews its key before then; the keys it holds now keep their
         expiry.
@@ -242,7 +242,7 @@ export function TrustedFoldersModal({
       onClose={onClose}
       onSubmit={() => onSave(parsed.folders)}
     >
-      <p className="text-[12.5px] leading-relaxed text-foreground/65">
+      <p className="type-meta leading-relaxed text-foreground/65">
         {tc("trusted.modal.intro")}
       </p>
       <Textarea
@@ -255,7 +255,7 @@ export function TrustedFoldersModal({
         onValueChange={setText}
         isInvalid={!!problem}
         errorMessage={problem ?? undefined}
-        classNames={{ input: "font-mono text-[12px]" }}
+        classNames={{ input: "font-mono type-meta" }}
       />
     </FormModal>
   );

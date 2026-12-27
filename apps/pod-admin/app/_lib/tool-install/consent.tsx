@@ -40,7 +40,7 @@ export function ToolConsent({
     return (
       <p
         role="alert"
-        className="flex items-start gap-2 text-[12.5px] text-status-down"
+        className="flex items-start gap-2 type-meta text-status-down"
       >
         <CircleAlert size={14} className="mt-0.5 shrink-0" />
         {t("install.consentBroken", { problem: consent.problem })}
@@ -92,7 +92,7 @@ export function ToolConsent({
         </Group>
       )}
       {(facts.network.length > 0 || facts.devices.length > 0) && (
-        <ul className="flex flex-col gap-0.5 text-[12px] text-foreground/70">
+        <ul className="flex flex-col gap-0.5 type-meta text-foreground/70">
           {facts.network.length > 0 && (
             <li>
               {facts.network.includes("*")
@@ -149,9 +149,9 @@ function Group({
   const List = ordered ? "ol" : "ul";
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-[12.5px] font-medium text-foreground">{heading}</p>
+      <p className="type-meta font-medium text-foreground">{heading}</p>
       <List
-        className={`flex flex-col gap-0.5 pl-5 text-[12px] text-foreground/70 ${ordered ? "list-decimal" : "list-disc"}`}
+        className={`flex flex-col gap-0.5 pl-5 type-meta text-foreground/70 ${ordered ? "list-decimal" : "list-disc"}`}
       >
         {children}
       </List>

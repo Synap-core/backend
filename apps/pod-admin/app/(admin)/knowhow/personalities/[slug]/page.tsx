@@ -79,7 +79,7 @@ const FRAME = consoleFrame({
 });
 
 const CHIP =
-  "inline-flex items-center rounded-md px-2 py-0.5 text-[12.5px] ring-1 ring-inset ring-foreground/10";
+  "inline-flex items-center rounded-md px-2 py-0.5 type-meta ring-1 ring-inset ring-foreground/10";
 const DOOR = `${CHIP} hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`;
 
 export default function PersonalityPage() {
@@ -333,7 +333,7 @@ export default function PersonalityPage() {
           ruleRows
         )}
         <section className="flex flex-col gap-2">
-          <h2 className="text-[13px] font-medium text-foreground">
+          <h2 className="type-caption font-medium text-foreground">
             {t("personality.words")}
           </h2>
           {p.instructions.trim() ? (
@@ -341,14 +341,14 @@ export default function PersonalityPage() {
               prepared={prepareContent(p.instructions, "markdown")}
             />
           ) : (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("personality.noWords")}
             </p>
           )}
         </section>
         <FactsGrid facts={facts} columns={2} />
         {parts && parts.unknown.length > 0 && (
-          <p className="text-[12px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("personality.unknown", { n: parts.unknown.length })}
           </p>
         )}
@@ -362,7 +362,7 @@ export default function PersonalityPage() {
           failed={usage.isError}
           onRetry={() => void usage.refetch()}
         />
-        <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/80">
+        <p className="flex flex-wrap items-center gap-2 type-meta text-foreground/80">
           <Lock className="h-3.5 w-3.5 text-foreground/55" aria-hidden />
           {t("personality.lock")}
           <Link
@@ -400,7 +400,7 @@ export default function PersonalityPage() {
         confirmColor="warning"
         isPending={archive.isPending}
       >
-        {refusal && <p className="text-[12.5px] text-status-down">{refusal}</p>}
+        {refusal && <p className="type-meta text-status-down">{refusal}</p>}
       </ConfirmModal>
     </>
   );
@@ -453,7 +453,7 @@ function UsedBy({
     <div className="flex flex-col gap-5">
       {agents.length > 0 && (
         <section className="flex flex-col gap-1.5">
-          <h2 className="text-[13px] font-medium text-foreground">
+          <h2 className="type-caption font-medium text-foreground">
             {t("personality.usedBy")}
           </h2>
           <div className="-mx-2 divide-y divide-foreground/[0.05]">
@@ -495,7 +495,7 @@ function UsedBy({
       )}
       {steps.length > 0 && (
         <section className="flex flex-col gap-1.5">
-          <h2 className="text-[13px] font-medium text-foreground">
+          <h2 className="type-caption font-medium text-foreground">
             {t("personality.steps")}
           </h2>
           <div className="-mx-2 divide-y divide-foreground/[0.05]">

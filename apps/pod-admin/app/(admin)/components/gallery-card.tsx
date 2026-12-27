@@ -139,14 +139,14 @@ export function GalleryCard({
               // `proxy.ts` (the catalog tab's lesson): pages read client-side.
               prefetch={false}
               title={title}
-              className="truncate text-[13.5px] font-medium tracking-tight text-foreground after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none"
+              className="truncate type-caption font-medium tracking-tight text-foreground after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none"
             >
               {title}
             </Link>
           ) : (
             <span
               title={title}
-              className="truncate text-[13.5px] font-medium tracking-tight text-foreground"
+              className="truncate type-caption font-medium tracking-tight text-foreground"
             >
               {title}
             </span>
@@ -157,7 +157,7 @@ export function GalleryCard({
             size="sm"
             radius="sm"
             variant="flat"
-            className="shrink-0 text-[11px]"
+            className="shrink-0 type-label"
           >
             {chip}
           </Chip>
@@ -166,12 +166,12 @@ export function GalleryCard({
       {description ? (
         <p
           data-gallery-description
-          className="line-clamp-2 text-[12px] leading-relaxed text-foreground/65"
+          className="line-clamp-2 type-meta leading-relaxed text-foreground/65"
         >
           {description}
         </p>
       ) : null}
-      <div className="mt-auto flex min-h-6 min-w-0 items-center gap-2 pt-1 text-[11px] text-foreground/65">
+      <div className="mt-auto flex min-h-6 min-w-0 items-center gap-2 pt-1 type-label text-foreground/65">
         <div className="flex min-w-0 flex-1 items-center gap-2">{foot}</div>
         {actions && <div className="relative z-10 shrink-0">{actions}</div>}
       </div>

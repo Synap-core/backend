@@ -122,14 +122,14 @@ function Row({ row, op }: { row: LayerRow; op: ObjectLayerView["op"] }) {
     value =
       row.before === undefined ? (
         // The viewer may not read what it removes: only that it does.
-        <span className="text-[12px] text-status-down">
+        <span className="type-meta text-status-down">
           {t("record.removed")}
         </span>
       ) : (
         <>
           <Before row={row} said={t("object.markRemove")} />
           {op !== "delete" && (
-            <span className="text-[12px] text-status-down">
+            <span className="type-meta text-status-down">
               {t("record.removed")}
             </span>
           )}
@@ -160,7 +160,7 @@ function Row({ row, op }: { row: LayerRow; op: ObjectLayerView["op"] }) {
         row.wide ? "flex min-w-0 flex-col gap-1 sm:col-span-2" : "contents"
       }
     >
-      <dt className="flex min-w-0 items-baseline gap-1 text-[12px] font-medium text-foreground/70 sm:pt-0.5">
+      <dt className="flex min-w-0 items-baseline gap-1 type-meta font-medium text-foreground/70 sm:pt-0.5">
         {glyph && <Gutter mark={gutter} />}
         <span className="min-w-0 break-words">{row.label}</span>
         {glyph && (
@@ -173,14 +173,14 @@ function Row({ row, op }: { row: LayerRow; op: ObjectLayerView["op"] }) {
           </span>
         )}
       </dt>
-      <dd className="mb-1 flex min-w-0 flex-col gap-1 text-[13px] leading-relaxed text-foreground/90 sm:mb-0">
+      <dd className="mb-1 flex min-w-0 flex-col gap-1 type-caption leading-relaxed text-foreground/90 sm:mb-0">
         <span className="flex min-w-0 flex-wrap items-center gap-1.5">
           {value}
         </span>
         {row.stale && (
           <span
             data-layer-drift=""
-            className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-warning"
+            className="flex min-w-0 flex-wrap items-center gap-1.5 type-meta text-warning"
           >
             <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" />
             <span>{t("frame.drift")}</span>
@@ -290,7 +290,7 @@ export function ProposedObject({
       {!inline && (
         <header className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
           <h2
-            className={`min-w-0 break-words font-heading text-[17px] font-medium leading-snug text-foreground ${
+            className={`min-w-0 break-words font-heading type-heading font-medium leading-snug text-foreground ${
               struck ? "line-through decoration-foreground/40" : ""
             }`}
           >
@@ -299,7 +299,7 @@ export function ProposedObject({
           {view.kind && KindIcon && (
             <span
               data-record-kind=""
-              className="inline-flex items-center gap-1 text-[12px] text-foreground/70"
+              className="inline-flex items-center gap-1 type-meta text-foreground/70"
             >
               <KindIcon aria-hidden className="h-3.5 w-3.5" />
               {kindLabel(view.kind)}
@@ -317,7 +317,7 @@ export function ProposedObject({
         </div>
       )}
       {view.beforeHidden && (
-        <p data-layer-floor="" className="text-[12.5px] text-foreground/65">
+        <p data-layer-floor="" className="type-meta text-foreground/65">
           {named ? t("object.hidden", obj) : t("object.hiddenAny")}
         </p>
       )}
@@ -347,7 +347,7 @@ export function ProposedObject({
         <Button
           size="sm"
           variant="light"
-          className="self-start px-1 text-[12.5px] text-foreground/70"
+          className="self-start px-1 type-meta text-foreground/70"
           onPress={() => setAll(true)}
         >
           {t("record.showAllFields", {
@@ -407,7 +407,7 @@ export function ProposedItem({
             {leftOut && (
               <span
                 data-item-left-out=""
-                className="text-[12px] font-medium text-foreground/70"
+                className="type-meta font-medium text-foreground/70"
               >
                 {t("frame.leftOut")}
               </span>
@@ -487,7 +487,7 @@ export function ItemLeaveOut({
   return (
     <>
       {failed && (
-        <span role="alert" className="text-[12px] text-status-down">
+        <span role="alert" className="type-meta text-status-down">
           {t("item.failed")}
         </span>
       )}
@@ -497,7 +497,7 @@ export function ItemLeaveOut({
         radius="md"
         data-verb={leftOut ? "put-back" : "leave-out"}
         data-item-ref={itemRef}
-        className="h-7 min-w-0 px-2 text-[12.5px]"
+        className="h-7 min-w-0 px-2 type-meta"
         // Never `isLoading`: it disables the button under the keyboard's
         // focus, and the focus falls to the page (dogfood, 17 Dec 2026). The
         // label already says the new state; busy is said, not drawn.
@@ -531,7 +531,7 @@ export function RecordGroupList<T extends { kind: string | null }>({
         <Button
           size="sm"
           variant="light"
-          className="self-start px-1 text-[12.5px] text-foreground/70"
+          className="self-start px-1 type-meta text-foreground/70"
           onPress={() => setAll(true)}
         >
           Show all {group.all.length} {noun.toLowerCase()}
@@ -559,17 +559,17 @@ export function PartEdgeList({ edges }: { edges: readonly PartEdge[] }) {
       data-part-edges=""
       className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] px-4 py-3.5 ring-1 ring-inset ring-foreground/10"
     >
-      <h2 className="font-heading text-[15px] font-medium text-foreground">
+      <h2 className="font-heading type-body font-medium text-foreground">
         {noun}
       </h2>
       <ul className="flex flex-col gap-1">
         {shown.map((edge) => (
           <li
             key={edge.ref}
-            className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[13px] text-foreground/85"
+            className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 type-caption text-foreground/85"
           >
             <span className="break-words">{edge.from}</span>
-            <span className="text-[12px] text-foreground/70">{edge.verb}</span>
+            <span className="type-meta text-foreground/70">{edge.verb}</span>
             <span className="break-words">{edge.to}</span>
           </li>
         ))}
@@ -578,7 +578,7 @@ export function PartEdgeList({ edges }: { edges: readonly PartEdge[] }) {
         <Button
           size="sm"
           variant="light"
-          className="self-start px-1 text-[12.5px] text-foreground/70"
+          className="self-start px-1 type-meta text-foreground/70"
           onPress={() => setAll(true)}
         >
           Show all {edges.length} {noun.toLowerCase()}

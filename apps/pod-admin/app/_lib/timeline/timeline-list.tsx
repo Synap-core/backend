@@ -115,7 +115,7 @@ export function TimelineList({
     <div>
       {shown.map((g) => (
         <section key={g.key} data-day-group={g.key}>
-          <h3 className="px-3 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wide text-foreground/65">
+          <h3 className="px-3 pb-1 pt-3 type-label font-medium uppercase tracking-wide text-foreground/65">
             {dayHeading(g, t)}
           </h3>
           <ol className="divide-y divide-foreground/[0.05]">
@@ -186,15 +186,15 @@ function TimelineRow({
         strokeWidth={2.25}
       />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] text-foreground">
+        <span className="block truncate type-caption text-foreground">
           {entry.text}
         </span>
-        <span className="block truncate text-[11.5px] text-foreground/65">
+        <span className="block truncate type-meta text-foreground/65">
           {secondary}
         </span>
       </span>
       <span
-        className="shrink-0 text-[11.5px] tabular text-foreground/65"
+        className="shrink-0 type-meta tabular text-foreground/65"
         title={entry.at}
       >
         {formatRelative(entry.at)}

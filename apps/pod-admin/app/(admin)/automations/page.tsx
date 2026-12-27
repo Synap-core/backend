@@ -449,7 +449,7 @@ function RulesInner() {
 
       {callout && !loading && !ruleDrain.draining && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-foreground/[0.04] px-3 py-2.5 ring-1 ring-inset ring-foreground/10">
-          <p className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-foreground/80">
+          <p className="min-w-0 flex-1 type-meta leading-relaxed text-foreground/80">
             {callout}
           </p>
           <Button
@@ -505,7 +505,7 @@ function RulesInner() {
         ) : (
           <>
             {search.query && (ruleDrain.draining || ruleDrain.capped) && (
-              <p className="mb-2 text-[12px] text-foreground/65">
+              <p className="mb-2 type-meta text-foreground/65">
                 {t("listSearch.partial.rules", { n: all.length })}
               </p>
             )}
@@ -525,7 +525,7 @@ function RulesInner() {
                     ? objectPage("playbook", mark.processId)
                     : null;
                   return (
-                    <span className="text-[12px] text-foreground/65">
+                    <span className="type-meta text-foreground/65">
                       {view(rule).origin}
                       {mark && !markHref && (
                         <>
@@ -639,7 +639,7 @@ function RulesInner() {
           </div>
         )}
         {groupDrain.capped && (
-          <p className="px-1 pt-3 text-[12px] text-foreground/65">
+          <p className="px-1 pt-3 type-meta text-foreground/65">
             {ta("healthCapped")}
           </p>
         )}
@@ -687,9 +687,7 @@ function RulesInner() {
           setPodRule.isPending
         }
       >
-        {actError && (
-          <p className="text-[12.5px] text-status-down">{actError}</p>
-        )}
+        {actError && <p className="type-meta text-status-down">{actError}</p>}
       </ConfirmModal>
       <MoveToSpaceSheet
         moving={moving}

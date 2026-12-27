@@ -140,7 +140,7 @@ export function KindWorkTab({
               }
               actions={
                 stage.count === null ? undefined : (
-                  <span className="text-[13px] tabular-nums text-foreground/70">
+                  <span className="type-caption tabular-nums text-foreground/70">
                     {stage.count}
                   </span>
                 )
@@ -163,7 +163,7 @@ export function KindWorkTab({
             <>
               <ProcessDoors list={refs} />
               {more > 0 && (
-                <p className="text-[12px] text-foreground/55">
+                <p className="type-meta text-foreground/55">
                   {t("work.more", { n: more })}
                 </p>
               )}
@@ -177,7 +177,7 @@ export function KindWorkTab({
             />
           )}
           {map && map.orphaned.length > 0 && (
-            <p className="text-[12px] text-foreground/60">
+            <p className="type-meta text-foreground/60">
               {t("work.orphaned")}: {map.orphaned.map((p) => p.name).join(", ")}
             </p>
           )}
@@ -194,7 +194,7 @@ function ProcessDoors({ list }: { list: readonly ProcessRefLike[] }) {
         <li key={p.id}>
           <Link
             href={processHref(p.id)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-0.5 text-[12px] text-foreground/80 ring-1 ring-inset ring-foreground/10 hover:bg-foreground/[0.09] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+            className="inline-flex items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-0.5 type-meta text-foreground/80 ring-1 ring-inset ring-foreground/10 hover:bg-foreground/[0.09] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
           >
             {p.name}
           </Link>
@@ -234,7 +234,7 @@ export function StageInspector({
     <section aria-label={stageWord(stage, t)} className="flex flex-col gap-3">
       <div className="flex items-center gap-2">
         <StageDot s={stage} />
-        <h3 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-foreground">
+        <h3 className="min-w-0 flex-1 truncate type-row-title font-semibold text-foreground">
           {stageWord(stage, t)}
         </h3>
         <Button
@@ -252,9 +252,9 @@ export function StageInspector({
         </Button>
       </div>
       {starting.length === 0 ? (
-        <p className="text-[13px] text-foreground/65">{t("work.nothing")}</p>
+        <p className="type-caption text-foreground/65">{t("work.nothing")}</p>
       ) : (
-        <ul className="flex flex-col gap-1 text-[13px]">
+        <ul className="flex flex-col gap-1 type-caption">
           {starting.map((p) => (
             <li key={p.id}>
               <Link
@@ -268,7 +268,7 @@ export function StageInspector({
         </ul>
       )}
       {adding ? (
-        <div className="flex flex-col gap-2 rounded-lg bg-foreground/[0.04] p-3 text-[13px]">
+        <div className="flex flex-col gap-2 rounded-lg bg-foreground/[0.04] p-3 type-caption">
           <p className="text-foreground/75">
             {t("work.add.body", { stage: stageWord(stage, t) })}
           </p>

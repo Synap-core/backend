@@ -141,7 +141,7 @@ export function ComputerWrites({ computer }: { computer: ComputerLike }) {
         <div className="h-10 rounded-lg bg-foreground/[0.04] shimmer-pulse" />
       ) : gov.error?.data?.code === "NOT_FOUND" ? (
         // The door answers NOT_FOUND to anyone the computer does not answer to.
-        <p className="text-[12.5px] text-foreground/65">{t("writes.whoMay")}</p>
+        <p className="type-meta text-foreground/65">{t("writes.whoMay")}</p>
       ) : gov.isError || !gov.data ? (
         <ResourceRowError
           message={t("writes.loadFailed")}
@@ -164,11 +164,11 @@ export function ComputerWrites({ computer }: { computer: ComputerLike }) {
               if (mode !== currentWriteMode(gov.data!)) setPick(mode);
             }}
           />
-          <p className="text-[12.5px] text-foreground/75">
+          <p className="type-meta text-foreground/75">
             {t("writes.ceiling", { computer: computer.name })}
           </p>
           {agents.reads && heldByThisComputer(agents.reads) > 0 && (
-            <p className="text-[12.5px] text-foreground/75">
+            <p className="type-meta text-foreground/75">
               {t("writes.held", { n: heldByThisComputer(agents.reads) })}
             </p>
           )}
@@ -250,9 +250,7 @@ function ComputerRules({ computer }: { computer: ComputerLike }) {
     })),
   });
   if (groups.length === 0)
-    return (
-      <p className="text-[12.5px] text-foreground/65">{t("rules.none")}</p>
-    );
+    return <p className="type-meta text-foreground/65">{t("rules.none")}</p>;
   const spaceName = new Map(
     (spaces.data ?? []).map((w) => [w.id, w.name] as const)
   );
@@ -297,7 +295,7 @@ function RuleGroup({
   };
   return (
     <div className="flex flex-col gap-1">
-      <p className="flex items-baseline gap-2 text-[12px] font-medium text-foreground">
+      <p className="flex items-baseline gap-2 type-meta font-medium text-foreground">
         {sourceLabel(group.source)}
         <span className="font-normal text-foreground/65">
           {t("rules.count", { n: group.rules.length })}
@@ -308,7 +306,7 @@ function RuleGroup({
           const verdict = matrixVerdictOf(r.verdict);
           return (
             <li key={r.id} className="flex items-center gap-2 py-1.5">
-              <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground/85">
+              <span className="min-w-0 flex-1 truncate type-meta text-foreground/85">
                 {what(r)}
               </span>
               <VerdictMark mode={matrixMarkMode(verdict)} />

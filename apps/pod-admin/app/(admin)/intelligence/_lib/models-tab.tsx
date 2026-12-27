@@ -154,10 +154,10 @@ function SelectableModelsCard() {
                 className="flex items-center justify-between gap-3 py-2"
               >
                 <div className="flex min-w-0 flex-col">
-                  <span className="truncate text-[12.5px] font-medium text-foreground">
+                  <span className="truncate type-meta font-medium text-foreground">
                     {m.label}
                   </span>
-                  <span className="truncate text-[11px] text-foreground/65">
+                  <span className="truncate type-label text-foreground/65">
                     {m.providerName}
                   </span>
                 </div>

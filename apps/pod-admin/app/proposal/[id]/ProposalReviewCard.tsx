@@ -444,12 +444,12 @@ function RequesterNote({ text }: { text: string }) {
     text.split("\n").length > NOTE_CLAMP_LINES;
   return (
     <figure data-review-note="" className="flex flex-col gap-1">
-      <figcaption className="text-[12.5px] font-medium text-foreground/70">
+      <figcaption className="type-meta font-medium text-foreground/70">
         {/* The head names who wrote it, once. */}
         {t("review.note")}
       </figcaption>
       <blockquote
-        className={`whitespace-pre-line border-l-2 border-foreground/10 pl-3 text-[12.5px] leading-relaxed text-foreground/80 ${
+        className={`whitespace-pre-line border-l-2 border-foreground/10 pl-3 type-meta leading-relaxed text-foreground/80 ${
           long && !open ? "line-clamp-3" : ""
         }`}
       >
@@ -459,7 +459,7 @@ function RequesterNote({ text }: { text: string }) {
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="self-start pl-3 text-[12px] text-foreground/70 underline decoration-foreground/20 underline-offset-2 hover:text-foreground"
+          className="self-start pl-3 type-meta text-foreground/70 underline decoration-foreground/20 underline-offset-2 hover:text-foreground"
         >
           {open ? "Show less" : "Show more"}
         </button>
@@ -565,7 +565,7 @@ function Outcome({
         {o.icon}
       </span>
       <div className="flex flex-col">
-        <span className="text-[15px] font-medium text-foreground">
+        <span className="type-body font-medium text-foreground">
           {resolveStatusLabel(status)}
         </span>
         {/* An ended request says who and why ONCE (its end line), then what
@@ -574,7 +574,7 @@ function Outcome({
         {ended && left.length > 0 ? (
           <LeftInPlace items={left} />
         ) : (
-          <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] leading-relaxed text-foreground/70">
+          <span className="flex flex-wrap items-baseline gap-x-2 type-caption leading-relaxed text-foreground/70">
             {t(o.messageKey)}
             {open && (
               <span data-outcome-open={open.id}>
@@ -609,7 +609,7 @@ function EndLine({ ended }: { ended: ProposalEndLine }) {
   return (
     <span
       data-end-reason={ended.reason}
-      className="mt-1 flex min-w-0 flex-col gap-1 text-[13px] text-foreground/80"
+      className="mt-1 flex min-w-0 flex-col gap-1 type-caption text-foreground/80"
     >
       <span>{ended.text}</span>
       {ended.withdrawReason && (
@@ -663,7 +663,7 @@ function LeftInPlace({ items }: { items: readonly ProposalItemLeft[] }) {
   return (
     <span
       data-items-left={items.length}
-      className="mt-1 flex min-w-0 flex-col gap-1 text-[13px] leading-relaxed text-foreground/70"
+      className="mt-1 flex min-w-0 flex-col gap-1 type-caption leading-relaxed text-foreground/70"
     >
       <span>{t("outcome.partlyLeft", { n: items.length })}</span>
       {doors.length > 0 && (
@@ -691,7 +691,7 @@ function ApplyingNow({ run }: { run: ApprovalRun }) {
   return (
     <div aria-live="polite" className="flex flex-col gap-1.5">
       <span
-        className={`text-[14px] font-medium ${
+        className={`type-row-title font-medium ${
           copy.tone === "danger" ? "text-danger" : "text-foreground"
         }`}
       >
@@ -1612,18 +1612,18 @@ export function ProposalReviewBody({
         <Section label={pt("review.asksFor")}>
           {/* The ONE access sentence: what approving lets it do, as its
           page will say it once approved (access model B). */}
-          <p className="text-[13px] text-foreground/90">{appConnect.access}</p>
+          <p className="type-caption text-foreground/90">{appConnect.access}</p>
           <ul className="flex flex-col gap-1">
             {appConnect.lines.map((line) => (
               <li
                 key={line.workspaceId}
-                className="text-[13px] text-foreground/80"
+                className="type-caption text-foreground/80"
               >
                 {line.text}
               </li>
             ))}
           </ul>
-          <p className="text-[12.5px] text-foreground/75">
+          <p className="type-meta text-foreground/75">
             {pt("review.keyAfterApprove")}
           </p>
         </Section>
@@ -2030,7 +2030,7 @@ export function ProposalReviewBody({
           key={`${d.newName ?? ""}:${d.id}`}
           role="note"
           data-place-double={d.why}
-          className="flex items-start gap-2 text-[13px] text-foreground"
+          className="flex items-start gap-2 type-caption text-foreground"
         >
           <ShieldAlert
             className="mt-0.5 h-4 w-4 shrink-0 text-warning"
@@ -2051,7 +2051,7 @@ export function ProposalReviewBody({
         {changeView}
       </LiveOrChange>
       {turnsOn && turnsOn.unreadSkills > 0 && (
-        <p className="text-[13px] text-foreground/80">
+        <p className="type-caption text-foreground/80">
           {pt("review.turnsOnUnread", { n: turnsOn.unreadSkills })}
         </p>
       )}
@@ -2220,7 +2220,7 @@ export function ProposalReviewBody({
           !vaultBefore &&
           !notTheirs &&
           !blindChange ? (
-            <p data-story-after="approve" className="text-[13.5px]">
+            <p data-story-after="approve" className="type-caption">
               {rt("story.approveDoes", { change: heading })}
             </p>
           ) : undefined

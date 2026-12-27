@@ -128,14 +128,14 @@ export function ResourceRow({
             className="block w-full min-w-0 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             <span
-              className={`${wrap ? "line-clamp-2" : "block truncate"} text-[13px] font-medium text-foreground`}
+              className={`${wrap ? "line-clamp-2" : "block truncate"} type-caption font-medium text-foreground`}
             >
               {primary}
             </span>
           </button>
         ) : (
           <span
-            className={`${wrap ? "line-clamp-2" : "truncate"} text-[13px] font-medium text-foreground`}
+            className={`${wrap ? "line-clamp-2" : "truncate"} type-caption font-medium text-foreground`}
           >
             {primary}
           </span>
@@ -143,7 +143,7 @@ export function ResourceRow({
         {secondary && (
           <span
             id={subId ?? undefined}
-            className="truncate text-[11.5px] text-foreground/65"
+            className="truncate type-meta text-foreground/65"
           >
             {secondary}
           </span>
@@ -237,7 +237,7 @@ export function ResourceRowEmpty({
   message?: ReactNode;
 }) {
   return (
-    <p className="px-3 py-8 text-center text-[12.5px] text-foreground/65">
+    <p className="px-3 py-8 text-center type-meta text-foreground/65">
       {message}
     </p>
   );
@@ -269,7 +269,7 @@ export function ResourceRowError({
   const t = useT(CATALOGS);
   if (compact) {
     return (
-      <span className="inline-flex flex-wrap items-center gap-x-2 text-[12px] text-status-down">
+      <span className="inline-flex flex-wrap items-center gap-x-2 type-meta text-status-down">
         {/* A failed read is announced when it appears, not only drawn. */}
         <span role="alert">{message}</span>
         {hint}
@@ -296,7 +296,7 @@ export function ResourceRowError({
         aria-hidden
       />
       <div className="min-w-0 flex-1">
-        <p role="alert" className="text-[12.5px] font-medium text-status-down">
+        <p role="alert" className="type-meta font-medium text-status-down">
           {message}
         </p>
         {hint}

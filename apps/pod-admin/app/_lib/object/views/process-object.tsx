@@ -333,7 +333,7 @@ export function ProcessObject({
             </Button>
           }
         >
-          <p className="text-[13px] text-foreground/85">
+          <p className="type-caption text-foreground/85">
             {say(preApprovalWords(def, read))}
           </p>
         </SectionCard>
@@ -415,7 +415,7 @@ function Block({
   const locale = useConsoleLocale();
   const failed = blockUnavailable(read, block);
   const explain = (
-    <p className="text-[12.5px] text-foreground/65">{t("block.unavailable")}</p>
+    <p className="type-meta text-foreground/65">{t("block.unavailable")}</p>
   );
   const rows = (children: ReactNode) => (
     <div className="-mx-2 divide-y divide-foreground/[0.05]">{children}</div>
@@ -438,12 +438,12 @@ function Block({
                   ))
                 )}
               {read.when.workers.length > 0 && (
-                <p className="text-[12.5px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t("when.workers", { n: read.when.workers.length })}
                 </p>
               )}
               {read.when.manualStart && (
-                <p className="text-[12.5px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t("when.manual")}
                 </p>
               )}
@@ -478,7 +478,7 @@ function Block({
                   // The gate is a fact of the step, not a state: a plain badge.
                   actions={
                     gate ? (
-                      <span className="inline-flex min-h-6 items-center rounded-md px-2 text-[11.5px] text-foreground/75 ring-1 ring-inset ring-foreground/15">
+                      <span className="inline-flex min-h-6 items-center rounded-md px-2 type-meta text-foreground/75 ring-1 ring-inset ring-foreground/15">
                         {gate}
                       </span>
                     ) : undefined
@@ -496,7 +496,7 @@ function Block({
       if (lines.length === 0) return null;
       return (
         <SectionCard title={t("block.checks")} count={lines.length}>
-          <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] text-foreground/85">
+          <ul className="flex list-disc flex-col gap-1 pl-5 type-caption text-foreground/85">
             {lines.map((line) => (
               <li key={line.key}>
                 {line.step
@@ -525,7 +525,7 @@ function Block({
             {moves.states.map((s, i) => (
               <li
                 key={s.key}
-                className="inline-flex items-center gap-1.5 rounded-md bg-foreground/[0.04] px-2.5 py-1 text-[12.5px] text-foreground ring-1 ring-inset ring-foreground/10"
+                className="inline-flex items-center gap-1.5 rounded-md bg-foreground/[0.04] px-2.5 py-1 type-meta text-foreground ring-1 ring-inset ring-foreground/10"
               >
                 <span className="tabular text-foreground/65">{i + 1}</span>
                 {s.label}
@@ -533,7 +533,7 @@ function Block({
             ))}
           </ol>
           {moves.undeclaredStatuses.length > 0 && (
-            <p className="mt-2 text-[12.5px] text-foreground/65">
+            <p className="mt-2 type-meta text-foreground/65">
               {t("moves.undeclared", {
                 statuses: moves.undeclaredStatuses
                   .map((x) => humanizeToken(x))
@@ -567,14 +567,14 @@ function Block({
                   <Link
                     key={`${s.source}:${s.id}`}
                     href={`/open/skill/${encodeURIComponent(s.id)}`}
-                    className="inline-flex min-h-8 items-center rounded bg-foreground/[0.06] px-2.5 text-[12px] text-foreground hover:bg-foreground/[0.1]"
+                    className="inline-flex min-h-8 items-center rounded bg-foreground/[0.06] px-2.5 type-meta text-foreground hover:bg-foreground/[0.1]"
                   >
                     {s.name}
                   </Link>
                 ) : (
                   <span
                     key={`${s.source}:${s.slug ?? s.name}`}
-                    className="inline-flex min-h-8 items-center rounded bg-foreground/[0.04] px-2.5 text-[12px] text-foreground/65"
+                    className="inline-flex min-h-8 items-center rounded bg-foreground/[0.04] px-2.5 type-meta text-foreground/65"
                   >
                     {s.name}
                   </span>
@@ -681,15 +681,15 @@ function NeedsSection({
           <span
             className={
               words.command
-                ? "truncate font-mono text-[12px] text-foreground"
-                : "truncate text-[13px] font-medium text-foreground"
+                ? "truncate font-mono type-meta text-foreground"
+                : "truncate type-caption font-medium text-foreground"
             }
             title={words.label}
           >
             {words.label}
           </span>
           {words.intentLabel && (
-            <span className="truncate text-[11.5px] text-foreground/65">
+            <span className="truncate type-meta text-foreground/65">
               {words.intentLabel}
             </span>
           )}
@@ -718,7 +718,7 @@ function NeedsSection({
             ))}
           </Select>
         ) : words.state === "filled" ? (
-          <span className="text-[13px] text-foreground/85">
+          <span className="type-caption text-foreground/85">
             {words.provider}
           </span>
         ) : words.state === "empty" ? (
@@ -762,13 +762,13 @@ function NeedsSection({
                     className={unfilledOpen ? "rotate-90" : undefined}
                   />
                 }
-                className="-ml-2 text-[13px] text-foreground/85"
+                className="-ml-2 type-caption text-foreground/85"
               >
                 {t("needs.unfilled", { n: unfilled.length })}
               </Button>
               <Link
                 href={navHref("marketplace")}
-                className="text-[13px] font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground"
+                className="type-caption font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground"
               >
                 {t("needs.findOne")}
               </Link>
@@ -790,7 +790,7 @@ function NeedsSection({
             onRetry={() => void coverage.refetch()}
           />
         )}
-        <p className="text-[12px] text-foreground/65">{t("needs.shared")}</p>
+        <p className="type-meta text-foreground/65">{t("needs.shared")}</p>
       </div>
     </SectionCard>
   );
@@ -879,7 +879,7 @@ function AutomationRow({
     <div className="flex min-h-12 items-center justify-between gap-3 px-3 py-2">
       <Link
         href={`${navHref("automations")}/${encodeURIComponent(automation.id)}`}
-        className="flex min-w-0 items-center gap-2 text-[13px] text-foreground hover:underline"
+        className="flex min-w-0 items-center gap-2 type-caption text-foreground hover:underline"
       >
         <Zap className="h-4 w-4 shrink-0 text-foreground/40" aria-hidden />
         <span className="truncate">{label}</span>

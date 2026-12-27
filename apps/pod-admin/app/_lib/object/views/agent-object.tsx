@@ -428,12 +428,12 @@ function AgentStartFix({
   }
   return (
     <Section title={t("agent.start.title")}>
-      <p className="text-[12.5px] text-foreground/75">{wake.fix}</p>
+      <p className="type-meta text-foreground/75">{wake.fix}</p>
       {wake.setup && (
         <>
           <CommandLine command={wake.setup.command} />
           {wake.setup.note && (
-            <p className="text-[12px] text-foreground/65">{wake.setup.note}</p>
+            <p className="type-meta text-foreground/65">{wake.setup.note}</p>
           )}
           {wake.setup.noteCommand && (
             <CommandLine command={wake.setup.noteCommand} />
@@ -498,7 +498,7 @@ export function AgentScorecard({
     const owner = ownerName(ownerId);
     return (
       <Section title={t("scorecard.title")}>
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {owner
             ? `Only the agent's owner (${owner}) or a pod admin can see its scorecard.`
             : "Only the agent's owner or a pod admin can see its scorecard."}
@@ -529,7 +529,7 @@ export function AgentScorecard({
   if (s.counts.total === 0) {
     return (
       <Section title={t("scorecard.title")}>
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           It has not proposed a change you can see yet.
         </p>
       </Section>
@@ -537,7 +537,7 @@ export function AgentScorecard({
   }
   return (
     <Section title={t("scorecard.title")}>
-      <p className="text-[12.5px] text-foreground">
+      <p className="type-meta text-foreground">
         {percent(s.rates.approveRate)} of its last {s.counts.total} changes were
         approved, {percent(s.rates.rejectRate)} refused.
       </p>
@@ -548,7 +548,7 @@ export function AgentScorecard({
         <Stat label={t("scorecard.edited")} value={s.counts.revised} />
       </dl>
       {s.rejectionReasons.length > 0 && (
-        <p className="text-[12px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           Most refused for:{" "}
           {s.rejectionReasons
             .slice(0, 3)
@@ -557,7 +557,7 @@ export function AgentScorecard({
         </p>
       )}
       <p
-        className={`text-[12px] ${s.dailyCap.atOrOverCap ? "text-status-stale" : "text-foreground/65"}`}
+        className={`type-meta ${s.dailyCap.atOrOverCap ? "text-status-stale" : "text-foreground/65"}`}
       >
         {s.dailyCap.pendingCount} of {s.dailyCap.cap} proposals waiting today
         {s.dailyCap.atOrOverCap ? " — at its daily cap." : "."}
@@ -569,8 +569,8 @@ export function AgentScorecard({
 function Stat({ label, value }: { label: string; value: number }) {
   return (
     <div className="rounded-lg bg-foreground/[0.04] px-3 py-2">
-      <dt className="text-[11px] text-foreground/65">{label}</dt>
-      <dd className="tabular text-[15px] font-medium text-foreground">
+      <dt className="type-label text-foreground/65">{label}</dt>
+      <dd className="tabular type-body font-medium text-foreground">
         {value.toLocaleString()}
       </dd>
     </div>
@@ -607,7 +607,7 @@ export function AgentGovernance({
   return (
     <section className="flex flex-col gap-2" data-agent-exceptions="">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-[12px] font-medium text-foreground">
+        <h3 className="type-meta font-medium text-foreground">
           {t("agent.approvals.title")}
         </h3>
         {viewerIsPodAdmin && (
@@ -696,7 +696,7 @@ function AgentWritesChoice({ agentUserId }: { agentUserId: string }) {
       />
       <ComputerDecidesLine read={gov.data} />
       {gov.data.postures.spaces.length > 0 && (
-        <p className="text-[12px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("agent.writes.spacesNote")}
         </p>
       )}
@@ -718,7 +718,7 @@ function ComputerDecidesLine({
   const computer = decidingComputer(read);
   if (!computer) return null;
   return (
-    <p className="text-[12.5px] text-foreground">
+    <p className="type-meta text-foreground">
       {t("agent.writes.computerDecides", {
         mode: writeModeLabel(computer.mode),
       })}{" "}
@@ -753,7 +753,7 @@ function AgentDetails({ facts, job }: { facts: Fact[]; job: ReactNode }) {
       className="group flex flex-col"
       data-agent-details=""
     >
-      <summary className="inline-flex min-h-6 cursor-pointer list-none items-center gap-1 self-start rounded-sm text-[12.5px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 [&::-webkit-details-marker]:hidden">
+      <summary className="inline-flex min-h-6 cursor-pointer list-none items-center gap-1 self-start rounded-sm type-meta text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden
           className="h-3.5 w-3.5 transition-transform group-open:rotate-90"
@@ -1317,7 +1317,7 @@ export function AgentObject({
                   <RunsOnChoice
                     runsOn={runsOn}
                     door={
-                      <span className="inline-flex min-h-6 items-center text-[12.5px] font-medium text-primary">
+                      <span className="inline-flex min-h-6 items-center type-meta font-medium text-primary">
                         <span className="group-open:hidden">
                           {tv("agent.runsOn.move")}
                         </span>

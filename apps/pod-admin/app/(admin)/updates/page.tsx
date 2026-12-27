@@ -147,9 +147,7 @@ function RenderersDoor() {
   return (
     <SectionCard title={t("renderers.title")}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[12.5px] text-foreground/65">
-          {t("renderers.door")}
-        </p>
+        <p className="type-meta text-foreground/65">{t("renderers.door")}</p>
         <Button
           as={Link}
           href={displayTabHref("renderers")}
@@ -169,12 +167,8 @@ function RenderersDoor() {
 function Fact({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-3">
-      <dt className="shrink-0 text-[12px] text-foreground/65 sm:w-36">
-        {label}
-      </dt>
-      <dd className="min-w-0 break-words text-[12.5px] text-foreground">
-        {value}
-      </dd>
+      <dt className="shrink-0 type-meta text-foreground/65 sm:w-36">{label}</dt>
+      <dd className="min-w-0 break-words type-meta text-foreground">{value}</dd>
     </div>
   );
 }
@@ -216,15 +210,15 @@ function ReleaseCard({ view }: { view: PodUpdatesView }) {
           <div className="flex flex-wrap items-start gap-3">
             <StatusPill kind={outcome.kind} label={outcome.label} />
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <p className="text-[13px] text-foreground">{outcome.sentence}</p>
+              <p className="type-caption text-foreground">{outcome.sentence}</p>
               {outcome.reason && (
-                <p className="text-[12.5px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t("release.why", { reason: outcome.reason })}
                 </p>
               )}
               {cleanAction && (
                 <div className="flex flex-col items-start gap-1 pt-1">
-                  <p className="text-[12.5px] text-foreground/65">
+                  <p className="type-meta text-foreground/65">
                     {t("release.disk.hint")}
                   </p>
                   <Button
@@ -241,7 +235,7 @@ function ReleaseCard({ view }: { view: PodUpdatesView }) {
             </div>
           </div>
         ) : (
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {lastUpdate.kind === "unreadable"
               ? t("release.unreadable")
               : t("release.none")}
@@ -370,11 +364,11 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-[13px] text-foreground">
+            <span className="type-caption text-foreground">
               {t("auto.switch")}
             </span>
             {subline && (
-              <span className="text-[12.5px] text-foreground/65">
+              <span className="type-meta text-foreground/65">
                 {t(SUBLINE_KEYS[subline])}
               </span>
             )}
@@ -401,7 +395,7 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
                   />
                 )}
                 <p
-                  className={`min-w-0 flex-1 text-[12.5px] ${
+                  className={`min-w-0 flex-1 type-meta ${
                     host.mark ? "text-foreground" : "text-foreground/65"
                   }`}
                 >
@@ -414,7 +408,7 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
               {host.door === "update-now" && (
                 <Link
                   href={`#${UPDATE_NOW_ANCHOR}`}
-                  className="w-fit text-[12.5px] text-primary underline underline-offset-2"
+                  className="w-fit type-meta text-primary underline underline-offset-2"
                 >
                   {t("auto.door.updateNow")}
                 </Link>
@@ -431,7 +425,7 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
           onValueChange={(next) =>
             save.mutate({ channel: next as UpdateChannel })
           }
-          classNames={{ label: "text-[12px] text-foreground/65" }}
+          classNames={{ label: "type-meta text-foreground/65" }}
         >
           {UPDATE_CHANNELS.map((c) => (
             <Radio key={c.id} value={c.id} description={c.description}>
@@ -440,12 +434,10 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
           ))}
         </RadioGroup>
         {consequence && (
-          <p className="text-[12.5px] text-foreground/65">{consequence}</p>
+          <p className="type-meta text-foreground/65">{consequence}</p>
         )}
         {!canEdit && (
-          <p className="text-[12.5px] text-foreground/65">
-            {t("auto.adminOnly")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("auto.adminOnly")}</p>
         )}
       </div>
     </SectionCard>
@@ -508,7 +500,7 @@ function UpdateNowCard({
   return (
     <SectionCard title={t("now.title")} hint={t("now.hint")}>
       <div className="flex flex-col gap-3">
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("now.body", { channel: label })}
         </p>
         {canEdit ? (
@@ -523,11 +515,9 @@ function UpdateNowCard({
             {t("now.run")}
           </Button>
         ) : (
-          <p className="text-[12.5px] text-foreground/65">
-            {t("now.adminOnly")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("now.adminOnly")}</p>
         )}
-        {line && <p className="text-[12.5px] text-foreground">{line}</p>}
+        {line && <p className="type-meta text-foreground">{line}</p>}
       </div>
     </SectionCard>
   );

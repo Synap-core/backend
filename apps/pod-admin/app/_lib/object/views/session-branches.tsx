@@ -31,9 +31,9 @@ import type { LineageRow } from "../session-status";
 import { objectViewsT } from "./copy";
 
 const DOOR =
-  "rounded-sm text-[12.5px] text-foreground/70 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "rounded-sm type-meta text-foreground/70 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 const LINK =
-  "min-w-0 flex-1 break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "min-w-0 flex-1 break-words rounded-sm type-caption text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 /** The first level of a session page, already read by its packet. */
 export interface BranchSeed {
@@ -78,7 +78,7 @@ export function BranchLevel({
   }
   if (!seed && rows.length === 0) {
     return (
-      <p className="py-2 text-[12.5px] text-foreground/65">
+      <p className="py-2 type-meta text-foreground/65">
         {t("session.branches.none")}
       </p>
     );
@@ -170,17 +170,17 @@ function BranchItem({
             {row.title}
           </Link>
         ) : (
-          <span className="min-w-0 flex-1 break-words text-[13px] text-foreground/85">
+          <span className="min-w-0 flex-1 break-words type-caption text-foreground/85">
             {row.title}
           </span>
         )}
         {row.agent && (
-          <span className="shrink-0 text-[12px] text-foreground/65">
+          <span className="shrink-0 type-meta text-foreground/65">
             {t("session.branches.by", { agent: row.agent })}
           </span>
         )}
         {fills && (
-          <span className="shrink-0 text-[12px] text-foreground/65">
+          <span className="shrink-0 type-meta text-foreground/65">
             {t("session.subSessions.fills", { output: fills })}
           </span>
         )}

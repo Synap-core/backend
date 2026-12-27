@@ -91,7 +91,7 @@ export function ToolObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     ],
     children: (
       <section className="flex flex-col gap-2">
-        <h2 className="text-[13px] font-medium text-foreground">
+        <h2 className="type-caption font-medium text-foreground">
           {t("tool.usedBy")}
         </h2>
         {usedBy.length === 0 ? (
