@@ -309,9 +309,9 @@ const SCHEDULES: Record<string, Declared> = {
 /** `setInterval` calls per file. */
 const INTERVALS: Record<string, Declared & { count: number }> = {
   "apps/api/src/routers/channel-gateway.ts": {
-    count: 2,
+    count: 1,
     kind: "cache",
-    why: "evicts in-memory rate and dedup entries",
+    why: "evicts in-memory rate entries",
   },
   "apps/api/src/middleware/usage-telemetry.ts": {
     count: 1,

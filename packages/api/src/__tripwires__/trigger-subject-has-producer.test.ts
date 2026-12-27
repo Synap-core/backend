@@ -135,8 +135,20 @@ function scanProducers(): Producer[] {
     // every reactor, the matcher included (`events/owed-events.ts`
     // `skippedReactors`: even a shadow fact reaches the matcher). The fact is
     // the object after the executor (`oweEvent(tx, {`, `oweEvents(tx, [{`).
-    const owe = /\boweEvents?\s*\(\s*[\w$.]+\s*,\s*\[?\s*\{/g;
-    for (const c of src.matchAll(owe)) opens.push(c.index! + c[0].length - 1);
+    const owe = /\boweEvents?\s*\(\s*[\w$.]+\s*,\s*(\[?)\s*\{/g;
+    for (const c of src.matchAll(owe)) {
+      const first = c.index! + c[0].length - 1;
+      opens.push(first);
+      if (!c[1]) continue;
+      // An array of facts: every one of them, not only the first.
+      let depth = 0;
+      for (let i = first; i < src.length; i++) {
+        if ("{[(".includes(src[i]!)) {
+          if (src[i] === "{" && depth === 0 && i !== first) opens.push(i);
+          depth++;
+        } else if ("}])".includes(src[i]!) && --depth < 0) break;
+      }
+    }
     const builder =
       /\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*:\s*SideEffectPayload\s*\{\s*return\s*\{/g;
     for (const b of src.matchAll(builder)) {

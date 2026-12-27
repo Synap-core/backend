@@ -153,7 +153,8 @@ const DOORS = [
 ];
 
 const RAW_WRITE = [
-  /\.update\(/,
+  // A hash is fed with `.update(` too: the one straight after `createHash(…)`.
+  /(?<!\bcreateHash\([^()]*\)\s*)\.update\(/,
   /\.delete\(/,
   /\bUPDATE\s+[a-z_"]+\s+SET\b/i,
   /\bDELETE\s+FROM\b/i,

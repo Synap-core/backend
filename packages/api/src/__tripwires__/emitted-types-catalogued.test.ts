@@ -288,6 +288,32 @@ function objectKeys(src: string, open: number): Map<string, string> {
 }
 
 /**
+ * The keys of a fact, with those of a shared head spread into it
+ * (`{ ...base, subjectType: … }`): the nearest `const base = { … }` written
+ * above the site. The fact's own keys win. A spread of anything else (a
+ * parameter, a call) adds no key.
+ */
+function factKeys(fact: string, above: string): Map<string, string> {
+  const keys = objectKeys(fact, 0);
+  for (const part of topLevelParts(fact, 0, matchingClose(fact, 0))) {
+    const name = /^\.\.\.([A-Za-z_$][\w$]*)$/.exec(part)?.[1];
+    if (!name) continue;
+    const head = [
+      ...above.matchAll(
+        new RegExp(
+          `\\bconst\\s+${name.replace(/\$/g, "\\$&")}\\s*=\\s*(?=\\{)`,
+          "g"
+        )
+      ),
+    ].pop();
+    if (!head) continue;
+    for (const [k, v] of objectKeys(above, head.index! + head[0].length))
+      if (!keys.has(k)) keys.set(k, v);
+  }
+  return keys;
+}
+
+/**
  * A mapped fact in an owed array (`...ids.map((id): OwedFact => ({ … }))`):
  * the object literal its callback returns is the site, one per fact shape.
  * Any other part is returned as it is.
@@ -610,7 +636,9 @@ function scan(): Scan {
             ? topLevelParts(arg, 0, matchingClose(arg, 0)).map(mappedFact)
             : [arg];
       for (const fact of facts) {
-        const keys = fact?.startsWith("{") ? objectKeys(fact, 0) : null;
+        const keys = fact?.startsWith("{")
+          ? factKeys(fact, src.slice(0, m.index!))
+          : null;
         const subjects = keys ? resolve(keys.get("subjectType")) : null;
         const actions = keys ? resolve(keys.get("action")) : null;
         const explicit =
@@ -630,8 +658,9 @@ function scan(): Scan {
         // Its delivery: a LOGGED fact (`delivery: "log"`) reaches no reactor,
         // so its site is a log door, not a fan-out one.
         const delivery =
-          /^["']([a-z]+)["']$/.exec(keys?.get("delivery")?.trim() ?? "")?.[1] ??
-          "?";
+          /^["']([a-z]+)["'](?:\s+as\s+const)?$/.exec(
+            keys?.get("delivery")?.trim() ?? ""
+          )?.[1] ?? "?";
         const door = delivery === "log" ? "oweEvent(log)" : "oweEvent";
         found(door, values, at(m.index!), exemptionAt("oweEvent", m.index!));
         for (const t of values ?? []) {
@@ -727,6 +756,14 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     expect(at("focus_session.slot_answered.completed")).toContain("oweEvent");
     // ...and on a transaction held in an object (`w.tx`, `tracks-service.ts`).
     expect(at("track.stage_changed.completed")).toContain("oweEvent");
+    // A head shared by several facts (`...base`): its delivery and its space are
+    // read (`entity-merge.ts`, `revert-creations.ts`).
+    expect(
+      result.owed.get("entity.delete.completed")?.map((o) => o.delivery)
+    ).not.toContain("?");
+    expect(
+      result.workspaced.get("playbook.update.completed")?.with
+    ).toBeGreaterThan(0);
     // A conditional of constants at the durable door (`session-conversion.ts`).
     expect(at("focus_session.spawned_project.completed")).toContain("oweEvent");
     expect(at("focus_session.promoted_playbook.completed")).toContain(

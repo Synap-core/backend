@@ -13,6 +13,10 @@
  * direction (every emitted type is catalogued, with a matching reach) and
  * `entity-emits-carry-declared-filter-keys` the automation filters.
  *
+ * An outside fact (`dev.*`, `ci.*`) is a FAMILY: its one owe site names each
+ * type outright (`oweObservation`, an open set the door validates), and only a
+ * reactor that opts in (`observations: true`) receives it. Both are checked.
+ *
  * WHAT IT CANNOT SEE:
  *   - an owe site is found by text: a file that owes something and holds
  *     `action: <verb>` near `subjectType: <subject>` (literals or UPPER_CASE
@@ -90,6 +94,26 @@ const written = (word: string, constants: ReadonlyMap<string, string[]>) =>
 const OWES =
   /\boweEvents?\s*\(|\boweAndDispatch\s*\(|\beventOutbox\b|\bevent_outbox\b/;
 
+/** The one owe site of the observation families, by the door's own name. */
+const OWES_OBSERVATION =
+  /\bfunction\s+oweObservation\([^{]*\{\s*type:\s*string\s*\}[^{]*\{\s*return\s+oweEvent\(\s*tx,\s*\{[^{}]*\bdelivery:\s*"full"/;
+/** The rules' reactor takes outside facts. */
+const RULES_HEAR_OBSERVATIONS =
+  /\bid:\s*"reactions"[^{}]*\bobservations:\s*true\b/;
+
+/**
+ * `data: name` read through: the literal `const name = { … }` of the file, its
+ * shorthand keys (`toStage,`) spelled out.
+ */
+function dataLiteral(near: string, src: string): string {
+  const name = /\bdata:\s*([a-z]\w*)\s*,/.exec(near)?.[1];
+  if (!name) return "";
+  const literal = new RegExp(`\\bconst\\s+${name}\\s*=\\s*\\{[^{}]*\\}`).exec(
+    src
+  )?.[0];
+  return (literal ?? "").replace(/([{,]\s*)([a-z]\w*)(?=\s*[,}])/g, "$1$2: $2");
+}
+
 /** The stretches of the owing files that build a fact of this type. */
 function oweSites(
   type: string,
@@ -97,6 +121,16 @@ function oweSites(
   constants: ReadonlyMap<string, string[]>
 ): Array<{ file: string; near: string }> {
   const [subject, verb] = type.split(".") as [string, string];
+  if (verb === "*") {
+    const heard = [...sources.values()].some((s) =>
+      RULES_HEAR_OBSERVATIONS.test(s)
+    );
+    return heard
+      ? [...sources]
+          .filter(([, src]) => OWES_OBSERVATION.test(src))
+          .map(([file, src]) => ({ file, near: src }))
+      : [];
+  }
   const action = new RegExp(
     `\\baction:\\s*(?:${written(verb, constants)})`,
     "g"
@@ -110,7 +144,8 @@ function oweSites(
     if (!OWES.test(src)) continue;
     for (const m of src.matchAll(action)) {
       const near = src.slice(Math.max(0, m.index! - 300), m.index! + 900);
-      if (about.test(near.slice(0, 600))) out.push({ file, near });
+      if (!about.test(near.slice(0, 600))) continue;
+      out.push({ file, near: near + dataLiteral(near, src) });
     }
     if (template.test(src) && src.includes(`"${verb}"`)) {
       out.push({ file, near: src });
@@ -234,5 +269,40 @@ describe("a built-in rule only listens to facts that are really recorded", () =>
       "`where.colour` is not declared in its payload",
       "`where.colour` is written by no door that owes it",
     ]);
+
+    // `data` built above the owe is read, shorthand keys included.
+    const above: Sources = new Map([
+      [
+        "a.ts",
+        'const d = { id: 1, recounted, }; oweEvent(tx, { subjectType: THING, action: "made", data: d, });',
+      ],
+    ]);
+    const made = (key: string) =>
+      problems(
+        { type: "thing.made.completed", where: { [key]: ["open"] } },
+        catalog,
+        above,
+        constants
+      );
+    expect(made("recounted")).toEqual([]);
+    expect(made("colour")).toHaveLength(2);
+
+    // A family is recorded by its own door, and only if the rules hear it.
+    const family: Catalog = [
+      { type: "dev.*", class: "fact", reach: "fan-out", payload },
+    ];
+    const door =
+      'function oweObservation(tx: X, fact: Y & { type: string }): Z { return oweEvent(tx, { ...fact, delivery: "full" }); }';
+    const heard = 'const r = { id: "reactions", observations: true, }';
+    const outside = (...src: string[]) =>
+      problems(
+        { type: "dev.*", where: {} },
+        family,
+        new Map(src.map((text, i) => [`${i}.ts`, text])),
+        constants
+      );
+    expect(outside(door, heard)).toEqual([]);
+    expect(outside(door)[0]).toContain("no door owes it");
+    expect(outside(heard)[0]).toContain("no door owes it");
   });
 });
