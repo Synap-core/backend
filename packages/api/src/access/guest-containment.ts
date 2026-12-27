@@ -2,6 +2,10 @@
  * GUEST CONTAINMENT — the one refusal for a signed-in GUEST (a `project_members`
  * role `guest` with no pod participation, `podGuestWhere`).
  *
+ * A person who was sent ONE PAGE by name and holds no seat (0588,
+ * `podPageRecipientWhere`) is a guest here too: `audience()` answers "guest" for
+ * both, so every door below contains both.
+ *
  * A guest was let in to READ what an owner shared with them. Every read floor
  * already narrows a guest to the exposure branch, but the write doors did not
  * know guests exist: `workspaces.create` wrote an owned workspace, which IS
