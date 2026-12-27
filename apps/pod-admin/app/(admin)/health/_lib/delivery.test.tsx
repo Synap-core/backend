@@ -1,0 +1,112 @@
+/**
+ * "Is the pod keeping up?": the sentence per state, and a read that failed is
+ * never "on time".
+ */
+import { describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { catalogProblems } from "@synap-core/types/i18n";
+import { HEALTH_CATALOGS } from "./copy";
+import { DeliveryLanes, DeliveryView } from "./delivery";
+import type { Delivery } from "./delivery-model";
+
+const NOW = Date.parse("2026-12-27T12:00:00Z");
+const lane = (
+  over: Record<string, unknown> = {}
+): Delivery["lanes"][number] => ({
+  lane: "events",
+  read: true,
+  waiting: 0,
+  oldestWaitingSeconds: null,
+  retrying: 0,
+  oldestRetryingSeconds: null,
+  parked: 0,
+  newestParked: null,
+  ...over,
+});
+const delivery = (
+  state: Delivery["state"],
+  lanes: Delivery["lanes"] = [lane()]
+): Delivery => ({ state, countCap: 1000, lanes });
+const render = (d: Delivery) =>
+  renderToStaticMarkup(
+    <DeliveryView state={{ kind: "ready", delivery: d }} now={NOW} />
+  );
+const ON_TIME = "Everything that happened was handled on time";
+
+describe("Is the pod keeping up?", () => {
+  it("on time: the sentence, no mark", () => {
+    const out = render(delivery("on_time"));
+    expect(out).toContain(ON_TIME);
+    expect(out).not.toContain(">Late<");
+  });
+
+  it("late: how many wait and for how long, across the lanes", () => {
+    const out = render(
+      delivery("late", [
+        lane({ waiting: 2, oldestWaitingSeconds: 720 }),
+        lane({ lane: "incoming", retrying: 1, oldestRetryingSeconds: 180 }),
+      ])
+    );
+    expect(out).toContain("3 events are waiting, the oldest for 12 min");
+    expect(out).toContain(">Late<");
+    expect(out).not.toContain(ON_TIME);
+  });
+
+  it("stuck: what was given up on leads, what waits follows", () => {
+    const out = render(
+      delivery("stuck", [
+        lane({
+          waiting: 1,
+          oldestWaitingSeconds: 900,
+          parked: 2,
+          newestParked: { type: "Session closed", at: "2026-12-27T09:00:00Z" },
+        }),
+      ])
+    );
+    expect(out).toContain("2 events were given up on");
+    expect(out).toContain("1 event is waiting, for 15 min");
+    expect(out).toContain(">Stuck<");
+  });
+
+  it("past the count cap it says more than, not a number", () => {
+    expect(
+      render(
+        delivery("stuck", [lane({ waiting: 1000, oldestWaitingSeconds: 3600 })])
+      )
+    ).toContain("More than 1000 events are waiting");
+  });
+
+  it("unknown and a failed read are never on time", () => {
+    const unknown = render(
+      delivery("unknown", [lane(), { lane: "incoming", read: false }])
+    );
+    expect(unknown).toContain("We couldn’t check whether");
+    expect(unknown).not.toContain(ON_TIME);
+    const failed = renderToStaticMarkup(
+      <DeliveryView state={{ kind: "failed", onRetry: () => {} }} />
+    );
+    expect(failed).toContain("Couldn’t check whether");
+    expect(failed).toContain(">Try again<");
+    expect(failed).not.toContain(ON_TIME);
+  });
+
+  it("details: a lane per kind of work, in words", () => {
+    const out = renderToStaticMarkup(
+      <DeliveryLanes
+        now={NOW}
+        delivery={delivery("unknown", [
+          lane(),
+          { lane: "follow_ups", read: false },
+        ])}
+      />
+    );
+    expect(out).toContain("Nothing waiting");
+    expect(out).toContain("Automatic follow-ups");
+    expect(out).toContain("Couldn’t check");
+    expect(out).not.toMatch(/outbox|reactor|reactions|queue/i);
+  });
+
+  it("both catalogs hold", () => {
+    expect(catalogProblems(HEALTH_CATALOGS)).toEqual([]);
+  });
+});
