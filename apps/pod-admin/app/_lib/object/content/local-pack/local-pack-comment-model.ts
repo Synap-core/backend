@@ -17,6 +17,7 @@ import {
   type ScreenShown,
   type SessionAnchor,
 } from "@synap-core/types/comment-anchor";
+import { isUuid } from "@synap-core/types/property-render";
 import { parseOpenParams } from "../../../../open/open-params";
 import { drawnRead, type LocalPackConnection } from "./local-pack-model";
 
@@ -28,7 +29,6 @@ export interface CommentTarget {
   build: LocalPackBuild;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/;
 const VERSION_MAX = 200;
 
@@ -42,7 +42,7 @@ export function commentTargetOf(
 ): CommentTarget | null {
   const read = drawnRead(connection);
   const sessionId = read?.status.session?.id;
-  if (!read || !sessionId || !UUID.test(sessionId)) return null;
+  if (!read || !sessionId || !isUuid(sessionId)) return null;
   const version = read.status.bundle.version.trim();
   const { setSha256 } = read.status.bundle;
   return {
