@@ -1537,7 +1537,7 @@ describe("steady run under an auto rule", () => {
     expect(h.steps.filter((s) => s.startsWith("notice:"))).toEqual([]);
   });
 
-  it("a synced meeting's attendee edge reaches the interaction reactor (the seam: this producer's fan-out → the REAL reactor)", async () => {
+  it("a synced meeting's attendee edge reaches the last-spoke rule (the seam: this producer's fan-out → the REAL queue gate)", async () => {
     await runConnectionSync({ provider: "google" });
     const relationWrites = h.record.mock.calls
       .map((c) => c[0] as Record<string, unknown>)
@@ -1552,21 +1552,14 @@ describe("steady run under an auto rule", () => {
         );
       });
     expect(relationWrites.length).toBeGreaterThan(0);
-    const { getReactors } =
-      await vi.importActual<typeof import("@synap/events")>("@synap/events");
-    const reactor = getReactors().find((r) => r.id === "interaction-note");
-    expect(reactor).toBeDefined();
+    const { someRuleHearsFact } =
+      await import("@synap/jobs/utils/reactions.js");
     // `recordDomainMutation` fans out `data` as the payload's data (domain-mutation.ts).
     for (const o of relationWrites) {
       expect(
-        reactor!.match!({
-          subjectType: "relation",
-          action: "create",
-          subjectId: String(o.subjectId),
-          userId: String(o.userId),
-          workspaceId: (o.workspaceId as string | null) ?? null,
+        someRuleHearsFact({
+          type: "relation.create.completed",
           data: o.data as Record<string, unknown>,
-          origin: "sync",
         })
       ).toBe(true);
     }

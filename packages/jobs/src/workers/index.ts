@@ -266,9 +266,7 @@ import {
   NEEDS_YOU_PROJECTION_QUEUE,
 } from "./needs-you-projection.js";
 import {
-  handleInteractionNote,
   handleInteractionSweep,
-  INTERACTION_NOTE_QUEUE,
   INTERACTION_SWEEP_QUEUE,
 } from "./interaction-note.js";
 import {
@@ -505,8 +503,7 @@ const ALL_QUEUES = [
   SESSION_RECAP_QUEUE,
   // Needs-you projection (on-demand, by its reactor; runner slot, IoC).
   NEEDS_YOU_PROJECTION_QUEUE,
-  // When we last spoke to someone: on demand (reactor) + the daily sweep.
-  INTERACTION_NOTE_QUEUE,
+  // When we last spoke to someone: the daily sweep.
   INTERACTION_SWEEP_QUEUE,
   CONNECTION_SYNC_RUN_QUEUE,
   PROACTIVE_SCAN_QUEUE,
@@ -589,6 +586,9 @@ const RETIRED_QUEUES: string[] = [
   // Removed 2026-12-27: the built-in rule
   // `builtin:approved-import-keeps-syncing` mints the rule in its own job.
   "connection-sync-approval",
+  // Removed 2026-12-27: the built-in rules with `note_interaction` read the
+  // evidence in their own job. The daily `interaction-sweep` stays.
+  "interaction-note",
 ];
 
 /**
@@ -1383,15 +1383,12 @@ export async function registerAllWorkers(): Promise<void> {
   );
   logger.info("Registered worker: needs-you-projection");
 
-  // When we last spoke to someone (CRM recall C-W2): the reactor's on-demand
-  // job (an interaction edge, a touch sent) + the daily past-meeting sweep.
-  await boss.work(INTERACTION_NOTE_QUEUE, async ([job]: any[]) =>
-    handleInteractionNote(job)
-  );
+  // When we last spoke to someone (CRM recall C-W2): the daily past-meeting
+  // sweep.
   await boss.work(INTERACTION_SWEEP_QUEUE, async () =>
     handleInteractionSweep()
   );
-  logger.info("Registered workers: interaction-note, interaction-sweep");
+  logger.info("Registered worker: interaction-sweep");
 
   // Connection sync run — the one sync door's pg-boss job:
   // on-connect / webhook / manual enqueue + the 30-min cron (cron.ts).

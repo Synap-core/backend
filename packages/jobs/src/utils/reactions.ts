@@ -287,6 +287,12 @@ export type ReactionDo =
    * lets exactly one exist. It moves nothing itself.
    */
   | { effect: "create_next_occurrence" }
+  /**
+   * When you last spoke to the people it names moves forward (api
+   * `note-interaction-effect.ts`): a link an interaction is read from was
+   * made, or an outreach was sent or answered. An act: no status moves.
+   */
+  | { effect: "note_interaction" }
   // ── The questions (R5c): one registry keyed on the question KIND (api
   // `answer-router.ts`) asks and routes. Both are acts: each moves nothing
   // itself, the question kind's own doors do.
@@ -704,10 +710,14 @@ export function factReactionMatches(
 /**
  * What an ACT may target: anything a status door moves, and the rows an act
  * reaches through their own doors without moving a status (an access
- * request's block lifted, a document told). A MOVE targets only the former.
+ * request's block lifted, a document told, a link read). A MOVE targets only the former.
  */
 export type ReactionActTargetType =
-  TransitionSubjectType | "access_request" | "document" | "automation_run";
+  | TransitionSubjectType
+  | "access_request"
+  | "document"
+  | "automation_run"
+  | "relation";
 
 /** One write a reaction's effect would make, read BEFORE anything is written. */
 export type PlannedWrite = PlannedMove | PlannedAct;

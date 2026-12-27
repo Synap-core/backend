@@ -163,6 +163,16 @@ describe("the built-in rules", () => {
         60,
       ],
       [
+        "builtin:linked-meeting-notes-last-spoke",
+        "A meeting or a talk you link updates when you last spoke to someone",
+        61,
+      ],
+      [
+        "builtin:sent-outreach-notes-last-spoke",
+        "An outreach sent or answered updates when you last spoke to someone",
+        62,
+      ],
+      [
         LANE_ROLLUP_REACTION_ID,
         "A lane that delivers its output meets its parent's",
         70,
@@ -392,7 +402,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, a run that could not start, slots, sessions and their steps, things and a goal's update only", () => {
+  it("the built-ins listen to proposals, runs, a run that could not start, slots, sessions and their steps, things, links and a goal's update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -420,6 +430,7 @@ describe("the built-in rules", () => {
       "fact:focus_session.stage_changed.completed",
       "fact:proposal.approved.completed",
       "fact:proposal.created.completed",
+      "fact:relation.create.completed",
       "fact:track.update.completed",
       "focus_session",
       "playbook_run",
@@ -521,6 +532,8 @@ describe("the one list", () => {
       "builtin:approved-change-is-counted",
       "builtin:ended-event-gets-its-recap",
       REPEAT_NEXT_REACTION_ID,
+      "builtin:linked-meeting-notes-last-spoke",
+      "builtin:sent-outreach-notes-last-spoke",
       LANE_ROLLUP_REACTION_ID,
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
@@ -591,6 +604,8 @@ describe("the one list", () => {
       "builtin:answer-rechecks-what-it-named",
       "builtin:ended-goal-tells-waiting",
       "builtin:ended-event-gets-its-recap",
+      "builtin:linked-meeting-notes-last-spoke",
+      "builtin:sent-outreach-notes-last-spoke",
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
@@ -852,6 +867,8 @@ describe("the guards", () => {
     "builtin:pod-wide-proposal-told",
     "builtin:ended-event-gets-its-recap",
     "builtin:approved-import-keeps-syncing",
+    "builtin:linked-meeting-notes-last-spoke",
+    "builtin:sent-outreach-notes-last-spoke",
   ])("%s still applies at and past the cap", (id) => {
     const rule = BUILT_IN_REACTIONS.find((r) => r.id === id)!;
     const act: PlannedWrite = { ...write("e1", "x"), kind: "act" };
@@ -898,6 +915,8 @@ describe("the guards", () => {
       "builtin:ended-goal-tells-waiting",
       "builtin:run-without-its-subject-told",
       "builtin:ended-event-gets-its-recap",
+      "builtin:linked-meeting-notes-last-spoke",
+      "builtin:sent-outreach-notes-last-spoke",
       LANE_ROLLUP_REACTION_ID,
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",
@@ -1298,6 +1317,37 @@ describe("R4: a durable fact as a trigger", () => {
       list: async () => [onFact],
     });
     expect(someRuleHearsFact({ type: "entity.create.completed" })).toBe(true);
+  });
+
+  it("last spoke to: only a link an interaction is read from, and only the outreach's own sent or answered move", () => {
+    const link = (relationType: string) =>
+      someRuleHearsFact({
+        type: "relation.create.completed",
+        data: { relationType, fromEntityId: "a", toEntityId: "b" },
+      });
+    for (const t of ["attended_by", "met_at", "discussed_with", "sent_to"]) {
+      expect(link(t), t).toBe(true);
+    }
+    for (const t of ["mentions", "works_at"]) expect(link(t), t).toBe(false);
+
+    const sent = BUILT_IN_REACTIONS.find(
+      (r) => r.id === "builtin:sent-outreach-notes-last-spoke"
+    )!;
+    const move = {
+      subjectType: "entity" as const,
+      category: "active" as const,
+      profileSlug: "outreach-touch",
+      role: null,
+    };
+    expect(reactionMatches(sent, { ...move, to: "sent" })).toBe(true);
+    expect(reactionMatches(sent, { ...move, to: "replied" })).toBe(true);
+    expect(reactionMatches(sent, { ...move, to: "drafted" })).toBe(false);
+    expect(
+      reactionMatches(sent, { ...move, to: "sent", profileSlug: "task" })
+    ).toBe(false);
+    expect(reactionMatches(sent, { ...move, to: "sent", role: "lead" })).toBe(
+      false
+    );
   });
 
   it("a fact that misses a built-in's `where` queues nothing", () => {

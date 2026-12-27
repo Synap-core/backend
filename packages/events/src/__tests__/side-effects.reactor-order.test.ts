@@ -48,7 +48,6 @@ const FIRST_PARTY = [
   "automation-trigger-match",
   "hydration-summary",
   "document-passages",
-  "interaction-note",
 ];
 
 describe("the automation matcher's reactor keeps its place in the fan-out", () => {

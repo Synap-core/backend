@@ -75,6 +75,8 @@ const EFFECT_TARGET: Record<
   start_playbook: null,
   // Makes a new item; it moves no status.
   create_next_occurrence: null,
+  // A date on the people it names; no status.
+  note_interaction: null,
   // R5c's acts: a question asked, an answer routed. Neither moves a status.
   ask: null,
   route_answer: null,

@@ -102,7 +102,11 @@ export function reactionWhenWords(r: ReactionDeclaration): string {
   const subject =
     (child
       ? article(child.name.toLowerCase())
-      : (SUBJECT_WORDS[w.subjectType] ?? w.subjectType)) +
+      : w.profileSlug?.length
+        ? article(
+            w.profileSlug.map((s) => s.replace(/[-_]/g, " ")).join(" or ")
+          )
+        : (SUBJECT_WORDS[w.subjectType] ?? w.subjectType)) +
     (w.carries ? ` with a ${w.carries}` : "");
   const to = [...(w.to ?? []), ...(w.category ?? [])].map((s) =>
     s.replace(/_/g, " ")
@@ -172,6 +176,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "has a playbook started on it, unless one already runs on it";
     case "create_next_occurrence":
       return "gets its next occurrence, if it repeats (at most one)";
+    case "note_interaction":
+      return "updates when you last spoke to the people it names";
     case "ask":
       return "is asked about: you decide what happens next";
     case "route_answer":

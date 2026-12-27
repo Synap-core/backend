@@ -96,7 +96,7 @@ describe("emitSideEffects — origin: 'sync'", () => {
     const ids = reactors.map((r) => r.id);
     // Non-vacuity: the registry this scan walks is the real one, and every
     // named skipper is registered.
-    expect(reactors.length).toBeGreaterThanOrEqual(7);
+    expect(reactors.length).toBeGreaterThanOrEqual(5);
     expect(ids).toContain("search-index");
     for (const id of SKIPS_SYNC_ORIGIN) expect(ids).toContain(id);
 

@@ -13,7 +13,9 @@
  *  - pod-wide proposal: the pod's admin is told once, a space's proposal and a
  *    decided one tell nobody;
  *  - recap: a session moved to its `post` step queues one recap, any other
- *    step none.
+ *    step none;
+ *  - last spoke to: a past meeting linked, or an outreach sent, moves the
+ *    person's date once.
  *
  * pg-boss is faked (the sends are collected and run here; a second send under
  * one job id answers null, as its own does). NOT covered here:
@@ -524,6 +526,105 @@ describe("converted reactors: one outcome, however often delivered", () => {
       { sessionId: id, userId: OWNER, workspaceId: null },
     ]);
     expect(await appliedBy("builtin:ended-event-gets-its-recap")).toBe(1);
+  });
+
+  it("last spoke to: a past meeting linked and an outreach sent each move the person's date, once", async () => {
+    const thing = async (type: string, properties: Record<string, unknown>) => {
+      const id = randomUUID();
+      await q(
+        `insert into entities (id, user_id, type, title, properties, system_data, status, created_at, updated_at)
+         values ($1, $2, $3, $3, $4::jsonb, '{}'::jsonb, 'sent', now(), now())`,
+        [id, OWNER, type, JSON.stringify(properties)]
+      );
+      return id;
+    };
+    const link = async (type: string, from: string, to: string) => {
+      const id = randomUUID();
+      await q(
+        `insert into relations (id, user_id, type, source_entity_id, target_entity_id, created_at)
+         values ($1, $2, $3, $4, $5, now())`,
+        [id, OWNER, type, from, to]
+      );
+      return id;
+    };
+    const lastSpoke = async (person: string) =>
+      (
+        await q<{ at: string | null }>(
+          `select properties ->> 'lastInteractionAt' as at from entities where id = $1`,
+          [person]
+        )
+      ).rows[0]!.at;
+
+    const met = await thing("person", {});
+    const meetingAt = "2026-10-01T09:00:00.000Z";
+    const edge = await link(
+      "attended_by",
+      await thing("event", { startDate: meetingAt }),
+      met
+    );
+    /** The link door owes this; the job it queued, if any. */
+    const linked = async (relationType: string) => {
+      const owed = await db.transaction((tx) =>
+        oweEvent(tx, {
+          subjectType: "relation",
+          action: "create",
+          subjectId: edge,
+          userId: OWNER,
+          data: { relationType },
+          delivery: "full",
+        })
+      );
+      await dispatchOwed(owed);
+      return jobs.find((j) => j.eventId === owed.id);
+    };
+    // Any other link, by far the most, queues no job at all.
+    expect(await linked("mentions")).toBeUndefined();
+    const job = (await linked("attended_by"))!;
+    expect(await lastSpoke(met)).toBeNull();
+    await atTheCap(job);
+    expect((await handleReactions(job)).applied).toBe(1);
+    expect((await handleReactions(job)).applied).toBe(0);
+    expect(await lastSpoke(met)).toBe(meetingAt);
+    expect(await appliedBy("builtin:linked-meeting-notes-last-spoke")).toBe(1);
+
+    const written = await thing("person", {});
+    const sentAt = "2026-10-02T09:00:00.000Z";
+    const touch = await thing("outreach-touch", { sentDate: sentAt });
+    await link("sent_to", touch, written);
+    const transitionId = randomUUID();
+    const at = new Date().toISOString();
+    await q(
+      `insert into lifecycle_transition_outbox (transition_id, transition, created_at)
+       values ($1, $2::jsonb, now())`,
+      [
+        transitionId,
+        JSON.stringify({
+          transitionId,
+          subjectType: "entity",
+          subjectId: touch,
+          entityId: touch,
+          profileSlug: "outreach-touch",
+          role: null,
+          property: "status",
+          from: "drafted",
+          to: "sent",
+          fromCategory: "open",
+          category: "active",
+          actorKind: "human",
+          actorClass: "human",
+          userId: OWNER,
+          agentUserId: null,
+          sessionId: null,
+          workspaceId: null,
+          occurredAt: at,
+          recordedAt: at,
+        }),
+      ]
+    );
+    await handleReactions({ transitionId });
+    await handleReactions({ transitionId });
+    expect(await lastSpoke(written)).toBe(sentAt);
+    expect(await appliedBy("builtin:sent-outreach-notes-last-spoke")).toBe(1);
   });
 
   it("pod-wide proposal: the pod's admin is told once; a space's or a decided one tells nobody", async () => {
