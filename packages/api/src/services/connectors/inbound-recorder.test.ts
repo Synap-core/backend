@@ -54,10 +54,7 @@ const {
   };
 
   return {
-    oweMessageEvent: vi.fn(async (..._args: unknown[]) => ({
-      door: "outbox",
-      owed: "owed-1",
-    })),
+    oweMessageEvent: vi.fn(async (..._args: unknown[]) => ({ id: "owed-1" })),
     dispatchMessageEvent: vi.fn(async (..._args: unknown[]) => undefined),
     emitSideEffects: vi.fn().mockResolvedValue(undefined),
     getBossSend: vi.fn().mockResolvedValue(undefined),
@@ -211,10 +208,7 @@ describe("recordInboundMessage — message.received fact", () => {
       })
     );
     // Delivered after commit.
-    expect(dispatchMessageEvent).toHaveBeenCalledWith({
-      door: "outbox",
-      owed: "owed-1",
-    });
+    expect(dispatchMessageEvent).toHaveBeenCalledWith({ id: "owed-1" });
 
     // Never copies the message body into the fact's `data`.
     const call = owedArgs();

@@ -740,7 +740,7 @@ describe("an explicit type (message.sent: its subject is the channel)", () => {
   });
 
   it("the message writers' door (registered at load) owes message facts here, delivery log", async () => {
-    const owed = await oweMessageEvent({} as never, {
+    await oweMessageEvent({} as never, {
       type: "message.received",
       userId: "person-1",
       channelId: CHANNEL,
@@ -750,7 +750,6 @@ describe("an explicit type (message.sent: its subject is the channel)", () => {
       data: { authorType: "external" },
       timestamp: AT,
     });
-    expect(owed.door).toBe("outbox");
     expect(h.inserted).toHaveLength(1);
     expect(h.inserted[0]).toMatchObject({
       type: "message.received",

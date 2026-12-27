@@ -92,8 +92,10 @@ import {
   db,
   HoldRefusedError,
   setSessionStatus,
+  registerWaitFactDoor,
   TrackRepository,
 } from "@synap/database";
+import { historyWaitFactDoor } from "@synap/database/testing/fact-doors";
 import {
   AI_HOLD_RETRY_AFTER_S,
   HOLD_RESUME_FACT_DEDUP_SECONDS,
@@ -153,6 +155,8 @@ const lastOwed = async (id: string) =>
   ).rows[0]!.transition;
 
 beforeAll(async () => {
+  // @synap/events is mocked whole here: its Wait door never registers.
+  registerWaitFactDoor(historyWaitFactDoor);
   // The api's follow-ups (judgement notices, stale runs), recorded.
   registerHoldResumeFollowUp(async (r) => {
     h.followUps.push(r);

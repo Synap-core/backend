@@ -66,6 +66,7 @@ import {
   registerWaitFactDoor,
   syncScheduleWaits,
 } from "@synap/database";
+import { historyWaitFactDoor } from "@synap/database/testing/fact-doors";
 import { handleAutomationCronScheduler } from "./automation-cron-scheduler.js";
 import {
   coverScheduleWaits,
@@ -178,7 +179,7 @@ beforeAll(async () => {
       execute function drop_first_move();
   `);
   // A Wait's history lands in `events` directly (no outbox here).
-  registerWaitFactDoor(null);
+  registerWaitFactDoor(historyWaitFactDoor);
   registerWaitEffect("run_flow", scheduleRunFlowWaitEffect);
 }, 120_000);
 
