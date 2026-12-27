@@ -42,6 +42,8 @@ export interface HoldMailgunAttachmentsInput {
   userId: string;
   workspaceId: string | null;
   collected: CollectedMailgunAttachments;
+  /** Files whose bytes never reached storage: only their failure is left to say. */
+  notKept?: ReadonlyArray<{ name: string; type: string }>;
 }
 
 /** Never throws: the message is already recorded; a failure here is logged and visible. */
@@ -51,6 +53,12 @@ export async function holdMailgunAttachments(
 ): Promise<{ held: number; failed: number }> {
   const database = deps.database ?? db;
   const { files, overCap } = input.collected;
+  const notKept = input.notKept ?? [];
+  const lost = (f: { name: string; type: string }, i: number) => ({
+    type: f.type || "application/octet-stream",
+    name: f.name?.trim() || `attachment-${i + 1}`,
+    heldFailure: "store_failed",
+  });
   const entries: Array<Record<string, unknown>> = [];
   let held = 0;
   let failed = 0;
@@ -86,15 +94,11 @@ export async function holdMailgunAttachments(
       { err, messageId: input.messageId },
       "mailgun attachments: hold failed"
     );
-    files.forEach((f, i) =>
-      entries.push({
-        type: f.type || "application/octet-stream",
-        name: f.name?.trim() || `attachment-${i + 1}`,
-        heldFailure: "store_failed",
-      })
-    );
+    entries.push(...files.map(lost));
     failed = files.length;
   }
+  entries.push(...notKept.map(lost));
+  failed += notKept.length;
   for (let i = 0; i < overCap; i++) {
     entries.push({ type: "unknown", heldFailure: "too_many" });
   }

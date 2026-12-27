@@ -63,6 +63,7 @@ import {
 } from "@synap/jobs/utils/reactions.js";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { tellAutomationBrokenReactionEffect } from "../reactions/tell-automation-broken-effect.js";
+import { announceUntoldBrokenAutomations } from "./notify-automation-broken.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -254,5 +255,42 @@ describe("an automation the pod turned off is announced", () => {
     const unread = await brokenRule({ workspaceId: null, owner: h.failOwner });
     await expect(deliver(unread)).rejects.toThrow(/connection dropped/);
     expect(h.told).toEqual([]);
+  });
+});
+
+/**
+ * Reverts that turn it red: drop the `updatedAt` bound of
+ * `announceUntoldBrokenAutomations` (the old one is told), or call the
+ * notification door instead of `notifyAutomationBroken` (told twice).
+ */
+describe("at boot, the ones an older version turned off and never announced", () => {
+  const brokeAgo = async (ago: string) => {
+    const id = await brokenRule({ workspaceId: null, owner: PERSON });
+    await q(
+      `update automations set updated_at = now() - $2::interval where id = $1`,
+      [id, ago]
+    );
+    return id;
+  };
+
+  it("each recent one is told once, whatever the number of boots; an old one never", async () => {
+    const recent = await brokeAgo("2 hours");
+    await brokeAgo("8 days");
+    const told = await brokeAgo("1 day");
+    await h.leaveRow(told);
+    expect(await announceUntoldBrokenAutomations()).toBe(1);
+    expect(await announceUntoldBrokenAutomations()).toBe(0);
+    expect(h.toUser.map((n) => n.sourceId)).toEqual([recent]);
+  });
+
+  it("one that cannot be told does not stop the next, and is told at the next boot", async () => {
+    h.failOwner = randomUUID();
+    const unread = await brokenRule({ workspaceId: null, owner: h.failOwner });
+    await q(`update automations set updated_at = now() where id = $1`, [
+      unread,
+    ]);
+    const fine = await brokeAgo("1 hour");
+    expect(await announceUntoldBrokenAutomations()).toBe(1);
+    expect(h.toUser.map((n) => n.sourceId)).toEqual([fine]);
   });
 });

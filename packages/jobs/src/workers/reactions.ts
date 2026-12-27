@@ -37,6 +37,7 @@
  * per move, the target's own compare-and-set door as the `system`), not the
  * registry.
  */
+import type PgBoss from "pg-boss";
 import {
   and,
   db,
@@ -89,6 +90,7 @@ import {
   type ReactionEffectOutcome,
   type ReactionJobAttempt,
 } from "../utils/reaction-effects.js";
+import { podActsOn } from "../utils/outside-facts.js";
 import { isNamedInARoom, namedItemOf } from "../utils/rooms-naming.js";
 
 const logger = createLogger({ module: "reactions" });
@@ -147,6 +149,8 @@ export interface ReactionsJobResult {
   applied: number;
   proposed: number;
   skipped: number;
+  /** The effects this process could not run: their rules are not done. */
+  unavailable?: string[];
 }
 
 /** What happened, and when its row was written (the database's clock). */
@@ -300,7 +304,9 @@ async function readFact(eventId: string): Promise<HeardTrigger | null> {
     ...(observationTrustClass(owed.payload.trust) === "asserted"
       ? { unverified: true as const }
       : {}),
-    ...(owed.payload.podActs ? { podActs: true as const } : {}),
+    ...(actedOnByPod(owed.type, owed.payload)
+      ? { podActs: true as const }
+      : {}),
     ...(isObservationFactType(owed.type)
       ? {
           outside: {
@@ -318,6 +324,23 @@ async function readFact(eventId: string): Promise<HeardTrigger | null> {
   };
   return { t, at: occurredAt };
 }
+
+/**
+ * The stamp the writer put on an outside fact, else the judgement it would have
+ * made: a fact owed by the previous release carries none. A fact of this one
+ * with no stamp was judged by the same function, so asking again changes
+ * nothing. Goes with `PREVIOUS_RELEASE_QUEUES` (previous-release.ts).
+ */
+const actedOnByPod = (
+  type: string,
+  fact: {
+    podActs?: true;
+    trust?: string | null;
+    data?: Record<string, unknown>;
+  }
+): boolean =>
+  isObservationFactType(type) &&
+  (fact.podActs === true || podActsOn(type, fact.data, fact.trust));
 
 const subjectOf = (t: ReactionTrigger) => `${t.subjectType}:${t.subjectId}`;
 /** What happened, for the log: a move's status, a fact's type. */
@@ -466,6 +489,9 @@ export async function handleReactions(
       depth: (t.cause?.depth ?? 0) + 1,
       workspaceId: t.workspaceId ?? null,
     });
+  const notRun = (effect: string) => {
+    result.unavailable = [...(result.unavailable ?? []), effect];
+  };
   // One rule's failure is its own: the others act, then the job fails so the
   // failed one is tried again (what already acted finds nothing to do).
   let failure: unknown = null;
@@ -473,6 +499,7 @@ export async function handleReactions(
     const effect = reactionEffectOf(reaction.do.effect);
     if (!effect) {
       // Nothing can be planned without its door.
+      if (reaction.enabled) notRun(reaction.do.effect);
       unplanned(
         reaction,
         "effect_unavailable",
@@ -482,6 +509,7 @@ export async function handleReactions(
     }
     if (isReactionFact(t) && !effect.planFact) {
       // A move's effect reads a move's statuses: a fact has none.
+      if (reaction.enabled) notRun(reaction.do.effect);
       unplanned(
         reaction,
         "effect_unavailable",
@@ -632,6 +660,30 @@ export async function handleReactions(
 }
 
 /**
+ * THE queue's handler. A rule whose effect this process does not hold fails
+ * the job, once every other rule has acted: it is retried until the effect is
+ * there, and one that never is ends as a failed job. Finished, the reaction
+ * would be lost with one line in the log.
+ */
+export async function workReactionsJob(
+  job: Pick<
+    PgBoss.JobWithMetadata<ReactionsJobData>,
+    "data" | "retryCount" | "retryLimit"
+  >
+): Promise<ReactionsJobResult> {
+  const result = await handleReactions((job.data ?? {}) as ReactionsJobData, {
+    retryCount: job.retryCount,
+    retryLimit: job.retryLimit,
+  });
+  if (result.unavailable) {
+    throw new Error(
+      `reactions: no effect registered for ${result.unavailable.join(", ")}`
+    );
+  }
+  return result;
+}
+
+/**
  * Does some rule listen to this move? The built-ins are matched exactly (their
  * WHEN is static); a declared rule by its subject type (a source listing `"*"`
  * hears every move). A move no rule hears queues no job: the retire rules
@@ -669,7 +721,7 @@ const factOf = (payload: {
   action: string;
   origin?: "sync" | "merge";
   observationType?: string;
-  observationContext?: { podActs?: true };
+  observationContext?: { podActs?: true; trust?: string | null };
   data?: Record<string, unknown>;
 }) => ({
   // An outside fact names its own type (`SideEffectPayload.observationType`).
@@ -677,7 +729,14 @@ const factOf = (payload: {
     payload.observationType ??
     `${payload.subjectType}.${payload.action}.completed`,
   origin: payload.origin,
-  podActs: payload.observationContext?.podActs,
+  podActs:
+    payload.observationType !== undefined &&
+    actedOnByPod(payload.observationType, {
+      ...payload.observationContext,
+      data: payload.data,
+    })
+      ? (true as const)
+      : undefined,
   data: payload.data,
 });
 
@@ -731,6 +790,19 @@ function isHeardFact(
   );
 }
 
+/** THE one job of a fact: a second send of the same fact is no second job. */
+export async function queueFactReactions(
+  eventId: string,
+  boss: Pick<ReturnType<typeof getBoss>, "send">,
+  afterSeconds = 0
+): Promise<void> {
+  await boss.send(REACTIONS_QUEUE, { eventId } satisfies ReactionsJobData, {
+    singletonKey: `reaction:fact:${eventId}`,
+    singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
+    ...(afterSeconds > 0 ? { startAfter: afterSeconds } : {}),
+  });
+}
+
 /**
  * Every move, and every durable fact (R4), some rule listens to: sent to the
  * queue (off the emit path), where the job decides. A redelivered move or
@@ -749,12 +821,11 @@ export const reactionsReactor: Reactor = {
       const eventId = payload.eventId!;
       const whens = builtInFactWhens(factOf(payload));
       if (!(await someRuleHasWork(payload, whens))) return;
-      const after = Math.max(0, ...whens.map((w) => w.afterSeconds ?? 0));
-      await boss.send(REACTIONS_QUEUE, { eventId } satisfies ReactionsJobData, {
-        singletonKey: `reaction:fact:${eventId}`,
-        singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
-        ...(after > 0 ? { startAfter: after } : {}),
-      });
+      await queueFactReactions(
+        eventId,
+        boss,
+        Math.max(0, ...whens.map((w) => w.afterSeconds ?? 0))
+      );
       return;
     }
     // The move's own id (the outbox key; the event row's id is the same).

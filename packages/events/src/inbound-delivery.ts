@@ -29,6 +29,7 @@ import {
   type InboundDeliverySource,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { HOUR_MS } from "@synap-core/types/time";
 import { fanOutSideEffects, type SideEffectPayload } from "./side-effects.js";
 
 const logger = createLogger({ module: "inbound-delivery" });
@@ -252,7 +253,13 @@ export async function dispatchInboundDelivery(id: string): Promise<boolean> {
   }
 }
 
-/** The sweeper: deliver every owed delivery whose backoff has lapsed. */
+/** The last prune: no index serves it, so it reads the whole table. */
+let prunedAt: number | null = null;
+
+/**
+ * The sweeper: deliver every owed delivery whose backoff has lapsed, and once
+ * an hour (from the process's first pass) drop the rows past their retention.
+ */
 export async function dispatchDueInboundDeliveries(
   limit = 100
 ): Promise<{ due: number; delivered: number; pruned: number }> {
@@ -261,6 +268,11 @@ export async function dispatchDueInboundDeliveries(
   for (const id of due) {
     if (await dispatchInboundDelivery(id)) delivered++;
   }
-  const pruned = await pruneInboundDeliveries(db);
+  const now = Date.now();
+  let pruned = 0;
+  if (prunedAt === null || now - prunedAt >= HOUR_MS) {
+    prunedAt = now;
+    pruned = await pruneInboundDeliveries(db);
+  }
   return { due: due.length, delivered, pruned };
 }

@@ -441,6 +441,12 @@ services:
     restart: "no"
     environment:
       <<: *backend-env
+      # The API only: it runs BESIDE the older backend on the same job queues.
+      # With its own workers and dispatcher the two would share the work: the
+      # canary would queue jobs only the new version understands (the older one
+      # takes them, finds no rule and calls them done) and delete the queues the
+      # older one still sends to.
+      SYNAP_PROCESS_ROLE: api
       DATABASE_URL: postgresql://synap:${POSTGRES_PASSWORD}@postgres:5432/synap?application_name=backend-canary
       # The canary only has to boot and pass a health check, but it runs
       # BESIDE the production backend on the same Postgres. With the shared

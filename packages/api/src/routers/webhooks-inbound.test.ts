@@ -1130,12 +1130,20 @@ describe("mailgun inbound webhook", () => {
     expect((await postMailgun(MG_TOKEN, withFile())).status).toBe(500);
     expect(objects.size).toBe(0);
 
-    storeResult = { id: "row-1", duplicate: false };
-    uploadFails = true;
-    recordInboundDelivery.mockClear();
-    expect((await postMailgun(MG_TOKEN, withFile())).status).toBe(500);
-    expect(recordInboundDelivery).not.toHaveBeenCalled();
     expect(recordInboundMessageMock).not.toHaveBeenCalled();
+  });
+
+  // The revert that turns it red: answer 500 when the files cannot be staged.
+  it("with the object storage down the email's text is recorded, its files said to have failed", async () => {
+    uploadFails = true;
+    expect((await postMailgun(MG_TOKEN, withFile())).status).toBe(200);
+    expect(recordInboundMessageMock).toHaveBeenCalledTimes(1);
+    expect(holdMailgunAttachmentsMock).toHaveBeenCalledTimes(1);
+    expect(holdMailgunAttachmentsMock.mock.calls[0]![0]).toMatchObject({
+      messageId: "msg-row-1",
+      collected: { files: [], overCap: 0 },
+      notKept: [{ name: "a.txt", type: expect.stringContaining("text/plain") }],
+    });
   });
 
   it("a duplicate delivery acts once and keeps no second copy of the files", async () => {

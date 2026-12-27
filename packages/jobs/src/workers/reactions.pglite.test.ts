@@ -68,6 +68,7 @@ import {
   handleReactions,
   queueReceiptReactions,
   reactionsReactor,
+  workReactionsJob,
 } from "./reactions.js";
 import {
   pauseSessionEffect,
@@ -284,6 +285,34 @@ describe("the reactor", () => {
       "builtin:room-follows-outcome",
       MOOT_SLOT_PROPOSALS_REACTION_ID,
     ]);
+  });
+
+  // The revert that turns it red: read `podActs` alone in `actedOnByPod`.
+  it("an outside fact the previous release owed, with no `podActs` stamp, is heard when the pod would act on it", () => {
+    const heard = (
+      observationType: string,
+      trust: string,
+      data: Record<string, unknown> = {}
+    ) =>
+      reactionsReactor.match!({
+        subjectType: "observation",
+        action: "observed",
+        subjectId: "o1",
+        userId: "u1",
+        eventId: "f-1",
+        durable: true,
+        owedDelivery: "full",
+        observationType,
+        observationContext: { trust },
+        data: { trust, ...data },
+      } as never);
+    expect(heard("dev.pr_merged", "keyed")).toBe(true);
+    expect(heard("dev.pr_closed", "keyed")).toBe(true);
+    // A finished run counts when the pod, or a producer's key, reported it.
+    expect(heard("ci.finished", "keyed", { producerKey: true })).toBe(true);
+    expect(heard("ci.finished", "keyed")).toBe(false);
+    // Automations alone hear the rest.
+    expect(heard("dev.commit", "keyed")).toBe(false);
   });
 
   it("a thing's own close queues a job (recurring items); a role's close or a move between closed options does not", () => {
@@ -807,6 +836,31 @@ describe("the guards, end to end (a stubbed effect plans on purpose)", () => {
         }),
       ])
     );
+  });
+
+  // The revert that turns it red: return `result` without the throw in
+  // `workReactionsJob`.
+  it("a rule whose effect is not registered fails its job, and acts once it is", async () => {
+    resetReactionEffectsForTests();
+    let on = false;
+    registerReactionSource({
+      id: "test",
+      subjectTypes: ["playbook_run"],
+      list: async () => [rule("api-side", { order: 99 })],
+    });
+    registerReactionStateSource(async () => new Map([["api-side", on]]));
+    const t = await park(await run(await session([])));
+    const data = { transitionId: t.transitionId };
+    // Paused, the rule has nothing to do: its missing effect fails nothing.
+    await workReactionsJob({ data, retryCount: 0, retryLimit: 9 });
+    on = true;
+    await expect(
+      workReactionsJob({ data, retryCount: 1, retryLimit: 9 })
+    ).rejects.toThrow("no effect registered for");
+    stub(async () => [target("e9", "x")]);
+    expect(
+      await workReactionsJob({ data, retryCount: 2, retryLimit: 9 })
+    ).toMatchObject({ applied: 1 });
   });
 
   it("a write that throws is logged and fails the job (retried), after the others ran", async () => {

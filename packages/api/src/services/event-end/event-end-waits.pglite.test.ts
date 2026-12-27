@@ -7,7 +7,8 @@
  * Negative controls: drop `armSubjectEnd` from `insertFocusSessionRow` and the
  * first case goes red; drop the `endDate` comparison in `eventEndWaitEffect`
  * and "an end that moved later" does; drop the `fired` state in
- * `coverEventEndWaits` and "taken back out of post" does.
+ * `coverEventEndWaits` and "taken back out of post" does; drop its
+ * `alreadyFired` check and "the previous release handled" does.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -197,6 +198,22 @@ describe("an event's end moves the session bound to it", () => {
       s,
     ]);
     expect((await coverEventEndWaits(at(2 * HOUR))).armed).toBe(0);
+  });
+
+  it("an end the previous release handled is not handled again; one moved to a later date is", async () => {
+    const e = await event(at(HOUR));
+    await session(e);
+    // As an update finds it: the old stamp and no Wait.
+    await q("delete from waits");
+    await q(
+      `update entities set system_data = '{"eventEndFired": true}'::jsonb where id = $1`,
+      [e]
+    );
+    expect((await coverEventEndWaits(at(2 * HOUR))).armed).toBe(0);
+    expect(await waitsOf(e)).toEqual([]);
+
+    await moveEnd(e, at(3 * HOUR));
+    expect((await coverEventEndWaits(at(2 * HOUR))).armed).toBe(1);
   });
 
   it("no active session: the end passes; a move that fails is tried again", async () => {
