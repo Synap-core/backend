@@ -196,7 +196,7 @@ export const en = {
   "delivery.waiting.over":
     "More than {n} events are waiting, the oldest for {age}",
   "delivery.gaveUp":
-    "{n, plural, one {# event was given up on and will not be tried again} other {# events were given up on and will not be tried again}}",
+    "{n, plural, one {# event was given up on and won’t be tried again on its own} other {# events were given up on and won’t be tried again on their own}}",
   "delivery.unknown":
     "We couldn’t check whether everything was handled on time",
   "delivery.failed": "Couldn’t check whether everything was handled on time.",
@@ -478,7 +478,7 @@ export const fr: Catalog<typeof en> = {
   "delivery.waiting.over":
     "Plus de {n} événements attendent, le plus ancien depuis {age}",
   "delivery.gaveUp":
-    "{n, plural, one {# événement a été abandonné et ne sera pas réessayé} other {# événements ont été abandonnés et ne seront pas réessayés}}",
+    "{n, plural, one {# événement a été abandonné et ne sera pas réessayé automatiquement} other {# événements ont été abandonnés et ne seront pas réessayés automatiquement}}",
   "delivery.unknown": "Impossible de vérifier que tout a été traité à temps",
   "delivery.failed": "Impossible de vérifier que tout a été traité à temps.",
   "delivery.older":
