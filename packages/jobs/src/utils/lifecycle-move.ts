@@ -252,6 +252,8 @@ export async function moveStatusFromAutomation(input: {
     focusSessionId?: string | null;
     /** The authoring agent: the ladder judges it. */
     actorAgentUserId?: string | null;
+    /** The automation asks first (`automationAsksFirst`): its writes propose even for its owner. */
+    asksFirstWrites?: boolean;
   };
   stepRunId?: string;
   nodeId?: string;

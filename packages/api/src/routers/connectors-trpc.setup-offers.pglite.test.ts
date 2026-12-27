@@ -492,7 +492,11 @@ describe("applySetupOffers, results per door", () => {
     const calls: unknown[] = [];
     const out = await applySetupOffers(
       ctx,
-      { toolId: TOOL, offers: [{ kind: "package", slug: "pr-digest" }] },
+      {
+        toolId: TOOL,
+        workspaceId: "11111111-1111-4111-8111-111111111111",
+        offers: [{ kind: "package", slug: "pr-digest" }],
+      },
       doors({
         installPackage: async (i) => {
           calls.push(i);
@@ -500,7 +504,13 @@ describe("applySetupOffers, results per door", () => {
         },
       })
     );
-    expect(calls).toEqual([{ kind: "automation", slug: "pr-digest" }]);
+    expect(calls).toEqual([
+      {
+        kind: "automation",
+        slug: "pr-digest",
+        workspaceId: "11111111-1111-4111-8111-111111111111",
+      },
+    ]);
     expect((out as { results: unknown[] }).results[0]).toMatchObject({
       status: "proposed",
       proposalId: "p2",
@@ -639,18 +649,36 @@ describe("connectors.applySetupOffers, the stamp the doors write", () => {
   });
 
   it("stamps a playbook through the playbook's own field, keeping its other governance keys", async () => {
+    // A playbook is edited by a member of its space: `playbooks.update` refuses
+    // a pod-wide row (no owner given to `assertWorkspaceWrite`), so it lives in one.
+    const ws = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings, created_at, updated_at)
+       values ($1, 'Offers space', $2, '{}'::jsonb, now(), now())`,
+      [ws, MEMBER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values ($1, $2, $3, 'owner')`,
+      [randomUUID(), ws, MEMBER]
+    );
     const id = randomUUID();
     await q(
-      `insert into playbooks (id, name, status, tools, created_by, metadata)
-       values ($1,'Merge helper','draft',$2::jsonb,$3,$4::jsonb)`,
+      `insert into playbooks (id, name, status, tools, created_by, workspace_id, metadata)
+       values ($1,'Merge helper','draft',$2::jsonb,$3,$4,$5::jsonb)`,
       [
         id,
         JSON.stringify(["gh_merge"]),
         MEMBER,
+        ws,
         JSON.stringify({ governance: { other: 1 } }),
       ]
     );
-    await apply([{ kind: "playbook", id }]);
+    const out = await apply([{ kind: "playbook", id }]);
+    expect(out.results[0]).toMatchObject({
+      status: "applied",
+      writesApplied: true,
+    });
     expect(await metaOf("playbooks", id)).toMatchObject({
       governance: { other: 1, forceProposeWrites: true },
     });

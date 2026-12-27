@@ -1724,10 +1724,12 @@ export const connectorsRouter = router({
             proposalId: out.proposalId,
           };
         },
-        installPackage: ({ kind, slug }) =>
-          marketplaceRouter
-            .createCaller(ctx)
-            .install({ kind: kind as never, slug }) as Promise<{
+        installPackage: ({ kind, slug, workspaceId }) =>
+          marketplaceRouter.createCaller(ctx).install({
+            kind: kind as never,
+            slug,
+            ...(workspaceId ? { workspaceId } : {}),
+          }) as Promise<{
             status: string;
             proposalId?: string;
           }>,
