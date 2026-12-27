@@ -62,6 +62,7 @@ const read = (f: string) =>
 const FILE = "0570_perf_report.sql";
 const MIGRATION = read(FILE);
 const BASELINE = read("0000_baseline_schema.sql");
+const M0589 = read("0589_perf_intervals_lifetime_totals.sql");
 
 const T0 = new Date("2026-12-22T10:00:00Z");
 const at = (n: number) => new Date(T0.getTime() + n * PERF_INTERVAL_MS);
@@ -169,6 +170,8 @@ describe("0570 statement snapshots", () => {
       totalExecMs: 420,
       totalPlanMs: 10,
       totalCalls: 23,
+      measuredIntervals: 1,
+      unavailableIntervals: 0,
     });
     expect(report.statements.top).toEqual([
       {
@@ -356,6 +359,69 @@ describe("0570 statement snapshots", () => {
     expect(report.statements.totalExecMs).toBeNull();
     expect(report.statements.totalCalls).toBeNull();
     expect(report.statements.top).toEqual([]);
+  });
+});
+
+describe("0589 intervals that hold lifetime totals", () => {
+  it("are left out of totals and top statements, counted with a reason, and nothing is deleted", async () => {
+    const interval = async (
+      n: number,
+      execMs: number,
+      resetStatements: number
+    ) => {
+      const { rows } = await pg.query<{ id: string }>(
+        `INSERT INTO perf_intervals (started_at, ended_at, status, total_exec_ms, total_plan_ms, total_calls, statements, reset_statements)
+         VALUES ($1, $2, 'measured', $3, 0, 1, 100, $4) RETURNING id`,
+        [at(n - 1), at(n), execMs, resetStatements]
+      );
+      await pg.query(
+        `INSERT INTO perf_interval_statements (interval_id, queryid, calls, exec_ms, plan_ms) VALUES ($1, '7', 1, $2, 0)`,
+        [rows[0]!.id, execMs]
+      );
+    };
+    // A faulty run: two touching intervals, the second exactly at the mark.
+    await interval(1, 9_000_000, 99);
+    await interval(2, 8_000_000, 80);
+    await interval(3, 100, 6); // the most a good one restarted
+    // A lone reset (a real one): everything restarts, once. It stays.
+    await interval(5, 50, 100);
+    // Just under the mark, touching each other: they stay.
+    await interval(7, 30, 79);
+    await interval(8, 20, 79);
+
+    await pg.exec(M0589);
+    await pg.exec(M0589);
+
+    const report = await readPerfReport(
+      db,
+      { since: at(0), until: at(3) },
+      async () => new Map()
+    );
+    expect(report.statements.totalExecMs).toBe(100);
+    expect(report.statements.top.map((s) => s.execMs)).toEqual([100]);
+    expect(report.statements.measuredIntervals).toBe(1);
+    expect(report.statements.unavailableIntervals).toBe(2);
+    expect(report.statements.reason).toMatch(/lifetime totals/);
+
+    const next = await readPerfReport(
+      db,
+      { since: at(3), until: at(6) },
+      async () => new Map()
+    );
+    expect(next.statements.totalExecMs).toBe(50);
+    expect(next.statements.previous.measuredIntervals).toBe(1);
+    expect(next.statements.previous.unavailableIntervals).toBe(2);
+
+    const under = await readPerfReport(
+      db,
+      { since: at(6), until: at(8) },
+      async () => new Map()
+    );
+    expect(under.statements.totalExecMs).toBe(50);
+    const { rows } = await pg.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM perf_interval_statements`
+    );
+    expect(rows[0]!.n).toBe(6);
   });
 });
 
