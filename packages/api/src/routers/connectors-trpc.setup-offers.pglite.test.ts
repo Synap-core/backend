@@ -508,3 +508,151 @@ describe("applySetupOffers, results per door", () => {
     });
   });
 });
+
+describe("applySetupOffers, what its writes do (founder, 27 Dec 2026)", () => {
+  const ctx = { authenticated: true, userId: MEMBER } as unknown as Context;
+  const seen: Array<{ id: string; mode: string | null }> = [];
+  const doors = (): SetupOfferDoors => ({
+    activateAutomation: async (id, mode) => {
+      seen.push({ id, mode });
+      return { status: "activated" };
+    },
+    activatePlaybook: async (id, mode) => {
+      seen.push({ id, mode });
+      return { status: "applied" };
+    },
+    installPackage: async () => ({ status: "installed" }),
+  });
+  beforeEach(() => {
+    seen.length = 0;
+  });
+
+  it("a write offer asks first by default, and `auto` is the person's choice", async () => {
+    const asks = await automation("Merges", "draft", "gh_merge");
+    const free = await automation("Merges 2", "draft", "gh_merge");
+    const out = (await applySetupOffers(
+      ctx,
+      {
+        toolId: TOOL,
+        offers: [
+          { kind: "automation", id: asks },
+          { kind: "automation", id: free, writes: "auto" },
+        ],
+      },
+      doors()
+    )) as { results: unknown[] };
+    expect(seen).toEqual([
+      { id: asks, mode: "ask_first" },
+      { id: free, mode: "auto" },
+    ]);
+    expect(out.results).toEqual([
+      expect.objectContaining({
+        id: asks,
+        writes: "ask_first",
+        writesApplied: true,
+      }),
+      expect.objectContaining({
+        id: free,
+        writes: "auto",
+        writesApplied: true,
+      }),
+    ]);
+  });
+
+  it("a read-only offer ignores the mode: nothing is stamped", async () => {
+    const id = await automation("Reads only", "draft", "gh_get");
+    const out = (await applySetupOffers(
+      ctx,
+      {
+        toolId: TOOL,
+        offers: [{ kind: "automation", id, writes: "ask_first" }],
+      },
+      doors()
+    )) as { results: Array<Record<string, unknown>> };
+    expect(seen).toEqual([{ id, mode: null }]);
+    expect(out.results[0]).toMatchObject({
+      readOnly: true,
+      writesApplied: true,
+    });
+    expect(out.results[0]).not.toHaveProperty("writes");
+  });
+
+  it("a package never claims a mode it could not apply", async () => {
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, definition)
+       values ('https://cp.test','automation','pr-digest','PR digest',$1::jsonb)`,
+      [
+        JSON.stringify({
+          dependencies: [
+            { kind: "capability", slug: "gh", relation: "require" },
+          ],
+        }),
+      ]
+    );
+    const out = (await applySetupOffers(
+      ctx,
+      { toolId: TOOL, offers: [{ kind: "package", slug: "pr-digest" }] },
+      doors()
+    )) as { results: unknown[] };
+    expect(out.results[0]).toMatchObject({
+      writes: "ask_first",
+      writesApplied: false,
+      status: "applied",
+    });
+  });
+});
+
+describe("connectors.applySetupOffers, the stamp the doors write", () => {
+  const apply = (offersIn: unknown[]) =>
+    connectorsRouter
+      .createCaller({
+        authenticated: true,
+        userId: MEMBER,
+      } as unknown as Context)
+      .applySetupOffers({ toolId: TOOL, offers: offersIn as never });
+  const metaOf = async (table: string, id: string) =>
+    (
+      (await q(`select metadata from ${table} where id = $1`, [id])) as {
+        rows: Array<{ metadata: Record<string, unknown> | null }>;
+      }
+    ).rows[0]?.metadata ?? {};
+
+  it("stamps an automation that writes, before it is on; `auto` clears it", async () => {
+    const asks = await automation("Merges", "draft", "gh_merge");
+    const free = await automation("Merges 2", "draft", "gh_merge");
+    await apply([
+      { kind: "automation", id: asks },
+      { kind: "automation", id: free, writes: "auto" },
+    ]);
+    expect(await metaOf("automations", asks)).toMatchObject({
+      governance: { forceProposeWrites: true },
+    });
+    expect(await metaOf("automations", free)).toMatchObject({
+      governance: { forceProposeWrites: false },
+    });
+  });
+
+  it("does not stamp an automation that only reads", async () => {
+    const id = await automation("Reads only", "draft", "gh_get");
+    await apply([{ kind: "automation", id }]);
+    expect(await metaOf("automations", id)).not.toHaveProperty("governance");
+  });
+
+  it("stamps a playbook through the playbook's own field, keeping its other governance keys", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into playbooks (id, name, status, tools, created_by, metadata)
+       values ($1,'Merge helper','draft',$2::jsonb,$3,$4::jsonb)`,
+      [
+        id,
+        JSON.stringify(["gh_merge"]),
+        MEMBER,
+        JSON.stringify({ governance: { other: 1 } }),
+      ]
+    );
+    await apply([{ kind: "playbook", id }]);
+    expect(await metaOf("playbooks", id)).toMatchObject({
+      governance: { other: 1, forceProposeWrites: true },
+    });
+  });
+});

@@ -45,6 +45,13 @@ export type RunChainContext = AutomationChainHop & {
    */
   actorAgentUserId?: string | null;
   /**
+   * The automation is stamped to ask first (`metadata.governance.forceProposeWrites`,
+   * `automationAsksFirst`): its writes propose even for its owner (founder, 27 Dec
+   * 2026, session dacc0961). Set by the executor from the automation row; never
+   * from the payload.
+   */
+  asksFirstWrites?: boolean;
+  /**
    * The agent that wrote the automation (`agent_user_id`), for ATTRIBUTION
    * only (the run session's agent, a created row's provenance). Set by the
    * executor from `resolveAutomationPrincipal`; never read for governance.

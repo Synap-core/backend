@@ -61,6 +61,7 @@ import {
   capabilities,
   links,
   liveLinkWhere,
+  playbooks as playbooksTable,
   secrets,
   tools,
   workspaces,
@@ -1676,18 +1677,48 @@ export const connectorsRouter = router({
         import("./marketplace.js"),
       ]);
       const result = await applySetupOffers(ctx, input, {
-        activateAutomation: (id) =>
-          automationsRouter.createCaller(ctx).activate({ id }) as Promise<{
+        activateAutomation: async (id, mode) => {
+          const caller = automationsRouter.createCaller(ctx);
+          if (mode) {
+            // The stamp first, so no run happens unasked. Not "updated" (an
+            // agent's edit proposes): that outcome is the answer, nothing is
+            // switched on.
+            const stamped = (await caller.update({
+              id,
+              metadata: {
+                governance: { forceProposeWrites: mode === "ask_first" },
+              },
+            })) as { status: string; proposalId?: string };
+            if (stamped.status !== "updated") return stamped;
+          }
+          return (await caller.activate({ id })) as {
             status: string;
             proposalId?: string;
-          }>,
-        activatePlaybook: async (id) => {
-          const out = (await playbooksRouter
-            .createCaller(ctx)
-            .update({ id, status: "active" })) as {
-            status?: string;
-            proposalId?: string;
           };
+        },
+        activatePlaybook: async (id, mode) => {
+          let metadata: Record<string, unknown> | undefined;
+          if (mode) {
+            const [row] = await db
+              .select({ metadata: playbooksTable.metadata })
+              .from(playbooksTable)
+              .where(eq(playbooksTable.id, id))
+              .limit(1);
+            const governance =
+              (row?.metadata as { governance?: Record<string, unknown> } | null)
+                ?.governance ?? {};
+            metadata = {
+              governance: {
+                ...governance,
+                forceProposeWrites: mode === "ask_first",
+              },
+            };
+          }
+          const out = (await playbooksRouter.createCaller(ctx).update({
+            id,
+            status: "active",
+            ...(metadata ? { metadata } : {}),
+          })) as { status?: string; proposalId?: string };
           return {
             status: out.status ?? "applied",
             proposalId: out.proposalId,

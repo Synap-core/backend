@@ -207,6 +207,7 @@ export async function writeEntityFieldsGoverned(p: {
   const gate = await checkAutomationWriteOrPropose({
     ownerId,
     actorAgentUserId: automationContext.actorAgentUserId,
+    asksFirstWrites: automationContext.asksFirstWrites,
     workspaceId,
     subjectType: "entity",
     action: "update",
@@ -438,6 +439,7 @@ export async function executeOutputStep(
       const gate = await checkAutomationWriteOrPropose({
         ownerId,
         actorAgentUserId: automationContext.actorAgentUserId,
+        asksFirstWrites: automationContext.asksFirstWrites,
         workspaceId,
         subjectType: "entity",
         action: "create",
@@ -1403,6 +1405,7 @@ export async function executeOutputStep(
       const gate = await checkAutomationWriteOrPropose({
         ownerId,
         actorAgentUserId: automationContext.actorAgentUserId,
+        asksFirstWrites: automationContext.asksFirstWrites,
         workspaceId,
         subjectType: "focus_session",
         action: "update",
@@ -1619,6 +1622,7 @@ export async function executeOutputStep(
       const gate = await checkAutomationWriteOrPropose({
         ownerId,
         actorAgentUserId: automationContext.actorAgentUserId,
+        asksFirstWrites: automationContext.asksFirstWrites,
         workspaceId,
         subjectType: "focus_session",
         action: "update",
