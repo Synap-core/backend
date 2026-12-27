@@ -876,6 +876,7 @@ export {
   assertHoldWaitRefOwned,
   listHolds,
   listSubjectMoves,
+  personSetSince,
   type CurrentHold,
   type HoldFilter,
   type HoldSubjectRef,

@@ -108,7 +108,8 @@ const TRIES_WINDOW_MS = 24 * 60 * 60 * 1000;
 /**
  * What a RETRY of `sourceTransitionId`'s job still has to log: `entries` minus
  * the skips an earlier try logged (same rule, target and code), or a refusal
- * would show once per try because another rule keeps failing. A `failed` row
+ * would show once per try because another rule keeps failing; and minus a skip
+ * of what this rule already did to that target. A `failed` row
  * stays one per try: it counts the attempts.
  */
 export async function withoutLoggedSkips(
@@ -122,7 +123,7 @@ export async function withoutLoggedSkips(
   if (ids.length === 0) return [...entries];
   const since = new Date(Date.now() - TRIES_WINDOW_MS);
   const rows = await readEvents(
-    { since, types: [reactionLogEventType("skipped")] },
+    { since, types: REACTION_OUTCOMES.map(reactionLogEventType) },
     (ev) =>
       db
         .select({ data: ev.c.data })
@@ -142,7 +143,13 @@ export async function withoutLoggedSkips(
     code?: unknown;
   }) => JSON.stringify([e.reactionId, e.target ?? null, e.code]);
   const logged = new Set(rows.map((r) => keyOf(r.data ?? {})));
-  return entries.filter((e) => !said(e) || !logged.has(keyOf(e)));
+  return entries.filter(
+    (e) =>
+      !said(e) ||
+      ![e.code, "applied", "proposed"].some((code) =>
+        logged.has(keyOf({ ...e, code }))
+      )
+  );
 }
 
 /** One logged outcome, as a reader sees it (newest first). */

@@ -919,6 +919,54 @@ describe("one step per fact", () => {
   });
 });
 
+describe("a person's later word on the step wins", () => {
+  /** RED when `personSetSince` does not read the stage ledger. */
+  it("they sent it back after the outcome was met: a late retry does not move it on again", async () => {
+    const id = await runAt({ stage: "build", outputs: [spec()] });
+    await deliver(id);
+    expect((await sessionOf(id)).current_stage).toBe("review");
+    await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      currentStage: "build",
+      expectedStage: "review",
+    });
+    await react(id);
+    expect((await sessionOf(id)).current_stage).toBe("build");
+    expect((await logOf(id)).map((l) => l.data.code)).toEqual([
+      "applied",
+      "moved_meanwhile",
+    ]);
+  });
+
+  /** RED when the ledger entry does not say `bySystem`. */
+  it("a step that came by itself after the outcome was met is nobody's word", async () => {
+    const id = await runAt({
+      stage: "build",
+      outputs: [
+        spec(),
+        {
+          kind: "document",
+          label: "Notes",
+          status: "pending",
+          claimedDone: true,
+          ref: { url: "https://example.com/notes" },
+        },
+      ],
+      stages: [
+        ...STAGES.slice(0, 2),
+        { key: "after", name: "After" },
+        STAGES[2]!,
+      ],
+    });
+    // Both outcomes met at once: the first job enters Review by itself, the
+    // second, about Review's own outcome, goes on.
+    await deliver(id);
+    await react(id);
+    expect((await sessionOf(id)).current_stage).toBe("after");
+  });
+});
+
 describe("the plan and the write: the write re-checks", () => {
   it("a session paused, or closed, between the plan and the write is not moved", async () => {
     for (const to of ["paused", "closed"] as const) {

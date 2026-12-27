@@ -378,6 +378,13 @@ export async function advanceSessionStage(
     userId,
     agentUserId: input.agentUserId ?? null,
     via: "advance" as const,
+    ...(input.bySystem
+      ? {
+          bySystem: {
+            transitionId: input.bySystem.cause?.transitionId ?? null,
+          },
+        }
+      : {}),
   };
   const stageChangedData = {
     sessionId: session.id,

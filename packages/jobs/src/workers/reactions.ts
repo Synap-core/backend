@@ -44,6 +44,7 @@ import {
   eventOutbox,
   events,
   lifecycleTransitionOutbox,
+  personSetSince,
   proposals,
   recordReactionOutcomes,
   withoutLoggedSkips,
@@ -63,6 +64,7 @@ import {
   someDeclaredRuleHears,
   factReactionMatches,
   isReactableFactType,
+  isPlannedMove,
   isReactionFact,
   listReactions,
   listenedFactTypes,
@@ -131,12 +133,21 @@ export interface ReactionsJobResult {
   skipped: number;
 }
 
+/** What happened, and when its row was written (the database's clock). */
+interface HeardTrigger {
+  t: ReactionTrigger;
+  at: string;
+}
+
 /** The move, read off the transition log by its id. */
 async function readTransition(
   transitionId: string
-): Promise<AnyTransitionPayload | null> {
+): Promise<HeardTrigger | null> {
   const [row] = await db
-    .select({ transition: lifecycleTransitionOutbox.transition })
+    .select({
+      transition: lifecycleTransitionOutbox.transition,
+      createdAt: lifecycleTransitionOutbox.createdAt,
+    })
     .from(lifecycleTransitionOutbox)
     .where(eq(lifecycleTransitionOutbox.transitionId, transitionId))
     .limit(1);
@@ -146,13 +157,15 @@ async function readTransition(
       ? JSON.parse(row.transition)
       : row.transition
   ) as AnyTransitionPayload;
-  return t && typeof t.to === "string" ? t : null;
+  return t && typeof t.to === "string"
+    ? { t, at: new Date(row.createdAt).toISOString() }
+    : null;
 }
 
 /** A receipt born `auto_approved`, read as the move it stands for. */
 async function readBornReceipt(
   proposalId: string
-): Promise<AnyTransitionPayload | null> {
+): Promise<HeardTrigger | null> {
   const [row] = await db
     .select({
       id: proposals.id,
@@ -170,7 +183,8 @@ async function readBornReceipt(
     .from(proposals)
     .where(eq(proposals.id, proposalId))
     .limit(1);
-  return row ? bornReceiptTransition(row) : null;
+  const t = row ? bornReceiptTransition(row) : null;
+  return t ? { t, at: t.recordedAt } : null;
 }
 
 /**
@@ -180,7 +194,7 @@ async function readBornReceipt(
  * either is gone, when it was never delivered, or when its type is not one
  * a rule may listen to (`isReactableFactType`).
  */
-async function readFact(eventId: string): Promise<ReactionFact | null> {
+async function readFact(eventId: string): Promise<HeardTrigger | null> {
   const [owed] = await db
     .select({
       createdAt: eventOutbox.createdAt,
@@ -220,7 +234,8 @@ async function readFact(eventId: string): Promise<ReactionFact | null> {
     .where(and(eq(events.id, eventId), eq(events.timestamp, owed.createdAt)))
     .limit(1);
   if (!row || row.type !== owed.type) return null;
-  return {
+  const occurredAt = new Date(row.timestamp).toISOString();
+  const t: ReactionFact = {
     kind: "fact",
     transitionId: eventId,
     type: row.type,
@@ -230,13 +245,14 @@ async function readFact(eventId: string): Promise<ReactionFact | null> {
     workspaceId: row.workspaceId ?? null,
     sessionId: row.sessionId ?? null,
     agentUserId: row.agentUserId ?? null,
-    occurredAt: new Date(row.timestamp).toISOString(),
+    occurredAt,
     ...(owed.cause ? { cause: owed.cause } : {}),
     data:
       row.data && typeof row.data === "object"
         ? (row.data as Record<string, unknown>)
         : {},
   };
+  return { t, at: occurredAt };
 }
 
 const subjectOf = (t: ReactionTrigger) => `${t.subjectType}:${t.subjectId}`;
@@ -280,6 +296,24 @@ function logEntry(
   };
 }
 
+/**
+ * A PERSON'S LATER MOVE WINS. The job may run long after its fact (an hour of
+ * retries), and its plan reads the target as it stands now: when a person set
+ * what the plan read after the fact happened, the rule is overtaken, for good.
+ * An agent's or the system's later move is no such word: the plan acts on it.
+ */
+async function overtakenByAPerson(
+  since: string,
+  write: PlannedWrite
+): Promise<boolean> {
+  if (!isPlannedMove(write) || write.expectedFrom === null) return false;
+  return personSetSince(db, {
+    ...write.target,
+    value: write.expectedFrom,
+    since,
+  });
+}
+
 /** Apply (or propose) one decided write; never throws for a refusal. */
 async function applyOne(
   t: ReactionTrigger,
@@ -318,14 +352,15 @@ export async function handleReactions(
   attempt?: ReactionJobAttempt
 ): Promise<ReactionsJobResult> {
   const result: ReactionsJobResult = { applied: 0, proposed: 0, skipped: 0 };
-  const t: ReactionTrigger | null = data.eventId
+  const heard: HeardTrigger | null = data.eventId
     ? await readFact(data.eventId)
     : data.bornProposalId
       ? await readBornReceipt(data.bornProposalId)
       : data.transitionId
         ? await readTransition(data.transitionId)
         : null;
-  if (!t) return result;
+  if (!heard) return result;
+  const { t } = heard;
   const all = await listReactions();
   const matching = all.filter((r) =>
     isReactionFact(t) ? factReactionMatches(r, t) : reactionMatches(r, t)
@@ -400,7 +435,12 @@ export async function handleReactions(
   let failure: unknown = null;
   for (const d of decided) {
     try {
-      const out = await applyOne(t, d, attempt);
+      const out = (await overtakenByAPerson(heard.at, d.write))
+        ? {
+            status: "moved_meanwhile" as const,
+            detail: `a person set it to ${d.write.expectedFrom} after this happened`,
+          }
+        : await applyOne(t, d, attempt);
       switch (out.status) {
         case "applied":
           result.applied++;

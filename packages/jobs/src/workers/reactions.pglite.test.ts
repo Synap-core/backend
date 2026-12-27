@@ -575,6 +575,64 @@ describe("the guards, end to end (a stubbed effect plans on purpose)", () => {
     );
   });
 
+  /**
+   * RED for the person when `overtakenByAPerson` answers false; RED for the
+   * others when it takes any later move as a person's.
+   */
+  it.each([
+    ["a person", "human", null, null, 0],
+    ["a person's approval of an agent's move", "agent", "u1", null, 0],
+    ["an agent", "agent", null, null, 1],
+    ["the system", "system", null, null, 1],
+    ["a rule acting in the person's name", "human", null, { by: "rule" }, 1],
+  ])(
+    "what the plan reads was set after the fact by %s",
+    async (_who, actorKind, approvedBy, cause, applied) => {
+      registerReactionSource({
+        id: "test",
+        subjectTypes: ["playbook_run"],
+        list: async () => [rule("moves")],
+      });
+      const thing = randomUUID();
+      const effect = stub(async () => [target(thing, "shipped")]);
+      const move = (to: string, when: string) =>
+        q(
+          `insert into lifecycle_transition_outbox (transition_id, transition, created_at)
+           values ($1, $2::jsonb, now() + $3::interval)`,
+          [
+            randomUUID(),
+            JSON.stringify({
+              subjectType: "entity",
+              subjectId: thing,
+              to,
+              actorKind,
+              ...(approvedBy ? { approvedBy } : {}),
+              ...(cause ? { cause } : {}),
+            }),
+            when,
+          ]
+        );
+      const t = await park(await run(await session([])));
+      // Before the fact, or to another status than the plan reads: no matter.
+      await move("open", "-1 hour");
+      await move("shelved", "1 minute");
+      const data = { transitionId: t.transitionId };
+      expect((await handleReactions(data)).applied).toBe(1);
+
+      await move("open", "1 minute");
+      const later = await handleReactions(data);
+      expect(later.applied).toBe(applied);
+      expect(effect.applied).toHaveLength(1 + applied);
+      if (!applied) {
+        // Final: logged, the job does not fail.
+        expect((await logOf(t.transitionId)).at(-1)!.data).toMatchObject({
+          code: "moved_meanwhile",
+          detail: "a person set it to open after this happened",
+        });
+      }
+    }
+  );
+
   it("D3: a move into done is PROPOSED; an effect that cannot propose skips it, logged", async () => {
     registerReactionSource({
       id: "test",
