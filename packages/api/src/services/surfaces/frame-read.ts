@@ -1735,7 +1735,7 @@ export async function frameRead(
       ...(op === "palette.search" &&
       input.surface.kind === "cell" &&
       surface.workspaceId &&
-      (await isCommandBarCell(input.surface.typeKey, surface.cellRow ?? null))
+      (await isCommandBarCell(input.surface.typeKey, surface.cellRow))
         ? { commandBar: true }
         : {}),
     }
