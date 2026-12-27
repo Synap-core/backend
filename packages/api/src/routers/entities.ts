@@ -31,7 +31,6 @@
  */
 
 import { z } from "zod";
-import { isHttpUrl } from "@synap-core/types/navigation";
 import { router, podProcedure } from "../trpc.js";
 import {
   db,
@@ -44,6 +43,7 @@ import {
 } from "@synap/database";
 import { entities, entityExternalLinks } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
+import { ownLinkAddresses } from "../services/places/own-links.js";
 import { entityReadVisibleWhere, toApiEntity } from "./entities/helpers.js";
 import { readProcs } from "./entities/read.js";
 import { createProcs } from "./entities/create.js";
@@ -135,7 +135,7 @@ export const entitiesRouter = router({
               provider: z.string(),
               externalId: z.string(),
               createdAt: z.string(),
-              /** Where the record lives in its service: an http(s) address only. */
+              /** Where it lives in its service, from the reader's OWN connection: an http(s) address only. */
               url: z.string().optional(),
             })
           )
@@ -162,6 +162,7 @@ export const entitiesRouter = router({
       const linkRows = await db.query.entityExternalLinks.findMany({
         where: eq(entityExternalLinks.entityId, entity.id),
       });
+      const addresses = await ownLinkAddresses(linkRows, ctx.userId);
       const externalLinks = linkRows.map((l) => ({
         provider: l.provider,
         externalId: l.externalId,
@@ -169,9 +170,7 @@ export const entitiesRouter = router({
           l.createdAt instanceof Date
             ? l.createdAt.toISOString()
             : new Date(l.createdAt as unknown as string).toISOString(),
-        // Only a web address is a door: the service reported it, the pod
-        // passes it through, so a `javascript:` or `file:` value never leaves.
-        ...(isHttpUrl(l.url) ? { url: l.url } : {}),
+        ...(addresses.has(l.id) ? { url: addresses.get(l.id)! } : {}),
       }));
 
       if (!input.includeProfile) {

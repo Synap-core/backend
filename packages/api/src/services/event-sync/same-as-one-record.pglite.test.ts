@@ -390,6 +390,8 @@ const tracks = (kind = "track") =>
     `select id, title, properties from entities where type = $1 and deleted_at is null order by created_at`,
     [kind]
   );
+// The services' links. An approval also adds one of its own (provider `import`,
+// no address), so that a retry finds what it already wrote: not a service.
 const links = (entityId: string) =>
   q<{
     provider: string;
@@ -397,8 +399,8 @@ const links = (entityId: string) =>
     sync_hash: string | null;
     url: string | null;
   }>(
-    `select provider, nango_connection_id, sync_hash, url from entity_external_links where entity_id = $1 order by provider`,
-    [entityId]
+    `select provider, nango_connection_id, sync_hash, url from entity_external_links where entity_id = $1 and provider in ($2, $3) order by provider`,
+    [entityId, PROVIDER_A, PROVIDER_B]
   );
 const codeSignals = () =>
   q<{ entity_id: string; signal_value: string }>(
