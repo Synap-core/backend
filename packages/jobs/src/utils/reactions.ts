@@ -355,7 +355,10 @@ export type ReactionDo =
   | { effect: "write_closing_report" }
   /** Bind the wake Waits a run's end or a close owes (`createWait`). */
   | { effect: "wake_session_news" }
-  /** The goal the session was filed into looks again (propose, never start). */
+  /**
+   * The goal that changed, or the one the ended session was filed into, looks
+   * again (propose, never start).
+   */
   | { effect: "run_goal_loop" }
   /**
    * The goal of the approved proposal's session has its counted checks

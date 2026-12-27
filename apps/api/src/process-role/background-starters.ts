@@ -465,9 +465,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // "Nobody started this run", the self-healing card and the pod-care
       // card, go through the question kinds on built-in rules now, their
       // effects registered with the reactions' effects below: R5c.)
-      // A goal moved or its loop switched on (a run closing in it is a
-      // built-in rule): the goal proposes its next run while a required criterion is unmet.
-      api.registerGoalLoopReactor();
       // Any content save (a person's autosave, a restore, an approval): re-check
       // which embeds will not render, stamped with the revision it checked.
       api.registerDocumentDiagnosticsReactor();

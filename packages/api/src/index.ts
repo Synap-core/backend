@@ -608,11 +608,6 @@ export { recheckGoal } from "./services/tracks/goal-recheck.js";
 // Same close event, different news: the session ENDED with required criteria
 // still unmet: the words of the built-in rule's notice (R5d).
 export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";
-// The goal loop (W4): the goal moving / its loop switched on makes the goal
-// look for its next run (goal-loop-reactor.ts; a run's close is a built-in
-// rule now);
-// the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
-export { registerGoalLoopReactor } from "./services/tracks/goal-loop-reactor.js";
 // An observation's follow-ups (plan c9b5b7ac D5a): its automation trigger and
 // the pod's own sweep, run from its owed delivery (record-observation.ts).
 export { registerObservationReactors } from "./services/observations/record-observation.js";

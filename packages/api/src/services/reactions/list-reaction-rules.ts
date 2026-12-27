@@ -199,7 +199,10 @@ export function reactionDoWords(r: ReactionDeclaration): string {
     case "wake_session_news":
       return "wakes the agents waiting to hear about it";
     case "run_goal_loop":
-      return "moves its goal on, if it has one: a next run or a retry is proposed";
+      return isFactWhen(r.when) &&
+        r.when.type.every((t) => t.startsWith("track."))
+        ? "looks for what comes next: a next run or a retry is proposed"
+        : "moves its goal on, if it has one: a next run or a retry is proposed";
     case "count_goal":
       return "has its goal's checks counted again, if it has one";
     case "bind_session":

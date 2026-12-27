@@ -188,7 +188,6 @@ import { ENDED_RUN_GRADE_QUEUE } from "@synap/jobs/workers/ended-run-grade-worke
 import { completeFocusSession } from "../complete-session.js";
 import * as grading from "../grade-ended-run.js";
 import * as wakes from "../session-wake-waits.js";
-import * as goals from "../../tracks/goal-loop-reactor.js";
 import * as report from "../../session-document/closing-report.js";
 import { SESSIONS_REACTION_EFFECTS } from "../../reactions/areas/sessions.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
@@ -231,9 +230,9 @@ beforeAll(async () => {
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
   await h.client!.exec(M0502);
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = boss;
-  // Whatever hand-wired registration the four services still export, as the
+  // Whatever hand-wired registration these services still export, as the
   // boot starter would call it: a restored one is then heard here too.
-  for (const service of [grading, wakes, goals, report]) {
+  for (const service of [grading, wakes, report]) {
     for (const [name, fn] of Object.entries(service)) {
       if (/^register\w*Reactor$|^register\w*Waits$/.test(name)) {
         (fn as () => void)();
