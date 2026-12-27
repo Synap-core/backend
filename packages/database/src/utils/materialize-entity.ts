@@ -33,6 +33,7 @@ import {
   EntityRepository,
   type CreateEntityInput,
 } from "../repositories/entity-repository.js";
+import type { EchoReceipt } from "../repositories/base-repository.js";
 import type { EventRepository } from "../repositories/event-repository.js";
 import {
   extractIdentitySignals,
@@ -138,6 +139,12 @@ export interface MaterializeEntityOptions {
   dedup?: EntityDedupPolicy;
   /** When set, idempotently stamp `entity --belongs_to_project--> projectId`. */
   projectId?: string | null;
+  /**
+   * The fact its caller owes in the same transaction: a created row's `events`
+   * row is appended under it (see `EntityRepository.create`). Unused when
+   * dedup reuses a row.
+   */
+  echo?: EchoReceipt;
 }
 
 export interface MaterializeEntityOutcome {
@@ -277,7 +284,8 @@ export async function materializeEntity(
       // it was only ever missing here.
       correlationId: provenance.correlationId,
     },
-    input.userId
+    input.userId,
+    opts.echo
   );
 
   // ── Invariant 3: project-link (idempotent) ───────────────────────────────

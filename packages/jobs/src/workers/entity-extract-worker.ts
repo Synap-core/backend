@@ -11,7 +11,7 @@
  *      threshold, an item that got no score is retried, never dropped.
  *   4. Create first-class Synap entities (bookmark) via EntityRepository.
  *   5. Post highlights to the user's proactive feed channel.
- *   6. Emit side-effects and events.
+ *   6. Keep what the run read on the subscription, and owe its fact.
  *
  * A crash at any point is safe to repeat: a URL is marked handled in the
  * transaction that creates its entity, and its highlight waits in the same
@@ -27,13 +27,11 @@ import {
   db,
   eq,
   and,
-  getDb,
   materializeEntity,
   resolveImportEntityPlacement,
   EventRepository,
   ChannelRepository,
 } from "@synap/database";
-import { OperationalEventTypes } from "@synap/events";
 import { sql as dbSql } from "@synap/database";
 import { computeMessageHash } from "@synap/database";
 import {
@@ -42,7 +40,9 @@ import {
   sourceConfigs,
 } from "@synap/database/schema";
 import { createLogger, ServiceUnavailableError } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
+import { oweEvent } from "@synap/events";
+import { asDb, commitOwedWrite } from "../utils/owed-write.js";
+import { deterministicUuidV5 } from "../utils/deterministic-uuid.js";
 import { withRetry, FEED_RETRY_OPTIONS } from "@synap/shared-utils";
 import {
   changeProgress,
@@ -503,7 +503,7 @@ async function createEntityFromItem(
   workspaceId: string | undefined,
   classification: ClassificationResult | undefined,
   sourceConfigId: string,
-  database: Awaited<ReturnType<typeof getDb>>,
+  database: typeof db,
   eventRepo: EventRepository,
   targetProfileSlug: string,
   urlAsWebsite: boolean
@@ -704,8 +704,7 @@ export async function handleEntityExtract(job: {
   };
 
   try {
-    // 0. Resolve db + event repo (entity creation funnels through materializeEntity)
-    const database = await getDb();
+    // 0. Event repo (entity creation funnels through materializeEntity)
     const eventRepo = new EventRepository(dbSql);
 
     // 1. Resolve subscription and feed config
@@ -805,36 +804,29 @@ export async function handleEntityExtract(job: {
     // 6. Create entities
     for (const { item, classification } of filteredItems) {
       try {
-        const entityId = await database.transaction(async (tx) => {
+        // The record and the fact that this feed brought it, together.
+        const entityId = await commitOwedWrite(async (tx) => {
           await claimItem(tx, subscriptionId, item, classification);
-          return createEntityFromItem(
+          const id = await createEntityFromItem(
             item,
             feedConfig.feedType,
             userId,
             workspaceId,
             classification,
             configId,
-            tx as unknown as typeof database,
+            asDb(tx),
             eventRepo,
             feedConfig.targetProfileSlug,
             feedConfig.urlAsWebsite
           );
-        });
-        result.itemsCreated++;
-
-        // Emit per-entity automation trigger event (non-fatal)
-        try {
-          await eventRepo.append({
-            id: randomUUID(),
-            version: "v1",
-            type: OperationalEventTypes.FEED_NEW_ITEM.type,
+          const owed = await oweEvent(tx, {
             subjectType: "feed",
-            subjectId: entityId,
+            action: "new_item",
+            subjectId: id,
             userId,
             source: "system",
-            timestamp: new Date(),
             data: {
-              entityId,
+              entityId: id,
               feedId,
               subscriptionId,
               feedArchetype: feedConfig.feedArchetype,
@@ -844,13 +836,15 @@ export async function handleEntityExtract(job: {
               url: item.url,
               topics: classification?.topics?.map((t) => t.name) ?? [],
             },
+            // A redelivered job brings the same items: each is new once.
+            dedupeKey: `feed.new_item:${deterministicUuidV5(
+              `${subscriptionId}:${item.url.trim().toLowerCase()}`
+            )}`,
+            delivery: "log",
           });
-        } catch (evtErr) {
-          logger.debug(
-            { err: evtErr instanceof Error ? evtErr.message : "unknown" },
-            "feed.new_item event append failed (non-fatal)"
-          );
-        }
+          return { result: id, owed: [owed] };
+        });
+        result.itemsCreated++;
 
         logger.debug(
           { entityId, title: item.title.slice(0, 60) },
@@ -886,58 +880,42 @@ export async function handleEntityExtract(job: {
       );
     }
 
-    // 8. Emit side effects
+    // 8. What this run read, kept on its subscription, and the fact that says so.
     try {
-      await emitSideEffects({
-        subjectType: "feed",
-        action: "entity_extract",
-        subjectId: jobRunId,
-        userId,
-        workspaceId,
-        data: {
-          subscriptionId,
-          feedId,
-          itemsReceived: items.length,
-          itemsDeduped: result.itemsDeduped,
-          itemsClassified: result.itemsClassified,
-          itemsCreated: result.itemsCreated,
-          itemsFiltered: result.itemsFiltered,
-          durationMs: Date.now() - startTime,
-        },
+      const read = {
+        itemsReceived: items.length,
+        itemsDeduped: result.itemsDeduped,
+        itemsClassified: result.itemsClassified,
+        itemsCreated: result.itemsCreated,
+        itemsFiltered: result.itemsFiltered,
+        durationMs: Date.now() - startTime,
+      };
+      await commitOwedWrite(async (tx) => {
+        await changeProgress(tx, subscriptionId, (progress) => {
+          progress.lastRead = {
+            runId: jobRunId,
+            at: new Date().toISOString(),
+            ...read,
+          };
+        });
+        const owed = await oweEvent(tx, {
+          subjectType: "feed",
+          action: "entity_extract",
+          subjectId: jobRunId,
+          userId,
+          workspaceId,
+          data: { subscriptionId, feedId, ...read },
+          source: "system",
+          // A redelivered job is the same run.
+          dedupeKey: `feed.entity_extract:${jobRunId}`,
+          delivery: "full",
+        });
+        return { result: undefined, owed: [owed] };
       });
     } catch (err) {
-      logger.debug(
-        { err: err instanceof Error ? err.message : "unknown" },
-        "Side effects emission failed (non-fatal)"
-      );
-    }
-
-    // 9. Emit event
-    try {
-      await eventRepo.append({
-        id: randomUUID(),
-        version: "v1",
-        type: "feed.entity_extract.completed",
-        subjectType: "feed",
-        subjectId: jobRunId,
-        userId,
-        source: "system",
-        timestamp: new Date(),
-        data: {
-          subscriptionId,
-          feedId,
-          itemsReceived: items.length,
-          itemsDeduped: result.itemsDeduped,
-          itemsClassified: result.itemsClassified,
-          itemsCreated: result.itemsCreated,
-          itemsFiltered: result.itemsFiltered,
-          durationMs: Date.now() - startTime,
-        },
-      });
-    } catch (err) {
-      logger.debug(
-        { err: err instanceof Error ? err.message : "unknown" },
-        "Event append failed (non-fatal)"
+      logger.error(
+        { err, subscriptionId, runId: jobRunId },
+        "This feed run could not be recorded: its feed.entity_extract is lost"
       );
     }
 

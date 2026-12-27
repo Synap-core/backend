@@ -58,7 +58,8 @@ import {
   proposals,
   waits,
 } from "@synap/database/schema";
-import { db, setRunStatus } from "@synap/database";
+import { db, registerWaitFactDoor, setRunStatus } from "@synap/database";
+import { historyWaitFactDoor } from "@synap/database/testing/fact-doors";
 import {
   REACTION_FACT_DEDUP_SECONDS,
   REACTIONS_QUEUE,
@@ -180,6 +181,8 @@ const logOf = async (sourceTransitionId: string) =>
   ).rows;
 
 beforeAll(async () => {
+  // @synap/events is mocked whole here: its Wait door never registers.
+  registerWaitFactDoor(historyWaitFactDoor);
   for (const t of [
     events,
     focusSessions,

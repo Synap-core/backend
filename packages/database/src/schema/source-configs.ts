@@ -182,4 +182,5 @@ export const SUBSCRIPTION_PROGRESS_KEYS = [
   "failedAttempts",
   "givenUpItems",
   "fetchFailures",
+  "lastRead",
 ] as const;

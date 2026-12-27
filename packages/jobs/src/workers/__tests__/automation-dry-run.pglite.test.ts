@@ -70,7 +70,7 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    emitSideEffects: async () => {
+    oweEvent: async () => {
       h.calls.sideEffects += 1;
     },
     dispatchLifecycleTransition: async () => undefined,

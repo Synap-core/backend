@@ -96,8 +96,8 @@ for (const d of result.deliveries) {
 ## Rules
 
 - Do not insert into `messages` to post to a feed or chat; use this service.
-- Cron jobs in `@synap/jobs` cannot import `@synap/api`; they use
-  `routeProactiveMessage()` (`packages/jobs/src/utils/proactive-post.ts`).
+- Cron jobs in `@synap/jobs` cannot import `@synap/api`; they reach it through
+  a slot the api fills at boot (`registerNotificationCreator` and its siblings).
 - `packages/api/src/utils/proactive-channel-post.ts` is a deprecated re-export
   kept for old imports; `postProactiveMessage()` became
   `DeliveryService.deliverToProactiveFeed()`.

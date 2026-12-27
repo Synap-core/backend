@@ -72,7 +72,8 @@ import {
   waits,
   sessionRunners,
 } from "@synap/database/schema";
-import { db, setSessionStatus } from "@synap/database";
+import { db, registerWaitFactDoor, setSessionStatus } from "@synap/database";
+import { historyWaitFactDoor } from "@synap/database/testing/fact-doors";
 import type { Hold } from "@synap-core/types/lifecycle";
 import {
   HOLD_RESUME_FACT_DEDUP_SECONDS,
@@ -193,6 +194,8 @@ const followUpsOf = (id: string) =>
   h.followUps.filter((f) => f.subjectId === id);
 
 beforeAll(async () => {
+  // @synap/events is mocked whole here: its Wait door never registers.
+  registerWaitFactDoor(historyWaitFactDoor);
   registerHoldResumeFollowUp(async (r) => {
     h.followUps.push(r);
   });

@@ -97,8 +97,10 @@ import {
   drizzleSql,
   holdsWithoutWaits,
   HoldRefusedError,
+  registerWaitFactDoor,
   setSessionStatus,
 } from "@synap/database";
+import { historyWaitFactDoor } from "@synap/database/testing/fact-doors";
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 import {
@@ -331,6 +333,8 @@ function offSweep(d: Date): Date {
 }
 
 beforeAll(async () => {
+  // @synap/events is mocked whole here: its Wait door never registers.
+  registerWaitFactDoor(historyWaitFactDoor);
   registerHoldResumeFollowUp(async (r) => {
     h.followUps.push(r);
   });

@@ -32,7 +32,7 @@ vi.mock("./mirror-to-external.js", () => ({
     .mockResolvedValue({ mirrored: false, reason: "no-bound-external" }),
 }));
 
-const OWED = { door: "outbox", owed: "owed-1" };
+const OWED = { id: "owed-1" };
 const oweMessageEventMock = vi.fn().mockResolvedValue(OWED);
 const dispatchMessageEventMock = vi.fn().mockResolvedValue(undefined);
 vi.mock("./emit-message-event.js", () => ({

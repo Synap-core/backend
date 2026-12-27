@@ -774,9 +774,8 @@ const EmittedEventTypes = {
   },
 
   // ── Feed items ───────────────────────────────────────────────────────────
-  // `reach: "log"`: its one producer (`entity-extract-worker.ts`) appends the
-  // row through a hookless `new EventRepository(...)` and never calls
-  // `emitSideEffects`, so no automation receives it (the rule sentence dropped
+  // `reach: "log"`: its one producer (`entity-extract-worker.ts`) owes it
+  // with the record, logged only, so no automation receives it (the rule sentence dropped
   // `feed_item` for the same reason, `types/automations/sentence.ts`). Served
   // to no picker until a producer fans it out; `feed.entity_extract` fires.
   FEED_NEW_ITEM: {
@@ -1507,6 +1506,82 @@ const EmittedEventTypes = {
     description: "A project was deleted.",
     subject: { type: "project", id: "the project" },
     payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  // Emitted when an approved request is applied (`jobs/workers/
+  // materialize-commit.ts`): webhooks and rules hear them. The direct doors of
+  // these subjects only log theirs (`auditLog`), so a direct change is heard by
+  // nobody yet.
+  PROFILE_CREATED: {
+    type: "profile.create.completed",
+    label: "Kind created",
+    domain: "Profiles",
+    description: "A kind (entity profile) was defined.",
+    subject: { type: "profile", id: "the profile" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  PROFILE_UPDATED: {
+    type: "profile.update.completed",
+    label: "Kind updated",
+    domain: "Profiles",
+    description: "A kind (entity profile) was changed.",
+    subject: { type: "profile", id: "the profile" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  PROFILE_DELETED: {
+    type: "profile.delete.completed",
+    label: "Kind deleted",
+    domain: "Profiles",
+    description: "A kind (entity profile) was deleted.",
+    subject: { type: "profile", id: "the profile" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  CELL_CREATED: {
+    type: "cell.create.completed",
+    label: "Cell created",
+    domain: "Cells",
+    description: "A cell was placed on a page or a board.",
+    subject: { type: "cell", id: "the cell" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  RELATION_DEF_CREATED: {
+    type: "relation_def.create.completed",
+    label: "Relation type created",
+    domain: "Profiles",
+    description: "A relation type was defined.",
+    subject: { type: "relation_def", id: "the relation type" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  PROJECT_MEMBER_ADDED: {
+    type: "projectMember.create.completed",
+    label: "Project member added",
+    domain: "Members",
+    description: "A person was added to a project.",
+    subject: { type: "projectMember", id: "the membership" },
+    payload: P.UnreadPayload,
     source: "pod",
     class: "fact",
     reach: "fan-out",

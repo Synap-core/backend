@@ -106,11 +106,13 @@ import {
   owedEventLogged,
   pruneOwedEvents,
   registerMessageFactDoor,
+  registerNextItemFactDoor,
   registerProposalFactDoor,
   registerWaitFactDoor,
   settleOwedEvent,
   type EventOutboxRow,
   type MessageFactDoor,
+  type NextItemFactDoor,
   type OwedEventColumns,
   type OwedEventPayload,
   type ProposalFactDoor,
@@ -902,6 +904,30 @@ export const PROPOSAL_FACT_DOOR: ProposalFactDoor = {
 };
 
 registerProposalFactDoor(PROPOSAL_FACT_DOOR);
+
+/**
+ * THE NEXT-ITEM FACT DOOR: `createNextOccurrence` (@synap/database) owes the
+ * `entity.create` of the item it makes here, in its insert's transaction, so
+ * rules hear of it. No dedupe key: one next item per item is the unique
+ * index's (0523), and a call that makes none owes none.
+ */
+export const NEXT_ITEM_FACT_DOOR: NextItemFactDoor = {
+  owe: (tx, f) =>
+    oweEvent(tx, {
+      id: f.echo.id,
+      at: f.echo.at,
+      subjectType: "entity",
+      subjectId: f.entityId,
+      action: "create",
+      userId: f.userId,
+      workspaceId: f.workspaceId,
+      data: { profileSlug: f.profileSlug, createdProperties: f.propertyKeys },
+      source: "system",
+      delivery: "full",
+    }),
+};
+
+registerNextItemFactDoor(NEXT_ITEM_FACT_DOOR);
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

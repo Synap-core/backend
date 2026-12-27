@@ -31,6 +31,8 @@ export interface FeedProgress {
   givenUpItems: Array<{ title: string; url: string; reason: string }>;
   /** Fetches failed in a row, and when the last one did; null = none. */
   fetchFailures: { count: number; at: string } | null;
+  /** What the last items job read, kept by the write that owes its fact. */
+  lastRead: Record<string, unknown> | null;
 }
 
 // A key added to one list and not the other stops the build.
@@ -54,6 +56,7 @@ export function readProgress(params: unknown): FeedProgress {
     failedAttempts: p.failedAttempts ?? {},
     givenUpItems: p.givenUpItems ?? [],
     fetchFailures: p.fetchFailures ?? null,
+    lastRead: p.lastRead ?? null,
   };
 }
 

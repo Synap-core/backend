@@ -67,6 +67,7 @@ import {
   registerWaitFactDoor,
   syncScheduleWaits,
 } from "@synap/database";
+import { historyWaitFactDoor } from "@synap/database/testing/fact-doors";
 import {
   coverScheduleWaits,
   scheduleRunFlowWaitEffect,
@@ -187,7 +188,7 @@ beforeAll(async () => {
       execute function die_before_move();
   `);
   // A Wait's history lands in `events` directly (no outbox here).
-  registerWaitFactDoor(null);
+  registerWaitFactDoor(historyWaitFactDoor);
   registerWaitEffect("run_flow", scheduleRunFlowWaitEffect);
 }, 120_000);
 

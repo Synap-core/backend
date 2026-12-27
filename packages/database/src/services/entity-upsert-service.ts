@@ -140,7 +140,7 @@ export interface EntityUpsertResult {
 }
 
 /** nangoConnectionId sentinel for non-OAuth imports */
-const DIRECT_IMPORT_CONNECTION_ID = "direct-import";
+export const DIRECT_IMPORT_CONNECTION_ID = "direct-import";
 
 /**
  * The drizzle db handle — the SAME shape `materializeEntity` requires (and that

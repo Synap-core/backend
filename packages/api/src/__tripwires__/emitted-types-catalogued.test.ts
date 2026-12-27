@@ -705,9 +705,9 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     expect(
       result.workspaced.get("inbox_item.received.completed")?.with
     ).toBeGreaterThan(0);
-    // A member of a constants object (`WAIT_EVENT_TYPES.fired`) at an
-    // `insert(events)` (the Wait door, one literal type per insert).
-    expect(at("wait.fired")).toContain("insert(events)");
+    // A member of a constants object (`WAIT_EVENT_TYPES.fired`) at the
+    // durable door (`WAIT_FACT_DOOR`).
+    expect(at("wait.fired")).toContain("oweEvent(log)");
     // A literal pair at the durable door (`advance-stage.ts`)...
     expect(at("focus_session.stage_changed.completed")).toContain("oweEvent");
     // ...and constants (`complete-session.ts`, `answer-slot.ts`).
