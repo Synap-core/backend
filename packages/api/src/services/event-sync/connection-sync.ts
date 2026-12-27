@@ -1458,18 +1458,24 @@ export async function upsertSyncGraph(
               .map((h) => h.linkSyncHash?.(e, { fillOnly }))
               .find((v) => !!v)
           : undefined;
-        await idem.register(
-          adopted,
-          e.identity.source,
-          e.identity.externalId,
-          fillOnly
-            ? {
-                url: e.identity.url,
-                connectionId: ctx.connectionId,
-                ...(syncHash ? { syncHash } : {}),
-              }
-            : undefined
-        );
+        if (fillOnly) {
+          await idem.register(
+            adopted,
+            e.identity.source,
+            e.identity.externalId,
+            {
+              url: e.identity.url,
+              connectionId: ctx.connectionId,
+              ...(syncHash ? { syncHash } : {}),
+            }
+          );
+        } else {
+          await idem.register(
+            adopted,
+            e.identity.source,
+            e.identity.externalId
+          );
+        }
         knownId = adopted;
       }
     }
