@@ -249,9 +249,7 @@ function KindSavedView({
     return (
       <ResourceRowError
         message={failure.title}
-        hint={
-          <p className="text-[12.5px] text-foreground/70">{failure.message}</p>
-        }
+        hint={<p className="type-meta text-foreground/70">{failure.message}</p>}
         retrying={list.isFetching || create.isPending}
         onRetry={() => {
           creating.current = false;

@@ -43,10 +43,10 @@ function FieldChange({ field }: { field: StageFieldChange }) {
       data-layer-mark={field.mark}
       className="contents"
     >
-      <dt className="text-[12px] font-medium text-foreground/70 sm:pt-0.5">
+      <dt className="type-meta font-medium text-foreground/70 sm:pt-0.5">
         {t(`stage.${field.key}`)}
       </dt>
-      <dd className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 whitespace-pre-line text-[13px]">
+      <dd className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 whitespace-pre-line type-caption">
         {field.before !== null && (
           <del data-layer-before="" className={`break-words ${DEL_CLASS}`}>
             <span className="sr-only">
@@ -89,9 +89,9 @@ function cornerOf(row: StageLayerRow): ObjectLayerOp {
 function StageName({ row, n }: { row: StageLayerRow; n: number | null }) {
   const text = n === null ? row.name : `${n}. ${row.name}`;
   return row.mark === "remove" ? (
-    <del className={`text-[13.5px] font-medium ${DEL_CLASS}`}>{text}</del>
+    <del className={`type-caption font-medium ${DEL_CLASS}`}>{text}</del>
   ) : (
-    <span className="text-[13.5px] font-medium text-foreground">{text}</span>
+    <span className="type-caption font-medium text-foreground">{text}</span>
   );
 }
 
@@ -138,20 +138,18 @@ export function ProposedStages({
       aria-label={t("stages.title")}
       className="flex min-w-0 flex-col gap-2"
     >
-      <h3 className="text-[12.5px] font-medium text-foreground/70">
+      <h3 className="type-meta font-medium text-foreground/70">
         {t("stages.title")}
       </h3>
       {state === "loading" ? (
         <>
-          <p className="text-[12.5px] text-foreground/65">
-            {t("stages.loading")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("stages.loading")}</p>
           <ResourceRowSkeleton count={2} />
         </>
       ) : (
         <>
           {state === "hidden" && (
-            <p data-layer-floor="" className="text-[12.5px] text-foreground/65">
+            <p data-layer-floor="" className="type-meta text-foreground/65">
               {t("object.hidden", obj)}
             </p>
           )}

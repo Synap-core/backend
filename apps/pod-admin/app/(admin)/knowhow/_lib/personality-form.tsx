@@ -209,7 +209,7 @@ export function PersonalityForm({
       {/* Whose it is, chosen once, at the start. */}
       {!personality && role === "admin" && (
         <div className="flex flex-col gap-1.5">
-          <span className="text-[12.5px] text-foreground">
+          <span className="type-meta text-foreground">
             {t("personality.who")}
           </span>
           <SegmentedChoice

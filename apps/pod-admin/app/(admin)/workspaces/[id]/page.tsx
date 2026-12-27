@@ -333,7 +333,7 @@ function WorkspaceDetailInner() {
             {ws ? (
               <>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground leading-tight">
+                  <h1 className="font-heading type-title font-medium tracking-tight text-foreground leading-tight">
                     {ws.name}
                   </h1>
                   {status ? (
@@ -356,7 +356,7 @@ function WorkspaceDetailInner() {
 
         {ws ? (
           <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-            <span className="text-[11.5px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               {t("space.updated", {
                 when: formatRelative(ws.updatedAt, Date.now(), { locale }),
               })}

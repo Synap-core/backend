@@ -154,7 +154,7 @@ function BackToRoles() {
   return (
     <Link
       href={navHref("permRoles")}
-      className="mb-5 flex w-fit items-center gap-1.5 text-[12.5px] text-foreground/65 transition-colors hover:text-foreground"
+      className="mb-5 flex w-fit items-center gap-1.5 type-meta text-foreground/65 transition-colors hover:text-foreground"
     >
       <ArrowLeft className="h-3.5 w-3.5" />
       {t("roles.title")}
@@ -384,7 +384,7 @@ function RoleBody({
               variant="underlined"
               classNames={{
                 input:
-                  "font-heading text-[22px] font-medium tracking-tight text-foreground",
+                  "font-heading type-title font-medium tracking-tight text-foreground",
               }}
             />
             <Input
@@ -398,7 +398,7 @@ function RoleBody({
               }}
               variant="underlined"
               size="sm"
-              classNames={{ input: "text-[13px] text-foreground/70" }}
+              classNames={{ input: "type-caption text-foreground/70" }}
             />
             <RoleMeta where={where.chip} madeBy={madeBy} />
           </div>
@@ -436,7 +436,7 @@ function RoleBody({
               key={a.id}
               className="flex min-h-12 flex-wrap items-center gap-3 px-4 py-2"
             >
-              <span className="min-w-[9rem] flex-1 text-[13px] text-foreground">
+              <span className="min-w-[9rem] flex-1 type-caption text-foreground">
                 {areaWord(ta, a.id)}
               </span>
               {!editable ? (
@@ -514,7 +514,7 @@ function RoleBody({
           className="mb-8 flex flex-col gap-3"
         >
           <SectionTitle as="h2" title={tr("role.where")} />
-          <div className="flex min-h-11 items-center gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-2.5 text-[13px] ring-1 ring-inset ring-foreground/10">
+          <div className="flex min-h-11 items-center gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-2.5 type-caption ring-1 ring-inset ring-foreground/10">
             <span className="min-w-[9rem] text-foreground/65">
               {tr("role.where.spaces")}
             </span>
@@ -533,7 +533,7 @@ function RoleBody({
             {never.map((n) => (
               <li
                 key={n}
-                className="inline-flex items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 text-[12.5px] text-foreground/80"
+                className="inline-flex items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 type-meta text-foreground/80"
               >
                 <X aria-hidden className="h-3 w-3 text-foreground/50" />
                 {n}
@@ -555,7 +555,7 @@ function RoleBody({
         {entry?.match === "value" && holders.length > 0 ? (
           // Held by value: a built-in role leaves no trace, so these are the
           // holders whose access matches it. One quiet line says how.
-          <p className="-mt-1 text-[12px] text-foreground/55">
+          <p className="-mt-1 type-meta text-foreground/55">
             {fixed
               ? tr("role.holders.byAccess")
               : tr("role.holders.sameAccess", { role: shownName })}
@@ -571,7 +571,7 @@ function RoleBody({
         ) : holders.length === 0 ? (
           // INVITE: a role is given from an agent's page.
           <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-3 ring-1 ring-inset ring-foreground/10">
-            <span className="flex-1 text-[12.5px] text-foreground/70">
+            <span className="flex-1 type-meta text-foreground/70">
               {t("role.holders.empty")}
             </span>
             <Button
@@ -637,17 +637,17 @@ function RoleMeta({
   const tr = useT(ROLES_CATALOGS);
   return (
     <span className="flex flex-col gap-0.5">
-      <span className="flex flex-wrap items-center gap-2 text-[11.5px] text-foreground/55">
+      <span className="flex flex-wrap items-center gap-2 type-meta text-foreground/55">
         {tr("role.origin.custom")}
         {where ? (
-          <span className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11.5px] text-foreground/75 ring-1 ring-inset ring-foreground/10">
+          <span className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 type-meta text-foreground/75 ring-1 ring-inset ring-foreground/10">
             <LayoutGrid aria-hidden className="h-3 w-3" />
             {where}
           </span>
         ) : null}
       </span>
       {madeBy ? (
-        <span className="text-[11.5px] text-foreground/45">
+        <span className="type-meta text-foreground/45">
           {tr("role.madeBy", { name: madeBy })}
         </span>
       ) : null}
@@ -672,7 +672,7 @@ function BoundLine({
   return (
     <Link
       href={href}
-      className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[12.5px] transition-colors hover:bg-foreground/[0.03]"
+      className="flex min-h-11 items-center gap-3 px-4 py-2.5 type-meta transition-colors hover:bg-foreground/[0.03]"
     >
       {lock ? (
         <Lock aria-hidden className="h-3.5 w-3.5 shrink-0 text-foreground/55" />
@@ -717,7 +717,7 @@ function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
             />
             <span className="flex-1 truncate">{h.name}</span>
             {h.kind !== "agent" ? (
-              <span className="text-[12px] text-foreground/55">
+              <span className="type-meta text-foreground/55">
                 {tr(`role.holderKind.${h.kind}`)}
               </span>
             ) : null}
@@ -727,7 +727,7 @@ function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
           <Link
             key={`${h.kind}:${h.id}`}
             href={href}
-            className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[13px] text-foreground transition-colors hover:bg-foreground/[0.03]"
+            className="flex min-h-11 items-center gap-3 px-4 py-2.5 type-caption text-foreground transition-colors hover:bg-foreground/[0.03]"
           >
             {body}
             <ChevronRight aria-hidden className="h-4 w-4 text-foreground/40" />
@@ -735,7 +735,7 @@ function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
         ) : (
           <div
             key={`${h.kind}:${h.id}`}
-            className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[13px] text-foreground"
+            className="flex min-h-11 items-center gap-3 px-4 py-2.5 type-caption text-foreground"
           >
             {body}
           </div>

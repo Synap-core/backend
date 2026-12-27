@@ -120,7 +120,7 @@ export function SensitivityCard() {
       ) : (
         <div className="flex flex-col gap-4">
           {read.data.mode === "report" ? (
-            <p className="text-[12px] text-foreground/60">
+            <p className="type-meta text-foreground/60">
               {t("sensitivity.reportNote")}
             </p>
           ) : null}
@@ -133,11 +133,11 @@ export function SensitivityCard() {
               <div className="flex items-baseline justify-between gap-3">
                 <h3
                   id={`sensitivity-${group.reason}`}
-                  className="text-[13px] font-medium text-foreground/85"
+                  className="type-caption font-medium text-foreground/85"
                 >
                   {t(REASON_WORD[group.reason])}
                 </h3>
-                <span className="text-[12px] tabular-nums text-foreground/55">
+                <span className="type-meta tabular-nums text-foreground/55">
                   {t("sensitivity.group.count", {
                     asking: group.asking,
                     total: group.total,
@@ -150,14 +150,14 @@ export function SensitivityCard() {
                     key={`${row.kind}:${row.key}`}
                     className="flex items-center gap-3 py-1.5"
                   >
-                    <span className="w-24 shrink-0 text-[11.5px] text-foreground/50">
+                    <span className="w-24 shrink-0 type-meta text-foreground/50">
                       {t(
                         row.kind === "approval"
                           ? "sensitivity.kind.approval"
                           : "sensitivity.kind.action"
                       )}
                     </span>
-                    <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground/80">
+                    <span className="min-w-0 flex-1 truncate type-meta text-foreground/80">
                       {label(row)}
                     </span>
                     <Switch
@@ -197,7 +197,7 @@ export function SensitivityCard() {
           {read.data.changedAt || view.anyOff ? (
             <div className="flex flex-wrap items-center gap-3 border-t border-foreground/[0.05] pt-3">
               {read.data.changedAt ? (
-                <p className="text-[12px] text-foreground/55">
+                <p className="type-meta text-foreground/55">
                   {t("sensitivity.changedBy", {
                     when: formatRelative(read.data.changedAt),
                   })}

@@ -116,7 +116,7 @@ export function AttachmentChip({ attach }: { attach: Attachment }) {
   return (
     <span
       data-attachment
-      className="flex min-w-0 max-w-[6.5rem] shrink-0 items-center sm:max-w-[12rem] gap-1.5 rounded-full bg-foreground/[0.07] py-1 pl-2.5 pr-1 text-[12.5px] text-foreground ring-1 ring-inset ring-foreground/10"
+      className="flex min-w-0 max-w-[6.5rem] shrink-0 items-center sm:max-w-[12rem] gap-1.5 rounded-full bg-foreground/[0.07] py-1 pl-2.5 pr-1 type-meta text-foreground ring-1 ring-inset ring-foreground/10"
     >
       <Paperclip
         className="h-3.5 w-3.5 shrink-0 text-foreground/60"
@@ -364,7 +364,7 @@ export function VoiceMark({ voice }: { voice: Dictation }) {
     <span
       role="status"
       data-voice-mark={voice.phase}
-      className="flex shrink-0 items-center gap-2 text-[12.5px] text-foreground/75"
+      className="flex shrink-0 items-center gap-2 type-meta text-foreground/75"
     >
       {voice.phase === "listening" && (
         <span
@@ -392,7 +392,7 @@ export function InputSaid({
   );
   if (lines.length === 0) return null;
   return (
-    <div role="status" className="flex flex-col gap-1 px-4 text-[12.5px]">
+    <div role="status" className="flex flex-col gap-1 px-4 type-meta">
       {lines.map((w) => (
         <p key={w.key} className="text-status-down">
           {say(w.key, w.vars)}

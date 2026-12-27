@@ -33,7 +33,7 @@ export function FiledModal({
       onSubmit={() => router.push(navHref("review"))}
       onClose={onClose}
     >
-      <p className="text-[13px] text-foreground/80" role="status">
+      <p className="type-caption text-foreground/80" role="status">
         {message}
       </p>
     </FormModal>

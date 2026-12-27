@@ -95,10 +95,10 @@ export function SourceTrailPanel({
     <section aria-label={t("trail.title")} className="flex flex-col gap-4">
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="break-words font-heading text-[16px] font-medium text-foreground">
+          <h2 className="break-words font-heading type-heading font-medium text-foreground">
             {title}
           </h2>
-          <p className="text-[12px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {row.kind ? `${resolveObjectNoun(row.kind)} · ` : ""}
             {formatRelative(row.at)}
           </p>
@@ -107,7 +107,7 @@ export function SourceTrailPanel({
               href={row.item.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-0.5 text-[12px] font-medium text-primary underline-offset-2 hover:underline"
+              className="inline-flex items-center gap-0.5 type-meta font-medium text-primary underline-offset-2 hover:underline"
             >
               {t("trail.openIn", { service })}
               <ArrowUpRight className="h-3 w-3" aria-hidden />
@@ -170,7 +170,7 @@ export function SourceTrailPanel({
 
       {hasTrail(row) && (
         <div className="flex flex-col gap-2">
-          <h3 className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
+          <h3 className="type-label font-medium uppercase tracking-[0.04em] text-foreground/65">
             {t("trail.extracted")}
           </h3>
           {trail.isLoading ? (
@@ -186,7 +186,7 @@ export function SourceTrailPanel({
                 {trail.data.extracted.map((step) => (
                   <li
                     key={step.eventId}
-                    className="flex items-start gap-2 text-[12.5px] text-foreground/65"
+                    className="flex items-start gap-2 type-meta text-foreground/65"
                   >
                     <span className="mt-1">
                       <StatusDot
@@ -210,18 +210,18 @@ export function SourceTrailPanel({
                 ))}
               </ul>
               {trail.data.edges.length > 0 && (
-                <p className="text-[12px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t("trail.links", { n: trail.data.edges.length })}
                 </p>
               )}
               {trail.data.truncated && (
-                <p className="text-[12px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t("trail.truncated")}
                 </p>
               )}
             </>
           ) : (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("trail.nothingMore")}
             </p>
           )}
@@ -245,7 +245,7 @@ function TrailStep({
       <span className="mt-1.5">
         <StatusDot kind={tone} label={head} />
       </span>
-      <div className="flex min-w-0 flex-col gap-0.5 text-[12.5px] text-foreground/65">
+      <div className="flex min-w-0 flex-col gap-0.5 type-meta text-foreground/65">
         <span className="font-medium text-foreground">{head}</span>
         {children}
       </div>

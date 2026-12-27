@@ -111,7 +111,7 @@ export function StorageStateLine({ state }: { state: StorageState }) {
           label={resolveStatusLabel(state.status)}
         />
       )}
-      <p className="min-w-0 flex-1 text-[15px] font-medium text-foreground">
+      <p className="min-w-0 flex-1 type-body font-medium text-foreground">
         {"days" in s ? t(s.key, { days: s.days }) : t(s.key)}
       </p>
     </section>

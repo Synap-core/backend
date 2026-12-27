@@ -62,11 +62,11 @@ export function OperationsSwitch({ choice }: { choice: OperationsChoice }) {
         isDisabled={saving}
         onValueChange={(next) => void change(next)}
         aria-describedby={hintId}
-        classNames={{ label: "text-[12.5px] text-foreground/85" }}
+        classNames={{ label: "type-meta text-foreground/85" }}
       >
         {t("operations.label")}
       </Switch>
-      <p id={hintId} className="text-[11px] leading-snug text-foreground/65">
+      <p id={hintId} className="type-label leading-snug text-foreground/65">
         {t("operations.hint")}
       </p>
     </div>

@@ -77,7 +77,7 @@ export interface NewWorkspaceMember {
 export interface WorkspaceInvite {
   id: string;
   workspaceId: string | null;
-  type: "workspace" | "pod" | "project";
+  type: "workspace" | "pod" | "project" | "page";
   projectId: string | null;
   resourceType: "entity" | "document" | "view" | null;
   resourceId: string | null;
@@ -93,7 +93,7 @@ export interface WorkspaceInvite {
 export interface NewWorkspaceInvite {
   id?: string;
   workspaceId?: string | null;
-  type: "workspace" | "pod" | "project";
+  type: "workspace" | "pod" | "project" | "page";
   projectId?: string | null;
   resourceType?: "entity" | "document" | "view" | null;
   resourceId?: string | null;

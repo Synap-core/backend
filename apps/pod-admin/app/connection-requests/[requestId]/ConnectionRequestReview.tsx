@@ -121,7 +121,7 @@ export function ConnectionRequestReview({
           <ResourceRowError
             message="We couldn’t open this connection request"
             hint={
-              <p className="text-[12px] text-foreground/65">
+              <p className="type-meta text-foreground/65">
                 It may have expired, already been completed, or this Pod account
                 does not have access.
               </p>

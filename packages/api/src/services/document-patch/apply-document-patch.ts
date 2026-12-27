@@ -25,7 +25,8 @@
  *      `document.refresher_section_update` for the document's bound refresher
  *      rewriting AI sections it wrote itself — the D4 rule), anything else as
  *      `document.update`. No default auto-approve; a `governance_rules` row may
- *      auto-apply (D-gov). An agent `replace_all` is forced to a proposal.
+ *      auto-apply (D-gov). An agent's whole rewrite (`replace_all`, or ops
+ *      that change most of the body: `isWholeRewrite`) is forced to a proposal.
  *
  * An applied patch writes through `claimDocumentRevision` (the ONE content-write
  * door: compare-and-set, author-switch checkpoints, the upload), tells open
@@ -89,6 +90,7 @@ import {
   hasPageOnlyOp,
   isSectionOnlyPatch,
   renderDocumentPatch,
+  isWholeRewrite,
   resolvePatchFields,
   resolvePatchTitle,
   type AiSectionBefore,
@@ -741,6 +743,8 @@ export type ApplyDocumentPatchResult =
       reviewPath: string;
       reviewUrl: string;
       deduped?: boolean;
+      /** On a whole rewrite: how to edit without one. */
+      hint?: string;
     });
 
 /** The payload a patch proposal carries (and `applyApprovedDocumentPatch` reads). */
@@ -855,6 +859,10 @@ function checkpointMessage(
   }
   return `Document edited${suffix}`;
 }
+
+/** Said to an agent whose whole rewrite was filed for review. */
+const WHOLE_REWRITE_HINT =
+  "An edit that rewrites more than half of this document waits for review. To keep it current, send only what changed: upsert_section, replace_text on one passage, or replace_block on an HTML page. Those apply at once when the person's rules allow.";
 
 export async function applyDocumentPatch(
   input: ApplyDocumentPatchInput
@@ -1013,14 +1021,29 @@ export async function applyDocumentPatch(
       ? { ...data, baseRevision: undefined, baseVersion: base.version }
       : { ...data };
   };
+  // A function: materializing a question below renders the ops again.
+  // An agent's own session document (D10) and a refresher's own sections (D4)
+  // are meant to be rewritten: only `replace_all` is reviewed there.
+  const rewritable =
+    action === SESSION_NARRATIVE_ACTION || action === REFRESHER_SECTION_ACTION;
+  const rewritesWholeBody = (): boolean =>
+    Boolean(agentUserId) &&
+    (hasReplaceAll ||
+      (!rewritable &&
+        isWholeRewrite(baseContent, rendered.markdown, {
+          html: doc.type === "html",
+        })));
   // Everything the gate reads except the subject, the action and the data:
   // shared by the dry-run check below and the real gate call.
   const gateBase = () => ({
     userId: input.userId,
     ...(agentUserId ? { agentUserId, source: "intelligence" as const } : {}),
     workspaceId: workspaceId ?? undefined,
-    // An agent rewriting the whole body is always reviewed, whatever a rule says.
-    ...(agentUserId && hasReplaceAll ? { forcePropose: true } : {}),
+    // An agent rewriting the whole body is always reviewed, whatever a rule
+    // says: by `replace_all`, or by ops that change most of it.
+    ...(rewritesWholeBody()
+      ? { forcePropose: true, forcedForMemberReason: "WHOLE_REWRITE" }
+      : {}),
     // A model's draft the pod files for the person: always reviewed.
     ...(!agentUserId && systemAuthor && input.forReview
       ? {
@@ -1135,6 +1158,7 @@ export async function applyDocumentPatch(
       preview: rendered.previews,
       ...diagnosticsFields(diagnostics),
       ...nudgeField,
+      ...(rewritesWholeBody() ? { hint: WHOLE_REWRITE_HINT } : {}),
     };
   }
 

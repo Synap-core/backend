@@ -65,7 +65,7 @@ export function UpdateMark({
   return (
     <span
       className={[
-        "inline-flex max-w-full shrink-0 items-center gap-1 whitespace-nowrap text-[11.5px] font-medium",
+        "inline-flex max-w-full shrink-0 items-center gap-1 whitespace-nowrap type-meta font-medium",
         INK[mark.tone],
         plain
           ? ""

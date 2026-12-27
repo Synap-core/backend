@@ -12,21 +12,31 @@ import { describe, it, expect, vi } from "vitest";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 
+/** Which reads are started, and a gate that holds the two lists. */
+const reads = vi.hoisted(() => ({
+  started: [] as string[],
+  lists: Promise.resolve() as Promise<void>,
+}));
+
 vi.mock("../skills.js", () => ({
   skillsRouter: {
     createCaller: () => ({
-      list: async (input: { kind?: string }) => ({
-        skills:
-          input.kind === "instruction"
-            ? [
-                {
-                  id: "own-1",
-                  kind: "instruction",
-                  createdAt: new Date("2026-01-01T00:00:00Z"),
-                },
-              ]
-            : [],
-      }),
+      list: async (input: { kind?: string }) => {
+        reads.started.push(String(input.kind));
+        await reads.lists;
+        return {
+          skills:
+            input.kind === "instruction"
+              ? [
+                  {
+                    id: "own-1",
+                    kind: "instruction",
+                    createdAt: new Date("2026-01-01T00:00:00Z"),
+                  },
+                ]
+              : [],
+        };
+      },
     }),
   },
 }));
@@ -90,6 +100,23 @@ describe("hub skills.getSkills serves the generated always-on skill", () => {
     expect(GENERATED_SKILL_WAIT_MS).toBeLessThanOrEqual(2_000);
     // The stored skills are all still there.
     expect(out.map((r) => r.id)).toContain("own-1");
+  });
+
+  it("the two lists and the generated skill are read together: each question waits for all three", async () => {
+    readHow.mockClear();
+    reads.started.length = 0;
+    let open!: () => void;
+    reads.lists = new Promise<void>((done) => (open = done));
+    const answer = get({ workspaceId: WS, status: "active", approved: true });
+    await vi.waitFor(() => {
+      expect(reads.started).toEqual(["code", "instruction"]);
+      expect(readHow).toHaveBeenCalledTimes(1);
+    });
+    open();
+    expect((await answer).map((r) => r.slug ?? r.id)).toEqual([
+      "own-1",
+      "space-how-we-work-here",
+    ]);
   });
 
   it("is not added to any other read", async () => {

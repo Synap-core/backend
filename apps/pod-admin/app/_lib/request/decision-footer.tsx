@@ -70,7 +70,7 @@ export function RecordedInAuditLog() {
   // A member has no door to the admin-only Audit log, and "Audit log" is not
   // their word: they read that the decision is in "Activity", as plain text.
   return (
-    <span data-recorded-in="audit" className="text-[12px] text-foreground/70">
+    <span data-recorded-in="audit" className="type-meta text-foreground/70">
       {role === "admin" ? (
         <>
           {t("decide.recorded")}{" "}

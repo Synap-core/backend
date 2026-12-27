@@ -29,13 +29,13 @@ const SIZE = {
     face: { arch: "", broad: "", archBroad: "" },
   },
   sm: {
-    box: "h-7 w-7 text-[11px]",
+    box: "h-7 w-7 type-label",
     plate: "rounded-lg",
     glyph: 14,
     face: { arch: "", broad: "", archBroad: "" },
   },
   md: {
-    box: "h-10 w-10 text-[14px]",
+    box: "h-10 w-10 type-row-title",
     plate: "rounded-xl",
     glyph: 20,
     face: {
@@ -45,7 +45,7 @@ const SIZE = {
     },
   },
   lg: {
-    box: "h-12 w-12 text-[16px]",
+    box: "h-12 w-12 type-heading",
     plate: "rounded-xl",
     glyph: 24,
     face: { arch: "type-body", broad: "type-caption", archBroad: "type-meta" },

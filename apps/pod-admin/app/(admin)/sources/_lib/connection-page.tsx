@@ -88,7 +88,7 @@ export function ConnectionPage({ id }: { id: string }) {
               <StopNote icon={Plug} title={title} body={t("notFound.body")} />
               <Link
                 href={navHref("sources")}
-                className="self-start text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+                className="self-start type-meta font-medium text-primary underline-offset-2 hover:underline"
               >
                 {t("notFound.back")}
               </Link>
@@ -287,7 +287,7 @@ export function PlainConnection({
         )}
         {row.ownedByCaller && (
           <SectionCard title={t("comesIn.title")}>
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("comesIn.nothing")}
             </p>
           </SectionCard>
@@ -385,12 +385,12 @@ export function KeyConnection({
           isPending={remove.isPending}
         />
         <SectionCard title={t("key.comesIn")}>
-          <ul className="text-[12.5px] text-foreground/85">
+          <ul className="type-meta text-foreground/85">
             {row.intakes.map((i) => (
               <li key={i.type}>{resolveObjectIdentity(i.type).label}</li>
             ))}
           </ul>
-          <p className="mt-3 text-[12.5px] text-foreground/65">
+          <p className="mt-3 type-meta text-foreground/65">
             {row.intakes.every((i) => i.mode === "push")
               ? t("key.note", { name: row.name })
               : t("key.notePull")}

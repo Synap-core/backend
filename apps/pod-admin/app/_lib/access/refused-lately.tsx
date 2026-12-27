@@ -33,7 +33,7 @@ import { useAllowRequestFromRow } from "./use-allow-request";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 /** A row's verb: compact, beside the line it acts on. */
-const ROW_VERB = "h-7 min-w-0 px-2.5 text-[12px]";
+const ROW_VERB = "h-7 min-w-0 px-2.5 type-meta";
 
 /** The holder's refusals, cached like its reading (one read per page). */
 export function useRefusedLately(holder: HolderRef) {
@@ -74,7 +74,7 @@ export function RefusedLately({
     >
       <h4
         id="access-refused-lately"
-        className="text-[12px] font-medium text-foreground"
+        className="type-meta font-medium text-foreground"
       >
         {t("access.panel.refused.title")}
       </h4>
@@ -112,8 +112,8 @@ function RefusedRow({ row }: { row: RefusedRowView }) {
         className="h-3.5 w-3.5 shrink-0 text-warning"
         strokeWidth={1.75}
       />
-      <span className="min-w-0 flex-1 text-[12.5px]">{sentence}</span>
-      <span className="text-[11.5px] text-foreground/65">{row.meta}</span>
+      <span className="min-w-0 flex-1 type-meta">{sentence}</span>
+      <span className="type-meta text-foreground/65">{row.meta}</span>
       {row.canAllow && row.requestId && row.href ? (
         needsReview ? (
           <Button

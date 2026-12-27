@@ -100,7 +100,7 @@ export function AgentLiveRuns({ agentId }: { agentId: string }) {
           <button
             type="button"
             onClick={() => setAll(true)}
-            className="rounded-sm text-[12px] text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="rounded-sm type-meta text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             {t("agent.live.showAll", { n: more })}
           </button>
@@ -137,7 +137,7 @@ export function AgentLiveRuns({ agentId }: { agentId: string }) {
       {shownWaiting.length > 0 && (
         <div data-waiting-runs="">
           {runs.length > 0 && (
-            <p className="mt-2 text-[12px] font-medium text-foreground/75">
+            <p className="mt-2 type-meta font-medium text-foreground/75">
               {t("agent.live.waiting", { n: waiting.length })}
             </p>
           )}

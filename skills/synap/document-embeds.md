@@ -255,8 +255,9 @@ Never rewrite a whole document to change part of it. Read it, then patch it:
      from `content` with enough context. 0 or 2+ matches is refused with the
      count;
    - `append {body}`;
-   - `replace_all {content}` — the whole body; needs `baseRevision` and is
-     always reviewed;
+   - `replace_all {content}` — the whole body; needs `baseRevision`. A whole
+     rewrite (this, or ops changing more than half of the text) is always
+     reviewed;
    - `set_title {title}` — renames the document (its one title). A human name,
      never an id or a slug; the content is left as it is;
    - `insert_embed {directive, ref, props?, fallback?, sectionId? | after?}` —
@@ -281,7 +282,9 @@ drafted" error (409 CONFLICT) means someone saved since you read. Nothing was
 written: read again and redraft. Once an edit is applied or approved, open
 editors are told (`document:content-replaced`) and reload rather than overwrite it.
 
-The answer is usually `proposed`: the person reviews a before/after per
-section. It also carries `diagnostics` for the result — advisory, never a
+A targeted edit (`upsert_section`, `replace_text` on a passage, `replace_block`,
+`append`) answers `applied`, with Undo, when the person's rules allow, else
+`proposed`: the person reviews a before/after per section. A whole rewrite is
+always `proposed`. The answer also carries `diagnostics` for the result — advisory, never a
 refusal; fix what they name (the `fix` says which tool finds the right key or
 id). `synap_update_entity.content` is the same door with one `replace_all`.

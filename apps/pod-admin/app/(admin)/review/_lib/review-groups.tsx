@@ -412,10 +412,10 @@ function Gallery({
               >
                 {kindLabel(row.nounKind)}
               </Chip>
-              <p className="line-clamp-3 text-[13px] font-medium leading-5 text-foreground">
+              <p className="line-clamp-3 type-caption font-medium leading-5 text-foreground">
                 {row.title}
               </p>
-              <p className="truncate text-[12px] text-foreground/65">
+              <p className="truncate type-meta text-foreground/65">
                 {[
                   row.sessionTitle ?? whereOf(row),
                   row.count > 1 ? `${row.count} grouped` : null,
@@ -466,7 +466,7 @@ function DiffPane({
                 readable.includes(row) ? setPicked(row.key) : actions.open(row)
               }
               className={[
-                "flex min-h-10 items-center gap-2 rounded-md px-3 py-2 text-left text-[13px]",
+                "flex min-h-10 items-center gap-2 rounded-md px-3 py-2 text-left type-caption",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                 on
                   ? "bg-foreground/[0.08] text-foreground ring-1 ring-inset ring-foreground/15"
@@ -486,7 +486,7 @@ function DiffPane({
         {picked ? (
           actions.renderInline(picked)
         ) : (
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             Pick one to read its change.
           </p>
         )}
@@ -519,7 +519,7 @@ function HandOffsByAgent({
           className="flex flex-col gap-2 rounded-lg bg-content1 p-3 ring-1 ring-inset ring-foreground/10"
         >
           <div className="flex flex-wrap items-center gap-2">
-            <p className="min-w-0 flex-1 text-[13.5px] font-medium text-foreground">
+            <p className="min-w-0 flex-1 type-caption font-medium text-foreground">
               {g.title
                 ? `${g.title} takes ${itemCount(g.rows)}`
                 : `${itemCount(g.rows)} hand-offs, from several agents`}

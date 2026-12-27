@@ -302,7 +302,7 @@ export function AutomationObject({
                 fallback={
                   <div className="flex flex-col gap-4">
                     {description && (
-                      <p className="text-[13px] leading-relaxed text-foreground/80">
+                      <p className="type-caption leading-relaxed text-foreground/80">
                         {description}
                       </p>
                     )}
@@ -318,7 +318,7 @@ export function AutomationObject({
                       />
                     )}
                     {!description && when.onlyIf.length === 0 && (
-                      <p className="text-[12.5px] text-foreground/65">
+                      <p className="type-meta text-foreground/65">
                         No description and no conditions: it runs whenever its
                         trigger happens.
                       </p>
@@ -365,7 +365,7 @@ export function AutomationObject({
                   );
                 })}
                 {rule.runCount > runRows.length && (
-                  <p className="px-3 pt-2 text-[12px] text-foreground/65">
+                  <p className="px-3 pt-2 type-meta text-foreground/65">
                     The newest {runRows.length} of {rule.runCount} runs.
                   </p>
                 )}

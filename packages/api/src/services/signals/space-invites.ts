@@ -8,12 +8,24 @@
  *
  * The same population `workspaces.listMyInvites` returns (the `invites` rows
  * addressed to this user's email), minus the expired ones (the pod refuses to
- * accept them) and minus a record shared by email (`type = 'project'`). A user with no email is addressed by no invite: an EMPTY
+ * accept them) and minus a record or a page shared by email
+ * (`READ_ONLY_INVITE_TYPES`). A user with no email is addressed by no invite: an EMPTY
  * answer, never a failed read. A failed read throws, and the caller names the
  * half unreadable (`settle`).
  */
 
-import { and, db, desc, eq, gt, invites, ne, users } from "@synap/database";
+import {
+  and,
+  db,
+  desc,
+  eq,
+  gt,
+  invites,
+  isReadOnlyInviteType,
+  notInArray,
+  READ_ONLY_INVITE_TYPES,
+  users,
+} from "@synap/database";
 import type { SpaceInviteSignalInput } from "./needs-you-union.js";
 
 /** How many invites one read pulls before its number is a floor. */
@@ -39,17 +51,17 @@ export async function listOpenSpaceInvites(args: {
     where: and(
       eq(invites.email, me.email.toLowerCase()),
       gt(invites.expiresAt, args.now ?? new Date()),
-      // A record shared with this person by email (a 'project' invite, 0529)
+      // A record or a page shared with this person by email (0529, 0588)
       // is not an invite to a SPACE: the Needs-you row would name no space
       // and offer "Join". It reaches the person by its email and its link.
-      ne(invites.type, "project")
+      notInArray(invites.type, [...READ_ONLY_INVITE_TYPES])
     ),
     with: { workspace: { columns: { name: true } } },
     orderBy: [desc(invites.createdAt)],
     limit: SPACE_INVITE_SCAN_LIMIT + 1,
   });
   const spaceRows = rows.flatMap((r) =>
-    r.type === "project" ? [] : [{ ...r, type: r.type }]
+    isReadOnlyInviteType(r.type) ? [] : [{ ...r, type: r.type }]
   );
   return {
     rows: spaceRows.slice(0, SPACE_INVITE_SCAN_LIMIT).map((r) => ({

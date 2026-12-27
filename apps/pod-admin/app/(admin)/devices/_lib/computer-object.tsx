@@ -499,13 +499,13 @@ export function ComputerObject({
         title={tc(revoked ? "reconnect.titleRevoked" : "reconnect.title")}
       >
         <div className="flex flex-col gap-2">
-          <p className="text-[12.5px] leading-relaxed text-foreground/65">
+          <p className="type-meta leading-relaxed text-foreground/65">
             {tc(revoked ? "reconnect.revoked" : "reconnect.rotate", {
               computer: c.name,
             })}
           </p>
           <CommandLine command={RECONNECT_COMMAND} />
-          <p className="text-[12px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {tc("reconnect.lifetime", { n: c.effectiveKeyTtlDays })}
           </p>
         </div>
@@ -623,7 +623,7 @@ export function ComputerObject({
                             <Link
                               href="?tab=agents"
                               scroll={false}
-                              className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 text-[12px] text-foreground/65 hover:text-foreground hover:underline"
+                              className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 type-meta text-foreground/65 hover:text-foreground hover:underline"
                             >
                               {tc("obj.showAllAgents", { n: c.agents.length })}
                             </Link>
@@ -807,7 +807,7 @@ export function ComputerObject({
                       runsScripts.mutate({ machineId: c.id, enabled })
                     }
                   >
-                    <p className="text-[12.5px] text-foreground/75">
+                    <p className="type-meta text-foreground/75">
                       {tc(c.runsScripts ? "scripts.on" : "scripts.off", {
                         computer: c.name,
                         ...who,
@@ -830,7 +830,7 @@ export function ComputerObject({
                         <div className="flex flex-wrap items-center gap-3">
                           <p
                             role="status"
-                            className="min-w-0 flex-1 text-[12.5px] text-status-down"
+                            className="min-w-0 flex-1 type-meta text-status-down"
                           >
                             {tc("installs.keyMissing", { computer: c.name })}
                           </p>
@@ -841,7 +841,7 @@ export function ComputerObject({
                           <div className="flex flex-wrap items-center gap-3">
                             <p
                               role="status"
-                              className="min-w-0 flex-1 text-[12.5px] text-status-down"
+                              className="min-w-0 flex-1 type-meta text-status-down"
                             >
                               {keyRefused.keyHint
                                 ? tc("installs.keyRefused", {
@@ -859,7 +859,7 @@ export function ComputerObject({
                           <CommandLine command={RECONNECT_COMMAND} />
                         </div>
                       ) : (
-                        <p className="text-[12.5px] text-foreground/75">
+                        <p className="type-meta text-foreground/75">
                           {tc(
                             c.hostsServices ? "installs.on" : "installs.off",
                             {
@@ -885,13 +885,13 @@ export function ComputerObject({
                         autoUpdate.mutate({ machineId: c.id, enabled })
                       }
                     >
-                      <p className="text-[12.5px] text-foreground/75">
+                      <p className="type-meta text-foreground/75">
                         {autoUpdateLine(c)}
                       </p>
                     </SwitchCard>
                   ) : (
                     <SectionCard title={tc("autoUpdate.title")}>
-                      <p className="text-[12.5px] text-foreground/75">
+                      <p className="type-meta text-foreground/75">
                         {autoUpdateLine(c)}
                       </p>
                     </SectionCard>
@@ -913,7 +913,7 @@ export function ComputerObject({
                     }
                   >
                     <div className="flex flex-col gap-2">
-                      <p className="text-[12.5px] text-foreground/75">
+                      <p className="type-meta text-foreground/75">
                         {trustedFoldersLine(c)}
                       </p>
                       {(c.trustedFolders?.length ?? 0) > 0 && (
@@ -921,7 +921,7 @@ export function ComputerObject({
                           {c.trustedFolders!.map((f) => (
                             <li
                               key={f}
-                              className="font-mono text-[12px] text-foreground"
+                              className="font-mono type-meta text-foreground"
                             >
                               {f}
                             </li>
@@ -938,7 +938,7 @@ export function ComputerObject({
                 {!revoked && (
                   <SectionCard title={tc("whose.title")}>
                     {!c.belongsTo && (
-                      <p className="mb-2 text-[12.5px] text-foreground/65">
+                      <p className="mb-2 type-meta text-foreground/65">
                         {tc("obj.belongsUnset")}
                       </p>
                     )}
@@ -1079,7 +1079,7 @@ function SetupCard({
       isReadOnly={mutation.isPending}
       onValueChange={onChange}
     >
-      <span className="text-[12.5px] text-foreground">
+      <span className="type-meta text-foreground">
         {tc("start.switch", { computer: name })}
       </span>
     </Switch>
@@ -1103,7 +1103,7 @@ function SetupCard({
           data-setup={card.mark === "outdated" ? "outdated" : "ready"}
         >
           {toggle}
-          <p className="text-[12.5px] text-foreground/75">{card.line}</p>
+          <p className="type-meta text-foreground/75">{card.line}</p>
           <ChangeAnswer mutation={mutation} />
         </div>
       ) : (
@@ -1113,12 +1113,12 @@ function SetupCard({
           ) : null}
           {card.step !== "allow" && (
             <li className="flex flex-col gap-2" data-step="run">
-              <p className="text-[12.5px] text-foreground/75">{card.line}</p>
+              <p className="type-meta text-foreground/75">{card.line}</p>
               {card.setup && (
                 <>
                   <CommandLine command={card.setup.command} />
                   {card.setup.note && (
-                    <p className="text-[12px] text-foreground/65">
+                    <p className="type-meta text-foreground/65">
                       {card.setup.note}
                     </p>
                   )}
@@ -1132,7 +1132,7 @@ function SetupCard({
           {card.step === "allow" ? (
             <li className="flex flex-col gap-2" data-step="allow">
               {toggle}
-              <p className="text-[12.5px] text-foreground/75">{card.line}</p>
+              <p className="type-meta text-foreground/75">{card.line}</p>
               <ChangeAnswer mutation={mutation} />
             </li>
           ) : (
@@ -1166,7 +1166,7 @@ function UpdateCard({
     >
       <div className="flex flex-col gap-2" data-update={card.state}>
         <div className="flex flex-wrap items-center gap-3">
-          <p className="min-w-0 flex-1 text-[12.5px] text-foreground/75">
+          <p className="min-w-0 flex-1 type-meta text-foreground/75">
             {card.line}
           </p>
           {card.act && (
@@ -1182,7 +1182,7 @@ function UpdateCard({
           )}
         </div>
         {card.detail && (
-          <p className="text-[12px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {tc("update.said", {
               error: personError({ message: card.detail }),
             })}
@@ -1199,7 +1199,7 @@ function UpdateCard({
 function SetupDone({ line }: { line: string }) {
   return (
     <li
-      className="flex items-center gap-1.5 text-[12.5px] text-foreground/65"
+      className="flex items-center gap-1.5 type-meta text-foreground/65"
       data-step="done"
     >
       <Check
@@ -1427,7 +1427,7 @@ function SwitchCard({
           isReadOnly={mutation.isPending}
           onValueChange={onChange}
         >
-          <span className="text-[12.5px] text-foreground">{switchLabel}</span>
+          <span className="type-meta text-foreground">{switchLabel}</span>
         </Switch>
         {children}
         <ChangeAnswer mutation={mutation} />
@@ -1615,7 +1615,7 @@ function useRunningOnComputer(computer: ComputerLike): {
 function RunningMark({ run }: { run: LiveRun }) {
   const href = objectPage("session", run.sessionId);
   const body = (
-    <span className="inline-flex max-w-[16rem] items-center gap-1.5 text-[12px]">
+    <span className="inline-flex max-w-[16rem] items-center gap-1.5 type-meta">
       <RunMark tone={run.tone} label={run.label} />
       <span className="truncate text-foreground/75">{run.title}</span>
     </span>
@@ -1668,10 +1668,10 @@ function TakesRow({
       <div className="mt-2 flex flex-col gap-2 border-t border-foreground/[0.05] pt-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <p className="text-[12px] font-medium text-foreground">
+            <p className="type-meta font-medium text-foreground">
               {tc("takes.title")}
             </p>
-            <p className="text-[12.5px] text-foreground/75">
+            <p className="type-meta text-foreground/75">
               {takesLine(computer)}
             </p>
           </div>

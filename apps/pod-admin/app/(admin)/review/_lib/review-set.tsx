@@ -29,7 +29,7 @@ export function ReviewSetPage({ param }: { param: string }) {
       <PageHeader title={t("set.title")} description={t("set.description")} />
       <div className="flex flex-col gap-3">
         {set.ignored > 0 && (
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("set.ignored", { n: set.ignored })}
           </p>
         )}
