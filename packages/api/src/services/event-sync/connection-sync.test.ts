@@ -1494,7 +1494,7 @@ describe("steady run under an auto rule", () => {
 
   it("a write's repository notices (event bus, realtime, the attach fan-out) wait for its commit: one that rolls back announces nothing", async () => {
     // The upserter's and the relation repository's own announcements go
-    // through the held-notice door (`emitCompleted`, `notifyFacetAttached`).
+    // through the held-notice door (`emitCompleted`, `insertOwingAttach`).
     const { sendOrHoldNotice } =
       await vi.importActual<typeof import("@synap/database")>(
         "@synap/database"

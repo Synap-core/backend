@@ -2,7 +2,7 @@
  * Entities Router — shared helpers (Wave 3 router-decomposition).
  *
  * LEAF module: visibility predicates, the entity/facet response codecs, the
- * facet side-effect emitter, and the profile-count aggregator shared by
+ * facts of a role change, and the profile-count aggregator shared by
  * `entities/read.ts`, `entities/create.ts`, `entities/facets.ts`,
  * `entities/mutate.ts`, and the `entities.ts` barrel (for `get`). Never
  * imports the router itself.
@@ -26,7 +26,7 @@ import {
   type FacetVisibilityScope,
   facetVisibilityConditions,
   drizzleSql,
-  registerFacetAttachedEmitter,
+  registerFacetFactDoor,
   inArray,
   not,
   listableEntityWhere,
@@ -36,13 +36,12 @@ import { entities, profiles, entityFacets } from "@synap/database/schema";
 import { type Entity } from "@synap-core/types";
 import { entityToWire } from "../hub-protocol/rest/_codecs/entity.js";
 import {
-  emitSideEffects,
+  dispatchOwed,
   oweEvent,
   type OwedEvent,
   type OweExecutor,
   type SideEffectPayload,
 } from "@synap/events";
-import { resolveFanOutOrigin } from "../../utils/fan-out-origin.js";
 import {
   accessScopeWhere,
   BELONGS_TO_PROJECT,
@@ -459,6 +458,8 @@ export interface FacetChange {
    * it in every space the actor can reach, not only that lens.
    */
   podWideSubject?: boolean;
+  /** The id and time to owe the facet's fact under; default fresh ones. */
+  fact?: { id: string; at: Date };
 }
 
 function facetFactData(c: FacetChange): Record<string, unknown> {
@@ -516,6 +517,7 @@ export async function oweFacetFacts(
   };
   const facet = await oweEvent(tx, {
     ...base,
+    ...c.fact,
     subjectType: "entity_facet",
     action:
       c.action === "attach"
@@ -543,88 +545,39 @@ export async function oweFacetFacts(
 }
 
 /**
- * The same two for an ATTACH, emitted and not owed. The facet door
- * (`FacetRepository.attach`, @synap/database) announces a new role after its
- * insert and hands no transaction to its emitter, so there is none to owe in.
- */
-function emitFacetAttached(
-  c: Omit<FacetChange, "action" | "origin"> & {
-    origin?: SideEffectPayload["origin"];
-    /** The proposal that authorized the attach: a sync import's makes it `sync`. */
-    proposalId?: string | null;
-  }
-): void {
-  const change: FacetChange = { ...c, action: "attach" };
-  // Not awaited: the announcement can run inside its caller's open transaction.
-  void resolveFanOutOrigin({
-    subjectType: "entity_facet",
-    origin: c.origin,
-    proposalId: c.proposalId,
-  }).then((origin) => {
-    const cause = chainCauseOf({ automationContext: c.automationContext });
-    const common = {
-      userId: c.userId,
-      sessionId: c.sessionId ?? null,
-      ...(cause ? { cause } : {}),
-      ...(origin ? { origin } : {}),
-    };
-    emitSideEffects({
-      ...common,
-      subjectType: "entity_facet",
-      action: "attach",
-      subjectId: c.facetId,
-      workspaceId: c.workspaceId,
-      data: facetFactData(change),
-      ...(c.podWideSubject ? { podWideSubject: true } : {}),
-    });
-    emitSideEffects({
-      ...common,
-      subjectType: "entity",
-      action: "update",
-      subjectId: c.entityId,
-      workspaceId: c.workspaceId,
-      data: { ...parentRefreshData(change), profileSlug: c.profileSlug },
-    });
-  });
-}
-
-/**
- * THE attach announcement, wired into the facet door at boot
- * (`registerFacetAttachedEmitter`, @synap/database): every NEW facet row —
- * whichever path attached it (this router, capture/sync upsert, the role
- * adapter of a create, merge, the team bridge, the materializer) — fans out
- * as `entity_facet.attach` + the parent refresh, exactly once. A role's
+ * The role fact door (`registerFacetFactDoor`, @synap/database), wired at boot:
+ * every NEW facet row, whichever path attached it, owes its `entity_facet.attach`
+ * and the refresh of its entity in its insert's transaction, once. A role's
  * `created` activator fires on it (R1).
  */
-export function registerFacetAttachEmitter(): void {
-  // Synchronous on purpose: the door can announce from INSIDE its caller's
-  // transaction (the team-person bridge at boot), and an awaited read of the
-  // global `db` there runs on another pool connection — which a single-session
-  // database (PGlite / pglite-socket, the desktop pod) never serves while the
-  // transaction is open, so boot wedged forever. The slug rides the event.
-  registerFacetAttachedEmitter(({ facet, profileSlug, userId, context }) => {
-    emitFacetAttached({
-      entityId: facet.entityId,
-      facetId: facet.id,
-      profileSlug,
-      status: facet.status,
-      userId,
-      workspaceId: facet.workspaceId ?? context?.fallbackWorkspaceId ?? null,
-      // A pod-wide role (`client`, `lead` with no workspace) attached from a
-      // space: the fallback above is only the lens it came from. Flagged, the
-      // matcher also fires the rules of every other space the actor reaches —
-      // an Operations « Onboard a client » activator on a client attached from
-      // the CRM. A space-bound facet keeps its own space only.
-      podWideSubject: facet.workspaceId == null,
-      sessionId: context?.sessionId ?? null,
-      entityTitle: context?.entityTitle ?? null,
-      contextEntityTitle: context?.contextEntityTitle ?? null,
-      automationContext:
-        context?.automationContext as SideEffectPayload["automationContext"],
-      origin: context?.origin,
-      proposalId: context?.proposalId ?? null,
-      batchId: context?.batchId ?? null,
-    });
+export function registerRoleAttachFacts(): void {
+  registerFacetFactDoor({
+    owe: (tx, { facet, profileSlug, userId, context }) =>
+      oweFacetFacts(tx, {
+        action: "attach",
+        entityId: facet.entityId,
+        facetId: facet.id,
+        profileSlug,
+        status: facet.status,
+        userId: context?.by?.userId ?? userId,
+        agentUserId: context?.by ? context.by.agentUserId : facet.agentUserId,
+        workspaceId: facet.workspaceId ?? context?.fallbackWorkspaceId ?? null,
+        // A pod-wide role (`client`, `lead` with no workspace) attached from a
+        // space: the fallback above is only the lens it came from. Flagged, the
+        // matcher also fires the rules of every other space the actor reaches:
+        // an Operations « Onboard a client » activator on a client attached from
+        // the CRM. A space-bound facet keeps its own space only.
+        podWideSubject: facet.workspaceId == null,
+        sessionId: context?.sessionId ?? null,
+        entityTitle: context?.entityTitle ?? null,
+        contextEntityTitle: context?.contextEntityTitle ?? null,
+        automationContext:
+          context?.automationContext as SideEffectPayload["automationContext"],
+        origin: context?.origin,
+        batchId: context?.batchId ?? null,
+        fact: context?.fact,
+      }),
+    dispatch: (owed) => dispatchOwed(owed as OwedEvent[]),
   });
 }
 

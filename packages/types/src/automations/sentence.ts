@@ -402,7 +402,7 @@ export function buildEventPattern(trigger: SentenceTrigger): string {
   const entityAction = VERB_TO_EVENT_ACTION[actionVerb] ?? actionVerb;
 
   // A ROLE "created" = the role ATTACHED. The facet doors emit
-  // `entity_facet.attach` (`emitFacetAttached`) with the parent in
+  // `entity_facet.attach` (`oweFacetFacts`) with the parent in
   // `data.entityId` and the role in `data.profileSlug`, so the kind filter
   // below (`profileSlug`) reads the role there unchanged.
   if (isRoleAttachTrigger(trigger)) return ROLE_ATTACH_EVENT_PATTERN;

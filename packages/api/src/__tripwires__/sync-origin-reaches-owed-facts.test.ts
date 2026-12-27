@@ -17,8 +17,8 @@ import { join } from "path";
  *     approval path sets `ctx.governanceProposalId`, so for approved imports THIS
  *     is the input that works.
  * The owing doors (entity create/update/delete, relation create/update/delete,
- * facet update/detach: the origin is resolved, then rides the owed fact) and
- * the attach announcement (emitted) are covered. The value is proven at runtime
+ * facet attach/update/detach: the origin is resolved, then rides the owed fact)
+ * are covered. The value is proven at runtime
  * by `utils/fan-out-origin.test.ts`, `routers/entities/helpers.facet-facts.test.ts`
  * and, for links, `services/links/__tests__/links-door.pglite.test.ts`; the
  * matcher skip by jobs
@@ -36,8 +36,7 @@ import { join } from "path";
  *   - Any OTHER door: a write path that builds its own ctx without origin /
  *     proposalId, calls a watched callee from a file not listed in DOORS, or
  *     writes WITHOUT `resolveFanOutOrigin` (a repository insert,
- *     `EntityUpsertService`, a direct `emitSideEffects`) is
- *     invisible here. The sync door's own writes must pass `origin: "sync"`
+ *     `EntityUpsertService`) is invisible here. The sync door's own writes must pass `origin: "sync"`
  *     explicitly.
  *   - Whether the caller's ctx actually CARRIES the values: it checks the door
  *     reads them, not that `apply-approval`'s compositeCtx sets
@@ -85,13 +84,12 @@ const DOORS = [
   },
   // update + delete. The create is the single link writer's, pinned below.
   { file: "routers/relations.ts", callee: "resolveFanOutOrigin", minCalls: 2 },
-  // update + detach. ATTACH moved to the facet door (R1): its fan-out is the
-  // boot-wired emitter, fed by the `emitContext` the router hands the door —
-  // pinned by the block below.
+  // attach + update + detach. The attach's facts are owed by the facet door,
+  // fed by the `emitContext` the router hands it: pinned by the block below.
   {
     file: "routers/entities/facets.ts",
     callee: "resolveFanOutOrigin",
-    minCalls: 2,
+    minCalls: 3,
   },
 ] as const;
 
@@ -206,34 +204,27 @@ describe("entity + relation + facet doors pass origin and the authorizing propos
       );
   });
 
-  // R1: a role attach is announced by the facet DOOR (every path), through
-  // the emitter `registerFacetAttachEmitter` wires at boot. The router and the
-  // create door hand it origin + proposal; the emitter forwards both.
-  it("the attach context the router and create doors hand the facet door carries origin and the proposal", () => {
+  // R1: a role attach's facts are owed by the facet DOOR (every path), through
+  // the door `registerRoleAttachFacts` wires at boot. The router and the create
+  // door hand it the resolved origin; the door forwards it.
+  it("the attach context the router and create doors hand the facet door carries the resolved origin", () => {
     const literals = [
       ...keyedLiterals(read("routers/entities/facets.ts"), "emitContext"),
       ...keyedLiterals(read("routers/entities/create.ts"), "facetEmitContext"),
     ];
     expect(literals.length).toBeGreaterThanOrEqual(2);
-    for (const lit of literals) {
-      expect(lit).toMatch(/\borigin:\s*ctx\.origin\b/);
-      expect(lit).toMatch(
-        /\bproposalId:[\s\S]{0,160}?\bctx\.governanceProposalId\b/
-      );
-    }
+    for (const lit of literals) expect(lit).toMatch(/\borigin:\s*\w+Origin\b/);
   });
 
-  it("the boot-wired attach emitter forwards the context's origin and proposal", () => {
+  it("the boot-wired role fact door forwards the context's origin", () => {
     const src = read("routers/entities/helpers.ts");
     const body = src.slice(
-      src.indexOf("export function registerFacetAttachEmitter")
+      src.indexOf("export function registerRoleAttachFacts")
     );
-    const [call] = callLiterals(body, "emitFacetAttached");
-    expect(call).toBeDefined();
+    const [call] = body.split("oweFacetFacts(tx, {").slice(1);
     expect(call).toMatch(/\borigin:\s*context\?\.origin\b/);
-    expect(call).toMatch(/\bproposalId:\s*context\?\.proposalId\b/);
     expect(read("setup-event-broadcasting.ts")).toMatch(
-      /registerFacetAttachEmitter\(\)/
+      /registerRoleAttachFacts\(\)/
     );
   });
 

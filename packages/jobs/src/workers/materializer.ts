@@ -664,8 +664,8 @@ async function materializeEntityFacet(
   const facetRepo = new FacetRepository(await getDb(), eventRepository);
 
   if (action === "attach") {
-    // The attach announces itself, once per new role (`notifyFacetAttached`,
-    // `entity_facet.attach` for every door), so this job owes nothing more.
+    // The repository owes `entity_facet.attach` with each new role, for every
+    // door, so this job owes nothing more.
     await facetRepo.attach(
       {
         entityId: data.entityId as string,

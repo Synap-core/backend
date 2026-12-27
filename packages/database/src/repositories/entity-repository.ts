@@ -84,8 +84,8 @@ export class EntityCreateRejectedError extends PropertyValidationError {
 export interface CreateEntityInput {
   /**
    * When the profile is a ROLE (the role adapter attaches it as a facet):
-   * what the caller knows about that attach — session, sync origin, the
-   * authorizing proposal, its lens. Rides the attach announcement.
+   * what the caller knows about that attach (session, sync origin, its lens).
+   * Rides the attach's facts.
    */
   facetEmitContext?: FacetAttachContext;
 
@@ -682,6 +682,7 @@ export class EntityRepository extends BaseRepository<
             properties: roleFacetProperties,
             skipValidation: true,
             skipEvent: true,
+            emitContext: data.facetEmitContext,
             createdByKind: provenance.createdByKind,
             createdByUserId: provenance.createdByUserId,
             agentUserId: provenance.agentUserId,
@@ -694,12 +695,7 @@ export class EntityRepository extends BaseRepository<
       });
       if (attachedFacet) {
         const outerFacetRepo = new FacetRepository(this.db, this.eventRepo);
-        await outerFacetRepo.emitAttachCompletedEvent(
-          attachedFacet,
-          roleFacetProfile.slug,
-          userId,
-          data.facetEmitContext
-        );
+        await outerFacetRepo.emitAttachCompletedEvent(attachedFacet, userId);
       }
     } else {
       const [row] = await this.db

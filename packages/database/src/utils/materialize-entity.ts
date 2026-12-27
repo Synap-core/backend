@@ -125,7 +125,7 @@ export interface MaterializeEntityInput {
   skipValidation?: boolean;
   /**
    * A ROLE profile is attached as a facet by the create's role adapter; this
-   * rides its attach announcement (e.g. `origin: "sync"` for a mirror).
+   * rides its attach facts (e.g. `origin: "sync"` for a mirror).
    */
   facetEmitContext?: CreateEntityInput["facetEmitContext"];
 }

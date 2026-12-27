@@ -131,7 +131,7 @@ export interface SideEffectPayload {
    * lens AND across the actor's accessible spaces, each match running in its
    * own space — so a client attached from the CRM also starts the Operations
    * process that declares the client role. Set by the facet attach
-   * announcement (`registerFacetAttachEmitter`, @synap/api) only.
+   * announcement (`registerRoleAttachFacts`, @synap/api) only.
    *
    * TOP-LEVEL, never in `data` (`data` feeds the event fingerprint).
    */

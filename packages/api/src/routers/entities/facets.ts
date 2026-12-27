@@ -492,50 +492,54 @@ export const facetProcs = {
 
       // 3. Write — the ONE door.
       const database = await getDb();
-      // Must be the shared singleton, not `new EventRepository(sql)` — a fresh
-      // instance has no registered hooks, so emitCompleted()'s append silently
-      // never reaches the realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const facetRepo = new FacetRepository(database, eventRepo);
-      const facet = await facetRepo.attach(
-        {
-          entityId: input.entityId,
-          profileId: input.profileId,
-          profileSlug: input.profileSlug,
-          userId: ctx.userId,
-          workspaceId: facetWorkspaceId,
-          contextEntityId: input.contextEntityId ?? null,
-          status: input.status,
-          properties: input.properties,
-          // Provenance (Wave B3) — the ACTOR, resolved from the input (the
-          // agent's own inline door, which names itself) OR the context (the
-          // DELEGATED door: `applyProposalApproval`'s composite caller, whose
-          // `userId` is the APPROVER and whose `agentUserId` is the agent that
-          // authored the proposal). Reading `input` alone stamped every
-          // approved facet attach `created_by_kind = 'human'`, which is the
-          // approver impersonating the agent. Attribution only — the governance
-          // gate above deliberately keeps reading `input.agentUserId`, since
-          // re-gating an already-approved write would re-propose it.
-          agentUserId: actingAgentUserId,
-          sourceProposalId: ctx.governanceProposalId,
-          correlationId,
-          // The door announces a NEW attach itself (`notifyFacetAttached` →
-          // `registerFacetAttachEmitter`, wired at boot) — every attach path, not
-          // only this router. This is what it cannot know on its own.
-          emitContext: {
-            sessionId: ctx.sessionId ?? null,
-            origin: ctx.origin,
-            proposalId: ctx.governanceProposalId,
-            automationContext: input.automationContext,
-            entityTitle: parent.title,
-            contextEntityTitle: contextEntityTitle ?? null,
-            fallbackWorkspaceId: governanceWorkspaceId,
-          },
-        },
-        ctx.userId
+      const attachOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: ctx.governanceProposalId,
+        subjectType: "entity_facet",
+      });
+      const fact = { id: randomUUID(), at: new Date() };
+      const { result: facet, afterCommit } = await commitEntityWrite(
+        database,
+        (tx, events) =>
+          new FacetRepository(tx as unknown as typeof db, events).attach(
+            {
+              entityId: input.entityId,
+              profileId: input.profileId,
+              profileSlug: input.profileSlug,
+              userId: ctx.userId,
+              workspaceId: facetWorkspaceId,
+              contextEntityId: input.contextEntityId ?? null,
+              status: input.status,
+              properties: input.properties,
+              // Provenance (Wave B3) — the ACTOR, resolved from the input (the
+              // agent's own inline door, which names itself) OR the context (the
+              // DELEGATED door: `applyProposalApproval`'s composite caller, whose
+              // `userId` is the APPROVER and whose `agentUserId` is the agent that
+              // authored the proposal). Reading `input` alone stamped every
+              // approved facet attach `created_by_kind = 'human'`, which is the
+              // approver impersonating the agent. Attribution only — the governance
+              // gate above deliberately keeps reading `input.agentUserId`, since
+              // re-gating an already-approved write would re-propose it.
+              agentUserId: actingAgentUserId,
+              sourceProposalId: ctx.governanceProposalId,
+              correlationId,
+              // The door owes a NEW attach's facts itself (`registerRoleAttachFacts`),
+              // for every path. This is what it cannot know on its own.
+              emitContext: {
+                fact,
+                sessionId: ctx.sessionId ?? null,
+                origin: attachOrigin,
+                automationContext: input.automationContext,
+                entityTitle: parent.title,
+                contextEntityTitle: contextEntityTitle ?? null,
+                fallbackWorkspaceId: governanceWorkspaceId,
+              },
+            },
+            ctx.userId
+          )
       );
 
-      // 4. .completed (the emit chain is the door's — see above)
+      // 4. The log row takes the owed id, so the delivery adopts it.
       await auditLog({
         subjectType: "entity_facet",
         action: "attach",
@@ -548,7 +552,10 @@ export const facetProcs = {
         workspaceId: governanceWorkspaceId,
         correlationId,
         data: { entityId: input.entityId, facetId: facet.id },
+        id: fact.id,
+        timestamp: fact.at,
       });
+      await afterCommit();
 
       return {
         status: "attached" as const,

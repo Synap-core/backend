@@ -31,7 +31,7 @@ import type * as schema from "../schema/index.js";
 import { refusedOptionsOf } from "../services/property-validation-service.js";
 import { stampProvenance } from "../utils/stamp-provenance.js";
 import {
-  notifyFacetAttached,
+  insertOwingAttach,
   type FacetAttachContext,
 } from "../utils/facet-attached-hook.js";
 import {
@@ -66,14 +66,15 @@ export interface AttachFacetInput {
    * `tx` — emitting from inside the transaction would durably record the
    * event even if the transaction later rolls back. The caller is
    * responsible for emitting the event itself, after the transaction
-   * commits, via `emitAttachCompletedEvent()`.
+   * commits, via `emitAttachCompletedEvent()`. The attach's own facts are owed
+   * either way: they commit with the row.
    */
   skipEvent?: boolean;
 
   /**
    * What the caller knows about this attach that the row cannot carry —
-   * session, sync origin, the authorizing proposal, its governance lens. Rides
-   * the attach announcement (`notifyFacetAttached`) to the automation fan-out.
+   * session, sync origin, its governance lens. Rides the attach's facts
+   * (`utils/facet-attached-hook.ts`).
    */
   emitContext?: FacetAttachContext;
 
@@ -256,37 +257,35 @@ export class FacetRepository extends BaseRepository<
     });
 
     try {
-      const [facet] = await this.db
-        .insert(entityFacets)
-        .values({
-          entityId: data.entityId,
-          profileId: profile.id,
-          userId,
-          workspaceId,
-          contextEntityId: data.contextEntityId ?? null,
-          status: bornStatus,
-          statusCategory: bornCategory,
-          properties: validatedProperties,
-          createdByKind: provenance.createdByKind,
-          createdByUserId: provenance.createdByUserId,
-          agentUserId: provenance.agentUserId,
-          sourceProposalId: data.sourceProposalId,
-          correlationId: data.correlationId,
-        } as NewEntityFacet)
-        .returning();
-
-      if (!data.skipEvent) {
-        await this.emitCompleted("create", facet, userId);
-        // A NEW attach only — the idempotent return below announces nothing.
-        // Every attach path converges here (router, capture/sync upsert,
-        // merge, team bridge, materializer): ONE announcement per new role.
-        await notifyFacetAttached({
-          facet,
+      // A NEW row only: the idempotent return below owes nothing.
+      const facet = await insertOwingAttach(this.db, async (tx) => {
+        const [row] = await tx
+          .insert(entityFacets)
+          .values({
+            entityId: data.entityId,
+            profileId: profile.id,
+            userId,
+            workspaceId,
+            contextEntityId: data.contextEntityId ?? null,
+            status: bornStatus,
+            statusCategory: bornCategory,
+            properties: validatedProperties,
+            createdByKind: provenance.createdByKind,
+            createdByUserId: provenance.createdByUserId,
+            agentUserId: provenance.agentUserId,
+            sourceProposalId: data.sourceProposalId,
+            correlationId: data.correlationId,
+          } as NewEntityFacet)
+          .returning();
+        return {
+          facet: row as EntityFacet,
           profileSlug: profile.slug,
           userId,
           context: data.emitContext,
-        });
-      }
+        };
+      });
+
+      if (!data.skipEvent) await this.emitCompleted("create", facet, userId);
       return facet;
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -364,12 +363,9 @@ export class FacetRepository extends BaseRepository<
    */
   async emitAttachCompletedEvent(
     facet: EntityFacet,
-    profileSlug: string,
-    userId: string,
-    context?: FacetAttachContext
+    userId: string
   ): Promise<void> {
     await this.emitCompleted("create", facet, userId);
-    await notifyFacetAttached({ facet, profileSlug, userId, context });
   }
 
   /** BaseRepository contract — delegates to `attach()` (the real name). */

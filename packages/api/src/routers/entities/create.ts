@@ -1699,15 +1699,11 @@ export const createProcs = {
                 // the human's name.
                 ...writeProvenance,
                 // A ROLE profile is attached as a facet by the repository's role
-                // adapter, which announces the attach (`notifyFacetAttached`) —
-                // this is what that announcement cannot know on its own.
+                // adapter, which owes the attach's facts: this is what they
+                // cannot know on their own.
                 facetEmitContext: {
                   sessionId: ctx.sessionId ?? null,
-                  origin: ctx.origin,
-                  proposalId:
-                    ("granted" in perm
-                      ? perm.autoApprovedProposalId
-                      : undefined) ?? ctx.governanceProposalId,
+                  origin: factOrigin,
                   entityTitle: input.title ?? null,
                   fallbackWorkspaceId: governanceWorkspaceId,
                 },
