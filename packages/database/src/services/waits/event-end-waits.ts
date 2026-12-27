@@ -75,7 +75,7 @@ export async function armEventEndWait(
       return r;
     });
   } catch (err) {
-    logger.warn(
+    logger.error(
       { err, eventId: thingId },
       "event end: arming failed (the coverage pass is the net)"
     );

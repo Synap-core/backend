@@ -97,7 +97,7 @@ export async function armScheduleWait(
     }
     return r;
   } catch (err) {
-    logger.warn(
+    logger.error(
       { err, automationId: s.automationId },
       "schedule wait: arming failed (the coverage pass is the net)"
     );
@@ -163,7 +163,7 @@ export async function syncScheduleWaits(
     // write never aborts the caller's.
     await (db as Db).transaction((tx) => syncInTx(tx, automationId, now));
   } catch (err) {
-    logger.warn(
+    logger.error(
       { err, automationId },
       "schedule wait: re-sync failed (its standing check and the coverage pass are the net)"
     );
