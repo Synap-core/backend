@@ -262,7 +262,9 @@ function useSetupOffers(service: string, enabled: boolean) {
           ),
         }));
       } catch (error) {
-        redirectToLoginIfUnauthorized(error);
+        redirectToLoginIfUnauthorized(
+          error as Parameters<typeof redirectToLoginIfUnauthorized>[0]
+        );
         setFailedRequest(rows);
       }
     },
