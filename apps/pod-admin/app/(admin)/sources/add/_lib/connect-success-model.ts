@@ -1,0 +1,281 @@
+/**
+ * The success step after a source is connected — the pure half. Pod
+ * document 3cf15254 (design); every decision here, `connect-success.tsx` only
+ * draws.
+ *
+ *   - what the CP's return carries (`codeHost`, `codeHostError`, forwarded by
+ *     the pod's `/admin/code-host` bounce) and the one rule that moves the
+ *     connect step on (`connectAdvance`);
+ *   - which state the step is in, from what the pod PROVED (`successViewOf`:
+ *     a success mark is drawn only for a connected account, never for a read
+ *     still in flight and never for a failed one);
+ *   - what the connection switched on (`verbsOf`, from
+ *     `capabilities.registry.sections`) and GitHub's facts (`githubFacts`,
+ *     from `preferences.codeHostConnections`).
+ *
+ * An EMPTY answer and a FAILED read are different facts all the way down.
+ */
+
+import { normalizeServiceId } from "@synap-core/types/service-marks";
+import {
+  resolveActionLabel,
+  sentenceCaseLabel,
+} from "@synap-core/types/vocabulary";
+export {
+  clearCodeHostPressed,
+  codeHostPressed,
+  markCodeHostPressed,
+} from "../../../../_lib/connect/code-host-return";
+import type { ProviderConnectView } from "../../../../_lib/connect/provider-connect-model";
+
+// ─── What the CP's return carries ───────────────────────────────────
+
+export type CodeHostResult =
+  { kind: "connected" } | { kind: "error"; code: string | null };
+
+const ERROR_CODE = /^[A-Z0-9_]{1,64}$/;
+
+/** `?codeHost=connected|error&codeHostError=CODE`, as the bounce forwards it. */
+export function readCodeHostResult(params: {
+  get(key: string): string | null;
+}): CodeHostResult | null {
+  const result = params.get("codeHost");
+  if (result === "connected") return { kind: "connected" };
+  if (result !== "error") return null;
+  const code = params.get("codeHostError");
+  return { kind: "error", code: code && ERROR_CODE.test(code) ? code : null };
+}
+
+/** The catalog key of a refusal, by the Control Plane's code (never its English). */
+export type CodeHostRefusalKey =
+  | "connect.codeHost.refused.notYours"
+  | "connect.codeHost.refused.noInstall"
+  | "connect.codeHost.refused.expired"
+  | "connect.codeHost.refused.unreachable"
+  | "connect.codeHost.refused.notConfigured"
+  | "connect.codeHost.refused.declined"
+  | "connect.codeHost.refused.other";
+
+export function codeHostRefusalKey(code: string | null): CodeHostRefusalKey {
+  switch (code) {
+    case "CODE_HOST_INSTALLATION_NOT_YOURS":
+      return "connect.codeHost.refused.notYours";
+    case "CODE_HOST_NO_INSTALLATION":
+      return "connect.codeHost.refused.noInstall";
+    case "CODE_HOST_STATE_INVALID":
+      return "connect.codeHost.refused.expired";
+    case "CODE_HOST_UNREACHABLE":
+    case "CODE_HOST_ERROR":
+    case "CODE_HOST_MALFORMED":
+      return "connect.codeHost.refused.unreachable";
+    case "CODE_HOST_NOT_CONFIGURED":
+      return "connect.codeHost.refused.notConfigured";
+    case "CODE_HOST_AUTHORIZATION_REFUSED":
+      return "connect.codeHost.refused.declined";
+    default:
+      return "connect.codeHost.refused.other";
+  }
+}
+
+// ─── The connect step moves on by itself ────────────────────────────
+
+/**
+ * Whether the connect step goes on to the success step now.
+ *   - the CP said `error`: never (the refusal is shown, the widget stays);
+ *   - the CP said `connected`: at once, before the read answers (the next
+ *     step proves it);
+ *   - an account that reads connected, when this was a plain connect;
+ *   - an ADD or a RECONNECT starts connected, so mount proves nothing: it
+ *     moves on only for a NEW connection the wait saw (the hook's own
+ *     `onChange`), or, for GitHub whose sign-in leaves the page, when the
+ *     person pressed Connect here and came back to a connected read
+ *     (`pressed`).
+ */
+export function connectAdvance(input: {
+  connected: boolean;
+  fresh: boolean;
+  result: CodeHostResult | null;
+  pressed: boolean;
+}): boolean {
+  if (input.result?.kind === "error") return false;
+  if (input.result?.kind === "connected") return true;
+  if (!input.connected) return false;
+  return !input.fresh || input.pressed;
+}
+
+// ─── The state of the step ──────────────────────────────────────────
+
+/** How long "Checking…" stays plain before it says it is slow. */
+export const ARRIVING_SLOW_MS = 2500;
+
+export type SuccessView =
+  | { state: "arriving"; slow: boolean }
+  | { state: "success" }
+  /** Connected at the broker, its install waits on a yes. */
+  | { state: "needsYes"; proposalId: string }
+  | { state: "failed"; why: "readFailed" | "notConnected" };
+
+/**
+ * A success mark needs proof: the provider row reads connected. A read still
+ * in flight is "arriving"; a failed read is a failure to say so, never a
+ * success and never "nothing".
+ */
+export function successViewOf(
+  view: ProviderConnectView | null,
+  slow: boolean
+): SuccessView {
+  if (!view || view.kind === "loading" || view.kind === "waiting") {
+    return { state: "arriving", slow };
+  }
+  if (view.kind === "connected") return { state: "success" };
+  if (view.kind === "pending_install" && view.proposalIds[0]) {
+    return { state: "needsYes", proposalId: view.proposalIds[0] };
+  }
+  if (view.kind === "failed") return { state: "failed", why: "readFailed" };
+  return { state: "failed", why: "notConnected" };
+}
+
+// ─── What it switched on ────────────────────────────────────────────
+
+/** `capabilities.registry.sections` → `integrations[]`, only what this reads. */
+export interface IntegrationLike {
+  name: string;
+  connection?: { provider: string } | null;
+  verbs: ReadonlyArray<{
+    id: string;
+    label?: string | null;
+    kind?: string;
+    governance?: string;
+    effectiveExecMode?: string;
+  }>;
+}
+
+export interface SwitchedOnVerb {
+  id: string;
+  /** In the product's words (the vocabulary door). */
+  label: string;
+  /** The verb files a review first; drawn with a readable mark. */
+  asksFirst: boolean;
+}
+
+function sameServiceKey(a: string, b: string): boolean {
+  if (a === b) return true;
+  const id = normalizeServiceId(a);
+  return Boolean(id) && id === normalizeServiceId(b);
+}
+
+/**
+ * The verbs the service's tool brings: the integration whose connection is
+ * this provider (else whose name is this service), its verbs once each,
+ * the ones that run now before the ones that ask first.
+ */
+export function verbsOf(
+  integrations: readonly IntegrationLike[],
+  service: string
+): SwitchedOnVerb[] {
+  const seen = new Set<string>();
+  const out: SwitchedOnVerb[] = [];
+  for (const i of integrations) {
+    const matches =
+      (i.connection?.provider &&
+        sameServiceKey(i.connection.provider, service)) ||
+      sameServiceKey(i.name, service);
+    if (!matches) continue;
+    for (const v of i.verbs) {
+      if (seen.has(v.id)) continue;
+      seen.add(v.id);
+      out.push({
+        id: v.id,
+        label: v.label ? sentenceCaseLabel(v.label) : resolveActionLabel(v.id),
+        asksFirst: v.governance
+          ? v.governance !== "auto"
+          : v.effectiveExecMode !== "auto",
+      });
+    }
+  }
+  return out.sort((a, b) => Number(a.asksFirst) - Number(b.asksFirst));
+}
+
+// ─── GitHub's facts ─────────────────────────────────────────────────
+
+/** `preferences.codeHostConnections` → `connections[]`, only what this reads. */
+export interface CodeHostConnectionLike {
+  installationId: string;
+  account: { login: string };
+  repositories?:
+    | {
+        selection: "all" | "selected";
+        names: readonly string[];
+        truncated: boolean;
+      }
+    | { error: string };
+}
+
+export interface GithubFacts {
+  logins: string[];
+  installations: number;
+  /**
+   * `counted`: the repositories the installations cover (`plus`: more than
+   * listed); `unreadable`: a list the Control Plane could not read (never
+   * drawn as zero); `unknown`: the read did not ask for them.
+   */
+  repositories:
+    | { kind: "counted"; count: number; plus: boolean }
+    | { kind: "unreadable" }
+    | { kind: "unknown" };
+}
+
+export function githubFacts(
+  connections: readonly CodeHostConnectionLike[]
+): GithubFacts {
+  const logins = [...new Set(connections.map((c) => c.account.login))];
+  let count = 0;
+  let plus = false;
+  let unreadable = false;
+  let any = false;
+  for (const c of connections) {
+    const r = c.repositories;
+    if (!r) continue;
+    any = true;
+    if ("error" in r) unreadable = true;
+    else {
+      count += r.names.length;
+      plus = plus || r.truncated;
+    }
+  }
+  return {
+    logins,
+    installations: connections.length,
+    repositories: unreadable
+      ? { kind: "unreadable" }
+      : any
+        ? { kind: "counted", count, plus }
+        : { kind: "unknown" },
+  };
+}
+
+// ─── The account line ───────────────────────────────────────────────
+
+/**
+ * The account's own name (an e-mail, a login) from the Sources list, for this
+ * service. One account: its name. Several: how many (an added account cannot
+ * be told from the others). None named: nothing, never invented.
+ */
+export function accountLineOf(
+  services: ReadonlyArray<{
+    provider: string;
+    connections: ReadonlyArray<{
+      provider: string;
+      kind: string;
+      account: string | null;
+    }>;
+  }>,
+  service: string
+): { kind: "one"; label: string } | { kind: "many"; n: number } | null {
+  const accounts = services
+    .flatMap((s) => s.connections)
+    .filter((c) => c.kind === "account" && sameServiceKey(c.provider, service));
+  if (accounts.length > 1) return { kind: "many", n: accounts.length };
+  const label = accounts[0]?.account?.trim();
+  return label ? { kind: "one", label } : null;
+}

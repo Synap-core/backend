@@ -133,7 +133,7 @@ export function AccessLevelMark({
       ) : (
         <span
           className={[
-            "text-[12.5px]",
+            "type-meta",
             bare
               ? "sr-only"
               : quiet

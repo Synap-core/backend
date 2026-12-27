@@ -192,7 +192,7 @@ export function ProposalReview({
       <CardHeader className="flex items-center justify-between gap-3 px-7 pb-0 pt-7">
         <div className="flex min-w-0 items-center gap-3.5">
           <ProposalMark kind={subjectKind} badge={badge} />
-          <h1 className="min-w-0 break-words font-heading text-[22px] font-medium leading-tight tracking-tight text-foreground">
+          <h1 className="min-w-0 break-words font-heading type-title font-medium leading-tight tracking-tight text-foreground">
             {title}
           </h1>
         </div>

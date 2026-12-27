@@ -97,7 +97,7 @@ function Argument({
       data-tool-run-arg={arg.key}
       className={`flex min-w-0 flex-col gap-1 ${arg.wide || editing ? "col-span-full" : ""}`}
     >
-      <dt className="flex items-center gap-2 text-[12.5px] font-medium text-foreground/70">
+      <dt className="flex items-center gap-2 type-meta font-medium text-foreground/70">
         {arg.label}
         {canEdit && !editing && (
           <Button
@@ -111,13 +111,13 @@ function Argument({
           </Button>
         )}
       </dt>
-      <dd className="flex min-w-0 flex-col gap-1 text-[13px] leading-relaxed text-foreground/90">
+      <dd className="flex min-w-0 flex-col gap-1 type-caption leading-relaxed text-foreground/90">
         {editing && canEdit ? (
           <>
             <textarea
               aria-label={arg.label}
               data-tool-run-edit={arg.key}
-              className="min-h-28 w-full rounded-md bg-background px-3 py-2 text-[13px] leading-relaxed text-foreground ring-1 ring-inset ring-foreground/20 focus:outline-none focus:ring-2 focus:ring-foreground/50"
+              className="min-h-28 w-full rounded-md bg-background px-3 py-2 type-caption leading-relaxed text-foreground ring-1 ring-inset ring-foreground/20 focus:outline-none focus:ring-2 focus:ring-foreground/50"
               value={edit?.draft ?? arg.raw ?? ""}
               onChange={(e) => edit?.onDraft?.(e.target.value)}
             />
@@ -144,14 +144,14 @@ function Argument({
           />
         )}
         {edited && !editing && (
-          <span className="text-[12px] text-foreground/70">
+          <span className="type-meta text-foreground/70">
             {t("toolRun.yourChange")}
           </span>
         )}
         {edit?.recorded && (
           <span
             data-tool-run-was={arg.key}
-            className="flex flex-col gap-0.5 text-[12px] text-foreground/70"
+            className="flex flex-col gap-0.5 type-meta text-foreground/70"
           >
             <span className="font-medium">{t("toolRun.proposedAs")}</span>
             <span className="whitespace-pre-wrap break-words line-through decoration-foreground/30">
@@ -160,7 +160,7 @@ function Argument({
           </span>
         )}
         {arg.description && arg.detail && (
-          <span className="text-[12px] text-foreground/70">
+          <span className="type-meta text-foreground/70">
             {arg.description}
           </span>
         )}
@@ -217,12 +217,12 @@ export function ToolRunArguments({
       className="flex flex-col gap-3 rounded-lg bg-foreground/[0.03] px-4 py-3.5 ring-1 ring-inset ring-foreground/10"
     >
       <header className="flex flex-col gap-0.5">
-        <h2 className="font-heading text-[15px] font-medium text-foreground">
+        <h2 className="font-heading type-body font-medium text-foreground">
           {t("toolRun.sends")}
         </h2>
         <p
           data-tool-run-consequence=""
-          className="text-[12.5px] text-foreground/65"
+          className="type-meta text-foreground/65"
         >
           {consequence}
         </p>
@@ -234,11 +234,11 @@ export function ToolRunArguments({
           ))}
         </dl>
       ) : (
-        <p className="text-[13px] text-foreground/70">
+        <p className="type-caption text-foreground/70">
           {t("toolRun.noArguments")}
         </p>
       )}
-      <details data-tool-run-details="" className="group text-[12.5px]">
+      <details data-tool-run-details="" className="group type-meta">
         <summary className="min-h-9 cursor-pointer select-none py-1.5 font-medium text-foreground/70">
           {t("toolRun.details")}
         </summary>
@@ -277,10 +277,10 @@ export function RunResult({ data }: { data: unknown }) {
       className="flex flex-col gap-3 rounded-lg bg-foreground/[0.03] px-4 py-3.5 ring-1 ring-inset ring-foreground/10"
     >
       <header className="flex flex-col gap-0.5">
-        <h2 className="font-heading text-[15px] font-medium text-foreground">
+        <h2 className="font-heading type-body font-medium text-foreground">
           {t("toolRun.returned")}
         </h2>
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("toolRun.returnedNote")}
         </p>
       </header>
@@ -292,7 +292,7 @@ export function RunResult({ data }: { data: unknown }) {
         </dl>
       )}
       {split.detail.length > 0 && (
-        <details data-run-result-details="" className="group text-[12.5px]">
+        <details data-run-result-details="" className="group type-meta">
           <summary className="min-h-9 cursor-pointer select-none py-1.5 font-medium text-foreground/70">
             {t("toolRun.details")}
           </summary>

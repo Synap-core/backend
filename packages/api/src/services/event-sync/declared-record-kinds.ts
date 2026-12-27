@@ -31,8 +31,13 @@
 import { createHash } from "node:crypto";
 import {
   and,
+  asc,
   drizzleSql,
+  entityIdentitySignals,
   inArray,
+  not,
+  profileSlugScopeCondition,
+  registerIdentitySignals,
   membershipHolderIds,
   entities,
   entityExternalLinks,
@@ -49,6 +54,8 @@ import {
   recordKindOfIntakeKey,
 } from "@synap-core/types/capability-intents";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
+import { accessScopeWhere } from "../../utils/project-scope.js";
+import { sameAsSignals } from "./same-as.js";
 import { fetchDeclaredPage, mapDeclaredItems } from "./declared-sync-kind.js";
 import {
   SyncReadError,
@@ -536,6 +543,12 @@ export async function readLanding(input: {
 export interface RecordDigests {
   t?: string;
   p: Record<string, string>;
+  /**
+   * A SECOND link of a record another source holds (matched by a universal
+   * code, `same-as.ts`): it only fills what is empty, and its digests claim
+   * only the values it wrote itself, never the ones it read.
+   */
+  s?: true;
 }
 
 export function digestOf(value: unknown): string {
@@ -550,7 +563,12 @@ export function parseDigests(
 ): RecordDigests | null {
   if (!raw) return null;
   try {
-    const v = JSON.parse(raw) as { t?: unknown; p?: unknown; v?: unknown };
+    const v = JSON.parse(raw) as {
+      t?: unknown;
+      p?: unknown;
+      v?: unknown;
+      s?: unknown;
+    };
     if (!v || typeof v !== "object" || v.v !== 1) return null;
     const p: Record<string, string> = {};
     if (v.p && typeof v.p === "object") {
@@ -558,14 +576,23 @@ export function parseDigests(
         if (typeof d === "string") p[k] = d;
       }
     }
-    return { ...(typeof v.t === "string" ? { t: v.t } : {}), p };
+    return {
+      ...(typeof v.t === "string" ? { t: v.t } : {}),
+      p,
+      ...(v.s === true ? { s: true as const } : {}),
+    };
   } catch {
     return null;
   }
 }
 
 export function serializeDigests(d: RecordDigests): string {
-  return JSON.stringify({ v: 1, ...(d.t ? { t: d.t } : {}), p: d.p });
+  return JSON.stringify({
+    v: 1,
+    ...(d.t ? { t: d.t } : {}),
+    ...(d.s ? { s: true } : {}),
+    p: d.p,
+  });
 }
 
 /** What a record read from the source holds, as the text its link keeps. */
@@ -626,19 +653,158 @@ export function declaredRecordRefreshPatch(
   const titleChanged =
     !sameValue(stored.title ?? null, incoming.title) &&
     mayReplace(stored.title, known?.t);
-  const digests: RecordDigests = {
-    t: digestOf(incoming.title),
-    p: {
-      ...(known?.p ?? {}),
-      ...Object.fromEntries(
-        Object.entries(incoming.properties).map(([k, v]) => [k, digestOf(v)])
-      ),
-    },
-  };
+  // A second link claims only what it wrote: a value it merely read belongs to
+  // whoever wrote it, so two links never take a value from each other.
+  const claimed = known?.s ? properties : incoming.properties;
+  const digests: RecordDigests = known?.s
+    ? {
+        ...(known.t ? { t: known.t } : {}),
+        ...(titleChanged ? { t: digestOf(incoming.title) } : {}),
+        s: true,
+        p: {
+          ...known.p,
+          ...Object.fromEntries(
+            Object.entries(claimed).map(([k, v]) => [k, digestOf(v)])
+          ),
+        },
+      }
+    : {
+        t: digestOf(incoming.title),
+        p: {
+          ...(known?.p ?? {}),
+          ...Object.fromEntries(
+            Object.entries(claimed).map(([k, v]) => [k, digestOf(v)])
+          ),
+        },
+      };
   return {
     properties,
     ...(titleChanged ? { title: incoming.title } : {}),
     digests,
+  };
+}
+
+// ── The same record under another service (`same-as.ts`) ────────────────────────
+
+type CodeDb = Awaited<ReturnType<typeof getDb>> | SyncWriteTx;
+
+/**
+ * The live records of `kind` that hold any of these codes and that `owner` can
+ * read (the entity floor, `accessScopeWhere`), earliest first. A record of
+ * another kind never appears (the kind is part of the code) and a record the
+ * owner cannot see is never named, never matched, never counted.
+ */
+async function visibleCodeHolders(
+  database: CodeDb,
+  values: readonly string[],
+  kind: string,
+  owner: string
+) {
+  if (values.length === 0) return [];
+  const reader = database as Awaited<ReturnType<typeof getDb>>;
+  // The record may have changed kind since its code was written.
+  const ofKind = await profileSlugScopeCondition(reader, kind, {
+    userId: owner,
+  });
+  return reader
+    .select({
+      entityId: entityIdentitySignals.entityId,
+      value: entityIdentitySignals.signalValue,
+      userId: entities.userId,
+      workspaceId: entities.workspaceId,
+    })
+    .from(entityIdentitySignals)
+    .innerJoin(entities, eq(entities.id, entityIdentitySignals.entityId))
+    .where(
+      and(
+        eq(entityIdentitySignals.signalType, "external_id"),
+        inArray(entityIdentitySignals.signalValue, [...values]),
+        isNull(entities.deletedAt),
+        ofKind,
+        accessScopeWhere({
+          workspaceIdColumn: entities.workspaceId,
+          entityIdColumn: entities.id,
+          ownerColumn: entities.userId,
+          userId: owner,
+          facetLens: true,
+        })
+      )
+    )
+    .orderBy(asc(entities.createdAt));
+}
+
+/** The owner's own record, or one in a space they may write in: a link is added to it and it is refreshed. */
+async function ownerMayWrite(
+  holder: { userId: string; workspaceId: string | null },
+  owner: string
+): Promise<boolean> {
+  if (holder.userId === owner) return true;
+  return (
+    holder.workspaceId !== null &&
+    (await recordKindLookup.canWrite(owner, holder.workspaceId))
+  );
+}
+
+/**
+ * Write the codes a record carries on the entity it landed on. A code another
+ * LIVE record already holds stays with it: nothing moves, nothing merges (two
+ * records are merged by a person only) and the record is counted as `held` when
+ * the owner can see that other record. A code held only by a deleted record is
+ * freed first.
+ */
+export async function registerRecordCodes(
+  tx: SyncWriteTx,
+  entityId: string,
+  kind: string,
+  codes: readonly string[],
+  owner: string
+): Promise<{ registered: number; held: number }> {
+  if (codes.length === 0) return { registered: 0, held: 0 };
+  const deleted = tx
+    .select({ id: entities.id })
+    .from(entities)
+    .where(not(isNull(entities.deletedAt)));
+  await tx
+    .delete(entityIdentitySignals)
+    .where(
+      and(
+        eq(entityIdentitySignals.signalType, "external_id"),
+        inArray(entityIdentitySignals.signalValue, [...codes]),
+        inArray(entityIdentitySignals.entityId, deleted)
+      )
+    );
+  const holders = await tx
+    .select({
+      entityId: entityIdentitySignals.entityId,
+      value: entityIdentitySignals.signalValue,
+    })
+    .from(entityIdentitySignals)
+    .where(
+      and(
+        eq(entityIdentitySignals.signalType, "external_id"),
+        inArray(entityIdentitySignals.signalValue, [...codes])
+      )
+    );
+  const taken = new Set(holders.map((h) => h.value));
+  const registered = await registerIdentitySignals(
+    tx as unknown as Parameters<typeof registerIdentitySignals>[0],
+    entityId,
+    sameAsSignals(codes.filter((c) => !taken.has(c))),
+    "sync"
+  );
+  const others = holders.filter((h) => h.entityId !== entityId);
+  const seen =
+    others.length === 0
+      ? []
+      : await visibleCodeHolders(
+          tx,
+          others.map((h) => h.value),
+          kind,
+          owner
+        );
+  return {
+    registered,
+    held: seen.some((h) => h.entityId !== entityId) ? 1 : 0,
   };
 }
 
@@ -703,8 +869,40 @@ function declaredRecordHandler(
         landing.valueTypes
       );
     },
-    linkSyncHash: (entity) =>
-      entity.profileSlug === slug ? incomingDigests(entity) : undefined,
+    linkSyncHash: (entity, opts) =>
+      entity.profileSlug !== slug
+        ? undefined
+        : opts?.fillOnly
+          ? serializeDigests({ p: {}, s: true })
+          : incomingDigests(entity),
+    /**
+     * A record with no known link whose universal code another record of the
+     * SAME kind holds (that the owner can see and write) is that record: the
+     * runner adds this link to it instead of creating another.
+     */
+    async findExisting(entity, ctx) {
+      if (entity.profileSlug !== slug || !entity.sameAs?.length) return null;
+      const holders = await visibleCodeHolders(
+        await getDb(),
+        entity.sameAs,
+        slug,
+        ctx.owner
+      );
+      for (const holder of holders) {
+        if (await ownerMayWrite(holder, ctx.owner)) return holder.entityId;
+      }
+      return null;
+    },
+    async registerCodes(entityId, entity, ctx, tx) {
+      if (entity.profileSlug !== slug) return { registered: 0, held: 0 };
+      return registerRecordCodes(
+        tx,
+        entityId,
+        slug,
+        entity.sameAs ?? [],
+        ctx.owner
+      );
+    },
     async afterCreate(
       entityId: string,
       entity: SyncGraphEntity,

@@ -227,7 +227,7 @@ export function KeyCreateForm() {
           pinnedSpace={pinnedSpace}
           holderSlot={
             <div className="flex flex-col gap-1.5">
-              <span className="text-[12px] font-medium text-foreground/85">
+              <span className="type-meta font-medium text-foreground/85">
                 Who holds it
               </span>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -265,7 +265,7 @@ export function KeyCreateForm() {
           usage={
             created.hub ? (
               <div className="flex flex-col gap-1">
-                <span className="text-[11.5px] text-foreground/65">
+                <span className="type-meta text-foreground/65">
                   Hub API address
                 </span>
                 <Snippet

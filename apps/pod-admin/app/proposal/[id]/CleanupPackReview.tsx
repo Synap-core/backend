@@ -75,12 +75,12 @@ function Subject({ row }: { row: CleanupPackRow }) {
         <a
           href={row.href}
           data-pack-subject={row.ref}
-          className="min-w-0 break-words text-[13.5px] text-foreground underline decoration-foreground/20 underline-offset-2 hover:decoration-foreground/60"
+          className="min-w-0 break-words type-caption text-foreground underline decoration-foreground/20 underline-offset-2 hover:decoration-foreground/60"
         >
           {name}
         </a>
       ) : (
-        <span className="min-w-0 break-words text-[13.5px] text-foreground">
+        <span className="min-w-0 break-words type-caption text-foreground">
           {name}
         </span>
       )}
@@ -98,7 +98,7 @@ function Facts({ row, t }: { row: CleanupPackRow; t: T }) {
   return (
     <dl
       data-pack-facts={row.ref}
-      className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[12px]"
+      className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 type-meta"
     >
       {row.facts.map((f) => (
         <div key={f.key} className="contents">
@@ -159,7 +159,7 @@ function DecisionMenu({
   return (
     <span className="flex shrink-0 items-center gap-2">
       {failed && (
-        <span role="alert" className="text-[12px] text-status-down">
+        <span role="alert" className="type-meta text-status-down">
           {t("item.failed")}
         </span>
       )}
@@ -172,7 +172,7 @@ function DecisionMenu({
             data-pack-decision={row.decision}
             data-item-ref={row.ref}
             aria-label={t("pack.decisionMenu", { name })}
-            className="h-7 min-w-0 px-2.5 text-[12.5px]"
+            className="h-7 min-w-0 px-2.5 type-meta"
             isLoading={pending}
             endContent={<ChevronDown aria-hidden size={13} />}
           >
@@ -235,7 +235,7 @@ function OutcomeMark({
   return (
     <span className="flex shrink-0 flex-wrap items-center gap-2">
       {failed && (
-        <span role="alert" className="text-[12px] text-status-down">
+        <span role="alert" className="type-meta text-status-down">
           {t("pack.undoFailed")}
         </span>
       )}
@@ -246,7 +246,7 @@ function OutcomeMark({
       ) : (
         <span
           data-pack-outcome="applying"
-          className="text-[12px] text-foreground/60"
+          className="type-meta text-foreground/60"
         >
           {t("pack.applying")}
         </span>
@@ -258,7 +258,7 @@ function OutcomeMark({
           radius="md"
           data-verb="undo-item"
           data-item-ref={row.ref}
-          className="h-7 min-w-0 px-2 text-[12.5px]"
+          className="h-7 min-w-0 px-2 type-meta"
           isLoading={revert.isPending}
           onPress={undo}
         >
@@ -304,22 +304,18 @@ function PackRow({
         ) : null}
       </div>
       {row.reasonLine && (
-        <p className="pl-5 text-[12.5px] text-foreground/75">
-          {row.reasonLine}
-        </p>
+        <p className="pl-5 type-meta text-foreground/75">{row.reasonLine}</p>
       )}
-      {refused && (
-        <p className="pl-5 text-[12px] text-status-down">{refused}</p>
-      )}
+      {refused && <p className="pl-5 type-meta text-status-down">{refused}</p>}
       {review.applied &&
         row.decision === "keep" &&
         rowOutcomeState(row) === "skipped_by_reviewer" && (
-          <p className="pl-5 text-[12px] text-foreground/60">
+          <p className="pl-5 type-meta text-foreground/60">
             {t("pack.keptAfter")}
           </p>
         )}
       {(row.humanOnly && review.decidable) || row.origin === "analysis" ? (
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pl-5 text-[12px] text-foreground/65">
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pl-5 type-meta text-foreground/65">
           {row.humanOnly && review.decidable && (
             <span data-pack-human-only="" className="flex items-center gap-1">
               <UserCheck aria-hidden size={12} />
@@ -365,7 +361,7 @@ function Glance({ review, t }: { review: Review; t: T }) {
   if (review.kept > 0) parts.push(t("pack.glanceKept", { n: review.kept }));
   if (parts.length === 0) return null;
   return (
-    <p data-pack-glance="" className="text-[12.5px] text-foreground/70">
+    <p data-pack-glance="" className="type-meta text-foreground/70">
       {parts.map((part, i) => (
         <span key={part}>
           {i > 0 && <span aria-hidden> · </span>}
@@ -394,7 +390,7 @@ export function CleanupPackReview({
         <ResourceRowError
           message={t("pack.readFailed")}
           hint={
-            <p className="text-[12.5px] text-foreground/75">
+            <p className="type-meta text-foreground/75">
               {t("pack.readFailedHint")}
             </p>
           }
@@ -414,7 +410,7 @@ export function CleanupPackReview({
       className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] px-4 py-3.5 ring-1 ring-inset ring-foreground/10"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h2 className="font-heading text-[15px] font-medium text-foreground">
+        <h2 className="font-heading type-body font-medium text-foreground">
           {t("pack.count", { n: review.total })}
         </h2>
         {review.rows.some((r) => r.facts.length > 0) && (
@@ -423,7 +419,7 @@ export function CleanupPackReview({
             variant="light"
             data-pack-facts-toggle={showFacts ? "on" : "off"}
             aria-expanded={showFacts}
-            className="h-7 min-w-0 px-1 text-[12.5px] text-foreground/65"
+            className="h-7 min-w-0 px-1 type-meta text-foreground/65"
             onPress={() => setShowFacts((v) => !v)}
           >
             {showFacts ? t("pack.factsHide") : t("pack.factsShow")}
@@ -433,7 +429,7 @@ export function CleanupPackReview({
       <Glance review={review} t={t} />
       {groups.map((group) => (
         <div key={group.action} data-pack-group={group.action}>
-          <h3 className="pt-1 text-[12.5px] font-medium text-foreground/80">
+          <h3 className="pt-1 type-meta font-medium text-foreground/80">
             {group.heading}
           </h3>
           <ul className="flex flex-col divide-y divide-foreground/[0.05]">
@@ -454,14 +450,14 @@ export function CleanupPackReview({
         <Button
           size="sm"
           variant="light"
-          className="self-start px-1 text-[12.5px] text-foreground/65"
+          className="self-start px-1 type-meta text-foreground/65"
           onPress={() => setAll(true)}
         >
           {t("pack.showAll", { n: review.total })}
         </Button>
       )}
       {review.unreadable > 0 && (
-        <p data-pack-unreadable="" className="text-[12px] text-status-stale">
+        <p data-pack-unreadable="" className="type-meta text-status-stale">
           {t("pack.unreadable", { n: review.unreadable })}
         </p>
       )}

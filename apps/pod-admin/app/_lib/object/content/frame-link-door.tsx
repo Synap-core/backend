@@ -103,7 +103,7 @@ export function useFrameLinkDoor(
       consequence={
         <>
           <p>{t("link.external.body")}</p>
-          <p className="mt-2 break-all font-mono text-[12px] text-foreground">
+          <p className="mt-2 break-all font-mono type-meta text-foreground">
             {asking?.href}
           </p>
         </>

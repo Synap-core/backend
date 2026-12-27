@@ -190,12 +190,12 @@ export function KindPage() {
         >
           {missing ? (
             <SectionCard title={t("page.notFound")}>
-              <p className="text-[13px] text-foreground/70">
+              <p className="type-caption text-foreground/70">
                 {t("page.notFoundHint")}
               </p>
               <Link
                 href={navHref("kinds")}
-                className="self-start text-[12.5px] font-medium text-primary hover:underline"
+                className="self-start type-meta font-medium text-primary hover:underline"
               >
                 {t("page.back")}
               </Link>
@@ -204,7 +204,7 @@ export function KindPage() {
             <ResourceRowError
               message={t("failed.title")}
               hint={
-                <p className="text-[12.5px] text-foreground/70">
+                <p className="type-meta text-foreground/70">
                   {t("failed.body")}
                 </p>
               }

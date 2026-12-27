@@ -117,7 +117,7 @@ function RowLabel({ row }: { row: MatrixRow }) {
         {row.label}
       </span>
       {row.kind !== "agent" && (
-        <span className="tabular shrink-0 text-[11px] text-foreground/65">
+        <span className="tabular shrink-0 type-label text-foreground/65">
           {row.memberCount}
         </span>
       )}
@@ -138,7 +138,7 @@ function CellMark({ cell }: { cell: MatrixCell }) {
     <span aria-hidden className="flex items-center gap-2">
       <VerdictIcon mode={m.mode} />
       {cell.mark === "mixed" && (
-        <span className="tabular flex gap-1.5 text-[11px] text-foreground/65">
+        <span className="tabular flex gap-1.5 type-label text-foreground/65">
           {MATRIX_VERDICTS.filter((v) => cell.split[v] > 0).map((v) => (
             <span key={v} className="inline-flex items-center gap-0.5">
               {cell.split[v]}

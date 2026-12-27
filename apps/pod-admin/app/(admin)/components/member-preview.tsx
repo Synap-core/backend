@@ -126,10 +126,10 @@ export function MemberPreviewBanner() {
     >
       <Eye className="h-4 w-4 shrink-0 text-foreground/65" aria-hidden />
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="text-[13px] font-medium text-foreground">
+        <span className="type-caption font-medium text-foreground">
           {t("memberPreview.title")}
         </span>
-        <span className="text-[12px] text-foreground/65">
+        <span className="type-meta text-foreground/65">
           {t("memberPreview.body")}
         </span>
       </div>

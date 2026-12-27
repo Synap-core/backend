@@ -105,6 +105,14 @@ import { RequestUnreadable } from "../../../../proposal/[id]/RequestUnreadable";
 import { DECISION_BAR_PIN } from "../../../../_lib/request/decision-footer";
 import { serviceHref } from "../../_lib/source-list-model";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
+import { ConnectSuccess, SuccessMark } from "./connect-success";
+import {
+  clearCodeHostPressed,
+  codeHostPressed,
+  codeHostRefusalKey,
+  connectAdvance,
+  readCodeHostResult,
+} from "./connect-success-model";
 import { KEY_USE_CATALOGS, keyUseLine, type KeyUseLine } from "./key-use";
 import {
   afterConnectHref,
@@ -1450,14 +1458,12 @@ export function ConnectStep({
   // approve, a page to go back to (a path this console serves).
   const link = readConnectParams(search);
   // Replace, not push: Back from the next step must not land on a step that
-  // moves on again by itself.
-  const next = () =>
-    router.replace(
-      // A reconnect: the service's page, where the new account is listed.
-      link.replaces && !link.returnTo
-        ? serviceDoneHref(service)
-        : afterConnectHref(flow, service, link.returnTo)
-    );
+  // moves on again by itself. Every connect, a reconnect too, lands on the
+  // success step (or the page the link asked to go back to).
+  const next = () => {
+    clearCodeHostPressed();
+    router.replace(afterConnectHref(flow, service, link.returnTo));
+  };
   const connect = useProviderConnect(service, {
     onChange: next,
     answerFor: link.ask,
@@ -1467,10 +1473,18 @@ export function ConnectStep({
   const connected = connect?.view.kind === "connected";
   // Adding or replacing an account: already connected is where it starts.
   const fresh = Boolean(flow.add || link.replaces);
+  // What the Control Plane said on the way back (GitHub's sign-in is a
+  // full-page trip; the pod's bounce forwards `codeHost` / `codeHostError`),
+  // and whether this browser pressed Connect for it (the page that pressed it
+  // is gone). Read once: the mark is cleared when the step moves on.
+  const result = readCodeHostResult(search);
+  const [pressed] = useState(() => codeHostPressed());
+  const advance = connectAdvance({ connected, fresh, result, pressed });
   useEffect(() => {
-    if (connected && !fresh) next();
+    if (advance) next();
     // `next` only reads the router and the link.
-  }, [connected]);
+  }, [advance]);
+  const refusal = result?.kind === "error" ? result : null;
   // The install followed: the link's, else the one the account's row names
   // while it waits, remembered once seen (a decided install is no longer
   // named by the row, and a declined one must still read declined).
@@ -1494,6 +1508,12 @@ export function ConnectStep({
   return (
     <>
       <StepHead step="service" title={t("connect.title", { service: name })} />
+      {refusal && (
+        <Refusal
+          title={t("connect.codeHost.failed", { service: name })}
+          detail={t(codeHostRefusalKey(refusal.code), { service: name })}
+        />
+      )}
       {view.kind === "approve" && (
         <>
           {isAdmin ? (
@@ -1796,7 +1816,18 @@ function SyncedStep({ sourceId }: { sourceId: string }) {
   );
   return (
     <>
-      <StepHead step="synced" title={t("synced.title")} />
+      <div className="flex items-start gap-4">
+        <SuccessMark
+          state={
+            view.state === "synced"
+              ? "success"
+              : view.state === "failed" || view.state === "readFailed"
+                ? "failed"
+                : "arriving"
+          }
+        />
+        <StepHead step="synced" title={t("synced.title")} />
+      </div>
       <div data-first-sync={view.state} className="flex flex-col gap-1">
         {view.state === "loading" || view.state === "running" ? (
           <p className="type-caption text-foreground/70" role="status">
@@ -1852,48 +1883,28 @@ function serviceDoneHref(service: string): string {
 
 export function DoneStep({ service, add }: { service: string; add?: boolean }) {
   const t = useT(ADD_SOURCE_CATALOGS);
-  const router = useRouter();
-  const { q, entries } = useServices();
-  const connect = useProviderConnect(service);
+  const { entries } = useServices();
   const names = useIntakeNames();
   const entry: ServiceEntry | undefined = entries.find((e) => e.id === service);
-  const connectionId =
-    connect?.disconnect.connectionId ?? entry?.connectionId ?? null;
   // The service's page, first connect or another account: it lists each
-  // account by its own row. `connectionId` is the broker's, which the
-  // connection page does not look up; it only says a connection exists.
+  // account by its own row. Never a redirect: the success step is the moment.
   const href = serviceDoneHref(service);
-  // What comes in is known only when the service declares it; with nothing
-  // declared this step has nothing to say, so the flow lands on the page.
-  const read = Boolean(entry) && !q.isLoading;
   const declared = (entry?.intakes.length ?? 0) > 0;
-  useEffect(() => {
-    if (read && !declared && (add || connectionId)) router.replace(href);
-  }, [read, declared, add, connectionId, href, router]);
   return (
-    <>
-      <StepHead
-        step="done"
-        title={t(add ? "done.titleAnother" : "done.title", {
-          service: entry?.name ?? resolveServiceName(service),
-        })}
-      />
-      {declared && entry && (
-        <div className="flex flex-col gap-2">
-          <p className="type-caption text-foreground/70">{t("done.line")}</p>
-          <IntakeChips intakes={entry.intakes} names={names} />
-        </div>
-      )}
-      <div>
-        <Button
-          color="primary"
-          radius="md"
-          className="min-h-11"
-          onPress={() => router.push(href)}
-        >
-          {t("done.button")}
-        </Button>
-      </div>
-    </>
+    <ConnectSuccess
+      service={service}
+      name={entry?.name ?? resolveServiceName(service)}
+      add={add}
+      href={href}
+      head={(title) => <StepHead step="done" title={title} />}
+      comesIn={
+        declared && entry ? (
+          <div className="cs-rise flex flex-col gap-2">
+            <p className="type-caption text-foreground/70">{t("done.line")}</p>
+            <IntakeChips intakes={entry.intakes} names={names} />
+          </div>
+        ) : null
+      }
+    />
   );
 }

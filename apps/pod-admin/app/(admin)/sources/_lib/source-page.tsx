@@ -336,7 +336,7 @@ function SourceBody({
       <div className="flex flex-col gap-5">
         {isAdmin && (
           <section className="flex flex-col gap-1.5">
-            <h3 className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
+            <h3 className="type-label font-medium uppercase tracking-[0.04em] text-foreground/65">
               {tReach("reach.fact")}
             </h3>
             {facts.query.isLoading ? (
@@ -349,7 +349,7 @@ function SourceBody({
             ) : connection ? (
               <ReachDetail row={connection} />
             ) : (
-              <span className="text-[12.5px] text-foreground/65">
+              <span className="type-meta text-foreground/65">
                 {tReach("reach.notRead")}
               </span>
             )}
@@ -587,11 +587,11 @@ export function remedyShort(
 function FailureDetails({ detail }: { detail: string }) {
   const t = useT(SOURCE_CATALOGS);
   return (
-    <details className="text-[12.5px]">
+    <details className="type-meta">
       <summary className="min-h-11 cursor-pointer select-none py-2.5 font-medium text-foreground/70">
         {t("failure.details")}
       </summary>
-      <pre className="whitespace-pre-wrap break-words rounded-md bg-foreground/[0.04] p-2 font-mono text-[11.5px] text-foreground/80">
+      <pre className="whitespace-pre-wrap break-words rounded-md bg-foreground/[0.04] p-2 font-mono type-meta text-foreground/80">
         {detail}
       </pre>
     </details>
@@ -816,7 +816,7 @@ function IntakeSection({
         )
       }
     >
-      <dl className="grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-4 gap-y-3 text-[12.5px]">
+      <dl className="grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-4 gap-y-3 type-meta">
         <dt className="text-foreground/65">{t("in.skips")}</dt>
         <dd className="min-w-0">
           {intake.isLoading ? (
@@ -851,7 +851,7 @@ function IntakeSection({
                 <span
                   key={r.key}
                   title={r.description}
-                  className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[12px] text-foreground/85"
+                  className="rounded-full bg-foreground/[0.06] px-2 py-0.5 type-meta text-foreground/85"
                 >
                   {r.label}
                 </span>
@@ -902,7 +902,7 @@ function IntakeSection({
       {/* What the person decided, and what a run did not bring: said once,
           each with its one door. */}
       {row.lastImport?.decision === "declined" && (
-        <p className="mt-3 text-[12.5px] text-foreground/65">
+        <p className="mt-3 type-meta text-foreground/65">
           {t("in.lastImportDeclined")}{" "}
           <Link
             href={navHref("review", { focus: row.lastImport.proposalId })}
@@ -913,7 +913,7 @@ function IntakeSection({
         </p>
       )}
       {invitation && mayReread && (
-        <p className="mt-3 flex flex-wrap items-center gap-x-2 text-[12.5px] text-foreground/65">
+        <p className="mt-3 flex flex-wrap items-center gap-x-2 type-meta text-foreground/65">
           <span>
             {invitation.reason === "truncated"
               ? t("in.truncated", {
@@ -1004,7 +1004,7 @@ function RereadModal({
         );
       }}
     >
-      <p className="text-[12.5px] text-foreground/70">
+      <p className="type-meta text-foreground/70">
         {t("reread.body", { kinds })}
       </p>
       <Input
@@ -1126,7 +1126,7 @@ function FeedSection({
               }
             />
             {(lastSkipped !== null || unchanged > 0) && (
-              <p className="mb-2 text-[12px] text-foreground/65">
+              <p className="mb-2 type-meta text-foreground/65">
                 {[
                   ...(unchanged > 0
                     ? [t("feed.unchanged", { n: unchanged })]

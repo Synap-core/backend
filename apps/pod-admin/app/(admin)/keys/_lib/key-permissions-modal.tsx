@@ -75,7 +75,7 @@ export function KeyPermissionsModal({
       scrollBehavior="inside"
     >
       <ModalContent>
-        <ModalHeader className="text-[15px]">
+        <ModalHeader className="type-body">
           {t("edit.title", { name: keyName })}
         </ModalHeader>
         {list.error ? (
@@ -84,7 +84,7 @@ export function KeyPermissionsModal({
               <ResourceRowError
                 message={t("edit.loadFailed")}
                 hint={
-                  <p className="text-[12.5px]">
+                  <p className="type-meta">
                     {readableError(list.error.message)}
                   </p>
                 }
@@ -118,7 +118,7 @@ export function KeyPermissionsModal({
         ) : (
           <>
             <ModalBody>
-              <p className="text-[12.5px] text-foreground/80">
+              <p className="type-meta text-foreground/80">
                 {door.kind === "app" ? t("edit.app") : t("edit.notYours")}
               </p>
             </ModalBody>
@@ -257,11 +257,11 @@ function Editor({
   return (
     <>
       <ModalBody className="gap-5">
-        <p className="text-[12.5px] text-foreground/75">{t("edit.intro")}</p>
+        <p className="type-meta text-foreground/75">{t("edit.intro")}</p>
         {drafts.map((d, i) => (
           <div key={i} className="flex flex-col gap-3">
             {drafts.length > 1 ? (
-              <h3 className="text-[12.5px] font-medium text-foreground">
+              <h3 className="type-meta font-medium text-foreground">
                 {d.label?.trim() || t("edit.grant", { n: i + 1 })}
               </h3>
             ) : null}
@@ -287,7 +287,7 @@ function Editor({
       <ModalFooter className="flex-col items-stretch gap-2">
         <div role="status" className="flex flex-col gap-1.5">
           <p
-            className={`text-[12.5px] ${
+            className={`type-meta ${
               change.widens && change.changed
                 ? "text-warning"
                 : "text-foreground/85"
@@ -297,21 +297,21 @@ function Editor({
             {change.widens && change.changed ? ` ${t("edit.widens")}` : ""}
           </p>
           {marks.length > 0 ? (
-            <p className="text-[11.5px] text-danger">
+            <p className="type-meta text-danger">
               {[...new Set(marks)].join(" · ")}
             </p>
           ) : null}
           {problems.empty ? (
-            <p className="text-[12px] text-foreground/75">{t("edit.empty")}</p>
+            <p className="type-meta text-foreground/75">{t("edit.empty")}</p>
           ) : null}
           {problems.invalid.map((m) => (
-            <p key={m} className="text-[12px] text-danger">
+            <p key={m} className="type-meta text-danger">
               {m}
             </p>
           ))}
         </div>
         {error ? (
-          <p role="alert" className="text-[12px] text-danger">
+          <p role="alert" className="type-meta text-danger">
             {t("edit.failed")}: {error}
           </p>
         ) : null}

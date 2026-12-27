@@ -22,7 +22,7 @@ export function GuidesLeftOff({
   if (!guidesOff) return null;
   const { guides, forOthers } = guidesOff;
   return (
-    <div className="flex flex-col gap-1 text-[12.5px] text-foreground/75">
+    <div className="flex flex-col gap-1 type-meta text-foreground/75">
       {guides.length > 0 && (
         <>
           <p>{t("ready.guidesOff", { n: guides.length })}</p>

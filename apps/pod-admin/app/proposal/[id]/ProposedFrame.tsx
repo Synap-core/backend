@@ -65,7 +65,7 @@ export function CornerMark({ layer }: { layer: ObjectLayerOp }) {
   return (
     <span
       data-proposed-mark={layer.op}
-      className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium ring-1 ring-inset ${toneMarkClass("primary")}`}
+      className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 type-meta font-medium ring-1 ring-inset ${toneMarkClass("primary")}`}
     >
       <Glyph aria-hidden className="h-3 w-3" strokeWidth={2.4} />
       {cornerMarkWords(layer)}
@@ -165,7 +165,7 @@ export function DecidedLine({
       data-decided-line={view.mark}
       // Focused, it is read once; a live region too would say it twice.
       aria-live={takeFocus ? undefined : "polite"}
-      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-foreground/80"
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 type-caption text-foreground/80"
     >
       <Mark
         aria-hidden
@@ -204,7 +204,7 @@ export function DecidedLine({
           <Link
             data-request-details={details}
             href={requestDetailsHref(details)}
-            className="text-[13px] text-foreground/80 underline-offset-2 hover:underline"
+            className="type-caption text-foreground/80 underline-offset-2 hover:underline"
           >
             {proposalPageT()("decided.details")}
           </Link>
@@ -280,7 +280,7 @@ function RuleDoors({
             variant="light"
             radius="md"
             data-verb="undo-rule"
-            className="h-7 min-w-0 px-2 text-[13px]"
+            className="h-7 min-w-0 px-2 type-caption"
             isLoading={revoke.isPending}
             onPress={() => void undoRule()}
           >
@@ -292,7 +292,7 @@ function RuleDoors({
       <Link
         data-rule-open={ruleId}
         href={navHref("approvals", { focus: ruleId })}
-        className="text-[13px] text-foreground/80 underline-offset-2 hover:underline"
+        className="type-caption text-foreground/80 underline-offset-2 hover:underline"
       >
         {t("decided.editRule")}
       </Link>
@@ -353,7 +353,7 @@ function UndoControl({
       variant="light"
       radius="md"
       data-verb="undo"
-      className="h-7 min-w-0 px-2 text-[13px]"
+      className="h-7 min-w-0 px-2 type-caption"
       isLoading={pending}
       onPress={() => {
         if (undoNeedsConfirm(decidedAt, Date.now(), UNDO_WINDOW_MS)) {

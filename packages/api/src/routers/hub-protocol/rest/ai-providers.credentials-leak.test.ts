@@ -66,6 +66,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// The gate lets a person's own write through (an agent never reaches it here:
+// it is refused on scope first). Its agent verdicts: ai-providers.credential-governance.test.ts.
+vi.mock("../../../utils/permission-check.js", () => ({
+  checkPermissionOrPropose: vi.fn(async () => ({ granted: true })),
+}));
+
 vi.mock("../../ai-provider-credentials.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {

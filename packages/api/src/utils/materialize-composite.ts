@@ -1124,6 +1124,7 @@ export interface MaterializeOptions {
         url?: string | null;
         connectionId?: string | null;
         syncHash?: string | null;
+        sameAs?: string[];
       }
     ) => Promise<void>;
     // Relation-retry idempotency: skip an edge that already exists for the tenant.
@@ -2372,6 +2373,7 @@ export async function materializeCompositeGraph(
                   url: link.url ?? null,
                   connectionId: link.connectionId ?? null,
                   ...(link.syncHash ? { syncHash: link.syncHash } : {}),
+                  ...(link.sameAs?.length ? { sameAs: link.sameAs } : {}),
                 }
               );
             }

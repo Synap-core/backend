@@ -53,6 +53,9 @@ export interface GoalNamingPlaybook {
   name: string;
   projectId: string;
   projectName: string;
+  /** The project's own look, for its mark beside the name. */
+  projectColorSlot: number | null;
+  projectIcon: string | null;
   /** Its open checks that name the playbook. */
   criterionKeys: string[];
 }
@@ -107,16 +110,25 @@ export async function goalsNamingPlaybook(input: {
 
   const projectIds = [...new Set(naming.map((n) => n.goal.projectId))];
   const [projectRows, sameName, subjects] = await Promise.all([
-    scoped.findMany<{ id: string; name: string; workspaceId: string | null }>(
-      projects,
-      {
-        where: and(
-          inArray(projects.id, projectIds),
-          eq(projects.status, "active")
-        ),
-        columns: { id: true, name: true, workspaceId: true },
-      }
-    ),
+    scoped.findMany<{
+      id: string;
+      name: string;
+      workspaceId: string | null;
+      colorSlot: number | null;
+      icon: string | null;
+    }>(projects, {
+      where: and(
+        inArray(projects.id, projectIds),
+        eq(projects.status, "active")
+      ),
+      columns: {
+        id: true,
+        name: true,
+        workspaceId: true,
+        colorSlot: true,
+        icon: true,
+      },
+    }),
     scoped.findMany<Playbook>(playbooks, {
       where: and(playbooksNamedWhere(names), eq(playbooks.status, "active")),
     }),
@@ -148,6 +160,8 @@ export async function goalsNamingPlaybook(input: {
       name: goal.name,
       projectId: project.id,
       projectName: project.name,
+      projectColorSlot: project.colorSlot,
+      projectIcon: project.icon,
       criterionKeys,
     });
   }

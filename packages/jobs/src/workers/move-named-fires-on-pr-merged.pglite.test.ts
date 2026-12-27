@@ -289,6 +289,51 @@ describe("a merged PR closes the findings it names (stored automation)", () => {
     ).toEqual([]);
   });
 
+  it("an automation with any other step an unverified run holds is asked about too, a read-only one is not", async () => {
+    const flow = (outputType: string) => ({
+      nodes: [
+        { id: "t", type: "trigger", data: { label: "t" } },
+        {
+          id: "x",
+          type: "output",
+          data: { label: "x", outputType, config: {} },
+        },
+      ],
+      edges: [{ id: "e", source: "t", target: "x" }],
+    });
+    const ids: string[] = [];
+    for (const [name, outputType] of [
+      ["Writes on merge", "entity_update"],
+      ["Only notes state", "set_state"],
+    ] as const) {
+      const id = randomUUID();
+      ids.push(id);
+      await h.client!.query(
+        `insert into automations (id, name, workspace_id, created_by, status, trigger_type, trigger_config, flow_definition, state)
+         values ($1, $2, $3, $4, 'active', 'event', $5::jsonb, $6::jsonb, '{}'::jsonb)`,
+        [
+          id,
+          name,
+          BUILDER,
+          FOUNDER,
+          JSON.stringify(CARD.triggerConfig),
+          JSON.stringify(flow(outputType)),
+        ]
+      );
+    }
+    try {
+      const names = await automationsMovingOnFact({
+        userId: FOUNDER,
+        eventType: "dev.pr_merged",
+        data: fact({ body: "No finding named here." }),
+      });
+      expect(names).toEqual(["Writes on merge"]);
+    } finally {
+      for (const id of ids)
+        await h.client!.query(`delete from automations where id = $1`, [id]);
+    }
+  });
+
   it("its steps move the named finding to fixed, with the PR in its evidence", async () => {
     const ctx = {
       trigger: { payload: { data: fact() }, subject: null },

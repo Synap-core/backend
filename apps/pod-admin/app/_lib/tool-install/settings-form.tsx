@@ -148,10 +148,10 @@ export function ToolSettingsForm({
     <div className="flex flex-col gap-3">
       {whole.length > 0 && (
         <div role="alert" className="rounded-lg bg-status-down/10 p-3">
-          <p className="text-[12.5px] font-medium text-status-down">
+          <p className="type-meta font-medium text-status-down">
             {t("form.problems")}
           </p>
-          <ul className="mt-1 list-disc pl-5 text-[12px] text-foreground/75">
+          <ul className="mt-1 list-disc pl-5 type-meta text-foreground/75">
             {whole.map((m) => (
               <li key={m}>{m}</li>
             ))}
@@ -381,10 +381,10 @@ function SwitchControl(props: ControlProps) {
         isDisabled={ctx.isDisabled}
         onValueChange={onChange}
       >
-        <span className="text-[12.5px] text-foreground">{field.label}</span>
+        <span className="type-meta text-foreground">{field.label}</span>
       </Switch>
       {description && (
-        <p className="text-[12px] text-foreground/65">{description}</p>
+        <p className="type-meta text-foreground/65">{description}</p>
       )}
       <FieldError problems={problems} />
     </div>
@@ -579,7 +579,7 @@ function AppControl(props: ControlProps) {
         ))}
       </Autocomplete>
       {description && (
-        <p className="text-[12px] text-foreground/65">{description}</p>
+        <p className="type-meta text-foreground/65">{description}</p>
       )}
       <FieldError problems={props.problems} />
     </fieldset>
@@ -641,7 +641,7 @@ function TypedValues(
         spellCheck="false"
       />
       {description && (
-        <p className="text-[12px] text-foreground/65">{description}</p>
+        <p className="type-meta text-foreground/65">{description}</p>
       )}
       <FieldError problems={props.problems} />
     </fieldset>
@@ -705,7 +705,7 @@ function SizeControl(props: ControlProps) {
         min={floor}
         step="any"
         endContent={
-          <span className="text-[12px] text-foreground/60">{unit}</span>
+          <span className="type-meta text-foreground/60">{unit}</span>
         }
         value={textOf(value)}
         onValueChange={onChange}
@@ -767,9 +767,7 @@ function DurationControl(props: ControlProps) {
           : undefined
       }
       step="any"
-      endContent={
-        <span className="text-[12px] text-foreground/60">{shown}</span>
-      }
+      endContent={<span className="type-meta text-foreground/60">{shown}</span>}
       value={textOf(props.value)}
       onValueChange={props.onChange}
     />
@@ -800,14 +798,14 @@ function ComputerFolderControl(props: ControlProps) {
     <fieldset className="flex flex-col gap-2">
       <Legend field={field} />
       {description && (
-        <p className="text-[12px] text-foreground/65">{description}</p>
+        <p className="type-meta text-foreground/65">{description}</p>
       )}
       {targets === null ? (
-        <p role="alert" className="text-[12px] text-status-down">
+        <p role="alert" className="type-meta text-status-down">
           {t("field.computersUnread")}
         </p>
       ) : targets.length === 0 ? (
-        <p className="text-[12px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("field.noComputers")}{" "}
           <Link
             href="/my-devices"
@@ -911,7 +909,7 @@ export const CONTROLS = {
 
 function Legend({ field }: { field: { label: string; required?: boolean } }) {
   return (
-    <legend className="text-[12.5px] font-medium text-foreground">
+    <legend className="type-meta font-medium text-foreground">
       {field.label}
       {field.required ? " *" : ""}
     </legend>
@@ -921,7 +919,7 @@ function Legend({ field }: { field: { label: string; required?: boolean } }) {
 function FieldError({ problems }: { problems: readonly string[] }): ReactNode {
   if (problems.length === 0) return null;
   return (
-    <p role="alert" className="text-[12px] text-status-down">
+    <p role="alert" className="type-meta text-status-down">
       {problems.join(" ")}
     </p>
   );
@@ -957,7 +955,7 @@ function ObjectList({
     <fieldset className="flex flex-col gap-2" data-setting={field.key}>
       <Legend field={field} />
       {description && (
-        <p className="text-[12px] text-foreground/65">{description}</p>
+        <p className="type-meta text-foreground/65">{description}</p>
       )}
       {rows.map((row, i) => (
         <div key={i} className="flex flex-wrap items-end gap-2">
@@ -972,7 +970,7 @@ function ObjectList({
                   isDisabled={isDisabled}
                   onValueChange={(v) => set(i, sub.key, v)}
                 >
-                  <span className="text-[12px]">{sub.label}</span>
+                  <span className="type-meta">{sub.label}</span>
                 </Switch>
               ) : (sub.type === "choice" || sub.type === "app") &&
                 sub.options ? (
@@ -1040,7 +1038,7 @@ function ObjectList({
         {t("field.addRow")}
       </Button>
       {error && (
-        <p role="alert" className="text-[12px] text-status-down">
+        <p role="alert" className="type-meta text-status-down">
           {error}
         </p>
       )}

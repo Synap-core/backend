@@ -91,6 +91,11 @@ export type ImportQualityReport = {
     /** Links the pod already holds: not filed again. */
     existingEdgesSkipped?: number;
     /**
+     * Links made by rule: a record's passage names another record of the run,
+     * so it `mentions` it (`namedRecordLinks`). Never made by the AI.
+     */
+    mentionsByRule?: number;
+    /**
      * Records the AI drew out of notes (`accountDrawnRecords`): each is made,
      * merged into another record of the run, or folded into its note and
      * listed. Present when the caller passed `drawn`.
@@ -286,6 +291,36 @@ const isBookkeepingKey = (k: string): boolean =>
   /status$/i.test(k) ||
   /confidence$/i.test(k);
 
+/** A claim as compared with its title: case and a final period ignored. */
+const claimKey = (text: string): string =>
+  text
+    .trim()
+    .replace(/(?<!\.)\.+$/, "")
+    .trim()
+    .toLowerCase();
+
+/** No body, no description and no field beyond bookkeeping: only a name. */
+function hasNothingOfItsOwn(
+  op: Extract<CompositeProposalOperation, { op: "create_entity" }>
+): boolean {
+  const said = [op.content, op.properties?.content, op.description].some(
+    (v) => typeof v === "string" && v.trim()
+  );
+  const fields = Object.entries(op.properties ?? {}).some(
+    ([k, v]) =>
+      !isBookkeepingKey(k) &&
+      v !== null &&
+      v !== undefined &&
+      v !== "" &&
+      !(Array.isArray(v) && v.length === 0)
+  );
+  return !said && !fields;
+}
+
+/** A measured defect costs by its share of the records it can happen to. */
+const shareCost = (count: number, of: number): number =>
+  of > 0 ? Math.round(Math.min(15, (count / of) * 20)) : 0;
+
 function isCreate(
   op: CompositeProposalOperation
 ): op is Extract<CompositeProposalOperation, { op: "create_entity" }> {
@@ -389,6 +424,13 @@ export function buildImportQualityReport(
   let extracted = 0;
   let extractedWithoutBody = 0;
   let extractedEmpty = 0;
+  // What a reviewer counts on the records themselves (review of round 30: the
+  // score said 85, the reader 74). Records linked to an older one are not made.
+  let knowledge = 0;
+  let claimRepeatsTitle = 0;
+  let drawnAsNote = 0;
+  let made = 0;
+  let emptyMade = 0;
   for (const op of creates) {
     byProfile[op.profileSlug] = (byProfile[op.profileSlug] ?? 0) + 1;
     if (input.fileRefs && op.ref && !op.existingEntityId) {
@@ -398,6 +440,7 @@ export function buildImportQualityReport(
         typeof op.properties?.corpusIntent === "string";
       if (!isFileNote) {
         extracted++;
+        if (op.profileSlug === "note") drawnAsNote++;
         const body =
           (typeof op.content === "string" && op.content.trim()) ||
           (typeof op.properties?.content === "string" &&
@@ -431,6 +474,25 @@ export function buildImportQualityReport(
         withProperties++;
     }
     if (op.existingEntityId) linkedExisting++;
+    else {
+      const claim = op.properties?.ek_claim;
+      if (op.profileSlug === "knowledge") {
+        knowledge++;
+        if (
+          typeof claim === "string" &&
+          typeof op.title === "string" &&
+          claimKey(claim) === claimKey(op.title)
+        )
+          claimRepeatsTitle++;
+      }
+      if (!isCont) {
+        made++;
+        // A drawn record with nothing is `empty-extracted`'s, counted once.
+        const drawnRecord =
+          input.fileRefs && op.ref && !input.fileRefs.has(op.ref);
+        if (!drawnRecord && hasNothingOfItsOwn(op)) emptyMade++;
+      }
+    }
   }
 
   const homes = input.homes ?? {
@@ -644,6 +706,31 @@ export function buildImportQualityReport(
     });
   }
 
+  if (claimRepeatsTitle > 0) {
+    findings.push({
+      id: "claim-repeats-title",
+      severity: "warn",
+      message: `${claimRepeatsTitle} of ${knowledge} knowledge record(s) state a claim that only repeats the title: a reader learns nothing more by opening them.`,
+      metric: claimRepeatsTitle,
+    });
+  }
+  if (drawnAsNote > 0) {
+    findings.push({
+      id: "drawn-as-note",
+      severity: "warn",
+      message: `${drawnAsNote} of ${extracted} record(s) drawn out of notes are plain notes: the idea was not given a kind.`,
+      metric: drawnAsNote,
+    });
+  }
+  if (emptyMade > 0) {
+    findings.push({
+      id: "empty-records",
+      severity: "warn",
+      message: `${emptyMade} of ${made} record(s) to be made have no body, description or field: a name and nothing else.`,
+      metric: emptyMade,
+    });
+  }
+
   // What the structuring got wrong and the code put right: counted, so a
   // run the model filled with hollow, invented or restated records cannot
   // read "looks solid" (round 21: the proposal scored 95, an independent
@@ -757,8 +844,18 @@ export function buildImportQualityReport(
     findings.push({
       id: "ai-links-dropped",
       severity: "info",
-      message: `${aiLinks} link(s) the AI proposed between records were left out: the import links a record to its note, and notes as you linked or filed them.`,
+      message: `${aiLinks} link(s) the AI proposed between records were left out: the import links a record to its note, to the records its passage names, and notes as you linked or filed them.`,
       metric: aiLinks,
+    });
+  }
+  // Made by rule from the note's own words, not by the AI (round 32).
+  const mentionsByRule = num(stats.mentionsByRule);
+  if (mentionsByRule && mentionsByRule > 0) {
+    findings.push({
+      id: "mentions-by-rule",
+      severity: "info",
+      message: `${mentionsByRule} link(s) between records were made by rule: a record's passage of its note names another record of this import, so it mentions it. None of them was proposed by the AI.`,
+      metric: mentionsByRule,
     });
   }
 
@@ -822,6 +919,9 @@ export function buildImportQualityReport(
   score -= Math.round(Math.min(15, hollowShare * 20));
   score -= Math.min(5, inventedFields ?? 0);
   score -= Math.min(5, restatements ?? 0);
+  score -= shareCost(claimRepeatsTitle, knowledge);
+  score -= shareCost(drawnAsNote, extracted);
+  score -= shareCost(emptyMade, made);
   if (creates.length === 0) score = Math.min(score, 15);
   score = Math.max(0, Math.min(100, score));
 
@@ -895,6 +995,7 @@ export function buildImportQualityReport(
         ? { drawnBeforeFolded: foldedTitles.length }
         : {}),
       ...(existingEdgesSkipped !== undefined ? { existingEdgesSkipped } : {}),
+      ...(mentionsByRule !== undefined ? { mentionsByRule } : {}),
       ...(account
         ? {
             drawn: account.drawn,

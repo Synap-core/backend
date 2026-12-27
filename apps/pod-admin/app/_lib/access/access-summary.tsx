@@ -71,7 +71,7 @@ export function AccessSummary({
       <StatusPill kind={chip.kind} label={chip.label} />
       {withSentence ? (
         <Tooltip content={read.data.sentence} delay={400}>
-          <span className="min-w-0 truncate text-[12px] text-foreground/70">
+          <span className="min-w-0 truncate type-meta text-foreground/70">
             {read.data.sentence}
           </span>
         </Tooltip>

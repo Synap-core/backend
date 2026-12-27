@@ -70,6 +70,7 @@ import { en, fr } from "./_lib/copy";
 import {
   automationsByRule,
   needsLookOf,
+  roomOfWhere,
   ruleDaysLeft,
   ruleGroupsOf,
   ruleListRowsOf,
@@ -90,6 +91,7 @@ export default function RulesPage() {
 
 function RulesInner() {
   const t = useT(CATALOGS);
+  const k = useT(KNOWHOW_CATALOGS);
   const role = useConsoleRole();
   const params = useSearchParams();
   const where = params.get("where");
@@ -125,14 +127,6 @@ function RulesInner() {
 
   // A fresh pod: one invitation, no search or filter over nothing.
   const none = !overview.isLoading && !overview.isError && rows.length === 0;
-
-  /** The room of a group's lens. "Only me" has none of its own. */
-  const roomOf = (key: string) =>
-    key === "user"
-      ? undefined
-      : overview.data?.lenses.find(
-          (l) => l.workspaceId === (key === "pod" ? null : key)
-        )?.roomUsed;
 
   const line = (rule: RuleListRow) => (
     <RuleLine
@@ -187,7 +181,7 @@ function RulesInner() {
     return (
       <div className="flex flex-col gap-4">
         {look.length > 0 && (
-          <SectionCard title={t("look.title")} count={look.length}>
+          <SectionCard title={k("look.title")} count={look.length}>
             <div className="-mx-2 divide-y divide-foreground/[0.05]">
               {look.map(({ row, why }) => (
                 <LookRow
@@ -202,7 +196,7 @@ function RulesInner() {
           </SectionCard>
         )}
         {ruleGroupsOf(shown, label).map((group) => {
-          const used = roomOf(group.where);
+          const used = roomOfWhere(overview.data?.lenses, group.where);
           return (
             <SectionCard
               key={group.where}
