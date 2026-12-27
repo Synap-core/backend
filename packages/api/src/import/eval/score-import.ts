@@ -79,6 +79,8 @@ export type EvalCounts = {
   requiredMatched: number;
   records: number;
   recordsMatched: number;
+  /** Records matching only ideas another record already took. */
+  duplicates: number;
   kindRight: number;
   knowledge: number;
   knowledgeWithClaim: number;
@@ -93,8 +95,10 @@ export type EvalRecord = {
   /** The files of the notes it was drawn from. Empty: no note names it. */
   files: string[];
   linkedExisting: boolean;
-  /** The one expected idea it matches, as `file#id`. */
+  /** The one expected idea it takes, as `file#id`. One record per idea. */
   idea: string | null;
+  /** The idea it matches best but another record took: not precise. */
+  duplicateOf: string | null;
   kindRight: boolean | null;
   /** Why it is wrong, one entry per `forbid` it hits. */
   forbidden: string[];
@@ -141,12 +145,15 @@ export function foldText(text: string): string {
     .trim();
 }
 
-/** How many phrases matched, or 0 when the text does not satisfy the rule. */
+/**
+ * How many phrases matched as whole words of the folded `text`, or 0 when the
+ * text does not satisfy the rule.
+ */
 function matchedPhrases(
   text: string,
   rule: { anyOf?: string[]; allOf?: string[] }
 ): number {
-  const has = (phrase: string) => text.includes(foldText(phrase));
+  const has = (phrase: string) => ` ${text} `.includes(` ${foldText(phrase)} `);
   const anyOf = rule.anyOf ?? [];
   const allOf = rule.allOf ?? [];
   const any = anyOf.filter(has).length;
@@ -236,6 +243,7 @@ function readRun(run: EvalRun): {
       files: derived.length > 0 ? derived : filesOf(op.ref, "mentions"),
       linkedExisting: Boolean(op.existingEntityId),
       idea: null,
+      duplicateOf: null,
       kindRight: null,
       forbidden: [],
       text: foldText(
@@ -278,6 +286,7 @@ function scoreSet(
     requiredMatched: required.filter((id) => matched.has(id)).length,
     records: records.length,
     recordsMatched: hits.length,
+    duplicates: records.filter((r) => r.duplicateOf !== null).length,
     kindRight: hits.filter((r) => r.kindRight).length,
     knowledge: knowledge.length,
     knowledgeWithClaim: knowledge.filter((r) => r.claimOk).length,
@@ -308,21 +317,21 @@ function scoreRun(key: EvalKey, run: EvalRun): EvalRunScore {
     (r) => r.files.length === 0 || r.files.some((f) => noteByFile.has(f))
   );
 
-  const matched = new Set<string>();
+  // Every (record, idea of its note) that matches, in operation then key order.
+  const candidates: {
+    record: DrawnRecord;
+    idea: string;
+    expected: EvalExpectedIdea;
+    phrases: number;
+  }[] = [];
   for (const record of records) {
-    let best = 0;
-    // Key order, so a tie keeps the first idea.
     for (const note of key.notes) {
       if (!record.files.includes(note.file.normalize("NFC"))) continue;
       for (const expected of note.expect ?? []) {
-        const score = matchedPhrases(record.text, expected);
-        if (score <= best) continue;
-        best = score;
-        record.idea = `${note.file}#${expected.id}`;
-        record.kindRight = [
-          expected.kind,
-          ...(expected.altKinds ?? []),
-        ].includes(record.kind);
+        const phrases = matchedPhrases(record.text, expected);
+        if (phrases === 0) continue;
+        const idea = `${note.file}#${expected.id}`;
+        candidates.push({ record, idea, expected, phrases });
       }
       for (const forbidden of note.forbid ?? []) {
         if (matchedPhrases(record.text, forbidden) > 0) {
@@ -330,7 +339,21 @@ function scoreRun(key: EvalKey, run: EvalRun): EvalRunScore {
         }
       }
     }
-    if (record.idea) matched.add(record.idea);
+  }
+  // One to one, most phrases first; the sort is stable, so a tie keeps the
+  // first record in operation order, then the first idea in the key.
+  candidates.sort((a, b) => b.phrases - a.phrases);
+  const matched = new Set<string>();
+  for (const { record, idea, expected } of candidates) {
+    if (record.idea !== null || matched.has(idea)) continue;
+    matched.add(idea);
+    record.idea = idea;
+    record.kindRight = [expected.kind, ...(expected.altKinds ?? [])].includes(
+      record.kind
+    );
+  }
+  for (const { record, idea } of candidates) {
+    if (record.idea === null) record.duplicateOf ??= idea;
   }
 
   const of = (notes: EvalNoteKey[]) => {
@@ -507,7 +530,7 @@ export function renderEvalMarkdown(report: EvalReport): string {
       "",
       `## Run ${i + 1}`,
       "",
-      `Required ideas ${c.requiredMatched}/${c.requiredIdeas}, records matched ${c.recordsMatched}/${c.records}, ${run.outsideKey} record(s) of notes outside the key.`,
+      `Required ideas ${c.requiredMatched}/${c.requiredIdeas}, records matched ${c.recordsMatched}/${c.records}, ${c.duplicates} duplicate(s), ${run.outsideKey} record(s) of notes outside the key.`,
       ""
     );
     for (const note of run.notes) {
@@ -518,7 +541,11 @@ export function renderEvalMarkdown(report: EvalReport): string {
     }
     for (const r of run.records) {
       const where = r.files.join(", ") || "no note";
-      if (r.idea === null) {
+      if (r.duplicateOf !== null) {
+        out.push(
+          `- duplicate: [${r.kind}] ${r.title} (${r.duplicateOf} is taken)`
+        );
+      } else if (r.idea === null) {
         out.push(`- no idea: [${r.kind}] ${r.title} (${where})`);
       } else if (!r.kindRight) {
         out.push(`- wrong kind: [${r.kind}] ${r.title} (${r.idea})`);

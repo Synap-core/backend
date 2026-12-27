@@ -137,6 +137,7 @@ describe("scoreImport", () => {
       requiredMatched: 2,
       records: 5,
       recordsMatched: 3,
+      duplicates: 0,
       kindRight: 2,
       knowledge: 2,
       knowledgeWithClaim: 1,
@@ -229,6 +230,56 @@ describe("scoreImport", () => {
     expect(scored.records[0].idea).toBe("Plants/Roses.md#b");
     // No quality block: unmeasured, not zero invented fields.
     expect(scored.metrics.inventedFieldsPerRecord).toBeNull();
+  });
+
+  const ideas: EvalKey = {
+    version: 1,
+    corpus: "tools",
+    notes: [
+      {
+        file: "Tools.md",
+        shape: "prose",
+        expect: [
+          { id: "saw", idea: "saw", kind: "task", anyOf: ["saw", "blade"] },
+          { id: "axe", idea: "axe", kind: "task", anyOf: ["axe"] },
+        ],
+      },
+    ],
+  };
+  const drawn = (...titles: string[]) => {
+    const run: EvalRun = {
+      operations: [
+        fileNote("src0", "Tools.md"),
+        ...titles.flatMap((title, i) => [
+          record(`e${i}`, "task", title),
+          derived(`e${i}`, "src0"),
+        ]),
+      ],
+    };
+    return scoreImport(ideas, [run]).runs[0];
+  };
+
+  it("gives an idea one record: the rest are imprecise duplicates", () => {
+    const run = drawn("Oil the saw", "Saw blade", "File the blade", "Axe saw");
+    // The most phrases take "saw"; "Axe saw" still takes the free "axe".
+    expect(run.records.map((r) => [r.idea, r.duplicateOf])).toEqual([
+      [null, "Tools.md#saw"],
+      ["Tools.md#saw", null],
+      [null, "Tools.md#saw"],
+      ["Tools.md#axe", null],
+    ]);
+    expect(run.counts.duplicates).toBe(2);
+    expect(run.metrics.precision).toBe(1 / 2);
+    // A tie goes to the first record in operation order.
+    expect(drawn("Saw one", "Saw two").records.map((r) => r.idea)).toEqual([
+      "Tools.md#saw",
+      null,
+    ]);
+  });
+
+  it("matches whole words only", () => {
+    const run = drawn("Sawdust on the taxes", "The AXE!");
+    expect(run.records.map((r) => r.idea)).toEqual([null, "Tools.md#axe"]);
   });
 
   it("refuses a proposal with no operations and a rule with no phrase", () => {
