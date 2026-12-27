@@ -5,7 +5,7 @@
  * WHAT IS ASSERTED: an agent key (even one holding `providers.write`) gets a
  * 202 and a proposal, and the credential rows are unchanged (`dbWrites` stays
  * 0). The proposal payload holds the key only SEALED, never the plaintext. A
- * person's own call still applies at once and never reaches the gate. Approval
+ * person's own call, which the gate grants, still applies at once. Approval
  * (the executors' shared writer) re-binds the sealed key to its row and writes it.
  *
  * Mocked: the db, and the gate, which stands in for its human-gate floor
@@ -189,24 +189,30 @@ describe("an agent's credential override is a proposal", () => {
 });
 
 describe("a person's own call still applies at once (control)", () => {
-  it("PATCH writes the override and never asks the gate", async () => {
+  beforeEach(() => {
+    // The gate lets a person through.
+    h.gateVerdict = { granted: true };
+  });
+
+  it("PATCH writes the override (the gate grants a person)", async () => {
     const res = await buildApp().request("/ai-providers/credentials", patch());
     expect(res.status).toBe(200);
     expect(h.dbWrites).toBe(1);
-    expect(h.gateCalls).toHaveLength(0);
+    expect(h.gateCalls[0]).toMatchObject({ action: "update" });
+    expect(h.gateCalls[0]?.agentUserId).toBeUndefined();
     expect(h.inserted[0]).toMatchObject({
       encryptedApiKey: expect.stringContaining("ENCRYPTED::"),
     });
   });
 
-  it("DELETE removes the override and never asks the gate", async () => {
+  it("DELETE removes the override (the gate grants a person)", async () => {
     const res = await buildApp().request(
       "/ai-providers/credentials/openrouter",
       del()
     );
     expect(await res.json()).toEqual({ ok: true, deleted: 1 });
     expect(h.dbWrites).toBe(1);
-    expect(h.gateCalls).toHaveLength(0);
+    expect(h.gateCalls[0]).toMatchObject({ action: "delete" });
   });
 });
 

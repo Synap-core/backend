@@ -38,7 +38,6 @@ import {
   ISProviderError,
 } from "../../../utils/push-providers-to-is.js";
 import {
-  CREDENTIAL_COLUMN,
   CredentialOverrideProposalPayload,
   removeCredentialOverride,
   writeCredentialOverride,
@@ -123,23 +122,27 @@ type GateOutcome =
  * falls to the human path, which is why the narrow scope matters as the
  * first line of defence rather than the only one.
  */
-async function gateProviderWrite(
+function providerGateOpts(
   c: HonoLikeContext,
   action: "create" | "update" | "delete",
   payload: Record<string, unknown>
-): Promise<GateOutcome> {
+) {
   const agentUserId = c.get("agentUserId") as string | undefined;
   const linkedUserId = c.get("linkedUserId") as string | undefined;
   const userId = linkedUserId ?? (c.get("userId") as string);
-
-  const perm = await checkPermissionOrPropose({
+  return {
     userId,
     agentUserId,
     subjectType: "aiProvider",
     action,
     data: payload,
-  });
+  };
+}
 
+/** The gate's answer, as the three things a door does with it. */
+function gateOutcome(
+  perm: Awaited<ReturnType<typeof checkPermissionOrPropose>>
+): GateOutcome {
   if ("denied" in perm && perm.denied) {
     return { kind: "denied", reason: perm.reason ?? "Not permitted" };
   }
@@ -147,6 +150,16 @@ async function gateProviderWrite(
     return { kind: "proposed", proposalId: perm.proposalId };
   }
   return { kind: "execute" };
+}
+
+async function gateProviderWrite(
+  c: HonoLikeContext,
+  action: "create" | "update" | "delete",
+  payload: Record<string, unknown>
+): Promise<GateOutcome> {
+  return gateOutcome(
+    await checkPermissionOrPropose(providerGateOpts(c, action, payload))
+  );
 }
 
 /**
@@ -245,9 +258,9 @@ function maskSecret(secret: string | null): string | null {
  *  - a user-level override is always the caller's OWN row;
  *  - every key is bounded by its grant (`ai_provider.update` / `.delete`).
  *
- * Passing this gate is not enough for an AGENT: its set or remove is then filed
- * as an `aiProvider/update` / `aiProvider/delete` proposal (a person's call
- * applies at once), and `executors/ai-provider.ts` applies it on approval.
+ * The governance gate then decides for EVERY caller: an agent's set or remove
+ * is filed as an `aiProvider/update` / `aiProvider/delete` proposal (a person's
+ * call applies at once), and `executors/ai-provider.ts` applies it on approval.
  */
 async function credentialWriteGate(
   c: HonoLikeContext,
@@ -578,40 +591,43 @@ export function registerAiProvidersRoutes(app: HubHono): void {
       return c.json({ error: `No such provider: ${body.providerId}` }, 404);
     }
 
-    // An agent's ask never writes: it is filed for a person. The key is sealed
+    // The gate decides for EVERY caller (so the key's grant is bounded too): an
+    // agent's ask is filed for a person and never writes. The key is sealed
     // outside `proposals.data` (never the plaintext), like provider CRUD.
-    if (c.get("agentUserId")) {
-      const keyRowId = randomUUID();
-      const payload = CredentialOverrideProposalPayload.parse({
-        credentialOverride: "set",
+    const keyRowId = randomUUID();
+    const payload = CredentialOverrideProposalPayload.parse({
+      credentialOverride: "set",
+      providerId: body.providerId,
+      workspaceId: workspaceId ?? null,
+      userId,
+      enabled: body.enabled,
+      priority: body.priority,
+      encryptedApiKey: encryptServiceKey(body.apiKey, {
+        column: "ai_provider_credentials.encrypted_api_key",
+        rowId: keyRowId,
+      }),
+      keyRowId,
+    });
+    const verdict = gateOutcome(
+      await checkPermissionOrPropose(
+        providerGateOpts(
+          c,
+          "update",
+          payload as unknown as Record<string, unknown>
+        )
+      )
+    );
+    if (verdict.kind === "denied") {
+      return c.json({ error: verdict.reason }, 403);
+    }
+    if (verdict.kind === "proposed") {
+      return jsonGoverned(c, {
+        status: "proposed",
+        proposalId: verdict.proposalId,
         providerId: body.providerId,
-        workspaceId: workspaceId ?? null,
-        userId,
-        enabled: body.enabled,
-        priority: body.priority,
-        encryptedApiKey: encryptServiceKey(body.apiKey, {
-          column: CREDENTIAL_COLUMN,
-          rowId: keyRowId,
-        }),
-        keyRowId,
+        message:
+          "Credential change filed for approval — it takes effect once approved.",
       });
-      const verdict = await gateProviderWrite(
-        c,
-        "update",
-        payload as unknown as Record<string, unknown>
-      );
-      if (verdict.kind === "denied") {
-        return c.json({ error: verdict.reason }, 403);
-      }
-      if (verdict.kind === "proposed") {
-        return jsonGoverned(c, {
-          status: "proposed",
-          proposalId: verdict.proposalId,
-          providerId: body.providerId,
-          message:
-            "Credential change filed for approval — it takes effect once approved.",
-        });
-      }
     }
 
     await writeCredentialOverride({
@@ -622,7 +638,10 @@ export function registerAiProvidersRoutes(app: HubHono): void {
       priority: body.priority,
       // Bound to the row it is written to (its id is the AAD).
       sealFor: (rowId) =>
-        encryptServiceKey(body.apiKey, { column: CREDENTIAL_COLUMN, rowId }),
+        encryptServiceKey(body.apiKey, {
+          column: "ai_provider_credentials.encrypted_api_key",
+          rowId,
+        }),
     });
 
     return c.json({ ok: true });
@@ -641,23 +660,25 @@ export function registerAiProvidersRoutes(app: HubHono): void {
       userId,
     };
 
-    // An agent's ask never deletes: it is filed for a person.
-    if (c.get("agentUserId")) {
-      const verdict = await gateProviderWrite(c, "delete", {
-        credentialOverride: "remove",
-        ...target,
+    // The gate decides for EVERY caller: an agent's ask is filed for a person.
+    const verdict = gateOutcome(
+      await checkPermissionOrPropose(
+        providerGateOpts(c, "delete", {
+          credentialOverride: "remove",
+          ...target,
+        })
+      )
+    );
+    if (verdict.kind === "denied") {
+      return c.json({ error: verdict.reason }, 403);
+    }
+    if (verdict.kind === "proposed") {
+      return jsonGoverned(c, {
+        status: "proposed",
+        proposalId: verdict.proposalId,
+        providerId,
+        message: `Request to remove the "${providerId}" credential filed for approval.`,
       });
-      if (verdict.kind === "denied") {
-        return c.json({ error: verdict.reason }, 403);
-      }
-      if (verdict.kind === "proposed") {
-        return jsonGoverned(c, {
-          status: "proposed",
-          proposalId: verdict.proposalId,
-          providerId,
-          message: `Request to remove the "${providerId}" credential filed for approval.`,
-        });
-      }
     }
 
     // The caller's own row, or the workspace row (owner/admin, checked by the gate)

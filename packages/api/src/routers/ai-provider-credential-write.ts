@@ -14,8 +14,6 @@ import { z } from "zod";
 import { db, eq, and, isNull, inArray, rebindField } from "@synap/database";
 import { aiProviderCredentials } from "@synap/database/schema";
 
-export const CREDENTIAL_COLUMN = "ai_provider_credentials.encrypted_api_key";
-
 /** What a governed credential-override ask stores in `proposals.data`. */
 export const CredentialOverrideProposalPayload = z.object({
   /** Marks the payload as a credential override, not a provider config. */
@@ -131,7 +129,7 @@ export async function applyCredentialOverrideProposal(
     priority: p.priority ?? 10,
     sealFor: (rowId) =>
       rebindField(sealed, {
-        column: CREDENTIAL_COLUMN,
+        column: "ai_provider_credentials.encrypted_api_key",
         fromRowId: p.keyRowId ?? rowId,
         rowId,
       }),
