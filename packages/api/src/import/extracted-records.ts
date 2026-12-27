@@ -3226,8 +3226,10 @@ export const NAMED_RECORD_RELATION = "mentions";
  * stay dropped (decision 7bb56f4d). The passage is the record's body, and
  * only when it is the words of a note it is drawn from (`derived_from`).
  * "Names": the other record's title as whole words, folded (`namesAsWords`),
- * and that title is specific: a person or an organisation, or two content
- * words or more. A title two records of the run share names neither. Never
+ * and that title is specific: a person or an organisation, a file's own note
+ * (`fileNotes`: the person named the file, like a wikilink target; founder,
+ * 27 Dec 2026), or two content words or more. A title two records of the run
+ * share names neither. Never
  * to itself, never to a note it is drawn from, never a second link between
  * the same two records whichever way it points (one of the run's, or one the
  * pod holds: `edges`, by pod id), at most NAMED_RECORD_LINKS_MAX per record,
@@ -3237,7 +3239,8 @@ export const NAMED_RECORD_RELATION = "mentions";
  */
 export function namedRecordLinks(
   operations: ReadonlyArray<CompositeProposalOperation>,
-  edges: ReadonlyArray<{ sourceEntityId: string; targetEntityId: string }> = []
+  edges: ReadonlyArray<{ sourceEntityId: string; targetEntityId: string }> = [],
+  fileNotes: ReadonlySet<string> = new Set()
 ): Array<Extract<CompositeProposalOperation, { op: "create_relation" }>> {
   type CreateEntity = Extract<
     CompositeProposalOperation,
@@ -3269,7 +3272,9 @@ export function namedRecordLinks(
   for (const op of records) {
     const title = op.title?.trim() ?? "";
     const specific =
-      IDENTITY_KINDS.has(op.profileSlug) || contentWords(title).length >= 2;
+      IDENTITY_KINDS.has(op.profileSlug) ||
+      fileNotes.has(op.ref) ||
+      contentWords(title).length >= 2;
     if (!specific || !namesAsWords(title)) continue;
     const key = fold(collapse(title));
     holders.set(key, (holders.get(key) ?? new Set<string>()).add(idOf(op.ref)));

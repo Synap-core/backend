@@ -416,7 +416,7 @@ async function settleAgainstMatchedRecords(
   if (entityIds.length === 0) {
     const rows = oneRowEach(mentionExisting(operations));
     const linked = oneLinkPerPair(rows.operations).operations;
-    const named = namedRecordLinks(linked);
+    const named = namedRecordLinks(linked, [], notes);
     return {
       ...rows,
       operations: [...linked, ...named],
@@ -466,7 +466,7 @@ async function settleAgainstMatchedRecords(
   const links = oneLinkPerPair(rows.operations, pod.edges);
   const existingEdgesSkipped =
     settled.existingEdgesSkipped + links.existingEdgesSkipped;
-  const named = namedRecordLinks(links.operations, pod.edges);
+  const named = namedRecordLinks(links.operations, pod.edges, notes);
   return {
     ...rows,
     operations: [...links.operations, ...named],

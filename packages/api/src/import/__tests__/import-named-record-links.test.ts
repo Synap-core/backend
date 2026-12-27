@@ -284,6 +284,51 @@ describe("namedRecordLinks", () => {
   });
 });
 
+/**
+ * A file's own note titled with one word, named in a record of another file
+ * (real shape: a topic note "Xxx" named mid-sentence in a record drawn out of
+ * the folder's overview note), beside a drawn record titled with one word.
+ */
+const SENSOR_PASSAGE =
+  "The drift comes from calibration done once a year,\nnot from the sensors.";
+const fileNoteGraph = (): CompositeProposalOperation[] => [
+  create("src0", "Sensor notes", {
+    content: `Overview\n\n${SENSOR_PASSAGE}\n\nDrift\n  seen on every sensor`,
+  }),
+  // The other file's note, already in the pod.
+  create("src1", "Calibration", {
+    existingEntityId: NOTE,
+    content: "Steps\n\n- clean the probe\n- compare with the reference",
+  }),
+  create("e0", "Yearly calibration causes the drift", {
+    profileSlug: "idea",
+    content: SENSOR_PASSAGE,
+  }),
+  // One word, drawn out of a note: named in e0's passage, never linked.
+  create("e1", "Drift", {
+    profileSlug: "idea",
+    content: "Drift\n  seen on every sensor",
+  }),
+  relation("derived_from", "e0", "src0"),
+  relation("derived_from", "e1", "src0"),
+];
+
+describe("namedRecordLinks: a file's own note titled with one word", () => {
+  it("is named; a drawn record of one word is not", () => {
+    const ops = fileNoteGraph();
+    expect(
+      titled(ops, namedRecordLinks(ops, [], new Set(["src0", "src1"])))
+    ).toEqual([
+      ["mentions", "Yearly calibration causes the drift", "Calibration"],
+    ]);
+  });
+
+  it("is not named when it is not a file's note", () => {
+    const ops = fileNoteGraph();
+    expect(namedRecordLinks(ops, [], new Set(["src0"]))).toEqual([]);
+  });
+});
+
 const stats = {
   entityCount: 6,
   relationCount: 5,
@@ -309,7 +354,12 @@ const stats = {
 async function preview(
   door: "analyze" | "analyzeLarge",
   operations: CompositeProposalOperation[],
-  edges: Array<{ type: string; sourceEntityId: string; targetEntityId: string }>
+  edges: Array<{
+    type: string;
+    sourceEntityId: string;
+    targetEntityId: string;
+  }>,
+  items = [{ path: "Other/Meeting at the fair.md", content: MEETING_NOTE }]
 ) {
   h.deep.mockReset().mockImplementation(async () => ({
     operations: structuredClone(operations),
@@ -326,7 +376,7 @@ async function preview(
     trpcCtx: {},
   })[door]({
     source: "obsidian",
-    items: [{ path: "Other/Meeting at the fair.md", content: MEETING_NOTE }],
+    items,
     aiStructure: true,
     previewOnly: true,
   });
@@ -346,6 +396,22 @@ async function preview(
 describe.each(["analyze", "analyzeLarge"] as const)(
   "the import links records by rule: %s",
   (door) => {
+    it("names a file's own note titled with one word", async () => {
+      const out = await preview(
+        door,
+        fileNoteGraph(),
+        [],
+        [
+          { path: "Lab/Sensor notes.md", content: "Sensor body" },
+          { path: "Lab/Calibration.md", content: "Calibration body" },
+        ]
+      );
+      expect(out.mentions).toEqual([
+        ["mentions", "Yearly calibration causes the drift", "Calibration"],
+      ]);
+      expect(out.quality?.counts.mentionsByRule).toBe(1);
+    });
+
     it("files the links a new note's passages make, and counts them", async () => {
       const out = await preview(door, meetingGraph(), []);
       expect(out.mentions).toEqual([
