@@ -530,6 +530,8 @@ export const TrackUpdatedPayload = z.looseObject({
   verdict: z.unknown().optional(),
   /** `on` when the goal loop was switched on. */
   loop: z.string().optional(),
+  /** What a count changed for its owner (`goal-measured.ts`, `markAndTell`). */
+  recounted: z.enum(["open", "reached", "turned"]).optional(),
 });
 
 // ── Proposals ───────────────────────────────────────────────────────────────

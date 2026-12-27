@@ -4,10 +4,20 @@
     "title": "a retried job and a next stage already met",
     "delivers": ["deliver(", "react("]
   },
+  "ask": {
+    "file": "packages/api/src/services/reactions/__tests__/answer-router.pglite.test.ts",
+    "title": "a redelivered move asks no second time, and keeps the answer given meanwhile",
+    "delivers": ["handleReactions("]
+  },
   "bind_session": {
     "file": "packages/api/src/services/focus-sessions/__tests__/standing-sessions.pglite.test.ts",
     "title": "finishes, and the built-in rule's effect then opens Pod care",
     "delivers": ["planFact!("]
+  },
+  "close_ask": {
+    "file": "packages/api/src/services/reactions/__tests__/explicit-target-effects.pglite.test.ts",
+    "title": "a redelivered move closes the question once",
+    "delivers": ["handleReactions("]
   },
   "close_declined_import_run": {
     "file": "packages/api/src/services/reactions/__tests__/proposal-rules-delivered-twice.pglite.test.ts",
@@ -16,8 +26,8 @@
   },
   "converge_asks": {
     "file": "packages/api/src/services/focus-sessions/__tests__/room-ask-card.pglite.test.ts",
-    "title": "concurrent redeliveries post one card",
-    "delivers": ["redeliver("]
+    "title": "one move's reactions job delivered twice posts one card",
+    "delivers": ["handleReactions("]
   },
   "count_goal": {
     "file": "packages/api/src/services/tracks/__tests__/goal-count-across-spaces.pglite.test.ts",
@@ -59,6 +69,11 @@
     "title": "needs-you: one push per raised fact, read or not",
     "delivers": ["handleReactions("]
   },
+  "reach_stage_status": {
+    "file": "packages/api/src/services/focus-sessions/__tests__/stage-on-approved.pglite.test.ts",
+    "title": "delivered again after a person moved it back, the status stays theirs",
+    "delivers": ["react("]
+  },
   "recheck_answer": {
     "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
     "title": "the person's own check it named brings ONE card",
@@ -94,10 +109,20 @@
     "title": "a run of the goal closing makes it propose its next run",
     "delivers": ["runSessionRule("]
   },
+  "settle_merged_asks": {
+    "file": "packages/api/src/services/focus-sessions/__tests__/merged-asks.pglite.test.ts",
+    "title": "the same moves delivered twice settle each merged ask once",
+    "delivers": ["react("]
+  },
   "settle_proposal": {
     "file": "packages/api/src/services/reactions/__tests__/proposal-rules-delivered-twice.pglite.test.ts",
     "title": "each converted rule acts once when its job is delivered twice",
     "delivers": ["deliverAndRunTwice("]
+  },
+  "start_playbook": {
+    "file": "packages/api/src/services/reactions/__tests__/start-playbook-delivered-twice.pglite.test.ts",
+    "title": "a move delivered again after its run ended starts no second session",
+    "delivers": ["handleReactions("]
   },
   "tell_unblocked": {
     "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",

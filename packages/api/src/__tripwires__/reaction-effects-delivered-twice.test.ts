@@ -20,12 +20,6 @@
  * register eight effects and redeliver one. Naming the block is a claim a
  * reviewer can read.
  *
- * THE CEILING IS MAIN, read from git: the effects unproven here must be among
- * those unproven at the merge base (main's union, main's proofs, main's test
- * files). So a new effect needs its proof, and a proof or its test cannot be
- * removed. While main has no proofs file, every effect main already has counts
- * as unproven there.
- *
  * WHAT IT CANNOT SEE:
  *   - that the block's second delivery reaches THIS effect, or that anything
  *     is asserted after it: that is the reviewer's reading of the entry;
@@ -38,12 +32,6 @@ import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
-import {
-  gitIn,
-  readBase,
-  whenBaseUnreadable,
-  type Matcher,
-} from "./ratchet-base.js";
 
 const BACKEND_ROOT = join(import.meta.dirname, "../../../..");
 const REGISTRY = "packages/jobs/src/utils/reactions.ts";
@@ -57,7 +45,6 @@ const DELIVERY_CALLS = [
   "closeAndReact(",
   "react(",
   "deliver(",
-  "redeliver(",
   "runSessionRule(",
   "planFact!(",
 ];
@@ -68,7 +55,6 @@ interface Proof {
   delivers: string[];
 }
 type Proofs = Record<string, Proof>;
-type ReadFile = (path: string) => string | null;
 
 /** The `effect` keys of the closed `ReactionDo` union in one stripped source. */
 function effectKeys(code: string): string[] {
@@ -116,27 +102,13 @@ function proofProblem(proof: Proof, source: string | null): string | null {
     : `"${proof.title}" delivers ${deliveries} time(s), not twice`;
 }
 
-const unproven = (keys: string[], proofs: Proofs, read: ReadFile) =>
-  keys.filter((k) => {
-    const p = proofs[k];
-    return !p || proofProblem(p, read(p.file)) !== null;
-  });
-
-const readDisk: ReadFile = (path) => {
+const readDisk = (path: string): string | null => {
   const full = join(BACKEND_ROOT, path);
   return existsSync(full) ? readFileSync(full, "utf8") : null;
 };
 
 const KEYS = effectKeys(stripComments(readDisk(REGISTRY) ?? "", "ts"));
 const PROOF_MAP = JSON.parse(readDisk(PROOFS) ?? "{}") as Proofs;
-
-const matcher: Matcher = {
-  scannedPath: (p) => p === REGISTRY,
-  countForms: (code) => Object.fromEntries(effectKeys(code).map((k) => [k, 1])),
-  prefilter: ["export type ReactionDo"],
-};
-const git = gitIn(BACKEND_ROOT);
-const BASE = readBase(git, matcher);
 
 describe("every reaction effect is delivered twice by a test", () => {
   it("finds the effects and the proofs (an empty scan is a blind guard)", () => {
@@ -156,39 +128,12 @@ describe("every reaction effect is delivered twice by a test", () => {
     ).toEqual([]);
   });
 
-  it.skipIf("error" in BASE && whenBaseUnreadable(process.env) === "skip")(
-    "no effect is unproven that main had proven, and no new one",
-    () => {
-      if ("error" in BASE) {
-        throw new Error(
-          `main's tree could not be read, and CI must compare with it: ${BASE.error}`
-        );
-      }
-      const baseKeys = Object.keys(BASE.scan.counts.get(REGISTRY) ?? {});
-      expect(baseKeys.length, `effects on main at ${BASE.ref}`).toBeGreaterThan(
-        20
-      );
-      const readMain: ReadFile = (path) => {
-        const spec = `${BASE.ref}:${path}`;
-        try {
-          git(["cat-file", "-e", spec]);
-        } catch {
-          return null;
-        }
-        return git(["show", spec]).toString("utf8");
-      };
-      const mainProofs = JSON.parse(readMain(PROOFS) ?? "{}") as Proofs;
-      const allowed = new Set(unproven(baseKeys, mainProofs, readMain));
-      const now = unproven(KEYS, PROOF_MAP, readDisk);
-      console.info(
-        `delivered-twice: ${now.length} effect(s) with no proof: ${now.join(", ")}`
-      );
-      expect(
-        now.filter((k) => !allowed.has(k)),
-        "A reaction effect has no delivered-twice test. Write one (run its reactions job twice, assert the second changes nothing) and name it in reaction-delivered-twice.proofs.json."
-      ).toEqual([]);
-    }
-  );
+  it("no effect is without its proof", () => {
+    expect(
+      KEYS.filter((k) => !PROOF_MAP[k]),
+      "A reaction effect has no delivered-twice test. Write one (run its reactions job twice, assert the second changes nothing) and name it in reaction-delivered-twice.proofs.json."
+    ).toEqual([]);
+  });
 
   it("refuses a single delivery, a skipped block, a gone title and a fake call", () => {
     const source = [
@@ -214,10 +159,6 @@ describe("every reaction effect is delivered twice by a test", () => {
     expect(of("parked")).toContain("skipped");
     expect(of("renamed")).toContain("no block titled");
     expect(of("again", ["expect("])).toContain("not a delivery call");
-    expect(
-      unproven(["a", "b"], {}, () => source),
-      "an effect with no entry is unproven"
-    ).toEqual(["a", "b"]);
     expect(
       effectKeys(
         'export type ReactionDo = | { effect: "new_one" };\nexport type ReactionEffectKey = 1;'
