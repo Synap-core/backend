@@ -51,6 +51,14 @@ const LOOKBACK_DAYS = 7;
 const endDateOf = () =>
   drizzleSql<string | null>`${entities.properties}->>'endDate'`;
 
+/**
+ * The stamp the previous release put on an event whose end it had handled, in
+ * place of a fired Wait. Goes with `PREVIOUS_RELEASE_QUEUES` (@synap/jobs
+ * `previous-release.ts`), once no event of that time is within the lookback.
+ */
+const endAlreadyFired = () =>
+  drizzleSql<boolean>`coalesce(${entities.systemData}->>'eventEndFired', 'false') = 'true'`;
+
 /** The `advance_stage` effect of an event's end (`registerWaitEffect`, apps/api). */
 export const eventEndWaitEffect: WaitEffectOutside = {
   origins: [EVENT_END_WAIT_ORIGIN],
@@ -113,6 +121,7 @@ export async function coverEventEndWaits(
       eventId: entities.id,
       endDate: endDateOf(),
       boundAt: focusSessions.createdAt,
+      alreadyFired: endAlreadyFired(),
     })
     .from(focusSessions)
     .innerJoin(entities, eq(entities.id, focusSessions.subjectEntityId))
@@ -149,6 +158,11 @@ export async function coverEventEndWaits(
   let armed = 0;
   for (const b of bound) {
     if (has.has(`${b.eventId} ${b.endDate}`)) continue;
+    // Its session was moved then: one a person took back stays where it is. An
+    // end moved to a later date is a new one.
+    if (b.alreadyFired && Date.parse(String(b.endDate)) <= now.getTime()) {
+      continue;
+    }
     const r = await armEventEndWait(db, b.eventId, b.boundAt, now);
     if (r?.status !== "created") continue;
     armed += 1;
