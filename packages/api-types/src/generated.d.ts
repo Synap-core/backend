@@ -65116,6 +65116,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		analyze: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				aiStructure?: boolean | undefined;
+				engine?: "draw" | "units" | undefined;
 				forceSession?: boolean | undefined;
 				items: {
 					content: string;

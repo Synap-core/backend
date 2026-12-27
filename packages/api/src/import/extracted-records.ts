@@ -233,6 +233,15 @@ export interface ExtractedRecordContext {
   noteHeader?: string;
   /** The tags the note declares (rule 8): a record has no other tag. */
   noteTags?: ReadonlyArray<string>;
+  /**
+   * Segment-first import (plan 4ad38d8f, the units engine): the record is the
+   * label of one unit of its note, cut by rule. `text` is the unit, its
+   * passage as written (absent for a name the unit mentions). The passage is
+   * then not searched for, widened or weighed (rules 20 and 21 go), the
+   * restatement folds do not run (rules 30 to 32), and fields are checked
+   * against the unit only (rule 27, scoped to the unit).
+   */
+  unit?: { text?: string };
 }
 
 export interface ExtractedRecordVerdict {
@@ -1688,7 +1697,7 @@ const isEmptyValue = (v: unknown): boolean =>
     Object.keys(v as object).length === 0);
 
 /** Lower case, accents off: "Société" and "societe" are one word. */
-const fold = (text: string): string =>
+export const fold = (text: string): string =>
   text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 /** Folded words; "start-up" is one word. */
@@ -1895,7 +1904,9 @@ const PRODUCT_KIND_NOUNS = new Set([
 const TITLE_FIELDS = new Set(["title", "name"]);
 
 /** Is `title` named, as whole words, in a folded text? Undefined: too short. */
-function namesAsWords(title: string): ((text: string) => boolean) | undefined {
+export function namesAsWords(
+  title: string
+): ((text: string) => boolean) | undefined {
   const t = fold(title.normalize("NFC")).trim();
   if (t.length < 2) return undefined;
   const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -2651,13 +2662,18 @@ export function reviewExtractedRecord(
   // A decision whose quote is not verbatim gets the note's sentence it
   // quotes: without it, its body and its stated reason are both lost.
   // A passage of headings alone is read with the text they open.
-  const verified = verifiedExcerpt(claimedExcerpt, source);
-  const found =
-    (verified && withSectionText(verified, source)) ??
-    (record.slug === "decision"
-      ? quotedSentence(claimedExcerpt, source)
-      : undefined);
-  const carried = found && carries(found) ? found : undefined;
+  // Units engine: the passage is the unit, cut by rule, never searched for.
+  const unitText = context.unit?.text?.trim() || undefined;
+  const verified = context.unit
+    ? unitText
+    : verifiedExcerpt(claimedExcerpt, source);
+  const found = context.unit
+    ? unitText
+    : ((verified && withSectionText(verified, source)) ??
+      (record.slug === "decision"
+        ? quotedSentence(claimedExcerpt, source)
+        : undefined));
+  const carried = found && (context.unit || carries(found)) ? found : undefined;
   const excerpt =
     carried && record.slug === "decision"
       ? wholeSentence(carried, source)
@@ -2775,8 +2791,11 @@ export function reviewExtractedRecord(
     // Back to the model's own kind: nothing was corrected.
     if (slug === record.slug) retypedFrom = undefined;
   }
-  // Rule 8 reads the whole note, what it says outside its body included.
-  const noteText = `${context.noteHeader ?? ""}\n${source.collapsed}`;
+  // Rule 8 reads the whole note, what it says outside its body included;
+  // under the units engine, its unit (and what it says outside its body).
+  const noteText = `${context.noteHeader ?? ""}\n${
+    context.unit ? collapse(unitText ?? "") : source.collapsed
+  }`;
   // A retyped record keeps what its new kind declares.
   let lifted: string | undefined;
   const target = retypedFrom ? context.kinds?.get(slug) : undefined;
@@ -2900,7 +2919,8 @@ export function reviewExtractedRecord(
   // gate : ?? (try Elm)"): the note does not answer it.
   const drawnAsIdentity =
     IDENTITY_KINDS.has(record.slug) || IDENTITY_KINDS.has(slug);
-  const restatable = !drawnAsIdentity && !asksOpenQuestion(passage);
+  const restatable =
+    !context.unit && !drawnAsIdentity && !asksOpenQuestion(passage);
   if (
     restatable &&
     ((context.sourceTitle !== undefined &&

@@ -1,0 +1,517 @@
+/**
+ * The units engine of a deep import (plan 4ad38d8f "segment first, the AI
+ * labels", founder decisions of 27 Dec 2026), behind its switch, with the
+ * IS label route faked (no AI). Each note is cut into units by rule
+ * (`noteUnits`), each unit is labelled once, and every unit ends made, merged
+ * or skipped with its reason. Today's engine stays the default and is not
+ * touched when the switch is off.
+ */
+import { describe, it, expect } from "vitest";
+import type {
+  ImportLabelOutcome,
+  ImportLabelRequest,
+  ImportUnitLabel,
+} from "@synap/intelligence-client";
+import {
+  deepStructureImportItems,
+  type StructureCapableClient,
+} from "../import-deep.js";
+import type { ImportItem } from "../import-items.js";
+import { noteUnits } from "../note-units.js";
+import { buildImportQualityReport } from "../quality-report.js";
+import {
+  mergeRunManifest,
+  readSessionRunManifest,
+  runFactsFromStructureMeta,
+} from "../../services/intake/record-session-run-manifest.js";
+
+const note = (title: string, body: string): ImportItem => ({
+  title,
+  path: [],
+  metadata: {},
+  body,
+  links: [],
+  labels: [],
+  sourceFile: `${title}.md`,
+});
+
+const KINDS = new Set([
+  "note",
+  "knowledge",
+  "decision",
+  "question",
+  "task",
+  "person",
+  "company",
+]);
+const logger = { warn: () => {} };
+
+type LabelFor = (unit: ImportLabelRequest["units"][number]) => ImportUnitLabel;
+
+/** A fake IS: the label route answers each unit with `labelFor`. */
+function fakeIs(
+  labelFor: LabelFor,
+  opts: { model?: string; route?: "missing" } = {}
+) {
+  const labelCalls: ImportLabelRequest[] = [];
+  let structureCalls = 0;
+  const client: StructureCapableClient & {
+    importLabel: (req: ImportLabelRequest) => Promise<ImportLabelOutcome>;
+  } = {
+    async structure() {
+      structureCalls++;
+      return {
+        entities: [
+          {
+            tempId: "t1",
+            profileSlug: "knowledge",
+            title: "Drawn by the old engine",
+            excerpt: "The first version ships in spring with three screens.",
+            confidence: 0.9,
+          },
+        ],
+        relations: [],
+      };
+    },
+    async importLabel(req) {
+      labelCalls.push(req);
+      if (opts.route === "missing")
+        return {
+          ok: false,
+          status: 404,
+          code: "is_route_missing",
+          error: "Not Found",
+        };
+      return {
+        ok: true,
+        answer: {
+          units: req.units.map(labelFor),
+          meta: {
+            model: req.model ?? opts.model ?? "model-a",
+            provider: "fake",
+            promptVersion: "import-label-v1",
+          },
+        },
+      };
+    },
+  };
+  return {
+    client,
+    labelCalls,
+    structureCalls: () => structureCalls,
+  };
+}
+
+const HEADED = [
+  "## Goals",
+  "",
+  "The first version ships in spring with three screens.",
+  "",
+  "## Team",
+  "",
+  "The design work stays small for now.",
+  "",
+].join("\n");
+
+const keepAsKnowledge: LabelFor = (u) => ({
+  n: u.n,
+  keep: true,
+  reason: "states an idea",
+  kind: "knowledge",
+  title: `Idea ${u.n}`,
+  claim: u.text,
+});
+
+type Create = {
+  op: "create_entity";
+  ref: string;
+  profileSlug: string;
+  title: string;
+  content?: string;
+  description?: string;
+  properties?: Record<string, unknown>;
+};
+const creates = (ops: ReadonlyArray<{ op: string }>): Create[] =>
+  ops.filter((o) => o.op === "create_entity") as unknown as Create[];
+
+describe("units engine: a note of headed sections", () => {
+  it("makes one record per unit, its unit as body, keyed by its unit", async () => {
+    const is = fakeIs(keepAsKnowledge);
+    const res = await deepStructureImportItems(
+      [note("Alpha", HEADED)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    const units = noteUnits(HEADED, "Alpha.md");
+    expect(units).toHaveLength(2);
+    expect(is.structureCalls()).toBe(0);
+    expect(is.labelCalls).toHaveLength(1);
+    // Each unit is sent with its headings and its neighbours.
+    expect(is.labelCalls[0]!.units[0]).toEqual({
+      n: 1,
+      text: units[0]!.text,
+      headingPath: ["Goals"],
+      next: units[1]!.text,
+    });
+    expect(is.labelCalls[0]!.note).toEqual({
+      path: "Alpha.md",
+      title: "Alpha",
+    });
+    const records = creates(res.operations).filter((o) => o.ref !== "src0");
+    expect(records.map((r) => r.title)).toEqual(["Idea 1", "Idea 2"]);
+    expect(records.map((r) => r.content)).toEqual(units.map((u) => u.text));
+    expect(records.map((r) => r.properties?.importUnitKey)).toEqual(
+      units.map((u) => u.key)
+    );
+    // The claim the unit says is the knowledge claim.
+    expect(records[0]!.properties?.ek_claim).toBe(units[0]!.text);
+    // Each record is drawn from its note.
+    for (const r of records)
+      expect(
+        res.operations.some(
+          (o) =>
+            o.op === "create_relation" &&
+            o.type === "derived_from" &&
+            o.sourceRef === r.ref &&
+            o.targetRef === "src0"
+        )
+      ).toBe(true);
+    expect(res.stats.importEngine).toBe("units");
+    expect(res.stats.units).toMatchObject({ units: 2, skipped: 0, batches: 1 });
+    expect(res.stats.extractedDrawn).toBe(2);
+    expect(res.structureMeta).toMatchObject({
+      engine: "structure",
+      model: "model-a",
+      importEngine: "units",
+    });
+  });
+});
+
+describe("units engine: a short note stays its note", () => {
+  it("labels nothing and makes no record", async () => {
+    const is = fakeIs(keepAsKnowledge);
+    const res = await deepStructureImportItems(
+      [note("Seed", "A small thought about the garden.")],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    expect(is.labelCalls).toHaveLength(0);
+    expect(is.structureCalls()).toBe(0);
+    expect(creates(res.operations).map((o) => o.ref)).toEqual(["src0"]);
+    expect(res.stats.notStructured).toEqual([]);
+    expect(res.stats.units).toMatchObject({ units: 0, stubNotes: 1 });
+  });
+});
+
+describe("units engine: a note of 45 units", () => {
+  const body = Array.from(
+    { length: 45 },
+    (_, k) =>
+      `## Point ${k + 1}\n\nStep number ${k + 1} of the plan is written here.\n`
+  ).join("\n");
+
+  it("is labelled in two batches, the first batch's model pinned", async () => {
+    const is = fakeIs(keepAsKnowledge, { model: "model-a" });
+    const res = await deepStructureImportItems(
+      [note("Plan", body)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    expect(noteUnits(body, "Plan.md")).toHaveLength(45);
+    expect(is.labelCalls.map((c) => c.units.length)).toEqual([40, 5]);
+    expect(is.labelCalls[0]!.model).toBeUndefined();
+    expect(is.labelCalls[1]!.model).toBe("model-a");
+    expect(res.stats.units).toMatchObject({ units: 45, batches: 2 });
+    expect(creates(res.operations)).toHaveLength(46);
+  });
+
+  it("pins the model for the import's later notes too", async () => {
+    const is = fakeIs(keepAsKnowledge, { model: "model-b" });
+    await deepStructureImportItems(
+      [note("Alpha", HEADED), note("Plan", body)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    expect(is.labelCalls[0]!.model).toBeUndefined();
+    expect(is.labelCalls.slice(1).map((c) => c.model)).toEqual([
+      "model-b",
+      "model-b",
+    ]);
+  });
+});
+
+describe("units engine: a unit left out", () => {
+  it("is skipped with its reason, and units = made + merged + skipped", async () => {
+    const is = fakeIs((u) =>
+      u.n === 2
+        ? { n: 2, keep: false, reason: "a remark with no idea of its own" }
+        : keepAsKnowledge(u)
+    );
+    const res = await deepStructureImportItems(
+      [note("Alpha", HEADED)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    expect(res.stats.extractedFolded).toEqual([
+      {
+        title: "The design work stays small for now.",
+        file: "Alpha.md",
+        reason: "skipped",
+        skipReason: "a remark with no idea of its own",
+        unit: 2,
+      },
+    ]);
+    expect(res.stats.units).toMatchObject({ units: 2, skipped: 1 });
+    const quality = buildImportQualityReport({
+      operations: res.operations,
+      stats: res.stats as unknown as Record<string, unknown>,
+      aiStructured: true,
+      fileRefs: new Set(["src0"]),
+      drawn: { refs: res.drawnRecordRefs ?? new Set(), mergedRows: [] },
+    });
+    expect(quality.counts).toMatchObject({
+      units: 2,
+      unitsMade: 1,
+      unitsMerged: 0,
+      unitsSkipped: 1,
+    });
+    expect(quality.foldedRecords).toEqual([
+      {
+        title: "The design work stays small for now.",
+        file: "Alpha.md",
+        reason: "left out: a remark with no idea of its own",
+        unit: 2,
+      },
+    ]);
+    const ids = quality.findings.map((f) => f.id);
+    expect(ids).toContain("units-left-out");
+    expect(ids).not.toContain("folded-records");
+    expect(ids).not.toContain("drawn-unaccounted");
+  });
+
+  it("a unit the model did not answer is skipped, never lost", async () => {
+    const is = fakeIs(keepAsKnowledge);
+    const answerOne: typeof is.client.importLabel = async (req) => {
+      const out = await is.client.importLabel(req);
+      return out.ok
+        ? {
+            ...out,
+            answer: { ...out.answer, units: out.answer.units.slice(0, 1) },
+          }
+        : out;
+    };
+    const res = await deepStructureImportItems(
+      [note("Alpha", HEADED)],
+      { ...is.client, importLabel: answerOne },
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    expect(res.stats.extractedFolded).toEqual([
+      expect.objectContaining({
+        reason: "skipped",
+        skipReason: "the model gave no label for it",
+        unit: 2,
+      }),
+    ]);
+  });
+});
+
+describe("units engine: a claim its unit does not say", () => {
+  it("is dropped and counted; the claim comes from the unit", async () => {
+    const is = fakeIs((u) => ({
+      ...keepAsKnowledge(u),
+      claim: "Something the note never says.",
+    }));
+    const res = await deepStructureImportItems(
+      [note("Alpha", HEADED)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    const records = creates(res.operations).filter((o) => o.ref !== "src0");
+    expect(records).toHaveLength(2);
+    for (const r of records) {
+      const claim = String(r.properties?.ek_claim ?? "");
+      expect(claim).not.toBe("Something the note never says.");
+      expect(HEADED.includes(claim) || claim === r.title).toBe(true);
+    }
+    expect(res.stats.units).toMatchObject({ claimsDropped: 2 });
+  });
+});
+
+describe("units engine: the kind evidence wins over the label", () => {
+  it("counts the disagreement", async () => {
+    const body = [
+      "## Options",
+      "",
+      "The team weighs a hosted database or a local one.",
+      "",
+      "## Goals",
+      "",
+      "The first version ships in spring with three screens.",
+      "",
+    ].join("\n");
+    const is = fakeIs((u) => ({
+      ...keepAsKnowledge(u),
+      kind: u.n === 1 ? "decision" : "knowledge",
+    }));
+    const res = await deepStructureImportItems(
+      [note("Alpha", body)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    const records = creates(res.operations).filter((o) => o.ref !== "src0");
+    // No option is chosen: not a decision.
+    expect(records[0]!.profileSlug).not.toBe("decision");
+    expect(res.stats.units).toMatchObject({ kindDisagreements: 1 });
+    expect(res.stats.changedBy[records[0]!.ref]).toEqual([
+      expect.objectContaining({ rule: "kind-corrected" }),
+    ]);
+  });
+});
+
+describe("units engine: names in a unit", () => {
+  const body = [
+    "## People",
+    "",
+    "We met Jane Doe and Acme Holdings SAS at the fair, and Northwind too.",
+    "",
+    "## Goals",
+    "",
+    "The first version ships in spring with three screens.",
+    "",
+  ].join("\n");
+
+  it("become a person or a company only when the identity rules pass", async () => {
+    const is = fakeIs((u) => ({
+      ...keepAsKnowledge(u),
+      names:
+        u.n === 1
+          ? [
+              { name: "Jane Doe", kind: "person" },
+              { name: "Acme Holdings SAS", kind: "company" },
+              // Named like a company, nothing says it is one.
+              { name: "Northwind", kind: "company" },
+              // Not a name.
+              { name: "Blue", kind: "company" },
+              // Not in the unit.
+              { name: "Ghost Corp", kind: "company" },
+            ]
+          : [],
+    }));
+    const res = await deepStructureImportItems(
+      [note("Alpha", body)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    const made = creates(res.operations).map((o) => [o.profileSlug, o.title]);
+    expect(made).toContainEqual(["person", "Jane Doe"]);
+    expect(made).toContainEqual(["company", "Acme Holdings SAS"]);
+    const titles = made.map(([, t]) => t);
+    expect(titles).not.toContain("Northwind");
+    expect(titles).not.toContain("Blue");
+    expect(titles).not.toContain("Ghost Corp");
+    expect(res.stats.units).toMatchObject({ namesMade: 2, namesRefused: 3 });
+    // A name is no unit: units = made + merged + skipped still holds.
+    expect(res.stats.extractedDrawn).toBe(2);
+    expect(res.drawnRecordRefs?.size).toBe(2);
+  });
+});
+
+describe("units engine: an IS without the label route", () => {
+  it("reads the run with the draw engine and says so", async () => {
+    const is = fakeIs(keepAsKnowledge, { route: "missing" });
+    const res = await deepStructureImportItems(
+      [note("Alpha", HEADED)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    expect(is.labelCalls).toHaveLength(1);
+    expect(is.structureCalls()).toBe(1);
+    expect(res.stats.importEngine).toBe("units");
+    expect(res.stats.engineFallback).toMatch(/no import label route/);
+    expect(res.stats.units).toBeUndefined();
+    expect(res.structureMeta).toMatchObject({
+      importEngine: "units",
+      engineFallback: res.stats.engineFallback,
+    });
+    // The draw engine read the note: what its model drew is accounted for.
+    expect(res.stats.extractedDrawn).toBe(1);
+    const quality = buildImportQualityReport({
+      operations: res.operations,
+      stats: res.stats as unknown as Record<string, unknown>,
+      aiStructured: true,
+    });
+    expect(quality.findings.map((f) => f.id)).toContain("engine-fallback");
+  });
+
+  it("an older client with no label call falls back the same way", async () => {
+    const { client } = fakeIs(keepAsKnowledge);
+    const older: StructureCapableClient = { structure: client.structure };
+    const res = await deepStructureImportItems(
+      [note("Alpha", HEADED)],
+      older,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    expect(res.stats.engineFallback).toMatch(/no import label route/);
+    // The draw engine read the note: what its model drew is accounted for.
+    expect(res.stats.extractedDrawn).toBe(1);
+  });
+});
+
+describe("today's engine stays the default", () => {
+  it("never calls the label route without the switch", async () => {
+    for (const engine of [undefined, "draw" as const]) {
+      const is = fakeIs(keepAsKnowledge);
+      const res = await deepStructureImportItems(
+        [note("Alpha", HEADED)],
+        is.client,
+        { validSlugs: KINDS, ...(engine ? { engine } : {}) },
+        { logger }
+      );
+      expect(is.labelCalls).toHaveLength(0);
+      expect(is.structureCalls()).toBe(1);
+      expect(res.stats).not.toHaveProperty("importEngine");
+      expect(res.stats).not.toHaveProperty("units");
+      expect(res.structureMeta).toBeNull();
+    }
+  });
+});
+
+describe("the run's facts keep the engine, so a rerun replays it", () => {
+  it("records, merges and reads back importEngine and its fallback", () => {
+    const facts = runFactsFromStructureMeta({
+      engine: "structure",
+      model: "model-a",
+      provider: "fake",
+      promptVersion: "import-label-v1",
+      importEngine: "units",
+      engineFallback: "why",
+    });
+    expect(facts).toMatchObject({
+      importEngine: "units",
+      engineFallback: "why",
+    });
+    const manifest = mergeRunManifest(undefined, facts);
+    expect(manifest.importEngine).toBe("units");
+    // A later patch that says nothing of it keeps it.
+    expect(mergeRunManifest(manifest, { model: "x" }).importEngine).toBe(
+      "units"
+    );
+    expect(readSessionRunManifest({ run: { ...manifest } })?.importEngine).toBe(
+      "units"
+    );
+    expect(
+      readSessionRunManifest({ run: { ...manifest, importEngine: "other" } })
+    ).not.toHaveProperty("importEngine");
+  });
+});
