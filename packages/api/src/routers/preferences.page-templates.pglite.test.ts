@@ -31,33 +31,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db, getDb: async () => db };
 });
 
-import { getTableConfig } from "drizzle-orm/pg-core";
-import { syncGeneration, userPreferences, users } from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { preferencesRouter } from "./preferences.js";
 
 const U = randomUUID();
 const OTHER = randomUUID();
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: Parameters<typeof getTableConfig>[0]): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : c.name === "ui_preferences"
-          ? " default '{}'::jsonb"
-          : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const as = (userId: string) =>
   preferencesRouter.createCaller({
@@ -68,20 +46,15 @@ const as = (userId: string) =>
   } as never);
 
 beforeAll(async () => {
-  // `syncGeneration`: the mutation middleware's replica guard reads it (an
-  // empty table = this pod is not a read-only replica).
-  for (const t of [users, userPreferences, syncGeneration])
-    await h.client!.exec(ddlFor(t));
-  await h.client!.query(`insert into users (id, email) values ($1,$2)`, [
-    U,
-    `${U}@x.io`,
-  ]);
-  await h.client!.query(`insert into users (id, email) values ($1,$2)`, [
-    OTHER,
-    `${OTHER}@x.io`,
-  ]);
+  await h.client!.exec(pgliteAllTablesDdl());
+  for (const id of [U, OTHER]) {
+    await h.client!.query(
+      `insert into users (id, email, user_type) values ($1,$2,'human')`,
+      [id, `${id}@x.io`]
+    );
+  }
   await as(U).updateViewMode({ context: "entities", mode: "table" });
-});
+}, 120_000);
 
 const names = async (userId = U) =>
   (await as(userId).pageTemplates()).templates.map(

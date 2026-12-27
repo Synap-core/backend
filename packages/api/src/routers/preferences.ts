@@ -151,7 +151,7 @@ const DocumentPagePreferencesSchema = z.object({
 });
 
 /** A recipe the person kept from the Page panel ("Save as my template"). */
-interface SavedPageTemplate {
+export interface SavedPageTemplate {
   id: string;
   name: string;
   recipe: PageRecipe;
