@@ -59,6 +59,7 @@ import {
   requireScope,
   pageSlice,
   readReasoning,
+  listMemberWorkspacesForAgent,
   LIST_PAGE_DEFAULT,
   LIST_PAGE_MAX,
   type McpToolContext,
@@ -206,6 +207,13 @@ async function startGoalInNewProject(ctx: McpToolContext) {
   const { args } = ctx;
   const name = str(args.newProject?.name);
   if (!name) return { error: "newProject needs a name." };
+  // A space the caller is not a member of is refused before anything is
+  // staged in it, as `synap_capture` does with the same verdict.
+  if (ctx.requestedWorkspaceId && !ctx.workspaceAccessible)
+    return {
+      error: `Forbidden: no access to workspace ${ctx.requestedWorkspaceId}`,
+      availableWorkspaces: await listMemberWorkspacesForAgent(ctx.userId),
+    };
   const playbookId = uuid(args.playbookId);
   if (args.playbookId != null && !playbookId)
     return { error: "playbookId must be a uuid (a goal template)." };

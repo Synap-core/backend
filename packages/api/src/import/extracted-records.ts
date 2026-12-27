@@ -574,18 +574,37 @@ export function verifiedExcerpt(
   return source.collapsed.includes(flat) ? excerpt.trim() : undefined;
 }
 
-/** Where `passage` sits in the note as written, whitespace aside. Pure. */
+/**
+ * Where `passage` sits in the note as written, whitespace aside. Pure. One
+ * search in the note with its whitespace collapsed, then the offsets walked
+ * back to the note as written, so the cost stays linear in the note.
+ */
 function passageSpan(
   passage: string,
   source: SourceText
 ): { start: number; end: number } | undefined {
-  const words = collapse(passage)
-    .split(" ")
-    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const found = new RegExp(words.join("\\s+")).exec(source.body);
-  return found
-    ? { start: found.index, end: found.index + found[0].length }
-    : undefined;
+  const flat = collapse(passage);
+  if (!flat) return { start: 0, end: 0 };
+  const { body } = source;
+  // The note as written with only its whitespace collapsed (no other change),
+  // so each offset in it maps straight back onto `body`.
+  const collapsed = body.replace(/\s+/g, " ").trim();
+  const at = collapsed.indexOf(flat);
+  if (at === -1) return undefined;
+  let b = 0;
+  while (b < body.length && /\s/.test(body[b]!)) b++;
+  // Each collapsed space stands for a run of whitespace in the note as written.
+  const walk = (from: number, to: number): void => {
+    for (let c = from; c < to; c++) {
+      if (collapsed[c] === " ") while (/\s/.test(body[b]!)) b++;
+      else b++;
+    }
+  };
+  walk(0, at);
+  const start = b;
+  walk(at, at + flat.length - 1);
+  const end = b + 1;
+  return { start, end };
 }
 
 /**
