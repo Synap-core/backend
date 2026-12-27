@@ -8,6 +8,10 @@
  * synced ones. An edge whose every stamp says `gone` is hidden: nothing was
  * deleted, the record just left the list on the service.
  *
+ * A listing: it carries THE listing rule (`listableEntityWhere`: no probe and
+ * no demo rows) beside the entity floor, in the rows and in the count (both
+ * read the same `edges` set).
+ *
  * The same floors as the neighbour reads (`relations.list`, the connections
  * answer), never a wider one: an edge the reader may not read (the relation
  * floor of the access context) and a record they may not read (the entity
@@ -16,7 +20,7 @@
  * Generic: a parent, a link type and positions; it names no kind.
  */
 
-import { drizzleSql, getDb } from "@synap/database";
+import { drizzleSql, getDb, listableEntityWhere } from "@synap/database";
 import { relations } from "@synap/database/schema";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import { entityLensWhere } from "../../access/entity-read-floor.js";
@@ -97,6 +101,7 @@ export async function readMembers(input: {
          AND entities.deleted_at IS NULL
          AND ${relationFloor}
          AND ${entityFloor}
+         AND ${listableEntityWhere()}
          AND (live.value IS NOT NULL OR ${stampsOf} = '{}'::jsonb)
     ), placed AS (
       SELECT edges.*, pos.p AS position
