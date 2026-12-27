@@ -91,6 +91,7 @@ import {
   lifecycleTransitionOutbox,
   links,
   projectTracks,
+  proposals,
 } from "@synap/database";
 import { OperationalEventTypes, TRANSITION_EVENT_TYPES } from "@synap/events";
 import {
@@ -121,6 +122,7 @@ beforeAll(async () => {
     links,
     eventOutbox,
     projectTracks,
+    proposals,
     lifecycleTransitionOutbox,
   ])
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
@@ -273,6 +275,25 @@ describe("the link write door", () => {
       )
     );
     expect(h.dispatched).toEqual([w.owed]);
+  });
+
+  // Negative control: drop `origin` from the owe, and an approved import of 200
+  // links sends 200 webhooks.
+  it("a link an approved connection-sync import makes is a bulk mirror's (`sync`); another is not", async () => {
+    const sync = randomUUID();
+    await q(
+      `insert into proposals (id, proposal_type, data) values ($1, 'import.graph', $2::jsonb)`,
+      [sync, JSON.stringify({ connectionSync: { connectionId: "conn-1" } })]
+    );
+    const originOf = async (proposalId: string) => {
+      const w = await commitLinkWrite((tx) =>
+        insertLinks(tx, [edge()], { userId: USER, proposalId })
+      );
+      const [owed] = await owedFor(w.rows[0]!.id);
+      return owed!.payload.origin;
+    };
+    expect(await originOf(sync)).toBe("sync");
+    expect(await originOf(PROPOSAL)).toBeUndefined();
   });
 
   it("release is a compare-and-set: a second release records nothing and owes nothing", async () => {

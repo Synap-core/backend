@@ -67,6 +67,7 @@ import {
   isTransitioningLinkType,
 } from "@synap-core/types/units";
 import type { SQL } from "drizzle-orm";
+import { resolveFanOutOrigin } from "../../utils/fan-out-origin.js";
 import { workspaceLensWhere } from "../../utils/user-visible-where.js";
 
 // ── THE WRITE DOOR ──────────────────────────────────────────────────────────
@@ -203,6 +204,12 @@ async function oweLinkFacts(
   const written: Array<{ row: Link; data: Record<string, unknown> }> = [];
   const owed: OwedEvent[] = [];
   const hidden = await hiddenProjectEnds(tx, actor.userId, rows);
+  // The links an approved connection-sync import makes are a bulk mirror's:
+  // webhooks, notices and rules skip them. Read on this transaction.
+  const origin = await resolveFanOutOrigin(
+    { proposalId: actor.proposalId, subjectType: LINK_EVENT_SUBJECT },
+    tx as unknown as typeof db
+  );
   for (const row of rows) {
     const data = linkEventData(row, extra(row));
     // The fact reaches its author's events, webhooks and automations.
@@ -228,6 +235,7 @@ async function oweLinkFacts(
         agentUserId: actor.agentUserId ?? null,
         sessionId: actor.sessionId ?? null,
         source,
+        ...(origin ? { origin } : {}),
         data,
         delivery: "full",
       })
