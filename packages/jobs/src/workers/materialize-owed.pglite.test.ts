@@ -182,6 +182,22 @@ describe("an approved write and its fact", () => {
     });
   });
 
+  /** A rule about one kind of thing filters on it. */
+  it("a deletion says the kind of what is gone, which the request does not name", async () => {
+    const thing = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1, $2, $3, 'task', 'Old', '{}'::jsonb)`,
+      [thing, PERSON, SPACE]
+    );
+    await run("entity/delete", thing, { id: thing });
+    expect(await owed()).toMatchObject([
+      {
+        type: "entity.delete.completed",
+        payload: { subjectId: thing, data: { profileSlug: "task" } },
+      },
+    ]);
+  });
+
   it("a project member is owed for every reactor, never logged only", async () => {
     await run("projectMember/create", randomUUID(), {
       projectId: randomUUID(),

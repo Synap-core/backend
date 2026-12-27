@@ -103,6 +103,8 @@ function oweApproved(
       return oweEvent(tx, {
         ...fact,
         workspaceId,
+        // The key its readers filter on (`EntityPayload`).
+        data: { ...r.data, profileSlug: r.data.profileSlug },
         subjectType: "entity",
         action:
           action === "create"

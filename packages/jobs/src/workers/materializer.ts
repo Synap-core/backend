@@ -619,14 +619,17 @@ async function materializeEntity(
     // never blocks the delete. (Soft/reversible deletes go through the tRPC
     // door and deliberately KEEP the document for restore.)
     await entityBodyService.deleteBody({ entityId }).catch(() => {});
+    const factData = { ...data };
     await commit(async (tx, echo) => {
       // The repository deletes the person's own record and says nothing when
       // there is none.
       const own = await tx.query.entities.findFirst({
         where: and(eq(entities.id, entityId), eq(entities.userId, userId)),
-        columns: { id: true },
+        columns: { id: true, type: true },
       });
       if (!own) return false;
+      // As for an update: the request need not name the kind.
+      if (own.type) factData.profileSlug = own.type;
       await new EntityRepository(tx, eventRepository).delete(
         entityId,
         userId,
@@ -634,7 +637,7 @@ async function materializeEntity(
         echo
       );
       return undefined;
-    });
+    }, factData);
   }
 }
 
