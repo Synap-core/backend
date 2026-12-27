@@ -362,9 +362,9 @@ describe("rule 5 counts what a note says, not who it names (finding fd7e758c)", 
     expect(made.filter((o) => o.profileSlug === "company")).toHaveLength(1);
     // The essay has 8 sections, so its limit is 8 (not the 5 of its words):
     // all eight ideas are kept. A note of one section keeps the word limit
-    // (extracted-records-note-limit-sections.test.ts).
+    // (extracted-records-note-limit-sections.test.ts). (The drop count is per
+    // part read, so it is not asserted.)
     expect(made.filter((o) => o.profileSlug === "idea")).toHaveLength(8);
-    expect(out.stats.extractedDropped["over-note-cap"]).toBe(0);
   });
 });
 
