@@ -167,6 +167,7 @@ import {
  * 61 adds the relation types (`relations.types`).
  * 62 adds a live source (`source.live`, `source.image`) and from 62 also the
  * reads a person alone makes and the target "connect a source" (`liveSource`).
+ * 63 adds the open questions for the viewer (`sessions.openAsks`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -547,6 +548,9 @@ describe("the frame contract's version", () => {
     // `entities.window` (frame contract 33): space x project is their
     // intersection (entities/window.pglite.test.ts, "a space scope is that
     // space; space × project is their intersection").
+    // `sessions.openAsks` (frame contract 63): the owed read ANDs the space
+    // and the session's project (`sessionScopeConditions`); the door hands it
+    // both (frame-read-ops.open-asks.test.ts, "under a project filter").
     expect(narrowed.sort()).toEqual([
       "entities.count",
       "entities.list",
@@ -554,6 +558,7 @@ describe("the frame contract's version", () => {
       "entities.window",
       "graph.skeleton",
       "lifecycle.board",
+      "sessions.openAsks",
     ]);
     // An op that answers a set of records for the whole space never passes
     // as the project's: attention, flow, sessions and the homes are refused.
@@ -646,5 +651,13 @@ describe("the frame contract at 62", () => {
       "source.live",
       "source.image",
     ]);
+  });
+});
+
+describe("the frame contract at 63", () => {
+  it("is at least 63 from the open questions on (sessions.openAsks: a limit, Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(63);
+    expect(CELL_BRIDGE_READ_OPS["sessions.openAsks"]).toEqual(["limit"]);
+    expect(isCellBridgeSynapOnlyReadOp("sessions.openAsks")).toBe(true);
   });
 });
