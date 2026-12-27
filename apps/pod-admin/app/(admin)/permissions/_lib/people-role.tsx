@@ -37,6 +37,8 @@ import { Lock, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@synap-core/api-types";
 import {
   resolveAnswers,
   type AnsweredRoleAct,
@@ -90,9 +92,7 @@ const MODE: Record<string, VerdictMode> = {
   never: "never",
 };
 
-type ForRole = NonNullable<
-  ReturnType<typeof trpc.placeAnswers.forRole.useQuery>["data"]
->;
+type ForRole = inferRouterOutputs<AppRouter>["placeAnswers"]["forRole"];
 type Act = ForRole["acts"][number];
 type Said = Act["pod"];
 
