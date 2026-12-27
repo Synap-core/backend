@@ -206,8 +206,16 @@ describe("placeAnswers.change", () => {
 
 describe("placeAnswers.forRole", () => {
   it("the pod's answer to everybody; a space's own only to its owners and admins", async () => {
-    await as(OWNER).change({ question: Q, workspaceId: null, answer: "goes_ahead" });
-    await as(ADMIN).change({ question: Q, workspaceId: CLIENTS, answer: "never" });
+    await as(OWNER).change({
+      question: Q,
+      workspaceId: null,
+      answer: "goes_ahead",
+    });
+    await as(ADMIN).change({
+      question: Q,
+      workspaceId: CLIENTS,
+      answer: "never",
+    });
 
     const editor = await as(EDITOR).forRole({ role: "space:editor" });
     expect(editor.pod).toEqual({
@@ -246,8 +254,16 @@ describe("placeAnswers.forRole", () => {
   });
 
   it("who changed it is named only to somebody who works with them", async () => {
-    await as(ADMIN).change({ question: Q, workspaceId: CLIENTS, answer: "never" });
-    await as(OWNER).change({ question: Q, workspaceId: null, answer: "goes_ahead" });
+    await as(ADMIN).change({
+      question: Q,
+      workspaceId: CLIENTS,
+      answer: "never",
+    });
+    await as(OWNER).change({
+      question: Q,
+      workspaceId: null,
+      answer: "goes_ahead",
+    });
 
     const owner = await as(OWNER).forRole({ role: "space:editor" });
     expect(owner.acts[0]!.pod?.changedBy).toBe("Camille");
@@ -259,10 +275,10 @@ describe("placeAnswers.forRole", () => {
     expect(ines.acts[0]!.pod?.changedBy).toBe("Camille");
 
     // Somebody who shares no space with the pod's owner: the date alone.
-    await q(`delete from workspace_members where workspace_id = $1 and user_id = $2`, [
-      FINANCE,
-      OWNER,
-    ]);
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+      [FINANCE, OWNER]
+    );
     try {
       const alone = await as(STRANGER).forRole({ role: "space:editor" });
       expect(alone.acts[0]!.pod?.changedBy).toBeNull();
@@ -278,7 +294,11 @@ describe("placeAnswers.forRole", () => {
 
 describe("placeAnswers.preview", () => {
   it("names the spaces the reader can open, the rest as a number", async () => {
-    await as(ADMIN).change({ question: Q, workspaceId: CLIENTS, answer: "never" });
+    await as(ADMIN).change({
+      question: Q,
+      workspaceId: CLIENTS,
+      answer: "never",
+    });
     const admin = await as(ADMIN).preview({ question: Q });
     expect(admin).toEqual({
       holdsIn: [{ id: RESEARCH, name: "Research" }],
@@ -290,7 +310,11 @@ describe("placeAnswers.preview", () => {
 
 describe("placeAnswers.history", () => {
   it("every change, from what to what, newest first", async () => {
-    await as(OWNER).change({ question: Q, workspaceId: null, answer: "goes_ahead" });
+    await as(OWNER).change({
+      question: Q,
+      workspaceId: null,
+      answer: "goes_ahead",
+    });
     await as(OWNER).change({ question: Q, workspaceId: null, answer: null });
     const rows = await as(OWNER).history({
       role: "space:editor",

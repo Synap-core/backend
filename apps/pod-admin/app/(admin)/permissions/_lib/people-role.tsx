@@ -265,7 +265,9 @@ function ActRow({
     else setPending(answer);
   };
   const lockMenu =
-    !space && data.pod.mayLock && (!podLocked || pod?.lockedBy !== "owner" || data.pod.isOwner);
+    !space &&
+    data.pod.mayLock &&
+    (!podLocked || pod?.lockedBy !== "owner" || data.pod.isOwner);
   const actionWord = resolveActionLabel(act.act, "imperative", locale);
 
   return (

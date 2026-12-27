@@ -220,7 +220,10 @@ beforeEach(async () => {
 describe("deleting a record asks the person's role in the one table for answers", () => {
   it("with nothing stored, an editor's deletion asks first, as before", async () => {
     const perm = await deleteAs(EDITOR);
-    expect(perm).toMatchObject({ granted: false, proposalId: expect.any(String) });
+    expect(perm).toMatchObject({
+      granted: false,
+      proposalId: expect.any(String),
+    });
     expect(await filed()).toBe(1);
   });
 
@@ -316,13 +319,17 @@ describe("deleting a record asks the person's role in the one table for answers"
   });
 
   it("the table cannot be read: refused, nothing filed", async () => {
-    await h.client!.exec(`alter table place_answers rename to place_answers_gone;`);
+    await h.client!.exec(
+      `alter table place_answers rename to place_answers_gone;`
+    );
     try {
       const perm = await deleteAs(EDITOR);
       expect(perm).toMatchObject({ denied: true });
       expect(await filed()).toBe(0);
     } finally {
-      await h.client!.exec(`alter table place_answers_gone rename to place_answers;`);
+      await h.client!.exec(
+        `alter table place_answers_gone rename to place_answers;`
+      );
     }
   });
 });

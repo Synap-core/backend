@@ -6,7 +6,12 @@
  * The person is asked, never the AI acting for them: an AI does no more than
  * its person. A failed read throws; the gate then refuses.
  */
-import { db, getWorkspaceMembership, podRoleOf, roleAnswerOf } from "@synap/database";
+import {
+  db,
+  getWorkspaceMembership,
+  podRoleOf,
+  roleAnswerOf,
+} from "@synap/database";
 import type { Resolved } from "@synap-core/types/place-answers";
 import { TRPCError } from "@trpc/server";
 

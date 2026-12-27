@@ -69,8 +69,7 @@ const HARD = /\.delete\(\s*entities\s*\)/;
 const SOFT =
   /update\(\s*entities\s*\)\s*\.set\(\s*\{[^}]*?\bdeletedAt:\s*(?!null\b|undefined\b)[^\s,}]/s;
 const ASKS = /\b(assertRoleMayRemove|recordDeleteAnswer)\(/;
-const GATE_DELETE =
-  /checkPermissionOrPropose\(\s*\{[^}]*?action:\s*"delete"/s;
+const GATE_DELETE = /checkPermissionOrPropose\(\s*\{[^}]*?action:\s*"delete"/s;
 
 function tsFiles(dir: string, acc: string[] = []): string[] {
   if (!existsSync(dir)) return acc;
@@ -94,7 +93,9 @@ const packages = join(process.cwd(), "..");
 const files = ["api/src", "jobs/src", "database/src"].flatMap((dir) =>
   tsFiles(join(packages, dir))
 );
-const text = new Map(files.map((f) => [relative(packages, f), readFileSync(f, "utf8")]));
+const text = new Map(
+  files.map((f) => [relative(packages, f), readFileSync(f, "utf8")])
+);
 const removing = [...text]
   .filter(([, src]) => HARD.test(src) || SOFT.test(src))
   .map(([file]) => file)
@@ -117,16 +118,17 @@ describe("every door that removes a record asks the delete answer", () => {
 
   it("every file that removes a record is classified, and none is listed that does not", () => {
     expect(removing.filter((file) => !(file in DOORS))).toEqual([]);
-    expect(Object.keys(DOORS).filter((file) => !removing.includes(file))).toEqual(
-      []
-    );
+    expect(
+      Object.keys(DOORS).filter((file) => !removing.includes(file))
+    ).toEqual([]);
   });
 
   it("each classified door asks as it says", () => {
     const wrong: string[] = [];
     for (const [file, door] of Object.entries(DOORS)) {
       const src = text.get(file) ?? "";
-      if (door.kind === "self" && !ASKS.test(src)) wrong.push(`${file}: does not ask`);
+      if (door.kind === "self" && !ASKS.test(src))
+        wrong.push(`${file}: does not ask`);
       if (door.kind === "gate" && !GATE_DELETE.test(src))
         wrong.push(`${file}: no deletion gate`);
       if (door.kind === "callers") {
@@ -135,9 +137,11 @@ describe("every door that removes a record asks the delete answer", () => {
         const callers = [...text].filter(
           ([other, src2]) => other !== file && call.test(src2)
         );
-        if (callers.length === 0) wrong.push(`${file}: ${door.fn} has no caller`);
+        if (callers.length === 0)
+          wrong.push(`${file}: ${door.fn} has no caller`);
         for (const [caller, src2] of callers)
-          if (!ASKS.test(src2)) wrong.push(`${caller}: calls ${door.fn} and does not ask`);
+          if (!ASKS.test(src2))
+            wrong.push(`${caller}: calls ${door.fn} and does not ask`);
       }
       if (door.kind === "exempt" && door.why.trim().length < 20)
         wrong.push(`${file}: an exemption needs its reason`);

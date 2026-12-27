@@ -65,7 +65,8 @@ export const en = {
 
   // A role in a space: what it may do, changeable (the one table for answers).
   "people.title": "{role}, in a space",
-  "people.line": "What a person with this seat may do in a space. AIs have their own roles:",
+  "people.line":
+    "What a person with this seat may do in a space. AIs have their own roles:",
   "people.aiDoor": "Roles for agents",
   "people.where": "Where",
   "people.everySpace": "Every space",
@@ -79,7 +80,8 @@ export const en = {
   "people.asEvery": "As every space: {answer}",
   "people.locked": "Locked",
   "people.lockedBy": "Locked for every space by {name}. Ask them.",
-  "people.lockedNoName": "Locked for every space. Ask the pod’s owner or an admin.",
+  "people.lockedNoName":
+    "Locked for every space. Ask the pod’s owner or an admin.",
   "people.lock": "Lock for every space",
   "people.unlock": "Unlock",
   "people.more": "More",
@@ -97,7 +99,8 @@ export const en = {
   "people.confirm.title": "{action}: {answer}, in every space?",
   "people.confirm.holds": "It holds in {names}.",
   "people.confirm.holdsNone": "It holds in no space you can open.",
-  "people.confirm.notOpened": "{n, plural, one {And # more space you cannot open.} other {And # more spaces you cannot open.}}",
+  "people.confirm.notOpened":
+    "{n, plural, one {And # more space you cannot open.} other {And # more spaces you cannot open.}}",
   "people.confirm.keeps": "{name} keeps its own answer: {answer}.",
   "people.confirm.change": "Change",
   "people.confirm.failed": "Couldn’t read where it would hold.",
@@ -194,7 +197,8 @@ export const fr: Catalog<typeof en> = {
   "roles.peopleReadOnly": "Modifiez le rôle d’une personne dans Personnes.",
 
   "people.title": "{role}, dans un espace",
-  "people.line": "Ce qu’une personne avec ce siège peut faire dans un espace. Les IA ont leurs propres rôles :",
+  "people.line":
+    "Ce qu’une personne avec ce siège peut faire dans un espace. Les IA ont leurs propres rôles :",
   "people.aiDoor": "Rôles des agents",
   "people.where": "Où",
   "people.everySpace": "Tous les espaces",
@@ -207,8 +211,10 @@ export const fr: Catalog<typeof en> = {
   "people.backToEvery": "Revenir à la réponse de tous les espaces",
   "people.asEvery": "Comme tous les espaces : {answer}",
   "people.locked": "Verrouillé",
-  "people.lockedBy": "Verrouillé pour tous les espaces par {name}. Demandez-lui.",
-  "people.lockedNoName": "Verrouillé pour tous les espaces. Demandez au propriétaire du pod ou à un administrateur.",
+  "people.lockedBy":
+    "Verrouillé pour tous les espaces par {name}. Demandez-lui.",
+  "people.lockedNoName":
+    "Verrouillé pour tous les espaces. Demandez au propriétaire du pod ou à un administrateur.",
   "people.lock": "Verrouiller pour tous les espaces",
   "people.unlock": "Déverrouiller",
   "people.more": "Plus",
@@ -225,8 +231,10 @@ export const fr: Catalog<typeof en> = {
   "people.changeFailed": "Non modifié",
   "people.confirm.title": "{action} : {answer}, dans tous les espaces ?",
   "people.confirm.holds": "Cela s’applique dans {names}.",
-  "people.confirm.holdsNone": "Cela ne s’applique dans aucun espace que vous pouvez ouvrir.",
-  "people.confirm.notOpened": "{n, plural, one {Et # autre espace que vous ne pouvez pas ouvrir.} other {Et # autres espaces que vous ne pouvez pas ouvrir.}}",
+  "people.confirm.holdsNone":
+    "Cela ne s’applique dans aucun espace que vous pouvez ouvrir.",
+  "people.confirm.notOpened":
+    "{n, plural, one {Et # autre espace que vous ne pouvez pas ouvrir.} other {Et # autres espaces que vous ne pouvez pas ouvrir.}}",
   "people.confirm.keeps": "{name} garde sa propre réponse : {answer}.",
   "people.confirm.change": "Modifier",
   "people.confirm.failed": "Impossible de lire où cela s’appliquerait.",

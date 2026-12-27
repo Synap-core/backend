@@ -34,10 +34,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "@synap/database";
-import {
-  placeAnswerChanges,
-  placeAnswers,
-} from "@synap/database/schema";
+import { placeAnswerChanges, placeAnswers } from "@synap/database/schema";
 import {
   ANSWERED_ROLE_ACTS,
   questionOf,
@@ -117,7 +114,12 @@ async function namesSeenBy(
   const rows = await db
     .select({ id: users.id, name: users.name })
     .from(users)
-    .where(inArray(users.id, [...seen].filter((id) => ids.includes(id))));
+    .where(
+      inArray(
+        users.id,
+        [...seen].filter((id) => ids.includes(id))
+      )
+    );
   return new Map(
     rows
       .filter((row) => row.name?.trim())
@@ -235,10 +237,7 @@ export const placeAnswersRouter = router({
           .select({ id: workspaces.id })
           .from(workspaces)
           .where(
-            and(
-              isNull(workspaces.archivedAt),
-              isNull(workspaces.systemSlug)
-            )
+            and(isNull(workspaces.archivedAt), isNull(workspaces.systemSlug))
           ),
       ]);
       const keeps = new Map(own.map((row) => [row.workspaceId, row.answer]));
@@ -310,7 +309,10 @@ export const placeAnswersRouter = router({
         id: row.id,
         place: row.place,
         space: row.workspaceId
-          ? { id: row.workspaceId, name: spaceName.get(row.workspaceId) ?? null }
+          ? {
+              id: row.workspaceId,
+              name: spaceName.get(row.workspaceId) ?? null,
+            }
           : null,
         answerBefore: row.answerBefore,
         answerAfter: row.answerAfter,
