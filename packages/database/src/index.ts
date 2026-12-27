@@ -755,7 +755,6 @@ export {
   PAUSED_WITH_PLAYBOOK,
   setAutomationStatus,
   type AutomationColumnsPatch,
-  type AutomationStatusWriter,
   type SetAutomationStatusInput,
 } from "./services/lifecycle/automation-status.js";
 export {

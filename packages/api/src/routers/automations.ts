@@ -3604,9 +3604,9 @@ export const automationsRouter = router({
       } else {
         await persist(database);
       }
-      // A cron slot is a Wait (S5b): an edited schedule or a status change
-      // moves it.
-      if (input.status !== undefined || triggerChanged) {
+      // A cron slot is a Wait: an edited schedule moves it (a status move
+      // re-syncs it in its own door).
+      if (triggerChanged) {
         await syncScheduleWaits(database, input.id);
       }
 
@@ -3752,8 +3752,6 @@ export const automationsRouter = router({
           message: automationStatusConflict(existing.status),
         });
       }
-      // Its slot's Wait ends with it (S5b).
-      await syncScheduleWaits(database, input.id);
 
       return {
         status: "archived" as const,
@@ -3824,8 +3822,6 @@ export const automationsRouter = router({
           message: `This automation is no longer ${existing.status}; read it again. Nothing was changed.`,
         });
       }
-      // A cron row waits for its next slot as a Wait (S5b).
-      await syncScheduleWaits(database, input.id);
 
       return { status: "activated", nextRunAt: nextRunAt?.toISOString() };
     }),
@@ -3880,8 +3876,6 @@ export const automationsRouter = router({
           message: automationStatusConflict(existing.status),
         });
       }
-      // A paused automation's slot Wait ends (S5b).
-      await syncScheduleWaits(database, input.id);
 
       return { status: "paused" };
     }),
