@@ -82,6 +82,7 @@ import {
 } from "../github/code-host.js";
 import { readCodeHostLandings } from "../github/code-host-landing.js";
 import { getConnectionSyncStatus } from "../event-sync/connection-sync.js";
+import { providerKeyOfMirroredName } from "../capabilities/mirrored-connection-name.js";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../webhooks/inbound-webhook-providers.js";
 import { inboundWebhookAddress } from "../webhooks/inbound-source.js";
 
@@ -457,8 +458,16 @@ export const readConnections: SourceReader = async (scope) => {
       ? (capabilityName.get(head.capabilityId) ?? null)
       : null;
     const toolName = runs[0]?.provider ?? keyTools[0]?.name ?? null;
+    // A leftover connection (its capability names no service any more) keeps
+    // the broker integration it came from only in its mirrored name: it joins
+    // that service, never stands alone under a broker id.
     const provider =
       resolveServiceIdFor({ provider: toolName ?? capName }) ??
+      (head.accountHint !== null
+        ? resolveServiceIdFor({
+            provider: providerKeyOfMirroredName(head.name),
+          })
+        : null) ??
       GENERIC_PROVIDER;
     const state = worstState([
       ...(rows.some((r) => r.connectionState === "needs_reauth")
