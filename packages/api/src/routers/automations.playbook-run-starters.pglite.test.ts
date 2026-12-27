@@ -140,6 +140,11 @@ beforeEach(async () => {
     PERSON,
     `${PERSON}@x.test`,
   ]);
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [PERSON]
+  );
   P1 = await playbook("Collecter les soirées");
   P2 = await playbook("Relancer");
   P3 = await playbook("Trier");

@@ -184,6 +184,11 @@ beforeAll(async () => {
       meta("linux", "x64", false),
     ]
   );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [PERSON]
+  );
   await q(HOST_RUNNER_KEYS_SQL);
   for (const [slug, def, version] of [
     // As the Control Plane serves it: a capability's version is its content hash.

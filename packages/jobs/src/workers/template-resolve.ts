@@ -19,26 +19,29 @@ export function resolveTemplate(
   template: string,
   context: StepContext
 ): string {
-  return template.replace(/\{\{(.+?)\}\}/g, (_, path: string) => {
-    const { value: current, miss } = lookupContextPath(path, context);
-    // UNCHANGED BEHAVIOR: anything that resolves to nothing still renders "".
-    // Flows depend on it (an absent `{{trigger.payload.prompt}}` means "no
-    // steer given"). We only stop being SILENT about it — see
-    // unresolved-references.ts for why that mattered.
-    if (miss) {
-      recordUnresolvedReference(path.trim(), miss);
-      return "";
+  return template.replace(
+    /\{\{([^{}\n\r\u2028\u2029]+)\}\}/g,
+    (_, path: string) => {
+      const { value: current, miss } = lookupContextPath(path, context);
+      // UNCHANGED BEHAVIOR: anything that resolves to nothing still renders "".
+      // Flows depend on it (an absent `{{trigger.payload.prompt}}` means "no
+      // steer given"). We only stop being SILENT about it — see
+      // unresolved-references.ts for why that mattered.
+      if (miss) {
+        recordUnresolvedReference(path.trim(), miss);
+        return "";
+      }
+      // A Date renders as an ISO string (not JSON-quoted) — keep the old
+      // human-readable passthrough for raw Date fields (e.g. a query step's
+      // createdAt), since JSON.stringify would wrap it in quotes.
+      if (current instanceof Date) return current.toISOString();
+      // Other non-scalars (arrays/objects) are JSON-encoded, NOT String()-ed — a
+      // bare `String({...})` yields "[object Object]", silently corrupting any
+      // object interpolated into a prompt/config (e.g. graph relations to an AI step).
+      if (typeof current === "object") return JSON.stringify(current);
+      return String(current);
     }
-    // A Date renders as an ISO string (not JSON-quoted) — keep the old
-    // human-readable passthrough for raw Date fields (e.g. a query step's
-    // createdAt), since JSON.stringify would wrap it in quotes.
-    if (current instanceof Date) return current.toISOString();
-    // Other non-scalars (arrays/objects) are JSON-encoded, NOT String()-ed — a
-    // bare `String({...})` yields "[object Object]", silently corrupting any
-    // object interpolated into a prompt/config (e.g. graph relations to an AI step).
-    if (typeof current === "object") return JSON.stringify(current);
-    return String(current);
-  });
+  );
 }
 
 /**

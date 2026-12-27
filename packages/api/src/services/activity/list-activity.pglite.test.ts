@@ -265,6 +265,11 @@ beforeAll(async () => {
       ($4,'Their Agent','sa@x.io','agent','{"agentType":"codex"}'::jsonb,$3)`,
     [USER, AGENT, STRANGER, STRANGER_AGENT]
   );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member'), (gen_random_uuid(), $2, 'member')`,
+    [USER, STRANGER]
+  );
   await q(
     `insert into projects (id, user_id, workspace_id, name, status) values
       ($1,$3,$4,'Launch','active'), ($2,$3,$4,'Other','active')`,

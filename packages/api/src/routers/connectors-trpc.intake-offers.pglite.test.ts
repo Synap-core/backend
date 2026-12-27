@@ -167,6 +167,11 @@ beforeAll(async () => {
   for (const u of [MEMBER, OTHER]) {
     await q(`insert into users (id, email) values ($1, $1 || '@x.test')`, [u]);
   }
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member'), (gen_random_uuid(), $2, 'member')`,
+    [MEMBER, OTHER]
+  );
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1, 'O', $2, '{}'::jsonb)`,
     [W_OTHER, OTHER]

@@ -82,6 +82,7 @@ import {
 } from "../github/code-host.js";
 import { readCodeHostLandings } from "../github/code-host-landing.js";
 import { getConnectionSyncStatus } from "../event-sync/connection-sync.js";
+import { providerKeyOfMirroredName } from "../capabilities/mirrored-connection-name.js";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../webhooks/inbound-webhook-providers.js";
 import { inboundWebhookAddress } from "../webhooks/inbound-source.js";
 
@@ -223,6 +224,8 @@ type ReadRow = SourceRow & {
   keyToolIds?: string[];
   /** A connection row: its stored account hint and its package. Neither stays on a row. */
   accountHint?: string | null;
+  /** The account's own name, read from the service (`secrets.account_label`). */
+  accountLabel?: string | null;
   capabilityId?: string | null;
   /** The package's own name (broker prefix removed): what a key is called. */
   packageName?: string | null;
@@ -351,6 +354,7 @@ export const readConnections: SourceReader = async (scope) => {
       name: secrets.name,
       capabilityId: secrets.capabilityId,
       accountHint: secrets.accountHint,
+      accountLabel: secrets.accountLabel,
       workspaceId: secrets.workspaceId,
       connectionState: secrets.connectionState,
     })
@@ -454,8 +458,16 @@ export const readConnections: SourceReader = async (scope) => {
       ? (capabilityName.get(head.capabilityId) ?? null)
       : null;
     const toolName = runs[0]?.provider ?? keyTools[0]?.name ?? null;
+    // A leftover connection (its capability names no service any more) keeps
+    // the broker integration it came from only in its mirrored name: it joins
+    // that service, never stands alone under a broker id.
     const provider =
       resolveServiceIdFor({ provider: toolName ?? capName }) ??
+      (head.accountHint !== null
+        ? resolveServiceIdFor({
+            provider: providerKeyOfMirroredName(head.name),
+          })
+        : null) ??
       GENERIC_PROVIDER;
     const state = worstState([
       ...(rows.some((r) => r.connectionState === "needs_reauth")
@@ -484,6 +496,8 @@ export const readConnections: SourceReader = async (scope) => {
         ? { keyOnly: true as const, keyToolIds: keyCapability.toolIds }
         : {}),
       accountHint: head.accountHint,
+      // The first row of a group that carries a name.
+      accountLabel: rows.find((r) => r.accountLabel)?.accountLabel ?? null,
       capabilityId: head.capabilityId ?? null,
       packageName: stripConnectionBroker(capName),
     };
@@ -874,22 +888,40 @@ async function readOwnerNames(
   );
 }
 
-/** An email-shaped hint (a label a person recognises), not a broker's id. */
-const EMAIL_SHAPED = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** The longest address a hint is read as (RFC 5321 path limit). */
+const EMAIL_HINT_MAX = 320;
+
+/**
+ * An email-shaped hint (a label a person recognises), not a broker's id: one
+ * "@", no whitespace, a name before it and a dot inside the domain with text
+ * on both sides. Read in one pass over a bounded length.
+ */
+export function isEmailShaped(hint: string): boolean {
+  if (hint.length > EMAIL_HINT_MAX || /\s/.test(hint)) return false;
+  const at = hint.indexOf("@");
+  if (at < 1 || hint.indexOf("@", at + 1) !== -1) return false;
+  const dot = hint.indexOf(".", at + 2);
+  return dot !== -1 && dot < hint.length - 1;
+}
 
 /**
  * The account a connection signs in as, for a person to read. A code host's
- * login is one. A mirrored broker account's hint is the broker's connection
- * id: shown only if it is an email. Another member's label shows only to a
+ * login is one. A mirrored broker account shows the name read from the service
+ * (`account_label`); its hint is the broker's connection id, shown only if it
+ * is an email. Another member's label shows only to a
  * signed-in pod admin reading `everyone` (never to a key).
  */
 function accountLabelOf(row: ReadRow, scope: SourcesScope): string | null {
   const adminRead = scope.whose === "everyone" && scope.signedInPerson;
   if (row.ownerUserId !== scope.userId && !adminRead) return null;
+  if (row.store === "connection") {
+    const label = row.accountLabel?.trim();
+    if (label) return label;
+  }
   const hint = row.accountHint?.trim();
   if (!hint) return null;
   if (row.store === "code_host") return hint;
-  return row.store === "connection" && EMAIL_SHAPED.test(hint) ? hint : null;
+  return row.store === "connection" && isEmailShaped(hint) ? hint : null;
 }
 
 const connectionKindOf = (row: ReadRow): ConnectionKind =>
