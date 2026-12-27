@@ -31,6 +31,7 @@
  */
 
 import { z } from "zod";
+import { isHttpUrl } from "@synap-core/types/navigation";
 import { router, podProcedure } from "../trpc.js";
 import {
   db,
@@ -134,6 +135,8 @@ export const entitiesRouter = router({
               provider: z.string(),
               externalId: z.string(),
               createdAt: z.string(),
+              /** Where the record lives in its service: an http(s) address only. */
+              url: z.string().optional(),
             })
           )
           .optional(),
@@ -166,6 +169,9 @@ export const entitiesRouter = router({
           l.createdAt instanceof Date
             ? l.createdAt.toISOString()
             : new Date(l.createdAt as unknown as string).toISOString(),
+        // Only a web address is a door: the service reported it, the pod
+        // passes it through, so a `javascript:` or `file:` value never leaves.
+        ...(isHttpUrl(l.url) ? { url: l.url } : {}),
       }));
 
       if (!input.includeProfile) {
