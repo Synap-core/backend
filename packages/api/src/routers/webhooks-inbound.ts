@@ -3,15 +3,18 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { createLogger } from "@synap-core/core";
 import { WEBHOOK_EVENT_HEADERS } from "@synap-core/types/automations";
+import { UNDECIDED_PROPOSAL_STATUSES } from "@synap-core/types/proposals/attention";
 import {
   db,
   eq,
   and,
+  inArray,
   isNull,
   drizzleSql,
   documents,
   entities,
   inboundDeliveries,
+  proposals,
   channels,
   ChannelType,
   messages,
@@ -432,12 +435,12 @@ const CAL_TRIGGERS = new Set([
 // Update the event a prior BOOKING_CREATED materialized, matched by
 // calBookingUid. Reschedule → new times; cancel → status. Safe to run twice:
 // only values that differ are written, and each write owes its fact with it.
-// `matched` 0 = the event does not exist yet (its proposal is pending) or the
-// uid changed; `refused` = why the status door will never take the move.
+// `matched` 0 = the event does not exist yet (its proposal is pending) or never
+// will here; `refused` = why the status door will never take the move.
 //
 // LIMITATION (NEEDS-DOGFOOD against a real Cal.com reschedule): Cal may assign a
 // NEW uid on reschedule (reschedule = cancel-old + new-booking), in which case
-// this won't match the stored event and the delivery stays undelivered, visible.
+// this won't match the stored event and the delivery ends with a note.
 async function updateBookingEvent(
   uid: string,
   workspaceId: string | null,
@@ -538,6 +541,38 @@ async function laterReschedule(
     columns: { id: true },
   });
   return later != null;
+}
+
+/** Tries before "no event" is an answer: Cal.com may deliver out of order. */
+const CAL_NO_EVENT_TRIES = 3;
+
+/**
+ * Will this booking's event still come? Its request waits for a decision, or
+ * its creation reached us and is not filed yet.
+ */
+async function bookingStillComes(
+  row: StoredInboundDelivery,
+  toolId: string,
+  uid: string
+): Promise<boolean> {
+  const request = await db.query.proposals.findFirst({
+    where: and(
+      inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
+      drizzleSql`${proposals.data} ->> 'idempotencyKey' = ${calBookingIdempotencyKey(toolId, uid)}`
+    ),
+    columns: { id: true },
+  });
+  if (request) return true;
+  const created = await db.query.inboundDeliveries.findFirst({
+    where: and(
+      eq(inboundDeliveries.source, "calcom"),
+      eq(inboundDeliveries.userId, row.userId),
+      drizzleSql`starts_with(${inboundDeliveries.deliveryId}, ${calDeliveryPrefix(toolId, uid, "BOOKING_CREATED")})`,
+      isNull(inboundDeliveries.dispatchedAt)
+    ),
+    columns: { id: true },
+  });
+  return created != null;
 }
 
 /** The raw body an earlier try of this delivery already staged, if any. */
@@ -654,8 +689,16 @@ async function actOnCalBooking(
     workspaceId,
     patch
   );
-  // Thrown, so it is tried again: the booking may still await its approval.
-  if (matched === 0) throw new Error("no event holds this booking yet");
+  if (matched === 0) {
+    // Thrown, so it is tried again: the booking may still await its approval.
+    if (
+      (row.attempts ?? 1) < CAL_NO_EVENT_TRIES ||
+      (await bookingStillComes(row, toolId, uid))
+    ) {
+      throw new Error("no event holds this booking yet");
+    }
+    return "this booking has no event here, and no request for one waits";
+  }
   if (refused.length > 0) return `status not moved: ${refused.join("; ")}`;
 }
 

@@ -13,6 +13,8 @@
  *  - webhooks-inbound.ts `storeThenAct`: answer 200 in its catch (not stored);
  *  - `actOnCalBooking`: `matched === 0` returns instead of throwing (the
  *    reschedule that came before its event);
+ *  - `actOnCalBooking`: always throw on `matched === 0` (the booking never
+ *    held), or `bookingStillComes` returns false (the one whose request waits);
  *  - `actOnCalBooking`: `laterReschedule` returns false (the late retry);
  *  - the messaging route: `if (!verified)` dropped (the forged delivery);
  *  - `updateBookingEvent`: the `oweEvent` dropped (the fact exists once).
@@ -207,8 +209,9 @@ beforeEach(async () => {
 
 describe("cal.com", () => {
   const TOKEN = "cal-token-doors";
+  let toolId: string;
   beforeAll(async () => {
-    await insertTool("cal_com", {
+    toolId = await insertTool("cal_com", {
       token: TOKEN,
       secretVaultRef: "vault://sig",
     });
@@ -281,6 +284,38 @@ describe("cal.com", () => {
     expect(await propsOf(id)).toMatchObject({ status: "cancelled" });
     expect(await retry(row!.id)).toBe(false);
     expect(await factsOf("entity.update.completed", id)).toBe(1);
+  });
+
+  it("a cancel of a booking this pod never held ends with a note; one whose request waits is kept", async () => {
+    await deliver("BOOKING_CANCELLED", { uid: "bk-never" });
+    const [never] = await deliveries("calcom");
+    expect(await retry(never!.id)).toBe(false);
+    expect(await retry(never!.id)).toBe(true);
+    expect((await deliveries("calcom"))[0]).toMatchObject({
+      dispatched: true,
+      last_error: expect.stringContaining("no event here"),
+    });
+
+    await q(`delete from inbound_deliveries`);
+    await q(
+      `insert into proposals (id, workspace_id, created_by, target_type, target_id, proposal_type, status, data)
+       values ($1, $2, $3, 'entity', $4, 'import.graph', 'pending', $5::jsonb)`,
+      [
+        randomUUID(),
+        WS,
+        OWNER,
+        randomUUID(),
+        JSON.stringify({
+          idempotencyKey: `calcom:${toolId}:bk-asked:BOOKING_CREATED`,
+        }),
+      ]
+    );
+    await deliver("BOOKING_CANCELLED", { uid: "bk-asked" });
+    const [asked] = await deliveries("calcom");
+    for (let i = 0; i < 5; i++) expect(await retry(asked!.id)).toBe(false);
+    const id = await insertBooking("bk-asked");
+    expect(await retry(asked!.id)).toBe(true);
+    expect(await propsOf(id)).toMatchObject({ status: "cancelled" });
   });
 
   it("a reschedule retried late never undoes a later one", async () => {
