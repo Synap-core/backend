@@ -94,7 +94,6 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "packages/api/src/services/surfaces/frame-maps.ts": 2,
   "packages/api/src/services/surfaces/surface-context.ts": 1,
   "packages/api/src/services/tracks/convert-to-goal.ts": 1,
-  "packages/api/src/utils/document-edit-access.ts": 1,
   "packages/api/src/utils/entity-link-idempotency.ts": 2,
   "packages/api/src/utils/grant-write-check.ts": 1,
   "packages/api/src/utils/members-of-scope.ts": 1,
