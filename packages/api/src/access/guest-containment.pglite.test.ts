@@ -79,7 +79,10 @@ import {
 import { coreRouter } from "../root.js";
 import { createContext } from "../context.js";
 import { AccessContext } from "./context.js";
-import { GUEST_REFUSED_MESSAGE } from "./guest-containment.js";
+import {
+  GUEST_REFUSED_MESSAGE,
+  NO_SEAT_REFUSED_MESSAGE,
+} from "./guest-containment.js";
 import { VISIBLE_TO } from "../utils/project-scope.js";
 import {
   entityFloorWhere,
@@ -308,6 +311,51 @@ describe("a person who was sent one page (0588) is contained as a guest", () => 
       );
     }
     expect(await canUserSeeChannel(h.db as never, CH_POD, M)).toBe(true);
+  });
+
+  it("the space of their page is DELETED: still no write, no pod-visible read, no channel", async () => {
+    const [gone, open, record] = [randomUUID(), randomUUID(), randomUUID()];
+    const person = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [person, `${person}@x.test`]
+    );
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Gone',$3,'{}'::jsonb),($2,'Open',$3,'{"workspaceVisibility":"pod_visible"}'::jsonb)`,
+      [gone, open, A]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, title) values ($1,$2,$3,'e')`,
+      [record, A, open]
+    );
+    await q(
+      `insert into resource_shares (id, resource_type, resource_id, workspace_id, audience, state, published_at, published_properties, published_document_version_id, grantee_email, grantee_user_id, created_by) values ($1,'document',$2,$3,'person','published',now(),'{}'::jsonb,$4,$5,$6,$7)`,
+      [randomUUID(), randomUUID(), gone, VERSION, `${person}@x.test`, person, A]
+    );
+    expect(await audienceOf(person)).toBe("guest");
+    await q(`delete from workspaces where id = $1`, [gone]);
+    // The cascade took the row: nothing says "was sent a page" any more.
+    expect(await audienceOf(person)).toBe("unknown");
+
+    const asPerson = await as(person);
+    for (const act of [
+      asPerson.workspaces.create({ name: "mine" }),
+      asPerson.apiKeys.create({
+        keyName: "k",
+        scope: ["hub-protocol.read"],
+        grant: { permissions: ["*"] },
+      }),
+    ])
+      expect(await outcome(act)).toBe(`FORBIDDEN: ${NO_SEAT_REFUSED_MESSAGE}`);
+    expect(
+      await count(
+        `select count(*)::int as n from workspaces where owner_id = $1`,
+        [person]
+      )
+    ).toBe(0);
+    expect((await idsWhere(entityFloorWhere(person))).has(record)).toBe(false);
+    expect((await idsWhere(entityFloorWhere(M))).has(record)).toBe(true);
+    expect(await canUserSeeChannel(h.db as never, CH_POD, person)).toBe(false);
   });
 
   it("takes nothing from a member or from a person with a project seat", async () => {

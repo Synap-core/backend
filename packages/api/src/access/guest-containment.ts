@@ -35,6 +35,12 @@
  * a mutation (tRPC) or once per request (REST / MCP), and memoized per tRPC
  * request so a batch of mutations costs one probe.
  *
+ * A signed-in principal with NO SEAT (audience `unknown`: not a guest, not a
+ * member of anything) is refused the same writes, tRPC mutations and session
+ * doors, with its own words; the allowlist is how it gets in. This does not
+ * depend on why they have none: a page share that ended, a space that was
+ * deleted, a sign-up whose invite was gone.
+ *
  * The same doors carry the POD-ACCESS floor (`access/pod-access.ts`): a
  * signed-in principal that is not a guest and holds no access to the pod at
  * all. Wave B1 REPORTS it (`reportNoPodAccess`) at every site that refuses a
@@ -72,6 +78,16 @@ export const GUEST_REFUSED_MESSAGE =
 export function guestRefusedError(): TRPCError {
   return new TRPCError({ code: "FORBIDDEN", message: GUEST_REFUSED_MESSAGE });
 }
+
+/** What a signed-in person with no place on the pod is told by a write door. */
+export const NO_SEAT_REFUSED_MESSAGE =
+  "You are signed in, but you have no place on this pod. Ask one of its people to invite you.";
+
+/** The JSON body of that refusal on the session doors (sent with status 403). */
+export const NO_SEAT_REFUSED_BODY = {
+  error: NO_SEAT_REFUSED_MESSAGE,
+  code: "FORBIDDEN",
+} as const;
 
 /** The JSON body of the refusal on the REST doors (sent with status 403). */
 export const GUEST_REFUSED_BODY = {
@@ -122,8 +138,17 @@ export const guestContainmentMiddleware = t.middleware(
     if (GUEST_MUTATION_ALLOWLIST.includes(path)) return next();
     // Memoized per request: the request object is shared by every call of a
     // tRPC batch.
-    if (await isGuestPrincipal(ctx.userId, ctx.req)) {
-      throw guestRefusedError();
+    const audience = await podAudienceOf(ctx.userId, ctx.req);
+    if (audience === "guest") throw guestRefusedError();
+    // NO SEAT at all: a write needs a place on the pod, and some writes would
+    // GIVE one (owning a space is participation). Unlike the read side of the
+    // pod-access floor this is refused, not only reported.
+    if (audience === "unknown") {
+      await reportNoPodAccess(ctx.userId, ctx.req, `trpc:${path}`);
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: NO_SEAT_REFUSED_MESSAGE,
+      });
     }
     return next();
   }
@@ -160,6 +185,14 @@ export const refuseGuestSession: MiddlewareHandler = async (c, next) => {
       return c.json(GUEST_REFUSED_BODY, 403);
     }
     await reportNoPodAccess(userId, c.req.raw, `session:${c.req.path}`);
+    // A write from somebody with no seat is refused, as on tRPC; a read is
+    // reported only (B1).
+    if (
+      !["GET", "HEAD"].includes(c.req.method) &&
+      (await podAudienceOf(userId, c.req.raw)) === "unknown"
+    ) {
+      return c.json(NO_SEAT_REFUSED_BODY, 403);
+    }
   }
   return next();
 };

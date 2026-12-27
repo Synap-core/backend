@@ -8,7 +8,12 @@
 
 import { TRPCError } from "@trpc/server";
 import { getDb, and, eq, gt, isNull, ne, or } from "@synap/database";
-import { documents, invites, resourceShares } from "@synap/database/schema";
+import {
+  documents,
+  invites,
+  resourceShares,
+  users,
+} from "@synap/database/schema";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { assertAnchorAdmin } from "./anchor-admin.js";
 
@@ -91,14 +96,35 @@ export async function revokeRows(
   return rows.map((r) => r.id);
 }
 
-/** Every page sent to an account, taken back (the person left the pod). */
+/**
+ * Every page sent to a person, taken back: their access to the pod ended. By
+ * account, and by their address for the ones they have not accepted yet.
+ */
 export async function revokePageSharesOf(
   userId: string,
   revokedBy: string
 ): Promise<number> {
   const database = await getDb();
+  const [person] = await database
+    .select({ email: users.email })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  const email = person?.email?.trim().toLowerCase();
   const revoked = await database.transaction((tx) =>
-    revokeRows(tx, eq(resourceShares.granteeUserId, userId), revokedBy)
+    revokeRows(
+      tx,
+      or(
+        eq(resourceShares.granteeUserId, userId),
+        email
+          ? and(
+              isNull(resourceShares.granteeUserId),
+              eq(resourceShares.granteeEmail, email)
+            )
+          : undefined
+      ),
+      revokedBy
+    )
   );
   return revoked.length;
 }
@@ -114,7 +140,13 @@ type PageInvite = Pick<
 async function loadJoinableShare(database: Db, invite: PageInvite) {
   if (invite.type !== "page" || !invite.resourceId) return undefined;
   const [row] = await database
-    .select({ id: resourceShares.id, title: documents.title })
+    .select({
+      id: resourceShares.id,
+      workspaceId: resourceShares.workspaceId,
+      // The FROZEN title, never the page's own today: this is read by whoever
+      // holds the link, before anybody signs in.
+      snapshot: resourceShares.publishedProperties,
+    })
     .from(resourceShares)
     .innerJoin(documents, eq(documents.id, resourceShares.resourceId))
     .where(
@@ -146,9 +178,12 @@ export async function readPageInviteSubject(
   invite: PageInvite
 ): Promise<{ shareId: string; title: string | null } | null> {
   const share = await loadJoinableShare(await getDb(), invite);
-  return share
-    ? { shareId: share.id, title: share.title.trim() || null }
-    : null;
+  if (!share) return null;
+  const title = share.snapshot?.title;
+  return {
+    shareId: share.id,
+    title: typeof title === "string" ? title.trim() || null : null,
+  };
 }
 
 /**
@@ -161,7 +196,7 @@ export async function acceptPageInvite(
   invite: PageInvite,
   user: { id: string; email?: string | null },
   finish: (tx: Tx) => Promise<void>
-): Promise<{ shareId: string }> {
+): Promise<{ shareId: string; workspaceId: string | null }> {
   if (user.email?.trim().toLowerCase() !== invite.email.trim().toLowerCase()) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -196,7 +231,7 @@ export async function acceptPageInvite(
       .returning({ id: resourceShares.id });
     if (joined.length === 0) throw sharedPageNotFound();
     await finish(tx);
-    return { shareId: share.id };
+    return { shareId: share.id, workspaceId: share.workspaceId };
   });
 }
 

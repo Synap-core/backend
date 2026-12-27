@@ -133,16 +133,21 @@ export async function acceptInviteFor(
     return acceptOwnershipInvite(invite, user);
   }
   if (invite.type === "page") {
-    const { shareId } = await acceptPageInvite(invite, user, async (tx) => {
-      await recordInviteAcceptance(invite, user.id, tx);
-      await tx.delete(invites).where(eq(invites.id, invite.id));
-    });
+    const { shareId, workspaceId } = await acceptPageInvite(
+      invite,
+      user,
+      async (tx) => {
+        await recordInviteAcceptance(invite, user.id, tx);
+        await tx.delete(invites).where(eq(invites.id, invite.id));
+      }
+    );
     await auditLog({
       subjectType: "sharing",
       action: "update",
       phase: "completed",
       subjectId: shareId,
       userId: user.id,
+      workspaceId: workspaceId ?? undefined,
       data: { op: "page_share_joined", shareId, inviteId: invite.id },
     });
     return { status: "accepted", type: "page", shareId };

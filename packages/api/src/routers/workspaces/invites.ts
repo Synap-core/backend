@@ -509,6 +509,11 @@ export const inviteProcedures = {
         ctx.userId
       );
 
+      // That was their last place on the pod: the pages sent to them end too.
+      if (!hasActivePodAccess(await readPodUserAccess(input.userId, db))) {
+        await revokePageSharesOf(input.userId, ctx.userId);
+      }
+
       // Team roster → person bridge: soft-detach team-member facet (best-effort)
       void detachTeamMemberFacet(dbConn, {
         memberUserId: input.userId,

@@ -58,6 +58,7 @@ import {
 } from "../utils/cors-cache.js";
 import { getTrustedIssuerSeedHealth } from "../utils/startup-health.js";
 import { disconnectAllUserConnections } from "../services/capabilities/capability-nango-sync.js";
+import { revokePageSharesOf } from "../services/sharing/page-share-rows.js";
 import { kratosAdmin } from "@synap/auth";
 import {
   agentAddsOf,
@@ -1869,6 +1870,9 @@ export const systemRouter = router({
           cause: err,
         });
       }
+
+      // The pages sent to them by name, while their address is still known.
+      await revokePageSharesOf(input.userId, ctx.userId);
 
       // All cascades + the user delete in one transaction so a partial failure
       // doesn't leave orphaned rows pointing at a deleted user id.

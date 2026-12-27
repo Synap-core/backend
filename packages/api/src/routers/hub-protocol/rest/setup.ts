@@ -2523,7 +2523,21 @@ export function registerSetupRoutes(app: HubHono): void {
 
     // The one accept door, shared with `workspaces.acceptInvite`: member
     // events, pod membership, team person, audit line, the CP's invite row.
-    await acceptInviteFor(invite, { id: identityId, email });
+    try {
+      await acceptInviteFor(invite, { id: identityId, email });
+    } catch (err) {
+      // A page share that ended after the check above gives nothing (its accept
+      // is one transaction): the account made for it goes too, as the Kratos
+      // registration hook does.
+      if (invite.type !== "page") throw err;
+      await db.delete(users).where(eq(users.id, identityId));
+      await kratosAdmin.deleteIdentity({ id: identityId });
+      logger.warn(
+        { err, identityId, inviteId: invite.id },
+        "accept-invite: the page share ended meanwhile; the new account was removed"
+      );
+      return c.json({ error: "Invite not found or already used" }, 404);
+    }
     logger.info(
       { identityId, email, inviteId: invite.id },
       "accept-invite: account created and invite accepted"

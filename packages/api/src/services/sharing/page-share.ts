@@ -23,7 +23,7 @@
  * changes nothing for the person until the owner sends the new version.
  *
  * JOINING. The person is invited by one `page` invite (`invites`, 7 days,
- * emailed by the one mailer) and accepts through the one accept door. That
+ * its link copied by the sharer) and accepts through the one accept door. That
  * writes `grantee_user_id` on the row and nothing else: no space, pod or
  * project seat.
  */
@@ -56,10 +56,7 @@ import {
   inviteTokenColumns,
   newInviteToken,
 } from "../../routers/workspaces/invite-token.js";
-import {
-  emailInvite,
-  INVITE_TTL_MS,
-} from "../../routers/workspaces/helpers.js";
+import { INVITE_TTL_MS } from "../../routers/workspaces/helpers.js";
 import { isFramePage } from "../surfaces/frame-read.js";
 import {
   assertMaySharePage,
@@ -97,6 +94,14 @@ const badRequest = (message: string) =>
 
 const shareNotFound = () =>
   new TRPCError({ code: "NOT_FOUND", message: "Share not found" });
+
+/**
+ * No email goes yet: the Control Plane's mailer does not know a `page` invite,
+ * and it is not sent an address and a live link only to refuse them. When it
+ * does, this is `emailInvite({ type: "page", … })` (`helpers.ts`).
+ */
+export const PAGE_INVITE_NOT_EMAILED =
+  "Emailing a page invite is not available yet. Copy the link and send it yourself.";
 
 /** The most people one page's list returns. */
 export const PAGE_SHARE_LIST_CAP = 100;
@@ -302,6 +307,10 @@ export async function sharePageWithPerson(
     userId: actor.userId,
     agentUserId: agentUserId ?? undefined,
     workspaceId: plan.page.workspaceId,
+    // Judged in the page's space, FILED in none: a request in a space is read
+    // by its editors, and this one names the person's address. In no space it
+    // is read by who it is for, who made it and the pod's admins.
+    proposalWorkspaceId: null,
     subjectType: "share",
     action: "create",
     source: actor.source ?? undefined,
@@ -473,17 +482,6 @@ export async function applyPageShare(
   });
 
   const fresh = written.status === "invited";
-  const sent = fresh
-    ? await emailInvite({
-        type: "page",
-        email: plan.email,
-        role: "guest",
-        inviteToken: token,
-        inviterUserId: opts.userId,
-        resourceTitle: plan.page.title,
-      })
-    : null;
-
   const status = !live ? "created" : same && !fresh ? "exists" : "updated";
   auditLog({
     subjectType: "sharing",
@@ -517,8 +515,8 @@ export async function applyPageShare(
       status: written.status,
       inviteId: written.invite?.id ?? null,
       expiresAt: written.invite?.expiresAt ?? null,
-      emailSent: sent?.sent ?? false,
-      emailError: sent && !sent.sent ? sent.reason : null,
+      emailSent: false,
+      emailError: fresh ? PAGE_INVITE_NOT_EMAILED : null,
       ...(fresh && opts.mintToken ? { token } : {}),
     },
     frozen: payload && {
