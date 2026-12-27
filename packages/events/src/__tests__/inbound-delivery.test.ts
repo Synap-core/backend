@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   /** Reactor ids that fail on their next call (then succeed). */
   failOnce: new Set<string>(),
   queueDown: false,
+  prunes: 0,
 }));
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
@@ -27,7 +28,10 @@ vi.mock("@synap/database", (importOriginal) =>
       if (row) row.delivered = r.delivered;
     },
     listDueInboundDeliveries: async () => [...h.rows.keys()],
-    pruneInboundDeliveries: async () => 0,
+    pruneInboundDeliveries: async () => {
+      h.prunes++;
+      return 0;
+    },
   })
 );
 vi.mock("@synap-core/core", async (importOriginal) => ({
@@ -177,6 +181,22 @@ describe("dispatchInboundDelivery", () => {
     h.rows.set("row-2", row({ id: "row-2", deliveryId: "gh-2" }));
     const r = await dispatchDueInboundDeliveries();
     expect(r).toEqual({ due: 2, delivered: 2, pruned: 0 });
+  });
+
+  // The revert that turns it red: prune at every sweep again.
+  it("the sweeper prunes once an hour, not every minute", async () => {
+    const start = Date.now() + 10 * 3_600_000;
+    const at = vi.spyOn(Date, "now");
+    try {
+      h.prunes = 0;
+      for (const minute of [0, 1, 59, 60, 61]) {
+        at.mockReturnValue(start + minute * 60_000);
+        await dispatchDueInboundDeliveries();
+      }
+      expect(h.prunes).toBe(2);
+    } finally {
+      at.mockRestore();
+    }
   });
 
   it("an n8n inbox row fans out inbox_item.received FROM the row (0500)", async () => {
