@@ -40,9 +40,16 @@ export const ApplySetupOffersInputSchema = z
             kind: z.enum(["automation", "playbook", "package"]),
             id: z.string().uuid().optional(),
             slug: z.string().min(1).max(200).optional(),
+            /**
+             * What its WRITES do once on (founder, 27 Dec 2026): `ask_first`
+             * (the default) proposes each write, `auto` lets them run. Ignored
+             * for an offer that only reads (`readOnly`).
+             */
+            writes: z.enum(["ask_first", "auto"]).optional(),
           })
           .refine((o) => (o.kind === "package" ? !!o.slug : !!o.id), {
-            message: "A package is named by slug, an automation or playbook by id",
+            message:
+              "A package is named by slug, an automation or playbook by id",
           })
       )
       .min(1)
@@ -53,6 +60,8 @@ export const ApplySetupOffersInputSchema = z
   });
 export type ApplySetupOffersInput = z.infer<typeof ApplySetupOffersInputSchema>;
 
+export type WritesMode = "ask_first" | "auto";
+
 export type AppliedOfferStatus = "applied" | "proposed" | "failed";
 
 export interface AppliedOffer {
@@ -62,6 +71,17 @@ export interface AppliedOffer {
   name: string | null;
   readOnly: boolean;
   status: AppliedOfferStatus;
+  /**
+   * The writes mode asked for (default `ask_first`); absent for an offer that
+   * only reads, where it does not apply.
+   */
+  writes?: WritesMode;
+  /**
+   * The mode is IN EFFECT: true for a read-only offer (nothing to apply) and
+   * when the door stamped it; false when it could not be applied (a package
+   * install returns no row to stamp), never claimed.
+   */
+  writesApplied: boolean;
   /** `proposed`: the proposal waiting for the person. */
   proposalId?: string;
   /** `failed`: why, in words. */
@@ -70,11 +90,18 @@ export interface AppliedOffer {
 
 /** The three doors, passed in so this module imports no router. */
 export interface SetupOfferDoors {
+  /**
+   * `mode` null = the offer only reads: nothing to stamp. Otherwise the door
+   * stamps `metadata.governance.forceProposeWrites` (true for `ask_first`)
+   * BEFORE switching it on, and does not switch it on if the stamp did not land.
+   */
   activateAutomation(
-    id: string
+    id: string,
+    mode: WritesMode | null
   ): Promise<{ status: string; proposalId?: string }>;
   activatePlaybook(
-    id: string
+    id: string,
+    mode: WritesMode | null
   ): Promise<{ status: string; proposalId?: string }>;
   installPackage(input: {
     kind: string;
@@ -83,7 +110,9 @@ export interface SetupOfferDoors {
 }
 
 const reasonOf = (err: unknown): string =>
-  err instanceof Error && err.message ? err.message : "It could not be switched on.";
+  err instanceof Error && err.message
+    ? err.message
+    : "It could not be switched on.";
 
 export async function applySetupOffers(
   ctx: Context,
@@ -117,11 +146,16 @@ export async function applySetupOffers(
         ...base,
         name: null,
         readOnly: false,
+        writesApplied: false,
         status: "failed",
         reason: "It is no longer offered for this tool. Nothing was changed.",
       });
       continue;
     }
+    const mode: WritesMode | null = offer.readOnly
+      ? null
+      : (asked.writes ?? "ask_first");
+    const writesEcho = mode ? { writes: mode } : {};
     try {
       const out =
         // By LEVEL first: a catalog automation has kind "automation" too, but
@@ -132,14 +166,17 @@ export async function applySetupOffers(
               slug: offer.slug!,
             })
           : offer.kind === "automation"
-            ? await doors.activateAutomation(offer.id!)
-            : await doors.activatePlaybook(offer.id!);
+            ? await doors.activateAutomation(offer.id!, mode)
+            : await doors.activatePlaybook(offer.id!, mode);
       const proposed = out.status === "proposed";
       results.push({
         ...base,
         name: offer.name,
         readOnly: offer.readOnly,
         status: proposed ? "proposed" : "applied",
+        ...writesEcho,
+        // A package install returns no row to stamp: never claimed.
+        writesApplied: offer.level === "installable" ? mode === null : true,
         ...(proposed && out.proposalId ? { proposalId: out.proposalId } : {}),
       });
     } catch (err) {
@@ -147,6 +184,8 @@ export async function applySetupOffers(
         ...base,
         name: offer.name,
         readOnly: offer.readOnly,
+        ...writesEcho,
+        writesApplied: false,
         status: "failed",
         reason: reasonOf(err),
       });

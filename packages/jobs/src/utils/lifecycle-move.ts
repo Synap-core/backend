@@ -266,6 +266,7 @@ export async function moveStatusFromAutomation(input: {
   const gate = await checkAutomationWriteOrPropose({
     ownerId: input.ownerId,
     actorAgentUserId: input.automationContext?.actorAgentUserId,
+    asksFirstWrites: input.automationContext?.asksFirstWrites,
     workspaceId: input.workspaceId,
     subjectType: "entity",
     action: "transition",
