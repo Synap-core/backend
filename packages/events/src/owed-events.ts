@@ -196,9 +196,25 @@ export interface OwedFact {
    * (`OwedEventPayload.routeWorkspaceId`): never the read floor.
    */
   routeWorkspaceId?: string | null;
+  /**
+   * The subject is pod-wide and the space is only the lens it was written from
+   * (`SideEffectPayload.podWideSubject`): a shared role attached in a space.
+   */
+  podWideSubject?: boolean;
+  /**
+   * A REFRESH: the reactors hear it, the log gets no row, because a fact of its
+   * own owed beside it is the record (a role change also re-indexes its entity).
+   */
+  refresh?: boolean;
   /** See SHADOW above. Named by every caller: no default either way. */
   delivery: OwedEventPayload["delivery"];
 }
+
+/** The stored payload: these ride the same jsonb as the rest. */
+type StoredFactPayload = OwedEventPayload & {
+  podWideSubject?: true;
+  refresh?: true;
+};
 
 /** What owing a fact gave. */
 export interface OwedEvent {
@@ -381,7 +397,9 @@ export async function oweEvents(
         fact.routeWorkspaceId !== (fact.workspaceId ?? null)
           ? { routeWorkspaceId: fact.routeWorkspaceId }
           : {}),
-      },
+        ...(fact.podWideSubject ? { podWideSubject: true as const } : {}),
+        ...(fact.refresh ? { refresh: true as const } : {}),
+      } satisfies StoredFactPayload,
       userId: fact.userId,
       workspaceId: fact.workspaceId ?? null,
       cause: fact.cause ?? null,
@@ -468,7 +486,7 @@ function eventSource(source: string | null | undefined) {
 
 /** The fan-out an owed row is: what the door's older emit sends, plus its id. */
 function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
-  const p = row.payload;
+  const p: StoredFactPayload = row.payload;
   return {
     subjectType: p.subjectType,
     action: p.action,
@@ -487,6 +505,7 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
     owedDelivery: p.delivery,
     ...(row.cause ? { cause: row.cause } : {}),
     ...(p.origin ? { origin: p.origin } : {}),
+    ...(p.podWideSubject ? { podWideSubject: true } : {}),
     // An observation: only the reactors that opt in hear it, with what its
     // row recorded about its producer (never the ambient request).
     ...(isObservationFactType(row.type)
@@ -596,10 +615,12 @@ function skippedReactors(row: EventOutboxRow): Set<string> {
 export async function emitOwedEvent(
   row: EventOutboxRow
 ): Promise<OwedEmitResult> {
-  const p = row.payload;
+  const p: StoredFactPayload = row.payload;
   let eventId = row.eventId;
-  // A projection signal: no `events` row, the fan-out only (plan E2).
-  if (p.delivery !== "signal" && !eventId) {
+  // A projection signal (plan E2) or a refresh: no `events` row, the fan-out
+  // only.
+  const logged = p.delivery !== "signal" && p.refresh !== true;
+  if (logged && !eventId) {
     try {
       // The door that logged the fact under the owed id and time (shadow:
       // the close and the answer), or an earlier attempt, already wrote the
@@ -620,7 +641,7 @@ export async function emitOwedEvent(
       };
     }
   }
-  if (p.delivery !== "signal" && !eventId) {
+  if (logged && !eventId) {
     try {
       // The shared repository: its hooks (realtime, SSE, sync) see the row.
       await eventRepository.append({

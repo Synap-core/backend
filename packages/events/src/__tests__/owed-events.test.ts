@@ -300,6 +300,60 @@ describe("oweEvent", () => {
   });
 });
 
+describe("a pod-wide subject announced from a space", () => {
+  // Negative control: drop `podWideSubject` from the stored payload or from
+  // `owedSideEffect`, and the shared role fires in the lens's space only.
+  it("is stored with the fact and rides its fan-out; absent otherwise", async () => {
+    const fact = {
+      subjectType: "entity_facet",
+      action: "attach",
+      subjectId: SESSION,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      data: { profileSlug: "client" },
+      delivery: "full" as const,
+    };
+    await oweEvents({} as never, [{ ...fact, podWideSubject: true }, fact]);
+    const [shared, bound] = h.inserted;
+    expect(shared.payload.podWideSubject).toBe(true);
+    expect("podWideSubject" in bound.payload).toBe(false);
+
+    for (const [id, row] of [
+      ["shared", shared],
+      ["bound", bound],
+    ] as const)
+      h.rows.set(id, stored({ ...row, id }));
+    await dispatchOwed(["shared", "bound"]);
+    expect(h.fanned.map((f) => f.payload.podWideSubject)).toEqual([
+      true,
+      undefined,
+    ]);
+  });
+});
+
+describe("a refresh", () => {
+  // Negative control: drop `refresh` from `logged`, and every role change logs
+  // an `entity.update` nobody made.
+  it("reaches the reactors and appends no log row", async () => {
+    await oweEvent({} as never, {
+      subjectType: "entity",
+      action: "update",
+      subjectId: SESSION,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      data: { facetChange: true },
+      refresh: true,
+      delivery: "full",
+    });
+    h.rows.set("refresh-1", stored({ ...h.inserted[0], id: "refresh-1" }));
+    expect(await dispatchOwed("refresh-1")).toBe(1);
+    expect(h.appended).toEqual([]);
+    expect(h.fanned).toHaveLength(1);
+    expect(h.fanned[0]!.skip).toEqual([]);
+    expect(h.settled[0]).toMatchObject({ complete: true, eventId: null });
+  });
+});
+
 describe("dispatchOwed", () => {
   it("SHADOW: the events row is the fact's, the fan-out reaches the matcher alone with the durable id", async () => {
     h.rows.set("fact-1", stored());

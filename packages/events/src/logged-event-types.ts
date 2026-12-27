@@ -1,6 +1,6 @@
 /**
  * The LOGGED half of the fact catalog: event types the doors only append to
- * the `events` log (`auditLog`, `logEvent`, a repository append). No reaction,
+ * the `events` log (`auditLog`, `recordLogOnly`, a repository append). No reaction,
  * automation or webhook receives them today, so every entry is
  * `reach: "log"`, never offered as a trigger and never waitable.
  *
@@ -31,6 +31,91 @@ import * as P from "@synap-core/types/fact-catalog";
 import type { EventDefinition } from "./event-types.js";
 
 export const LoggedEventTypes = {
+  // ── Acts outside the pod (`recordExternalAction`, api connectors) ─────────
+  // FAMILIES: the first word is the provider, so the types are an open set. The
+  // row is the record of the act: a worker's send ceiling counts it, `diagnose`
+  // finds it by its correlation id. No rule can name one (`validateEventPattern`).
+  EXTERNAL_MESSAGE_SEND_RECORDED: {
+    type: "*.send.completed",
+    label: "Message sent outside",
+    domain: "Messaging",
+    description:
+      "A message left the pod through a connected account: one type per provider, the row's subject type names it.",
+    subject: { type: "external_message", id: "the send's correlation id" },
+    payload: P.UnreadPayload,
+    source: "connector:*",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  EXTERNAL_CALL_RECORDED: {
+    type: "*.action.completed",
+    label: "Outside call made",
+    domain: "Connectors",
+    description:
+      "A provider call reached an outside service: one type per way of calling (nango, vault, mcp).",
+    subject: { type: "connector", id: "the call's correlation id" },
+    payload: P.UnreadPayload,
+    source: "connector:*",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  CONNECTOR_AUTH_EXPIRED: {
+    type: "connector.auth_expire.completed",
+    label: "Connection expired",
+    domain: "Connectors",
+    description:
+      "A health probe found a connection that needs its person to sign in again.",
+    subject: {
+      type: "connector",
+      id: "the tool row that holds the connection",
+    },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  INTELLIGENCE_DEGRADED: {
+    type: "intelligence.degrade.completed",
+    label: "Intelligence degraded",
+    domain: "Intelligence",
+    description:
+      "A health probe found an intelligence service degraded or down.",
+    subject: { type: "intelligence_service", id: "the intelligence service" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  ISSUER_APPROVAL_REQUESTED: {
+    type: "issuer.approval.requested",
+    label: "Issuer asks for trust",
+    domain: "Access",
+    description:
+      "An unknown issuer registered itself; a pod admin must approve it.",
+    subject: { type: "issuer", id: "the trusted-issuer row" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  DEPRECATED_INTAKE_PATH_USED: {
+    type: "deprecated_intake_path",
+    label: "Old intake path used",
+    domain: "Capture",
+    description:
+      "A person's app still sent a link, a file or a page to Capture (the count that says when the path can go).",
+    subject: { type: "intake", id: "the path, as its registry row names it" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   // TODO(E-wave W-e, capability runs, jobs, webhooks): read its doors, replace UnreadPayload.
   AGENT_RUN_RECORDED: {
     type: "agentRun.create.completed",

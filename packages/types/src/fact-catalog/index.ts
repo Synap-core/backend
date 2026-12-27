@@ -36,9 +36,9 @@ export type FactClass = (typeof FACT_CLASSES)[number];
 /**
  * Where an event type goes TODAY, read from its doors:
  *
- * - `fan-out`: it goes through `emitSideEffects` (directly or through
- *   `recordDomainMutation`), so reactions, automations and webhooks see it.
- * - `log`: it is only appended to the `events` log (`auditLog`, `logEvent`, a
+ * - `fan-out`: it is owed (`oweEvent`) or goes through
+ *   `emitSideEffects`, so reactions, automations and webhooks see it.
+ * - `log`: it is only appended to the `events` log (`auditLog`, `recordLogOnly`, a
  *   repository append). No reaction or automation ever receives it, so no
  *   picker may offer it as a trigger and no Wait can key on it yet.
  *

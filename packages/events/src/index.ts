@@ -131,6 +131,12 @@ export {
   type OwedEvent,
   type OweExecutor,
 } from "./owed-events.js";
+// The door of a record nobody reacts to: its `events` row is the write.
+export {
+  recordLogOnly,
+  type LogOnlyEventType,
+  type LogOnlyRecord,
+} from "./log-only.js";
 export {
   startOutboxOwedListener,
   OUTBOX_OWED_CHANNEL,

@@ -5,7 +5,7 @@
  *   1. emitSideEffects() can produce (via the "automation-trigger-match" pg-boss queue)
  *   2. Automation trigger configs can reference in their eventPattern field
  *   3. IS agents can query via GET /api/hub/events?types[]=...
- *   4. the doors only LOG (`auditLog`, `logEvent`, a repository append): those
+ *   4. the doors only LOG (`auditLog`, `recordLogOnly`, a repository append): those
  *      entries carry `reach: "log"` and live in `logged-event-types.ts`.
  *
  * Each entry says what it is about (`subject`), what it carries (`payload`, a
@@ -931,7 +931,7 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
-  // A ROLE on an entity (Kind + Facets), through `emitFacetSideEffects`.
+  // A ROLE on an entity (Kind + Facets): `oweFacetFacts`, and the attach announcement.
   ENTITY_FACET_ATTACHED: {
     type: "entity_facet.attach.completed",
     label: "Role attached",
@@ -1583,6 +1583,34 @@ const EmittedEventTypes = {
     description: "A custom access role was deleted.",
     subject: { type: "role", id: "the access role" },
     payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  // Emitted when an undo puts an automation or a playbook back as it was
+  // (`revert-creations.ts`): webhooks and rules hear it. Their direct doors only
+  // log a change, so a direct edit is heard by nobody yet.
+  AUTOMATION_UPDATED: {
+    type: "automation.update.completed",
+    label: "Automation put back",
+    domain: "Automations",
+    description:
+      "An undo restored an automation's settings, or archived one it had made.",
+    subject: { type: "automation", id: "the automation" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  PLAYBOOK_UPDATED: {
+    type: "playbook.update.completed",
+    label: "Playbook put back",
+    domain: "Playbooks",
+    description: "An undo restored a playbook as it was before a change.",
+    subject: { type: "playbook", id: "the playbook" },
+    payload: P.UnreadPayload,
     source: "pod",
     class: "fact",
     reach: "fan-out",

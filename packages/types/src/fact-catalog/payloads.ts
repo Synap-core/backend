@@ -120,7 +120,7 @@ export const EntityRestoredPayload = z.looseObject({
   winnerId: id.optional(),
 });
 
-/** A role attached, updated or detached (`emitFacetSideEffects`). */
+/** A role attached, updated or detached (`oweFacetFacts`). */
 export const EntityFacetPayload = z.looseObject({
   entityId: id.optional(),
   facetId: id.optional(),
