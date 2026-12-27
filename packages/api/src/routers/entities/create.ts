@@ -84,7 +84,7 @@ import {
 import { auditLog } from "../../utils/audit-log.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import { assertKeyMayWrite } from "../../utils/assert-key-may-write.js";
-import { resolveFanOutOrigin } from "../../utils/domain-mutation.js";
+import { resolveFanOutOrigin } from "../../utils/fan-out-origin.js";
 import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
 import { setBodyOwingFact } from "../../services/entity-body/create-document-fact.js";
 import {
@@ -1724,7 +1724,11 @@ export const createProcs = {
               workspaceId: factWorkspaceId,
               routeWorkspaceId: factWorkspaceId ?? governanceWorkspaceId,
               ...(factOrigin ? { origin: factOrigin } : {}),
-              data: { profileSlug, title: input.title },
+              data: {
+                profileSlug,
+                title: input.title,
+                ...(ctx.factSource ? { source: ctx.factSource } : {}),
+              },
               delivery: "full",
             });
             return { row, owed };

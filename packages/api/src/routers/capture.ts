@@ -212,7 +212,14 @@ import { writeRelationAsDependency } from "../services/links/dependency-links.js
 import { nameCapturedSubject } from "../services/captures/captured-subject.js";
 import { computeCaptureGraphIdempotencyKey } from "../utils/pending-capture-dedup.js";
 import { markServiceCredentialError } from "../utils/credential-auto-repair.js";
-import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
+import {
+  dispatchOwed,
+  oweEvent,
+  oweEvents,
+  type OwedEvent,
+  type OwedFact,
+} from "@synap/events";
+import { oweWithNoWrite } from "../utils/nudge-fact.js";
 import { commitEntityWrite, echoAs } from "../services/entities/entity-fact.js";
 import { setBodyOwingFact } from "../services/entity-body/create-document-fact.js";
 import {
@@ -3558,9 +3565,10 @@ const captureBaseRouter = router({
       // realtime/materialization/sync hooks.
       const eventRepo = eventRepository;
       const relationRepo = new RelationRepository(database, eventRepo);
-      const entitiesCaller = entitiesRouter.createCaller(
-        ctx as unknown as Context
-      );
+      const entitiesCaller = entitiesRouter.createCaller({
+        ...ctx,
+        factSource: "capture",
+      } as unknown as Context);
 
       // Capture is the post-approval DIRECT write (the user already reviewed the
       // AI's structure output), so it materializes through the SHARED composite
@@ -4361,6 +4369,7 @@ const captureBaseRouter = router({
         ? entitiesRouter.createCaller({
             ...ctx,
             governanceProposalId: captureReceiptId,
+            factSource: "capture",
           } as unknown as Context)
         : entitiesCaller;
 
@@ -5183,6 +5192,30 @@ const captureBaseRouter = router({
         }
       }
 
+      // `capture.complete`: what this capture landed, one fact. It commits with
+      // the receipt's record of it (below); its log row and the capture share an id.
+      const captureEventId = randomUUID();
+      const completeFact: Omit<
+        OwedFact,
+        "subjectType" | "action" | "delivery"
+      > | null =
+        created.length > 0
+          ? {
+              id: captureEventId,
+              subjectId: captureEventId,
+              userId,
+              workspaceId: workspaceId ?? null,
+              data: {
+                workspaceId: workspaceId ?? undefined,
+                entityIds: created.map((c) => c.entityId),
+                profileSlugs: [...new Set(created.map((c) => c.profileSlug))],
+                entityCount: created.filter((c) => !c.linked).length,
+                linkedCount: created.filter((c) => c.linked).length,
+              },
+            }
+          : null;
+      const complete: { owed: OwedEvent | null } = { owed: null };
+
       // Record the COMPLETE set of what this capture wrote on its receipt —
       // entities, relations, facets, merge overwrites. Stamped here, after the
       // capture's last write (the kept raw file above): stamping earlier would
@@ -5196,6 +5229,16 @@ const captureBaseRouter = router({
               propertyDiffs: identityMergeDiffs,
             }),
             baseData: captureReceipt.data,
+            alsoInTransaction: completeFact
+              ? async (tx) => {
+                  complete.owed = await oweEvent(tx, {
+                    ...completeFact,
+                    subjectType: "capture",
+                    action: "complete",
+                    delivery: "full",
+                  });
+                }
+              : undefined,
             // The kept raw FILE is a source too — it can be one the plan-key
             // match did not name (linked by hash). UNION: `dataPatch` replaces.
             ...(sourceFile &&
@@ -5212,6 +5255,7 @@ const captureBaseRouter = router({
               : {}),
           });
         } catch (err) {
+          complete.owed = null;
           logger.warn(
             { err, userId, proposalId: captureReceipt.id },
             "capture.execute: receipt materialized record not stamped — this capture cannot be fully undone (capture preserved)"
@@ -5250,45 +5294,26 @@ const captureBaseRouter = router({
         }
       }
 
-      // Emit capture.complete event — enables automation triggers + event log audit trail
-      if (created.length > 0) {
-        const captureEventId = randomUUID();
-        const entityIds = created.map((c) => c.entityId);
-        const profileSlugs = [...new Set(created.map((c) => c.profileSlug))];
-        const eventData = {
-          workspaceId: workspaceId ?? undefined,
-          entityIds,
-          profileSlugs,
-          entityCount: created.filter((c) => !c.linked).length,
-          linkedCount: created.filter((c) => c.linked).length,
-        };
-
-        // Each created entity's own `entity.create` fact was owed by the
-        // entity door that wrote it (`entities.create`).
-
-        // pg-boss side-effects → automation-trigger-matcher receives capture.complete.completed
-        emitSideEffects({
-          subjectType: "capture",
-          action: "complete",
-          subjectId: captureEventId,
-          userId,
-          workspaceId: workspaceId ?? undefined,
-          data: eventData,
-        }).catch(() => {}); // fire-and-forget
-
-        // Event log → audit trail + sync replication
-        eventRepository
-          .append({
-            id: captureEventId,
-            version: "v1",
-            type: "capture.complete.completed",
-            subjectType: "capture",
-            data: eventData,
-            userId,
-            source: "api",
-            timestamp: new Date(),
-          })
-          .catch(() => {}); // non-blocking
+      if (complete.owed) {
+        await dispatchOwed(complete.owed);
+      } else if (completeFact) {
+        // No receipt to commit it with (its insert or its stamp failed, logged
+        // above): the capture landed all the same, and its rules must hear it.
+        try {
+          await oweWithNoWrite((tx) =>
+            oweEvent(tx, {
+              ...completeFact,
+              subjectType: "capture",
+              action: "complete",
+              delivery: "full",
+            })
+          );
+        } catch (err) {
+          logger.error(
+            { err, userId },
+            "capture.complete could not be owed: rules on this capture did not hear it"
+          );
+        }
       }
 
       await recordFiledReceipt(
@@ -5722,45 +5747,11 @@ const captureBaseRouter = router({
         "Capture executeWithSchema completed"
       );
 
-      // Emit capture.complete event (same contract as capture.execute)
       if (created.length > 0) {
-        const captureEventId = randomUUID();
-        const entityIds = created.map((c) => c.entityId);
-        const profileSlugs = [...new Set(created.map((c) => c.profileSlug))];
-        const eventData = {
-          workspaceId: workspaceId ?? undefined,
-          entityIds,
-          profileSlugs,
-          entityCount: created.filter((c) => c.action !== "linked").length,
-          linkedCount: created.filter((c) => c.action === "linked").length,
-        };
-
-        emitSideEffects({
-          subjectType: "capture",
-          action: "complete",
-          subjectId: captureEventId,
-          userId,
-          workspaceId: workspaceId ?? undefined,
-          data: eventData,
-        }).catch(() => {}); // fire-and-forget
-
-        eventRepository
-          .append({
-            id: captureEventId,
-            version: "v1",
-            type: "capture.complete.completed",
-            subjectType: "capture",
-            data: eventData,
-            userId,
-            source: "api",
-            timestamp: new Date(),
-          })
-          .catch(() => {}); // non-blocking
-
         // Hydration welcome — Gap 3 of onboarding: Orchestrator posts a short
         // proactive summary in the user's personal channel after they finish
         // the import review. Handled async by the hydration-summary-post worker
-        // (delayed ~6s so /home renders first). Fire-and-forget.
+        // (delayed ~6s so /home renders first).
         //
         // Aggregate per-profile + per-source counts and new-property counts
         // from the input + created arrays so the worker can render a
@@ -5777,22 +5768,57 @@ const captureBaseRouter = router({
           sourcesSummary[src] = (sourcesSummary[src] ?? 0) + 1;
         }
 
-        emitSideEffects({
-          subjectType: "hydration",
-          action: "imported",
-          subjectId: randomUUID(),
-          userId,
-          workspaceId: workspaceId ?? undefined,
-          data: {
-            entitiesByProfile,
-            sourcesSummary,
-            propertiesCreated,
-            totalCreated: created.filter((c) => c.action === "created").length,
-            totalMatched: created.filter(
-              (c) => c.action === "matched" || c.action === "linked"
-            ).length,
-          },
-        }).catch(() => {}); // fire-and-forget
+        // The end of the run, in two facts: the capture's (the same contract as
+        // `capture.execute`), then the import's. Each record committed with its
+        // own fact above, so these share no write.
+        const captureEventId = randomUUID();
+        try {
+          await oweWithNoWrite((tx) =>
+            oweEvents(tx, [
+              {
+                id: captureEventId,
+                subjectType: "capture",
+                action: "complete",
+                subjectId: captureEventId,
+                userId,
+                workspaceId: workspaceId ?? null,
+                data: {
+                  workspaceId: workspaceId ?? undefined,
+                  entityIds: created.map((c) => c.entityId),
+                  profileSlugs: [...new Set(created.map((c) => c.profileSlug))],
+                  entityCount: created.filter((c) => c.action !== "linked")
+                    .length,
+                  linkedCount: created.filter((c) => c.action === "linked")
+                    .length,
+                },
+                delivery: "full",
+              },
+              {
+                subjectType: "hydration",
+                action: "imported",
+                subjectId: randomUUID(),
+                userId,
+                workspaceId: workspaceId ?? null,
+                data: {
+                  entitiesByProfile,
+                  sourcesSummary,
+                  propertiesCreated,
+                  totalCreated: created.filter((c) => c.action === "created")
+                    .length,
+                  totalMatched: created.filter(
+                    (c) => c.action === "matched" || c.action === "linked"
+                  ).length,
+                },
+                delivery: "full",
+              },
+            ])
+          );
+        } catch (err) {
+          logger.error(
+            { err, userId },
+            "capture.complete and hydration.imported could not be owed: rules and the welcome message did not hear this import"
+          );
+        }
       }
 
       return {

@@ -20,8 +20,8 @@
  * no suggestion, it ran.
  *
  * The event is the `entity.create` fact the entity door owes for each record a
- * capture creates (`data: { profileSlug, title }`), reconstructed by its
- * declared filter key.
+ * capture creates (`data: { source: "capture", profileSlug, title }`),
+ * reconstructed by the keys a rule filters on.
  *
  * Also returns the playbook ids a visible propose rule already targets, so the
  * "Always propose this" offer on a playbook chip is withheld when a standing
@@ -100,7 +100,7 @@ export function selectProposeRuleMatches(input: {
   profileSlug: string;
   projectIds: ReadonlySet<string> | null;
 }): ProposeRuleMatches {
-  const data = { profileSlug: input.profileSlug };
+  const data = { source: "capture", profileSlug: input.profileSlug };
   const subjectId = input.entityId ?? "";
   const scopeFacts = {
     entityId: deriveEventScopeEntityId({
@@ -186,7 +186,7 @@ export async function matchProposeRulesForEntity(input: {
       typeof (r.triggerConfig as AutomationTriggerConfig | null)?.projectId ===
       "string"
   );
-  const data = { profileSlug: input.profileSlug };
+  const data = { source: "capture", profileSlug: input.profileSlug };
   const projectIds =
     needsProjects && input.entityId
       ? await resolveEventProjectIds({
