@@ -28,7 +28,12 @@ const NUMBERED = [
 describe("a section that opens with its own title is not folded for being short", () => {
   it("a numbered point with one bullet keeps its record", () => {
     const rec = known("Alpha line says the pier is long");
-    expect(noteSections(NUMBERED).map((s) => s.titled)).toEqual([true, true]);
+    // The dated line above the first point is the untitled lead.
+    expect(noteSections(NUMBERED).map((s) => s.titled)).toEqual([
+      false,
+      true,
+      true,
+    ]);
     expect(recordsPastSectionLimit([rec], NUMBERED).size).toBe(0);
   });
 

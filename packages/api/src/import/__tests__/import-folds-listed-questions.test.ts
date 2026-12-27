@@ -116,12 +116,17 @@ const run = async (note: ImportItem, entities: unknown[]) =>
   );
 
 describe("the review lists every fold with its own reason", () => {
-  // Twenty-four short sections: each record is folded, none of the note kept.
-  const lines = Array.from(
-    { length: 24 },
-    (_, k) => `The crew checked buoy number ${k} near the old harbour wall.`
-  );
-  const body = lines.map((line, k) => `## Buoy ${k}\n${line}`).join("\n");
+  // An untitled two-line fragment (a titled short section is no longer
+  // folded): twenty-four records are folded, none of the note kept.
+  // Long enough that no record restates the whole note.
+  const wordy = (head: string) =>
+    `${head} ${Array.from({ length: 130 }, (_, k) => `buoy ${k}`).join(", ")}.`;
+  const fragment = [
+    wordy("The crew checked the buoys near the old harbour wall:"),
+    wordy("The crew wrote the numbers down:"),
+  ];
+  const body = fragment.join("\n");
+  const lines = Array.from({ length: 24 }, (_, k) => fragment[k % 2]!);
 
   it("24 folds: the message is capped, the list is whole", async () => {
     const out = await run(
