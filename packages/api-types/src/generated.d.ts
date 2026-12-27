@@ -37832,6 +37832,13 @@ export type ExternalApp = {
 } | Extract<YourApp, {
 	kind: "website";
 }>;
+export interface MadePage {
+	pageId: string;
+	recipe: PageRecipe;
+	/** The caller's own: the page their next make of this type and template renews. */
+	mine: boolean;
+	public: "live" | "off" | "unknown";
+}
 export interface SavedPageTemplate {
 	id: string;
 	name: string;
@@ -57362,9 +57369,21 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 			};
 		}>;
+		madePages: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				pages: MadePage[];
+				truncated: boolean;
+			};
+		}>;
 		makePage: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId: string;
+				lang?: "en" | "fr" | undefined;
+				replaceEdits?: boolean | undefined;
 				settings?: Record<string, string | boolean> | undefined;
 				template: string;
 				type: string;
@@ -57385,6 +57404,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changed: boolean;
 				madeFrom: {
 					documentId: string;
+					lang: "en" | "fr";
 					recipe: PageRecipe;
 					revision: number;
 				};

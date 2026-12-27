@@ -121,4 +121,45 @@ describe("the person's page templates", () => {
     await as(U).removePageTemplate({ id: first!.id });
     expect(await names()).toHaveLength(1);
   });
+
+  it("keeps the rows it cannot read when another is saved or removed", async () => {
+    const later = { id: "x", name: "Later", recipe: { type: "poster" } };
+    await h.client!.query(
+      `update user_preferences set ui_preferences = jsonb_set(ui_preferences, '{pageTemplates}', ui_preferences->'pageTemplates' || $2::jsonb) where user_id = $1`,
+      [U, JSON.stringify([later])]
+    );
+    const stored = async () =>
+      (
+        await h.client!.query<{ t: { name: string }[] }>(
+          `select ui_preferences->'pageTemplates' as t from user_preferences where user_id = $1`,
+          [U]
+        )
+      ).rows[0]!.t;
+    const { templates } = await as(U).savePageTemplate({
+      name: "Now",
+      type: "page",
+      template: "blank",
+    });
+    // Not offered, and still there.
+    expect(templates.map((t) => t.name)).not.toContain("Later");
+    expect(await stored()).toContainEqual(later);
+    const now = templates.find((t) => t.name === "Now")!;
+    await as(U).removePageTemplate({ id: now.id });
+    expect(await stored()).toContainEqual(later);
+  });
+
+  it("keeps 24, then refuses one more; the same name still replaces", async () => {
+    const third = randomUUID();
+    await h.client!.query(
+      `insert into users (id, email, user_type) values ($1,$2,'human')`,
+      [third, `${third}@x.io`]
+    );
+    const save = (name: string) =>
+      as(third).savePageTemplate({ name, type: "page", template: "blank" });
+    for (let i = 0; i < 24; i++) await save(`T${i}`);
+    await expect(save("T24")).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    expect((await save("T0")).templates).toHaveLength(24);
+  });
 });

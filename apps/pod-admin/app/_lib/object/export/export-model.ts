@@ -126,7 +126,7 @@ const TEXT_ITEMS: DownloadItem[] = [
 ];
 
 /** Why a made page has no PDF here: a frame cannot print it instead. */
-function madePageReason(
+export function madePageReason(
   engine: PdfEngineRead,
   keep: PdfKeepRead
 ): ExportCopyKey | null {

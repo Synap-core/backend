@@ -48,6 +48,9 @@ vi.mock("../../../lib/trpc", async () => ({
     documents: {
       // "Make a page": the door's mutation and a made page's source note
       // (not under test here; a page made from no document says nothing).
+      madePages: {
+        useQuery: () => ({ data: undefined, isError: false, refetch() {} }),
+      },
       makePage: {
         useMutation: () => ({
           mutate() {},
@@ -60,7 +63,7 @@ vi.mock("../../../lib/trpc", async () => ({
       },
       pageSource: {
         useQuery: () => ({
-          data: { madeFrom: null },
+          data: { madeFrom: pageMadeFrom },
           isError: false,
           refetch() {},
         }),
@@ -111,6 +114,8 @@ vi.mock("../../../lib/trpc", async () => ({
  * change asked of it is recorded (`modeAsks`). Every other state is React's.
  */
 let forcedMode: string | null = null;
+/** `documents.pageSource`'s `madeFrom`: a test may open a made page. */
+let pageMadeFrom: unknown = null;
 const modeAsks: unknown[] = [];
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
@@ -133,6 +138,7 @@ vi.mock("react", async (importOriginal) => {
 import type { ReactElement, ReactNode } from "react";
 import { CELL_FRAME_MAX_BYTES } from "@synap-core/types/cell-bridge";
 import { DocumentView } from "./document-view";
+import { OpenObject } from "../open-shell";
 import { DocumentContentSection } from "../../_lib/object/content/content-block";
 import { HtmlPageBody } from "../../_lib/object/content/html-frame";
 
@@ -246,6 +252,26 @@ describe("/open/document: the header", () => {
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
     expect(out.match(/>Share<\/button>/g)).toHaveLength(1);
     expect(out).not.toContain(">Page</button>");
+  });
+
+  it("a page made from a document can be stopped from its own page; another stored page is not offered", () => {
+    answer = {
+      ...doc("<p>x</p>", false),
+      document: { ...doc("<p>x</p>", false).document, type: "html" },
+    } as never;
+    const asMade = () =>
+      (
+        findElement(documentTree(), OpenObject)?.props as {
+          shareMadePage?: boolean;
+        }
+      ).shareMadePage;
+    expect(asMade()).toBe(false);
+    pageMadeFrom = { documentId: "d0", revision: 1 };
+    try {
+      expect(asMade()).toBe(true);
+    } finally {
+      pageMadeFrom = null;
+    }
   });
 
   it("a living document's bar keeps ONE status chip: Page adds none", () => {

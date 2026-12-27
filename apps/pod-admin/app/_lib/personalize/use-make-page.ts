@@ -14,6 +14,7 @@ export function useMakePage() {
       // The made page, and the line that says where it came from.
       void utils.documents.get.invalidate({ documentId: made.pageId });
       void utils.documents.pageSource.invalidate({ documentId: made.pageId });
+      void utils.documents.madePages.invalidate();
       void utils.documents.list.invalidate();
     },
   });

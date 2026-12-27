@@ -170,6 +170,14 @@ export function DocumentView({
   // Make release on a past version: only who the pod lets release.
   const mayRelease = useCanRelease(past ? id : null);
 
+  // A page made from a document can be published and stopped from its own page,
+  // whoever made it: the same read as the line that names its source.
+  const madeFrom = trpc.documents.pageSource.useQuery(
+    { documentId: id },
+    { enabled: query.data?.document.type === "html", retry: false }
+  );
+  const madePage = Boolean(madeFrom.data?.madeFrom);
+
   if (query.isLoading) return <OpenLoading label="Loading document…" />;
   // No row under this id: a create of it may be waiting (its filer reserved
   // the id). Only then is anything more read; the page of a document that
@@ -301,6 +309,7 @@ export function DocumentView({
       // Share: the reader's bar draws it (Copy link, Download a copy), or
       // the Page button in its place.
       shareDocumentId={id}
+      shareMadePage={madePage}
       shareDoor={
         pageDoor
           ? (share) => <PageDoor key={id} {...pageDoor} share={share} />
@@ -335,7 +344,7 @@ export function DocumentView({
               (pageDoor ? (
                 <PageMenu key={id} {...pageDoor} />
               ) : (
-                <ShareMenu documentId={id} />
+                <ShareMenu documentId={id} madePage={madePage} />
               ))}
             <ReleaseBadge documentId={id} />
             <TimeDoor documentId={id} />

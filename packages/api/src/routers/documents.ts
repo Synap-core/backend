@@ -53,9 +53,11 @@ import { isAgentCaller } from "../services/library/agent-door.js";
 import {
   isSourceChanged,
   makePageFromDocument,
+  PageEditedError,
   pageVariables,
   readMadeFrom,
 } from "../services/make-page/make-page.js";
+import { madePagesOf } from "../services/make-page/made-pages.js";
 import { parseRecipe } from "@synap-core/markdown-core/made-page";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
@@ -456,6 +458,13 @@ export const documentsRouter = router({
         settings: z
           .record(z.string(), z.union([z.string(), z.boolean()]))
           .optional(),
+        /** The language of the words the template adds. */
+        lang: z.enum(["en", "fr"]).default("en"),
+        /**
+         * Replace changes made to the page by hand since it was made. Without
+         * it they answer CONFLICT and nothing is written.
+         */
+        replaceEdits: z.boolean().default(false),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -502,6 +511,12 @@ export const documentsRouter = router({
         },
         markdown: readableMarkdown(body.content),
         recipe: parsed.recipe,
+        lang: input.lang,
+        replaceEdits: input.replaceEdits,
+      }).catch((error: unknown) => {
+        throw error instanceof PageEditedError
+          ? new TRPCError({ code: "CONFLICT", message: error.message })
+          : error;
       });
       return result;
     }),
@@ -517,6 +532,26 @@ export const documentsRouter = router({
         await loadReadableDocument(requireUserId(ctx.userId), input.documentId)
       )
     ),
+
+  /**
+   * The pages made from this document that the caller may read, and which of
+   * them anyone can open (`services/make-page/made-pages.ts`).
+   */
+  madePages: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const userId = requireUserId(ctx.userId);
+      await loadReadableDocument(userId, input.documentId);
+      return madePagesOf(
+        {
+          userId,
+          agentUserId: ctx.agentUserId ?? null,
+          source: ctx.source ?? null,
+          keyType: ctx.keyType ?? null,
+        },
+        input.documentId
+      );
+    }),
 
   /**
    * Where a made page came from: its source document (when the caller may
@@ -550,6 +585,7 @@ export const documentsRouter = router({
           documentId: madeFrom.documentId,
           revision: madeFrom.revision,
           recipe: madeFrom.recipe,
+          lang: madeFrom.lang,
         },
         source,
         changed: source

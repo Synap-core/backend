@@ -14,7 +14,9 @@
 
 import { useReducer, useState } from "react";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
+import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { exportT } from "../object/export/copy";
 import {
   ShareLiveRegion,
   WithShare,
@@ -22,8 +24,15 @@ import {
 } from "../object/share/share-menu";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { PagePanel } from "./page-panel";
-import { PANEL_START, currentRecipe, panelMove } from "./personalize-model";
+import {
+  PANEL_START,
+  currentRecipe,
+  pageOnScreen,
+  panelMove,
+} from "./personalize-model";
+import type { MadePagesRead } from "./share-step";
 import { useMakePage } from "./use-make-page";
+import { usePageLanguage } from "./words";
 
 export interface PageDoorProps {
   documentId: string;
@@ -39,47 +48,79 @@ export function PageDoor({
   ...document
 }: PageDoorProps & { share: ShareState }) {
   const t = useT(PERSONALIZE_CATALOGS);
+  const lang = usePageLanguage();
+  const { documentId } = document;
   const [open, setOpen] = useState(false);
   const [state, move] = useReducer(panelMove, PANEL_START);
   const make = useMakePage();
-  const onMake = (then: "made" | "share") => {
+  // Asked again each time the panel opens: somebody may have published since.
+  const pages = trpc.documents.madePages.useQuery(
+    { documentId },
+    { enabled: open, retry: false, staleTime: 0 }
+  );
+  const made: MadePagesRead = {
+    pages: pages.data?.pages ?? null,
+    failed: pages.isError,
+    retry: () => void pages.refetch(),
+  };
+  const page = pageOnScreen(state, made.pages);
+  const onMake = (then: "made" | "share", replaceEdits = false) => {
     const recipe = currentRecipe(state);
     move({ do: "make", then });
     make.mutate(
-      { documentId: document.documentId, ...recipe },
+      { documentId, ...recipe, lang, replaceEdits },
       {
         onSuccess: ({ pageId }) => move({ do: "madeIt", pageId, recipe }),
-        onError: () => move({ do: "failed" }),
+        onError: (err) =>
+          move({ do: err.data?.code === "CONFLICT" ? "edited" : "failed" }),
       }
     );
   };
   return (
-    // Before a page is made this reads the document itself, already read.
-    <WithShare documentId={state.made?.pageId ?? document.documentId} madePage>
-      {(pageShare) => (
-        <Popover placement="bottom-end" isOpen={open} onOpenChange={setOpen}>
-          <PopoverTrigger>
-            <Button size="sm" color="primary" radius="md" className="shrink-0">
-              {t("type.page")}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent
-            aria-label={t("panel.title")}
-            className="w-[420px] max-w-[92vw] items-stretch p-0"
-          >
-            <PagePanel
-              {...document}
-              state={state}
-              onMove={move}
-              onMake={onMake}
-              onClose={() => setOpen(false)}
-              refused={make.error?.data?.code === "FORBIDDEN"}
-              documentShare={share}
-              pageShare={pageShare}
-            />
-          </PopoverContent>
-        </Popover>
-      )}
+    // With no page yet this reads the document itself, already read.
+    <WithShare documentId={page?.pageId ?? documentId} madePage>
+      {(pageShare) => {
+        // A PDF being made outlives the panel: the button says so, as Share's does.
+        const running = [share, pageShare].some(
+          (s) => s.download?.state.running
+        );
+        return (
+          <Popover placement="bottom-end" isOpen={open} onOpenChange={setOpen}>
+            <PopoverTrigger>
+              <Button
+                size="sm"
+                color="primary"
+                radius="md"
+                className="shrink-0"
+                startContent={
+                  running ? (
+                    <Spinner size="sm" color="current" aria-hidden />
+                  ) : undefined
+                }
+              >
+                {running ? exportT()("share.running") : t("type.page")}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              aria-label={t("panel.title")}
+              className="w-[420px] max-w-[92vw] items-stretch p-0"
+            >
+              <PagePanel
+                {...document}
+                state={state}
+                onMove={move}
+                onMake={onMake}
+                onClose={() => setOpen(false)}
+                refused={make.error?.data?.code === "FORBIDDEN"}
+                documentShare={share}
+                page={page}
+                pageShare={pageShare}
+                made={made}
+              />
+            </PopoverContent>
+          </Popover>
+        );
+      }}
     </WithShare>
   );
 }

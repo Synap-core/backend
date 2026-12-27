@@ -33,7 +33,8 @@
 
 import { flattenInlineMarkers } from "../markers.js";
 import { parseMarkdown } from "../processor.js";
-import type { PageRecipe, PageTemplate } from "./recipe.js";
+import { titleFromSectionAttributes } from "../sections.js";
+import type { PageRecipe, PageTemplate, PageType } from "./recipe.js";
 
 /** What the document says about itself, that a template may show. */
 export interface PageVariables {
@@ -53,15 +54,49 @@ export interface RenderPageInput {
   markdown: string;
   recipe: PageRecipe;
   variables?: PageVariables;
-  /** The page's `lang`; "en" when absent or not a plain language tag. */
-  lang?: string;
+  /** The language of the words the template adds, and the page's `lang`. */
+  lang?: PageLanguage;
+}
+
+/** The languages a template's own words exist in. DRAFT French. */
+const WORDS = {
+  en: {
+    report: "Report",
+    update: "Update",
+    status: "Status",
+    memo: "Memo",
+    recap: "Recap",
+    contents: "Contents",
+    notes: "Notes",
+    from: "From",
+    date: "Date",
+  },
+  fr: {
+    report: "Rapport",
+    update: "Point d’étape",
+    status: "Avancement",
+    memo: "Mémo",
+    recap: "Récapitulatif",
+    contents: "Sommaire",
+    notes: "Notes",
+    from: "De",
+    date: "Date",
+  },
+} as const;
+export type PageLanguage = keyof typeof WORDS;
+
+export function isPageLanguage(value: unknown): value is PageLanguage {
+  return value === "en" || value === "fr";
 }
 
 /** A variable's date as a page writes it ("26 Dec 2026"); null when unreadable. */
-export function pageDate(iso: string | null): string | null {
+export function pageDate(
+  iso: string | null,
+  lang: PageLanguage = "en"
+): string | null {
   const at = iso ? new Date(iso) : null;
   return at && !Number.isNaN(at.getTime())
-    ? new Intl.DateTimeFormat("en-GB", {
+    ? new Intl.DateTimeFormat(lang === "fr" ? "fr-FR" : "en-GB", {
         day: "numeric",
         month: "short",
         year: "numeric",
@@ -122,6 +157,9 @@ interface MdNode {
   url?: string;
   alt?: string | null;
   align?: Array<"left" | "right" | "center" | null>;
+  /** A directive's name and attributes. */
+  name?: string;
+  attributes?: Record<string, string>;
   children?: MdNode[];
 }
 
@@ -288,8 +326,22 @@ interface Section {
   body: MdNode[];
 }
 
-/** The body's own title and the sections (split at each h2). */
-function outline(root: MdNode, fallbackTitle: string) {
+const isTopHeading = (node: MdNode) =>
+  node.type === "heading" && (node.depth ?? 6) <= 2;
+const isSectionBlock = (node: MdNode) =>
+  node.type === "containerDirective" && node.name === "synap-section";
+
+/**
+ * The body's own title and its sections: one per top-level heading and one per
+ * `::::synap-section` block (a generated report has no other boundary).
+ *
+ * Not `segmentSlides`: once a document has one section block, that ladder
+ * keeps the first block's preamble as ONE slide and leaves out whatever stands
+ * between or after the blocks. A made page may leave no text out, so both
+ * boundaries hold together here. Its fallback for a deck with neither (cut at
+ * each `---`) is kept, for slides only.
+ */
+function outline(root: MdNode, fallbackTitle: string, type: PageType) {
   let nodes = kids(root);
   let title = fallbackTitle.trim();
   const first = nodes[0];
@@ -298,17 +350,52 @@ function outline(root: MdNode, fallbackTitle: string) {
     title = plain(kids(first)) || title;
     nodes = nodes.slice(1);
   }
+  const atBreaks =
+    type === "slides" &&
+    !nodes.some((n) => isTopHeading(n) || isSectionBlock(n));
   const sections: Section[] = [{ heading: null, body: [] }];
+  const take = (node: MdNode) => {
+    if (isTopHeading(node)) sections.push({ heading: node, body: [] });
+    else if (atBreaks && node.type === "thematicBreak")
+      sections.push({ heading: null, body: [] });
+    else sections[sections.length - 1]!.body.push(node);
+  };
+  let afterBlock = false;
   for (const node of nodes) {
-    if (node.type === "heading" && node.depth === 2) {
-      sections.push({ heading: node, body: [] });
-    } else {
-      sections[sections.length - 1]!.body.push(node);
+    if (isSectionBlock(node)) {
+      const inner = kids(node);
+      // Its first heading names it, wherever it stands; with none, what the
+      // block says about itself (`segmentSlides`' own rule).
+      const named = inner.find((n) => n.type === "heading");
+      sections.push({
+        heading: named ?? {
+          type: "heading",
+          depth: 2,
+          children: [
+            {
+              type: "text",
+              value: titleFromSectionAttributes(
+                node.attributes ?? {},
+                sections.length - 1
+              ),
+            },
+          ],
+        },
+        body: [],
+      });
+      inner.filter((n) => n !== named).forEach(take);
+      afterBlock = true;
+      continue;
     }
+    // Text after a block is not the block's.
+    if (afterBlock && !isTopHeading(node))
+      sections.push({ heading: null, body: [] });
+    afterBlock = false;
+    take(node);
   }
-  // Nothing before the first h2: no empty lead section.
   const lead = sections[0]!;
-  const rest = lead.body.length === 0 ? sections.slice(1) : sections;
+  // Nothing under a break, or before the first section: no empty section.
+  const rest = sections.filter((s) => s.heading || s.body.length > 0);
   return { title: title || "Untitled", lead, sections: rest };
 }
 
@@ -512,19 +599,18 @@ type Outline = ReturnType<typeof outline>;
 
 interface Facts {
   recipe: PageRecipe;
+  words: (typeof WORDS)[PageLanguage];
   /** Null unless the recipe asks for them, or when nobody can be named. */
   owner: string | null;
   date: string | null;
 }
 
-const EYEBROW: Partial<Record<PageTemplate, string>> = {
-  report: "Report",
-  update: "Update",
-  status: "Status",
-};
-
-const eyebrow = (template: PageTemplate) =>
-  EYEBROW[template] ? `<p class="eyebrow">${EYEBROW[template]}</p>` : "";
+/** The template's own name over the title, for the templates that say it. */
+function eyebrow({ recipe: { template }, words }: Facts): string {
+  return template === "report" || template === "update" || template === "status"
+    ? `<p class="eyebrow">${words[template]}</p>`
+    : "";
+}
 
 function byline({ owner, date }: Facts): string {
   const words = [owner, date].filter(Boolean).join(" · ");
@@ -532,10 +618,10 @@ function byline({ owner, date }: Facts): string {
 }
 
 const cover = (o: Outline, facts: Facts) =>
-  `<header class="cover">${eyebrow(facts.recipe.template)}<h1>${esc(o.title)}</h1>${byline(facts)}</header>`;
+  `<header class="cover">${eyebrow(facts)}<h1>${esc(o.title)}</h1>${byline(facts)}</header>`;
 
 /** In-page links to the named sections; nothing for fewer than two. */
-function contents(o: Outline): string {
+function contents(o: Outline, { words }: Facts): string {
   const items = o.sections.flatMap((s, i) =>
     s.heading
       ? [
@@ -544,7 +630,7 @@ function contents(o: Outline): string {
       : []
   );
   return items.length >= 2
-    ? `<nav class="contents" aria-label="Contents"><p>Contents</p><ol>${items.join("")}</ol></nav>`
+    ? `<nav class="contents" aria-label="${words.contents}"><p>${words.contents}</p><ol>${items.join("")}</ol></nav>`
     : "";
 }
 
@@ -566,7 +652,7 @@ function bodyPage(o: Outline, facts: Facts): string {
   const { template, settings } = facts.recipe;
   const head =
     settings.cover === "none" ? `<h1>${esc(o.title)}</h1>` : cover(o, facts);
-  return `<main>${head}${settings.contents ? contents(o) : ""}${sectionsHtml(o, template)}</main>`;
+  return `<main>${head}${settings.contents ? contents(o, facts) : ""}${sectionsHtml(o, template)}</main>`;
 }
 
 function bodyPdf(o: Outline, facts: Facts): string {
@@ -580,16 +666,19 @@ function bodyPdf(o: Outline, facts: Facts): string {
     value ? `<dt>${term}</dt><dd>${esc(value)}</dd>` : "";
   const body =
     template === "report"
-      ? `${cover(o, facts)}${contents(o)}${sections}`
+      ? `${cover(o, facts)}${contents(o, facts)}${sections}`
       : template === "memo"
-        ? `<header class="memo"><p class="eyebrow">Memo</p><h1>${esc(o.title)}</h1>${facts.owner || facts.date ? `<dl>${row("From", facts.owner)}${row("Date", facts.date)}</dl>` : ""}</header>${sections}`
+        ? `<header class="memo"><p class="eyebrow">${facts.words.memo}</p><h1>${esc(o.title)}</h1>${facts.owner || facts.date ? `<dl>${row(facts.words.from, facts.owner)}${row(facts.words.date, facts.date)}</dl>` : ""}</header>${sections}`
         : `<h1>${esc(o.title)}</h1>${byline(facts)}${template === "brief" ? `<div class="columns">${sections}</div>` : sections}`;
   return `<main>${running}${body}</main>`;
 }
 
-const NOTE = /^\s*notes?\s?:\s?/i;
+const NOTE = /^\s*notes\s?:/i;
 
-/** A paragraph that starts with "Notes:" is for the speaker, not the slide. */
+/**
+ * A paragraph that starts with "Notes:" is for the speaker, not the slide.
+ * "Note:" is ordinary prose and stays on it.
+ */
 const isNote = (node: MdNode) =>
   node.type === "paragraph" && NOTE.test(plain(kids(node)));
 
@@ -600,7 +689,7 @@ function bodySlides(o: Outline, facts: Facts): string {
     const n = slides.length + 1;
     const notes = settings.notes ? body.filter(isNote) : [];
     const aside = notes.length
-      ? `<aside class="notes" aria-label="Notes">${notes
+      ? `<aside class="notes" aria-label="${facts.words.notes}">${notes
           .map((p) => `<p>${inline(kids(p))}</p>`)
           .join("")}</aside>`
       : "";
@@ -609,21 +698,30 @@ function bodySlides(o: Outline, facts: Facts): string {
     );
   };
   // Slide 1 is the title slide; the lead text rides on it. Each h2 is a slide.
-  add(
-    `${eyebrow(template)}<h1>${esc(o.title)}</h1>${byline(facts)}`,
-    o.lead.body
-  );
-  const named = o.sections.filter((s) => s.heading !== null);
-  for (const s of named) {
-    add(`<h2>${inline(kids(s.heading!))}</h2>`, s.body);
+  add(`${eyebrow(facts)}<h1>${esc(o.title)}</h1>${byline(facts)}`, o.lead.body);
+  for (const s of o.sections) {
+    if (s === o.lead) continue;
+    add(s.heading ? `<h2>${inline(kids(s.heading))}</h2>` : "", s.body);
   }
+  const named = o.sections.filter((s) => s.heading !== null);
   if (template === "recap" && named.length > 0) {
     add(
-      `<h2>Recap</h2><ol>${named.map((s) => `<li>${inline(kids(s.heading!))}</li>`).join("")}</ol>`,
+      `<h2>${facts.words.recap}</h2><ol>${named.map((s) => `<li>${inline(kids(s.heading!))}</li>`).join("")}</ol>`,
       []
     );
   }
   return slides.join("");
+}
+
+/**
+ * How many paragraphs slides leave out as speaker notes: what the panel says
+ * while "Speaker notes" is off, so no text goes missing unsaid.
+ */
+export function countSpeakerNotes(markdown: string): number {
+  const root = parseMarkdown(markdown) as unknown as MdNode;
+  return outline(root, "", "slides")
+    .sections.flatMap((s) => s.body)
+    .filter(isNote).length;
 }
 
 /** The whole page, as one self-contained HTML string. */
@@ -631,15 +729,17 @@ export function renderPage(input: RenderPageInput): string {
   const { recipe } = input;
   const { type, template, settings } = recipe;
   const owner = input.variables?.owner ?? null;
-  const date = pageDate(input.variables?.date ?? null);
+  const lang = input.lang ?? "en";
+  const date = pageDate(input.variables?.date ?? null, lang);
   const root = parseMarkdown(input.markdown) as unknown as MdNode;
   fillNodes(root, { title: input.title, owner, date });
-  const o = outline(root, input.title);
+  const o = outline(root, input.title, type);
   // A name shows where the recipe puts it, never by default; `{{owner}}`
   // written in the document is the writer's own choice.
   const named = settings.byline === true || settings.cover === "byline";
   const facts: Facts = {
     recipe,
+    words: WORDS[lang],
     owner: named ? owner : null,
     date: named ? date : null,
   };
@@ -663,10 +763,6 @@ export function renderPage(input: RenderPageInput): string {
               (ink ? `body.ink{min-height:100vh}${inkCss("body.ink")}` : ""),
             bodyPage(o, facts),
           ];
-  const lang =
-    input.lang && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(input.lang)
-      ? input.lang
-      : "en";
   return (
     `<!doctype html>\n<html lang="${lang}"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +

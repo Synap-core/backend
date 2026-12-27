@@ -8,7 +8,7 @@ import {
 } from "@synap-core/markdown-core/made-page";
 import { diagnoseHtmlPage } from "../document-patch/document-diagnostics.js";
 import { readHtmlPage } from "../document-patch/html-page-check.js";
-import { isSourceChanged, readMadeFrom } from "./make-page.js";
+import { isPageEdited, isSourceChanged, readMadeFrom } from "./make-page.js";
 
 describe("the html page door takes every template", () => {
   const all = PAGE_TYPES.flatMap((type) =>
@@ -45,8 +45,22 @@ describe("the stored link", () => {
 
   it("reads madeFrom, and only a complete one", () => {
     expect(
-      readMadeFrom({ madeFrom: { documentId: "d", revision: 3, recipe } })
-    ).toEqual({ documentId: "d", revision: 3, recipe });
+      readMadeFrom({
+        madeFrom: {
+          documentId: "d",
+          revision: 3,
+          recipe,
+          lang: "fr",
+          pageRevision: 2,
+        },
+      })
+    ).toEqual({
+      documentId: "d",
+      revision: 3,
+      recipe,
+      lang: "fr",
+      pageRevision: 2,
+    });
     expect(
       readMadeFrom({ madeFrom: { documentId: "d", revision: "3", recipe } })
     ).toBeNull();
@@ -68,7 +82,13 @@ describe("the stored link", () => {
       readMadeFrom({
         madeFrom: { documentId: "d", revision: 3, look: "report" },
       })
-    ).toEqual({ documentId: "d", revision: 3, recipe: recipeOfLook("report") });
+    ).toEqual({
+      documentId: "d",
+      revision: 3,
+      recipe: recipeOfLook("report"),
+      lang: "en",
+      pageRevision: null,
+    });
     expect(
       readMadeFrom({
         madeFrom: { documentId: "d", revision: 3, look: "poster" },
@@ -80,5 +100,13 @@ describe("the stored link", () => {
     expect(isSourceChanged(3, 3)).toBe(false);
     expect(isSourceChanged(3, 4)).toBe(true);
     expect(isSourceChanged(3, 2)).toBe(false);
+  });
+
+  it("changed by hand = the page's revision moved past the one it was made at", () => {
+    expect(isPageEdited({ pageRevision: 2 }, 2)).toBe(false);
+    expect(isPageEdited({ pageRevision: 2 }, 3)).toBe(true);
+    // Never recorded: only a page still at its first revision is sure.
+    expect(isPageEdited({ pageRevision: null }, 1)).toBe(false);
+    expect(isPageEdited({ pageRevision: null }, 2)).toBe(true);
   });
 });

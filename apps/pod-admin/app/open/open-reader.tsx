@@ -86,6 +86,8 @@ type OpenReaderProps = Pick<
   modes?: ReaderModes | null;
   /** The document a copy is made of (Share's Download section); none: a link only. */
   shareDocumentId?: string | null;
+  /** That document is a page made from another one (`WithShare`). */
+  shareMadePage?: boolean;
   /** The view a person can be invited to read (Share with a person). */
   shareSubject?: PersonSubject | null;
   /** The bar's one door to sharing, in Share's place (a document's Page button). */
@@ -100,6 +102,7 @@ export function OpenReader(props: OpenReaderProps) {
     <WithShare
       documentId={props.shareDocumentId ?? null}
       subject={props.shareSubject ?? null}
+      madePage={props.shareMadePage}
     >
       {(share) => <ReaderFrame {...props} share={share} />}
     </WithShare>

@@ -5,6 +5,7 @@
  *   personalize  type, template, settings, preview (the default state)
  *   making       the pod is making it
  *   failed       it was not made; nothing changed
+ *   edited       the page was changed by hand: replace that, or not
  *   made         saved, not shared
  *   share        who can see it, and the ways to share it
  *
@@ -12,6 +13,8 @@
  * being set up. The state outlives the panel (it closes, the page stays).
  */
 
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@synap-core/api-types";
 import {
   PAGE_TYPES,
   defaultRecipe,
@@ -22,7 +25,10 @@ import {
 } from "../object/content/made-page";
 import type { PublicSectionView } from "../object/share/public-section-model";
 
-export type PanelStep = "personalize" | "making" | "failed" | "made" | "share";
+type Out = inferRouterOutputs<AppRouter>;
+
+export type PanelStep =
+  "personalize" | "making" | "failed" | "edited" | "made" | "share";
 
 /** What the person shares: the page made here, or the document as it is. */
 export type Sharing = "page" | "document";
@@ -47,6 +53,7 @@ export type PanelMove =
   | { do: "make"; then: "made" | "share" }
   | { do: "madeIt"; pageId: string; recipe: PageRecipe }
   | { do: "failed" }
+  | { do: "edited" }
   | { do: "personalize" }
   | { do: "share" }
   | { do: "sharing"; sharing: Sharing };
@@ -98,7 +105,8 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
         made: { pageId: move.pageId, recipe: move.recipe },
       };
     case "failed":
-      return { ...state, step: "failed" };
+    case "edited":
+      return { ...state, step: move.do };
     case "personalize":
       return { ...state, step: "personalize" };
     case "share":
@@ -108,19 +116,37 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
   }
 }
 
-/** The made page the recipe on screen draws; null when it is not made (yet, or as it is set now). */
-export function madeAsShown(state: PanelState): { pageId: string } | null {
-  const { made } = state;
-  return made && recipeKey(made.recipe) === recipeKey(currentRecipe(state))
-    ? made
-    : null;
+/** A page made from the document, as the pod reads it (`documents.madePages`). */
+export type MadePage = Out["documents"]["madePages"]["pages"][number];
+
+/**
+ * The page the recipe on screen makes or renews: the one made here, else the
+ * person's own of the same type and template, made any day. Its settings may
+ * be older than the ones on screen (`isAsShown`); it is still the page people
+ * open, public or not.
+ */
+export function pageOnScreen(
+  state: PanelState,
+  pages: readonly MadePage[] | null
+): { pageId: string; recipe: PageRecipe } | null {
+  const { type, template } = currentRecipe(state);
+  const same = (p: { recipe: PageRecipe }) =>
+    p.recipe.type === type && p.recipe.template === template;
+  if (state.made && same(state.made)) return state.made;
+  return pages?.find((p) => p.mine && same(p)) ?? null;
 }
 
-export interface MyTemplate {
-  id: string;
-  name: string;
-  recipe: PageRecipe;
+/** The page is drawn with exactly the settings on screen. */
+export function isAsShown(
+  page: { recipe: PageRecipe },
+  state: PanelState
+): boolean {
+  return recipeKey(page.recipe) === recipeKey(currentRecipe(state));
 }
+
+/** One of the person's own templates, as the pod keeps it. */
+export type MyTemplate =
+  Out["preferences"]["pageTemplates"]["templates"][number];
 
 /** The person's own template the recipe on screen IS, if any. */
 export function myTemplateShown(
@@ -131,19 +157,21 @@ export function myTemplateShown(
   return mine.find((m) => recipeKey(m.recipe) === key) ?? null;
 }
 
-export type Audience = "nobody" | "space" | "owner" | "anyone";
+export type Audience = "unread" | "nobody" | "space" | "owner" | "anyone";
 
 /**
- * Who can see it now. `sure: false` = whether a public copy exists is not
- * known (still read, or the read failed, or this person may not ask): the
- * line then says so, never "only" the people it names.
+ * Who can see it now. "Nobody" only once the pod said no such page exists: a
+ * read that is not back, or failed, is `unread`. `sure: false` = whether a
+ * public copy exists is not known (still read, the read failed, or this person
+ * may not ask): the line then says so, never "only" the people it names.
  */
 export function whoSees(input: {
-  /** What is shared exists (a page not made yet is seen by nobody). */
-  exists: boolean;
+  /** What is shared exists; `null` = not known yet. */
+  exists: boolean | null;
   inSpace: boolean;
   publicCopy: PublicSectionView["kind"] | null;
 }): { audience: Audience; sure: boolean } {
+  if (input.exists === null) return { audience: "unread", sure: true };
   if (!input.exists) return { audience: "nobody", sure: true };
   const live =
     input.publicCopy === "live" || input.publicCopy === "confirmStop";

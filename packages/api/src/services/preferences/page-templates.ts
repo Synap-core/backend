@@ -20,20 +20,30 @@ export interface SavedPageTemplate {
 export const PAGE_TEMPLATES_MAX = 24;
 const KEY = "pageTemplates";
 
-/** The kept templates; one whose recipe no longer reads is left out. */
-function templatesIn(uiPreferences: unknown): SavedPageTemplate[] {
+/**
+ * What is stored: the templates this pod reads, and the rows it does not (a
+ * recipe written by a newer pod, or a setting since removed). Those are not
+ * offered, and never dropped by an edit of the others.
+ */
+function storedIn(uiPreferences: unknown): {
+  templates: SavedPageTemplate[];
+  unread: unknown[];
+} {
   const raw = (uiPreferences as Record<string, unknown> | null | undefined)?.[
     KEY
   ];
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((row: Partial<SavedPageTemplate> | null) => {
-    const parsed = parseRecipe(row?.recipe);
-    return parsed.ok &&
-      typeof row?.id === "string" &&
-      typeof row.name === "string"
-      ? [{ id: row.id, name: row.name, recipe: parsed.recipe }]
-      : [];
-  });
+  const templates: SavedPageTemplate[] = [];
+  const unread: unknown[] = [];
+  for (const row of Array.isArray(raw) ? raw : []) {
+    const { id, name, recipe } = (row ?? {}) as Record<string, unknown>;
+    const parsed = parseRecipe(recipe);
+    if (parsed.ok && typeof id === "string" && typeof name === "string") {
+      templates.push({ id, name, recipe: parsed.recipe });
+    } else {
+      unread.push(row);
+    }
+  }
+  return { templates, unread };
 }
 
 export async function readPageTemplates(
@@ -43,10 +53,14 @@ export async function readPageTemplates(
     where: eq(userPreferences.userId, userId),
     columns: { uiPreferences: true },
   });
-  return templatesIn(row?.uiPreferences);
+  return storedIn(row?.uiPreferences).templates;
 }
 
-/** Read, edit and save under one row lock: two tabs never lose a template. */
+/**
+ * Read, edit and save under one row lock, its own key only: two edits here
+ * never lose a template. (Doors that rewrite the whole of `uiPreferences` from
+ * an earlier read, such as `updateReview`, still can, as for every key.)
+ */
 export async function editPageTemplates(
   userId: string,
   edit: (templates: SavedPageTemplate[]) => SavedPageTemplate[]
@@ -61,11 +75,12 @@ export async function editPageTemplates(
       .from(userPreferences)
       .where(eq(userPreferences.userId, userId))
       .for("update");
-    const templates = edit(templatesIn(row?.ui));
+    const stored = storedIn(row?.ui);
+    const templates = edit(stored.templates);
     await tx
       .update(userPreferences)
       .set({
-        uiPreferences: drizzleSql`jsonb_set(coalesce(${userPreferences.uiPreferences}, '{}'::jsonb), ${`{${KEY}}`}::text[], ${JSON.stringify(templates)}::jsonb)`,
+        uiPreferences: drizzleSql`jsonb_set(coalesce(${userPreferences.uiPreferences}, '{}'::jsonb), ${`{${KEY}}`}::text[], ${JSON.stringify([...templates, ...stored.unread])}::jsonb)`,
         updatedAt: new Date(),
       })
       .where(eq(userPreferences.userId, userId));

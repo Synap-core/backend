@@ -24,8 +24,11 @@ export {
 } from "./recipe.js";
 export {
   PAGE_VARIABLES,
+  countSpeakerNotes,
+  isPageLanguage,
   pageDate,
   renderPage,
+  type PageLanguage,
   type PageVariables,
   type RenderPageInput,
 } from "./render.js";

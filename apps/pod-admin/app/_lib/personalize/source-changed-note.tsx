@@ -44,7 +44,22 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
   const info = read.data;
   if (!info || !info.madeFrom) return null;
 
-  const { source, changed } = info;
+  const { source, changed, madeFrom } = info;
+  // The page was changed by hand since: replacing that is the person's to say.
+  const edited = make.error?.data?.code === "CONFLICT";
+  const regenerate = (replaceEdits: boolean) =>
+    make.mutate(
+      {
+        documentId: madeFrom.documentId,
+        ...madeFrom.recipe,
+        lang: madeFrom.lang,
+        replaceEdits,
+      },
+      {
+        onSuccess: () =>
+          addToast({ title: t("source.regenerated"), color: "default" }),
+      }
+    );
   return (
     <p className="type-meta flex flex-wrap items-center gap-x-2 gap-y-1 text-foreground/65">
       {source ? (
@@ -62,30 +77,24 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
       )}
       {changed && source && (
         <>
-          <span>{t("source.changed")}</span>
+          <span role={edited ? "alert" : undefined}>
+            {t(edited ? "edited.line" : "source.changed")}
+          </span>
           <Button
             size="sm"
             variant="light"
             isLoading={make.isPending}
-            onPress={() =>
-              make.mutate(
-                {
-                  documentId: info.madeFrom!.documentId,
-                  ...info.madeFrom!.recipe,
-                },
-                {
-                  onSuccess: () =>
-                    addToast({
-                      title: t("source.regenerated"),
-                      color: "default",
-                    }),
-                }
-              )
-            }
+            onPress={() => regenerate(edited)}
           >
-            {make.isPending ? t("source.regenerating") : t("source.regenerate")}
+            {t(
+              make.isPending
+                ? "source.regenerating"
+                : edited
+                  ? "edited.replace"
+                  : "source.regenerate"
+            )}
           </Button>
-          {make.isError && (
+          {make.isError && !edited && (
             <span role="alert" className="text-danger">
               {t("failed.line")}
             </span>

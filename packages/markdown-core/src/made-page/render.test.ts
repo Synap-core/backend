@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   PAGE_TYPES,
   defaultRecipe,
@@ -9,7 +9,13 @@ import {
   type PageRecipe,
   type PageType,
 } from "./recipe.js";
-import { esc, pageDate, renderPage, safeHref } from "./render.js";
+import {
+  countSpeakerNotes,
+  esc,
+  pageDate,
+  renderPage,
+  safeHref,
+} from "./render.js";
 
 const DOC = [
   "# Launch plan",
@@ -66,8 +72,20 @@ const styleOf = (html: string) =>
   /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
 
 describe("renderPage", () => {
-  it.each(RECIPES)("%s: same input, same bytes", (_, r) => {
-    expect(render(r)).toBe(render(r));
+  it.each(RECIPES)("%s: same input, same bytes, whenever drawn", (_, r) => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, "random");
+    try {
+      vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+      random.mockReturnValue(0.1);
+      const before = render(r);
+      vi.setSystemTime(new Date("2027-06-15T12:34:56Z"));
+      random.mockReturnValue(0.9);
+      expect(render(r)).toBe(before);
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it.each(RECIPES)(
@@ -294,5 +312,102 @@ describe("the variables", () => {
     expect(html).toContain("By {{owner}}");
     expect(html).not.toContain('class="byline"');
     expect(pageDate("not a date")).toBeNull();
+  });
+});
+
+describe("a report built from section blocks", () => {
+  const REPORT = `# Workspace report
+
+Opening.
+
+::::synap-section{agent="analyst" round="analyze"}
+## Half the open tasks are blocked
+
+Twelve open tasks.
+
+## And why
+
+Nobody owns them.
+::::
+
+Between the blocks.
+
+::::synap-section{agent="analyst" round="relate"}
+No heading here.
+::::
+
+## By hand
+
+Written after.`;
+  const headings = (html: string) =>
+    [...html.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map((m) => m[1]);
+  const WORDS = [
+    "Opening.",
+    "Twelve open tasks.",
+    "Nobody owns them.",
+    "Between the blocks.",
+    "No heading here.",
+    "Written after.",
+  ];
+  const NAMES = [
+    "Half the open tasks are blocked",
+    "And why",
+    "Relate · analyst",
+    "By hand",
+  ];
+
+  it("slides: one per section and per heading, and the text between them", () => {
+    const html = render(recipeOfLook("slides")!, REPORT);
+    expect(html.match(/data-slide\b/g)).toHaveLength(6);
+    expect(headings(html)).toEqual(NAMES);
+  });
+
+  it("a report: each is a numbered part, named in the contents", () => {
+    const html = render(recipeOfLook("report")!, REPORT);
+    expect(headings(html)).toEqual(NAMES);
+    expect(html.match(/class="part"/g)).toHaveLength(4);
+    for (const name of NAMES) expect(html).toContain(`">${name}</a></li>`);
+  });
+
+  it.each(RECIPES)("%s: leaves no text out", (_, r) => {
+    const html = render(r, REPORT);
+    for (const words of WORDS) expect(html.split(words)).toHaveLength(2);
+  });
+
+  it("a deck with no heading and no section is cut at each break; a page keeps the rule", () => {
+    const text = "One.\n\n---\n\nTwo.\n";
+    const slides = render(recipeOfLook("slides")!, text);
+    expect(slides.match(/data-slide\b/g)).toHaveLength(2);
+    expect(render(recipeOfLook("page")!, text)).toContain("<p>One.</p><hr>");
+  });
+});
+
+describe("speaker notes", () => {
+  it('"Note:" is prose and stays on the slide; only "Notes:" leaves it, and is counted', () => {
+    const text =
+      "Notes: greet.\n\n## A\n\nNote: read this.\n\nNotes : slowly.\n\nNoteside: no.\n";
+    const html = render(recipeOfLook("slides")!, text);
+    expect(html).toContain("Note: read this.");
+    expect(html).toContain("Noteside: no.");
+    expect(html).not.toContain("greet");
+    expect(html).not.toContain("slowly");
+    expect(countSpeakerNotes(text)).toBe(2);
+  });
+});
+
+describe("the language", () => {
+  it("draws the template's own words and the date in it", () => {
+    const html = renderPage({
+      title: "Plan",
+      markdown: "## Un\n\na\n\n## Deux\n\nb\n",
+      recipe: recipe("page", "report", { cover: "byline", contents: true }),
+      variables: VARIABLES,
+      lang: "fr",
+    });
+    expect(html).toContain('<html lang="fr">');
+    expect(html).toContain('<p class="eyebrow">Rapport</p>');
+    expect(html).toContain("<p>Sommaire</p>");
+    expect(html).toContain("26 déc. 2026");
+    expect(html).not.toMatch(/Report|Contents/);
   });
 });

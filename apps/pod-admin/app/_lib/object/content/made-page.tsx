@@ -16,6 +16,7 @@
 import { useMemo } from "react";
 import {
   renderPage,
+  type PageLanguage,
   type PageRecipe,
   type PageType,
   type PageVariables,
@@ -26,11 +27,13 @@ import { HtmlFrame } from "./html-frame";
 export {
   PAGE_TYPES,
   PAGE_VARIABLES,
+  countSpeakerNotes,
   defaultRecipe,
   pageDate,
   recipeKey,
   settingsOf,
   templatesOf,
+  type PageLanguage,
   type PageRecipe,
   type PageSettingField,
   type PageTemplate,
@@ -48,6 +51,7 @@ export function MadePagePreview({
   markdown,
   variables,
   recipe,
+  lang,
   label,
 }: {
   /** The source document: its project's brand is the page's. */
@@ -58,12 +62,13 @@ export function MadePagePreview({
   markdown: string;
   variables: PageVariables;
   recipe: PageRecipe;
+  lang: PageLanguage;
   /** What the picture shows, in words. */
   label: string;
 }) {
   const html = useMemo(
-    () => renderPage({ title, markdown, recipe, variables }),
-    [title, markdown, recipe, variables]
+    () => renderPage({ title, markdown, recipe, variables, lang }),
+    [title, markdown, recipe, variables, lang]
   );
   const scale = SCALE[recipe.type];
   const size = `${100 / scale}%`;

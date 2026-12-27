@@ -214,6 +214,8 @@ describe("documents.makePage", () => {
           contents: false,
         },
       },
+      lang: "en",
+      pageRevision: 1,
     });
     const body = h.blobs.get(page.storage_key)!;
     expect(body).toContain("<h1>Launch plan</h1>");
@@ -308,6 +310,43 @@ describe("documents.makePage", () => {
     });
   });
 
+  it("a page changed by hand is not replaced until the caller says so", async () => {
+    const src = await seedDocument({ title: "Hand", body: "# Hand\n\nx\n" });
+    const again = (extra: Record<string, unknown> = {}) =>
+      caller().makePage({ documentId: src.id, ...REPORT, ...extra });
+    const { pageId } = await again();
+    // Made again untouched: no question, twice (the stamp moves with it).
+    expect((await again()).outcome).toBe("regenerated");
+    expect((await again()).outcome).toBe("regenerated");
+    const made = await pageRow(pageId);
+    const key = made.storage_key;
+    h.blobs.set(key, "<!doctype html><p>my words</p>");
+    await q(
+      `update documents set content_revision = content_revision + 1 where id = $1`,
+      [pageId]
+    );
+    await expect(again()).rejects.toMatchObject({ code: "CONFLICT" });
+    const kept = await pageRow(pageId);
+    expect(h.blobs.get(kept.storage_key)).toContain("my words");
+    expect(kept.metadata).toEqual(made.metadata);
+    expect((await again({ replaceEdits: true })).outcome).toBe("regenerated");
+    expect((await again()).outcome).toBe("regenerated");
+  });
+
+  it("draws the template's words in the language asked, and makes it again in it", async () => {
+    const src = await seedDocument({ title: "Fr", body: "# Fr\n\nx\n" });
+    const { pageId } = await caller().makePage({
+      documentId: src.id,
+      ...REPORT,
+      lang: "fr",
+    });
+    const page = await pageRow(pageId);
+    expect(h.blobs.get(page.storage_key)).toContain(">Rapport<");
+    expect(await caller().pageSource({ documentId: pageId })).toMatchObject({
+      madeFrom: { lang: "fr" },
+    });
+  });
+
   it("names who wrote the document and when, as the panel's preview does", async () => {
     const src = await seedDocument({ title: "By", body: "By {{owner}}\n" });
     // No name set: nobody is named, never a stand-in or an address.
@@ -376,13 +415,71 @@ describe("documents.makePage", () => {
   });
 });
 
+describe("documents.madePages", () => {
+  const publish = (pageId: string, over: { state?: string } = {}) =>
+    q(
+      `insert into resource_shares (id, resource_type, resource_id, audience, state, published_at, token_hash, visibility, created_by, created_at, updated_at)
+       values ($1,'document',$2,'public',$3,now(),$4,'public',$5,now(),now())`,
+      [randomUUID(), pageId, over.state ?? "published", `h-${pageId}`, USER]
+    );
+
+  it("says which pages exist and which anyone can open, whoever asks later", async () => {
+    const src = await seedDocument({ title: "Pub", body: "# Pub\n\nx\n" });
+    const other = await seedDocument({ title: "Else", body: "# E\n\nx\n" });
+    await caller().makePage({ documentId: other.id, ...REPORT });
+    const live = await caller().makePage({ documentId: src.id, ...REPORT });
+    const off = await caller().makePage({ documentId: src.id, ...BLANK });
+    await publish(live.pageId);
+    await publish(off.pageId, { state: "draft" });
+    const { pages, truncated } = await caller().madePages({
+      documentId: src.id,
+    });
+    expect(truncated).toBe(false);
+    expect(
+      Object.fromEntries(pages.map((p) => [p.pageId, [p.public, p.mine]]))
+    ).toEqual({ [live.pageId]: ["live", true], [off.pageId]: ["off", true] });
+    expect(pages.find((p) => p.pageId === live.pageId)!.recipe).toMatchObject(
+      REPORT
+    );
+  });
+
+  it("a member who may only read is told nothing about a colleague's page, never that it is not public", async () => {
+    const src = await seedDocument({ title: "Ro", body: "# Ro\n\nx\n" });
+    const { pageId } = await caller().makePage({
+      documentId: src.id,
+      ...REPORT,
+    });
+    await publish(pageId);
+    const viewer = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      viewer,
+      `${viewer}@x.test`,
+    ]);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'viewer')`,
+      [randomUUID(), WS, viewer]
+    );
+    const { pages } = await caller({ userId: viewer }).madePages({
+      documentId: src.id,
+    });
+    expect(pages).toMatchObject([{ pageId, mine: false, public: "unknown" }]);
+  });
+
+  it("a document the caller cannot read answers nothing", async () => {
+    const src = await seedDocument({ title: "No", body: "x" });
+    await expect(
+      caller({ userId: randomUUID() }).madePages({ documentId: src.id })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
 describe("documents.pageSource", () => {
   it("says the source changed only once its revision moved past the stamp", async () => {
     const src = await seedDocument({ title: "Src", body: "# Src\n\nv1\n" });
     const made = await caller().makePage({ documentId: src.id, ...BLANK });
     const fresh = await caller().pageSource({ documentId: made.pageId });
     expect(fresh).toMatchObject({
-      madeFrom: { documentId: src.id, revision: 1, recipe: BLANK },
+      madeFrom: { documentId: src.id, revision: 1, recipe: BLANK, lang: "en" },
       source: { id: src.id, title: "Src", revision: 1 },
       changed: false,
     });

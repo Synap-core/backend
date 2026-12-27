@@ -4,7 +4,9 @@
  * `personalize-model.test.ts`.
  */
 import type { TFunction } from "@synap-core/types/i18n";
+import { useConsoleLocale } from "../../../lib/i18n/locale-provider";
 import type {
+  PageLanguage,
   PageSettingField,
   PageTemplate,
   PageType,
@@ -18,6 +20,11 @@ export const typeWord = (t: PanelT, type: PageType): string =>
 
 export const templateWord = (t: PanelT, template: PageTemplate): string =>
   t(`template.${template}`);
+
+/** The language a page is made in: the console's, where a template has it. */
+export function usePageLanguage(): PageLanguage {
+  return useConsoleLocale() === "fr" ? "fr" : "en";
+}
 
 type SettingWord = Extract<PersonalizeKey, `setting.${string}`>;
 

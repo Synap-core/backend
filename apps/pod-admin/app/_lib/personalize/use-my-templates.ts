@@ -41,8 +41,15 @@ export function useMyTemplates(): MyTemplates {
         );
         addToast({ title: t("mine.saved", { name }), color: "success" });
         return true;
-      } catch {
-        addToast({ title: t("mine.failed"), color: "danger" });
+      } catch (err) {
+        // The one refusal with a next step: they are at the most they can keep.
+        const full =
+          (err as { data?: { code?: string } | null }).data?.code ===
+          "PRECONDITION_FAILED";
+        addToast({
+          title: t(full ? "mine.full" : "mine.failed"),
+          color: "danger",
+        });
         return false;
       }
     },

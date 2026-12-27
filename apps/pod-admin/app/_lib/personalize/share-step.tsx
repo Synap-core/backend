@@ -1,12 +1,18 @@
 "use client";
 
 /**
- * Share, inside the Page panel: what is shared (the page made here, or the
- * document as it is), who can see it now, then Share's own sections
- * (`ShareSections`, the ones the Share popover draws elsewhere).
+ * Share, inside the Page panel: what is shared (the page, or the document as
+ * it is), who can see it now, then Share's own sections (`ShareSections`, the
+ * ones the Share popover draws elsewhere).
  *
- * A page not made yet, or not with the settings on screen, is made from here
- * first: opening Share alone never makes one.
+ * Which pages exist, and which are public, is the POD's answer
+ * (`documents.madePages`), never what this browser remembers: a page published
+ * last week is still public after a reload, or once a setting moved, and its
+ * Stop sharing is here. Pages of another template, or made by someone else,
+ * that anyone can open are named with a door to each.
+ *
+ * A page not made yet is made from here first: opening Share alone never makes
+ * one.
  *
  * SEAM: sharing a made page with ONE person by email is the exposure lane's
  * (pod document e586ce36, a `person` audience whose invited reader sees the
@@ -15,8 +21,11 @@
  */
 
 import { useEffect, useRef } from "react";
+import Link from "next/link";
 import { Radio, RadioGroup } from "@heroui/react";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import type { PageRecipe } from "../object/content/made-page";
 import {
   ShareLiveRegion,
   ShareSections,
@@ -26,12 +35,25 @@ import {
 } from "../object/share/share-menu";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import {
-  madeAsShown,
+  isAsShown,
   whoSees,
+  type MadePage,
   type PanelMove,
   type PanelState,
 } from "./personalize-model";
 import { SourceChangedNote } from "./source-changed-note";
+import { templateWord, typeWord } from "./words";
+
+/** The pages made from the document, as the panel read them. */
+export interface MadePagesRead {
+  /** Null while read, or when the read failed. */
+  pages: readonly MadePage[] | null;
+  failed: boolean;
+  retry: () => void;
+}
+
+/** Other public pages named before "and N more". */
+const OTHERS_SHOWN = 5;
 
 export function ShareStep({
   state,
@@ -40,7 +62,9 @@ export function ShareStep({
   workspaceId,
   spaceName,
   documentShare,
+  page,
   pageShare,
+  made,
 }: {
   state: PanelState;
   onMove: (move: PanelMove) => void;
@@ -49,19 +73,21 @@ export function ShareStep({
   workspaceId: string | null;
   spaceName: string | null;
   documentShare: ShareState;
-  /** The Share state of the page made here (`madeAsShown`). */
+  /** The page the recipe on screen makes (`pageOnScreen`), and its Share state. */
+  page: { pageId: string; recipe: PageRecipe } | null;
   pageShare: ShareState;
+  made: MadePagesRead;
 }) {
   const t = useT(PERSONALIZE_CATALOGS);
   const { sharing } = state;
-  const made = madeAsShown(state);
   const share = sharing === "page" ? pageShare : documentShare;
-  const exists = sharing === "document" || made !== null;
+  const exists =
+    sharing === "document" || page !== null ? true : made.pages ? false : null;
 
   // The sections ask the pod only once they show, and again for another page.
   const latest = useRef(share);
   latest.current = share;
-  const pageId = made?.pageId ?? null;
+  const pageId = page?.pageId ?? null;
   useEffect(() => {
     if (exists) openShare(latest.current);
   }, [exists, sharing, pageId]);
@@ -75,6 +101,9 @@ export function ShareStep({
     audience === "space" && spaceName
       ? t("share.who.spaceNamed", { space: spaceName })
       : t(`share.who.${audience}`);
+  const named =
+    page?.recipe.settings.byline === true ||
+    page?.recipe.settings.cover === "byline";
   return (
     <>
       <RadioGroup
@@ -98,20 +127,37 @@ export function ShareStep({
           {sure ? who : t("share.who.unsure", { who })}
         </span>
       </p>
+      {made.failed && (
+        <ResourceRowError
+          compact
+          message={t("share.pages.failed")}
+          onRetry={made.retry}
+        />
+      )}
       {sharing === "document" ? (
         <ShareSections
           link={currentShareLink(`/open/document/${documentId}`)}
           audience="document"
           share={documentShare}
         />
-      ) : made ? (
+      ) : page ? (
         <>
-          <SourceChangedNote pageId={made.pageId} />
+          {!isAsShown(page, state) && (
+            <p className="type-caption text-foreground/70">
+              {t("share.older")}
+            </p>
+          )}
+          <SourceChangedNote pageId={page.pageId} />
           <ShareLiveRegion share={pageShare} />
           <ShareSections
-            link={currentShareLink(`/open/document/${made.pageId}`)}
+            link={currentShareLink(`/open/document/${page.pageId}`)}
             audience="page"
             share={pageShare}
+            publicNote={
+              <p className="type-meta pt-2 text-foreground/65">
+                {t(named ? "share.named.on" : "share.named.off")}
+              </p>
+            }
           />
           <p className="type-meta text-foreground/65">
             {t("share.person.later")}
@@ -120,6 +166,50 @@ export function ShareStep({
       ) : (
         <p className="type-caption text-foreground/70">{t("share.notMade")}</p>
       )}
+      <OtherPublicPages pages={made.pages ?? []} except={pageId} />
     </>
+  );
+}
+
+/** Every other page of this document anyone can open: a door to each, where it is stopped. */
+function OtherPublicPages({
+  pages,
+  except,
+}: {
+  pages: readonly MadePage[];
+  except: string | null;
+}) {
+  const t = useT(PERSONALIZE_CATALOGS);
+  const others = pages.filter((p) => p.pageId !== except);
+  const live = others.filter((p) => p.public === "live");
+  const unknown = others.some((p) => p.public === "unknown");
+  if (live.length === 0 && !unknown) return null;
+  return (
+    <div className="type-meta flex flex-col gap-1 border-t border-foreground/[0.06] pt-4 text-foreground/65">
+      {live.length > 0 && (
+        <>
+          <span>{t("share.others")}</span>
+          <ul className="flex flex-col gap-1" data-other-public-pages="">
+            {live.slice(0, OTHERS_SHOWN).map((p) => (
+              <li key={p.pageId}>
+                <Link
+                  href={`/open/document/${p.pageId}`}
+                  className="text-foreground underline-offset-2 hover:underline"
+                >
+                  {typeWord(t, p.recipe.type)} ·{" "}
+                  {templateWord(t, p.recipe.template)}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {live.length > OTHERS_SHOWN && (
+            <span>
+              {t("share.others.more", { n: live.length - OTHERS_SHOWN })}
+            </span>
+          )}
+        </>
+      )}
+      {unknown && <span>{t("share.others.unknown")}</span>}
+    </div>
   );
 }

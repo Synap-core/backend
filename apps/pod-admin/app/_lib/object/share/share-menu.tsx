@@ -230,11 +230,14 @@ export function ShareSections({
   link,
   audience,
   share,
+  publicNote,
 }: {
   link: string;
   /** What the link opens, for the audience line. */
   audience: "document" | "page";
   share: ShareState;
+  /** What a public copy would show that its owner should know, beside Publish. */
+  publicNote?: ReactNode;
 }) {
   const t = exportT();
   const linkHeadingId = useId();
@@ -285,6 +288,7 @@ export function ShareSections({
       {share.publicCopy && (
         <div className="border-t border-foreground/[0.06] pt-4">
           <PublicSection copy={share.publicCopy} />
+          {publicNote}
         </div>
       )}
       {download && (
@@ -388,15 +392,18 @@ export function ShareMenuView({
  */
 export function ShareMenu({
   documentId,
+  madePage = false,
   path,
   audience = documentId && !path ? "document" : "page",
 }: {
   documentId?: string | null;
+  /** The document is a page made from another one (`WithShare`). */
+  madePage?: boolean;
   path?: string | null;
   audience?: "document" | "page";
 }) {
   return (
-    <WithShare documentId={documentId ?? null}>
+    <WithShare documentId={documentId ?? null} madePage={madePage}>
       {(share) => (
         <>
           <ShareLiveRegion share={share} />

@@ -10,10 +10,12 @@ import { PERSONALIZE_CATALOGS, en } from "./copy";
 import {
   PANEL_START,
   currentRecipe,
-  madeAsShown,
+  isAsShown,
   myTemplateShown,
+  pageOnScreen,
   panelMove,
   whoSees,
+  type MadePage,
   type PanelMove,
   type PanelState,
 } from "./personalize-model";
@@ -59,7 +61,7 @@ describe("making", () => {
         { do: "madeIt", pageId: "p1", recipe },
       ]);
       expect(s.step).toBe(then);
-      expect(madeAsShown(s)?.pageId).toBe("p1");
+      expect(pageOnScreen(s, null)?.pageId).toBe("p1");
     }
   });
 
@@ -74,19 +76,42 @@ describe("making", () => {
     expect(s.made?.pageId).toBe("p1");
   });
 
-  it("a setting moved after it was made: what is on screen is not made", () => {
-    const made = run([
-      { do: "make", then: "made" },
-      { do: "madeIt", pageId: "p1", recipe },
-    ]);
-    const moved = run([{ do: "setting", key: "cover", value: "none" }], made);
-    expect(madeAsShown(moved)).toBeNull();
-    // Moved back: it is the page made before again.
+  it("a page changed by hand asks first, and keeps where the make leads", () => {
+    const s = run([{ do: "make", then: "share" }, { do: "edited" }]);
+    expect(s).toMatchObject({ step: "edited", then: "share" });
+  });
+});
+
+describe("the page on screen", () => {
+  const recipe = defaultRecipe("page");
+  const older = {
+    ...recipe,
+    settings: { ...recipe.settings, width: "wide" },
+  };
+  const page = (over: Partial<MadePage>): MadePage => ({
+    pageId: "p9",
+    recipe: older,
+    mine: true,
+    public: "live",
+    ...over,
+  });
+
+  it("is the one the pod holds, though this browser never made it, and says its settings are older", () => {
+    const shown = pageOnScreen(PANEL_START, [page({})])!;
+    expect(shown.pageId).toBe("p9");
+    expect(isAsShown(shown, PANEL_START)).toBe(false);
+    const back = run([{ do: "setting", key: "width", value: "wide" }]);
+    expect(isAsShown(shown, back)).toBe(true);
+  });
+
+  it("is never someone else's page, nor another template's", () => {
+    expect(pageOnScreen(PANEL_START, [page({ mine: false })])).toBeNull();
     expect(
-      madeAsShown(run([{ do: "setting", key: "cover", value: "title" }], moved))
-        ?.pageId
-    ).toBe("p1");
-    expect(madeAsShown(run([{ do: "type", type: "pdf" }], made))).toBeNull();
+      pageOnScreen(PANEL_START, [
+        page({ recipe: { ...recipe, template: "update" } }),
+      ])
+    ).toBeNull();
+    expect(pageOnScreen(PANEL_START, null)).toBeNull();
   });
 });
 
@@ -104,8 +129,9 @@ describe("who can see it now", () => {
     over: Partial<Parameters<typeof whoSees>[0]> = {}
   ) => whoSees({ exists: true, inSpace: true, publicCopy, ...over });
 
-  it("nobody, before it is made", () => {
+  it("nobody only once the pod said there is no page; before that, not checked", () => {
     expect(see(null, { exists: false }).audience).toBe("nobody");
+    expect(see(null, { exists: null }).audience).toBe("unread");
   });
 
   it("anyone, while a public copy is live, even while Stop is asked", () => {

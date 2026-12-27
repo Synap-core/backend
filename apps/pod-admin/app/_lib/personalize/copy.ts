@@ -60,6 +60,8 @@ export const en = {
   "preview.label": "Preview: {type}, {template}",
   "preview.loading": "Reading the document…",
   "preview.failed": "Couldn’t read the document, so there is no preview.",
+  "preview.notesLeftOut":
+    "{n, plural, one {A paragraph that starts with “Notes:” is} other {{n} paragraphs that start with “Notes:” are}} left off the slides. Turn on Speaker notes to show them.",
   "variables.label": "From the document",
   "mine.save": "Save as my template",
   "mine.name": "Template name",
@@ -68,7 +70,9 @@ export const en = {
   "mine.remove": "Remove my template “{name}”",
   "mine.removed": "Template removed",
   "mine.removeFailed": "The template couldn’t be removed.",
-  "mine.unread": "Couldn’t read your own templates.",
+  "mine.full": "You keep as many templates as you can. Remove one first.",
+  "mine.use": "My template: {name}",
+  "mine.unread": "Couldn’t read your own templates. Try again",
   "mine.cancel": "Cancel",
   ask: "Ask AI",
   "ask.copied": "Request copied. Paste it to your AI.",
@@ -83,7 +87,13 @@ export const en = {
   "failed.line": "The page couldn’t be made. Nothing was changed.",
   "failed.refused": "You can’t make a page in this document’s space.",
   "failed.back": "Back to settings",
+  "edited.title": "This page was changed by hand",
+  "edited.line":
+    "It was changed since it was made. Making it again replaces those changes; the earlier version stays in its history.",
+  "edited.replace": "Replace the changes",
   "made.title": "Saved",
+  "made.pdf":
+    "It is laid out for paper. Make the PDF file from Share, under Download a copy.",
   "made.edit": "Edit settings",
   "share.title": "Share",
   "share.what": "What to share",
@@ -92,6 +102,7 @@ export const en = {
   "share.what.pdf": "The PDF",
   "share.what.document": "The document as it is",
   "share.who": "Who can see it now",
+  "share.who.unread": "Not checked yet",
   "share.who.nobody": "Nobody: it isn’t made yet",
   "share.who.space": "People in its space",
   "share.who.spaceNamed": "People in {space}",
@@ -100,6 +111,17 @@ export const en = {
   "share.who.unsure": "{who}. Not checked: a public copy.",
   "share.notMade": "Make it with these settings to share it.",
   "share.make": "Make it",
+  "share.makeAgain": "Make it again",
+  "share.older":
+    "This is the page as you made it before. The settings you see now are not in it.",
+  "share.named.on": "A public copy shows the writer’s name and the date.",
+  "share.named.off":
+    "The writer’s name and the date are left out. The settings can show them.",
+  "share.pages.failed": "Couldn’t check the pages made from this document.",
+  "share.others": "Also open to anyone with the link",
+  "share.others.more": "and {n} more",
+  "share.others.unknown":
+    "Pages other people made from this document couldn’t be checked.",
   "share.person.later":
     "Sharing this with one person by email isn’t possible yet.",
   "share.back": "Back",
@@ -163,6 +185,8 @@ export const fr: Catalog<typeof en> = {
   "preview.label": "Aperçu : {type}, {template}",
   "preview.loading": "Lecture du document…",
   "preview.failed": "Impossible de lire le document : pas d’aperçu.",
+  "preview.notesLeftOut":
+    "{n, plural, one {Un paragraphe qui commence par « Notes : » n’est pas affiché} other {{n} paragraphes qui commencent par « Notes : » ne sont pas affichés}} sur les diapositives. Activez Notes de l’orateur pour les voir.",
   "variables.label": "Depuis le document",
   "mine.save": "Enregistrer comme mon modèle",
   "mine.name": "Nom du modèle",
@@ -171,7 +195,10 @@ export const fr: Catalog<typeof en> = {
   "mine.remove": "Supprimer mon modèle « {name} »",
   "mine.removed": "Modèle supprimé",
   "mine.removeFailed": "Le modèle n’a pas pu être supprimé.",
-  "mine.unread": "Impossible de lire vos modèles.",
+  "mine.full":
+    "Vous avez atteint le nombre maximal de modèles. Supprimez-en un d’abord.",
+  "mine.use": "Mon modèle : {name}",
+  "mine.unread": "Impossible de lire vos modèles. Réessayer",
   "mine.cancel": "Annuler",
   ask: "Demander à l’IA",
   "ask.copied": "Demande copiée. Collez-la à votre IA.",
@@ -187,7 +214,13 @@ export const fr: Catalog<typeof en> = {
   "failed.refused":
     "Vous ne pouvez pas créer de page dans l’espace de ce document.",
   "failed.back": "Retour aux réglages",
+  "edited.title": "Cette page a été modifiée à la main",
+  "edited.line":
+    "Elle a été modifiée depuis sa création. La créer à nouveau remplace ces modifications ; la version précédente reste dans son historique.",
+  "edited.replace": "Remplacer les modifications",
   "made.title": "Enregistré",
+  "made.pdf":
+    "La mise en page est prête pour le papier. Créez le fichier PDF depuis Partager, sous Télécharger une copie.",
   "made.edit": "Modifier les réglages",
   "share.title": "Partager",
   "share.what": "Ce que vous partagez",
@@ -196,6 +229,7 @@ export const fr: Catalog<typeof en> = {
   "share.what.pdf": "Le PDF",
   "share.what.document": "Le document tel quel",
   "share.who": "Qui peut le voir maintenant",
+  "share.who.unread": "Pas encore vérifié",
   "share.who.nobody": "Personne : rien n’est encore créé",
   "share.who.space": "Les personnes de son espace",
   "share.who.spaceNamed": "Les personnes de {space}",
@@ -204,6 +238,18 @@ export const fr: Catalog<typeof en> = {
   "share.who.unsure": "{who}. Non vérifié : une copie publique.",
   "share.notMade": "Créez-le avec ces réglages pour le partager.",
   "share.make": "Créer",
+  "share.makeAgain": "Créer à nouveau",
+  "share.older":
+    "C’est la page telle que vous l’aviez créée. Les réglages affichés n’y sont pas.",
+  "share.named.on": "Une copie publique montre le nom de l’auteur et la date.",
+  "share.named.off":
+    "Le nom de l’auteur et la date ne sont pas affichés. Les réglages permettent de les montrer.",
+  "share.pages.failed":
+    "Impossible de vérifier les pages créées à partir de ce document.",
+  "share.others": "Aussi ouvert à toute personne qui a le lien",
+  "share.others.more": "et {n} de plus",
+  "share.others.unknown":
+    "Les pages créées par d’autres à partir de ce document n’ont pas pu être vérifiées.",
   "share.person.later":
     "Le partage avec une personne par e-mail n’est pas encore possible.",
   "share.back": "Retour",

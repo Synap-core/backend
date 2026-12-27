@@ -5,6 +5,9 @@
  * drawn plain so a press is a click; the frame is replaced by what it is
  * handed, so the preview is read as the HTML it would run.
  *
+ * The popover is a double: where the focus goes inside a step is checked here,
+ * Esc and the return to the button are HeroUI's own and are not.
+ *
  * Every state is COUNTED (rule ui-composition §0.3): at most 15 controls,
  * exactly ONE filled button.
  */
@@ -32,7 +35,14 @@ type Made = { pageId: string; outcome: "created" | "regenerated" };
 const h = vi.hoisted(() => ({
   sent: [] as Record<string, unknown>[],
   /** What makePage does: answer, refuse with a code, or not answer yet. */
-  make: "ok" as "ok" | "FORBIDDEN" | "INTERNAL_SERVER_ERROR" | "waits",
+  make: "ok" as
+    "ok" | "FORBIDDEN" | "CONFLICT" | "INTERNAL_SERVER_ERROR" | "waits",
+  /** `documents.madePages`: the pages the pod holds. */
+  pages: { isError: false, list: [] as unknown[] },
+  engine: "ok",
+  body: "",
+  /** What savePageTemplate refuses with, if anything. */
+  keepRefused: null as string | null,
   source: { isError: false, data: undefined as unknown },
   refetched: 0,
   text: { isError: false } as { isError: boolean },
@@ -67,6 +77,7 @@ vi.mock("../../../lib/trpc", async () => {
         documents: {
           get: { ...nothing, fetch: async () => ({}) },
           pageSource: nothing,
+          madePages: nothing,
           list: nothing,
         },
         shares: { publicCopy: nothing },
@@ -105,6 +116,7 @@ vi.mock("../../../lib/trpc", async () => {
           useMutation: () => ({
             isPending: false,
             mutateAsync: async (input: unknown) => {
+              if (h.keepRefused) throw { data: { code: h.keepRefused } };
               h.kept.push(input);
               return { templates: [] };
             },
@@ -134,7 +146,7 @@ vi.mock("../../../lib/trpc", async () => {
                   type: documentId === PAGE ? "html" : "markdown",
                   title: "Launch plan",
                 },
-                content: "Lead words.\n\n## Goals\n\nShip it.\n",
+                content: h.body,
                 canShare: true,
               },
               format === "readable" && h.text.isError
@@ -145,7 +157,7 @@ vi.mock("../../../lib/trpc", async () => {
             query({ owner: "Camille Roy", date: "2026-12-26T10:00:00Z" }),
         },
         exportStatus: {
-          useQuery: () => query({ pdfEngine: "ok", keep: "ok" }),
+          useQuery: () => query({ pdfEngine: h.engine, keep: "ok" }),
         },
         exportPdf: {
           useMutation: () => ({
@@ -161,6 +173,10 @@ vi.mock("../../../lib/trpc", async () => {
             },
           }),
         },
+        madePages: {
+          useQuery: () =>
+            query({ pages: h.pages.list, truncated: false }, h.pages.isError),
+        },
         makePage: {
           useMutation: (opts?: { onSuccess?: (m: Made) => void }) => {
             const [error, setError] = react.useState<unknown>(null);
@@ -170,13 +186,20 @@ vi.mock("../../../lib/trpc", async () => {
               error,
               mutate: (
                 input: Record<string, unknown>,
-                o?: { onSuccess?: (m: Made) => void; onError?: () => void }
+                o?: {
+                  onSuccess?: (m: Made) => void;
+                  onError?: (e: unknown) => void;
+                }
               ) => {
                 h.sent.push(input);
                 if (h.make === "waits") return;
-                if (h.make !== "ok") {
-                  setError({ data: { code: h.make } });
-                  o?.onError?.();
+                // As the pod: said once, the changes are replaced.
+                const refuses =
+                  h.make === "CONFLICT" ? !input.replaceEdits : h.make !== "ok";
+                if (refuses) {
+                  const refusal = { data: { code: h.make } };
+                  setError(refusal);
+                  o?.onError?.(refusal);
                   return;
                 }
                 setError(null);
@@ -470,6 +493,10 @@ beforeEach(() => {
   h.source = { isError: false, data: undefined };
   h.refetched = 0;
   h.text = { isError: false };
+  h.pages = { isError: false, list: [] };
+  h.engine = "ok";
+  h.body = "Lead words.\n\n## Goals\n\nShip it.\n";
+  h.keepRefused = null;
   h.templates = { isError: false, list: [] };
   h.kept = [];
   h.removed = [];
@@ -558,13 +585,50 @@ describe("personalize", () => {
           cover: "none",
           contents: false,
         },
+        lang: "en",
+        replaceEdits: false,
       },
     ]);
   });
 
   it("names the document's facts a text may use", async () => {
     await open();
-    expect(panel().textContent).toContain("{{title}}{{owner}}{{date}}");
+    // Each with the value it stands for, so nobody has to guess it.
+    expect(
+      [...panel().querySelectorAll("p > span[title]")].map((s) => [
+        s.textContent,
+        s.getAttribute("title"),
+      ])
+    ).toEqual([
+      ["{{title}}", "Launch plan"],
+      ["{{owner}}", "Camille Roy"],
+      ["{{date}}", "26 Dec 2026"],
+    ]);
+  });
+
+  it("slides say what they leave out, until Speaker notes shows it", async () => {
+    h.body = "## Goals\n\nNote: keep this.\n\nNotes: say it slowly.\n";
+    await open();
+    expect(panel().querySelector("[data-notes-left-out]")).toBeNull();
+    await click(named("Slides", panel()));
+    expect(
+      panel().querySelector("[data-notes-left-out]")?.textContent
+    ).toContain("A paragraph that starts with “Notes:” is left off");
+    expect(preview()).toContain("Note: keep this.");
+    await click(named("Speaker notes", panel()));
+    expect(panel().querySelector("[data-notes-left-out]")).toBeNull();
+    expect(preview()).toContain("say it slowly");
+  });
+
+  it("the PDF tab says when no file can be made here, before anything is saved", async () => {
+    await open();
+    await click(named("PDF", panel()));
+    expect(panel().querySelector("[data-pdf-file]")).toBeNull();
+    h.engine = "off";
+    await click(named("Memo", panel()));
+    expect(panel().querySelector("[data-pdf-file]")?.textContent).toContain(
+      "PDFs aren’t made here"
+    );
   });
 
   it("a document that could not be read is said, with Try again", async () => {
@@ -606,32 +670,56 @@ describe("my templates", () => {
     expect(filled()).toEqual(["Share…"]);
   });
 
+  const wide = {
+    ...defaultRecipe("page"),
+    settings: { ...defaultRecipe("page").settings, width: "wide" },
+  };
+
   it("one shows with its type only, brings its settings, and can be removed", async () => {
-    const recipe = {
-      ...defaultRecipe("page"),
-      settings: { ...defaultRecipe("page").settings, width: "wide" },
-    };
     h.templates.list = [
-      { id: "m1", name: "Weekly", recipe },
+      { id: "m1", name: "Weekly", recipe: wide },
       { id: "m2", name: "Deck", recipe: defaultRecipe("slides") },
     ];
     await open();
-    expect(named("Deck", panel())).toBeUndefined();
-    await click(named("Weekly", panel()));
+    expect(named("My template: Deck")).toBeUndefined();
+    await click(named("My template: Weekly"));
     expect(select("Width").value).toBe("wide");
-    expect(
-      [...panel().querySelectorAll("[role=radio][aria-checked=true]")].map(
-        (r) => r.textContent
-      )
-    ).toEqual(["Weekly"]);
     await click(named("Remove my template “Weekly”"));
     expect(h.removed).toEqual([{ id: "m1" }]);
   });
 
-  it("a failed read is said, never drawn as none", async () => {
-    h.templates.isError = true;
+  it("24 of them, or a failed read, add no control to the panel", async () => {
+    h.templates.list = Array.from({ length: 24 }, (_, i) => ({
+      id: `m${i}`,
+      name: `T${i}`,
+      recipe: wide,
+    }));
     await open();
-    expect(panel().textContent).toContain("Couldn’t read your own templates");
+    expect(controls()).toHaveLength(15);
+    act(() => root.unmount());
+    root = createRoot(host);
+    h.templates = { isError: true, list: [] };
+    await open();
+    expect(controls()).toHaveLength(15);
+    // Said, never drawn as none.
+    await click(named("Couldn’t read your own templates. Try again"));
+    expect(h.refetched).toBeGreaterThan(0);
+  });
+
+  it("at the most they can keep: says to remove one, not that it broke", async () => {
+    h.keepRefused = "PRECONDITION_FAILED";
+    await open();
+    await click(named("Save as my template"));
+    await type(
+      panel().querySelector<HTMLInputElement>(
+        "input[aria-label='Template name']"
+      )!,
+      "One more"
+    );
+    await click(named("Save", panel()));
+    expect(h.toasts[0]).toContain("Remove one first");
+    // The name is still there to keep once one is removed.
+    expect(filled()).toEqual(["Save"]);
   });
 });
 
@@ -650,7 +738,47 @@ describe("Ask AI", () => {
   });
 });
 
+describe("the focus", () => {
+  const focused = () => document.activeElement?.textContent;
+
+  it("follows each step to its title, whose button is gone", async () => {
+    await open();
+    expect(focused()).toBe("Make a page");
+    await click(named("Save as my template"));
+    await click(named("Cancel", panel()));
+    expect(focused()).toBe("Make a page");
+    await click(named("Just save"));
+    expect(focused()).toBe("Saved");
+    await click(named("Share…"));
+    expect(focused()).toBe("Share");
+    expect(panel().contains(document.activeElement)).toBe(true);
+  });
+});
+
 describe("making", () => {
+  it("a page changed by hand is replaced only once the person says so", async () => {
+    h.make = "CONFLICT";
+    await open();
+    await click(named("Just save"));
+    expect(panel().querySelector("[role=alert]")?.textContent).toContain(
+      "replaces those changes"
+    );
+    expect(controls()).toHaveLength(3);
+    expect(filled()).toEqual(["Replace the changes"]);
+    await click(named("Replace the changes"));
+    expect(h.sent.map((s) => s.replaceEdits)).toEqual([false, true]);
+    expect(named("Edit settings")).toBeTruthy();
+  });
+
+  it("a saved PDF says it is the layout, and where its file is made", async () => {
+    await open();
+    await click(named("PDF", panel()));
+    await click(named("Just save"));
+    expect(panel().querySelector("[data-pdf-file]")?.textContent).toContain(
+      "Make the PDF file from Share"
+    );
+  });
+
   it("while it is made: only Close, and no promise of steps", async () => {
     h.make = "waits";
     await open();
@@ -775,14 +903,94 @@ describe("share, in the same panel", () => {
     expect(controls().length).toBeLessThanOrEqual(15);
   });
 
-  it("settings changed after it was made: the old page is not offered as this one", async () => {
+  const LIVE = {
+    live: true,
+    publishedAt: "2026-12-20T10:00:00Z",
+    hasToken: true,
+  };
+  const held = (over: Record<string, unknown> = {}) => ({
+    pageId: PAGE,
+    recipe: defaultRecipe("page"),
+    mine: true,
+    public: "live",
+    ...over,
+  });
+
+  it("after a reload: a page published before is said public, and can be stopped", async () => {
+    h.pages.list = [held()];
+    h.publicCopy = { ...h.publicCopy, publication: LIVE };
     await open();
-    await click(named("Just save"));
-    await click(named("Edit settings"));
+    await click(named("Share…"));
+    expect(h.sent).toEqual([]);
+    expect(who().getAttribute("data-share-who")).toBe("anyone");
+    expect(named("Stop sharing", panel())).toBeTruthy();
+    expect(h.asked.at(-1)).toBe(PAGE);
+    expect(controls().length).toBeLessThanOrEqual(15);
+  });
+
+  it("a setting moved since: still the public page, never Nobody, and it can be made again", async () => {
+    h.pages.list = [held()];
+    h.publicCopy = { ...h.publicCopy, publication: LIVE };
+    await open();
     await type(select("Cover"), "none");
     await click(named("Share…"));
-    expect(filled()).toEqual(["Make it"]);
+    expect(who().getAttribute("data-share-who")).toBe("anyone");
+    expect(panel().textContent).toContain("as you made it before");
+    expect(named("Stop sharing", panel())).toBeTruthy();
+    expect(filled()).toEqual(["Copy link"]);
+    await click(named("Make it again"));
+    expect(h.sent).toHaveLength(1);
+    expect(panel().textContent).not.toContain("as you made it before");
+  });
+
+  it("names every other public page of the document, with a door to each", async () => {
+    h.pages.list = [
+      held({ pageId: "p2", recipe: defaultRecipe("slides") }),
+      held({ pageId: "p3", mine: false }),
+      held({ pageId: "p4", mine: false, public: "off" }),
+    ];
+    await open();
+    await click(named("Share…"));
+    // This one is not made; the others are not hidden behind that.
     expect(who().getAttribute("data-share-who")).toBe("nobody");
+    expect(
+      [...panel().querySelectorAll("[data-other-public-pages] a")].map((a) => [
+        a.getAttribute("href"),
+        a.textContent,
+      ])
+    ).toEqual([
+      ["/open/document/p2", "Slides · Pitch"],
+      ["/open/document/p3", "Page · Report"],
+    ]);
+    expect(panel().textContent).not.toContain("couldn’t be checked");
+  });
+
+  it("a colleague's page the pod will not speak for is said, not passed over", async () => {
+    h.pages.list = [held({ mine: false, public: "unknown" })];
+    await open();
+    await click(named("Share…"));
+    expect(panel().textContent).toContain("couldn’t be checked");
+  });
+
+  it("the pages could not be read: never Nobody, with Try again", async () => {
+    h.pages.isError = true;
+    await open();
+    await click(named("Share…"));
+    expect(who().getAttribute("data-share-who")).toBe("unread");
+    await click(named("Try again", panel()));
+    expect(h.refetched).toBe(1);
+  });
+
+  it("beside Publish: whether the writer's name and the date are in it", async () => {
+    await open();
+    await click(named("Share…"));
+    await click(named("Make it"));
+    expect(panel().textContent).toContain("name and the date are left out");
+    await click(named("Back"));
+    await type(select("Cover"), "byline");
+    await click(named("Share…"));
+    await click(named("Make it again"));
+    expect(panel().textContent).toContain("shows the writer’s name");
   });
 });
 
@@ -791,7 +999,7 @@ describe("the note on a made page", () => {
   const made = (over: Record<string, unknown> = {}) => ({
     isError: false,
     data: {
-      madeFrom: { documentId: DOC, revision: 2, recipe },
+      madeFrom: { documentId: DOC, revision: 2, recipe, lang: "fr" },
       source: { id: DOC, title: "Launch plan", revision: 2 },
       changed: false,
       ...over,
@@ -823,7 +1031,23 @@ describe("the note on a made page", () => {
     mount(<SourceChangedNote pageId={PAGE} />);
     expect(host.textContent).toContain("changed since this page was made");
     await click(named("Regenerate"));
-    expect(h.sent).toEqual([{ documentId: DOC, ...recipe }]);
+    expect(h.sent).toEqual([
+      { documentId: DOC, ...recipe, lang: "fr", replaceEdits: false },
+    ]);
+    expect(h.toasts).toHaveLength(1);
+  });
+
+  it("a page changed by hand: Regenerate asks before it replaces that", async () => {
+    h.make = "CONFLICT";
+    h.source = made({ changed: true });
+    mount(<SourceChangedNote pageId={PAGE} />);
+    await click(named("Regenerate"));
+    expect(host.querySelector("[role=alert]")?.textContent).toContain(
+      "replaces those changes"
+    );
+    expect(h.toasts).toEqual([]);
+    await click(named("Replace the changes"));
+    expect(h.sent.map((s) => s.replaceEdits)).toEqual([false, true]);
     expect(h.toasts).toHaveLength(1);
   });
 

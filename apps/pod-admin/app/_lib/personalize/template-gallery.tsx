@@ -3,8 +3,8 @@
 /**
  * The templates of a type as small pictures, one chosen: a radio group, one
  * tab stop, the arrows move the choice (`radioKeyTarget`, the console's one
- * rule). The person's own templates follow the built-in ones, under their
- * names. A picture is a sketch of the layout, never of the document: the
+ * rule). The person's own templates are in the panel's ⋯, one list whatever
+ * their number. A picture is a sketch of the layout, never of the document: the
  * preview below shows that.
  */
 
@@ -18,11 +18,7 @@ import {
 } from "../object/content/made-page";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { PERSONALIZE_CATALOGS } from "./copy";
-import {
-  myTemplateShown,
-  type MyTemplate,
-  type PanelMove,
-} from "./personalize-model";
+import type { PanelMove } from "./personalize-model";
 import { templateWord } from "./words";
 
 /** The sketch: a title bar, then lines of these widths, in one or two columns. */
@@ -68,45 +64,21 @@ function Sketch({
 
 export function TemplateGallery({
   recipe,
-  mine,
   onMove,
 }: {
   recipe: PageRecipe;
-  mine: readonly MyTemplate[];
   onMove: (move: PanelMove) => void;
 }) {
   const t = useT(PERSONALIZE_CATALOGS);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const { type } = recipe;
-  const own = mine.filter((m) => m.recipe.type === type);
-  const shown = myTemplateShown(own, recipe);
-  const options: {
-    key: string;
-    label: string;
-    template: PageTemplate;
-    chosen: boolean;
-    move: PanelMove;
-  }[] = [
-    ...templatesOf(type).map((template) => ({
-      key: template,
-      label: templateWord(t, template),
-      template,
-      chosen: !shown && recipe.template === template,
-      move: { do: "template", template } as const,
-    })),
-    ...own.map((m) => ({
-      key: m.id,
-      label: m.name,
-      template: m.recipe.template,
-      chosen: shown?.id === m.id,
-      move: { do: "recipe", recipe: m.recipe } as const,
-    })),
-  ];
+  const options = templatesOf(type);
+  const pick = (template: PageTemplate) => onMove({ do: "template", template });
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const next = radioKeyTarget(e.key, index, options.length);
     if (next === null) return;
     e.preventDefault();
-    onMove(options[next]!.move);
+    pick(options[next]!);
     buttons.current[next]?.focus();
   };
   return (
@@ -115,27 +87,31 @@ export function TemplateGallery({
       aria-label={t("template.label")}
       className="grid grid-cols-4 gap-2"
     >
-      {options.map((o, i) => (
-        <button
-          key={o.key}
-          ref={(el) => {
-            buttons.current[i] = el;
-          }}
-          type="button"
-          role="radio"
-          aria-checked={o.chosen}
-          tabIndex={o.chosen ? 0 : -1}
-          title={o.label}
-          onClick={() => onMove(o.move)}
-          onKeyDown={(e) => onKeyDown(e, i)}
-          className={`flex min-w-0 flex-col gap-1 rounded-xl p-1.5 text-left ring-inset focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${o.chosen ? "bg-primary/10 ring-2 ring-primary" : "ring-1 ring-foreground/10 hover:bg-foreground/[0.04]"}`}
-        >
-          <Sketch type={type} template={o.template} />
-          <span className="type-meta w-full truncate text-foreground">
-            {o.label}
-          </span>
-        </button>
-      ))}
+      {options.map((template, i) => {
+        const chosen = recipe.template === template;
+        const label = templateWord(t, template);
+        return (
+          <button
+            key={template}
+            ref={(el) => {
+              buttons.current[i] = el;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={chosen}
+            tabIndex={chosen ? 0 : -1}
+            title={label}
+            onClick={() => pick(template)}
+            onKeyDown={(e) => onKeyDown(e, i)}
+            className={`flex min-w-0 flex-col gap-1 rounded-xl p-1.5 text-left ring-inset focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${chosen ? "bg-primary/10 ring-2 ring-primary" : "ring-1 ring-foreground/10 hover:bg-foreground/[0.04]"}`}
+          >
+            <Sketch type={type} template={template} />
+            <span className="type-meta w-full truncate text-foreground">
+              {label}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
