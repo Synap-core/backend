@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   pending: 0,
   held: [] as Array<Record<string, unknown>>,
   sent: [] as Array<Record<string, unknown>>,
+  sendFails: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -44,6 +45,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/events", () => ({
   getBoss: () => ({
     send: vi.fn(async (_q: string, payload: Record<string, unknown>) => {
+      if (h.sendFails) throw new Error("queue down");
       h.sent.push(payload);
     }),
   }),
@@ -113,6 +115,7 @@ beforeEach(async () => {
   h.pending = 0;
   h.held = [];
   h.sent = [];
+  h.sendFails = false;
 });
 
 async function automation(
@@ -226,6 +229,19 @@ describe("releaseHeldWorkerRuns", () => {
       `select 1 from automation_runs where status = 'skipped'`
     );
     expect(skipped.rows).toHaveLength(1);
+  });
+
+  it("a release whose job could not be sent keeps nothing: the next one releases it", async () => {
+    const a = await automation(PER_THING);
+    h.held = [held(T1)];
+    h.sendFails = true;
+    expect(await releaseHeldWorkerRuns(a)).toEqual([]);
+    expect((await q(`select 1 from automation_runs`)).rows).toEqual([]);
+    expect((await q(`select 1 from automation_claims`)).rows).toEqual([]);
+
+    h.sendFails = false;
+    expect(await releaseHeldWorkerRuns(a)).toHaveLength(1);
+    expect(h.sent).toHaveLength(1);
   });
 
   it("per_moment: only the newest held fire (it works the whole set)", async () => {
