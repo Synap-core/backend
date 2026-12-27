@@ -16,7 +16,8 @@ export type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ToolArgs, ToolName } from "../define-tool.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { noteLimitClamped } from "../call-notices.js";
-import { hubProtocolRouter } from "../../hub-protocol/index.js";
+// Type only, as in `hub-protocol/rest/_shared.ts`: no static import circle.
+import type { hubProtocolRouter } from "../../hub-protocol/index.js";
 import { resolveConfinedWorkspace } from "../../hub-protocol/confine-workspace.js";
 import {
   getObjectGraph,
@@ -51,6 +52,9 @@ import type { Context } from "../../../types/context.js";
 
 // ── tRPC caller factory ───────────────────────────────────────────────────────
 
+// Named here: inside the function below, `hubProtocolRouter` is the loaded value.
+type HubCaller = ReturnType<typeof hubProtocolRouter.createCaller>;
+
 export async function createHubProtocolCaller(
   userId: string,
   scopes: string[],
@@ -63,7 +67,7 @@ export async function createHubProtocolCaller(
   // bound key's ctx lens can never be another workspace.
   keyType?: string | null,
   keyWorkspaceId?: string | null
-): Promise<ReturnType<typeof hubProtocolRouter.createCaller>> {
+): Promise<HubCaller> {
   await getDb();
 
   const confinedWorkspaceId = resolveConfinedWorkspace(
@@ -114,6 +118,7 @@ export async function createHubProtocolCaller(
     session: null,
   };
 
+  const { hubProtocolRouter } = await import("../../hub-protocol/index.js");
   return hubProtocolRouter.createCaller(ctx);
 }
 

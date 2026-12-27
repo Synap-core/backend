@@ -2288,6 +2288,8 @@ export interface AIStep {
 	title?: string;
 	description?: string;
 	status?: "complete" | "error" | "pending" | "running";
+	/** Records the app already knew, sent before the assistant's first word: the command bar draws them at once. */
+	lead?: boolean;
 }
 /**
  * Branch decision from meta-agent

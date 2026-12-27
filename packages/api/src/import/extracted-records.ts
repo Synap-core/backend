@@ -130,6 +130,12 @@
  *      A decision whose passage only weighs options (a topic line over
  *      "+ PROS" and "+ CONS", `weighsOptions`) is a `question` when the pod
  *      has that kind (round 30). A strategy of doing something is a choice.
+ *      The kind holds whatever the model first typed (round 31,
+ *      `steadyKind`): a note or knowledge whose passage states the option
+ *      taken (a cue above, or "runtime: bun" lines, `statesChoice`) is a
+ *      decision, one whose passage weighs options a question, and a drawn
+ *      note with a passage of its note is knowledge. An organisation listed
+ *      among contacts or partners is one (`listedAsContact`, rule 4).
  *      A decision's passage is its whole sentence (`wholeSentence`): the
  *      reason said in it stays with it, as its body and, when the model's
  *      own wording of it was dropped (rule 8), as its rationale.
@@ -493,6 +499,7 @@ export const EXCERPT_INSTRUCTION = [
   "For EVERY entity, set `excerpt` (else `properties.excerpt`) to the passage of the note it was drawn from, copied VERBATIM: no summary, rewording or ellipsis; the lines that say what it is about.",
   'Never state what the note does not: leave a status, confidence or verdict empty unless the note says it, and never pick "Other" or "Unknown" to fill a list.',
   'A choice the note states ("we opted for", "nous avons opté pour", "Solution:") is a `decision`.',
+  "Write `title` and `summary` in the language of that passage.",
 ].join(" ");
 
 /** An excerpt shorter than this is a word or two, found in any note. */
@@ -520,17 +527,55 @@ const isHeadingOnly = (passage: string): boolean =>
     .every((l) => HEADING.test(l));
 
 /**
- * Does a passage of the note carry the record? Not headings alone, not a
- * single word, and a short one shares a word with what the record says
- * (`said`: its title and claim), itself or through the heading or table
- * header its first line is read under. Pure.
+ * Is a passage of headings alone a whole section of the note with no text
+ * (`noteSections`): an idea named by its heading alone? Pure.
+ */
+const isWholeBareSection = (passage: string, source: SourceText): boolean => {
+  const flat = collapse(passage);
+  return noteSections(source.body).some(
+    (s) => s.sentences === 0 && s.collapsed === flat
+  );
+};
+
+/**
+ * A passage of headings alone read with the text they open: through the end
+ * of the section it ends in (`noteSections`), as written. A heading names the
+ * text under it, and that text is what carries a record drawn from it (round
+ * 31: "## Ambitions" and "## Fermions: matiere/matter => 12" were refused as
+ * headings alone, so their sections folded as "no passage carries it"). Any
+ * other passage, or one already at its section's end, as it is. Pure.
+ */
+function withSectionText(passage: string, source: SourceText): string {
+  if (!isHeadingOnly(passage)) return passage;
+  const flat = collapse(passage);
+  const at = source.collapsed.indexOf(flat);
+  if (at < 0) return passage;
+  // The sections joined by one space are the collapsed note.
+  let end = -1;
+  for (const s of noteSections(source.body)) {
+    if (!s.collapsed) continue;
+    end += 1 + s.collapsed.length;
+    if (end >= at + flat.length) break;
+  }
+  if (end <= at + flat.length) return passage;
+  const span = passageSpan(source.collapsed.slice(at, end), source);
+  return span ? source.body.slice(span.start, span.end) : passage;
+}
+
+/**
+ * Does a passage of the note carry the record? Not headings alone (unless
+ * they are a whole section with no text, `isWholeBareSection`), not a single
+ * word, and a short one shares a word with what the record says (`said`: its
+ * title and claim), itself or through the heading or table header its first
+ * line is read under. Pure.
  */
 function carriesRecord(
   passage: string,
   said: string,
   source: SourceText
 ): boolean {
-  if (isHeadingOnly(passage)) return false;
+  if (isHeadingOnly(passage) && !isWholeBareSection(passage, source))
+    return false;
   const words = contentWords(passage);
   if (words.length < EXCERPT_MIN_WORDS) return false;
   if (words.length >= UNRELATED_EXCERPT_MIN_WORDS) return true;
@@ -818,13 +863,21 @@ function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
   return false;
 }
 
+/** A heading line's level: the number of its "#". */
+const HEADING_LEVEL = /^\s*(#{1,6})\s/;
+
 /**
  * A note's sections: each heading line, or outline line
  * (`opensOutlineSection`), with the text under it, up to the next one; the
  * whole note when it has none. A heading with no text of its own opens the
- * section below it. `collapsed` includes the headings; `sentences` counts
- * the text only; `titled` is true when a heading or outline title comes
- * before the section's text (an idea the author named). Pure.
+ * section below it when that one is deeper ("## Ambitions" over "### Create
+ * a platform"): sections are counted at the deepest heading. A heading of the
+ * same level or higher after it starts a section of its own: a heading with
+ * nothing under it is an idea named by its heading alone (round 31: four
+ * "###" ideas with no text were one section). `collapsed` includes the
+ * headings; `sentences` counts the text only; `titled` is true when a heading
+ * or outline title comes before the section's text (an idea the author
+ * named). Pure.
  */
 export function noteSections(
   body: string
@@ -833,16 +886,24 @@ export function noteSections(
     lines: string[];
     sentences: number;
     titled: boolean;
-  }> = [{ lines: [], sentences: 0, titled: false }];
+    /** Level of its last "#" heading while it has no text yet, else 0. */
+    depth: number;
+  }> = [{ lines: [], sentences: 0, titled: false, depth: 0 }];
   const lines = body.split("\n");
   for (const [i, line] of lines.entries()) {
     const heading = HEADING.test(line) || opensOutlineSection(lines, i);
+    const level = HEADING_LEVEL.exec(line)?.[1]!.length ?? 0;
     let section = sections[sections.length - 1]!;
-    if (heading && section.sentences > 0) {
-      section = { lines: [], sentences: 0, titled: false };
+    if (
+      heading &&
+      (section.sentences > 0 ||
+        (level > 0 && section.depth > 0 && level <= section.depth))
+    ) {
+      section = { lines: [], sentences: 0, titled: false, depth: 0 };
       sections.push(section);
     }
     if (heading && section.sentences === 0) section.titled = true;
+    if (level > 0 && section.sentences === 0) section.depth = level;
     section.lines.push(line);
     if (!heading) section.sentences += sentencesOfLine(line);
   }
@@ -2103,8 +2164,13 @@ export function weighsOptions(passage: string, source: SourceText): boolean {
   const next = span
     ? source.body.slice(span.end).split("\n").map(normLine).find(Boolean)
     : undefined;
+  // Any bullet layout: "+ PROS", "• Pros", "✅ Cons" (round 31).
   return [...passage.split("\n"), next ?? ""].some((l) =>
-    PROS_CONS_LINE.test(normLine(l).toLowerCase())
+    PROS_CONS_LINE.test(
+      normLine(l)
+        .toLowerCase()
+        .replace(/^[^\p{L}]+/u, "")
+    )
   );
 }
 
@@ -2224,6 +2290,247 @@ export function typingEvidence(
   );
 }
 
+/** An order to oneself ("Build the page"), not a label ("Plan: ..."). */
+const orders = (line: string): boolean => {
+  const verb = IMPERATIVE_START.exec(line);
+  return verb !== null && !/^[ \t]*[:-]/.test(line.slice(verb[0].length));
+};
+
+/** A line that opens with the author's plan or debt (EN, FR; lower case). */
+const OWN_PLAN_START =
+  /^(?:planning to|plans? to|(?:i|we)(?: am| are|'m|'re)? (?:plan|planning) to|(?:i|we) (?:need to|have to|must|should)|remember to|don't forget|je dois|je vais|je prévois|on prévoit|nous devons|on doit|reste à|ne pas oublier)(?!\p{L})/u;
+
+/** A thing said to be unfinished (EN, FR; lower case). */
+const UNFINISHED =
+  /(?<!\p{L})(?:not (?:yet )?(?:finished|done|completed?)|(?:still|needs?) to be (?:finished|done|completed)|pas (?:encore )?(?:fini|terminé)e?|à (?:finir|terminer))(?!\p{L})/u;
+
+/** A passage of more lines than this is a section, not one point. */
+export const ACTION_POINT_MAX_LINES = 3;
+
+/**
+ * Does the note state an action of the author's own here (round 31: no task
+ * came out of a note of plan points)? One point of at most
+ * ACTION_POINT_MAX_LINES lines that is a checkbox or under an action heading,
+ * opens with the author's plan, or calls unfinished what the title orders. A
+ * bare order is not enough: feature specs are written that way ("- Créer un
+ * compte"). Never under a needs or problems heading; what someone else was
+ * asked to do carries none of these. Pure.
+ */
+export function statesOwnAction(
+  title: string,
+  passage: string,
+  source: SourceText
+): boolean {
+  const lines = passage
+    .split("\n")
+    .filter((l) => !HEADING.test(l))
+    .map((l) => normLine(l).toLowerCase())
+    .filter(Boolean);
+  if (lines.length === 0 || lines.length > ACTION_POINT_MAX_LINES) return false;
+  const inNote = [...source.lines].filter((noteLine) =>
+    lines.some((l) => noteLine.toLowerCase().includes(l))
+  );
+  const headings = inNote.map((l) =>
+    (source.context?.get(l)?.[0] ?? "").toLowerCase()
+  );
+  if (headings.some((h) => NOT_OWN_ACTION_HEADING.test(h))) return false;
+  if (headings.some((h) => ACTION_HEADING.test(h))) return true;
+  if (inNote.some((l) => TODO_MARK.test(l.toLowerCase()))) return true;
+  const ordered = orders(normLine(title).toLowerCase());
+  return lines.some(
+    (l) =>
+      TODO_MARK.test(l) ||
+      OWN_PLAN_START.test(l) ||
+      (ordered && UNFINISHED.test(l))
+  );
+}
+
+/** A claim is a sentence: fewer words than this is a label. */
+export const CLAIM_SENTENCE_MIN_WORDS = 4;
+
+/** Two wordings that differ only in case and the final period are one. */
+const sameWording = (a: string, b: string): boolean => {
+  const key = (x: string) =>
+    collapse(x)
+      .toLowerCase()
+      .replace(/(?<![.\s])[.\s]+$/, "");
+  return key(a) === key(b);
+};
+
+/**
+ * A claim that only repeats its title says nothing (round 31: two thirds of a
+ * run's claims). It becomes the note's own whole sentence from the record's
+ * verified passage: the one sharing the most words with the title, the fuller
+ * one on a tie; never a label, a heading or other text than the note's. With no
+ * passage, or none that says more, the claim stays. Pure.
+ */
+export function claimFromPassage(
+  properties: Record<string, unknown>,
+  title: string,
+  passage: string | undefined,
+  source: SourceText
+): Record<string, unknown> {
+  const claim = properties.ek_claim;
+  if (!passage || !hasText(claim) || !sameWording(claim, title))
+    return properties;
+  const named = new Set(contentWords(title));
+  let best: string | undefined;
+  let most = -1;
+  let length = 0;
+  for (const raw of passage.split(/\n|(?<=[.!?\u2026])\s+/)) {
+    const part = normLine(raw);
+    if (!part || HEADING.test(raw) || part.endsWith(":")) continue;
+    if (wordsOf(part).length < CLAIM_SENTENCE_MIN_WORDS) continue;
+    const sentence = normLine(wholeSentence(raw.trim(), source));
+    if (sameWording(sentence, title)) continue;
+    const words = contentWords(sentence);
+    const shared = words.filter((w) => named.has(w)).length;
+    if (shared > most || (shared === most && words.length > length)) {
+      most = shared;
+      length = words.length;
+      best = sentence;
+    }
+  }
+  return best ? { ...properties, ek_claim: best } : properties;
+}
+
+/**
+ * The keys of a stack line that name the role a tool fills ("runtime: bun",
+ * "framework: NextJS"; lower case). Short on purpose: "date: Monday" or
+ * "owner: Sam" fills a slot but picks no tool.
+ */
+const STACK_SLOT_KEYS = new Set([
+  "runtime",
+  "framework",
+  "language",
+  "langage",
+  "database",
+  "db",
+  "orm",
+  "frontend",
+  "front",
+  "backend",
+  "back",
+  "api",
+  "library",
+  "lib",
+  "bundler",
+  "hosting",
+  "host",
+  "hébergement",
+  "cloud",
+  "server",
+  "serveur",
+  "auth",
+  "cms",
+  "css",
+  "styling",
+  "testing",
+  "tests",
+  "deployment",
+  "déploiement",
+  "infra",
+  "infrastructure",
+  "package manager",
+  "stack",
+]);
+
+/**
+ * Does a passage state the option taken (rule 9, round 31)? A chosen option
+ * said in words or on a "Solution:" line (the cues a `decision` is held to),
+ * or each of its lines, headings aside, a filled stack slot ("runtime: bun").
+ * Pure.
+ */
+export function statesChoice(passage: string): boolean {
+  const lines = passage
+    .split("\n")
+    .filter((l) => !HEADING.test(l))
+    .map((l) => normLine(l).toLowerCase())
+    .filter(Boolean);
+  if (lines.some((l) => CHOSEN_OPTION.test(l) || CHOSEN_LINE.test(l)))
+    return true;
+  return (
+    lines.length > 0 &&
+    lines.every(
+      (l) => FILLED_SLOT.test(l) && STACK_SLOT_KEYS.has(l.split(":")[0]!.trim())
+    )
+  );
+}
+
+/** A word that makes a list one of contacts or partners (EN, FR; folded). */
+const CONTACT_LIST =
+  /(?<!\p{L})(?:contacts?|partners?|partnerships?|partenaires?|partenariats?)(?!\p{L})/u;
+
+/**
+ * Is an organisation named in a list of contacts or partners (rule 4, round
+ * 31: "Contacts from vivaTech" lists the organisations met)? The note's
+ * title, a line naming it or the heading that line is read under says so,
+ * and the note says something of it besides its name (on the line naming it,
+ * or under its own heading): a plain list of words is not one of
+ * organisations. Pure.
+ */
+export function listedAsContact(
+  title: string,
+  source: SourceText,
+  noteTitle?: string
+): boolean {
+  const named = namesAsWords(title);
+  if (!named) return false;
+  const nameWords = new Set(foldedWords(title));
+  const saysMore = (line: string) =>
+    foldedWords(line).some((w) => !nameWords.has(w));
+  let listed = CONTACT_LIST.test(fold(noteTitle ?? ""));
+  let said = false;
+  for (const line of source.lines) {
+    const context = source.context?.get(line) ?? [];
+    if (named(fold(line))) {
+      if (saysMore(line)) said = true;
+      if ([line, ...context].some((l) => CONTACT_LIST.test(fold(l))))
+        listed = true;
+    } else if (context.some((c) => named(fold(c))) && saysMore(line))
+      said = true;
+  }
+  return listed && said;
+}
+
+/** The kinds a drawn idea may land in when nothing says more (round 31). */
+const IDEA_KINDS = new Set(["note", "knowledge"]);
+
+/**
+ * The kind of a drawn idea, whatever the model first typed it as (rule 9,
+ * round 31: two imports of one vault typed one passage a note, then a
+ * decision). A `note` or `knowledge` whose passage states the option taken
+ * (`statesChoice`, and no question left open) is a `decision`; one whose
+ * passage weighs options (`weighsOptions`) a `question`. A drawn note is an
+ * organisation when the identity rules say so (`isOrganisation`); one with a
+ * passage verified in its note (`quoted`) is an idea, never a plain `note`:
+ * `knowledge`. A note with nothing of its own stays one (rule 4 retypes such a
+ * record and rule 5 drops it). Each only when the pod has the kind. Pure.
+ */
+export function steadyKind(input: {
+  slug: string;
+  passage?: string;
+  source: SourceText;
+  validSlugs: ReadonlySet<string>;
+  quoted?: boolean;
+  isOrganisation?: () => boolean;
+}): string {
+  const { slug, passage, source, validSlugs } = input;
+  if (!IDEA_KINDS.has(slug)) return slug;
+  if (
+    passage &&
+    validSlugs.has("decision") &&
+    !asksOpenQuestion(passage) &&
+    statesChoice(passage)
+  )
+    return "decision";
+  if (passage && validSlugs.has("question") && weighsOptions(passage, source))
+    return "question";
+  if (slug !== "note") return slug;
+  if (validSlugs.has("company") && input.isOrganisation?.()) return "company";
+  return input.quoted && validSlugs.has("knowledge") ? "knowledge" : slug;
+}
+
 /**
  * The fields a record keeps when it is retyped to `kind`: those the kind
  * declares, and bookkeeping. A `description` the kind does not declare is
@@ -2298,8 +2605,10 @@ export function reviewExtractedRecord(
   const carries = (passage: string) => carriesRecord(passage, said, source);
   // A decision whose quote is not verbatim gets the note's sentence it
   // quotes: without it, its body and its stated reason are both lost.
+  // A passage of headings alone is read with the text they open.
+  const verified = verifiedExcerpt(claimedExcerpt, source);
   const found =
-    verifiedExcerpt(claimedExcerpt, source) ??
+    (verified && withSectionText(verified, source)) ??
     (record.slug === "decision"
       ? quotedSentence(claimedExcerpt, source)
       : undefined);
@@ -2336,16 +2645,17 @@ export function reviewExtractedRecord(
 
   // 1 and 4. Kind.
   const text = () => ownText(record.title, content, description, properties);
+  // Round 31: an organisation listed among contacts or partners is one.
+  const evidence = () =>
+    hasOrganisationEvidence(
+      record.title,
+      text(),
+      properties,
+      source,
+      context.linkedToPerson
+    ) || listedAsContact(record.title, source, context.sourceTitle);
   if (slug === "person" && !isPersonalName(record.title)) retype("note");
   else if (ORGANISATION_KINDS.has(slug)) {
-    const evidence = () =>
-      hasOrganisationEvidence(
-        record.title,
-        text(),
-        properties,
-        source,
-        context.linkedToPerson
-      );
     if (!isOrganisationName(record.title)) {
       // A loosely written name is still one when its text says it is an
       // organisation (finding 4007fd28).
@@ -2381,7 +2691,13 @@ export function reviewExtractedRecord(
   // author, a research without their own investigation, is knowledge. A
   // decision whose passage only weighs options is still open: a question.
   const typed = excerpt ?? content;
-  if (!typingEvidence(slug, typed, source, context.sourceTitle))
+  // An action of the author's own makes a task, whatever the model called it.
+  const acts =
+    typed !== undefined && statesOwnAction(record.title, typed, source);
+  if (
+    !(acts && slug === "task") &&
+    !typingEvidence(slug, typed, source, context.sourceTitle)
+  )
     retype(
       slug === "decision" &&
         typed &&
@@ -2392,6 +2708,28 @@ export function reviewExtractedRecord(
           ? "knowledge"
           : "note"
     );
+  if (acts && !retypedFrom && (slug === "knowledge" || slug === "note"))
+    retype("task");
+  // 9, round 31: the same passage gets the same kind whatever the model
+  // first typed. A drawn note the model typed as one may be an organisation
+  // by the identity rules (rule 4); one rule 4 retyped was already asked.
+  const fromNote = slug === "note";
+  const steady = steadyKind({
+    slug,
+    ...(typed ? { passage: typed } : {}),
+    source,
+    validSlugs,
+    quoted: Boolean(excerpt),
+    isOrganisation: () =>
+      record.slug === "note" &&
+      (isOrganisationName(record.title) || isLooseName(record.title)) &&
+      evidence(),
+  });
+  if (steady !== slug) {
+    retype(steady);
+    // Back to the model's own kind: nothing was corrected.
+    if (slug === record.slug) retypedFrom = undefined;
+  }
   // Rule 8 reads the whole note, what it says outside its body included.
   const noteText = `${context.noteHeader ?? ""}\n${source.collapsed}`;
   // A retyped record keeps what its new kind declares.
@@ -2528,7 +2866,8 @@ export function reviewExtractedRecord(
         source,
       })) ||
       restatesSourceNote({
-        slug,
+        // A note made knowledge by round 31 is still the model's stand-in.
+        slug: fromNote && slug === "knowledge" ? "note" : slug,
         title: record.title,
         // The quoted passage is not a body of its own: a stand-in has one too.
         hasOwnBody: Boolean(content) && content !== excerpt,
@@ -2559,6 +2898,7 @@ export function reviewExtractedRecord(
   // Not the product rule 4 made of a company: the note names it.
   const namedProduct =
     slug !== "note" &&
+    !fromNote &&
     retypedFrom !== undefined &&
     ORGANISATION_KINDS.has(retypedFrom);
   const describedOnly =

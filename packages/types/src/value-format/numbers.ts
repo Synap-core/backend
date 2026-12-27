@@ -49,7 +49,7 @@ export function formatNumber(
   const max = Math.max(min, options.maximumFractionDigits ?? 3);
   const fixed = Math.abs(value).toFixed(max);
   const [whole, fraction = ""] = fixed.split(".");
-  let digits = fraction.replace(/0+$/, "");
+  let digits = fraction.replace(/(?<!0)0+$/, "");
   if (digits.length < min) digits = digits.padEnd(min, "0");
   const grouped = whole!.replace(/\B(?=(\d{3})+(?!\d))/g, group);
   // A value that rounds to zero carries no sign: "0", never "-0".
