@@ -40,10 +40,9 @@ import {
   and,
   getRequestGrant,
   inArray,
-  isNotNull,
   or,
 } from "@synap/database";
-import { APP_PERSON_KEY_TYPE, apiKeys } from "@synap/database/schema";
+import { APP_PERSON_KEY_TYPE } from "@synap/database/schema";
 import {
   liveApiKeyIds,
   subscriptionKeyLive,
@@ -51,6 +50,7 @@ import {
 import { randomBytes } from "crypto";
 import { z } from "zod";
 import { podAppWebhookOrigin } from "../../../services/app-agent-floor.js";
+import { connectionKeyIds } from "../../../services/app-key-slot.js";
 import { deleteWebhookSubscriptions } from "../../../services/webhooks/webhook-secret-vault.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
@@ -113,39 +113,6 @@ function ownSubscriptions(
         )
       : own
   );
-}
-
-/**
- * The keys of the pod app connection `apiKeyId` belongs to; none for any other
- * kind of key. Both sides must be this person's `app_person` keys, so no other
- * key's `instance_id` can ever name a connection.
- */
-function connectionKeyIds(userId: string, apiKeyId: string) {
-  const mine = and(
-    eq(apiKeys.userId, userId),
-    eq(apiKeys.keyType, APP_PERSON_KEY_TYPE)
-  );
-  return db
-    .select({ id: apiKeys.id })
-    .from(apiKeys)
-    .where(
-      and(
-        mine,
-        inArray(
-          apiKeys.instanceId,
-          db
-            .select({ instanceId: apiKeys.instanceId })
-            .from(apiKeys)
-            .where(
-              and(
-                mine,
-                eq(apiKeys.id, apiKeyId),
-                isNotNull(apiKeys.oauthFamilyId)
-              )
-            )
-        )
-      )
-    );
 }
 
 export function registerWebhooksRoutes(app: HubHono) {

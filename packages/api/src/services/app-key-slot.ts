@@ -22,6 +22,7 @@ import {
   drizzleSql,
   eq,
   inArray,
+  isNotNull,
   isNull,
   ne,
   or,
@@ -55,6 +56,39 @@ const inSlot = (slot: AppKeySlot) =>
     eq(apiKeys.userId, slot.holderUserId),
     eq(apiKeys.instanceId, slot.instanceId)
   );
+
+/**
+ * The keys of the pod app connection `apiKeyId` belongs to; none for any other
+ * kind of key. Both sides must be this person's `app_person` keys, so no other
+ * key's `instance_id` can ever name a connection.
+ */
+export function connectionKeyIds(userId: string, apiKeyId: string) {
+  const mine = and(
+    eq(apiKeys.userId, userId),
+    eq(apiKeys.keyType, APP_PERSON_KEY_TYPE)
+  );
+  return db
+    .select({ id: apiKeys.id })
+    .from(apiKeys)
+    .where(
+      and(
+        mine,
+        inArray(
+          apiKeys.instanceId,
+          db
+            .select({ instanceId: apiKeys.instanceId })
+            .from(apiKeys)
+            .where(
+              and(
+                mine,
+                eq(apiKeys.id, apiKeyId),
+                isNotNull(apiKeys.oauthFamilyId)
+              )
+            )
+        )
+      )
+    );
+}
 
 /** The live person keys of ONE sign-in, unmarked ones included. */
 export function liveFamilyKeysWhere(slot: AppKeySlot, familyId: string) {
