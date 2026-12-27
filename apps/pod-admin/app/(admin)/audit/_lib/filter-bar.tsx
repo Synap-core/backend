@@ -92,7 +92,7 @@ export function FilterBar({
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex items-center gap-1.5 pr-1 text-foreground/65">
           <Filter className="h-3.5 w-3.5" />
-          <span className="text-[12px] font-medium">Filters</span>
+          <span className="type-meta font-medium">Filters</span>
         </div>
 
         {/* From */}
@@ -130,7 +130,7 @@ export function FilterBar({
           classNames={{
             trigger:
               "h-8 min-h-8 bg-foreground/[0.04] border-foreground/10 hover:border-foreground/20 data-[hover=true]:bg-foreground/[0.06]",
-            value: "text-[12px]",
+            value: "type-meta",
           }}
         >
           {availableSubjectTypes.map((t) => (
@@ -155,7 +155,7 @@ export function FilterBar({
           classNames={{
             trigger:
               "h-8 min-h-8 bg-foreground/[0.04] border-foreground/10 hover:border-foreground/20 data-[hover=true]:bg-foreground/[0.06]",
-            value: "text-[12px]",
+            value: "type-meta",
           }}
           renderValue={(items) =>
             items.length === 0
@@ -185,7 +185,7 @@ export function FilterBar({
           classNames={{
             trigger:
               "h-8 min-h-8 bg-foreground/[0.04] border-foreground/10 hover:border-foreground/20 data-[hover=true]:bg-foreground/[0.06]",
-            value: "text-[12px]",
+            value: "type-meta",
           }}
           isDisabled={availableActors.length === 0}
           renderValue={(items) =>
@@ -196,7 +196,7 @@ export function FilterBar({
         >
           {availableActors.map((a) => (
             <SelectItem key={a.id} textValue={a.email ?? a.name ?? a.id}>
-              <span className="text-[12px]">{a.email ?? a.name ?? a.id}</span>
+              <span className="type-meta">{a.email ?? a.name ?? a.id}</span>
             </SelectItem>
           ))}
         </Select>
@@ -218,7 +218,7 @@ export function FilterBar({
           classNames={{
             trigger:
               "h-8 min-h-8 bg-foreground/[0.04] border-foreground/10 hover:border-foreground/20 data-[hover=true]:bg-foreground/[0.06]",
-            value: "text-[12px]",
+            value: "type-meta",
           }}
           isDisabled={availableWorkspaces.length === 0}
           renderValue={(items) =>
@@ -229,7 +229,7 @@ export function FilterBar({
         >
           {availableWorkspaces.map((w) => (
             <SelectItem key={w.id} textValue={w.name}>
-              <span className="text-[12px]">{w.name}</span>
+              <span className="type-meta">{w.name}</span>
             </SelectItem>
           ))}
         </Select>
@@ -240,7 +240,7 @@ export function FilterBar({
               size="sm"
               variant="flat"
               radius="sm"
-              className="bg-foreground/[0.06] text-[11px] text-foreground/65"
+              className="bg-foreground/[0.06] type-label text-foreground/65"
             >
               Refreshing…
             </Chip>
@@ -277,7 +277,7 @@ function DateField({
   return (
     <label
       htmlFor={id}
-      className="flex flex-col gap-0.5 text-[10.5px] font-medium uppercase tracking-wide text-foreground/65"
+      className="flex flex-col gap-0.5 type-label font-medium uppercase tracking-wide text-foreground/65"
     >
       {label}
       <input
@@ -286,7 +286,7 @@ function DateField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={[
-          "h-8 rounded-md px-2 text-[12px] text-foreground",
+          "h-8 rounded-md px-2 type-meta text-foreground",
           "bg-foreground/[0.04] outline-none",
           "ring-1 ring-inset ring-foreground/10",
           "hover:bg-foreground/[0.06] hover:ring-foreground/20",

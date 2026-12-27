@@ -125,6 +125,14 @@ const FORGED: Record<string, unknown> = {
   },
   parkedAt: "2026-09-02T09:00:00.000Z",
   foldedInto: { key: "head", at: "2026-09-02T09:00:00.000Z" },
+  // An agent claiming the person handed it back, or placing its ask on a
+  // passage it chose (both stamped by the pod: unblock door, slot-anchor).
+  handedBackAt: "2020-01-01T00:00:00.000Z",
+  anchor: {
+    kind: "document",
+    documentId: "99999999-9999-4999-8999-999999999999",
+    quote: "forged passage",
+  },
 };
 
 describe("a declared slot carries no receipt it did not earn", () => {

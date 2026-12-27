@@ -90,9 +90,15 @@ export function unmockedReads(): string[] {
 
 const noop = async () => undefined;
 
-function result(path: string, infinite: boolean) {
+interface QueryOptions {
+  enabled?: boolean;
+}
+
+function result(path: string, infinite: boolean, options?: QueryOptions) {
   const answer = current.answers.get(path);
-  if (!answer) unmocked.add(path);
+  // As React Query: a read that is switched off asks nothing and is not loading.
+  const off = options?.enabled === false;
+  if (!answer && !off) unmocked.add(path);
   const state = answer ?? ({ kind: "loading" } as Answer);
   const data =
     state.kind === "ok"
@@ -103,7 +109,7 @@ function result(path: string, infinite: boolean) {
   return {
     data,
     error: state.kind === "failed" ? new Error(state.message) : null,
-    isLoading: state.kind === "loading",
+    isLoading: state.kind === "loading" && !off,
     isPending: state.kind === "loading",
     isFetching: false,
     isError: state.kind === "failed",
@@ -143,8 +149,10 @@ function utilsProxy(): unknown {
 
 function procedure(path: string) {
   return {
-    useQuery: () => result(path, false),
-    useInfiniteQuery: () => result(path, true),
+    useQuery: (_input?: unknown, options?: QueryOptions) =>
+      result(path, false, options),
+    useInfiniteQuery: (_input?: unknown, options?: QueryOptions) =>
+      result(path, true, options),
     useMutation: mutation,
   };
 }

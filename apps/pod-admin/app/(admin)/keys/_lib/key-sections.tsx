@@ -102,11 +102,11 @@ function Section({
       <div className="flex flex-col gap-0.5">
         <h2
           id={`${sectionAnchor(id)}-h`}
-          className="text-[14px] font-medium text-foreground"
+          className="type-row-title font-medium text-foreground"
         >
           {SECTION_LABEL[id]}
         </h2>
-        {hint ? <p className="text-[12px] text-foreground/65">{hint}</p> : null}
+        {hint ? <p className="type-meta text-foreground/65">{hint}</p> : null}
       </div>
       {children}
     </section>
@@ -142,9 +142,7 @@ export function ChoiceCard({
       ].join(" ")}
     >
       <span className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[12.5px] font-medium text-foreground">
-          {title}
-        </span>
+        <span className="type-meta font-medium text-foreground">{title}</span>
         {danger ? (
           <Chip size="sm" color="danger" variant="flat">
             Full access
@@ -152,7 +150,7 @@ export function ChoiceCard({
         ) : null}
         {mark}
       </span>
-      <span className="text-[11.5px] text-foreground/65">{description}</span>
+      <span className="type-meta text-foreground/65">{description}</span>
     </button>
   );
 }
@@ -229,7 +227,7 @@ function KeySectionsBody(props: KeySectionsProps) {
                   danger={isFullAccess(t.grant)}
                   mark={
                     t.stored ? (
-                      <span className="text-[11px] text-foreground/60">
+                      <span className="type-label text-foreground/60">
                         Yours
                       </span>
                     ) : null
@@ -251,10 +249,10 @@ function KeySectionsBody(props: KeySectionsProps) {
                 href="/connect"
                 className="flex h-full flex-col gap-1 rounded-lg border border-dashed border-foreground/15 px-3 py-2.5 text-left hover:bg-foreground/[0.04]"
               >
-                <span className="text-[12.5px] font-medium text-foreground">
+                <span className="type-meta font-medium text-foreground">
                   {KEY_AGENT_DOOR.name}
                 </span>
-                <span className="text-[11.5px] text-foreground/65">
+                <span className="type-meta text-foreground/65">
                   {KEY_AGENT_DOOR.description}
                 </span>
                 <AgentPresetsLine />
@@ -326,9 +324,7 @@ function KeySectionsBody(props: KeySectionsProps) {
                   )
                 }
               >
-                <span className="text-[12.5px]">
-                  {resolveKeyUseLabel(use.id)}
-                </span>
+                <span className="type-meta">{resolveKeyUseLabel(use.id)}</span>
               </Checkbox>
             );
           })}
@@ -344,7 +340,7 @@ function KeySectionsBody(props: KeySectionsProps) {
         }
       >
         {grant.permissions.length === 0 ? (
-          <p className="rounded-md bg-foreground/[0.04] px-3 py-2 text-[12px] text-foreground/75">
+          <p className="rounded-md bg-foreground/[0.04] px-3 py-2 type-meta text-foreground/75">
             Pick at least one thing it may touch: tick a row below, or start
             from a template.
           </p>
@@ -353,13 +349,13 @@ function KeySectionsBody(props: KeySectionsProps) {
           {sections.map((s) => (
             <div key={s.id} className="min-w-[30rem]">
               <div className="grid grid-cols-[1fr_repeat(4,4.5rem)] items-end gap-x-2 border-b border-foreground/[0.06] pb-1">
-                <span className="text-[12px] font-medium text-foreground/85">
+                <span className="type-meta font-medium text-foreground/85">
                   {s.label}
                 </span>
                 {GRANT_ACTIONS.map((a) => (
                   <span
                     key={a}
-                    className="text-center text-[11px] text-foreground/60"
+                    className="text-center type-label text-foreground/60"
                   >
                     {grantActionLabel(a)}
                   </span>
@@ -371,11 +367,11 @@ function KeySectionsBody(props: KeySectionsProps) {
                   className="grid grid-cols-[1fr_repeat(4,4.5rem)] items-center gap-x-2 py-1"
                 >
                   <span className="flex min-w-0 flex-col">
-                    <span className="text-[12.5px] text-foreground">
+                    <span className="type-meta text-foreground">
                       {row.label}
                     </span>
                     {row.description ? (
-                      <span className="truncate text-[11px] text-foreground/60">
+                      <span className="truncate type-label text-foreground/60">
                         {row.description}
                       </span>
                     ) : null}
@@ -416,10 +412,10 @@ function KeySectionsBody(props: KeySectionsProps) {
           ))}
         </div>
         <fieldset className="flex flex-col gap-1.5 rounded-lg border border-foreground/10 px-3 py-2.5">
-          <legend className="px-1 text-[12px] font-medium text-foreground/85">
+          <legend className="px-1 type-meta font-medium text-foreground/85">
             Powerful actions
           </legend>
-          <p className="text-[11.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             Never part of read, create, update or delete. Tick one only when the
             key needs it.
           </p>
@@ -447,7 +443,7 @@ function KeySectionsBody(props: KeySectionsProps) {
                     )
                   }
                 >
-                  <span className="text-[12.5px]">
+                  <span className="type-meta">
                     {grantActionLabel(a.verb)} {grantSubjectLabel(a.subject)}
                   </span>
                 </Checkbox>
@@ -464,7 +460,7 @@ function KeySectionsBody(props: KeySectionsProps) {
 
       <Section id="where">
         {pinnedSpace ? (
-          <p className="text-[12.5px] text-foreground/80">
+          <p className="type-meta text-foreground/80">
             Only in <span className="font-medium">{pinnedSpace.name}</span>. A
             key made for a space never reaches another.
           </p>
@@ -475,7 +471,7 @@ function KeySectionsBody(props: KeySectionsProps) {
           />
         ) : (
           <>
-            <p className="text-[12.5px] text-foreground/80">
+            <p className="type-meta text-foreground/80">
               {(grant.workspaceIds?.length ?? 0) +
                 (grant.projectIds?.length ?? 0) >
               0
@@ -507,7 +503,7 @@ function KeySectionsBody(props: KeySectionsProps) {
         {grantLifetime(grant).kind === "never" ? (
           <p
             role="note"
-            className="rounded-md bg-warning/10 px-3 py-2 text-[12px] text-warning"
+            className="rounded-md bg-warning/10 px-3 py-2 type-meta text-warning"
           >
             A key that never expires works until someone revokes it, even if it
             leaks. Prefer a year.
@@ -532,9 +528,7 @@ function PlacePicker({
   if (places.length === 0) return null;
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-[12px] font-medium text-foreground/85">
-        {label}
-      </span>
+      <span className="type-meta font-medium text-foreground/85">{label}</span>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {places.map((p) => {
           const on = ids.includes(p.id);
@@ -549,7 +543,7 @@ function PlacePicker({
                 )
               }
             >
-              <span className="text-[12.5px]">{p.name}</span>
+              <span className="type-meta">{p.name}</span>
             </Checkbox>
           );
         })}
@@ -644,12 +638,12 @@ export function KeyReviewBar({
     >
       <h2
         id={`${sectionAnchor("review")}-h`}
-        className="text-[13px] font-medium text-foreground"
+        className="type-caption font-medium text-foreground"
       >
         {SECTION_LABEL.review}
       </h2>
       <p
-        className={`text-[12.5px] ${d.summary.full ? "text-danger" : "text-foreground/85"}`}
+        className={`type-meta ${d.summary.full ? "text-danger" : "text-foreground/85"}`}
       >
         {d.sentence}
       </p>
@@ -672,7 +666,7 @@ export function KeyReviewBar({
           {validation.problems.map((p, i) => {
             const { section, text } = describeKeyProblem(p);
             return (
-              <li key={i} className="text-[12px] text-foreground/75">
+              <li key={i} className="type-meta text-foreground/75">
                 <a
                   href={`#${sectionAnchor(section)}`}
                   className="underline decoration-foreground/30 underline-offset-2 hover:text-foreground"
@@ -686,7 +680,7 @@ export function KeyReviewBar({
         </ul>
       ) : null}
       {error ? (
-        <p role="alert" className="text-[12px] text-danger">
+        <p role="alert" className="type-meta text-danger">
           {error}
         </p>
       ) : null}

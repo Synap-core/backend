@@ -128,10 +128,10 @@ export function SetupForm() {
               />
             </span>
             <div className="flex flex-col gap-1.5">
-              <h1 className="font-heading text-[20px] font-medium tracking-tight text-foreground">
+              <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
                 Admin account created
               </h1>
-              <p className="text-[13.5px] leading-relaxed text-foreground/65">
+              <p className="type-caption leading-relaxed text-foreground/65">
                 Redirecting to sign-in…
               </p>
             </div>
@@ -158,10 +158,10 @@ export function SetupForm() {
           </span>
 
           <div className="flex flex-col gap-1.5">
-            <h1 className="font-heading text-[20px] font-medium tracking-tight text-foreground">
+            <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
               Bootstrap first admin
             </h1>
-            <p className="text-[13.5px] leading-relaxed text-foreground/65">
+            <p className="type-caption leading-relaxed text-foreground/65">
               {hasMagicToken
                 ? "Magic link verified. Create your admin account below."
                 : "Use the PROVISIONING_TOKEN from your pod .env to create the first admin account."}

@@ -46,6 +46,7 @@ import {
   drizzleSql,
   livePodMemberWhere,
   podGuestWhere,
+  podPageRecipientWhere,
   podReaderWhere,
 } from "@synap/database";
 import { podMembers } from "@synap/database/schema";
@@ -60,6 +61,7 @@ export type PodRole = "owner" | "admin" | "member";
  * Who the caller is to this pod, from the floor's own predicates:
  *   - `"member"`: a pod reader (a participant, or a known non-guest user);
  *   - `"guest"`: `podGuestWhere` — a guest project role and no participation;
+ *     or `podPageRecipientWhere` — sent a page by name, and nothing else;
  *   - `"unknown"`: neither — an id with no `users` row. Reads nothing.
  */
 export type PodAudience = "member" | "guest" | "unknown";
@@ -278,7 +280,7 @@ export class AccessContext {
       const userId = this.userId;
       this.audienceCache = (async (): Promise<PodAudience> => {
         const res: unknown = await db.execute(
-          drizzleSql`SELECT ${podGuestWhere(userId)} AS "guest", ${podReaderWhere(userId)} AS "reader"`
+          drizzleSql`SELECT (${podGuestWhere(userId)} OR ${podPageRecipientWhere(userId)}) AS "guest", ${podReaderWhere(userId)} AS "reader"`
         );
         // postgres-js returns the row array; PGlite returns `{ rows }`.
         const rows = Array.isArray(res)

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { isRuleSkill } from "@synap-core/types/skill-rule";
 import { toolItems, type SkillLike } from "../../tools/_lib/tools-model";
 import { rulesOf } from "../../../_lib/knowhow/rules-model";
-import { knowhowSkillsOf } from "../../../_lib/knowhow/knowhow-model";
 
 /**
  * Each skills row has ONE home (founder, 10–11 Dec 2026): a rule under
@@ -13,9 +12,10 @@ import { knowhowSkillsOf } from "../../../_lib/knowhow/knowhow-model";
  * (founder, 19 Nov 2026). Instructions now leave Tools, so the same hole
  * would reopen in Skills.
  *
- * Driven through the real list builders (`knowhowSkillsOf`, `rulesOf`,
- * `toolItems`) from rows shaped as `skills.list` returns them, so the
- * assertion is on what each page DRAWS, not on the predicate alone. Not
+ * Rules and Tools are driven through their real list builders (`rulesOf`,
+ * `toolItems`) from rows shaped as `skills.list` returns them. Skills come
+ * filed by the pod (`knowhow.overview`: `isRuleSkill` makes a row a rule, any
+ * other instruction a skill), so `inSkills` states that filing. Not
  * covered, measured: a rule whose row carries none of the three marks
  * (category, `metadata.rule`, a `rules/` slug) cannot be told from a skill,
  * and is listed as one.
@@ -53,7 +53,10 @@ const INSTRUCTIONS = [
 const CODE = [skill({ id: "code-skill", kind: "code", slug: "tools/scrape" })];
 const ALL = [...RULES, ...INSTRUCTIONS, ...CODE];
 
-const inSkills = () => knowhowSkillsOf(ALL, []).map((r) => r.id);
+const inSkills = () =>
+  ALL.filter((s) => s.kind === "instruction" && !isRuleSkill(s)).map(
+    (s) => s.id
+  );
 const inRules = () => rulesOf(ALL).map((r) => r.id);
 const inTools = () =>
   toolItems({ compositions: null, cards: null, skills: ALL }).map((i) => i.id);

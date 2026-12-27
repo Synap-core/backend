@@ -80,6 +80,12 @@ export type SyncCounts = {
   /** Absent on state written before it existed. */
   byProfile?: SyncProfileCounts;
   /**
+   * Records whose universal code another record the owner can see already
+   * holds (`same-as.ts`): neither was changed and they were not merged. Absent
+   * when none.
+   */
+  sameAsHeld?: number;
+  /**
    * Of `skipped`, the records each intake rule skipped, by rule key (the
    * person's rules, applied before anything is written). Absent when no rule
    * skipped anything.
@@ -257,8 +263,27 @@ export interface SyncKindHandler {
    * What the source wrote into a record it is about to create, as the text a
    * link's `sync_hash` keeps (`declared-record-kinds.ts`): carried on the first
    * import's operations, so the approval stamps it when it creates the link.
+   * `fillOnly`: the link is a SECOND link of a record another source already
+   * holds (matched by a universal code, `same-as.ts`): it writes nothing now
+   * and later fills only what is empty, so its digests claim no value.
    */
-  linkSyncHash?(entity: SyncGraphEntity): string | undefined;
+  linkSyncHash?(
+    entity: SyncGraphEntity,
+    opts?: { fillOnly?: boolean }
+  ): string | undefined;
+  /**
+   * Register the universal codes a record carries (`same-as.ts`) on the entity
+   * it landed on, in the landing's transaction: a record just created, or an
+   * existing one matched by its link. `registered` = codes newly written;
+   * `held` = codes another record the owner can see already holds (nothing is
+   * changed on either, and the two are never merged: that needs a person).
+   */
+  registerCodes?(
+    entityId: string,
+    entity: SyncGraphEntity,
+    ctx: SyncKindContext,
+    tx: SyncWriteTx
+  ): Promise<{ registered: number; held: number }>;
   /**
    * A record this run just CREATED (a steady write), in the same transaction:
    * the kind records what the source wrote, so a later refresh can tell the
@@ -457,7 +482,10 @@ export function classifySyncRead(
  * "this page was empty".
  */
 export async function readVerbPage(
-  ctx: SyncKindContext,
+  ctx: Pick<
+    SyncKindContext,
+    "provider" | "owner" | "workspaceId" | "connectionId" | "toolId"
+  >,
   verbId: string,
   parameters: Record<string, unknown>,
   /** The live read of a source: the one caller of a live source's verbs. */

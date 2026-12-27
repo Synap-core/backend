@@ -20,10 +20,10 @@ export function ReachDetail({ row }: { row: ReachInput }) {
     const notReported = view.state === "not_reported";
     return (
       <div className="flex flex-col gap-0.5">
-        <span className="text-[12.5px] text-foreground/85">
+        <span className="type-meta text-foreground/85">
           {t(notReported ? "reach.notReported" : "reach.notRead")}
         </span>
-        <span className="text-[11.5px] text-foreground/65">
+        <span className="type-meta text-foreground/65">
           {t(notReported ? "reach.notReportedWhy" : "reach.notReadWhy")}
         </span>
       </div>
@@ -31,7 +31,7 @@ export function ReachDetail({ row }: { row: ReachInput }) {
   }
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-[12.5px] text-foreground/85">
+      <span className="type-meta text-foreground/85">
         {view.areas
           .map(({ area, readOnly }) =>
             readOnly
@@ -41,7 +41,7 @@ export function ReachDetail({ row }: { row: ReachInput }) {
           .join(", ")}
       </span>
       {row.scopesReadAt && (
-        <span className="text-[11px] text-foreground/65">
+        <span className="type-label text-foreground/65">
           {t("reach.readAt", { when: formatRelative(row.scopesReadAt) })}
         </span>
       )}

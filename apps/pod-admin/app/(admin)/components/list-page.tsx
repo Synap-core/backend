@@ -98,7 +98,7 @@ export function ListCard({
   const pager =
     pagination?.kind === "offset" && window && window.pageCount > 1 ? (
       <div className="flex items-center gap-1.5">
-        <span className="text-[11px] text-foreground/65">
+        <span className="type-label text-foreground/65">
           {t("list.page", { page: window.page, count: window.pageCount })}
         </span>
         <Button

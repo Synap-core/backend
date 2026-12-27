@@ -28,7 +28,9 @@ import {
   rowsInView,
   rejectedRows,
   summarizeBatch,
+  whereOf,
   NEEDS_YOU_PAGE_LIMIT,
+  unreadProposalIds,
   type ProposalFacts,
   type ReviewSignal,
 } from "./review-rows";
@@ -1303,6 +1305,38 @@ describe("Group by Project", () => {
     expect(rows.map((r) => r.projectId)).toEqual(["p-1", null, "p-2", "p-1"]);
   });
 
+  it("files a request under its own project when its session has none", () => {
+    const own = (id: string, projectId: string) => facts(id, { projectId });
+    const pair = cluster("m", { count: 2, proposalIds: ["m-p1", "m-p2"] });
+    const seen = (second: string) =>
+      reviewRows(
+        [inProject("a", "p-1"), inProject("b"), pair],
+        new Map([
+          own("a-p1", "p-2"),
+          own("b-p1", "p-2"),
+          own("m-p1", "p-2"),
+          own("m-p2", second),
+        ])
+      ).map((r) => r.projectId);
+    // The session's project wins; a pair in two projects belongs to neither.
+    expect(seen("p-2")).toEqual(["p-1", "p-2", "p-2"]);
+    expect(seen("p-1")).toEqual(["p-1", "p-2", null]);
+  });
+
+  it("asks by id for the listed requests the first read did not carry", () => {
+    const listed = [
+      inProject("a"),
+      inProject("b"),
+      cluster("m", { count: 2, proposalIds: ["m-p2", "m-p1"] }),
+    ];
+    const read = new Set(["a-p1", "m-p1"]);
+    expect(unreadProposalIds(listed, read, 100)).toEqual(["b-p1", "m-p2"]);
+    expect(unreadProposalIds(listed, read, 1)).toEqual(["b-p1"]);
+    expect(
+      unreadProposalIds(listed, new Set([...read, "b-p1", "m-p2"]), 100)
+    ).toEqual([]);
+  });
+
   it("one section per project, the rows with none last, each counted and aged", () => {
     const groups = projectGroups(rows, names);
     expect(groups.map((g) => [g.id, g.title])).toEqual([
@@ -1380,5 +1414,35 @@ describe("sweepAllOf: every row the sweep rule takes, uncapped", () => {
     expect(all.left).toBe(1);
     // The section's own "all" stays capped at one batch (unchanged).
     expect(keepAllOf(rows).proposalIds.length).toBeLessThanOrEqual(50);
+  });
+});
+
+describe("whereOf", () => {
+  it.each([
+    ["workspace", "Space: Garden"],
+    ["project", "Project: Garden"],
+    ["track", "Goal: Garden"],
+    ["session", "Garden"],
+    [null, "Garden"],
+  ])("a %s is said as %s", (whereKind, said) => {
+    expect(whereOf({ where: "Garden", whereKind }, "en")).toBe(said);
+  });
+
+  it("no place, no word", () => {
+    expect(whereOf({ where: null, whereKind: "project" }, "en")).toBeNull();
+  });
+
+  it("a request filed in a space names the space as one", () => {
+    const [row] = reviewRows(
+      [
+        cluster("u", {
+          title: "Update",
+          target: { kind: "proposal", id: "u" },
+          proposalIds: ["u"],
+        }),
+      ],
+      new Map([facts("u", { workspaceName: "Garden" })])
+    );
+    expect(whereOf(row!, "en")).toBe("Space: Garden");
   });
 });

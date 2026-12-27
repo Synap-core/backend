@@ -127,6 +127,15 @@
  *      (`typingEvidence`); otherwise it is `knowledge`: an open list of
  *      possible solutions is not a decision, a talk's "Needs" list is not the
  *      author's to-do, notes from someone else's talk are not research.
+ *      A decision whose passage only weighs options (a topic line over
+ *      "+ PROS" and "+ CONS", `weighsOptions`) is a `question` when the pod
+ *      has that kind (round 30). A strategy of doing something is a choice.
+ *      The kind holds whatever the model first typed (round 31,
+ *      `steadyKind`): a note or knowledge whose passage states the option
+ *      taken (a cue above, or "runtime: bun" lines, `statesChoice`) is a
+ *      decision, one whose passage weighs options a question, and a drawn
+ *      note with a passage of its note is knowledge. An organisation listed
+ *      among contacts or partners is one (`listedAsContact`, rule 4).
  *      A decision's passage is its whole sentence (`wholeSentence`): the
  *      reason said in it stays with it, as its body and, when the model's
  *      own wording of it was dropped (rule 8), as its rationale.
@@ -140,6 +149,7 @@
  * Pure. No I/O.
  */
 
+import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { isGlueWord, STOPWORDS } from "../utils/glue-words.js";
 import { noteTags } from "./import-adapters.js";
 
@@ -489,6 +499,8 @@ export function restatesSourceNote(input: {
 export const EXCERPT_INSTRUCTION = [
   "For EVERY entity, set `excerpt` (else `properties.excerpt`) to the passage of the note it was drawn from, copied VERBATIM: no summary, rewording or ellipsis; the lines that say what it is about.",
   'Never state what the note does not: leave a status, confidence or verdict empty unless the note says it, and never pick "Other" or "Unknown" to fill a list.',
+  'A choice the note states ("we opted for", "nous avons opté pour", "Solution:") is a `decision`.',
+  "Write `title` and `summary` in the language of that passage.",
 ].join(" ");
 
 /** An excerpt shorter than this is a word or two, found in any note. */
@@ -516,17 +528,55 @@ const isHeadingOnly = (passage: string): boolean =>
     .every((l) => HEADING.test(l));
 
 /**
- * Does a passage of the note carry the record? Not headings alone, not a
- * single word, and a short one shares a word with what the record says
- * (`said`: its title and claim), itself or through the heading or table
- * header its first line is read under. Pure.
+ * Is a passage of headings alone a whole section of the note with no text
+ * (`noteSections`): an idea named by its heading alone? Pure.
+ */
+const isWholeBareSection = (passage: string, source: SourceText): boolean => {
+  const flat = collapse(passage);
+  return noteSections(source.body).some(
+    (s) => s.sentences === 0 && s.collapsed === flat
+  );
+};
+
+/**
+ * A passage of headings alone read with the text they open: through the end
+ * of the section it ends in (`noteSections`), as written. A heading names the
+ * text under it, and that text is what carries a record drawn from it (round
+ * 31: "## Ambitions" and "## Fermions: matiere/matter => 12" were refused as
+ * headings alone, so their sections folded as "no passage carries it"). Any
+ * other passage, or one already at its section's end, as it is. Pure.
+ */
+function withSectionText(passage: string, source: SourceText): string {
+  if (!isHeadingOnly(passage)) return passage;
+  const flat = collapse(passage);
+  const at = source.collapsed.indexOf(flat);
+  if (at < 0) return passage;
+  // The sections joined by one space are the collapsed note.
+  let end = -1;
+  for (const s of noteSections(source.body)) {
+    if (!s.collapsed) continue;
+    end += 1 + s.collapsed.length;
+    if (end >= at + flat.length) break;
+  }
+  if (end <= at + flat.length) return passage;
+  const span = passageSpan(source.collapsed.slice(at, end), source);
+  return span ? source.body.slice(span.start, span.end) : passage;
+}
+
+/**
+ * Does a passage of the note carry the record? Not headings alone (unless
+ * they are a whole section with no text, `isWholeBareSection`), not a single
+ * word, and a short one shares a word with what the record says (`said`: its
+ * title and claim), itself or through the heading or table header its first
+ * line is read under. Pure.
  */
 function carriesRecord(
   passage: string,
   said: string,
   source: SourceText
 ): boolean {
-  if (isHeadingOnly(passage)) return false;
+  if (isHeadingOnly(passage) && !isWholeBareSection(passage, source))
+    return false;
   const words = contentWords(passage);
   if (words.length < EXCERPT_MIN_WORDS) return false;
   if (words.length >= UNRELATED_EXCERPT_MIN_WORDS) return true;
@@ -574,18 +624,37 @@ export function verifiedExcerpt(
   return source.collapsed.includes(flat) ? excerpt.trim() : undefined;
 }
 
-/** Where `passage` sits in the note as written, whitespace aside. Pure. */
+/**
+ * Where `passage` sits in the note as written, whitespace aside. Pure. One
+ * search in the note with its whitespace collapsed, then the offsets walked
+ * back to the note as written, so the cost stays linear in the note.
+ */
 function passageSpan(
   passage: string,
   source: SourceText
 ): { start: number; end: number } | undefined {
-  const words = collapse(passage)
-    .split(" ")
-    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const found = new RegExp(words.join("\\s+")).exec(source.body);
-  return found
-    ? { start: found.index, end: found.index + found[0].length }
-    : undefined;
+  const flat = collapse(passage);
+  if (!flat) return { start: 0, end: 0 };
+  const { body } = source;
+  // The note as written with only its whitespace collapsed (no other change),
+  // so each offset in it maps straight back onto `body`.
+  const collapsed = body.replace(/\s+/g, " ").trim();
+  const at = collapsed.indexOf(flat);
+  if (at === -1) return undefined;
+  let b = 0;
+  while (b < body.length && /\s/.test(body[b]!)) b++;
+  // Each collapsed space stands for a run of whitespace in the note as written.
+  const walk = (from: number, to: number): void => {
+    for (let c = from; c < to; c++) {
+      if (collapsed[c] === " ") while (/\s/.test(body[b]!)) b++;
+      else b++;
+    }
+  };
+  walk(0, at);
+  const start = b;
+  walk(at, at + flat.length - 1);
+  const end = b + 1;
+  return { start, end };
 }
 
 /**
@@ -758,7 +827,8 @@ export const OUTLINE_TITLE_MAX_WORDS = 8;
  * "- Quarks") is items of one section, not sections: no line has text of
  * its own under it. A numbered title ("2. Paymaster", up to 3 spaces in)
  * followed by bullet lines of the other marker kind opens a section too: the
- * bullets are its text. Pure.
+ * bullets are its text; so does a "-", "*" or "+" title ending in ":" followed
+ * by bullets of another marker kind at the same level. Pure.
  */
 function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
   const line = lines[i]!;
@@ -775,6 +845,16 @@ function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
     const next = lines[j]!;
     if (!next.trim()) continue;
     if (numbered && BULLET_LINE.test(next)) return true;
+    // A bullet title ending in ":" over bullets of another marker ("+ Title:",
+    // then "- a"): the other marker says they are its text, not siblings.
+    // Same marker is a flat list; no colon is a mixed list ("- pro", "+ con").
+    if (
+      !numbered &&
+      text.endsWith(":") &&
+      BULLET_LINE.test(next) &&
+      next.trim()[0] !== line[0]
+    )
+      return true;
     return (
       !OUTLINE_ITEM.test(next) &&
       !NUMBERED_TITLE.test(next) &&
@@ -784,33 +864,98 @@ function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
   return false;
 }
 
+/** A heading line's level: the number of its "#". */
+const HEADING_LEVEL = /^\s*(#{1,6})\s/;
+
 /**
  * A note's sections: each heading line, or outline line
  * (`opensOutlineSection`), with the text under it, up to the next one; the
  * whole note when it has none. A heading with no text of its own opens the
- * section below it. `collapsed` includes the headings; `sentences` counts
- * the text only. Pure.
+ * section below it when that one is deeper ("## Ambitions" over "### Create
+ * a platform"): sections are counted at the deepest heading. A heading of the
+ * same level or higher after it starts a section of its own: a heading with
+ * nothing under it is an idea named by its heading alone (round 31: four
+ * "###" ideas with no text were one section). `collapsed` includes the
+ * headings; `sentences` counts the text only; `titled` is true when a heading
+ * or outline title comes before the section's text (an idea the author
+ * named). Pure.
  */
 export function noteSections(
   body: string
-): Array<{ collapsed: string; sentences: number }> {
-  const sections: Array<{ lines: string[]; sentences: number }> = [
-    { lines: [], sentences: 0 },
+): Array<{ collapsed: string; sentences: number; titled: boolean }> {
+  return walkNoteSections(body).map((s) => ({
+    collapsed: collapse(s.lines.join("\n")),
+    sentences: s.sentences,
+    titled: s.titled,
+  }));
+}
+
+/** One section of a note as `walkNoteSections` cuts it. */
+export interface WalkedSection {
+  /** Index of its first line in the note's lines (split at "\n"). */
+  first: number;
+  lines: string[];
+  /**
+   * Per line: "heading" for a "#" heading, "outline" for an outline title
+   * (`opensOutlineSection`), "text" for any other line.
+   */
+  roles: Array<"heading" | "outline" | "text">;
+  sentences: number;
+  titled: boolean;
+}
+
+/**
+ * The one walk over a note's lines behind its sections: `noteSections`
+ * (rule 6) and the import's units (`note-units.ts`) both cut here, so a
+ * section is the same thing for both. Every line of the note is in exactly
+ * one section, in order. Pure.
+ */
+export function walkNoteSections(body: string): WalkedSection[] {
+  const sections: Array<
+    WalkedSection & {
+      /** Level of its last "#" heading while it has no text yet, else 0. */
+      depth: number;
+    }
+  > = [
+    { first: 0, lines: [], roles: [], sentences: 0, titled: false, depth: 0 },
   ];
   const lines = body.split("\n");
   for (const [i, line] of lines.entries()) {
-    const heading = HEADING.test(line) || opensOutlineSection(lines, i);
+    const role = HEADING.test(line)
+      ? "heading"
+      : opensOutlineSection(lines, i)
+        ? "outline"
+        : "text";
+    const heading = role !== "text";
+    const level = HEADING_LEVEL.exec(line)?.[1]!.length ?? 0;
     let section = sections[sections.length - 1]!;
-    if (heading && section.sentences > 0) {
-      section = { lines: [], sentences: 0 };
+    if (
+      heading &&
+      (section.sentences > 0 ||
+        (level > 0 && section.depth > 0 && level <= section.depth))
+    ) {
+      section = {
+        first: i,
+        lines: [],
+        roles: [],
+        sentences: 0,
+        titled: false,
+        depth: 0,
+      };
       sections.push(section);
     }
+    if (heading && section.sentences === 0) section.titled = true;
+    if (level > 0 && section.sentences === 0) section.depth = level;
     section.lines.push(line);
+    section.roles.push(role);
     if (!heading) section.sentences += sentencesOfLine(line);
   }
   return sections.map((s) => ({
-    collapsed: collapse(s.lines.join("\n")),
+    first: s.first,
+    lines: s.lines,
+    roles: s.roles,
     sentences: s.sentences,
+    titled: s.titled,
   }));
 }
 
@@ -824,8 +969,9 @@ export function noteSections(
  * placed only in a note of one section (elsewhere nothing says where it is
  * from, so it stays). The record whose passage carries the most signal
  * (`passageSignal`) is kept, then the one covering most of the section, the
- * first on a tie; a section of SECTION_FOLD_MAX_SENTENCES or fewer keeps
- * only a record with signal. Pure.
+ * first on a tie; an untitled section of SECTION_FOLD_MAX_SENTENCES or
+ * fewer keeps only a record with signal (a section that opens with its own
+ * heading or outline title is never folded for being short). Pure.
  */
 export function recordsPastSectionLimit(
   records: ReadonlyArray<{
@@ -844,7 +990,7 @@ export function recordsPastSectionLimit(
   const spans = sections.map((s) => {
     const start = end + 1;
     end = start + s.collapsed.length;
-    return { start, end, sentences: s.sentences };
+    return { start, end, sentences: s.sentences, titled: s.titled };
   });
   const short = new Set<number>();
   // Past the section's one record: the record's index → its section.
@@ -873,7 +1019,11 @@ export function recordsPastSectionLimit(
       });
     }
     if (section < 0) return;
-    if (spans[section]!.sentences <= SECTION_FOLD_MAX_SENTENCES && !signal) {
+    if (
+      spans[section]!.sentences <= SECTION_FOLD_MAX_SENTENCES &&
+      !spans[section]!.titled &&
+      !signal
+    ) {
       short.add(index);
       return;
     }
@@ -2013,9 +2163,13 @@ export function structureFields(kind: KindShape): string[] {
     : [];
 }
 
-/** An option taken, said in words (EN, FR; accents kept, lower case). */
+/**
+ * An option taken, said in words (EN, FR; accents kept, lower case). A
+ * strategy of doing something is one (round 30: "Strategy of maintaining a
+ * public paper" was made knowledge); a strategy named by a noun is not.
+ */
 const CHOSEN_OPTION =
-  /(?<!\p{L})(?:decided|chose|chosen|opted|we will|we'll|we use|going with|we go with|we thought of|that(?: is|'s) why we|(?:a|ont|avons) opté|opté pour|(?:a|ont|avons) choisi|choisie?s? de|(?:a|ont|avons) décidé|décidé de|on part sur|retenue?s?|c'est pourquoi nous|nous allons utiliser|on va utiliser)(?!\p{L})|→ *(?:chosen|retenu|choisi)/u;
+  /(?<!\p{L})(?:decided|chose|chosen|opted|we will|we'll|we use|going with|we go with|we thought of|that(?: is|'s) why we|(?:a|ont|avons) opté|opté pour|(?:a|ont|avons) choisi|choisie?s? de|(?:a|ont|avons) décidé|décidé de|on part sur|retenue?s?|c'est pourquoi nous|nous allons utiliser|on va utiliser|strategy (?:of \p{L}+ing|to (?!be )\p{L}+)|stratégie (?:de |d['’])\p{L}+(?:er|ir|re))(?!\p{L})|→ *(?:chosen|retenu|choisi)/u;
 
 /** A line that states the option taken ("Solution: ...", "Status: accepted"). */
 const CHOSEN_LINE =
@@ -2041,6 +2195,29 @@ const OWN_OBLIGATION =
  */
 const IMPERATIVE_START =
   /^(?:add|ask|book|build|buy|call|check|clean|contact|create|draft|email|finish|fix|implement|make|pay|plan|prepare|publish|read|register|reply|review|schedule|send|set up|test|try|update|write|acheter|ajouter|appeler|contacter|corriger|créer|envoyer|écrire|faire|finir|lire|payer|préparer|publier|relancer|réserver|tester|vérifier)(?!\p{L})/u;
+
+/** A label of one side of options weighed against each other. */
+const PROS_CONS_LINE = /^(?:pros|cons|avantages|inconvénients)(?!\p{L})/u;
+
+/**
+ * Does a decision's passage only open a comparison (round 30: "Creating
+ * SFTs:" over its "+ PROS" and "+ CONS")? It holds a pros or cons label, or
+ * the note's next line is one. Pure.
+ */
+export function weighsOptions(passage: string, source: SourceText): boolean {
+  const span = passageSpan(passage, source);
+  const next = span
+    ? source.body.slice(span.end).split("\n").map(normLine).find(Boolean)
+    : undefined;
+  // Any bullet layout: "+ PROS", "• Pros", "✅ Cons" (round 31).
+  return [...passage.split("\n"), next ?? ""].some((l) =>
+    PROS_CONS_LINE.test(
+      normLine(l)
+        .toLowerCase()
+        .replace(/^[^\p{L}]+/u, "")
+    )
+  );
+}
 
 /** A heading that lists the author's own actions. */
 const ACTION_HEADING =
@@ -2158,6 +2335,247 @@ export function typingEvidence(
   );
 }
 
+/** An order to oneself ("Build the page"), not a label ("Plan: ..."). */
+const orders = (line: string): boolean => {
+  const verb = IMPERATIVE_START.exec(line);
+  return verb !== null && !/^[ \t]*[:-]/.test(line.slice(verb[0].length));
+};
+
+/** A line that opens with the author's plan or debt (EN, FR; lower case). */
+const OWN_PLAN_START =
+  /^(?:planning to|plans? to|(?:i|we)(?: am| are|'m|'re)? (?:plan|planning) to|(?:i|we) (?:need to|have to|must|should)|remember to|don't forget|je dois|je vais|je prévois|on prévoit|nous devons|on doit|reste à|ne pas oublier)(?!\p{L})/u;
+
+/** A thing said to be unfinished (EN, FR; lower case). */
+const UNFINISHED =
+  /(?<!\p{L})(?:not (?:yet )?(?:finished|done|completed?)|(?:still|needs?) to be (?:finished|done|completed)|pas (?:encore )?(?:fini|terminé)e?|à (?:finir|terminer))(?!\p{L})/u;
+
+/** A passage of more lines than this is a section, not one point. */
+export const ACTION_POINT_MAX_LINES = 3;
+
+/**
+ * Does the note state an action of the author's own here (round 31: no task
+ * came out of a note of plan points)? One point of at most
+ * ACTION_POINT_MAX_LINES lines that is a checkbox or under an action heading,
+ * opens with the author's plan, or calls unfinished what the title orders. A
+ * bare order is not enough: feature specs are written that way ("- Créer un
+ * compte"). Never under a needs or problems heading; what someone else was
+ * asked to do carries none of these. Pure.
+ */
+export function statesOwnAction(
+  title: string,
+  passage: string,
+  source: SourceText
+): boolean {
+  const lines = passage
+    .split("\n")
+    .filter((l) => !HEADING.test(l))
+    .map((l) => normLine(l).toLowerCase())
+    .filter(Boolean);
+  if (lines.length === 0 || lines.length > ACTION_POINT_MAX_LINES) return false;
+  const inNote = [...source.lines].filter((noteLine) =>
+    lines.some((l) => noteLine.toLowerCase().includes(l))
+  );
+  const headings = inNote.map((l) =>
+    (source.context?.get(l)?.[0] ?? "").toLowerCase()
+  );
+  if (headings.some((h) => NOT_OWN_ACTION_HEADING.test(h))) return false;
+  if (headings.some((h) => ACTION_HEADING.test(h))) return true;
+  if (inNote.some((l) => TODO_MARK.test(l.toLowerCase()))) return true;
+  const ordered = orders(normLine(title).toLowerCase());
+  return lines.some(
+    (l) =>
+      TODO_MARK.test(l) ||
+      OWN_PLAN_START.test(l) ||
+      (ordered && UNFINISHED.test(l))
+  );
+}
+
+/** A claim is a sentence: fewer words than this is a label. */
+export const CLAIM_SENTENCE_MIN_WORDS = 4;
+
+/** Two wordings that differ only in case and the final period are one. */
+const sameWording = (a: string, b: string): boolean => {
+  const key = (x: string) =>
+    collapse(x)
+      .toLowerCase()
+      .replace(/(?<![.\s])[.\s]+$/, "");
+  return key(a) === key(b);
+};
+
+/**
+ * A claim that only repeats its title says nothing (round 31: two thirds of a
+ * run's claims). It becomes the note's own whole sentence from the record's
+ * verified passage: the one sharing the most words with the title, the fuller
+ * one on a tie; never a label, a heading or other text than the note's. With no
+ * passage, or none that says more, the claim stays. Pure.
+ */
+export function claimFromPassage(
+  properties: Record<string, unknown>,
+  title: string,
+  passage: string | undefined,
+  source: SourceText
+): Record<string, unknown> {
+  const claim = properties.ek_claim;
+  if (!passage || !hasText(claim) || !sameWording(claim, title))
+    return properties;
+  const named = new Set(contentWords(title));
+  let best: string | undefined;
+  let most = -1;
+  let length = 0;
+  for (const raw of passage.split(/\n|(?<=[.!?\u2026])\s+/)) {
+    const part = normLine(raw);
+    if (!part || HEADING.test(raw) || part.endsWith(":")) continue;
+    if (wordsOf(part).length < CLAIM_SENTENCE_MIN_WORDS) continue;
+    const sentence = normLine(wholeSentence(raw.trim(), source));
+    if (sameWording(sentence, title)) continue;
+    const words = contentWords(sentence);
+    const shared = words.filter((w) => named.has(w)).length;
+    if (shared > most || (shared === most && words.length > length)) {
+      most = shared;
+      length = words.length;
+      best = sentence;
+    }
+  }
+  return best ? { ...properties, ek_claim: best } : properties;
+}
+
+/**
+ * The keys of a stack line that name the role a tool fills ("runtime: bun",
+ * "framework: NextJS"; lower case). Short on purpose: "date: Monday" or
+ * "owner: Sam" fills a slot but picks no tool.
+ */
+const STACK_SLOT_KEYS = new Set([
+  "runtime",
+  "framework",
+  "language",
+  "langage",
+  "database",
+  "db",
+  "orm",
+  "frontend",
+  "front",
+  "backend",
+  "back",
+  "api",
+  "library",
+  "lib",
+  "bundler",
+  "hosting",
+  "host",
+  "hébergement",
+  "cloud",
+  "server",
+  "serveur",
+  "auth",
+  "cms",
+  "css",
+  "styling",
+  "testing",
+  "tests",
+  "deployment",
+  "déploiement",
+  "infra",
+  "infrastructure",
+  "package manager",
+  "stack",
+]);
+
+/**
+ * Does a passage state the option taken (rule 9, round 31)? A chosen option
+ * said in words or on a "Solution:" line (the cues a `decision` is held to),
+ * or each of its lines, headings aside, a filled stack slot ("runtime: bun").
+ * Pure.
+ */
+export function statesChoice(passage: string): boolean {
+  const lines = passage
+    .split("\n")
+    .filter((l) => !HEADING.test(l))
+    .map((l) => normLine(l).toLowerCase())
+    .filter(Boolean);
+  if (lines.some((l) => CHOSEN_OPTION.test(l) || CHOSEN_LINE.test(l)))
+    return true;
+  return (
+    lines.length > 0 &&
+    lines.every(
+      (l) => FILLED_SLOT.test(l) && STACK_SLOT_KEYS.has(l.split(":")[0]!.trim())
+    )
+  );
+}
+
+/** A word that makes a list one of contacts or partners (EN, FR; folded). */
+const CONTACT_LIST =
+  /(?<!\p{L})(?:contacts?|partners?|partnerships?|partenaires?|partenariats?)(?!\p{L})/u;
+
+/**
+ * Is an organisation named in a list of contacts or partners (rule 4, round
+ * 31: "Contacts from vivaTech" lists the organisations met)? The note's
+ * title, a line naming it or the heading that line is read under says so,
+ * and the note says something of it besides its name (on the line naming it,
+ * or under its own heading): a plain list of words is not one of
+ * organisations. Pure.
+ */
+export function listedAsContact(
+  title: string,
+  source: SourceText,
+  noteTitle?: string
+): boolean {
+  const named = namesAsWords(title);
+  if (!named) return false;
+  const nameWords = new Set(foldedWords(title));
+  const saysMore = (line: string) =>
+    foldedWords(line).some((w) => !nameWords.has(w));
+  let listed = CONTACT_LIST.test(fold(noteTitle ?? ""));
+  let said = false;
+  for (const line of source.lines) {
+    const context = source.context?.get(line) ?? [];
+    if (named(fold(line))) {
+      if (saysMore(line)) said = true;
+      if ([line, ...context].some((l) => CONTACT_LIST.test(fold(l))))
+        listed = true;
+    } else if (context.some((c) => named(fold(c))) && saysMore(line))
+      said = true;
+  }
+  return listed && said;
+}
+
+/** The kinds a drawn idea may land in when nothing says more (round 31). */
+const IDEA_KINDS = new Set(["note", "knowledge"]);
+
+/**
+ * The kind of a drawn idea, whatever the model first typed it as (rule 9,
+ * round 31: two imports of one vault typed one passage a note, then a
+ * decision). A `note` or `knowledge` whose passage states the option taken
+ * (`statesChoice`, and no question left open) is a `decision`; one whose
+ * passage weighs options (`weighsOptions`) a `question`. A drawn note is an
+ * organisation when the identity rules say so (`isOrganisation`); one with a
+ * passage verified in its note (`quoted`) is an idea, never a plain `note`:
+ * `knowledge`. A note with nothing of its own stays one (rule 4 retypes such a
+ * record and rule 5 drops it). Each only when the pod has the kind. Pure.
+ */
+export function steadyKind(input: {
+  slug: string;
+  passage?: string;
+  source: SourceText;
+  validSlugs: ReadonlySet<string>;
+  quoted?: boolean;
+  isOrganisation?: () => boolean;
+}): string {
+  const { slug, passage, source, validSlugs } = input;
+  if (!IDEA_KINDS.has(slug)) return slug;
+  if (
+    passage &&
+    validSlugs.has("decision") &&
+    !asksOpenQuestion(passage) &&
+    statesChoice(passage)
+  )
+    return "decision";
+  if (passage && validSlugs.has("question") && weighsOptions(passage, source))
+    return "question";
+  if (slug !== "note") return slug;
+  if (validSlugs.has("company") && input.isOrganisation?.()) return "company";
+  return input.quoted && validSlugs.has("knowledge") ? "knowledge" : slug;
+}
+
 /**
  * The fields a record keeps when it is retyped to `kind`: those the kind
  * declares, and bookkeeping. A `description` the kind does not declare is
@@ -2232,8 +2650,10 @@ export function reviewExtractedRecord(
   const carries = (passage: string) => carriesRecord(passage, said, source);
   // A decision whose quote is not verbatim gets the note's sentence it
   // quotes: without it, its body and its stated reason are both lost.
+  // A passage of headings alone is read with the text they open.
+  const verified = verifiedExcerpt(claimedExcerpt, source);
   const found =
-    verifiedExcerpt(claimedExcerpt, source) ??
+    (verified && withSectionText(verified, source)) ??
     (record.slug === "decision"
       ? quotedSentence(claimedExcerpt, source)
       : undefined);
@@ -2270,16 +2690,17 @@ export function reviewExtractedRecord(
 
   // 1 and 4. Kind.
   const text = () => ownText(record.title, content, description, properties);
+  // Round 31: an organisation listed among contacts or partners is one.
+  const evidence = () =>
+    hasOrganisationEvidence(
+      record.title,
+      text(),
+      properties,
+      source,
+      context.linkedToPerson
+    ) || listedAsContact(record.title, source, context.sourceTitle);
   if (slug === "person" && !isPersonalName(record.title)) retype("note");
   else if (ORGANISATION_KINDS.has(slug)) {
-    const evidence = () =>
-      hasOrganisationEvidence(
-        record.title,
-        text(),
-        properties,
-        source,
-        context.linkedToPerson
-      );
     if (!isOrganisationName(record.title)) {
       // A loosely written name is still one when its text says it is an
       // organisation (finding 4007fd28).
@@ -2312,9 +2733,48 @@ export function reviewExtractedRecord(
     }
   }
   // 9. A decision without a chosen option, a task without an action of the
-  // author, a research without their own investigation, is knowledge.
-  if (!typingEvidence(slug, excerpt ?? content, source, context.sourceTitle))
-    retype(validSlugs.has("knowledge") ? "knowledge" : "note");
+  // author, a research without their own investigation, is knowledge. A
+  // decision whose passage only weighs options is still open: a question.
+  const typed = excerpt ?? content;
+  // An action of the author's own makes a task, whatever the model called it.
+  const acts =
+    typed !== undefined && statesOwnAction(record.title, typed, source);
+  if (
+    !(acts && slug === "task") &&
+    !typingEvidence(slug, typed, source, context.sourceTitle)
+  )
+    retype(
+      slug === "decision" &&
+        typed &&
+        validSlugs.has("question") &&
+        weighsOptions(typed, source)
+        ? "question"
+        : validSlugs.has("knowledge")
+          ? "knowledge"
+          : "note"
+    );
+  if (acts && !retypedFrom && (slug === "knowledge" || slug === "note"))
+    retype("task");
+  // 9, round 31: the same passage gets the same kind whatever the model
+  // first typed. A drawn note the model typed as one may be an organisation
+  // by the identity rules (rule 4); one rule 4 retyped was already asked.
+  const fromNote = slug === "note";
+  const steady = steadyKind({
+    slug,
+    ...(typed ? { passage: typed } : {}),
+    source,
+    validSlugs,
+    quoted: Boolean(excerpt),
+    isOrganisation: () =>
+      record.slug === "note" &&
+      (isOrganisationName(record.title) || isLooseName(record.title)) &&
+      evidence(),
+  });
+  if (steady !== slug) {
+    retype(steady);
+    // Back to the model's own kind: nothing was corrected.
+    if (slug === record.slug) retypedFrom = undefined;
+  }
   // Rule 8 reads the whole note, what it says outside its body included.
   const noteText = `${context.noteHeader ?? ""}\n${source.collapsed}`;
   // A retyped record keeps what its new kind declares.
@@ -2451,7 +2911,8 @@ export function reviewExtractedRecord(
         source,
       })) ||
       restatesSourceNote({
-        slug,
+        // A note made knowledge by round 31 is still the model's stand-in.
+        slug: fromNote && slug === "knowledge" ? "note" : slug,
         title: record.title,
         // The quoted passage is not a body of its own: a stand-in has one too.
         hasOwnBody: Boolean(content) && content !== excerpt,
@@ -2482,6 +2943,7 @@ export function reviewExtractedRecord(
   // Not the product rule 4 made of a company: the note names it.
   const namedProduct =
     slug !== "note" &&
+    !fromNote &&
     retypedFrom !== undefined &&
     ORGANISATION_KINDS.has(retypedFrom);
   const describedOnly =
@@ -2550,11 +3012,20 @@ export const WORDS_PER_DRAWN_RECORD = 400;
  */
 export const MIN_DRAWN_RECORDS_PER_NOTE = 5;
 
-/** The most records one note gives (rule 5): one per WORDS_PER_DRAWN_RECORD words, at least MIN_DRAWN_RECORDS_PER_NOTE. Pure. */
+/**
+ * The most records one note gives (rule 5): one per WORDS_PER_DRAWN_RECORD
+ * words, at least MIN_DRAWN_RECORDS_PER_NOTE; a note of several sections
+ * (`noteSections`) gives at least one per section, as rule 6 already bounds
+ * it to one record per section (a 732-word meeting note of 29 numbered points
+ * lost 4 real ideas to the word limit). A note of one section keeps the word
+ * limit. Pure.
+ */
 export function drawnRecordCap(body: string): number {
+  const sections = noteSections(body).filter((s) => s.collapsed).length;
   return Math.max(
     MIN_DRAWN_RECORDS_PER_NOTE,
-    Math.ceil(wordsOf(body).length / WORDS_PER_DRAWN_RECORD)
+    Math.ceil(wordsOf(body).length / WORDS_PER_DRAWN_RECORD),
+    sections > 1 ? sections : 0
   );
 }
 
@@ -2784,4 +3255,111 @@ export function drawnBeforeMatch<T extends DrawnBeforeRecord>(
       return found / passage.length >= DRAWN_BEFORE_PASSAGE_SHARE;
     });
   });
+}
+
+/** Most `mentions` links one record gets by rule (`namedRecordLinks`). */
+export const NAMED_RECORD_LINKS_MAX = 5;
+
+/** The relation a record gets to another record its passage names. */
+export const NAMED_RECORD_RELATION = "mentions";
+
+/**
+ * NAMED RECORDS (round 32; founder, 27 Dec 2026). A record drawn out of a
+ * note whose passage names another record of the same run `mentions` it: the
+ * link follows the note's own text, made by rule. The links the AI proposes
+ * stay dropped (decision 7bb56f4d). The passage is the record's body, and
+ * only when it is the words of a note it is drawn from (`derived_from`).
+ * "Names": the other record's title as whole words, folded (`namesAsWords`),
+ * and that title is specific: a person or an organisation, a file's own note
+ * (`fileNotes`: the person named the file, like a wikilink target; founder,
+ * 27 Dec 2026), or two content words or more. A title two records of the run
+ * share names neither. Never
+ * to itself, never to a note it is drawn from, never a second link between
+ * the same two records whichever way it points (one of the run's, or one the
+ * pod holds: `edges`, by pod id), at most NAMED_RECORD_LINKS_MAX per record,
+ * in the run's order. A record linked to a pod record may be named. Run once
+ * the records are settled (folds, identities). Returns only the new links.
+ * Pure.
+ */
+export function namedRecordLinks(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  edges: ReadonlyArray<{ sourceEntityId: string; targetEntityId: string }> = [],
+  fileNotes: ReadonlySet<string> = new Set()
+): Array<Extract<CompositeProposalOperation, { op: "create_relation" }>> {
+  type CreateEntity = Extract<
+    CompositeProposalOperation,
+    { op: "create_entity" }
+  >;
+  const records = operations.filter(
+    (op): op is CreateEntity & { ref: string } =>
+      op.op === "create_entity" && !!op.ref
+  );
+  const byRef = new Map(records.map((op) => [op.ref, op]));
+  /** A row's record: the pod's when it is linked to one. */
+  const idOf = (ref: string): string => byRef.get(ref)?.existingEntityId ?? ref;
+  const pairOf = (a: string, b: string): string => [a, b].sort().join("|");
+  const linked = new Set(
+    edges.map((e) => pairOf(e.sourceEntityId, e.targetEntityId))
+  );
+  const notesOf = new Map<string, string[]>();
+  for (const op of operations) {
+    if (op.op !== "create_relation") continue;
+    linked.add(pairOf(idOf(op.sourceRef), idOf(op.targetRef)));
+    if (op.type === DRAWN_FROM_NOTE_RELATION)
+      notesOf.set(op.sourceRef, [
+        ...(notesOf.get(op.sourceRef) ?? []),
+        op.targetRef,
+      ]);
+  }
+  // The records a title can name: specific, and held by one record only.
+  const holders = new Map<string, Set<string>>();
+  for (const op of records) {
+    const title = op.title?.trim() ?? "";
+    const specific =
+      IDENTITY_KINDS.has(op.profileSlug) ||
+      fileNotes.has(op.ref) ||
+      contentWords(title).length >= 2;
+    if (!specific || !namesAsWords(title)) continue;
+    const key = fold(collapse(title));
+    holders.set(key, (holders.get(key) ?? new Set<string>()).add(idOf(op.ref)));
+  }
+  const targets = records.flatMap((op) => {
+    const named = namesAsWords(op.title?.trim() ?? "");
+    const key = fold(collapse(op.title?.trim() ?? ""));
+    return named && holders.get(key)?.size === 1 ? [{ op, named }] : [];
+  });
+  const out: Array<
+    Extract<CompositeProposalOperation, { op: "create_relation" }>
+  > = [];
+  for (const record of records) {
+    const passage = record.content;
+    const notes = notesOf.get(record.ref) ?? [];
+    if (!passage || notes.length === 0) continue;
+    const flat = collapse(passage);
+    const ownWords = notes.some((ref) => {
+      const text = byRef.get(ref)?.content;
+      return !!text && collapse(text).includes(flat);
+    });
+    if (!ownWords) continue;
+    const folded = fold(flat);
+    const self = idOf(record.ref);
+    const ownNotes = new Set(notes.map(idOf));
+    let made = 0;
+    for (const { op, named } of targets) {
+      if (made >= NAMED_RECORD_LINKS_MAX) break;
+      const other = idOf(op.ref);
+      if (other === self || ownNotes.has(other)) continue;
+      const pair = pairOf(self, other);
+      if (linked.has(pair) || !named(folded)) continue;
+      linked.add(pair);
+      made++;
+      out.push({
+        op: "create_relation",
+        type: NAMED_RECORD_RELATION,
+        sourceRef: record.ref,
+        targetRef: op.ref,
+      });
+    }
+  }
+  return out;
 }

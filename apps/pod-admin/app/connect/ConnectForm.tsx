@@ -284,13 +284,13 @@ export function ConnectForm({
           <Plug className="h-5 w-5" strokeWidth={2} />
         </span>
         <div className="flex flex-col gap-1">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-foreground/65">
+          <p className="type-label font-semibold uppercase tracking-[0.06em] text-foreground/65">
             {t("eyebrow")}
           </p>
-          <h1 className="font-heading text-[22px] font-medium leading-tight tracking-tight text-foreground">
+          <h1 className="font-heading type-title font-medium leading-tight tracking-tight text-foreground">
             {t("title", { label: connectLabel })}
           </h1>
-          <p className="text-[13px] leading-relaxed text-foreground/65">
+          <p className="type-caption leading-relaxed text-foreground/65">
             {connectDescription}
           </p>
         </div>
@@ -316,7 +316,7 @@ export function ConnectForm({
         {step.kind === "generating" && (
           <div className="flex flex-col items-center gap-3 py-8 text-center">
             <Spinner size="md" color="primary" />
-            <p className="text-[13px] text-foreground/65">{t("connecting")}</p>
+            <p className="type-caption text-foreground/65">{t("connecting")}</p>
           </div>
         )}
 
@@ -334,10 +334,10 @@ export function ConnectForm({
               <Check className="h-6 w-6" strokeWidth={2.2} />
             </span>
             <div className="flex flex-col gap-1">
-              <p className="text-[14px] font-medium text-foreground">
+              <p className="type-row-title font-medium text-foreground">
                 {t("connected.title")}
               </p>
-              <p className="text-[12.5px] text-foreground/65">
+              <p className="type-meta text-foreground/65">
                 {t("connected.opening", { label: connectLabel })}
               </p>
             </div>
@@ -397,7 +397,7 @@ function IdleStep({
   const t = useT(CATALOGS);
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-[13px] leading-relaxed text-foreground/65">
+      <p className="type-caption leading-relaxed text-foreground/65">
         {isMcpConnect
           ? t("idle.client", { label })
           : redirectUri && redirectIsAllowed
@@ -444,16 +444,14 @@ function IdleStep({
             px-3.5 py-2.5
           "
         >
-          <p className="mb-1 text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
+          <p className="mb-1 type-label font-medium uppercase tracking-[0.04em] text-foreground/65">
             {t("deliver.title")}
           </p>
-          <p className="break-all font-mono text-[12px] text-foreground/85">
+          <p className="break-all font-mono type-meta text-foreground/85">
             {redirectUri}
           </p>
           {!redirectIsAllowed && (
-            <p className="mt-2 text-[12px] text-danger">
-              {t("deliver.refused")}
-            </p>
+            <p className="mt-2 type-meta text-danger">{t("deliver.refused")}</p>
           )}
         </div>
       )}
@@ -512,7 +510,7 @@ function DoneStep({
           rounded-lg
           bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10
           px-3.5 py-3
-          font-mono text-[12px] text-foreground
+          font-mono type-meta text-foreground
         "
       >
         {apiKey}
@@ -534,7 +532,7 @@ function DoneStep({
         {copied ? t("copy.done") : t("copy.button")}
       </Button>
 
-      <div className="flex flex-col gap-1 text-[12px] text-foreground/65">
+      <div className="flex flex-col gap-1 type-meta text-foreground/65">
         <p className="flex gap-1">
           <span className="text-foreground/65">{t("done.address")}</span>
           <code className="font-mono text-foreground/75">{podUrl}</code>
@@ -570,7 +568,7 @@ function ErrorStep({ message, detail, flowId, onRetry }: ErrorStepProps) {
         message={t("failed.headline")}
         hint={
           <div className="text-foreground/65">
-            <p className="mt-0.5 text-[12.5px]">{message}</p>
+            <p className="mt-0.5 type-meta">{message}</p>
             {(detail || flowId) && (
               <AdvancedPanel
                 ids={[
@@ -629,10 +627,10 @@ function InlineNotice({ tone, icon, title, message }: InlineNoticeProps) {
       <span className={`mt-0.5 shrink-0 ${iconWrapperClass}`}>{icon}</span>
       <div className="min-w-0 flex-1">
         {title && (
-          <p className="text-[12.5px] font-medium text-foreground">{title}</p>
+          <p className="type-meta font-medium text-foreground">{title}</p>
         )}
         <p
-          className={`text-[12.5px] ${title ? "text-foreground/65" : "text-foreground/85"}`}
+          className={`type-meta ${title ? "text-foreground/65" : "text-foreground/85"}`}
         >
           {message}
         </p>

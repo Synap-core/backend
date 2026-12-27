@@ -110,7 +110,7 @@ export function ResponsiveTable<Row>(props: ResponsiveTableProps<Row>) {
       <div
         role="row"
         style={grid}
-        className="grid items-center gap-3 border-b border-foreground/[0.06] px-2 pb-2 text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65"
+        className="grid items-center gap-3 border-b border-foreground/[0.06] px-2 pb-2 type-label font-medium uppercase tracking-[0.04em] text-foreground/65"
       >
         <div role="columnheader">{name.header}</div>
         {props.columns.map((c) => (
@@ -135,18 +135,18 @@ export function ResponsiveTable<Row>(props: ResponsiveTableProps<Row>) {
               data-row-id={rowId(row)}
               style={grid}
               onClick={() => router.push(to)}
-              className="grid min-h-12 cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-[12.5px] transition-colors hover:bg-foreground/[0.03]"
+              className="grid min-h-12 cursor-pointer items-center gap-3 rounded-md px-2 py-2 type-meta transition-colors hover:bg-foreground/[0.03]"
             >
               <div role="cell" className="flex min-w-0 flex-col">
                 <Link
                   href={to}
                   onClick={(e) => e.stopPropagation()}
-                  className="max-w-full truncate rounded-sm text-[13px] font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="max-w-full truncate rounded-sm type-caption font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   {name.label(row)}
                 </Link>
                 {sub && (
-                  <span className="truncate text-[11.5px] text-foreground/65">
+                  <span className="truncate type-meta text-foreground/65">
                     {sub}
                   </span>
                 )}

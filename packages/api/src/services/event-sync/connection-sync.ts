@@ -123,6 +123,7 @@ import {
   channelMessageKey,
   emptySyncGraph,
   foldEventTwins,
+  foldSameAsTwins,
   mergeSyncGraph,
   personRef,
   separateSyncCreates,
@@ -777,19 +778,30 @@ export async function buildSyncGraphOperations(
   existingIds: Map<string, string>;
   /** The graph the operations were built from (twins folded). */
   graph: SyncGraph;
+  /** Refs matched by a universal code that still need their own link written. */
+  newLinkRefs: Set<string>;
 }> {
-  const graph = foldEventTwins(input);
+  const graph = foldSameAsTwins(foldEventTwins(input));
   const operations: CompositeProposalOperation[] = [];
   const existingIds = new Map<string, string>();
+  /**
+   * Records matched onto a record already in the pod by a universal code, with
+   * no link of their own yet: their link is NEW work even though the record is
+   * not (`nothingNew` must not call it a re-read).
+   */
+  const newLinkRefs = new Set<string>();
   for (const e of graph.entities) {
+    const known = await linkIdempotency(ctx.owner, e.identity.source).lookup(
+      e.identity.source,
+      e.identity.externalId
+    );
+    const adopted = known ? null : await findExistingAcross(handlers, e, ctx);
     const existingId =
-      (await linkIdempotency(ctx.owner, e.identity.source).lookup(
-        e.identity.source,
-        e.identity.externalId
-      )) ??
-      (await findExistingAcross(handlers, e, ctx)) ??
-      (await strongIdentityMatch(e, ctx.owner));
+      known ?? adopted ?? (await strongIdentityMatch(e, ctx.owner));
     if (existingId) existingIds.set(e.ref, existingId);
+    // A second link of a record another source holds only fills what is empty.
+    const secondary = !!adopted && (e.sameAs?.length ?? 0) > 0;
+    if (secondary) newLinkRefs.add(e.ref);
     operations.push({
       op: "create_entity",
       ref: e.ref,
@@ -801,9 +813,14 @@ export async function buildSyncGraphOperations(
       externalLinks: [e.identity, ...(e.alsoIdentities ?? [])].map((id) => {
         // What the source wrote, kept on the primary link when the approval
         // creates it: a later refresh keeps a person's edit by value.
+        const fillOnly = secondary || id.fillOnly === true;
         const syncHash =
-          id === e.identity
-            ? handlers.map((h) => h.linkSyncHash?.(e)).find((v) => !!v)
+          id === e.identity || id.fillOnly
+            ? handlers
+                .map((h) =>
+                  h.linkSyncHash?.(e, fillOnly ? { fillOnly } : undefined)
+                )
+                .find((v) => !!v)
             : undefined;
         return {
           provider: id.source,
@@ -811,6 +828,10 @@ export async function buildSyncGraphOperations(
           url: id.url,
           connectionId: ctx.connectionId,
           ...(syncHash ? { syncHash } : {}),
+          // The record's universal codes ride on its primary link.
+          ...(id === e.identity && e.sameAs?.length
+            ? { sameAs: e.sameAs }
+            : {}),
         };
       }),
       ...(existingId ? { existingEntityId: existingId } : {}),
@@ -826,7 +847,7 @@ export async function buildSyncGraphOperations(
       targetRef: r.targetRef,
     });
   }
-  return { operations, existingIds, graph };
+  return { operations, existingIds, graph, newLinkRefs };
 }
 
 /**
@@ -959,6 +980,8 @@ export interface UpsertSyncGraphResult {
   unchanged: number;
   /** Matched entities whose refresh the rule did not auto-approve (not written). */
   refreshSkipped: number;
+  /** Records whose universal code another record already holds (neither changed). */
+  sameAsHeld: number;
   /** `created` / `merged` per profile slug. */
   byProfile: SyncProfileCounts;
   /** Writes the rule did not auto-approve — filed for review, never written. */
@@ -1037,6 +1060,8 @@ interface LandedEntity {
   outcome: "created" | "merged" | "unchanged";
   /** A matched record's refresh: written, held by the rule, or none to do. */
   refresh: "written" | "held" | "none";
+  /** 1 when a universal code of the record is held by another record (`same-as.ts`). */
+  codesHeld: number;
 }
 
 /**
@@ -1069,6 +1094,29 @@ async function refreshMatched(
     }
   }
   return refreshed ? "written" : "none";
+}
+
+/**
+ * Register the universal codes a landed record carries (`registerCodes`), in
+ * the landing's transaction. Never gated by the rule: a code is an index entry,
+ * it changes no value of the record.
+ */
+async function registerCodesAcross(
+  entityId: string,
+  e: SyncGraphEntity,
+  handlers: SyncKindHandler[],
+  ctx: SyncKindContext,
+  tx: SyncWriteTx
+): Promise<{ registered: number; held: number }> {
+  let registered = 0;
+  let held = 0;
+  for (const h of handlers) {
+    if (!h.registerCodes) continue;
+    const r = await h.registerCodes(entityId, e, ctx, tx);
+    registered += r.registered;
+    held += r.held;
+  }
+  return { registered, held };
 }
 
 /**
@@ -1142,6 +1190,7 @@ async function landSyncEntity(
         for (const h of handlers) {
           if (h.afterCreate) await h.afterCreate(entityId, e, ctx, tx);
         }
+        const codes = await registerCodesAcross(entityId, e, handlers, ctx, tx);
         const chain = await chainIn(tx);
         const data = {
           profileSlug: e.profileSlug,
@@ -1163,12 +1212,14 @@ async function landSyncEntity(
           entityId,
           outcome: "created" as const,
           refresh: "none" as const,
+          codesHeld: codes.held,
           log: { action: "create" as const, data },
           owed,
           chainId: chain.chainId,
         };
       }
       const match = res.action === "updated" ? "link" : "identity";
+      const codes = await registerCodesAcross(entityId, e, handlers, ctx, tx);
       const refresh = await refreshMatched(
         entityId,
         e,
@@ -1181,12 +1232,14 @@ async function landSyncEntity(
       if (
         res.action === "updated" &&
         res.changed === false &&
+        codes.registered === 0 &&
         refresh !== "written"
       ) {
         return {
           entityId,
           outcome: "unchanged" as const,
           refresh,
+          codesHeld: codes.held,
           log: null,
           owed: null,
           chainId: null,
@@ -1216,6 +1269,7 @@ async function landSyncEntity(
           entityId,
           outcome: "merged" as const,
           refresh,
+          codesHeld: codes.held,
           log: { action: "update" as const, data },
           owed,
           chainId: chain.chainId,
@@ -1238,6 +1292,7 @@ async function landSyncEntity(
         entityId,
         outcome: "merged" as const,
         refresh,
+        codesHeld: codes.held,
         log: null,
         owed,
         chainId: chain.chainId,
@@ -1265,6 +1320,7 @@ async function landSyncEntity(
       : (landed.owed?.id ?? null),
     outcome: landed.outcome,
     refresh: landed.refresh,
+    codesHeld: landed.codesHeld,
   };
 }
 
@@ -1293,6 +1349,7 @@ export async function upsertSyncGraph(
   let merged = 0;
   let unchanged = 0;
   let refreshSkipped = 0;
+  let sameAsHeld = 0;
   const byProfile: SyncProfileCounts = {};
 
   /**
@@ -1391,7 +1448,34 @@ export async function upsertSyncGraph(
     if (!knownId) {
       const adopted = await findExistingAcross(handlers, e, ctx);
       if (adopted) {
-        await idem.register(adopted, e.identity.source, e.identity.externalId);
+        // A record matched by a universal code: this connection's link is a
+        // SECOND link, stamped with this connection (the upsert's exact-link
+        // step only lands on an entity the user owns or a link their own
+        // connection produced) and fill-only digests, so it never owns a value.
+        const fillOnly = (e.sameAs?.length ?? 0) > 0;
+        const syncHash = fillOnly
+          ? handlers
+              .map((h) => h.linkSyncHash?.(e, { fillOnly }))
+              .find((v) => !!v)
+          : undefined;
+        if (fillOnly) {
+          await idem.register(
+            adopted,
+            e.identity.source,
+            e.identity.externalId,
+            {
+              url: e.identity.url,
+              connectionId: ctx.connectionId,
+              ...(syncHash ? { syncHash } : {}),
+            }
+          );
+        } else {
+          await idem.register(
+            adopted,
+            e.identity.source,
+            e.identity.externalId
+          );
+        }
         knownId = adopted;
       }
     }
@@ -1423,6 +1507,7 @@ export async function upsertSyncGraph(
         owed: null,
       });
     }
+    sameAsHeld += landed.codesHeld;
     if (landed.outcome === "created") {
       created += 1;
       tallyProfile(byProfile, e.profileSlug, "created");
@@ -1548,6 +1633,7 @@ export async function upsertSyncGraph(
     merged,
     unchanged,
     refreshSkipped,
+    sameAsHeld,
     byProfile,
     deferred,
     records,
@@ -1643,6 +1729,9 @@ async function runAuto(run: KindRun): Promise<void> {
     run.counts.merged += landed.merged;
     if (landed.unchanged > 0) {
       run.counts.unchanged = (run.counts.unchanged ?? 0) + landed.unchanged;
+    }
+    if (landed.sameAsHeld > 0) {
+      run.counts.sameAsHeld = (run.counts.sameAsHeld ?? 0) + landed.sameAsHeld;
     }
     if (landed.records.channels > 0 || landed.records.messages > 0) {
       const into = (run.counts.records ??= { channels: 0, messages: 0 });
@@ -1784,7 +1873,7 @@ async function runGroupedProposal(
       ctx,
       (e) => refKind.get(e.ref)?.ctx.landing?.homeWorkspaceId
     );
-    const { operations, existingIds } = built;
+    const { operations, existingIds, newLinkRefs } = built;
     for (const e of built.graph.entities) {
       const owner = refKind.get(e.ref);
       if (!owner) continue;
@@ -1809,8 +1898,9 @@ async function runGroupedProposal(
       if (!exists) newRelations += 1;
     }
     const nothingNew =
-      built.graph.entities.every((e) => existingIds.has(e.ref)) &&
-      newRelations === 0;
+      built.graph.entities.every(
+        (e) => existingIds.has(e.ref) && !newLinkRefs.has(e.ref)
+      ) && newRelations === 0;
 
     const kinds = read.map((r) => r.ctx.kind);
     // Consent to keep syncing is asked until an import of this connection was
@@ -2602,6 +2692,8 @@ export const ConnectionSyncStatusSchema = z.object({
       skippedByRule: z.record(z.string(), z.number()).optional(),
       /** Records read again that changed nothing (checked, no fact owed); absent when none. */
       unchanged: z.number().optional(),
+      /** Records whose universal code another record already holds (neither changed); absent when none. */
+      sameAsHeld: z.number().optional(),
     })
     .optional(),
   proposalId: z.string().optional(),

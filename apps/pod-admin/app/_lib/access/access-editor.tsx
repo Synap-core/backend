@@ -79,6 +79,8 @@ export interface AccessEditorSubmit {
   readonly levels: Partial<Record<AccessAreaId, AreaLevel>>;
   /** The computer's limit rises with it (the sentence above Save said so). */
   readonly raiseComputer: boolean;
+  /** The areas the dialog said rise on the computer: the consent is to these. */
+  readonly areasRaised: Partial<Record<AccessAreaId, AreaLevel>>;
 }
 
 export function AccessEditor({
@@ -89,6 +91,7 @@ export function AccessEditor({
   onByKind,
   initialLevels,
   submit,
+  raisesToo,
   presets,
 }: {
   reading: AccessReadingLike;
@@ -110,6 +113,15 @@ export function AccessEditor({
    */
   submit?: (args: AccessEditorSubmit) => Promise<AccessChangeOutcome>;
   /**
+   * What the computer's limit gains with these levels that its area levels
+   * cannot say (an access request's own permissions), in sentences. Any
+   * sentence is said above Save, and Save then raises the limit.
+   */
+  raisesToo?: (
+    changed: Partial<LevelMap>,
+    areasRaised: Partial<LevelMap>
+  ) => readonly string[];
+  /**
    * The preset row above the areas ("Allow less…": what it asks for, Read &
    * suggest): only presets this door can store, i.e. levels. Absent = none.
    */
@@ -129,6 +141,7 @@ export function AccessEditor({
   const [submitting, setSubmitting] = useState(false);
   const pending = change.isPending || submitting;
   const summary = editorSummary(t, reading, levels, locale);
+  const alsoRaised = raisesToo?.(summary.changed, summary.raise) ?? [];
   const words = Object.fromEntries(
     AREA_LEVELS.map((l) => [l, areaLevelLabel(l, locale)])
   ) as Record<AreaLevel, string>;
@@ -151,11 +164,16 @@ export function AccessEditor({
   }, []);
 
   async function send(): Promise<AccessChangeOutcome> {
-    const raiseComputer = Object.keys(summary.raise).length > 0;
+    const raiseComputer =
+      Object.keys(summary.raise).length > 0 || alsoRaised.length > 0;
     if (submit) {
       setSubmitting(true);
       try {
-        return await submit({ levels: summary.changed, raiseComputer });
+        return await submit({
+          levels: summary.changed,
+          raiseComputer,
+          areasRaised: summary.raise,
+        });
       } finally {
         setSubmitting(false);
       }
@@ -227,7 +245,7 @@ export function AccessEditor({
       scrollBehavior="inside"
     >
       <ModalContent>
-        <ModalHeader className="text-[15px]">
+        <ModalHeader className="type-body">
           {t("access.editor.title", { name: reading.holder.name })}
         </ModalHeader>
         <ModalBody className="gap-1">
@@ -275,7 +293,7 @@ export function AccessEditor({
                     asked ? " -mx-2 rounded-md bg-primary/[0.06] px-2" : ""
                   }`}
                 >
-                  <span className="min-w-36 text-[13px] font-medium text-foreground">
+                  <span className="min-w-36 type-caption font-medium text-foreground">
                     {areaWord(t, area.id)}
                   </span>
                   <SegmentedLevelControl
@@ -299,7 +317,7 @@ export function AccessEditor({
                     />
                   ) : null}
                   {capped ? (
-                    <span className="basis-full text-right text-[11.5px] text-foreground/65">
+                    <span className="basis-full text-right type-meta text-foreground/65">
                       {t("access.editor.ceiling.cant", {
                         computer: ceiling!.source.name,
                         level: areaLevelLabel(cap!, locale),
@@ -317,7 +335,7 @@ export function AccessEditor({
                 variant="light"
                 radius="md"
                 onPress={onByKind}
-                className="px-0 text-[12.5px] text-foreground/75"
+                className="px-0 type-meta text-foreground/75"
               >
                 {t("access.editor.byKind")}
               </Button>
@@ -326,16 +344,16 @@ export function AccessEditor({
         </ModalBody>
         <ModalFooter className="flex-col items-stretch gap-2">
           <div
-            className="flex flex-col gap-0.5 text-[12.5px] text-foreground/85"
+            className="flex flex-col gap-0.5 type-meta text-foreground/85"
             aria-live="polite"
             data-testid="access-change-sentence"
           >
-            {summary.sentences.map((s, i) => (
+            {[...alsoRaised, ...summary.sentences].map((s, i) => (
               <p key={i}>{s}</p>
             ))}
           </div>
           {error ? (
-            <p role="alert" className="text-[12.5px] text-danger">
+            <p role="alert" className="type-meta text-danger">
               {error}
             </p>
           ) : null}
@@ -363,7 +381,7 @@ export function AccessEditor({
 
 /** The computer whose limit rises, as a door to it. */
 function CeilingDoor({ label, href }: { label: string; href: string | null }) {
-  const cls = "text-[11.5px] text-foreground/70";
+  const cls = "type-meta text-foreground/70";
   return href ? (
     <Link
       href={href}

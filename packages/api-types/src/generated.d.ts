@@ -522,6 +522,152 @@ export interface RequestLine {
 	readonly subject: string;
 	readonly kind: string | null;
 }
+declare const CommentLocatorSchema: z.ZodDiscriminatedUnion<[
+	z.ZodObject<{
+		blockId: z.ZodOptional<z.ZodString>;
+		contentVersion: z.ZodString;
+		frameId: z.ZodString;
+		point: z.ZodObject<{
+			x: z.ZodNumber;
+			y: z.ZodNumber;
+		}, z.core.$strict>;
+		screenshot: z.ZodOptional<z.ZodString>;
+		surface: z.ZodLiteral<"design">;
+		viewport: z.ZodEnum<{
+			desktop: "desktop";
+			phone: "phone";
+			tablet: "tablet";
+		}>;
+	}, z.core.$strict>,
+	z.ZodObject<{
+		contentVersion: z.ZodString;
+		point: z.ZodObject<{
+			x: z.ZodNumber;
+			y: z.ZodNumber;
+		}, z.core.$strict>;
+		screenshot: z.ZodOptional<z.ZodString>;
+		storyId: z.ZodString;
+		surface: z.ZodLiteral<"story">;
+		viewport: z.ZodEnum<{
+			desktop: "desktop";
+			phone: "phone";
+			tablet: "tablet";
+		}>;
+	}, z.core.$strict>
+], "surface">;
+export type CommentLocator = z.infer<typeof CommentLocatorSchema>;
+declare const CommentDoorAnchorSchema: z.ZodDiscriminatedUnion<[
+	z.ZodObject<{
+		blockRef: z.ZodOptional<z.ZodObject<{
+			kind: z.ZodLiteral<"heading">;
+			occurrence: z.ZodNumber;
+			text: z.ZodString;
+		}, z.core.$strict>>;
+		documentId: z.ZodString;
+		kind: z.ZodLiteral<"document">;
+		offset: z.ZodOptional<z.ZodObject<{
+			end: z.ZodNumber;
+			start: z.ZodNumber;
+		}, z.core.$strict>>;
+		quote: z.ZodOptional<z.ZodString>;
+		revision: z.ZodOptional<z.ZodNumber>;
+	}, z.core.$strict>,
+	z.ZodObject<{
+		entityId: z.ZodString;
+		field: z.ZodOptional<z.ZodString>;
+		kind: z.ZodLiteral<"entity">;
+		locator: z.ZodOptional<z.ZodDiscriminatedUnion<[
+			z.ZodObject<{
+				blockId: z.ZodOptional<z.ZodString>;
+				contentVersion: z.ZodString;
+				frameId: z.ZodString;
+				point: z.ZodObject<{
+					x: z.ZodNumber;
+					y: z.ZodNumber;
+				}, z.core.$strict>;
+				screenshot: z.ZodOptional<z.ZodString>;
+				surface: z.ZodLiteral<"design">;
+				viewport: z.ZodEnum<{
+					desktop: "desktop";
+					phone: "phone";
+					tablet: "tablet";
+				}>;
+			}, z.core.$strict>,
+			z.ZodObject<{
+				contentVersion: z.ZodString;
+				point: z.ZodObject<{
+					x: z.ZodNumber;
+					y: z.ZodNumber;
+				}, z.core.$strict>;
+				screenshot: z.ZodOptional<z.ZodString>;
+				storyId: z.ZodString;
+				surface: z.ZodLiteral<"story">;
+				viewport: z.ZodEnum<{
+					desktop: "desktop";
+					phone: "phone";
+					tablet: "tablet";
+				}>;
+			}, z.core.$strict>
+		], "surface">>;
+	}, z.core.$strict>,
+	z.ZodObject<{
+		kind: z.ZodLiteral<"session">;
+		screen: z.ZodObject<{
+			build: z.ZodDiscriminatedUnion<[
+				z.ZodObject<{
+					setSha256: z.ZodOptional<z.ZodString>;
+					source: z.ZodLiteral<"local-pack">;
+					version: z.ZodOptional<z.ZodString>;
+				}, z.core.$strict>,
+				z.ZodObject<{
+					sha: z.ZodOptional<z.ZodString>;
+					source: z.ZodLiteral<"preview">;
+					tag: z.ZodString;
+				}, z.core.$strict>
+			], "source">;
+			route: z.ZodString;
+			selection: z.ZodOptional<z.ZodObject<{
+				text: z.ZodString;
+			}, z.core.$strict>>;
+			shown: z.ZodUnion<readonly [
+				z.ZodObject<{
+					kind: z.ZodLiteral<"page">;
+				}, z.core.$strict>,
+				z.ZodObject<{
+					id: z.ZodString;
+					kind: z.ZodString;
+				}, z.core.$strict>
+			]>;
+			viewport: z.ZodObject<{
+				h: z.ZodNumber;
+				w: z.ZodNumber;
+			}, z.core.$strict>;
+		}, z.core.$strict>;
+		sessionId: z.ZodString;
+	}, z.core.$strict>
+], "kind">;
+export type CommentDoorAnchor = z.infer<typeof CommentDoorAnchorSchema>;
+export type SlotAnchor = {
+	/** The heading the passage sits under, by text and occurrence. */
+	blockRef?: {
+		kind: "heading";
+		occurrence: number;
+		text: string;
+	};
+	documentId: string;
+	kind: "document";
+	offset?: {
+		end: number;
+		start: number;
+	};
+	quote?: string;
+	revision?: number;
+} | {
+	entityId: string;
+	field?: string;
+	kind: "entity";
+	locator?: CommentLocator;
+};
 declare const PROVIDE_SECRET_USES: readonly [
 	"once",
 	"session"
@@ -712,6 +858,91 @@ declare const AskMergedIntoSchema: z.ZodObject<{
 	sessionId: z.ZodString;
 }, z.core.$strict>;
 export type AskMergedInto = z.infer<typeof AskMergedIntoSchema>;
+declare const ROOM_POST_KINDS: readonly [
+	"question",
+	"update"
+];
+export type RoomPostKind = (typeof ROOM_POST_KINDS)[number];
+/**
+ * The pod's own record line in a session room ("Created task …", "Added link
+ * …"): what was made, so a surface can draw the line as a door to it.
+ * `id` of a `link` is its url; only a `link` carries a `url`.
+ */
+export interface RoomPostRecord {
+	action: "created";
+	object: {
+		id: string;
+		kind: "document" | "entity" | "link" | "view";
+		title: string;
+		url?: string;
+	};
+}
+/**
+ * How a slot's card was settled: the person answered it (typed, tapped,
+ * relayed, or refused), did it ("I did this"), handed it back ("Not mine"),
+ * or it closed with no answer (`state` / `closed` say why).
+ */
+export type AskSettledBy = "answer" | "attested" | "handed_back" | "withdrawn";
+export interface RoomPostMeta {
+	kind: RoomPostKind;
+	/** Server-owned, on the pod's own system line (`kind: "update"`). */
+	record?: RoomPostRecord;
+	/** The owed slot a `question` is about — its declared label. */
+	slotLabel?: string;
+	/**
+	 * The same slot's stable key. A label can be renamed, a key cannot: a reader
+	 * matching a card to its slot prefers it and falls back to `slotLabel`.
+	 */
+	slotKey?: string;
+	/**
+	 * The session holding the slot, when it is NOT the room's own: a question
+	 * asked in a room of no session (or of an ended one). Absent: the room's.
+	 */
+	askSessionId?: string;
+	/** The version of the ask this card shows. Absent = 1. */
+	askVersion?: number;
+	/**
+	 * The provider tool call a dispatched agent is blocked on (e.g. a Managed
+	 * Agents `always_ask` push) — the event id its binding's `status` verb
+	 * reported. Set ONLY by the pod's status poll on the approval card it posts;
+	 * a typed approve / reject of THAT card is the only answer that settles the
+	 * call (`wakeExternalAgent` → the binding's `send`). Free words never do.
+	 */
+	confirmationId?: string;
+	/**
+	 * The pod's copy of an ask already on its slot (the room projector). The
+	 * slot carries the debt: the copy is not the agent's to settle at close.
+	 */
+	slotCopy?: true;
+	/**
+	 * Stamped once, atomically, when the session OWNER's reply answered this
+	 * question. Its presence is what makes a question no longer open.
+	 */
+	answer?: {
+		answeredAt: string;
+		answeredBy: string;
+		messageId: string;
+		text: string;
+	} & AnswerProvenance;
+	/**
+	 * A relayed answer to a `commitment` question, waiting for the owner's tap
+	 * (`PendingRelayedAnswer`, `@synap-core/types/ask`, says why it is not
+	 * `answer`). Its presence leaves the question OPEN.
+	 */
+	pendingRelay?: PendingRelayedAnswer;
+	/**
+	 * Stamped once when the question stopped being open WITHOUT an answer: its
+	 * session ended or its agent withdrew it. Never deleted.
+	 */
+	closed?: QuestionClosed;
+	/**
+	 * How a slot's card ended (the room projector), beside `answer` / `closed`.
+	 * Its presence leaves the question not open.
+	 */
+	state?: QuestionState;
+	/** Stamped by the room projector with `state`: what settled it. */
+	settledBy?: AskSettledBy;
+}
 /** One option as a decision page draws it, both marks resolved. */
 export interface DecisionRecordOption {
 	key: string;
@@ -1201,6 +1432,147 @@ declare const AskAnswerValueSchema: z.ZodDiscriminatedUnion<[
 	}, z.core.$strip>
 ], "type">;
 export type AskAnswerValue = z.infer<typeof AskAnswerValueSchema>;
+declare const AnswerProvenanceSchema: z.ZodObject<{
+	confirmedAt: z.ZodOptional<z.ZodString>;
+	quote: z.ZodOptional<z.ZodString>;
+	quoteDocumentId: z.ZodOptional<z.ZodString>;
+	relaySurface: z.ZodOptional<z.ZodString>;
+	relayedBy: z.ZodOptional<z.ZodString>;
+	via: z.ZodOptional<z.ZodEnum<{
+		relayed: "relayed";
+		tap: "tap";
+	}>>;
+}, z.core.$strip>;
+export type AnswerProvenance = z.infer<typeof AnswerProvenanceSchema>;
+declare const PendingRelayedAnswerSchema: z.ZodObject<{
+	quote: z.ZodOptional<z.ZodString>;
+	quoteDocumentId: z.ZodOptional<z.ZodString>;
+	relaySurface: z.ZodOptional<z.ZodString>;
+	relayedAt: z.ZodString;
+	relayedBy: z.ZodString;
+	text: z.ZodString;
+	value: z.ZodOptional<z.ZodDiscriminatedUnion<[
+		z.ZodObject<{
+			type: z.ZodLiteral<"text">;
+		}, z.core.$strip>,
+		z.ZodObject<{
+			confirmed: z.ZodBoolean;
+			type: z.ZodLiteral<"confirm">;
+		}, z.core.$strip>,
+		z.ZodObject<{
+			chip: z.ZodObject<{
+				caution: z.ZodOptional<z.ZodString>;
+				description: z.ZodOptional<z.ZodString>;
+				icon: z.ZodOptional<z.ZodString>;
+				label: z.ZodString;
+				media: z.ZodOptional<z.ZodObject<{
+					alt: z.ZodOptional<z.ZodString>;
+					kind: z.ZodEnum<{
+						audio: "audio";
+						image: "image";
+						video: "video";
+					}>;
+					ref: z.ZodUnion<readonly [
+						z.ZodObject<{
+							url: z.ZodString;
+						}, z.core.$strict>,
+						z.ZodObject<{
+							assetId: z.ZodString;
+						}, z.core.$strict>,
+						z.ZodObject<{
+							entityId: z.ZodString;
+						}, z.core.$strict>
+					]>;
+				}, z.core.$strip>>;
+				recommended: z.ZodOptional<z.ZodBoolean>;
+				value: z.ZodOptional<z.ZodString>;
+			}, z.core.$strip>;
+			then: z.ZodOptional<z.ZodObject<{
+				caution: z.ZodOptional<z.ZodString>;
+				description: z.ZodOptional<z.ZodString>;
+				icon: z.ZodOptional<z.ZodString>;
+				label: z.ZodString;
+				media: z.ZodOptional<z.ZodObject<{
+					alt: z.ZodOptional<z.ZodString>;
+					kind: z.ZodEnum<{
+						audio: "audio";
+						image: "image";
+						video: "video";
+					}>;
+					ref: z.ZodUnion<readonly [
+						z.ZodObject<{
+							url: z.ZodString;
+						}, z.core.$strict>,
+						z.ZodObject<{
+							assetId: z.ZodString;
+						}, z.core.$strict>,
+						z.ZodObject<{
+							entityId: z.ZodString;
+						}, z.core.$strict>
+					]>;
+				}, z.core.$strip>>;
+				recommended: z.ZodOptional<z.ZodBoolean>;
+				value: z.ZodOptional<z.ZodString>;
+			}, z.core.$strip>>;
+			type: z.ZodLiteral<"chip">;
+		}, z.core.$strip>,
+		z.ZodObject<{
+			type: z.ZodLiteral<"form">;
+			values: z.ZodPipe<z.ZodRecord<z.ZodString, z.ZodUnknown>, z.ZodTransform<Record<string, unknown>, Record<string, unknown>>>;
+		}, z.core.$strip>,
+		z.ZodObject<{
+			ref: z.ZodDiscriminatedUnion<[
+				z.ZodObject<{
+					kind: z.ZodLiteral<"secret">;
+					vaultRef: z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>;
+				}, z.core.$strip>,
+				z.ZodObject<{
+					connectionId: z.ZodString;
+					kind: z.ZodLiteral<"connection">;
+				}, z.core.$strip>,
+				z.ZodObject<{
+					fileId: z.ZodString;
+					kind: z.ZodLiteral<"file">;
+				}, z.core.$strip>
+			], "kind">;
+			type: z.ZodLiteral<"provide">;
+		}, z.core.$strip>,
+		z.ZodObject<{
+			reason: z.ZodOptional<z.ZodString>;
+			type: z.ZodLiteral<"declined">;
+		}, z.core.$strip>
+	], "type">>;
+}, z.core.$strip>;
+export type PendingRelayedAnswer = z.infer<typeof PendingRelayedAnswerSchema>;
+declare const QuestionClosedSchema: z.ZodObject<{
+	at: z.ZodString;
+	by: z.ZodOptional<z.ZodString>;
+	note: z.ZodOptional<z.ZodString>;
+	reason: z.ZodEnum<{
+		session_ended: "session_ended";
+		withdrawn: "withdrawn";
+	}>;
+}, z.core.$strip>;
+export type QuestionClosed = z.infer<typeof QuestionClosedSchema>;
+declare const QUESTION_STATES: readonly [
+	"answered",
+	"approved",
+	"rejected",
+	"expired",
+	"withdrawn",
+	"superseded",
+	"resolved"
+];
+export type QuestionState = (typeof QUESTION_STATES)[number];
+export type AskAnswerRefusalCode = "not_offered" | "type_mismatch" | "wrong_door"
+/** The picked option opens a follow-up, and the answer did not pick from it. */
+ | "follow_up_required" | "invalid_field" | "missing_field" | "other_not_allowed" | "provide_mismatch" | "text_required" | "unknown_field"
+/**
+ * The pod's own check (not this pure rule): the reference names nothing the
+ * answerer owns or can see — an unknown / deleted / someone else's secret,
+ * connection or file. Never echoes the reference.
+ */
+ | "provide_unreachable";
 /** The slot fields the fate and the card read — structural, off `ExpectedOutput`. */
 export interface AskCardSlot {
 	label: string;
@@ -1228,6 +1600,8 @@ export interface AskCardSlot {
 	 * names the asker from it when the caller passes no `askerName`.
 	 */
 	askedByName?: string | null;
+	/** Where it was asked (`ExpectedOutput.anchor`). */
+	anchor?: SlotAnchor | null;
 }
 /**
  * A slot's `pendingRelay` as the card reads it: `PendingRelayedAnswer`,
@@ -1914,6 +2288,8 @@ export interface AIStep {
 	title?: string;
 	description?: string;
 	status?: "complete" | "error" | "pending" | "running";
+	/** Records the app already knew, sent before the assistant's first word: the command bar draws them at once. */
+	lead?: boolean;
 }
 /**
  * Branch decision from meta-agent
@@ -5038,6 +5414,80 @@ declare const relations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: false;
 			tableName: "relations";
 		}, {}, {}>;
+		releaseReason: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "release_reason";
+			notNull: false;
+			tableName: "relations";
+		}, {}, {}>;
+		releasedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "released_at";
+			notNull: false;
+			tableName: "relations";
+		}, {}, {}>;
+		releasedBy: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "released_by";
+			notNull: false;
+			tableName: "relations";
+		}, {}, {}>;
+		replacedByLinkId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "replaced_by_link_id";
+			notNull: false;
+			tableName: "relations";
+		}, {}, {}>;
 		sourceCellId: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgUUID";
@@ -5111,6 +5561,28 @@ declare const relations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: false;
 			tableName: "relations";
 		}, {}, {}>;
+		state: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: "active" | "released" | "voided";
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "state";
+			notNull: true;
+			tableName: "relations";
+		}, {}, {
+			$type: "active" | "released" | "voided";
+		}>;
 		targetCellId: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgUUID";
@@ -5185,6 +5657,23 @@ declare const relations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			isPrimaryKey: false;
 			name: "type";
 			notNull: true;
+			tableName: "relations";
+		}, {}, {}>;
+		updatedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "updated_at";
+			notNull: false;
 			tableName: "relations";
 		}, {}, {}>;
 		userId: import("drizzle-orm/pg-core").PgColumn<{
@@ -6923,8 +7412,11 @@ export interface WorkspaceSettings {
 		localTerminalEnabled?: boolean;
 	};
 }
-/** What an invite admits to: one space, the whole pod, or one project as a guest. */
-export type InviteType = "pod" | "project" | "workspace";
+/**
+ * What an invite admits to: one space, the whole pod, one project as a guest,
+ * or one page and nothing else (`page`, 0588).
+ */
+export type InviteType = "page" | "pod" | "project" | "workspace";
 declare const views: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	columns: {
 		category: import("drizzle-orm/pg-core").PgColumn<{
@@ -9546,6 +10038,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"entityId",
 		"status",
 		"kind",
+		"limit"
+	];
+	readonly "sessions.openAsks": readonly [
 		"limit"
 	];
 	readonly "sessions.outputs": readonly [
@@ -15481,6 +15976,13 @@ export interface CompositeCreateEntityOp {
 		externalId: string;
 		provider: string;
 		/**
+		 * The universal codes this record carries (`same-as.ts`), as
+		 * identity-signal values: registered on the entity when the link is, so a
+		 * later record of the same kind holding one lands on it instead of making
+		 * another.
+		 */
+		sameAs?: string[];
+		/**
 		 * What the source wrote into this record, as digests the declared-record
 		 * refresh reads (`entity_external_links.sync_hash`): stamped on the link
 		 * when the approval creates it, so a later source change can tell the
@@ -19932,6 +20434,17 @@ export interface ExpectedOutput {
 	 * truthiness alone.
 	 */
 	ref?: OutputRef | null;
+	/**
+	 * WHERE on an object the question was asked: a comment's passage or an ask
+	 * block's heading. SERVER-STAMPED (`services/focus-sessions/slot-anchor.ts`),
+	 * never authored; the card links back to it (`askCardView().about`).
+	 */
+	anchor?: SlotAnchor;
+	/**
+	 * When the person handed it back ("Not mine", the unblock door). SERVER-
+	 * STAMPED receipt: the room projector stamps the cards posted before it.
+	 */
+	handedBackAt?: string;
 	/**
 	 * The `SessionCriterion.key` this slot STANDS FOR. Set only on a slot whose
 	 * `kind` is the criterion-slot kind (`CRITERION_SLOT_KIND`, `@synap-core/types`),
@@ -25523,6 +26036,12 @@ export interface Context {
 	appTurn?: boolean;
 	/**
 	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+	 * Hub app chat turn door when it has just made the conversation this turn is
+	 * the first of: the AI service is told, and reads no history back.
+	 */
+	newThread?: boolean;
+	/**
+	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
 	 * Hub chat turn door, beside `appTurn`, when an OUTSIDE AI (an agent key)
 	 * started this Synap AI turn (founder decision 4, 19 Dec 2026). Its text is
 	 * persisted and sent fenced as untrusted data, and its grant
@@ -30241,7 +30760,8 @@ export interface AccessRequestPreview {
 	/** The computer's limit that must rise with it; null = it already allows. */
 	readonly ceilingRaise: {
 		readonly computer: AccessSource;
-		readonly levels: AreaLevelInput;
+		/** Exactly what it gains: the asked permissions it does not allow yet. */
+		readonly permissions: readonly string[];
 	} | null;
 	/** The key's areas after Allow ("Allow less…" starts from these). */
 	readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
@@ -37345,6 +37865,11 @@ export type InviteAccepted = {
 	seated: boolean;
 	status: "accepted";
 	type: "project";
+} | {
+	/** Where the person lands: `/shared/<shareId>`. */
+	shareId: string;
+	status: "accepted";
+	type: "page";
 };
 /**
  * Standard paginated response envelope.
@@ -37523,6 +38048,71 @@ export interface PublicCopyStatus {
 		/** When the copy now served was taken. */
 		publishedAt: Date | null;
 	} | null;
+}
+/** What a share did about the person's way in. */
+export interface PagePersonInvite {
+	/** `joined`: they already accepted, so they read it now. */
+	status: "already_invited" | "invited" | "joined";
+	inviteId: string | null;
+	expiresAt: Date | null;
+	emailSent: boolean;
+	/** Why the email of a NEW invite did not go; the link is then copied. */
+	emailError: string | null;
+	/** The invite link's token: ONCE, to a signed-in person's fresh invite only. */
+	token?: string;
+}
+export type PageShareResult = {
+	proposalId: string;
+	status: "proposed";
+} | {
+	email: string;
+	expiresAt: Date | null;
+	/** How many of the page's reads were frozen, and how many as errors. */
+	frozen: {
+		failed: number;
+		reads: number;
+	} | null;
+	person: PagePersonInvite;
+	rowsWritten: number;
+	shareId: string;
+	/** `updated`: the same person, now with this version (or this expiry). */
+	status: "created" | "exists" | "updated";
+	versionId: string;
+};
+export interface SharedPage {
+	title: string | null;
+	/** The page, composed to run in a scripts-allowed sandbox with no bridge. */
+	page: string;
+	/** Who sent it, by name; null when the account has none. Never an address. */
+	sharedBy: string | null;
+	sharedAt: Date;
+}
+export interface PageSharePerson {
+	shareId: string;
+	email: string;
+	/** Their account's name once they joined, else null. */
+	name: string | null;
+	/** `expired`: past its date. `invite_expired`: never joined, link dead. */
+	status: "expired" | "invite_expired" | "invited" | "joined";
+	inviteId: string | null;
+	versionId: string | null;
+	versionNumber: number | null;
+	/** The page has a newer version than the one they were sent. */
+	behind: boolean;
+	sharedAt: Date | null;
+	expiresAt: Date | null;
+}
+export interface PageShareListing {
+	/** The page's newest version: what "Send the new version" sends. */
+	latestVersion: {
+		createdAt: Date;
+		id: string;
+		number: number;
+	} | null;
+	/** May this space's documents go to people outside it (its policy)? */
+	allowed: boolean;
+	people: PageSharePerson[];
+	truncated: boolean;
 }
 declare const SiteConfigV1Schema: z.ZodObject<{
 	collections: z.ZodRecord<z.ZodString, z.ZodObject<{
@@ -37730,97 +38320,141 @@ export interface FormSummary {
 	createdAt: Date;
 	updatedAt: Date;
 }
-declare const CommentDoorAnchorSchema: z.ZodDiscriminatedUnion<[
-	z.ZodObject<{
-		blockRef: z.ZodOptional<z.ZodObject<{
-			kind: z.ZodLiteral<"heading">;
-			occurrence: z.ZodNumber;
-			text: z.ZodString;
-		}, z.core.$strict>>;
-		documentId: z.ZodString;
-		kind: z.ZodLiteral<"document">;
-		offset: z.ZodOptional<z.ZodObject<{
-			end: z.ZodNumber;
-			start: z.ZodNumber;
-		}, z.core.$strict>>;
-		quote: z.ZodOptional<z.ZodString>;
-		revision: z.ZodOptional<z.ZodNumber>;
-	}, z.core.$strict>,
-	z.ZodObject<{
-		entityId: z.ZodString;
-		field: z.ZodOptional<z.ZodString>;
-		kind: z.ZodLiteral<"entity">;
-		locator: z.ZodOptional<z.ZodDiscriminatedUnion<[
-			z.ZodObject<{
-				blockId: z.ZodOptional<z.ZodString>;
-				contentVersion: z.ZodString;
-				frameId: z.ZodString;
-				point: z.ZodObject<{
-					x: z.ZodNumber;
-					y: z.ZodNumber;
-				}, z.core.$strict>;
-				screenshot: z.ZodOptional<z.ZodString>;
-				surface: z.ZodLiteral<"design">;
-				viewport: z.ZodEnum<{
-					desktop: "desktop";
-					phone: "phone";
-					tablet: "tablet";
-				}>;
-			}, z.core.$strict>,
-			z.ZodObject<{
-				contentVersion: z.ZodString;
-				point: z.ZodObject<{
-					x: z.ZodNumber;
-					y: z.ZodNumber;
-				}, z.core.$strict>;
-				screenshot: z.ZodOptional<z.ZodString>;
-				storyId: z.ZodString;
-				surface: z.ZodLiteral<"story">;
-				viewport: z.ZodEnum<{
-					desktop: "desktop";
-					phone: "phone";
-					tablet: "tablet";
-				}>;
-			}, z.core.$strict>
-		], "surface">>;
-	}, z.core.$strict>,
-	z.ZodObject<{
-		kind: z.ZodLiteral<"session">;
-		screen: z.ZodObject<{
-			build: z.ZodDiscriminatedUnion<[
-				z.ZodObject<{
-					setSha256: z.ZodOptional<z.ZodString>;
-					source: z.ZodLiteral<"local-pack">;
-					version: z.ZodOptional<z.ZodString>;
-				}, z.core.$strict>,
-				z.ZodObject<{
-					sha: z.ZodOptional<z.ZodString>;
-					source: z.ZodLiteral<"preview">;
-					tag: z.ZodString;
-				}, z.core.$strict>
-			], "source">;
-			route: z.ZodString;
-			selection: z.ZodOptional<z.ZodObject<{
-				text: z.ZodString;
-			}, z.core.$strict>>;
-			shown: z.ZodUnion<readonly [
-				z.ZodObject<{
-					kind: z.ZodLiteral<"page">;
-				}, z.core.$strict>,
-				z.ZodObject<{
-					id: z.ZodString;
-					kind: z.ZodString;
-				}, z.core.$strict>
-			]>;
-			viewport: z.ZodObject<{
-				h: z.ZodNumber;
-				w: z.ZodNumber;
-			}, z.core.$strict>;
-		}, z.core.$strict>;
-		sessionId: z.ZodString;
-	}, z.core.$strict>
-], "kind">;
-export type CommentDoorAnchor = z.infer<typeof CommentDoorAnchorSchema>;
+export type DecisionFilingOutcome = {
+	decisionId: string;
+	slotStamped: boolean;
+	status: "filed";
+} | {
+	decisionId: string;
+	status: "updated";
+}
+/**
+ * No longer produced (S10: a relayed answer files as the person). Kept on
+ * the wire type the apps typecheck against until they stop reading it.
+ */
+ | {
+	decisionId?: string;
+	proposalId: string;
+	status: "proposed";
+} | {
+	reason: string;
+	status: "failed";
+};
+export type AnswerExpectedOutputResult = {
+	status: "not_found";
+} | {
+	status: "unknown_label";
+} | {
+	status: "already_done";
+}
+/** `said`: why it is closed, and where the same question stands now. */
+ | {
+	said?: string;
+	status: "retired";
+} | {
+	status: "empty_answer";
+}
+/** The slot's ask is no longer the one the answer was given against. */
+ | {
+	status: "ask_changed";
+}
+/** `askVersion`: the question was revised after the person saw it. */
+ | {
+	status: "ask_revised";
+}
+/** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
+ | {
+	status: "not_open";
+}
+/** `confirmsRelayAt`: the relay the person confirmed is no longer there. */
+ | {
+	status: "no_pending_relay";
+} | {
+	answer: SlotAnswer;
+	/** The slot as it stood BEFORE the answer — who it was delegated to, etc. */
+	before: ExpectedOutput;
+	/**
+	 * The `decision` entity an answered confirm/choose filed or updated
+	 * (`services/decisions/`). `failed` is a LOUD outcome — the answer is
+	 * recorded, the decision is not. Absent for asks that file no decision.
+	 */
+	decision?: DecisionFilingOutcome;
+	/** The DECLARED label (the slot's own casing). */
+	expectedLabel: string;
+	/** `true` ⇒ the slot was the person's and is now back with the agent. */
+	handedBack: boolean;
+	kind: string;
+	/**
+	 * A NO to an orchestrator's `plan-approval` (decision D-O2): the
+	 * orchestrator was closed (`cancelled`, "Plan declined") through the
+	 * one close door, or why not. The held sessions resume either way (the
+	 * answer ends their wait). Absent for every other answer.
+	 */
+	planDeclined?: {
+		closed: true;
+	} | {
+		closed: false;
+		error: string;
+	};
+	session: {
+		agentIds: string[];
+		channelId: string | null;
+		id: string;
+		projectId: string | null;
+		workspaceId: string | null;
+	};
+	status: "answered";
+};
+export type AnswerSessionSlotResult = Exclude<AnswerExpectedOutputResult, {
+	status: "answered";
+}>
+/** The answer does not fit the slot's ask (or the ask resolves by attest). */
+ | {
+	code: AskAnswerRefusalCode;
+	message: string;
+	status: "ask_invalid";
+}
+/** `confirmRelayed` on a slot with no relay waiting for the person's tap. */
+ | {
+	status: "no_pending_relay";
+} | {
+	answer: Extract<AnswerExpectedOutputResult, {
+		status: "answered";
+	}>["answer"];
+	/** The `decision` entity this answer filed or updated. */
+	decision?: Extract<AnswerExpectedOutputResult, {
+		status: "answered";
+	}>["decision"];
+	expectedLabel: string;
+	/**
+	 * A CRITERION slot's answer is a grade: present when the pass/fail went
+	 * through the grade door (`gradeCriterionAsOwner`), which discharged
+	 * the slot. Also present, always `pass`, when the answer handed over a
+	 * person's task that meets a criterion (`criterionMetBy`). `recorded`
+	 * false ⇒ the answer stands but the grade did not land (the criterion
+	 * was removed in between) — said, never hidden.
+	 */
+	graded?: {
+		recorded: boolean;
+		resumed: boolean;
+		verdict: "fail" | "pass";
+	};
+	handedBack: boolean;
+	kind: string;
+	/** The room message now carrying the answer; `null` when no room. */
+	messageId: string | null;
+	/** The agent question this answered, when one was open for the slot. */
+	questionId: string | null;
+	/**
+	 * A handed-over SECRET only: whether the agent that asked may now read
+	 * it (`@synap-core/types/ask` `ProvideSecretGrant`) — the receipt.
+	 */
+	secretGrant?: ProvideSecretGrant;
+	status: "answered";
+	triggered: boolean;
+	/** The agent type woken (an IS turn, or a dispatched agent's `send`), or `null` when none the pod can reach. */
+	wokeAgentType: string | null;
+};
 export interface ObjectRef {
 	type: ObjectRoomType;
 	id: string;
@@ -37836,6 +38470,8 @@ export interface PostCommentResult {
 	channelId: string;
 	object: CommentTarget;
 	ackState: "applied" | "duplicate-ignored";
+	/** A reply to a thread that asks, by the asking session's owner: what became of the question. */
+	answered?: AnswerSessionSlotResult["status"];
 }
 export interface CommentReply {
 	id: string;
@@ -37853,6 +38489,19 @@ export interface CommentThread extends CommentReply {
 	resolvedBy: string | null;
 	replyCount: number;
 	replies: CommentReply[];
+	/** The session ask this thread is (`askRef`), with its state: draw the ask card. */
+	ask?: CommentThreadAsk;
+}
+export interface CommentThreadAsk {
+	sessionId: string;
+	slotKey: string;
+	askVersion: number;
+	state: QuestionState | null;
+	answer: RoomPostMeta["answer"] | null;
+	closed: RoomPostMeta["closed"] | null;
+	settledBy: AskSettledBy | null;
+	/** May the VIEWER answer it: the asking session's owner, while it is open. */
+	canAnswer: boolean;
 }
 export interface ObjectCommentsListing {
 	/** The room, or null when nobody has spoken about the object yet (a
@@ -39476,6 +40125,11 @@ export type ImportQualityReport = {
 		 * when the caller measured it (`measureImportIntegrity`).
 		 */
 		lostBodies?: number;
+		/**
+		 * Links made by rule: a record's passage names another record of the run,
+		 * so it `mentions` it (`namedRecordLinks`). Never made by the AI.
+		 */
+		mentionsByRule?: number;
 		pathTwins?: number;
 		/** Files whose text is proposed as an update of a name-matched record. */
 		proposedUpdates?: number;
@@ -39597,6 +40251,12 @@ export type SyncCounts = {
 		channels: number;
 		messages: number;
 	};
+	/**
+	 * Records whose universal code another record the owner can see already
+	 * holds (`same-as.ts`): neither was changed and they were not merged. Absent
+	 * when none.
+	 */
+	sameAsHeld?: number;
 	skipped: number;
 	/**
 	 * `skipped` per reason: the mapping's rule or the cause (`SKIP_REASONS`, or
@@ -39858,6 +40518,52 @@ export interface IntakeOffersResult {
 	offers: IntakeOffer[];
 	/** Sources whose read failed or was partial: offers may be MISSING. */
 	unavailable: IntakeOfferSource[];
+}
+/** What linked a user to the tool: a verb it calls, or a capability key it requires. */
+export interface ProcessUserVia {
+	type: "requires" | "verb";
+	value: string;
+}
+export type SetupOfferState = "draft" | "off" | "paused";
+export interface SetupOffer {
+	kind: "automation" | "package" | "playbook";
+	/** The row id of an in-pod offer. */
+	id?: string;
+	/** The catalog slug of an installable offer. */
+	slug?: string;
+	name: string;
+	description: string | null;
+	level: "in_pod_off" | "installable";
+	/** In-pod offers only: why it is not running. */
+	state?: SetupOfferState;
+	/** What links it to the tool: a verb it calls, a key it requires, a dependency it declares. */
+	why: {
+		type: ProcessUserVia["type"] | "dependency";
+		value: string;
+	};
+}
+export type SetupOffersLevel<T> = {
+	offers: T[];
+	ok: true;
+} | {
+	ok: false;
+	reason: string;
+};
+export interface SetupOffersResult {
+	tool: {
+		capabilityKeys: string[];
+		verbs: string[];
+	};
+	inPod: SetupOffersLevel<SetupOffer> & {
+		alreadyOn?: Array<{
+			id: string;
+			kind: "automation" | "playbook";
+			name: string;
+		}>;
+	};
+	catalog: SetupOffersLevel<SetupOffer> & {
+		unmatchable?: number;
+	};
 }
 /** Where a declared kind lands, as the person sees it (`connectors.intakeRules`). */
 export interface LandingView {
@@ -42478,91 +43184,6 @@ export type CreateTimeParentLink = {
 	reason: "error" | "parent_not_found" | "self_parent";
 	status: "failed";
 };
-export type DecisionFilingOutcome = {
-	decisionId: string;
-	slotStamped: boolean;
-	status: "filed";
-} | {
-	decisionId: string;
-	status: "updated";
-}
-/**
- * No longer produced (S10: a relayed answer files as the person). Kept on
- * the wire type the apps typecheck against until they stop reading it.
- */
- | {
-	decisionId?: string;
-	proposalId: string;
-	status: "proposed";
-} | {
-	reason: string;
-	status: "failed";
-};
-export type AnswerExpectedOutputResult = {
-	status: "not_found";
-} | {
-	status: "unknown_label";
-} | {
-	status: "already_done";
-}
-/** `said`: why it is closed, and where the same question stands now. */
- | {
-	said?: string;
-	status: "retired";
-} | {
-	status: "empty_answer";
-}
-/** The slot's ask is no longer the one the answer was given against. */
- | {
-	status: "ask_changed";
-}
-/** `askVersion`: the question was revised after the person saw it. */
- | {
-	status: "ask_revised";
-}
-/** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
- | {
-	status: "not_open";
-}
-/** `confirmsRelayAt`: the relay the person confirmed is no longer there. */
- | {
-	status: "no_pending_relay";
-} | {
-	answer: SlotAnswer;
-	/** The slot as it stood BEFORE the answer — who it was delegated to, etc. */
-	before: ExpectedOutput;
-	/**
-	 * The `decision` entity an answered confirm/choose filed or updated
-	 * (`services/decisions/`). `failed` is a LOUD outcome — the answer is
-	 * recorded, the decision is not. Absent for asks that file no decision.
-	 */
-	decision?: DecisionFilingOutcome;
-	/** The DECLARED label (the slot's own casing). */
-	expectedLabel: string;
-	/** `true` ⇒ the slot was the person's and is now back with the agent. */
-	handedBack: boolean;
-	kind: string;
-	/**
-	 * A NO to an orchestrator's `plan-approval` (decision D-O2): the
-	 * orchestrator was closed (`cancelled`, "Plan declined") through the
-	 * one close door, or why not. The held sessions resume either way (the
-	 * answer ends their wait). Absent for every other answer.
-	 */
-	planDeclined?: {
-		closed: true;
-	} | {
-		closed: false;
-		error: string;
-	};
-	session: {
-		agentIds: string[];
-		channelId: string | null;
-		id: string;
-		projectId: string | null;
-		workspaceId: string | null;
-	};
-	status: "answered";
-};
 export type ProvideFileLanding = {
 	/** Pass to the upload door so the file is filed into the project too. */
 	projectId: string | null;
@@ -42982,6 +43603,9 @@ export interface GoalNamingPlaybook {
 	name: string;
 	projectId: string;
 	projectName: string;
+	/** The project's own look, for its mark beside the name. */
+	projectColorSlot: number | null;
+	projectIcon: string | null;
 	/** Its open checks that name the playbook. */
 	criterionKeys: string[];
 }
@@ -46176,6 +46800,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "recovery_code";
 					} | undefined;
 					raiseComputer?: boolean | undefined;
+					shown?: {
+						areas?: {
+							activity?: "change" | "full" | "none" | "see" | undefined;
+							agents?: "change" | "full" | "none" | "see" | undefined;
+							content?: "change" | "full" | "none" | "see" | undefined;
+							records?: "change" | "full" | "none" | "see" | undefined;
+							schema?: "change" | "full" | "none" | "see" | undefined;
+							secrets?: "change" | "full" | "none" | "see" | undefined;
+							work?: "change" | "full" | "none" | "see" | undefined;
+						} | undefined;
+						computer: string[];
+						permissions: string[];
+					} | undefined;
 				};
 				meta: object;
 				output: AllowAccessRequestResult;
@@ -50442,7 +51079,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						added: string[];
 						destinations: string[] | null;
 						enabled: boolean;
-						everyMinutes: 60 | 15 | 1440 | 360;
+						everyMinutes: 15 | 60 | 1440 | 360;
 					};
 					drill: {
 						everyDays: 7 | 30 | 14;
@@ -56015,6 +56652,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				paused: boolean;
 			};
 		}>;
+		setupOffers: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				provider?: string | undefined;
+				toolId?: string | undefined;
+			};
+			meta: object;
+			output: SetupOffersResult;
+		}>;
 		sourceFeed: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				connectionId: string;
@@ -56144,6 +56789,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					created: number;
 					fetched: number;
 					merged: number;
+					sameAsHeld?: number | undefined;
 					skipped: number;
 					skippedByRule?: Record<string, number> | undefined;
 					unchanged?: number | undefined;
@@ -57811,6 +58457,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdAt: string;
 					externalId: string;
 					provider: string;
+					url?: string | undefined;
 				}[] | undefined;
 				facets?: {
 					effectiveProperties: Record<string, unknown>[];
@@ -59863,6 +60510,47 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				channelId?: string | undefined;
 				draft?: boolean | undefined;
 				expectedOutputs?: {
+					anchor?: {
+						blockRef?: {
+							kind: "heading";
+							occurrence: number;
+							text: string;
+						} | undefined;
+						documentId: string;
+						kind: "document";
+						offset?: {
+							end: number;
+							start: number;
+						} | undefined;
+						quote?: string | undefined;
+						revision?: number | undefined;
+					} | {
+						entityId: string;
+						field?: string | undefined;
+						kind: "entity";
+						locator?: {
+							blockId?: string | undefined;
+							contentVersion: string;
+							frameId: string;
+							point: {
+								x: number;
+								y: number;
+							};
+							screenshot?: string | undefined;
+							surface: "design";
+							viewport: "desktop" | "phone" | "tablet";
+						} | {
+							contentVersion: string;
+							point: {
+								x: number;
+								y: number;
+							};
+							screenshot?: string | undefined;
+							storyId: string;
+							surface: "story";
+							viewport: "desktop" | "phone" | "tablet";
+						} | undefined;
+					} | undefined;
 					answer?: {
 						answeredAt: string;
 						answeredBy: string;
@@ -60351,6 +61039,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						at: string;
 						key: string;
 					} | undefined;
+					handedBackAt?: string | undefined;
 					icon?: string | undefined;
 					keptOwedAt?: string | undefined;
 					key?: string | undefined;
@@ -61353,6 +62042,47 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				currentStage?: string | undefined;
 				expectedOutputs?: {
+					anchor?: {
+						blockRef?: {
+							kind: "heading";
+							occurrence: number;
+							text: string;
+						} | undefined;
+						documentId: string;
+						kind: "document";
+						offset?: {
+							end: number;
+							start: number;
+						} | undefined;
+						quote?: string | undefined;
+						revision?: number | undefined;
+					} | {
+						entityId: string;
+						field?: string | undefined;
+						kind: "entity";
+						locator?: {
+							blockId?: string | undefined;
+							contentVersion: string;
+							frameId: string;
+							point: {
+								x: number;
+								y: number;
+							};
+							screenshot?: string | undefined;
+							surface: "design";
+							viewport: "desktop" | "phone" | "tablet";
+						} | {
+							contentVersion: string;
+							point: {
+								x: number;
+								y: number;
+							};
+							screenshot?: string | undefined;
+							storyId: string;
+							surface: "story";
+							viewport: "desktop" | "phone" | "tablet";
+						} | undefined;
+					} | undefined;
 					answer?: {
 						answeredAt: string;
 						answeredBy: string;
@@ -61841,6 +62571,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						at: string;
 						key: string;
 					} | undefined;
+					handedBackAt?: string | undefined;
 					icon?: string | undefined;
 					keptOwedAt?: string | undefined;
 					key?: string | undefined;
@@ -63929,14 +64660,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdByUserId: string | null;
 					id: string;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
 					sourceCellId: string | null;
 					sourceEntityId: string | null;
 					sourceKind: RelationEndpointKind;
 					sourceProposalId: string | null;
+					state: "active" | "released" | "voided";
 					targetCellId: string | null;
 					targetEntityId: string | null;
 					targetKind: RelationEndpointKind;
 					type: string;
+					updatedAt: Date | null;
 					userId: string;
 					workspaceId: string | null;
 				}[];
@@ -64020,14 +64757,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdByUserId: string | null;
 					id: string;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
 					sourceCellId: string | null;
 					sourceEntityId: string | null;
 					sourceKind: RelationEndpointKind;
 					sourceProposalId: string | null;
+					state: "active" | "released" | "voided";
 					targetCellId: string | null;
 					targetEntityId: string | null;
 					targetKind: RelationEndpointKind;
 					type: string;
+					updatedAt: Date | null;
 					userId: string;
 					workspaceId: string | null;
 				}[];
@@ -75414,9 +76157,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null | undefined;
 				parent?: ProjectRef | null | undefined;
 				phaseCategory: PlaybookStageCategory;
-				pillars?: Pillar[] | {
+				pillars?: {
 					readonly status: "unavailable";
-				} | undefined;
+				} | Pillar[] | undefined;
 				project: {
 					colorSlot: number | null;
 					createdAt: Date;
@@ -75436,9 +76179,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string;
 					workspaceId: string | null;
 				};
-				rootHealth?: ProjectRootHealth | {
+				rootHealth?: {
 					readonly status: "unavailable";
-				} | undefined;
+				} | ProjectRootHealth | undefined;
 				subject: ProjectSubject | null;
 				usedWorkspaceIds: string[];
 				usedWorkspaces: UsedWorkspaceRef[];
@@ -78298,6 +79041,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: PublicDoorsState;
 		}>;
+		listPageShares: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: PageShareListing;
+		}>;
 		listShares: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				resourceId: string;
@@ -78307,6 +79057,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: ShareListing;
+		}>;
+		openPage: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				shareId: string;
+			};
+			meta: object;
+			output: SharedPage;
 		}>;
 		policyChangeEffect: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
@@ -78534,6 +79291,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: ShareResult;
 		}>;
+		sharePage: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				documentId: string;
+				email: string;
+				expiresAt?: unknown;
+				reasoning?: string | undefined;
+				versionId: string;
+			};
+			meta: object;
+			output: PageShareResult;
+		}>;
 		siteStatus: import("@trpc/server").TRPCQueryProcedure<{
 			input: ({
 				siteId: string;
@@ -78602,6 +79370,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				revokedLinks: number;
 				status: "none" | "removed";
 			};
+		}>;
+		unsharePage: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				shareId: string;
+			};
+			meta: object;
+			output: {
+				shareId: string;
+				status: "already_revoked" | "revoked";
+			};
+		}>;
+		updatePage: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				reasoning?: string | undefined;
+				shareId: string;
+				versionId: string;
+			};
+			meta: object;
+			output: PageShareResult;
 		}>;
 	}>>;
 	signal: import("@trpc/server").TRPCBuiltRouter<{
@@ -83162,14 +83949,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdByUserId: string | null;
 					id: string;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
 					sourceCellId: string | null;
 					sourceEntityId: string | null;
 					sourceKind: RelationEndpointKind;
 					sourceProposalId: string | null;
+					state: "active" | "released" | "voided";
 					targetCellId: string | null;
 					targetEntityId: string | null;
 					targetKind: RelationEndpointKind;
 					type: string;
+					updatedAt: Date | null;
 					userId: string;
 					workspaceId: string | null;
 				}[] | undefined;
@@ -85782,6 +86575,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resource?: undefined;
 				resourceTitle?: undefined;
 				role?: undefined;
+				shareId?: undefined;
 				spaceNames?: undefined;
 				type?: undefined;
 				workspaceName?: undefined;
@@ -85794,9 +86588,23 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resource?: undefined;
 				resourceTitle?: undefined;
 				role: string;
+				shareId?: undefined;
 				spaceNames?: undefined;
 				type: "workspace";
 				workspaceName: string;
+			} | {
+				email: string;
+				expired: false;
+				expiresAt: Date;
+				inviterName: string;
+				projectName?: undefined;
+				resource?: undefined;
+				resourceTitle: string | null;
+				role: string;
+				shareId: string;
+				spaceNames?: undefined;
+				type: "page";
+				workspaceName?: undefined;
 			} | {
 				email: string;
 				expired: false;
@@ -85809,6 +86617,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				resourceTitle: string | null;
 				role: string;
+				shareId?: undefined;
 				spaceNames?: undefined;
 				type: "project";
 				workspaceName?: undefined;
@@ -85821,6 +86630,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resource?: undefined;
 				resourceTitle?: undefined;
 				role: string;
+				shareId?: undefined;
 				spaceNames: string[] | null;
 				type: "pod";
 				workspaceName?: undefined;

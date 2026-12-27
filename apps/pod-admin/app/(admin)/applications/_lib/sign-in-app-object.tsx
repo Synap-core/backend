@@ -188,7 +188,7 @@ export function SignInAppObject({
             />
             <Link
               href={unlinking ? personHref(unlinking.id) : navHref("members")}
-              className="text-[13px] underline"
+              className="type-caption underline"
             >
               Remove it from Members
             </Link>
@@ -228,7 +228,7 @@ export function SignInAppObject({
                     label={signInNotice.label}
                     className="shrink-0"
                   />
-                  <p className="text-[13px]">{signInNotice.sentence}</p>
+                  <p className="type-caption">{signInNotice.sentence}</p>
                 </div>
               ) : null}
               <p className="mt-2 text-foreground/65">

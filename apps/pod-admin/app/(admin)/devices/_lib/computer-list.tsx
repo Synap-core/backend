@@ -114,20 +114,18 @@ export function ComputerList({
       {ready && expired && (
         <div className="mb-4 flex flex-col gap-2 rounded-lg bg-status-down/[0.06] px-3 py-2.5 ring-1 ring-inset ring-status-down/25">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <p className="text-[12.5px] font-medium text-foreground">
-              {expired}
-            </p>
+            <p className="type-meta font-medium text-foreground">{expired}</p>
             {filter !== "expired" && (
               <Link
                 href={`?${FILTER_PARAM}=expired`}
                 scroll={false}
-                className="rounded-sm text-[12.5px] font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="rounded-sm type-meta font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {t("list.showThem")}
               </Link>
             )}
           </div>
-          <p className="text-[12.5px] leading-relaxed text-foreground/65">
+          <p className="type-meta leading-relaxed text-foreground/65">
             {expiredReconnectLine(expiredCount(all))}
           </p>
           <CommandLine command={RECONNECT_COMMAND} />
@@ -144,9 +142,7 @@ export function ComputerList({
           <ResourceRowError message={t("list.loadFailed")} onRetry={onRetry} />
         ) : all.length === 0 ? (
           <div className="flex flex-col items-center gap-2 px-3 py-8 text-center">
-            <p className="text-[12.5px] text-foreground/65">
-              {t("list.empty")}
-            </p>
+            <p className="type-meta text-foreground/65">{t("list.empty")}</p>
             <CommandLine command={SETUP_COMMAND} />
           </div>
         ) : visible.length === 0 ? (
@@ -266,7 +262,7 @@ function columns(
             <span
               key={a.id}
               title={a.name}
-              className="max-w-[9rem] truncate rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[11.5px] text-foreground/80"
+              className="max-w-[9rem] truncate rounded bg-foreground/[0.06] px-1.5 py-0.5 type-meta text-foreground/80"
             >
               {a.name}
             </span>
@@ -280,7 +276,7 @@ function columns(
               aria-label={computersT()("list.moreAgents", {
                 n: c.agents.length - AGENT_CHIPS,
               })}
-              className="text-[11.5px] text-foreground/65"
+              className="type-meta text-foreground/65"
             >
               +{c.agents.length - AGENT_CHIPS}
             </span>

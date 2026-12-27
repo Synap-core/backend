@@ -106,6 +106,7 @@ import {
 import { removeKeySource } from "../services/capabilities/capability-connections.js";
 import { resolveCapabilityNangoProviderKeys } from "../services/capabilities/capability-provider-resolution.js";
 import { refreshUnreadConnectionScopes } from "../services/capabilities/connection-scopes.js";
+import { refreshStaleAccountLabels } from "../services/capabilities/connection-account-label.js";
 import {
   deriveProviderConnection,
   providerConnectionMap,
@@ -144,6 +145,10 @@ import {
 import { isPersonSession } from "../services/capabilities/market-source-visibility.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
+import {
+  listSetupOffers,
+  SetupOffersInputSchema,
+} from "../services/capabilities/setup-offers.js";
 import { ASK_INVALID_PREFIX } from "@synap-core/types/ask";
 import {
   resolveServiceName,
@@ -606,6 +611,10 @@ export const connectorsRouter = router({
           )
       );
     }
+    // Which account each connection is, by name: read for those with none (an
+    // existing connection needs no reconnect) or a day-old one. Not awaited:
+    // it calls a provider, and the list the broker answered must not wait.
+    void refreshStaleAccountLabels(ctx.userId!);
     return annotatePendingInstall(listed.connections, pendingInstall);
   }),
 
@@ -1621,6 +1630,24 @@ export const connectorsRouter = router({
           : {}),
       })
     ),
+
+  /**
+   * "Set up for you" after a tool is connected: the automations and playbooks
+   * that USE it (by `{ toolId }` or `{ provider }`). `inPod` = the caller's own
+   * that are not on (draft, paused, off) plus `alreadyOn`; `catalog` = packages
+   * not on the pod whose definition requires the tool's capability. Each level
+   * is `{ ok: false, reason }` when its read failed, never an empty list;
+   * `catalog.unmatchable` counts catalog rows that carry no definition.
+   * NOT_FOUND for a tool the caller cannot see.
+   */
+  setupOffers: protectedProcedure
+    .input(SetupOffersInputSchema)
+    .query(async ({ ctx, input }) => {
+      const result = await listSetupOffers(ctx, input);
+      if (result === "not_found")
+        throw new TRPCError({ code: "NOT_FOUND", message: "Tool not found" });
+      return result;
+    }),
 
   /**
    * "Keep syncing automatically" for one of the caller's connections

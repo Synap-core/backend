@@ -244,10 +244,8 @@ export function ExceptionReason({
       href={href}
       className="flex flex-col gap-0.5 rounded-lg bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-foreground/[0.07]"
     >
-      <span className="text-[11.5px] text-foreground/60">
-        {t("add.fromRule")}
-      </span>
-      <span className="text-[13px] text-foreground">{words}</span>
+      <span className="type-meta text-foreground/60">{t("add.fromRule")}</span>
+      <span className="type-caption text-foreground">{words}</span>
     </Link>
   );
 }

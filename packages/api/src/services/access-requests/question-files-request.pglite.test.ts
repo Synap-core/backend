@@ -695,15 +695,20 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
     expect((await slotsOf(s))[0]?.retiredAt).toBeUndefined();
   });
 
-  it("an Allow its computer's limit cut back: the key does not hold it, so the question stays", async () => {
+  it("an Allow its computer's limit would cut back is refused, so the question stays", async () => {
     const w = await world();
     const q = permissionQuestion();
     const s = await sessionWith([q]);
     await askedBy(w.agent, s, q.label, w.agentKey);
     await read(w.agentKey, await sessionWith([]), [q]);
     const [open] = await openRequests(w.agentKey);
-    await allow(open!.id);
-    expect(await openRequests(w.agentKey)).toEqual([]);
+    // Refused, not "allowed" and then cut back: the request stays open too.
+    await expect(allow(open!.id)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    expect((await openRequests(w.agentKey)).map((r) => r.id)).toEqual([
+      open!.id,
+    ]);
     expect((await slotsOf(s))[0]?.retiredAt).toBeUndefined();
   });
 

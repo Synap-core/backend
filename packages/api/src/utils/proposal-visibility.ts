@@ -13,6 +13,12 @@
  *     the same rule (`unplacedRequestVisibleWhere`, @synap/database), held to
  *     this one by `requests-in-no-space.pglite.test.ts`.
  *
+ * Beyond a seat, two more are admitted to a request in a space, by the same
+ * predicates the list floor reads (`proposalUserFloor`), so list and page
+ * agree: the record's owner who may decide it, and whoever asked for it,
+ * themselves or through their own agent ({@link admittedBeyondSeat}). What
+ * they may not read in it is left out by the read that shows it.
+ *
  * For a request in a space, deliberately STRICTER than `userVisibleWhere`
  * (which admits viewers):
  * a guessed proposal UUID must not become an AI-prompt injection or a cross-user
@@ -101,13 +107,44 @@ export async function assertProposalVisibleTo(
       { db: database }
     );
   } catch (err) {
-    // The owner of the record it is about sees what they may decide
-    // (`services/proposals/record-gate.ts`), whatever space it was filed in.
     if (!(err instanceof TRPCError) || err.code !== "FORBIDDEN") throw err;
-    if (!(await recordOwnerDecides([proposalId], userId)).has(proposalId)) {
+    if (
+      !(await admittedBeyondSeat([proposalId], userId, database)).has(
+        proposalId
+      )
+    ) {
       throw err;
     }
   }
+}
+
+/**
+ * Of `proposalIds`, those `userId` sees without a seat in their space, by the
+ * list floor's own predicates (`proposalUserFloor`): the owner of the record a
+ * request is about who may decide it (`services/proposals/record-gate.ts`),
+ * and whoever asked for it, themselves or through their own agent
+ * (`authoredByUser`). ONE function for the page and its batch.
+ */
+export async function admittedBeyondSeat(
+  proposalIds: readonly string[],
+  userId: string,
+  database: Database = defaultDb
+): Promise<Set<string>> {
+  if (proposalIds.length === 0) return new Set();
+  // Loaded here: the agent service brings much that the gate's many light
+  // importers do not need.
+  const { authoredByUser } =
+    await import("../services/agent-identity-service.js");
+  const [owner, asked] = await Promise.all([
+    recordOwnerDecides(proposalIds, userId),
+    database
+      .select({ id: proposals.id })
+      .from(proposals)
+      .where(
+        and(inArray(proposals.id, [...proposalIds]), authoredByUser(userId))
+      ),
+  ]);
+  return new Set([...owner, ...asked.map((r) => r.id)]);
 }
 
 /**
@@ -318,9 +355,10 @@ export async function visibleProposalIds(
     )
       visible.add(r.id);
   }
-  // As the single gate: the owner of the record a request is about.
+  // As the single gate.
   const rest = rows.filter((r) => !visible.has(r.id)).map((r) => r.id);
-  for (const id of await recordOwnerDecides(rest, userId)) visible.add(id);
+  for (const id of await admittedBeyondSeat(rest, userId, database))
+    visible.add(id);
   return visible;
 }
 

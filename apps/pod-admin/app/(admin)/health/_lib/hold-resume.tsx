@@ -96,7 +96,7 @@ export function HoldResumeView({ state }: { state: HoldResumeState }) {
     body = (
       <div className="flex flex-col gap-1">
         <div className="flex min-h-12 items-center gap-3">
-          <span className="min-w-0 flex-1 text-[13px] text-foreground/80">
+          <span className="min-w-0 flex-1 type-caption text-foreground/80">
             {status}
           </span>
           <Switch
@@ -108,7 +108,7 @@ export function HoldResumeView({ state }: { state: HoldResumeState }) {
           />
         </div>
         {state.asked === "off" && (
-          <p className="text-[12px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {whyLine(t, state.code)}
           </p>
         )}

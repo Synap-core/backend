@@ -201,7 +201,7 @@ export function AppearanceSetting() {
           <div className="flex flex-col gap-3">
             {newer ? (
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-[12.5px] text-foreground/75">
+                <p className="type-meta text-foreground/75">
                   {t("update.notice", { name: newer.name })}
                 </p>
                 <Button
@@ -214,7 +214,7 @@ export function AppearanceSetting() {
               </div>
             ) : null}
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[12.5px] text-foreground/65">
+              <span className="type-meta text-foreground/65">
                 {t("examples.title")}
               </span>
               {stored.examples
@@ -264,7 +264,7 @@ export function AppearanceSetting() {
               onBlur={() => draft && check.state === "idle" && runCheck(draft)}
               minRows={8}
               maxRows={20}
-              classNames={{ input: "font-mono text-[12px]" }}
+              classNames={{ input: "font-mono type-meta" }}
             />
 
             <CheckResult check={check} t={t} />
@@ -292,7 +292,7 @@ export function AppearanceSetting() {
         ) : null}
 
         {!isAdmin && stored.state === "ready" ? (
-          <p className="text-[12.5px] text-foreground/65">{t("admin.only")}</p>
+          <p className="type-meta text-foreground/65">{t("admin.only")}</p>
         ) : null}
       </div>
     </SectionCard>
@@ -315,7 +315,7 @@ function ModeSwitch({ t }: { t: T }) {
     : "system";
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-[13px] font-medium text-foreground">
+      <span className="type-caption font-medium text-foreground">
         {t("mode.title")}
       </span>
       <SegmentedChoice
@@ -325,7 +325,7 @@ function ModeSwitch({ t }: { t: T }) {
         options={MODES.map((m) => ({ key: m, label: t(`mode.${m}`) }))}
         onSelect={setTheme}
       />
-      <span className="text-[12px] text-foreground/65">{t("mode.hint")}</span>
+      <span className="type-meta text-foreground/65">{t("mode.hint")}</span>
     </div>
   );
 }
@@ -342,7 +342,7 @@ function Status({
   locale: string;
 }) {
   if (stored.state === "loading")
-    return <p className="text-[13px] text-foreground/65">…</p>;
+    return <p className="type-caption text-foreground/65">…</p>;
   if (stored.state === "failed")
     return (
       <ResourceRowError
@@ -352,13 +352,13 @@ function Status({
     );
   if (!stored.supported)
     return (
-      <p className="text-[13px] text-foreground/75">
+      <p className="type-caption text-foreground/75">
         {t("status.unsupported")}
       </p>
     );
   if (stored.errors.length)
     return (
-      <div role="alert" className="text-[12.5px] text-status-down">
+      <div role="alert" className="type-meta text-status-down">
         <p>{t("status.invalid")}</p>
         <ul className="mt-1 list-disc pl-5">
           {stored.errors.map((e) => (
@@ -369,7 +369,7 @@ function Status({
     );
   if (stored.css && stored.updatedAt)
     return (
-      <p className="text-[13px] text-foreground/75">
+      <p className="type-caption text-foreground/75">
         {t("status.custom", {
           when: new Date(stored.updatedAt).toLocaleString(locale, {
             dateStyle: "medium",
@@ -379,7 +379,7 @@ function Status({
       </p>
     );
   return (
-    <p className="text-[13px] text-foreground/75">{t("status.default")}</p>
+    <p className="type-caption text-foreground/75">{t("status.default")}</p>
   );
 }
 
@@ -387,12 +387,12 @@ function CheckResult({ check, t }: { check: Check; t: T }) {
   if (check.state === "idle") return null;
   if (check.state === "checking")
     return (
-      <p className="text-[12.5px] text-foreground/65">{t("check.checking")}</p>
+      <p className="type-meta text-foreground/65">{t("check.checking")}</p>
     );
   if (check.state === "ok")
-    return <p className="text-[12.5px] text-status-healthy">{t("check.ok")}</p>;
+    return <p className="type-meta text-status-healthy">{t("check.ok")}</p>;
   return (
-    <div role="alert" className="text-[12.5px] text-status-down">
+    <div role="alert" className="type-meta text-status-down">
       <p>{t("check.failed")}</p>
       <ul className="mt-1 list-disc pl-5">
         {check.errors.map((e) => (

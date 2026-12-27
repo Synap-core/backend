@@ -172,7 +172,7 @@ export function RequestRowLines({
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex min-w-0 items-baseline gap-3">
-          <span className="min-w-0 flex-1 break-words text-[14px] font-medium leading-5 text-foreground">
+          <span className="min-w-0 flex-1 break-words type-row-title font-medium leading-5 text-foreground">
             {title?.kind === "text"
               ? titleSlot
                 ? titleSlot(title.text)
@@ -180,14 +180,14 @@ export function RequestRowLines({
               : null}
           </span>
           {age?.kind === "age" && (
-            <span className="shrink-0 tabular-nums text-[12px] text-foreground/70">
+            <span className="shrink-0 tabular-nums type-meta text-foreground/70">
               {formatRelative(age.at, { empty: "" })}
             </span>
           )}
         </div>
         {expiryView && (
           <span
-            className={`text-[12px] ${toneTextClass(expiryView.urgent ? "warning" : "textSecondary")}`}
+            className={`type-meta ${toneTextClass(expiryView.urgent ? "warning" : "textSecondary")}`}
           >
             {expiryView.label}
           </span>
@@ -203,14 +203,14 @@ export function RequestRowLines({
         {trail}
         {answerSlot && <div className="relative z-10 mt-1">{answerSlot}</div>}
         {holds.length > 0 && (
-          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12.5px] text-foreground/80">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 type-meta text-foreground/80">
             {holds.map((p, i) => (
               <Part key={`${p.kind}:${i}`} part={p} />
             ))}
           </div>
         )}
         {(whoParts.length > 0 || lead) && (
-          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12px] text-foreground/70">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 type-meta text-foreground/70">
             {lead}
             {whoParts.map((p, i) => (
               <Fragment key={`${p.kind}:${i}`}>

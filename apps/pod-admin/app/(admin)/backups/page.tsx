@@ -204,12 +204,12 @@ function PeerRow({ peer }: { peer: SyncPeerLike }) {
         }
       />
       <div className="flex flex-col gap-1.5 px-3 pb-3 sm:pl-10">
-        <p className="text-[11.5px] text-foreground/65">{details}</p>
+        <p className="type-meta text-foreground/65">{details}</p>
         {lastError && (
-          <details className="text-[11.5px] text-foreground/65">
+          <details className="type-meta text-foreground/65">
             <summary className="cursor-pointer">Details</summary>
             {/* raw-detail: the sync worker's own error, behind Details */}
-            <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-foreground/[0.04] px-2.5 py-2 font-mono text-[11px] text-foreground/85">
+            <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-foreground/[0.04] px-2.5 py-2 font-mono type-label text-foreground/85">
               {lastError}
             </pre>
           </details>

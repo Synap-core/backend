@@ -381,6 +381,86 @@ describe("connectors.sources — intakes and failures", () => {
     }
   });
 
+  it("names the service account from `account_label`: the owner and a signed-in admin see it, a key and another member do not", async () => {
+    await q(`update secrets set account_label = $2 where id = $1`, [
+      S1,
+      "  me@acme.test ",
+    ]);
+    const accountOf = (res: Awaited<ReturnType<typeof listSources>>) =>
+      res.services.flatMap((s) => s.connections).find((c) => c.id === S1)
+        ?.account;
+    try {
+      expect(accountOf(await caller(MEMBER).sources({}))).toBe("me@acme.test");
+      h.admins.add(ADMIN);
+      expect(
+        accountOf(await caller(ADMIN).sources({ whose: "everyone" }))
+      ).toBe("me@acme.test");
+      // An admin's KEY (not a signed-in person) reading `everyone`: hidden.
+      expect(
+        accountOf(
+          await listSources({
+            userId: ADMIN,
+            signedInPerson: false,
+            access: {} as never,
+            whose: "everyone",
+          })
+        )
+      ).toBeNull();
+      // Another member never gets S1 at all, so never its label.
+      expect(JSON.stringify(await caller(OTHER).sources({}))).not.toContain(
+        "me@acme.test"
+      );
+    } finally {
+      await q(`update secrets set account_label = null where id = $1`, [S1]);
+    }
+  });
+
+  it("a key reading `everyone` gets the account name nowhere in the answer, rows included", async () => {
+    await q(`update secrets set account_label = $2 where id = $1`, [
+      S1,
+      "me@acme.test",
+    ]);
+    try {
+      h.admins.add(ADMIN);
+      const res = await listSources({
+        userId: ADMIN,
+        signedInPerson: false,
+        access: {} as never,
+        whose: "everyone",
+      });
+      expect(res.sources.length).toBeGreaterThan(0);
+      expect(JSON.stringify(res)).not.toContain("me@acme.test");
+    } finally {
+      await q(`update secrets set account_label = null where id = $1`, [S1]);
+    }
+  });
+
+  it("a leftover connection (its capability names no service) joins the service its mirrored name came from", async () => {
+    const CAP_OLD = randomUUID();
+    const SL = randomUUID();
+    await q(
+      `insert into capabilities (id, created_by, name) values ($1, $2, 'Zq retired package')`,
+      [CAP_OLD, MEMBER]
+    );
+    await q(
+      `insert into secrets (id, user_id, name, type, capability_id, account_hint, workspace_id) values
+         ($1, $2, 'google · 7b7e2d', 'api_key', $3, 'nango-conn-7b7e2d', $4)`,
+      [SL, MEMBER, CAP_OLD, W1]
+    );
+    try {
+      const res = await caller(MEMBER).sources({});
+      expect(res.sources.find((r) => r.id === SL)!.provider).toBe("google");
+      const google = res.services.find((e) => e.key === "google")!;
+      expect(google.connections.map((c) => c.id)).toContain(SL);
+      expect(res.services.some((e) => e.key === `capability:${CAP_OLD}`)).toBe(
+        false
+      );
+    } finally {
+      await q(`delete from secrets where id = $1`, [SL]);
+      await q(`delete from capabilities where id = $1`, [CAP_OLD]);
+    }
+  });
+
   it("names a store whose read failed instead of listing it empty", async () => {
     await h.client!.exec(
       `alter table webhook_subscriptions rename to webhook_subscriptions_gone`

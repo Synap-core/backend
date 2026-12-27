@@ -716,7 +716,14 @@ export async function unblockExpectedOutput(
         locked.revised = true;
         return null;
       }
-      return stampUnblocked(current, slotRef);
+      const at = findSlotIndex(current, slotRef);
+      const next = stampUnblocked(current, slotRef);
+      // The receipt the room projector stamps the slot's cards from.
+      return locked.before?.owner === "human"
+        ? next.map((o, i) =>
+            i === at ? { ...o, handedBackAt: new Date().toISOString() } : o
+          )
+        : next;
     },
     {
       actor: workUnitActorOf(params.userId, null),
@@ -726,6 +733,10 @@ export async function unblockExpectedOutput(
   );
   if (locked.revised) return { status: "ask_revised" };
   if (!stamped) return { status: "not_found" };
+  // Converged now, as the answer and attest doors do: the room's card and a
+  // thread at the passage read "handed back" when this returns.
+  const { projectRoomAsksNow } = await import("./room-projector.js");
+  await projectRoomAsksNow(params.sessionId);
 
   return {
     status: "unblocked",

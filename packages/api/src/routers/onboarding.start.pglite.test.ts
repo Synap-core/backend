@@ -243,11 +243,16 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
 
   beforeEach(async () => {
     await h.client!.exec(
-      `delete from onboarding_journeys; delete from tools; delete from projects; delete from api_keys; delete from users; delete from workspaces;`
+      `delete from onboarding_journeys; delete from tools; delete from projects; delete from api_keys; delete from users; delete from pod_members; delete from workspaces;`
     );
     await q(
       `insert into users (id, email) values ($1, $2), ($3, 'other@ex.com')`,
       [ADMIN, OWNER_EMAIL, MEMBER]
+    );
+    // A person reads pod-wide rows through their seat (`podReaderWhere`).
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member'), (gen_random_uuid(), $2, 'member')`,
+      [ADMIN, MEMBER]
     );
     h.admins = new Set([ADMIN]);
     h.owners = new Set();

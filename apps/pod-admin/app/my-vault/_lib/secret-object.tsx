@@ -262,10 +262,10 @@ export function SecretObject({
                 <ul className="flex flex-col gap-2">
                   {activity.map((e) => (
                     <li key={e.id} className="flex flex-col">
-                      <span className="text-[12.5px] text-foreground">
+                      <span className="type-meta text-foreground">
                         {activityLine(e, t)}
                       </span>
-                      <span className="text-[11.5px] text-foreground/65">
+                      <span className="type-meta text-foreground/65">
                         {formatRelative(e.createdAt)}
                       </span>
                     </li>
@@ -307,7 +307,7 @@ export function SecretObject({
               )}
               {ended.length > 0 && (
                 <div className="mt-3 flex flex-col gap-1">
-                  <h4 className="px-1 text-[12px] font-medium text-foreground/65">
+                  <h4 className="px-1 type-meta font-medium text-foreground/65">
                     {t("grants.ended")}
                   </h4>
                   <div className="-mx-2 divide-y divide-foreground/[0.05]">

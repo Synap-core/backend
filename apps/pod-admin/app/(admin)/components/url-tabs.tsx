@@ -118,12 +118,12 @@ export function UrlTabs({
           tab: "px-1 h-10",
           cursor: "bg-primary",
           tabContent:
-            "text-foreground/65 group-data-[selected=true]:text-foreground text-[12.5px] font-medium",
+            "text-foreground/65 group-data-[selected=true]:text-foreground type-meta font-medium",
         }}
       >
         {tabs.map((t) => (
           <Tab key={t.key} title={t.label}>
-            <div className="pt-5">{t.content}</div>
+            <div className="pt-3">{t.content}</div>
           </Tab>
         ))}
       </Tabs>

@@ -43,7 +43,7 @@ export function SessionFilter({
     resolveObjectNoun("session");
   const SessionIcon = kindIcon("session");
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[12.5px] text-foreground/70">
+    <div className="mb-3 flex flex-wrap items-center gap-1.5 type-meta text-foreground/70">
       <span>From</span>
       <Pill
         exit={openIn({ kind: "object", objectKind: "session", id: sessionId })}

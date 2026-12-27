@@ -237,6 +237,21 @@ export function ruleGroupsOf<T extends Pick<RuleListRow, "where">>(
     );
 }
 
+/**
+ * How full a Where group's per-turn room is (`knowhow.overview`'s `lenses`).
+ * "Only me" has no lens of its own; an unread one says nothing.
+ */
+export function roomOfWhere(
+  lenses:
+    | ReadonlyArray<{ workspaceId: string | null; roomUsed?: number }>
+    | undefined,
+  where: string
+): number | undefined {
+  if (where === "user") return undefined;
+  const lens = where === "pod" ? null : where;
+  return lenses?.find((l) => l.workspaceId === lens)?.roomUsed;
+}
+
 /** Why a rule needs the person, most urgent first. */
 export type NeedsLookWhy =
   "ended" | "ending" | "skill-off" | "skipped" | "automation";

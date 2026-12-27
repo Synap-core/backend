@@ -52,7 +52,7 @@ function Bars({ title, g }: { title: string; g: Geometry<"bars"> }) {
         <li
           key={i}
           aria-hidden="true"
-          className="grid items-center gap-2 text-[12.5px]"
+          className="grid items-center gap-2 type-meta"
           style={{
             gridTemplateColumns: `minmax(0,${g.labelColumnPercent}%) minmax(0,1fr) auto`,
           }}
@@ -123,7 +123,7 @@ function Pie({ title, g }: { title: string; g: Geometry<"pie"> }) {
       </svg>
       <ul
         aria-hidden="true"
-        className="flex min-w-0 flex-1 basis-40 flex-col gap-1 text-[12.5px]"
+        className="flex min-w-0 flex-1 basis-40 flex-col gap-1 type-meta"
       >
         {g.segments.map((s, i) => (
           <li
@@ -153,7 +153,7 @@ function Composed({ title, g }: { title: string; g: Geometry<"composed"> }) {
     <div className="flex flex-col gap-1">
       <ul
         aria-hidden="true"
-        className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-foreground/70"
+        className="flex flex-wrap gap-x-3 gap-y-0.5 type-meta text-foreground/70"
       >
         <li className="flex min-w-0 items-center gap-1.5">
           <span className="h-2.5 w-2.5 shrink-0 rounded-sm bg-primary" />
@@ -167,7 +167,7 @@ function Composed({ title, g }: { title: string; g: Geometry<"composed"> }) {
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-2">
         <div
           aria-hidden="true"
-          className="flex flex-col justify-between py-0.5 text-right text-[11.5px] tabular-nums text-foreground/60"
+          className="flex flex-col justify-between py-0.5 text-right type-meta tabular-nums text-foreground/60"
         >
           <span>{g.barTicks.top}</span>
           <span>{g.barTicks.bottom}</span>
@@ -217,7 +217,7 @@ function Composed({ title, g }: { title: string; g: Geometry<"composed"> }) {
         </svg>
         <div
           aria-hidden="true"
-          className="flex flex-col justify-between py-0.5 text-left text-[11.5px] tabular-nums text-foreground/60"
+          className="flex flex-col justify-between py-0.5 text-left type-meta tabular-nums text-foreground/60"
         >
           <span>{g.lineTicks.top}</span>
           <span>{g.lineTicks.bottom}</span>
@@ -226,7 +226,7 @@ function Composed({ title, g }: { title: string; g: Geometry<"composed"> }) {
       {g.xTicks.length > 0 && (
         <div
           aria-hidden="true"
-          className="flex justify-between gap-2 px-8 text-[11.5px] text-foreground/60"
+          className="flex justify-between gap-2 px-8 type-meta text-foreground/60"
         >
           {g.xTicks.map((t) => (
             <span key={t.align}>{t.text}</span>
@@ -243,7 +243,7 @@ function Line({ title, g }: { title: string; g: Geometry<"line"> }) {
       <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2">
         <div
           aria-hidden="true"
-          className="flex flex-col justify-between py-0.5 text-right text-[11.5px] tabular-nums text-foreground/60"
+          className="flex flex-col justify-between py-0.5 text-right type-meta tabular-nums text-foreground/60"
         >
           <span>{g.yTicks.top}</span>
           <span>{g.yTicks.bottom}</span>
@@ -284,7 +284,7 @@ function Line({ title, g }: { title: string; g: Geometry<"line"> }) {
       {g.xTicks.length > 0 && (
         <div
           aria-hidden="true"
-          className="flex justify-between gap-2 pl-8 text-[11.5px] text-foreground/60"
+          className="flex justify-between gap-2 pl-8 type-meta text-foreground/60"
         >
           {g.xTicks.map((t) => (
             <span key={t.align}>{t.text}</span>
@@ -322,11 +322,11 @@ function Ring({ title, g }: { title: string; g: Geometry<"ring"> }) {
         />
       </svg>
       <div aria-hidden="true" className="flex flex-col">
-        <span className="text-[22px] font-semibold tabular-nums text-foreground">
+        <span className="type-title font-semibold tabular-nums text-foreground">
           {g.valueText}
         </span>
         {g.showPercent && (
-          <span className="text-[12px] tabular-nums text-foreground/60">
+          <span className="type-meta tabular-nums text-foreground/60">
             {g.percentRounded}%
           </span>
         )}
@@ -338,7 +338,7 @@ function Ring({ title, g }: { title: string; g: Geometry<"ring"> }) {
 function Table({ title, g }: { title: string; g: Geometry<"table"> }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-left text-[12.5px]">
+      <table className="w-full border-collapse text-left type-meta">
         <caption className="sr-only">{title}</caption>
         <thead>
           <tr className="border-b border-foreground/[0.08]">
@@ -387,7 +387,7 @@ function Drawing({ g, title }: { g: ChartGeometry; title: string }): ReactNode {
       return <Table title={title} g={g} />;
     case "empty":
       return (
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           This snapshot holds no values.
         </p>
       );
@@ -411,8 +411,10 @@ export function ChartSnapshot({
       className="flex flex-col gap-2 rounded-lg px-3 py-2.5 ring-1 ring-inset ring-foreground/10"
     >
       <figcaption className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <span className="text-[13px] font-medium text-foreground">{title}</span>
-        <span className="text-[12px] text-foreground/60">
+        <span className="type-caption font-medium text-foreground">
+          {title}
+        </span>
+        <span className="type-meta text-foreground/60">
           {model.capturedAt
             ? `Snapshot · ${formatDate(model.capturedAt)}`
             : "Snapshot"}

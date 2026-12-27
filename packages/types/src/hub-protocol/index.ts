@@ -322,6 +322,9 @@ export interface AIStep {
   title?: string; // Short title for the step (e.g., "Assembling context")
   description?: string; // Longer description (optional)
   status?: "pending" | "running" | "complete" | "error"; // For tool calls
+
+  /** Records the app already knew, sent before the assistant's first word: the command bar draws them at once. */
+  lead?: boolean;
 }
 
 // =============================================================================
