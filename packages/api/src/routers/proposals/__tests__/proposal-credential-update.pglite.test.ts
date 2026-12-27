@@ -6,7 +6,9 @@
  *
  * Pins: the request holds no key; approving before a person added one changes
  * nothing; a ref the person did not add themselves is refused; approving after
- * the hand-over writes the key as the approver and leaves one secret.
+ * the hand-over writes the key as the approver and leaves one secret; whether a
+ * key was typed new is the person's own hand-over, not the request's revisable
+ * data; a copied secret is retired only when it is the actor's own and no key.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -75,6 +77,8 @@ import { registerCapabilityConnectionsRoutes } from "../../hub-protocol/rest/cap
 import type { HubVariables } from "../../hub-protocol/rest/_shared.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { proposalsRouter } from "../../proposals.js";
+import { consumeCopiedSecret } from "../../../services/capabilities/capability-connections.js";
+import { makeVaultReference } from "@synap-core/types/vault";
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -291,5 +295,96 @@ describe("an agent's add, filed through the real route and gate", () => {
     ]);
     expect(await keyOf(rows[0]!.id)).toBe(NEW_KEY);
     expect(await liveSecrets()).toBe(1);
+  });
+});
+
+async function seedFreeSecret(owner: string, name = "Picked"): Promise<string> {
+  const id = randomUUID();
+  const blob = encryptServerSide("sk_PICKED-0123456789", {
+    column: "secrets.encrypted_data",
+    rowId: id,
+  });
+  await q(
+    `insert into secrets (id, user_id, name, type, encrypted_data, iv, auth_tag, encryption_mode, created_at, updated_at)
+     values ($1, $2, $3, 'api_key', $4, $5, $6, 'server', now(), now())`,
+    [id, owner, name, blob.encryptedData, blob.iv, blob.authTag]
+  );
+  return id;
+}
+
+const isLive = async (id: string) =>
+  Number(
+    (
+      await q<{ n: number }>(
+        `select count(*)::int as n from secrets where id = $1 and deleted_at is null`,
+        [id]
+      )
+    ).rows[0]!.n
+  ) === 1;
+
+describe("whether the key was typed new comes from the person's hand-over", () => {
+  it("keeps the secret the person picked when the author later flips the flag", async () => {
+    const cred = await seedCredential();
+    const picked = await seedFreeSecret(OWNER);
+    const id = await fileRequest(cred);
+    const { revision } = (await caller().repair({
+      proposalId: id,
+      setup: { newKey: { kind: "existing", ref: makeVaultReference(picked) } },
+      expectedRevision: 0,
+    })) as { revision: number };
+
+    // The author's later revise: only the flag, as the stored entry records it.
+    await q(
+      `update proposals
+         set data = jsonb_set(data, '{data,newKeyIsNew}', 'true'::jsonb),
+             revision_history = revision_history || $2::jsonb
+       where id = $1`,
+      [
+        id,
+        JSON.stringify([
+          {
+            at: new Date().toISOString(),
+            by: OWNER,
+            actingAgentUserId: AGENT,
+            before: { newKeyIsNew: false },
+            patch: { newKeyIsNew: true },
+          },
+        ]),
+      ]
+    );
+
+    await caller().approve({ proposalId: id, expectedRevision: revision + 1 });
+    expect(await keyOf(cred)).toBe("sk_PICKED-0123456789");
+    expect(await isLive(picked)).toBe(true);
+  });
+});
+
+describe("consumeCopiedSecret", () => {
+  const consume = (secretId: string, actorUserId: string) =>
+    consumeCopiedSecret({
+      secretId,
+      actorUserId,
+      capabilityId: CAP,
+      copiedInto: randomUUID(),
+    });
+
+  it("retires the actor's own free secret", async () => {
+    const mine = await seedFreeSecret(OWNER);
+    expect(await consume(mine, OWNER)).toBe(true);
+    expect(await isLive(mine)).toBe(false);
+  });
+
+  it("leaves a secret that belongs to someone else", async () => {
+    const other = randomUUID();
+    await q(`insert into users (id, user_type) values ($1, 'human')`, [other]);
+    const theirs = await seedFreeSecret(other);
+    expect(await consume(theirs, OWNER)).toBe(false);
+    expect(await isLive(theirs)).toBe(true);
+  });
+
+  it("leaves a secret that is already a capability's key", async () => {
+    const key = await seedCredential();
+    expect(await consume(key, OWNER)).toBe(false);
+    expect(await isLive(key)).toBe(true);
   });
 });
