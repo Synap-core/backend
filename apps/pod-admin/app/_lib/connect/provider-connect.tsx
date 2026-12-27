@@ -59,6 +59,7 @@ import {
   type ProvidersRead,
 } from "./provider-connect-model";
 import { connectT } from "./copy";
+import { markCodeHostPressed } from "./code-host-return";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 export interface ProviderConnect {
@@ -340,7 +341,12 @@ export function useProviderConnect(
       codeHostStart.mutate(
         { returnTo },
         {
-          onSuccess: (res) => window.location.assign(res.authorizeUrl),
+          onSuccess: (res) => {
+            // The page that pressed this is gone when the person comes back:
+            // the mark tells the connect step it is the return.
+            markCodeHostPressed();
+            window.location.assign(res.authorizeUrl);
+          },
           onError: (err) => {
             dispatch({ type: "start_failed" });
             if (redirectToLoginIfUnauthorized(err)) return;
