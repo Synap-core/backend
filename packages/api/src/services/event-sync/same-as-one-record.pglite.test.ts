@@ -190,13 +190,13 @@ import { recordKindLookup } from "./declared-record-kinds.js";
 
 const PROVIDER_A = "acme-music";
 const PROVIDER_B = "other-music";
-const KEY = "record.track";
-const KEY_SINGLE = "record.single";
 const CONN_A = "conn-a";
 const CONN_B = "conn-b";
 const OWNER = randomUUID();
 const STRANGER = randomUUID();
 const WS = randomUUID();
+/** A space the owner reads and may not write in. */
+const WS_READ = randomUUID();
 
 const mapping = (kind: string, withCode = true) => ({
   version: 1,
@@ -253,6 +253,14 @@ beforeAll(async () => {
     `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'owner')`,
     [WS, OWNER]
   );
+  await q(
+    `insert into workspaces (id, name, owner_id) values ($1, 'Read only', $2)`,
+    [WS_READ, STRANGER]
+  );
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'viewer')`,
+    [WS_READ, OWNER]
+  );
   for (const kind of ["track", "single"]) {
     const [p] = await q<{ id: string }>(
       `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints, applicable_kinds)
@@ -273,7 +281,7 @@ beforeAll(async () => {
     { slug: "artist", valueType: "string", isLifecycle: false },
     { slug: "plays", valueType: "number", isLifecycle: false },
   ];
-  recordKindLookup.canWrite = async () => true;
+  recordKindLookup.canWrite = async (_user, space) => space !== WS_READ;
   recordKindLookup.writableSpaces = async () => [WS];
   recordKindLookup.homeSpaces = async () => [];
 }, 120_000);
@@ -523,6 +531,45 @@ describe("auto path: the second service's record joins the first's", () => {
     expect(mine).toHaveLength(1);
     expect(done.counts?.sameAsHeld).toBeUndefined();
     expect(await links(foreign!.id)).toHaveLength(0);
+  });
+
+  /** Someone else's record in `space`, holding the code. */
+  async function theirs(space: string) {
+    const [row] = await q<{ id: string }>(
+      `insert into entities (id, type, title, properties, user_id, workspace_id)
+       values (gen_random_uuid(), 'track', 'Theirs', '{}'::jsonb, $1, $2) returning id`,
+      [STRANGER, space]
+    );
+    await q(
+      `insert into entity_identity_signals (entity_id, signal_type, signal_value, source)
+       values ($1, 'external_id', 'sameas:track:isrc:FRZ031400001', 'test')`,
+      [row!.id]
+    );
+    return row!.id;
+  }
+
+  it("another member's record in a space the owner writes in is joined", async () => {
+    const id = await theirs(WS);
+    await steady(A, [rec()]);
+    expect((await tracks()).map((t) => t.id)).toEqual([id]);
+    expect(await links(id)).toHaveLength(1);
+  });
+
+  it("a record the owner may only read is never joined: it is counted", async () => {
+    const id = await theirs(WS_READ);
+    const done = await steady(A, [rec()]);
+    expect(await tracks()).toHaveLength(2);
+    expect(await links(id)).toHaveLength(0);
+    expect(done.counts?.sameAsHeld).toBe(1);
+  });
+
+  it("a deleted record's code is free again", async () => {
+    const id = await theirs(WS);
+    await q(`update entities set deleted_at = now() where id = $1`, [id]);
+    await steady(A, [rec()]);
+    const [mine] = await tracks();
+    expect(mine!.id).not.toBe(id);
+    expect((await codeSignals()).map((c) => c.entity_id)).toEqual([mine!.id]);
   });
 });
 
