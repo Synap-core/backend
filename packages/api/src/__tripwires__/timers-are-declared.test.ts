@@ -311,10 +311,6 @@ const SCHEDULES: Record<string, Declared> = {
     kind: "debt",
     why: "re-reads pending proposals for lost access: the membership fact",
   },
-  '"broken-automation-cron"': {
-    kind: "debt",
-    why: "re-reads for automations in error: the move to error",
-  },
   EVENT_END_CRON_QUEUE: {
     kind: "debt",
     why: "re-reads for an event's end passed: a date Wait",

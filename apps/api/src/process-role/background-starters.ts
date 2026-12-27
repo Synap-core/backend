@@ -846,8 +846,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/connection-sync-run.js");
         const { registerStaleProposalRunner } =
           await import("@synap/jobs/workers/stale-proposal-cron.js");
-        const { registerBrokenAutomationRunner } =
-          await import("@synap/jobs/workers/broken-automation-cron.js");
         const { registerCleanupPackRunner } =
           await import("@synap/jobs/workers/pod-hygiene-cleanup-pack-cron.js");
         const { registerNotificationCreator } =
@@ -1168,7 +1166,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           }
           return { stale, lapsed };
         });
-        registerBrokenAutomationRunner(() => api.scanBrokenAutomations());
         registerCleanupPackRunner(() => api.fileCleanupPacks());
         // The ONE notification write door, reached from jobs. Until this
         // call, three jobs producers inserted into `notifications` directly,

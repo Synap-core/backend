@@ -396,6 +396,12 @@ export type ReactionDo =
    */
   | { effect: "tell_pod_admins" }
   /**
+   * The pod turned an automation off: its space's members (its owner, when it
+   * applies to all spaces) are told once per breakage (api
+   * `notify-automation-broken.ts`). An act.
+   */
+  | { effect: "tell_automation_broken" }
+  /**
    * The session that moved (or whose slot moved, or that the fact is about):
    * its room's question cards are converged on its asks (api
    * `focus-sessions/room-projector.ts`). An act: it moves no status.
@@ -710,12 +716,13 @@ export function factReactionMatches(
 /**
  * What an ACT may target: anything a status door moves, and the rows an act
  * reaches through their own doors without moving a status (an access
- * request's block lifted, a document told, a link read). A MOVE targets only the former.
+ * request's block lifted, a document or an automation told, a link read). A MOVE targets only the former.
  */
 export type ReactionActTargetType =
   | TransitionSubjectType
   | "access_request"
   | "document"
+  | "automation"
   | "automation_run"
   | "relation";
 

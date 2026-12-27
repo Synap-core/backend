@@ -140,6 +140,8 @@ const DOORS = [
   "bindPendingProposalSession",
   // A proposal of no space: THE pod-wide fan-out, then THE notification door.
   "notifyPodWideProposal",
+  // An automation turned off: its audience, then THE notification door.
+  "notifyAutomationBroken",
   // The room's question cards: THE room projector, their one writer.
   "projectRoomAsks",
 ];

@@ -99,6 +99,11 @@
     "title": "each converted rule acts once when its job is delivered twice",
     "delivers": ["deliverAndRunTwice("]
   },
+  "tell_automation_broken": {
+    "file": "packages/api/src/services/automations/notify-automation-broken.pglite.test.ts",
+    "title": "a redelivered fact tells nobody again",
+    "delivers": ["deliver("]
+  },
   "tell_unblocked": {
     "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
     "title": "unblock: a close tells the session that waited on it, once",

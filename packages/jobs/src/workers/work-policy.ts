@@ -59,7 +59,6 @@ export const SCHEDULED_ONLY_QUEUES: ReadonlySet<string> = new Set([
   "api-usage-retention",
   "automation-run-reaper",
   "blocked-slot.recurrence-scan",
-  "broken-automation-cron",
   "cal-backfill-cron",
   "chat-turn-reaper",
   "compute-lease-sweeper",

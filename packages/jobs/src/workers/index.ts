@@ -246,10 +246,6 @@ import {
   handleStatusWatcherCron,
   STATUS_WATCHER_QUEUE,
 } from "./status-watcher-cron.js";
-import {
-  handleBrokenAutomationCron,
-  BROKEN_AUTOMATION_CRON_QUEUE,
-} from "./broken-automation-cron.js";
 import { handleEventEndCron, EVENT_END_CRON_QUEUE } from "./event-end-cron.js";
 import {
   handleExternalAgentPoll,
@@ -493,7 +489,6 @@ const ALL_QUEUES = [
   EVENT_SYNC_CRON_QUEUE,
   STALE_PROPOSAL_CRON_QUEUE,
   STATUS_WATCHER_QUEUE,
-  BROKEN_AUTOMATION_CRON_QUEUE,
   EVENT_END_CRON_QUEUE,
   EXTERNAL_AGENT_POLL_QUEUE,
   // Compute leases: release each machine at its time to live (every 5 min).
@@ -591,6 +586,9 @@ const RETIRED_QUEUES: string[] = [
   // Removed 2026-12-27: the built-in rules with `note_interaction` read the
   // evidence in their own job. The daily `interaction-sweep` stays.
   "interaction-note",
+  // Removed 2026-12-27: polled for automations in error every 6 hours. The move
+  // to error owes a fact and `builtin:turned-off-automation-told` tells.
+  "broken-automation-cron",
 ];
 
 /**
@@ -1332,13 +1330,6 @@ export async function registerAllWorkers(): Promise<void> {
   // status-flow W6).
   await boss.work(STATUS_WATCHER_QUEUE, async () => handleStatusWatcherCron());
   logger.info("Registered worker: status-watcher");
-
-  // Broken-automation scan (cron: every 6h) — invokes the api-side runner
-  // in-process (IoC slot) to notify members of automations in status='error'.
-  await boss.work(BROKEN_AUTOMATION_CRON_QUEUE, async ([job]: any[]) =>
-    handleBrokenAutomationCron(job)
-  );
-  logger.info("Registered worker: broken-automation-cron");
 
   // Event end (cron: every 5min) — invokes the api-side event-end runner
   // in-process (IoC slot) to flip focus sessions bound to just-ended events into
