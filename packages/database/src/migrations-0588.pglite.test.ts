@@ -2,8 +2,8 @@
  * REAL-POSTGRES (PGlite) test for migration 0588: a page shared with one
  * person (`resource_shares.audience = 'person'`).
  *
- * The pre-0588 table is the baseline's own CREATE TABLE block with 0276, 0336
- * and 0397 run on it. Pinned: it runs twice; existing public and link rows keep
+ * The pre-0588 table is the schema's own without the two columns, with 0276,
+ * 0336 and 0397 run on it. Pinned: it runs twice; existing public and link rows keep
  * their rules; a person row can carry no token, no site and no missing address;
  * it is published only with a pin; one live row per page and address and per
  * page and account; the address never changes, the account is set once, and a
@@ -18,7 +18,9 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { getTableConfig } from "drizzle-orm/pg-core";
+import * as schema from "./schema/index.js";
 import { resourceShares } from "./schema/sharing.js";
+import { pgliteTableDdl } from "./testing/pglite-table-ddl.js";
 import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -71,27 +73,28 @@ const set = (id: string, sql: string) =>
 
 beforeAll(async () => {
   pg = new PGlite();
-  const create = BASELINE.match(
-    /CREATE TABLE IF NOT EXISTS "resource_shares" \([\s\S]*?\n\);/
-  );
-  if (!create) throw new Error("baseline has no resource_shares");
-  await pg.exec(`
-    create table "workspaces" (id uuid primary key);
-    create table "projects" (id uuid primary key);
-    create table "workspace_members" (id uuid primary key, workspace_id uuid, user_id text);
-    create table "document_versions" (id uuid primary key);
-    create table "views" (id uuid primary key, project_id uuid);
-    create table "project_members" (id uuid primary key);
-    ${create[0]}
-  `);
+  // The tables from the schema (the shared helper), then the columns this
+  // migration adds taken off again: the table as it was before it.
+  for (const table of [
+    schema.workspaces,
+    schema.projects,
+    schema.workspaceMembers,
+    schema.documentVersions,
+    schema.views,
+    schema.projectMembers,
+    schema.resourceShares,
+  ])
+    await pg.exec(pgliteTableDdl(table));
+  for (const column of COLUMNS)
+    await pg.exec(`alter table resource_shares drop column ${column}`);
   for (const f of [
     "0276_exposure_substrate.sql",
     "0336_site_collections.sql",
     "0397_site_chart_members.sql",
   ])
     await pg.exec(read(f));
-  await pg.query(`insert into workspaces values ($1)`, [W]);
-  await pg.query(`insert into document_versions values ($1)`, [PIN]);
+  await pg.query(`insert into workspaces (id) values ($1)`, [W]);
+  await pg.query(`insert into document_versions (id) values ($1)`, [PIN]);
   await pg.query(
     `insert into resource_shares (id, resource_type, resource_id, audience, state, published_at, published_properties, created_by) values ($1,'entity',$2,'public','published',now(),'{}','u-1')`,
     [LEGACY, randomUUID()]
