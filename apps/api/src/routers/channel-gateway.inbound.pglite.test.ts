@@ -85,10 +85,10 @@ vi.mock("@synap/api", () => ({
   }),
 }));
 
-import { SQL } from "drizzle-orm";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { dispatchInboundDelivery } from "@synap/events";
+import { pgliteTableDdl } from "../../../../packages/api/src/__tests__/pglite-ddl.js";
 import {
   channelGatewayApp,
   registerChannelGatewayHandler,
@@ -99,29 +99,6 @@ const OWNER = "gateway-owner";
 const WS = randomUUID();
 const CHANNEL = randomUUID();
 
-/** CREATE TABLE from the drizzle definition: columns, types, literal defaults. */
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const columns = cfg.columns.map((c) => {
-    let type = c.getSQLType();
-    if (/vector/.test(type) || c.columnType === "PgEnumColumn") type = "text";
-    let def = "";
-    const d = c.default as unknown;
-    if (d !== undefined && !(d instanceof SQL)) {
-      if (typeof d === "string") def = ` default '${d.replace(/'/g, "''")}'`;
-      else if (typeof d === "number" || typeof d === "boolean")
-        def = ` default ${d}`;
-      else if (type.endsWith("[]")) def = ` default '{}'`;
-      else def = ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-    } else if (type.startsWith("timestamp") && c.hasDefault) {
-      def = " default now()";
-    } else if (c.primary && type === "uuid") {
-      def = " default gen_random_uuid()";
-    }
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${columns.join(", ")});`;
-}
 const migration = (name: string) =>
   readFileSync(
     resolve(
@@ -158,7 +135,7 @@ beforeAll(async () => {
     schema.sessions,
     schema.inboundDeliveries,
   ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
+    await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   }
   await h.client!.exec(migration("0502_event_outbox.sql"));
   const index = migration("0500_inbound_deliveries_source.sql").match(

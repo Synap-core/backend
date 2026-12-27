@@ -10,6 +10,11 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+// The real core module is spread under its mock: it reads its config on load.
+vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+});
+
 const send = vi.fn(async (..._args: unknown[]) => "job-id");
 
 vi.mock("../boss.js", () => ({ getBoss: () => ({ send }) }));

@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 
 const h = vi.hoisted(() => ({
   retried: [] as Array<[string, string[]]>,
@@ -58,15 +59,15 @@ beforeAll(async () => {
   await h.client!.exec(
     pgliteSchemaDdl([eventOutbox, inboundDeliveries, lifecycleTransitionOutbox])
   );
-  await h.client!.exec(`
-    create schema pgboss;
-    create type pgboss.job_state as enum
-      ('created','retry','active','completed','cancelled','failed');
-    create table pgboss.job (
-      id uuid default gen_random_uuid(), name text, state pgboss.job_state, start_after timestamptz,
-      created_on timestamptz, completed_on timestamptz
-    );
-  `);
+  // pg-boss's own tables, as it builds them (a dependency of the jobs package).
+  const PgBoss = createRequire(
+    new URL("../../../../jobs/package.json", import.meta.url)
+  )("pg-boss") as { getConstructionPlans(schema: string): string };
+  await h.client!.exec(PgBoss.getConstructionPlans("pgboss"));
+  for (const queue of ["reactions", "other-queue"])
+    await q(`select pgboss.create_queue($1, '{"policy":"standard"}'::json)`, [
+      queue,
+    ]);
 });
 
 beforeEach(async () => {

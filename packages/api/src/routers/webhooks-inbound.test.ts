@@ -194,7 +194,8 @@ vi.mock("@synap/database", async (importOriginal) => ({
   recordInboundDelivery: (...args: unknown[]) => recordInboundDelivery(...args),
 }));
 
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   dispatchInboundDelivery: (id: unknown) => dispatchInboundDelivery(id),
   registerInboundSourceHandler: (
     source: string,
