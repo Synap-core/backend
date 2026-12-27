@@ -205,14 +205,28 @@ export function useBatchApproveProposals(
           if (!(err instanceof PresenceDeclined)) throw err;
         }
         if (again) {
-          const retry = await batch.mutateAsync({
-            ...input,
-            proposalIds: Object.keys(again.set),
-            expectedRevisions: again.set,
-            presenceSet: again,
-          });
-          const byId = new Map(retry.results.map((r) => [r.proposalId, r]));
-          results = results.map((r) => byId.get(r.proposalId) ?? r);
+          const { set } = again;
+          try {
+            const retry = await batch.mutateAsync({
+              ...input,
+              proposalIds: Object.keys(set),
+              expectedRevisions: set,
+              presenceSet: again,
+            });
+            const byId = new Map(retry.results.map((r) => [r.proposalId, r]));
+            results = results.map((r) => byId.get(r.proposalId) ?? r);
+          } catch (err) {
+            // The first call's answers stand: what it approved is approved.
+            results = results.map((r) =>
+              r.proposalId in set
+                ? ({
+                    proposalId: r.proposalId,
+                    success: false,
+                    error: personError(err),
+                  } as BatchItem)
+                : r
+            );
+          }
         }
       }
 
