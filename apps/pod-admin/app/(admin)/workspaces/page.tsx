@@ -260,6 +260,8 @@ function SpaceCard({
       href={spaceHref(space.id)}
       mark={
         <IdentityMark
+          kind="workspace"
+          flush
           place={{
             id: space.id,
             name: space.name,
