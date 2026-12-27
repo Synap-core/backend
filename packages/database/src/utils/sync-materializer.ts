@@ -731,12 +731,19 @@ async function materializeProfile(
 // Store received events in local events table (audit trail)
 // ============================================================================
 
+/**
+ * Copy a peer's event rows into the local log, under the peer's ids and times.
+ * A row already here is left as it is. Throws when a row could not be stored,
+ * once every row was tried: the caller must not move past this page, or that
+ * row is lost for good.
+ */
 export async function storeReceivedEvents(
   syncEvents: SyncEvent[]
 ): Promise<number> {
   if (syncEvents.length === 0) return 0;
 
   let stored = 0;
+  const failed: Array<{ id: string; err: unknown }> = [];
 
   for (const evt of syncEvents) {
     try {
@@ -757,19 +764,27 @@ export async function storeReceivedEvents(
         .onConflictDoNothing(); // Idempotent — skip if already stored
       stored++;
     } catch (err) {
-      logger.warn(
+      failed.push({ id: evt.id, err });
+      logger.error(
         { eventId: evt.id, err },
         "Failed to store received sync event in local events table"
       );
     }
   }
 
+  if (failed.length > 0) {
+    throw new Error(
+      `${failed.length} of ${syncEvents.length} received sync events could not be stored (first: ${failed[0]!.id})`,
+      { cause: failed[0]!.err }
+    );
+  }
   return stored;
 }
 
 /**
  * Materialize a batch of events and store them in the local events table.
- * Returns stats about the batch processing.
+ * Returns stats about the batch processing. Throws when an event could not be
+ * stored (`storeReceivedEvents`): the batch is safe to send again.
  */
 export async function materializeBatch(
   incomingEvents: SyncEvent[],
