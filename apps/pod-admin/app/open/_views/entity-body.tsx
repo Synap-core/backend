@@ -68,6 +68,7 @@ import { prepareContent } from "../../_lib/object/content/markdown-model";
 import { useDocumentContent } from "../../_lib/object/content/use-document-content";
 import { entityPageMedia, entitySummary } from "../open-model";
 import { ConnectedObjects } from "../../_lib/object/connected-objects";
+import { ServiceDoors } from "../../_lib/object/service-doors";
 import { useWorkRead, WorkSection } from "../../_lib/object/views/work-section";
 import { NextStepBlock } from "../../_lib/object/next-step";
 import { nextStepOf } from "../../_lib/object/next-step-model";
@@ -114,6 +115,12 @@ export type EntityPayload = {
   };
   effectiveProperties?: WirePropertyDef[];
   facets?: Array<{ profile?: Record<string, unknown> }>;
+  /** The services the record lives on (`url`: an http(s) address, when known). */
+  externalLinks?: Array<{
+    provider?: string;
+    externalId?: string;
+    url?: string | null;
+  }>;
 };
 
 type LoadedEntity = NonNullable<EntityPayload["entity"]>;
@@ -384,6 +391,8 @@ export function EntityBody({
           ))}
         </div>
       )}
+      {/* The services it lives on, each a door; nothing when none. */}
+      <ServiceDoors links={data.externalLinks} />
       {/* Work waiting on the reader leads the fields; omitted when none. */}
       <WorkSection
         subjectId={id}
