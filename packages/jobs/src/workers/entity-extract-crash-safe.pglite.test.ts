@@ -3,20 +3,21 @@
  *
  * The main case kills the job at EACH of its transactions in turn (that one
  * and every later one fail, as when the process is gone), redelivers it, and
- * expects one entity per item and each item in exactly one digest.
+ * expects one entity per item, each item in exactly one digest, and one
+ * `feed.entity_extract` fact that counts what both tries did.
  *
  * Real: the worker, the create door, the row lock and the seen list, on
  * PGlite. Stubbed: the classifier's HTTP answer, the event log, the fan-out,
  * and the feed channel's lookup.
  *
- * DOES NOT SEE: two deliveries truly at once (PGlite is one connection), and
- * the summary fact `feed.entity_extract`, sent after the last transaction.
+ * DOES NOT SEE: two deliveries truly at once (PGlite is one connection).
  *
  * NEGATIVE CONTROL: mark the URLs before the loop (in the "dropped"
  * transaction) and "killed at" and "one bad item" fail; end the worker's
  * outer catch with `return result` and every `rejects` fails; call
  * `item.publishedAt.toISOString()` and every case fails; let an unscored item
- * into `dropped` and "a feed with a relevance threshold" fails.
+ * into `dropped` and "a feed with a relevance threshold" fails; pass
+ * `finished: true` for every try and every case that reads `runFacts` fails.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -147,6 +148,15 @@ const params = async () =>
     )
   )[0]!.params;
 
+/** What each `feed.entity_extract` owed says, oldest first. */
+const runFacts = async () =>
+  (
+    await q<{ data: Record<string, unknown> }>(
+      `select payload->'data' as data from event_outbox
+        where type = 'feed.entity_extract.completed' order by created_at`
+    )
+  ).map((r) => r.data);
+
 async function reset() {
   h.transactionsLeft = Infinity;
   h.refusedUrl = null;
@@ -221,10 +231,14 @@ describe("a feed job that dies halfway", () => {
       expect(await params(), at).toMatchObject({
         query: "kept",
         pendingHighlights: [],
+        openReads: [],
       });
+      expect(await runFacts(), at).toMatchObject([
+        { itemsReceived: 3, itemsDeduped: 0, itemsCreated: 3 },
+      ]);
     }
-    // One per item, and the digest: the loop did visit the gaps.
-    expect(kills).toBeGreaterThanOrEqual(URLS.length + 1);
+    // One per item, the digest and the record: the loop did visit the gaps.
+    expect(kills).toBeGreaterThanOrEqual(URLS.length + 2);
   });
 
   it("a finished job delivered again adds nothing", async () => {
@@ -283,6 +297,36 @@ describe("one bad item", () => {
     expect(await entityUrls()).toEqual(URLS);
     expect(await digestUrls()).toEqual(URLS);
     expect((await params()).failedAttempts).toEqual({});
+  });
+
+  it("the run is told once it is over, by the try that ends it, with all its tries did", async () => {
+    h.refusedUrl = URLS[1]!;
+    const delivery = job();
+    await expect(handleEntityExtract(delivery)).rejects.toThrow();
+    expect(await runFacts()).toEqual([]);
+    // Another run of the same source, before the retry.
+    await handleEntityExtract(job(["https://a.test/4"]));
+    expect(await runFacts()).toMatchObject([{ itemsCreated: 1 }]);
+
+    h.refusedUrl = null;
+    await handleEntityExtract(delivery);
+    expect((await runFacts())[1]).toMatchObject({
+      itemsReceived: 3,
+      itemsDeduped: 0,
+      itemsClassified: 3,
+      itemsCreated: 3,
+    });
+    await handleEntityExtract(delivery);
+    expect(await runFacts()).toHaveLength(2);
+  });
+
+  /** RED when `lastTry` is always false: nothing is ever said of the run. */
+  it("a last try that still fails says what the run did", async () => {
+    h.refusedUrl = URLS[1]!;
+    await expect(
+      handleEntityExtract({ ...job(), retryCount: 3, retryLimit: 3 })
+    ).rejects.toThrow(/did not finish/);
+    expect(await runFacts()).toMatchObject([{ itemsCreated: 2 }]);
   });
 });
 

@@ -11,7 +11,8 @@
  *      threshold, an item that got no score is retried, never dropped.
  *   4. Create first-class Synap entities (bookmark) via EntityRepository.
  *   5. Post highlights to the user's proactive feed channel.
- *   6. Keep what the run read on the subscription, and owe its fact.
+ *   6. Keep what the run read on the subscription, and owe its fact: once, by
+ *      the try that finishes the job, with what all its tries did.
  *
  * A crash at any point is safe to repeat: a URL is marked handled in the
  * transaction that creates its entity, and its highlight waits in the same
@@ -47,6 +48,7 @@ import { withRetry, FEED_RETRY_OPTIONS } from "@synap/shared-utils";
 import {
   changeProgress,
   givenUpNotice,
+  openRead,
   readProgress,
   type FeedHighlight,
   type ProgressTx,
@@ -127,6 +129,7 @@ function unseenItems(params: unknown, items: SourceItem[]): SourceItem[] {
 async function claimItem(
   tx: ProgressTx,
   subscriptionId: string,
+  runId: string,
   item: SourceItem,
   classification: ClassificationResult | undefined
 ): Promise<void> {
@@ -135,6 +138,7 @@ async function claimItem(
     if (progress.seenUrls.includes(url)) throw new ItemAlreadyHandledError(url);
     progress.seenUrls.push(url);
     delete progress.failedAttempts[url];
+    openRead(progress, runId).itemsCreated++;
     if (classification) {
       progress.pendingHighlights.push({
         title: item.title,
@@ -153,6 +157,7 @@ async function claimItem(
  */
 async function countFailedAttempts(
   subscriptionId: string,
+  runId: string,
   items: SourceItem[],
   reason: string
 ): Promise<number> {
@@ -174,7 +179,10 @@ async function countFailedAttempts(
         });
         return true;
       });
-      if (last.length > 0) columns.errorMessage = givenUpNotice(progress);
+      if (last.length > 0) {
+        columns.errorMessage = givenUpNotice(progress);
+        openRead(progress, runId).itemsGivenUp += last.length;
+      }
       return last;
     })
   );
@@ -674,6 +682,61 @@ function digestMessage(
   };
 }
 
+// ── The run's own record ─────────────────────────────────────────────────────
+
+/**
+ * Add this try to its run. The try that finishes the job closes it: what the
+ * whole run read is kept on the subscription, with the fact that says so.
+ * `onlyOpen`: nothing to say for a run no earlier try left open.
+ */
+async function recordTry(
+  job: EntityExtractJobPayload,
+  runId: string,
+  tried: { itemsDeduped: number; itemsClassified: number; durationMs: number },
+  how: { finished: boolean; onlyOpen?: boolean }
+): Promise<void> {
+  const { subscriptionId, feedId, userId, workspaceId, items } = job;
+  await commitOwedWrite(async (tx) => {
+    const read = await changeProgress(tx, subscriptionId, (progress) => {
+      if (how.onlyOpen && !progress.openReads.some((r) => r.runId === runId))
+        return null;
+      const run = openRead(progress, runId);
+      run.itemsClassified += tried.itemsClassified;
+      run.durationMs += tried.durationMs;
+      if (!how.finished) return null;
+      progress.openReads = progress.openReads.filter((r) => r !== run);
+      const total = {
+        itemsReceived: items.length,
+        itemsDeduped: tried.itemsDeduped,
+        // An item tried again was scored again: it is one item.
+        itemsClassified: Math.min(
+          run.itemsClassified,
+          items.length - tried.itemsDeduped
+        ),
+        itemsCreated: run.itemsCreated,
+        itemsFiltered: run.itemsFiltered,
+        durationMs: run.durationMs,
+      };
+      progress.lastRead = { runId, at: new Date().toISOString(), ...total };
+      return total;
+    });
+    if (!read) return { result: undefined, owed: [] };
+    const owed = await oweEvent(tx, {
+      subjectType: "feed",
+      action: "entity_extract",
+      subjectId: runId,
+      userId,
+      workspaceId,
+      data: { subscriptionId, feedId, ...read },
+      source: "system",
+      // A redelivered job is the same run.
+      dedupeKey: `feed.entity_extract:${runId}`,
+      delivery: "full",
+    });
+    return { result: undefined, owed: [owed] };
+  });
+}
+
 // ── Main Handler ─────────────────────────────────────────────────────────────
 
 type ExtractResult = {
@@ -688,12 +751,20 @@ type ExtractResult = {
 
 export async function handleEntityExtract(job: {
   data: EntityExtractJobPayload;
+  /** pg-boss's own row (the worker asks for the metadata). */
+  id?: string;
+  retryCount?: number;
+  retryLimit?: number;
 }): Promise<ExtractResult> {
   const { subscriptionId, feedId, userId, workspaceId, runId, items } =
     job.data;
 
   const startTime = Date.now();
-  const jobRunId = runId ?? randomUUID();
+  const jobRunId = runId ?? job.id ?? randomUUID();
+  const lastTry =
+    job.retryCount !== undefined &&
+    job.retryLimit !== undefined &&
+    job.retryCount >= job.retryLimit;
   const result: ExtractResult = {
     ok: true,
     itemsReceived: items.length,
@@ -701,6 +772,23 @@ export async function handleEntityExtract(job: {
     itemsClassified: 0,
     itemsCreated: 0,
     itemsFiltered: 0,
+  };
+
+  /** What the run's own earlier tries handled: not a duplicate of the run. */
+  let handledBefore = 0;
+  let recorded = false;
+  const record = async (how: { finished: boolean; onlyOpen?: boolean }) => {
+    await recordTry(
+      job.data,
+      jobRunId,
+      {
+        itemsDeduped: result.itemsDeduped - handledBefore,
+        itemsClassified: result.itemsClassified,
+        durationMs: Date.now() - startTime,
+      },
+      how
+    );
+    recorded = true;
   };
 
   try {
@@ -723,10 +811,18 @@ export async function handleEntityExtract(job: {
     // 3. Deduplicate
     const deduped = unseenItems(subscription.params, items);
     result.itemsDeduped = items.length - deduped.length;
+    const before = readProgress(subscription.params).openReads.find(
+      (r) => r.runId === jobRunId
+    );
+    if (before) {
+      handledBefore =
+        before.itemsCreated + before.itemsFiltered + before.itemsGivenUp;
+    }
 
     if (deduped.length === 0) {
       // An earlier delivery may have died after the entities, before the digest.
       await postPendingHighlights(subscriptionId, userId, jobRunId);
+      await record({ finished: true, onlyOpen: true });
       logger.info(
         { subscriptionId, runId: jobRunId },
         "All items deduplicated — nothing to process"
@@ -786,6 +882,7 @@ export async function handleEntityExtract(job: {
       await db.transaction((tx) =>
         changeProgress(tx, subscriptionId, (progress) => {
           progress.seenUrls.push(...dropped);
+          openRead(progress, jobRunId).itemsFiltered += dropped.length;
         })
       );
     }
@@ -795,6 +892,7 @@ export async function handleEntityExtract(job: {
     if (unscored.length > 0) {
       const toRetry = await countFailedAttempts(
         subscriptionId,
+        jobRunId,
         unscored,
         "its relevance could not be scored"
       );
@@ -806,7 +904,7 @@ export async function handleEntityExtract(job: {
       try {
         // The record and the fact that this feed brought it, together.
         const entityId = await commitOwedWrite(async (tx) => {
-          await claimItem(tx, subscriptionId, item, classification);
+          await claimItem(tx, subscriptionId, jobRunId, item, classification);
           const id = await createEntityFromItem(
             item,
             feedConfig.feedType,
@@ -862,6 +960,7 @@ export async function handleEntityExtract(job: {
         );
         const toRetry = await countFailedAttempts(
           subscriptionId,
+          jobRunId,
           [item],
           `its record could not be saved (${reason.slice(0, 200)})`
         );
@@ -880,44 +979,9 @@ export async function handleEntityExtract(job: {
       );
     }
 
-    // 8. What this run read, kept on its subscription, and the fact that says so.
-    try {
-      const read = {
-        itemsReceived: items.length,
-        itemsDeduped: result.itemsDeduped,
-        itemsClassified: result.itemsClassified,
-        itemsCreated: result.itemsCreated,
-        itemsFiltered: result.itemsFiltered,
-        durationMs: Date.now() - startTime,
-      };
-      await commitOwedWrite(async (tx) => {
-        await changeProgress(tx, subscriptionId, (progress) => {
-          progress.lastRead = {
-            runId: jobRunId,
-            at: new Date().toISOString(),
-            ...read,
-          };
-        });
-        const owed = await oweEvent(tx, {
-          subjectType: "feed",
-          action: "entity_extract",
-          subjectId: jobRunId,
-          userId,
-          workspaceId,
-          data: { subscriptionId, feedId, ...read },
-          source: "system",
-          // A redelivered job is the same run.
-          dedupeKey: `feed.entity_extract:${jobRunId}`,
-          delivery: "full",
-        });
-        return { result: undefined, owed: [owed] };
-      });
-    } catch (err) {
-      logger.error(
-        { err, subscriptionId, runId: jobRunId },
-        "This feed run could not be recorded: its feed.entity_extract is lost"
-      );
-    }
+    // 8. This try, added to its run; the fact is owed when the run is over. A
+    // record that fails fails the job: the retry owes it.
+    await record({ finished: unfinished.length === 0 || lastTry });
 
     logger.info(
       {
@@ -943,6 +1007,15 @@ export async function handleEntityExtract(job: {
       },
       "Entity extract failed (pg-boss retries the job)"
     );
+    // No try comes after this one: what the earlier ones did is said now.
+    if (lastTry && !recorded) {
+      await record({ finished: true, onlyOpen: true }).catch((lost: unknown) =>
+        logger.error(
+          { err: lost, subscriptionId, runId: jobRunId },
+          "This feed run could not be recorded: its feed.entity_extract is lost"
+        )
+      );
+    }
     throw err;
   }
 
