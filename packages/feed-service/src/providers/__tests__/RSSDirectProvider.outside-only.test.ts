@@ -3,7 +3,13 @@
  * and its size is capped.
  */
 import { createServer } from "node:http";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+// The pod's shared utilities load its config on import, which wants a
+// database address; this suite never connects to it.
+vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+});
 import {
   RSSDirectProvider,
   FEED_MAX_BYTES,
