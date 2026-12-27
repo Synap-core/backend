@@ -2,15 +2,20 @@
  * `start_playbook` delivered twice, through the REAL reactions job, the REAL
  * run door (`runPlaybook`) and the REAL receipts on one PGlite: one move opens
  * one session, also when the first run has ended before the job comes back (the
- * door's own reuse sees only a LIVE run), and when the job failed halfway. A
- * second move opens its own.
+ * door's own reuse sees only a LIVE run). A second move opens its own. A start
+ * that failed halfway (its session there, its run not) is finished by the next
+ * one, a rule's retry or an automation's next fire: one session, one room, one
+ * run, dispatched once.
  *
  * Stubbed as in `routers/playbooks.one-live-run.pglite.test.ts`: the executor,
  * the agent turn, the needs-you notice, recall, realtime, the skill preflight
  * and governance (allows).
  *
  * NEGATIVE CONTROL: `oncePerFact` taken off the effect, and the first case has
- * two sessions.
+ * two sessions. `startNeverFinished` answering false, and every "failed
+ * halfway" case has no run; answering true for any session with no run, and an
+ * approved start is run by the automation. `firstRun` off the dispatch, and
+ * two retries at once dispatch two runs.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -25,6 +30,8 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    /** The sessions the executor was given a run of, in order. */
+    dispatched: [] as string[],
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -76,7 +83,10 @@ vi.mock("../../focus-sessions/session-recall.js", () => ({
 vi.mock("../../playbooks/executors/registry.js", () => ({
   resolveExecutor: (ref: string) => ({
     ref,
-    run: async () => ({ status: "running" }),
+    run: async (ctx: { sessionId: string }) => {
+      h.dispatched.push(ctx.sessionId);
+      return { status: "running" };
+    },
   }),
 }));
 vi.mock("../../../utils/trigger-auto-respond.js", () => ({
@@ -103,6 +113,7 @@ import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionSource } from "@synap/jobs/utils/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import { startPlaybookReactionEffect } from "../start-playbook-effect.js";
+import { runPlaybook } from "../../playbooks/run-playbook.js";
 
 const OWNER = randomUUID();
 const SPACE = randomUUID();
@@ -163,8 +174,10 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.client!.exec(
-    "delete from focus_sessions; delete from playbook_runs;"
+    `delete from focus_sessions; delete from playbook_runs;
+     delete from channels; delete from links;`
   );
+  h.dispatched.length = 0;
 });
 
 async function lease(): Promise<string> {
@@ -221,6 +234,48 @@ const sessionsOn = async (subjectId: string) =>
     )
   ).rows.map((r) => r.id);
 
+/** Everything a start leaves behind for its subject, told apart by count. */
+async function startOn(subjectId: string) {
+  const [session, ...others] = await sessionsOn(subjectId);
+  const count = async (sql: string, params: unknown[] = []) =>
+    Number((await q<{ n: string }>(sql, params)).rows[0]!.n);
+  return {
+    sessions: session ? 1 + others.length : 0,
+    rooms: await count(`select count(*) n from channels`),
+    wired: await count(
+      `select count(*) n from focus_sessions s join channels c on c.id = s.channel_id where s.id = $1`,
+      [session]
+    ),
+    edges: await count(
+      `select count(*) n from links where from_id = $1 and link_type = 'instantiated_from'`,
+      [session]
+    ),
+    runs: await count(
+      `select count(*) n from playbook_runs where session_id = $1 and status = 'running'`,
+      [session]
+    ),
+    dispatched: h.dispatched.filter((id) => id === session).length,
+  };
+}
+const STARTED_ONCE = {
+  sessions: 1,
+  rooms: 1,
+  wired: 1,
+  edges: 1,
+  runs: 1,
+  dispatched: 1,
+};
+
+/** An automation's step on the same thing (`steps/playbook-run.ts`). */
+const automationRuns = (subjectId: string) =>
+  runPlaybook({
+    playbookId: PLAYBOOK,
+    workspaceId: SPACE,
+    userId: OWNER,
+    subjectId,
+    idempotentBySubject: true,
+  });
+
 describe("start_playbook, delivered twice", () => {
   it("a move delivered again after its run ended starts no second session", async () => {
     const id = await lease();
@@ -246,16 +301,93 @@ describe("start_playbook, delivered twice", () => {
     expect(await sessionsOn(id)).toHaveLength(2);
   });
 
-  it("a start that failed halfway fails the job, and its retry leaves one session", async () => {
+  // Where a start can stop once its session exists, in order.
+  const HALFWAY = [
+    ["its edges", "links"],
+    ["its room", "channels"],
+    ["its run", "playbook_runs"],
+  ] as const;
+
+  it.each(HALFWAY)(
+    "a start that failed at %s fails the job, and its retry finishes that start",
+    async (_what, table) => {
+      const id = await lease();
+      const transitionId = await signed(id);
+      await whileWritesFail(h.client, table, () =>
+        expect(handleReactions({ transitionId })).rejects.toThrow()
+      );
+      expect(await startOn(id)).toMatchObject({
+        sessions: 1,
+        runs: 0,
+        dispatched: 0,
+      });
+
+      expect((await handleReactions({ transitionId })).applied).toBe(1);
+      expect(await startOn(id)).toEqual(STARTED_ONCE);
+      expect((await handleReactions({ transitionId })).applied).toBe(0);
+      expect(await startOn(id)).toEqual(STARTED_ONCE);
+    }
+  );
+
+  it.each(HALFWAY)(
+    "an automation's start that failed at %s is finished by its next fire",
+    async (_what, table) => {
+      const id = await lease();
+      await whileWritesFail(h.client, table, () =>
+        expect(automationRuns(id)).rejects.toThrow()
+      );
+      const next = await automationRuns(id);
+      expect(next.reused).toBeUndefined();
+      expect(next.run?.sessionId).toBe((await sessionsOn(id))[0]);
+      expect(await startOn(id)).toEqual(STARTED_ONCE);
+      // Now it is a run in flight: reused.
+      expect((await automationRuns(id)).reused).toBe(true);
+      expect(await startOn(id)).toEqual(STARTED_ONCE);
+    }
+  );
+
+  it("a start gone stale before anyone finished it comes back active", async () => {
     const id = await lease();
-    const transitionId = await signed(id);
-    // The run's room cannot be opened.
     await whileWritesFail(h.client, "channels", () =>
-      expect(handleReactions({ transitionId })).rejects.toThrow()
+      expect(automationRuns(id)).rejects.toThrow()
     );
-    await handleReactions({ transitionId });
-    expect(await sessionsOn(id)).toHaveLength(1);
-    await handleReactions({ transitionId });
-    expect(await sessionsOn(id)).toHaveLength(1);
+    await q(`update focus_sessions set status = 'stale'`);
+    await automationRuns(id);
+    expect(await startOn(id)).toEqual(STARTED_ONCE);
+    expect(
+      (await q<{ status: string }>(`select status from focus_sessions`)).rows
+    ).toEqual([{ status: "active" }]);
   });
+
+  it("two starts finishing the same session at once run it once", async () => {
+    const id = await lease();
+    await whileWritesFail(h.client, "channels", () =>
+      expect(automationRuns(id)).rejects.toThrow()
+    );
+    await Promise.all([automationRuns(id), automationRuns(id)]);
+    expect(await startOn(id)).toEqual(STARTED_ONCE);
+  });
+
+  it.each([
+    ["an approved start", "playbook", { startedByAgentId: randomUUID() }],
+    ["a draft that waits for its yes", "playbook", { heldRun: { params: {} } }],
+    ["an opened appointment", "human", {}],
+  ])(
+    "NEGATIVE: %s has no run and is left as it is",
+    async (_w, origin, meta) => {
+      const id = await lease();
+      await q(
+        `insert into focus_sessions (id, user_id, workspace_id, goal, status, origin, playbook_id, subject_entity_id, metadata, started_at, created_at, updated_at)
+       values ($1, $2, $3, 'g', 'active', $4, $5, $6, $7::jsonb, now(), now(), now())`,
+        [randomUUID(), OWNER, SPACE, origin, PLAYBOOK, id, JSON.stringify(meta)]
+      );
+      expect((await automationRuns(id)).reused).toBe(true);
+      expect(await startOn(id)).toMatchObject({
+        sessions: 1,
+        rooms: 0,
+        runs: 0,
+        dispatched: 0,
+      });
+    }
+  );
 });

@@ -41,6 +41,7 @@ import {
   countWorkerIrreversibleSendsToday,
   countWorkerPendingApprovals,
   listWorkerTargetsInFlight,
+  SESSION_STARTED_BY_AGENT_KEY,
   startedByAgentPatch,
   handedRolePatch,
   setRunStatus,
@@ -67,6 +68,7 @@ import {
   ONE_LIVE_RUN_INDEX,
 } from "@synap/database/schema";
 import { enrollRoomMember } from "../messaging/enroll-room-member.js";
+import { reviveStaleSession } from "../focus-sessions/revive-stale-session.js";
 import {
   dispatchNeedsYou,
   oweSessionNeedsYou,
@@ -94,6 +96,7 @@ import {
 import { pickGoalCriteria } from "../tracks/goal-run-criteria.js";
 import { requiresOf } from "./requires-of.js";
 import {
+  finishSessionBirth,
   instantiateSession,
   runPromptFor,
   resolveRunnablePlaybook,
@@ -2036,6 +2039,48 @@ function startRosterOf(
     : input.agentIds;
 }
 
+/** Set on a session that another door starts, or that waits for a person. */
+const NOT_THIS_START_KEYS = [
+  HELD_RUN_META_KEY,
+  SESSION_STARTED_BY_AGENT_KEY,
+  STAGE_OF_METADATA_KEY,
+  "trial",
+] as const;
+
+/** `metadata.origin` of the room {@link executeSingleRun} opens. */
+const RUN_ROOM_ORIGIN = "playbook-run";
+
+/**
+ * Did the start of this live session die before its run existed? A run in
+ * progress has its ledger row, and only {@link executeSingleRun} opens a
+ * session before that row: it has no room yet, or the run's own room. A
+ * session another door opened without a run (an approved start, an
+ * appointment) is worked as it is, never started here.
+ */
+async function startNeverFinished(session: FocusSession): Promise<boolean> {
+  if (session.status !== "active" && session.status !== "stale") return false;
+  if (session.origin !== "playbook") return false;
+  const metadata = (session.metadata ?? {}) as Record<string, unknown>;
+  if (NOT_THIS_START_KEYS.some((key) => metadata[key] != null)) return false;
+  const db = await getDb();
+  const [run] = await db
+    .select({ id: playbookRuns.id })
+    .from(playbookRuns)
+    .where(eq(playbookRuns.sessionId, session.id))
+    .limit(1);
+  if (run) return false;
+  if (!session.channelId) return true;
+  const [room] = await db
+    .select({ metadata: channels.metadata })
+    .from(channels)
+    .where(eq(channels.id, session.channelId))
+    .limit(1);
+  return (
+    (room?.metadata as Record<string, unknown> | null | undefined)?.origin ===
+    RUN_ROOM_ORIGIN
+  );
+}
+
 /**
  * Execute ONE playbook run for a single resolved param payload: instantiate a
  * session, create the run channel, record the run ledger row, and dispatch to
@@ -2149,8 +2194,11 @@ async function executeSingleRun(
   // run never comes here — its reuse is `oneLivePerSubject` (one live run per
   // object, per person, no cooldown), answered in `runPlaybook` before any
   // item resolves and floored by the 0427 index at the insert below.
+  // A session whose start died before its run existed is not a run in flight:
+  // this start finishes it, on that same session.
+  let unfinished: FocusSession | null = null;
   if (input.idempotentBySubject && input.subjectId) {
-    const existing = await db.query.focusSessions.findFirst({
+    const existing = (await db.query.focusSessions.findFirst({
       where: and(
         eq(focusSessions.playbookId, playbook.id),
         eq(focusSessions.subjectEntityId, input.subjectId),
@@ -2173,19 +2221,20 @@ async function executeSingleRun(
         ])
       ),
       orderBy: [desc(focusSessions.startedAt)],
-    });
+    })) as FocusSession | undefined;
     if (existing) {
-      return { run: null, session: existing as FocusSession, reused: true };
+      if (!(await startNeverFinished(existing)))
+        return { run: null, session: existing, reused: true };
+      unfinished = existing;
     }
 
     // COOLDOWN — nothing in flight, but the subject's LATEST run of this
     // playbook failed recently: do not start another one yet. Without this a
     // subject whose run the reaper failed at 24h was re-dispatched on the very
     // next cron, every day, failing the same way each time.
-    const cooling = await latestRunFailedWithinCooldown(
-      playbook.id,
-      input.subjectId
-    );
+    const cooling = unfinished
+      ? null
+      : await latestRunFailedWithinCooldown(playbook.id, input.subjectId);
     if (cooling) {
       logger.info(
         {
@@ -2274,104 +2323,123 @@ async function executeSingleRun(
   // that won.
   const oneLive = input.oneLivePerSubject === true && !!input.subjectId;
   let needsYou: OwedEvent | null = null;
-  const born = await instantiateSession({
-    ...(oneLive ? { oneLivePerSubject: true } : {}),
-    playbookId: playbook.id,
-    // The session's stages and slots come from the pinned version too.
-    ...(input.pinnedVersion !== undefined
-      ? { pinnedVersion: input.pinnedVersion }
-      : {}),
-    ...(input.stageOnly ? { stageOnly: input.stageOnly } : {}),
-    ...(input.ownTitle ? { ownTitle: input.ownTitle } : {}),
-    workspaceId: input.workspaceId,
-    userId: actorId,
-    // The birth stage's subject move is governed as the agent that ran it.
-    agentUserId: input.agentUserId ?? null,
-    params,
-    ...(input.onMissingRequired
-      ? { onMissingRequired: input.onMissingRequired }
-      : {}),
-    agentIds: rosterAgentIds,
-    // A run an agent started on its own is a DRAFT until the person accepts it
-    // (`triage.ts`: origin agent, no acceptance receipt). Still a `run` by kind
-    // (`playbookId` is set); accepted, it joins the person's work.
-    ...(startedByAgent ? { origin: "agent" as const } : {}),
-    subjectId: input.subjectId ?? null,
-    projectId: filing.projectId,
-    trackId: filing.trackId,
-    trackStage: filing.trackStage,
-    // The goal's criteria it named join the playbook's own, which win a key.
-    ...(filing.goalCriteria
-      ? {
-          criteria: mergeCriteria(
-            filing.goalCriteria,
-            collectPlaybookCriteria(playbook)
-          ),
-        }
-      : {}),
-    // Two grammars, one resolution. `goalResolver` handles {{mustache}} against
-    // the caller's own context; when it declines (a pure `@{arg:}` template) the
-    // caller's override template is substituted here with `resolveGoal` — the
-    // same function `instantiateSession` would otherwise apply to the
-    // PLAYBOOK's template, which is what would have dropped the override.
-    // No override + no resolver ⇒ undefined, i.e. every pre-existing caller is
-    // byte-identical.
-    goalOverride:
-      (input.goalResolver
-        ? input.goalResolver(
-            input.goalTemplateOverride ?? playbook.goalTemplate
-          )
-        : undefined) ??
-      (input.goalTemplateOverride
-        ? resolveGoal(
-            input.goalTemplateOverride,
-            await withDeclaredDefaults(playbook, {
-              supplied: params,
-              subjectId: input.subjectId,
-              userId: input.userId,
-              workspaceId: input.workspaceId,
-              database: db,
-            }),
-            playbook.id
-          )
-        : undefined),
-    metadata: sessionMetadata,
-    // A run born owing the person something (a playbook step declared
-    // `owner: "human"`, an unanswered required param on the `owe` path) tells
-    // them when nobody is in front of it: an agent started it, or a HEADLESS
-    // door did (`owe` is declared exactly for those, see
-    // `RunPlaybookInput.onMissingRequired`). The PERSON is the recipient.
-    owe: async (tx, row) => {
-      needsYou = await oweSessionNeedsYou(tx, {
-        sessionId: row.id,
-        byAgent: !!input.agentUserId || input.onMissingRequired === "owe",
-        agentUserId: input.agentUserId,
-        recipientUserId: input.userId,
-        reason: { kind: "slots", before: [], after: row.expectedOutputs },
-      });
-    },
-  }).then(
-    (created) => ({ created }),
-    async (err: unknown) => {
-      if (oneLive && uniqueViolationConstraint(err) === ONE_LIVE_RUN_INDEX) {
-        const live = await findLiveRunOfSubject({
-          playbookId: playbook.id,
-          subjectId: input.subjectId!,
-          userId: input.userId,
-        });
-        if (live) return { live };
-        // The run that won ended between its insert and this read: the
-        // object is free again, and the person's next click starts a run.
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "Another run of this playbook on this record was starting at the same moment. Run it again.",
-          cause: err,
-        });
-      }
-      throw err;
+  if (unfinished) {
+    logger.warn(
+      { sessionId: unfinished.id, playbookId: playbook.id },
+      "a start died before its run existed: finished on the same session"
+    );
+    if (unfinished.status === "stale") {
+      await reviveStaleSession(unfinished.id, actorId);
+      unfinished = { ...unfinished, status: "active" };
     }
-  );
+    await finishSessionBirth(unfinished, {
+      userId: actorId,
+      agentUserId: input.agentUserId ?? null,
+    });
+  }
+  const born = unfinished
+    ? { created: unfinished }
+    : await instantiateSession({
+        ...(oneLive ? { oneLivePerSubject: true } : {}),
+        playbookId: playbook.id,
+        // The session's stages and slots come from the pinned version too.
+        ...(input.pinnedVersion !== undefined
+          ? { pinnedVersion: input.pinnedVersion }
+          : {}),
+        ...(input.stageOnly ? { stageOnly: input.stageOnly } : {}),
+        ...(input.ownTitle ? { ownTitle: input.ownTitle } : {}),
+        workspaceId: input.workspaceId,
+        userId: actorId,
+        // The birth stage's subject move is governed as the agent that ran it.
+        agentUserId: input.agentUserId ?? null,
+        params,
+        ...(input.onMissingRequired
+          ? { onMissingRequired: input.onMissingRequired }
+          : {}),
+        agentIds: rosterAgentIds,
+        // A run an agent started on its own is a DRAFT until the person accepts it
+        // (`triage.ts`: origin agent, no acceptance receipt). Still a `run` by kind
+        // (`playbookId` is set); accepted, it joins the person's work.
+        ...(startedByAgent ? { origin: "agent" as const } : {}),
+        subjectId: input.subjectId ?? null,
+        projectId: filing.projectId,
+        trackId: filing.trackId,
+        trackStage: filing.trackStage,
+        // The goal's criteria it named join the playbook's own, which win a key.
+        ...(filing.goalCriteria
+          ? {
+              criteria: mergeCriteria(
+                filing.goalCriteria,
+                collectPlaybookCriteria(playbook)
+              ),
+            }
+          : {}),
+        // Two grammars, one resolution. `goalResolver` handles {{mustache}} against
+        // the caller's own context; when it declines (a pure `@{arg:}` template) the
+        // caller's override template is substituted here with `resolveGoal` — the
+        // same function `instantiateSession` would otherwise apply to the
+        // PLAYBOOK's template, which is what would have dropped the override.
+        // No override + no resolver ⇒ undefined, i.e. every pre-existing caller is
+        // byte-identical.
+        goalOverride:
+          (input.goalResolver
+            ? input.goalResolver(
+                input.goalTemplateOverride ?? playbook.goalTemplate
+              )
+            : undefined) ??
+          (input.goalTemplateOverride
+            ? resolveGoal(
+                input.goalTemplateOverride,
+                await withDeclaredDefaults(playbook, {
+                  supplied: params,
+                  subjectId: input.subjectId,
+                  userId: input.userId,
+                  workspaceId: input.workspaceId,
+                  database: db,
+                }),
+                playbook.id
+              )
+            : undefined),
+        metadata: sessionMetadata,
+        // A run born owing the person something (a playbook step declared
+        // `owner: "human"`, an unanswered required param on the `owe` path) tells
+        // them when nobody is in front of it: an agent started it, or a HEADLESS
+        // door did (`owe` is declared exactly for those, see
+        // `RunPlaybookInput.onMissingRequired`). The PERSON is the recipient.
+        owe: async (tx, row) => {
+          needsYou = await oweSessionNeedsYou(tx, {
+            sessionId: row.id,
+            byAgent: !!input.agentUserId || input.onMissingRequired === "owe",
+            agentUserId: input.agentUserId,
+            recipientUserId: input.userId,
+            reason: { kind: "slots", before: [], after: row.expectedOutputs },
+          });
+        },
+      }).then(
+        (created) => ({ created }),
+        async (err: unknown) => {
+          if (
+            oneLive &&
+            uniqueViolationConstraint(err) === ONE_LIVE_RUN_INDEX
+          ) {
+            const live = await findLiveRunOfSubject({
+              playbookId: playbook.id,
+              subjectId: input.subjectId!,
+              userId: input.userId,
+            });
+            if (live) return { live };
+            // The run that won ended between its insert and this read: the
+            // object is free again, and the person's next click starts a run.
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "Another run of this playbook on this record was starting at the same moment. Run it again.",
+              cause: err,
+            });
+          }
+          throw err;
+        }
+      );
   if ("live" in born) return alreadyRunningResult(born.live);
   const session = born.created;
 
@@ -2454,21 +2522,38 @@ async function executeSingleRun(
   // TODO(P3): full channelSpec member wiring (channel_members rows + per-member
   // caps from spec.members) — for now we create the channel and seed agentIds
   // onto the session; explicit member rows are a follow-up.
-  let channel: typeof channels.$inferSelect;
-  if (input.targetChannelId) {
-    const existing = await db.query.channels.findFirst({
-      where: eq(channels.id, input.targetChannelId),
-    });
-    if (!existing) {
-      throw new Error(
-        `targetChannelId ${input.targetChannelId} not found — cannot run playbook against a non-existent channel`
-      );
+  // One transaction, under the session's lock: the room, its members and the
+  // session's pointer to it exist together or not at all, and two starts of
+  // one session share one room.
+  const channel = await db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ channelId: focusSessions.channelId })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, session.id))
+      .for("update");
+    // 3. Wire focus_sessions.channelId = the run's channel.
+    const wire = (channelId: string) =>
+      tx
+        .update(focusSessions)
+        .set({ channelId })
+        .where(eq(focusSessions.id, session.id));
+
+    const roomId = locked?.channelId ?? input.targetChannelId;
+    if (roomId) {
+      const existing = await tx.query.channels.findFirst({
+        where: eq(channels.id, roomId),
+      });
+      if (!existing) {
+        throw new Error(
+          `channel ${roomId} not found — cannot run playbook against a non-existent channel`
+        );
+      }
+      if (!locked?.channelId) await wire(existing.id);
+      return existing;
     }
-    channel = existing;
-  } else {
     const spec = (playbook.channelSpec ?? {}) as ChannelSpec;
     const channelType = channelTypeFromSpec(spec);
-    const [created] = await db
+    const [created] = await tx
       .insert(channels)
       .values({
         userId: actorId,
@@ -2479,10 +2564,9 @@ async function executeSingleRun(
         title: playbook.name,
         contextObjectType: "playbook",
         contextObjectId: playbook.id,
-        metadata: { origin: "playbook-run", playbookId: playbook.id },
+        metadata: { origin: RUN_ROOM_ORIGIN, playbookId: playbook.id },
       })
       .returning();
-    channel = created;
     // A multiplayer run room (spec GROUP / AGENT_COLLAB) routes @mentions
     // against its roster, so the run's owner and staffed agents are enrolled —
     // otherwise no agent on the run could ever be summoned in its own room.
@@ -2491,7 +2575,7 @@ async function executeSingleRun(
       channelType === ChannelType.GROUP ||
       channelType === ChannelType.AGENT_COLLAB
     ) {
-      await enrollRoomMember(db, {
+      await enrollRoomMember(tx, {
         channelId: created.id,
         userId: actorId,
         memberType: ChannelMemberKind.HUMAN,
@@ -2500,7 +2584,7 @@ async function executeSingleRun(
       });
       for (const agentId of new Set(rosterAgentIds ?? [])) {
         if (!agentId || agentId === actorId) continue;
-        await enrollRoomMember(db, {
+        await enrollRoomMember(tx, {
           channelId: created.id,
           userId: agentId,
           memberType: ChannelMemberKind.AI_AGENT,
@@ -2508,13 +2592,9 @@ async function executeSingleRun(
         });
       }
     }
-  }
-
-  // 3. Wire focus_sessions.channelId = the new channel.
-  await db
-    .update(focusSessions)
-    .set({ channelId: channel.id })
-    .where(eq(focusSessions.id, session.id));
+    await wire(created.id);
+    return created;
+  });
 
   // B6 (founder default, FB1020 wave-2 fix round): a run an agent started
   // on its own does NOT execute until the person accepts the draft. No run row
@@ -2573,6 +2653,7 @@ async function executeSingleRun(
     runOn: runOn ?? null,
     stageRunners: input.stageRunners,
     agentUserId: input.agentUserId ?? null,
+    firstRun: true,
   });
 
   // Re-load the session so the returned row reflects the wired channelId.
@@ -2654,6 +2735,8 @@ export async function dispatchRunOnSession(p: {
   stageRunners?: Record<string, PlaybookRunner>;
   /** The agent that started the run, when one did (the run's actor). */
   agentUserId?: string | null;
+  /** The session's start: a run it already has is returned, never doubled. */
+  firstRun?: boolean;
 }): Promise<PlaybookRun> {
   const db = await getDb();
   const { playbook, actorId, params } = p;
@@ -2666,28 +2749,69 @@ export async function dispatchRunOnSession(p: {
   })) as FocusSession;
   const subjectId = p.subjectId ?? undefined;
 
+  // What the executor reads, BEFORE the run row: a passing fault here leaves
+  // no run behind, so the start can be finished. The playbook's granted
+  // capabilities are its `grants` links.
+  const playbookLinks = await getLinksFor(actorId, "playbook", playbook.id);
+  const capabilities = await resolveGrantedCapabilities(playbookLinks, {
+    linkType: "grants",
+    fromType: "playbook",
+  });
+
+  // Resolve the subject's name + profile so the executor can tell the agent WHAT
+  // it is working on (subjectId alone is opaque). Visibility was already enforced
+  // by the caller (resolveVisibleSubjectId) before this runs.
+  let subjectName: string | undefined;
+  let subjectProfile: string | undefined;
+  if (subjectId) {
+    const subj = await db.query.entities.findFirst({
+      columns: { title: true, type: true },
+      where: eq(entities.id, subjectId),
+    });
+    subjectName = subj?.title ?? undefined;
+    subjectProfile = subj?.type ?? undefined;
+  }
+
   // 4. The run ledger row, `queued` with its holder: it is `running` only
   // once that holder claims it (the IS turn starting, the agent's provider
   // task, its first write). Snapshot the resolved definition (D3c) so "what
   // ran" survives later edits to the playbook config.
-  const run = await insertPlaybookRun(db, {
-    workspaceId: p.workspaceId,
-    playbookId: playbook.id,
-    sessionId: session.id,
-    executor: executorRef,
-    ...(p.runOn ? { runOn: p.runOn } : {}),
-    holder: handOff
-      ? runHolder("agent", handOff.agentUserId)
-      : executorRef === "external-agent"
-        ? runHolder("agent", p.runOn?.agentUserId ?? null)
-        : runHolder("synap_ai", null),
-    input: p.stageRunners
-      ? { ...params, stageRunners: p.stageRunners }
-      : params,
-    writerUserId: actorId,
-    agentUserId: p.agentUserId,
-    definitionSnapshot: buildDefinitionSnapshot(playbook),
+  const { run, already } = await db.transaction(async (tx) => {
+    // Two starts of one session: the first to write the row runs it.
+    if (p.firstRun) {
+      await tx
+        .select({ id: focusSessions.id })
+        .from(focusSessions)
+        .where(eq(focusSessions.id, session.id))
+        .for("update");
+      const [had] = await tx
+        .select()
+        .from(playbookRuns)
+        .where(eq(playbookRuns.sessionId, session.id))
+        .limit(1);
+      if (had) return { run: had as PlaybookRun, already: true };
+    }
+    const born = await insertPlaybookRun(tx, {
+      workspaceId: p.workspaceId,
+      playbookId: playbook.id,
+      sessionId: session.id,
+      executor: executorRef,
+      ...(p.runOn ? { runOn: p.runOn } : {}),
+      holder: handOff
+        ? runHolder("agent", handOff.agentUserId)
+        : executorRef === "external-agent"
+          ? runHolder("agent", p.runOn?.agentUserId ?? null)
+          : runHolder("synap_ai", null),
+      input: p.stageRunners
+        ? { ...params, stageRunners: p.stageRunners }
+        : params,
+      writerUserId: actorId,
+      agentUserId: p.agentUserId,
+      definitionSnapshot: buildDefinitionSnapshot(playbook),
+    });
+    return { run: born, already: false };
   });
+  if (already) return run;
 
   // 4b. Enroll the subject entity in the playbook so running a playbook FOR an
   // entity also populates its funnel/cohort. Only when the playbook actually has
@@ -2736,28 +2860,7 @@ export async function dispatchRunOnSession(p: {
     });
   }
 
-  // 5. Resolve the playbook's granted capabilities (its `grants` links) into
-  //    CapabilityRef[] and dispatch to the executor.
-  const playbookLinks = await getLinksFor(actorId, "playbook", playbook.id);
-  const capabilities = await resolveGrantedCapabilities(playbookLinks, {
-    linkType: "grants",
-    fromType: "playbook",
-  });
-
-  // Resolve the subject's name + profile so the executor can tell the agent WHAT
-  // it is working on (subjectId alone is opaque). Visibility was already enforced
-  // by the caller (resolveVisibleSubjectId) before this runs.
-  let subjectName: string | undefined;
-  let subjectProfile: string | undefined;
-  if (subjectId) {
-    const subj = await db.query.entities.findFirst({
-      columns: { title: true, type: true },
-      where: eq(entities.id, subjectId),
-    });
-    subjectName = subj?.title ?? undefined;
-    subjectProfile = subj?.type ?? undefined;
-  }
-
+  // 5. Dispatch to the executor.
   let result: RunResult;
   try {
     // A PULL hand-off dispatches nothing: the agent is on the roster, its
