@@ -3526,7 +3526,7 @@ export async function applyTrackDirection(
       directionFact
     );
     // Switched on (or on again): the loop looks now, through its one seam —
-    // the `track.update` reactor (`goal-loop-reactor.ts`) — not a call here.
+    // the `builtin:changed-goal-looks-for-next` rule — not a call here.
     const loopFact =
       patched && goal?.loop && readGoalLoop(goal.loop).on
         ? await oweEvent(w.tx, {
