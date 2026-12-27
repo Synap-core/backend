@@ -189,6 +189,39 @@ export const en = {
     "The host is getting ready after an update. Try again in a few minutes.",
   "error.generic": "The request wasn’t sent. Try again.",
 
+  "delivery.title": "Is the pod keeping up?",
+  "delivery.onTime": "Everything that happened was handled on time",
+  "delivery.waiting":
+    "{n, plural, one {# event is waiting, for {age}} other {# events are waiting, the oldest for {age}}}",
+  "delivery.waiting.over":
+    "More than {n} events are waiting, the oldest for {age}",
+  "delivery.gaveUp":
+    "{n, plural, one {# event was given up on and will not be tried again} other {# events were given up on and will not be tried again}}",
+  "delivery.unknown":
+    "We couldn’t check whether everything was handled on time",
+  "delivery.failed": "Couldn’t check whether everything was handled on time.",
+  "delivery.older":
+    "{n, plural, one {# older event was given up on} other {# older events were given up on}}",
+  "delivery.retry": "Try again",
+  "delivery.retry.done":
+    "{n, plural, =0 {Nothing left to try again} one {# event is being tried again} other {# events are being tried again}}",
+  "delivery.retry.failed": "Couldn’t try everything again",
+  "delivery.mark.late": "Late",
+  "delivery.mark.stuck": "Stuck",
+  "delivery.mark.unknown": "Unknown",
+  "delivery.details.show": "Show details",
+  "delivery.details.hide": "Hide details",
+  "delivery.lane.events": "Things that happened",
+  "delivery.lane.status_changes": "Status changes",
+  "delivery.lane.incoming": "Messages from other services",
+  "delivery.lane.follow_ups": "Automatic follow-ups",
+  "delivery.lane.clear": "Nothing waiting",
+  "delivery.lane.unread": "Couldn’t check",
+  "delivery.lane.waiting": "{n} waiting, the oldest for {age}",
+  "delivery.lane.retrying":
+    "{n, plural, one {# failed and will be tried again} other {# failed and will be tried again}}",
+  "delivery.lane.gaveUp": "{n} given up on, the last {when}",
+  "delivery.lane.gaveUpType": "{n} given up on, the last {when}: {type}",
   "holdResume.title": "The old check of paused work",
   "holdResume.hint":
     "Before Waits, a check every few minutes resumed paused work. Once no paused thing has lacked a Wait for {days, plural, one {# day} other {# days}}, it can stop.",
@@ -438,6 +471,38 @@ export const fr: Catalog<typeof en> = {
     "L’hôte se prépare après une mise à jour. Réessayez dans quelques minutes.",
   "error.generic": "La demande n’a pas été envoyée. Réessayez.",
 
+  "delivery.title": "Le pod suit-il le rythme ?",
+  "delivery.onTime": "Tout ce qui s’est passé a été traité à temps",
+  "delivery.waiting":
+    "{n, plural, one {# événement attend depuis {age}} other {# événements attendent, le plus ancien depuis {age}}}",
+  "delivery.waiting.over":
+    "Plus de {n} événements attendent, le plus ancien depuis {age}",
+  "delivery.gaveUp":
+    "{n, plural, one {# événement a été abandonné et ne sera pas réessayé} other {# événements ont été abandonnés et ne seront pas réessayés}}",
+  "delivery.unknown": "Impossible de vérifier que tout a été traité à temps",
+  "delivery.failed": "Impossible de vérifier que tout a été traité à temps.",
+  "delivery.older":
+    "{n, plural, one {# événement plus ancien a été abandonné} other {# événements plus anciens ont été abandonnés}}",
+  "delivery.retry": "Réessayer",
+  "delivery.retry.done":
+    "{n, plural, =0 {Plus rien à réessayer} one {# événement est en cours de nouvel essai} other {# événements sont en cours de nouvel essai}}",
+  "delivery.retry.failed": "Impossible de tout réessayer",
+  "delivery.mark.late": "En retard",
+  "delivery.mark.stuck": "Bloqué",
+  "delivery.mark.unknown": "Inconnu",
+  "delivery.details.show": "Voir le détail",
+  "delivery.details.hide": "Masquer le détail",
+  "delivery.lane.events": "Ce qui s’est passé",
+  "delivery.lane.status_changes": "Changements d’état",
+  "delivery.lane.incoming": "Messages d’autres services",
+  "delivery.lane.follow_ups": "Suites automatiques",
+  "delivery.lane.clear": "Rien en attente",
+  "delivery.lane.unread": "Vérification impossible",
+  "delivery.lane.waiting": "En attente : {n}, le plus ancien depuis {age}",
+  "delivery.lane.retrying":
+    "{n, plural, one {# a échoué et sera réessayé} other {# ont échoué et seront réessayés}}",
+  "delivery.lane.gaveUp": "Abandonnés : {n}, le dernier {when}",
+  "delivery.lane.gaveUpType": "Abandonnés : {n}, le dernier {when} : {type}",
   "holdResume.title": "L’ancienne vérification du travail en pause",
   "holdResume.hint":
     "Avant les Attentes, une vérification toutes les quelques minutes reprenait le travail en pause. Quand plus rien en pause n’a manqué d’Attente pendant {days, plural, one {# jour} other {# jours}}, elle peut s’arrêter.",

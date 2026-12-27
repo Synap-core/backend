@@ -1,7 +1,8 @@
 /**
  * PARKED EVENTS → the bell (durable-events plan E2 follow-up). A durable
  * event that fails its 12th delivery try is parked (`event_outbox.parked_at`):
- * kept with its data, no longer retried, so the automations, waits and
+ * kept with its data, no longer retried until a pod admin puts it back
+ * (`podHealth.retryDelivery`), so the automations, waits and
  * history that read it do not see it. Until now that was one log line.
  *
  * The per-minute sweeper (`@synap/jobs` lifecycle-transition-sweeper, through
@@ -97,9 +98,9 @@ export function eventsParkedData(
     count: s.count,
     summary:
       `Some "${label}" updates could not be delivered after 12 tries (${when}). ` +
-      `Nothing is lost: they are kept and can be sent again. ` +
-      `Last error: ${cardError(s.lastError)}. ` +
-      `Ask your admin or Synap support, quoting this card.`,
+      `Nothing is lost: they are kept. Send them again from Pod health ` +
+      `in pod admin, with "Try again". ` +
+      `Last error: ${cardError(s.lastError)}.`,
   };
 }
 
