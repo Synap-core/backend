@@ -111,6 +111,7 @@ vi.mock("../../playbooks/run-playbook.js", () => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { whileWritesFail } from "../../../__tests__/while-writes-fail.js";
 import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import { setSessionStatus } from "@synap/database";
 import {
@@ -467,6 +468,45 @@ describe("close_ask", () => {
       resolvedBy: { ref: `slot:${sessionId}/q1`, eventId: transitionId },
     });
     expect(slot.answer).toBeUndefined();
+  });
+
+  /** The moves that retired the session's question. */
+  const closesOf = async (sessionId: string) =>
+    (
+      await q<{ rule: string }>(
+        `select transition->'cause'->>'reactionId' as rule
+           from lifecycle_transition_outbox
+          where transition->>'sessionId' = $1 and transition->>'to' = 'retired'`,
+        [sessionId]
+      )
+    ).rows.map((r) => r.rule);
+  const closing = (id: string): ReactionDeclaration => ({
+    ...rule(id, { subjectType: "slot", to: ["owed"] }, { effect: "close_ask" }),
+    terminal: "apply",
+    terminalWhy: "test: the rule's owner closes it",
+  });
+
+  it("a redelivered move closes the question once", async () => {
+    const sessionId = await asking();
+    rules = [closing("r-close-twice")];
+    const transitionId = await moved("slot", `${sessionId}/q1`, "owed", "open");
+    expect((await handleReactions({ transitionId })).applied).toBe(1);
+    const closed = await slotOf(sessionId);
+    expect((await handleReactions({ transitionId })).applied).toBe(0);
+    expect(await slotOf(sessionId)).toEqual(closed);
+    expect(await closesOf(sessionId)).toEqual(["r-close-twice"]);
+  });
+
+  it("a close that failed fails the job, and its retry closes it once", async () => {
+    const sessionId = await asking();
+    rules = [closing("r-close-retry")];
+    const transitionId = await moved("slot", `${sessionId}/q1`, "owed", "open");
+    await whileWritesFail(h.client, "focus_sessions", () =>
+      expect(handleReactions({ transitionId })).rejects.toThrow()
+    );
+    expect((await slotOf(sessionId)).retiredAt).toBeUndefined();
+    expect((await handleReactions({ transitionId })).applied).toBe(1);
+    expect(await closesOf(sessionId)).toEqual(["r-close-retry"]);
   });
 
   it("D3: closing it is the person's call unless the rule opts out", async () => {

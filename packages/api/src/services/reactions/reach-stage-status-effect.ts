@@ -47,6 +47,7 @@ import {
   type StageApprover,
   type StageSubjectStatusOutcome,
 } from "../focus-sessions/stage-subject-status.js";
+import { oncePerFact } from "./once-per-fact.js";
 
 /** What a planned reach carries from the plan to the write. */
 interface ReachDetail {
@@ -204,14 +205,20 @@ export const reachStageStatusReactionEffect: ReactionEffect = {
     }
     return [];
   },
+  // Once per fact: the plan reads the status as it stands NOW, so a second
+  // delivery would undo a person's move back, or ask again what they rejected.
   async apply(write, ctx) {
-    return toEffectOutcome(
-      await writeStageReachedStatus(reachInput(write, ctx, false))
+    return oncePerFact(write, ctx, async () =>
+      toEffectOutcome(
+        await writeStageReachedStatus(reachInput(write, ctx, false))
+      )
     );
   },
   async propose(write, ctx) {
-    return toEffectOutcome(
-      await writeStageReachedStatus(reachInput(write, ctx, true))
+    return oncePerFact(write, ctx, async () =>
+      toEffectOutcome(
+        await writeStageReachedStatus(reachInput(write, ctx, true))
+      )
     );
   },
 };
