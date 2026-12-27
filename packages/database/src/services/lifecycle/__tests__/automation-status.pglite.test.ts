@@ -23,6 +23,8 @@ import * as schema from "../../../schema/index.js";
 import { ddlFor } from "./lifecycle-pglite.js";
 import { setAutomationStatus } from "../automation-status.js";
 import { insertAutomation } from "../../../utils/insert-automation.js";
+import { registerWaitFactDoor } from "../../waits/waits-service.js";
+import { historyWaitFactDoor } from "../../../testing/fact-doors.js";
 import { pgliteTableDdl } from "../../../testing/pglite-table-ddl.js";
 import {
   AUTOMATION_RUN_STATUSES,
@@ -63,6 +65,7 @@ const PERSON = { ownerId: "u-person", agentUserId: null };
 const AGENT = { ownerId: "u-person", agentUserId: "u-agent" };
 
 beforeAll(async () => {
+  registerWaitFactDoor(historyWaitFactDoor);
   pg = new PGlite();
   await pg.exec(ddlFor(schema.automations as unknown as PgTable));
   await pg.exec(M0447);

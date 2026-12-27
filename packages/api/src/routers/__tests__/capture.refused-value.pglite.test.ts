@@ -349,7 +349,9 @@ describe("what a capture says", () => {
       expect.objectContaining({ source: "capture", profileSlug: "lead" }),
     ]);
     expect(facts("capture.complete")).toHaveLength(1);
-    expect((await lastReceipt())?.materialized).toBeTruthy();
+    expect((await lastReceipt())?.materialized).toMatchObject({
+      entityIds: [expect.any(String)],
+    });
   });
 
   // Negative control: owe `capture.complete` after the stamp, and the receipt
@@ -358,7 +360,8 @@ describe("what a capture says", () => {
     h.owed = [];
     h.failOwe = ["capture.complete"];
     await caller().execute(one("Hail") as never);
-    expect((await lastReceipt())?.materialized ?? null).toBeNull();
+    // The empty record the receipt is born with.
+    expect((await lastReceipt())?.materialized).toEqual({ entityIds: [] });
     expect(facts("capture.complete")).toHaveLength(1);
   });
 

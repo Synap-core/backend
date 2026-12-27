@@ -8,15 +8,19 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { databaseMock } from "@synap/database/testing";
 
-const h = vi.hoisted(() => ({
-  rows: new Map<string, any>(),
-  settled: [] as any[],
-  fanned: [] as any[],
-  /** Reactor ids that fail on their next call (then succeed). */
-  failOnce: new Set<string>(),
-  queueDown: false,
-  prunes: 0,
-}));
+const h = vi.hoisted(() => {
+  // The real module is spread under the mock: it reads its config on load.
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  return {
+    rows: new Map<string, any>(),
+    settled: [] as any[],
+    fanned: [] as any[],
+    /** Reactor ids that fail on their next call (then succeed). */
+    failOnce: new Set<string>(),
+    queueDown: false,
+    prunes: 0,
+  };
+});
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
     db: {},

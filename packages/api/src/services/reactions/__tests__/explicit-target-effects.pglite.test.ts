@@ -95,7 +95,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
   getBoss: () => ({
     send: async (queue: string, data: Record<string, unknown>) => {
       h.sends.push({ queue, data });
-      return null;
+      // The job's id: null is pg-boss's word for "no job was written".
+      return randomUUID();
     },
   }),
 }));
@@ -1170,7 +1171,7 @@ describe("R4: a durable fact fires its rules", () => {
     ).toBe(false);
     // A type no rule hears.
     expect(
-      reactionsReactor.match!({ ...fact, action: "update" } as never)
+      reactionsReactor.match!({ ...fact, action: "restore" } as never)
     ).toBe(false);
   });
 });

@@ -65,7 +65,11 @@ const h = vi.hoisted(() => {
       const db = await state.init();
       return {
         db,
-        sql: undefined,
+        // What the repositories append their own `events` row through.
+        sql: {
+          unsafe: async (text: string, params: unknown[]) =>
+            (await state.client!.query(text, params)).rows,
+        },
         getDb: async () => db,
         setCurrentUser: async () => undefined,
         clearCurrentUser: async () => undefined,
