@@ -7,6 +7,12 @@ import { databaseMock } from "@synap/database/testing";
  * bypass). Controls keep it honest: an unstamped run is unchanged (owner runs),
  * and a declared read under the stamp still runs.
  */
+// The real `@synap/database` (spread by `databaseMock`) loads core's config, which
+// needs a database url; the gate itself is never given a connection here.
+vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+});
+
 const grantMock = vi.fn();
 const resolveGovernanceRuleMock = vi.fn();
 const intentRows = new Map<string, { effect: string }>([

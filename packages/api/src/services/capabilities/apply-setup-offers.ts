@@ -33,6 +33,8 @@ export const ApplySetupOffersInputSchema = z
   .object({
     toolId: z.string().uuid().optional(),
     provider: z.string().min(1).max(100).optional(),
+    /** The space the person is in: where an installed automation is added. */
+    workspaceId: z.string().uuid().optional(),
     offers: z
       .array(
         z
@@ -106,6 +108,7 @@ export interface SetupOfferDoors {
   installPackage(input: {
     kind: string;
     slug: string;
+    workspaceId?: string;
   }): Promise<{ status: string; proposalId?: string }>;
 }
 
@@ -164,6 +167,7 @@ export async function applySetupOffers(
           ? await doors.installPackage({
               kind: offer.catalogKind ?? "automation",
               slug: offer.slug!,
+              ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
             })
           : offer.kind === "automation"
             ? await doors.activateAutomation(offer.id!, mode)
