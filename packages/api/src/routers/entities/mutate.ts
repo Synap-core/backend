@@ -84,7 +84,7 @@ import {
   replacesDoNotContactEvidence,
   touchesOptOut,
 } from "../../services/channels/do-not-contact-fields.js";
-import { resolveFanOutOrigin } from "../../utils/domain-mutation.js";
+import { resolveFanOutOrigin } from "../../utils/fan-out-origin.js";
 import {
   commitEntityWrite,
   entityFactReceipt,

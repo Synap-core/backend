@@ -58,7 +58,7 @@ import { normaliseDependencyRelation } from "@synap-core/types/connections";
 import type { Context } from "../../types/context.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { auditLog } from "../../utils/audit-log.js";
-import { resolveFanOutOrigin } from "../../utils/domain-mutation.js";
+import { resolveFanOutOrigin } from "../../utils/fan-out-origin.js";
 import { commitEntityWrite } from "../entities/entity-fact.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { syncRelationToPropertyOnCreate } from "../../utils/property-relation-sync.js";

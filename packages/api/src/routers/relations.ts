@@ -78,7 +78,7 @@ import { VISIBLE_TO, BELONGS_TO_PROJECT } from "../utils/project-scope.js";
 import { emitAiCorrection } from "../utils/ai-feedback-events.js";
 import { AI_KIND } from "../lib/ai-events.js";
 import { auditLog } from "../utils/audit-log.js";
-import { resolveFanOutOrigin } from "../utils/domain-mutation.js";
+import { resolveFanOutOrigin } from "../utils/fan-out-origin.js";
 import { commitEntityWrite } from "../services/entities/entity-fact.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
