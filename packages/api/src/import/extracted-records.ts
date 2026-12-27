@@ -2550,11 +2550,20 @@ export const WORDS_PER_DRAWN_RECORD = 400;
  */
 export const MIN_DRAWN_RECORDS_PER_NOTE = 5;
 
-/** The most records one note gives (rule 5): one per WORDS_PER_DRAWN_RECORD words, at least MIN_DRAWN_RECORDS_PER_NOTE. Pure. */
+/**
+ * The most records one note gives (rule 5): one per WORDS_PER_DRAWN_RECORD
+ * words, at least MIN_DRAWN_RECORDS_PER_NOTE; a note of several sections
+ * (`noteSections`) gives at least one per section, as rule 6 already bounds
+ * it to one record per section (a 732-word meeting note of 29 numbered points
+ * lost 4 real ideas to the word limit). A note of one section keeps the word
+ * limit. Pure.
+ */
 export function drawnRecordCap(body: string): number {
+  const sections = noteSections(body).filter((s) => s.collapsed).length;
   return Math.max(
     MIN_DRAWN_RECORDS_PER_NOTE,
-    Math.ceil(wordsOf(body).length / WORDS_PER_DRAWN_RECORD)
+    Math.ceil(wordsOf(body).length / WORDS_PER_DRAWN_RECORD),
+    sections > 1 ? sections : 0
   );
 }
 
