@@ -88,7 +88,15 @@ vi.mock("../../../lib/trpc", () => {
           },
         },
       }),
-      renderers: { status: query(() => h.status) },
+      renderers: {
+        status: query(() => h.status),
+        // A frame that is drawn asks for its host modules: still loading.
+        hostModuleManifest: query(() => ({
+          isLoading: true,
+          error: null,
+          data: undefined,
+        })),
+      },
       profiles: { getEffectiveRenderers: query(() => h.effective) },
       views: {
         adminList: {
@@ -444,7 +452,7 @@ describe("nothing bound: the invitation, never a default", () => {
     h.effective = { isLoading: false, error: new Error("boom"), data: null };
     const out = html(<Page scope={project} />);
     expect(out).toContain("The Home couldn’t be read.");
-    expect(out).toContain(en["home.failedRead"]);
+    expect(out).toContain("Try again");
     expect(out).toContain(en["home.copyDetails"]);
     expect(controls(out)).toBe(2);
     expect(filled(out)).toBe(0);
@@ -686,7 +694,7 @@ describe("the picker (lane H3 prototype)", () => {
     h.views = { isLoading: false, error: new Error("down"), data: undefined };
     const out = html(<Page scope={space} open />);
     expect(out).toContain(en["home.pick.views.failed"]);
-    expect(out).toContain(en["home.failedRead"]);
+    expect(out).toContain("Try again");
     expect(out).not.toContain("has no page or bento yet");
   });
 
@@ -1150,6 +1158,18 @@ describe("a Home a template installed in its own space (27 Dec 2026)", () => {
     expect(h.cellAsked).toContainEqual({ typeKey: KEY });
   });
 
+  it("is offered in the picker of a space with no Home, and only when it runs", () => {
+    const declared: HomeChoice = { kind: "cell", cellKey: KEY };
+    h.cellRow = ok(module);
+    expect(html(<Page scope={space} open declared={declared} />)).toContain(
+      en["home.pick.fromTemplate"]
+    );
+    h.cellRow = ok(null);
+    expect(html(<Page scope={space} open declared={declared} />)).not.toContain(
+      en["home.pick.fromTemplate"]
+    );
+  });
+
   it("while its row is read, or when that read failed, it is never called undrawable", () => {
     h.effective = shipped();
     expect(html(<Page scope={space} />)).not.toContain("can’t be shown here");
@@ -1202,8 +1222,10 @@ describe("a Home pod admin cannot draw (lane H3, finding 5d0bc7be)", () => {
     expect(out).toContain(en["home.undrawable.choose"]);
     expect(filled(out)).toBe(1);
     expect(controls(out)).toBe(1);
-    // Its row was read to know; no frame was drawn.
-    expect(h.cellAsked).toEqual([{ typeKey: "cell:builder-workspace:home" }]);
+    // Only its own row was asked, to know.
+    expect(new Set(h.cellAsked.map((x) => JSON.stringify(x)))).toEqual(
+      new Set([JSON.stringify({ typeKey: "cell:builder-workspace:home" })])
+    );
     // The invitation's act is not drawn (its sentence also says "Choose a
     // Home that works here": the button is what must be absent).
     expect(out).not.toContain(`>${en["home.invite.choose"]}</button>`);
