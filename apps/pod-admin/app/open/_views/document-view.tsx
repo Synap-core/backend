@@ -271,7 +271,8 @@ export function DocumentView({
     : null;
   // A text document as it is now is made into a page and shared through ONE
   // button, Page; anything else (a stored page, a file, a past version) has
-  // nothing to make and keeps Share.
+  // nothing to make and keeps Share. Keyed by the document: what was set up
+  // and made for one never shows on the next.
   const pageDoor =
     !media && !past && (doc.type === "markdown" || doc.type === "text")
       ? {
@@ -302,7 +303,7 @@ export function DocumentView({
       shareDocumentId={id}
       shareDoor={
         pageDoor
-          ? (share) => <PageDoor {...pageDoor} share={share} />
+          ? (share) => <PageDoor key={id} {...pageDoor} share={share} />
           : undefined
       }
       header={{
@@ -332,7 +333,7 @@ export function DocumentView({
             )}
             {!reader &&
               (pageDoor ? (
-                <PageMenu {...pageDoor} />
+                <PageMenu key={id} {...pageDoor} />
               ) : (
                 <ShareMenu documentId={id} />
               ))}

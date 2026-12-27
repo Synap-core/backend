@@ -310,6 +310,11 @@ describe("documents.makePage", () => {
 
   it("names who wrote the document and when, as the panel's preview does", async () => {
     const src = await seedDocument({ title: "By", body: "By {{owner}}\n" });
+    // No name set: nobody is named, never a stand-in or an address.
+    await q(`update users set name = null where id = $1`, [USER]);
+    expect(
+      (await caller().pageVariables({ documentId: src.id })).owner
+    ).toBeNull();
     await q(`update users set name = 'Camille Roy' where id = $1`, [USER]);
     const variables = await caller().pageVariables({ documentId: src.id });
     expect(variables.owner).toBe("Camille Roy");

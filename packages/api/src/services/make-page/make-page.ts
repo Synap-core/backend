@@ -34,6 +34,7 @@ import {
   eventRepository,
   isNull,
   or,
+  users,
 } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import {
@@ -46,7 +47,6 @@ import {
 } from "@synap-core/markdown-core/made-page";
 import { assertHtmlPage } from "../document-patch/html-page-check.js";
 import { auditLog } from "../../utils/audit-log.js";
-import { resolveActorNames } from "../../utils/resolve-actor-names.js";
 
 /** What a made page remembers of its source (`documents.metadata.madeFrom`). */
 export interface MadeFrom {
@@ -94,9 +94,13 @@ export async function pageVariables(document: {
   userId: string;
   updatedAt: Date;
 }): Promise<PageVariables> {
-  const names = await resolveActorNames([document.userId]);
+  const [owner] = await db
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, document.userId));
   return {
-    owner: names.get(document.userId) ?? null,
+    // A person who set no name is not named: a page may go public.
+    owner: owner?.name?.trim() || null,
     date: document.updatedAt.toISOString(),
   };
 }
