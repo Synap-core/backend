@@ -85,8 +85,23 @@ export interface MemberProgress {
   gen: number;
   /** The change token of the last read that was complete (and, if provable, proven). */
   done?: string | null;
-  /** A read in progress or stopped: where it resumes. */
-  read?: { token: string | null; gen: number; offset: number; seen: number };
+  /**
+   * A read in progress or stopped: where it resumes. A read is never
+   * abandoned when the parent's token moves under it (a long parent that
+   * changes would restart for ever and eat the whole budget): it is marked
+   * `tainted` and finished from its offset. A tainted read proves nothing:
+   * it leaves no `verify` and no `done`, so the parent is read again later,
+   * and it stays tainted even if the token returns to its first value.
+   */
+  read?: {
+    token: string | null;
+    gen: number;
+    offset: number;
+    seen: number;
+    tainted?: true;
+  };
+  /** When the last read of this parent ended (ISO): the least recently finished goes first. */
+  finishedAt?: string;
   /** A complete, counted read waiting for the next listing to show the same token. */
   verify?: { token: string; gen: number };
   /** Complete reads in a row whose count was not the announced total. */
@@ -389,8 +404,27 @@ export async function runMemberPass(
     connectionId: run.ctx.connectionId,
   };
 
-  parents: for (const parent of listed) {
-    if (result.stop !== null || held !== null || budget <= 0) break;
+  // Due parents in turn: a read in progress first, then the never read, then
+  // the least recently finished (one that just ended, tainted or not, goes to
+  // the back), so a parent that never ends cannot starve the others.
+  const rank = (parent: ListedParent): [number, string] => {
+    const known = state.parents[parent.id];
+    if (known?.read) return [0, ""];
+    if (!known || (known.gen === 0 && !known.finishedAt)) return [1, ""];
+    return [2, known.finishedAt ?? ""];
+  };
+  const turn = listed
+    .map((parent, i) => ({ parent, i, r: rank(parent) }))
+    .sort(
+      (a, b) =>
+        a.r[0] - b.r[0] ||
+        (a.r[1] < b.r[1] ? -1 : a.r[1] > b.r[1] ? 1 : 0) ||
+        a.i - b.i
+    )
+    .map((x) => x.parent);
+
+  parents: for (const parent of turn) {
+    if (result.stop !== null || held !== null) break;
     const p: MemberProgress = { ...(state.parents[parent.id] ?? { gen: 0 }) };
     state.parents[parent.id] = p;
     stats.parents += 1;
@@ -420,9 +454,14 @@ export async function runMemberPass(
 
     // 2. Unchanged since the last complete read: nothing to read.
     let read = p.read;
-    if (read && read.token !== parent.token) read = undefined; // abandoned
-    if (!read) {
+    if (read) {
+      // Finished from its offset, never abandoned; a moved token taints it.
+      if (read.token !== parent.token) read.tainted = true;
+    } else {
       if (parent.token !== null && p.done === parent.token) continue;
+      if (budget <= 0) continue;
+      // A new read: what the last complete one proved no longer holds.
+      delete p.done;
       read = { token: parent.token, gen: p.gen + 1, offset: 0, seen: 0 };
     }
     p.gen = read.gen;
@@ -432,7 +471,7 @@ export async function runMemberPass(
     for (;;) {
       if (budget <= 0) {
         await save();
-        break parents;
+        continue parents;
       }
       await run.renew();
       const offset = read.offset;
@@ -552,21 +591,25 @@ export async function runMemberPass(
       const total = announcedTotal(answer, items.total);
       delete p.read;
       p.error = null;
-      if (parent.token !== null && total !== null) {
+      p.finishedAt = new Date().toISOString();
+      if (read.tainted) {
+        // The parent moved while this was read: its order may mix two states.
+        // It proves nothing and is read again.
+      } else if (read.token !== null && total !== null) {
         if (read.seen === total) {
           p.mismatches = 0;
-          p.verify = { token: parent.token, gen: read.gen };
+          p.verify = { token: read.token, gen: read.gen };
         } else {
           // Counted another number than announced: nothing is marked. Read it
           // again next run, unless it keeps happening (then it is left until it changes).
           p.mismatches = (p.mismatches ?? 0) + 1;
           p.error = `Counted ${read.seen} members, ${total} announced`;
           if (p.mismatches >= MISMATCHES_BEFORE_SETTLING) {
-            p.done = parent.token;
+            p.done = read.token;
           }
         }
       } else {
-        p.done = parent.token;
+        p.done = read.token;
       }
       await save();
       break;

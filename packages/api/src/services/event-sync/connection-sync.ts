@@ -2105,9 +2105,23 @@ function syncProposalSummary(
       : mode === "initial"
         ? `; ${listSentence(held)} are stored after you approve`
         : `; ${listSentence(held)} are stored once syncing runs on its own again`;
+  // What a record lists inside it (`read.items`, its members) is read only by
+  // a run that writes on its own: say so, with how many records hold members.
+  const inside = runs.flatMap((r) => {
+    const plan = memberPlanOf(r.ctx);
+    if (!plan || r.counts.fetched === 0) return [];
+    const members = resolveObjectNounPlural(
+      plan.items.record.kind
+    ).toLowerCase();
+    return [`the ${members} inside ${r.counts.fetched} ${kindNoun(r)}`];
+  });
+  const members =
+    inside.length === 0
+      ? ""
+      : `; ${listSentence(inside)} are read once syncing runs on its own, and none are read if it stays off`;
   // Consent to keep syncing is carried by `data.connectionSync`, which clients
   // render as its own row and switch — never repeated in this text.
-  return `${created} new and ${merged} matching records from ${kinds} (${scope})${records}`;
+  return `${created} new and ${merged} matching records from ${kinds} (${scope})${records}${members}`;
 }
 
 // ── Runner ───────────────────────────────────────────────────────────────────────

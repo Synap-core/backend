@@ -9,7 +9,20 @@ type Read = {
 /** The pages the stand-in answers, by offset. */
 let pages: Record<number, Read> = {};
 let labels: Read = {};
+/** Pages the section starts with (the "Show more" press, as state it starts from). */
+let startPages = 1;
 const asked: Array<{ entityId: string; limit: number; offset: number }> = [];
+
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  return {
+    ...actual,
+    useState: ((init: unknown) =>
+      actual.useState(
+        typeof init === "number" ? startPages : init
+      )) as typeof actual.useState,
+  };
+});
 
 vi.mock("../../../lib/trpc", () => ({
   trpc: {
@@ -77,6 +90,7 @@ beforeEach(() => {
     data: { types: [{ type: "contains_item", label: "Songs" }] },
   };
   asked.length = 0;
+  startPages = 1;
 });
 
 describe("MembersSection", () => {
@@ -153,5 +167,24 @@ describe("MembersSection", () => {
     expect(draw()).toContain("Songs");
     labels = { error: new Error("no vocabulary") };
     expect(draw()).toContain("Members");
+  });
+
+  it("a failed 'Show more' keeps the rows already read and says so under them, with its retry", () => {
+    startPages = 2;
+    const first = Array.from({ length: 50 }, (_, i) => member(i + 1, i));
+    pages = { 0: answer(first, 130), 50: { error: new Error("down") } };
+    const html = draw();
+    expect(html.match(/<li /g)).toHaveLength(50);
+    expect(html).toContain("The next members couldn’t be read.");
+    expect(html).toContain("Try again");
+    expect(html).not.toContain("The members couldn’t be read.");
+  });
+
+  it("names a row's kind only when the rows hold more than one kind", () => {
+    pages = { 0: answer([member(1, 0), member(2, 1)]) };
+    expect(draw()).not.toMatch(/shrink-0 text-\[12px\] text-foreground\/50/);
+    const other = { ...member(3, 2), kind: "person" };
+    pages = { 0: answer([member(1, 0), other]) };
+    expect(draw()).toMatch(/shrink-0 text-\[12px\] text-foreground\/50/);
   });
 });

@@ -44,6 +44,8 @@ const h = vi.hoisted(() => ({
         p: Record<string, unknown>
       ) => { message: string; errorClass: string } | null),
   calls: [] as Array<{ verb: string; params: Record<string, unknown> }>,
+  summaries: [] as string[],
+  summaries: [] as string[],
   /** Writes the rule refuses (a relation create). */
   denyEdges: false,
 }));
@@ -143,6 +145,7 @@ vi.mock("../connector-import-bridge.js", () => ({
   }) => {
     const { buildImportGraphProposalData } =
       await import("../import/structuring.js");
+    h.summaries.push(input.summary);
     const id = randomUUID();
     const targetId = randomUUID();
     const data = {
@@ -359,6 +362,7 @@ beforeEach(async () => {
   h.members = {};
   h.failMembers = null;
   h.calls = [];
+  h.summaries = [];
   h.denyEdges = false;
   h.findApproved.mockResolvedValue({ id: "approved-import" });
   h.proposalStatus.mockResolvedValue("approved");
@@ -727,25 +731,83 @@ describe("a song that left the playlist is marked, never deleted, and only when 
     expect((await listing()).rows).toContain("Song B@1");
   });
 
-  it("token A, then B half read, then A again: A is read again, in A's order", async () => {
+  it("token A done, then B half read, then A again: the half read is finished, then A is read again from 0", async () => {
     serve("A", [song("X"), song("Y"), song("Z")]);
     await run();
+    await run(); // the proof: A is done
     serve("B", [song("Z"), song("Y"), song("X"), song("W")]);
     let failures = 1;
     h.failMembers = (p) =>
       Number(p.offset) === PAGE && failures-- > 0
         ? { message: "slow down", errorClass: "rate_limited" }
         : null;
-    await run(); // B: page 1 only
+    await run(); // B: page 1 only (the old A is no longer "done")
     serve("A", [song("X"), song("Y"), song("Z")]);
     h.calls = [];
-    await run();
+    await run(); // the started read is finished from its offset, tainted
+    expect(memberCalls().map((c) => c.params.offset)).toEqual([PAGE]);
+    h.calls = [];
+    await run(); // a tainted read proved nothing: A is read again, from 0
     expect(memberCalls().map((c) => c.params.offset)).toEqual([0]);
     expect((await listing()).rows).toEqual([
       "Song X@0",
       "Song Y@1",
       "Song Z@2",
     ]);
+    await run();
+    await run();
+    expect((await listing()).rows).toEqual([
+      "Song X@0",
+      "Song Y@1",
+      "Song Z@2",
+    ]);
+  });
+
+  it("a read whose parent moves under it is finished, never restarted, and is read again afterwards", async () => {
+    serve("s1", [song("A"), song("B"), song("C"), song("D"), song("E")]);
+    let failures = 1;
+    h.failMembers = (p) =>
+      Number(p.offset) === PAGE && failures-- > 0
+        ? { message: "slow down", errorClass: "rate_limited" }
+        : null;
+    await run();
+    serve("s2", [song("A"), song("B"), song("C"), song("D"), song("E")]);
+    h.calls = [];
+    const finished = await run();
+    expect(memberCalls().map((c) => c.params.offset)).toEqual([PAGE]);
+    const progress = finished.parent.members!.parents["P1"] as Record<
+      string,
+      unknown
+    >;
+    expect(progress.read).toBeUndefined();
+    expect(progress.verify).toBeUndefined();
+    expect(progress.done).toBeUndefined();
+    h.calls = [];
+    await run();
+    expect(memberCalls().map((c) => c.params.offset)).toEqual([0, PAGE]);
+  });
+
+  it("parents are taken in turn: one in progress, then the never read, then the least recently finished", async () => {
+    h.playlists = [
+      { id: "P1", name: "One", snapshot: "a" },
+      { id: "P2", name: "Two", snapshot: "b" },
+    ];
+    h.members = {
+      P1: { items: [song("A"), song("B"), song("C"), song("D")] },
+      P2: { items: [song("E")] },
+    };
+    let failures = 1;
+    h.failMembers = (p) =>
+      p.id === "P1" && Number(p.offset) === PAGE && failures-- > 0
+        ? { message: "slow down", errorClass: "rate_limited" }
+        : null;
+    await run(); // P1 stopped at its second page; P2 never reached
+    h.calls = [];
+    await run();
+    // The read in progress resumes first, then the never read parent.
+    expect(
+      memberCalls().map((c) => `${c.params.id}:${c.params.offset}`)
+    ).toEqual([`P1:${PAGE}`, "P2:0"]);
   });
 
   it("a song that comes back is shown again", async () => {
@@ -923,6 +985,10 @@ describe("keep syncing off", () => {
     await runConnectionSync({ provider: PROVIDER });
     expect(memberCalls()).toHaveLength(0);
     expect(await edges()).toHaveLength(0);
+    // The approval's text says the members follow, with how many parents hold them.
+    expect(h.summaries.join("\n")).toMatch(
+      /the \w+ inside 1 \w+ are read once syncing runs on its own, and none are read if it stays off/
+    );
   });
 
   it("a steady run under a rule that proposes reads no member and writes no link", async () => {

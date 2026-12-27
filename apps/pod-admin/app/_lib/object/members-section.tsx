@@ -43,17 +43,19 @@ export function MembersSection({ entityId }: { entityId: string }) {
   });
   const first = reads[0];
   if (!first || first.isLoading) return null;
-  if (first.isError || reads.some((r) => r.isError)) {
-    const failed = reads.find((r) => r.isError) ?? first;
+  // The first page failing is the section failing. A later page failing
+  // leaves the rows already read where they are, with its own line below.
+  if (first.isError) {
     return (
       <SectionCard variant="flat" title={t("members.title")}>
         <ResourceRowError
           message={t("members.failed")}
-          onRetry={() => void failed.refetch()}
+          onRetry={() => void first.refetch()}
         />
       </SectionCard>
     );
   }
+  const laterFailed = reads.slice(1).find((r) => r.isError);
   const head = first.data as MembersAnswer | undefined;
   if (!head || head.types.length === 0) return null;
 
@@ -61,6 +63,8 @@ export function MembersSection({ entityId }: { entityId: string }) {
   const rows = memberRows(answers);
   const total = head.total;
   const loadingMore = reads.some((r) => r.isLoading);
+  // The kind's word says something only when the rows are not all of one kind.
+  const showKind = new Set(rows.map((m) => m.kind)).size > 1;
   const typeRows = labels.data?.types as
     ReadonlyArray<{ type: string; label?: string }> | undefined;
   const title =
@@ -103,15 +107,24 @@ export function MembersSection({ entityId }: { entityId: string }) {
                     {name}
                   </span>
                 )}
-                <span className="shrink-0 text-[12px] text-foreground/50">
-                  {kindLabel(m.kind)}
-                </span>
+                {showKind && (
+                  <span className="shrink-0 text-[12px] text-foreground/50">
+                    {kindLabel(m.kind)}
+                  </span>
+                )}
               </li>
             );
           })}
         </ol>
       )}
-      {rows.length < total && (
+      {laterFailed && (
+        <ResourceRowError
+          compact
+          message={t("members.moreFailed")}
+          onRetry={() => void laterFailed.refetch()}
+        />
+      )}
+      {rows.length < total && !laterFailed && (
         <Button
           size="sm"
           variant="light"
