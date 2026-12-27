@@ -193,8 +193,8 @@ describe("Group by Project", () => {
 
   it("each section has its own Approve all, over the rows the sweep takes", () => {
     draw(ROWS);
-    // Alpha: a, b taken (q needs an answer), so "Approve 2 of these".
-    press("Approve 2 of these");
+    // Alpha: a, b taken (q needs an answer), so "Approve 2".
+    press("Approve 2");
     expect(calls).toHaveLength(1);
     // The whole section goes to the confirm, so it can say what stays.
     expect(calls[0]!.rows.map((r) => r.key)).toEqual(["a", "b", "q"]);
@@ -206,6 +206,18 @@ describe("Group by Project", () => {
       name: "Alpha",
       none: false,
     });
+  });
+
+  it("lists what the button takes before what needs an answer", () => {
+    // The pod sends the question first (newest); the page still opens on
+    // what can be approved, each half in the pod's order.
+    const byKey = new Map(ROWS.map((r) => [r.key, r]));
+    draw(["q", "b", "a"].map((k) => byKey.get(k)!));
+    expect(
+      [...host.querySelectorAll("[data-test-row]")].map((e) =>
+        e.getAttribute("data-test-row")
+      )
+    ).toEqual(["b", "a", "q"]);
   });
 
   it("names nothing while the projects read has not answered", () => {
@@ -224,7 +236,7 @@ describe("Approve everything", () => {
     expect(host.querySelector("[data-approve-everything]")).toBe(
       host.firstElementChild
     );
-    press("Approve everything");
+    press("Approve everything (4)");
     expect(calls).toHaveLength(1);
     expect(calls[0]!.scope).toEqual({ kind: "all" });
     expect(calls[0]!.rows.map((r) => r.key).sort()).toEqual([
@@ -254,7 +266,7 @@ describe("Approve everything", () => {
       undefined,
       "package"
     );
-    press("Approve everything");
+    press("Approve everything (3)");
     expect([...confirmOf(calls[0]!.rows).ids].sort()).toEqual([
       "a-p",
       "b-p",

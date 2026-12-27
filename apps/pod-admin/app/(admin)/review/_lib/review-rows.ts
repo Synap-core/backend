@@ -942,6 +942,12 @@ export function sweepAllOf(rows: readonly ReviewRow[]): {
   };
 }
 
+/** The rows "Approve all" takes first, each half in the server's order. */
+export function approvableFirst(rows: readonly ReviewRow[]): ReviewRow[] {
+  const takes = (r: ReviewRow) => r.sweep && r.batchIds !== null;
+  return [...rows.filter(takes), ...rows.filter((r) => !takes(r))];
+}
+
 /**
  * What "Keep all" / "Allow all" over a set of rows approves: the rows the ONE
  * sweep rule takes (`sweep`, the session page's `sweepPlan` rule: everything

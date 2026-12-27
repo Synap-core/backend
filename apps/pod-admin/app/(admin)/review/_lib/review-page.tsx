@@ -37,6 +37,7 @@
  * (`review-rows.ts`).
  */
 
+import { keepPreviousData } from "@tanstack/react-query";
 import { useViewerId } from "../../../../lib/viewer-id";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -254,7 +255,13 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       proposalIds: unread,
       ...scope,
     },
-    { enabled: unread.length > 0, staleTime: 15_000 }
+    {
+      enabled: unread.length > 0,
+      staleTime: 15_000,
+      // The set changes as requests are decided: rows keep their verdict and
+      // their project while the next set is read.
+      placeholderData: keepPreviousData,
+    }
   );
   const pendingItems = useMemo(() => {
     const first = pending.data?.items ?? [];
