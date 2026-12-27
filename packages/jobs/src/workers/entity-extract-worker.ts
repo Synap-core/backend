@@ -10,7 +10,7 @@
  *   3. Filter items below the relevance threshold from the feed config.
  *   4. Create first-class Synap entities (bookmark) via EntityRepository.
  *   5. Post highlights to the user's proactive feed channel.
- *   6. Emit side-effects and events.
+ *   6. Keep what the run read on the subscription, and owe its fact.
  *
  * Queue name: "feed-source-items"
  * Registered by: feed-source-executor (send, fire-and-forget)
@@ -35,7 +35,7 @@ import {
   sourceConfigs,
 } from "@synap/database/schema";
 import { createLogger, ServiceUnavailableError } from "@synap-core/core";
-import { emitSideEffects, oweEvent } from "@synap/events";
+import { oweEvent } from "@synap/events";
 import { asDb, commitOwedWrite } from "../utils/owed-write.js";
 import { deterministicUuidV5 } from "../utils/deterministic-uuid.js";
 import { withRetry, FEED_RETRY_OPTIONS } from "@synap/shared-utils";
@@ -799,58 +799,42 @@ export async function handleEntityExtract(job: {
       );
     }
 
-    // 8. Emit side effects
+    // 8. What this run read, kept on its subscription, and the fact that says so.
     try {
-      await emitSideEffects({
-        subjectType: "feed",
-        action: "entity_extract",
-        subjectId: jobRunId,
-        userId,
-        workspaceId,
-        data: {
-          subscriptionId,
-          feedId,
-          itemsReceived: items.length,
-          itemsDeduped: result.itemsDeduped,
-          itemsClassified: result.itemsClassified,
-          itemsCreated: result.itemsCreated,
-          itemsFiltered: result.itemsFiltered,
-          durationMs: Date.now() - startTime,
-        },
+      const read = {
+        itemsReceived: items.length,
+        itemsDeduped: result.itemsDeduped,
+        itemsClassified: result.itemsClassified,
+        itemsCreated: result.itemsCreated,
+        itemsFiltered: result.itemsFiltered,
+        durationMs: Date.now() - startTime,
+      };
+      await commitOwedWrite(async (tx) => {
+        await tx
+          .update(sourceSubscriptions)
+          .set({
+            params: drizzleSql`COALESCE(${sourceSubscriptions.params}, '{}'::jsonb) || ${JSON.stringify({ lastRead: { runId: jobRunId, at: new Date().toISOString(), ...read } })}::jsonb`,
+            updatedAt: new Date(),
+          })
+          .where(eq(sourceSubscriptions.id, subscriptionId));
+        const owed = await oweEvent(tx, {
+          subjectType: "feed",
+          action: "entity_extract",
+          subjectId: jobRunId,
+          userId,
+          workspaceId,
+          data: { subscriptionId, feedId, ...read },
+          source: "system",
+          // A redelivered job is the same run.
+          dedupeKey: `feed.entity_extract:${jobRunId}`,
+          delivery: "full",
+        });
+        return { result: undefined, owed: [owed] };
       });
     } catch (err) {
-      logger.debug(
-        { err: err instanceof Error ? err.message : "unknown" },
-        "Side effects emission failed (non-fatal)"
-      );
-    }
-
-    // 9. Emit event
-    try {
-      await eventRepo.append({
-        id: randomUUID(),
-        version: "v1",
-        type: "feed.entity_extract.completed",
-        subjectType: "feed",
-        subjectId: jobRunId,
-        userId,
-        source: "system",
-        timestamp: new Date(),
-        data: {
-          subscriptionId,
-          feedId,
-          itemsReceived: items.length,
-          itemsDeduped: result.itemsDeduped,
-          itemsClassified: result.itemsClassified,
-          itemsCreated: result.itemsCreated,
-          itemsFiltered: result.itemsFiltered,
-          durationMs: Date.now() - startTime,
-        },
-      });
-    } catch (err) {
-      logger.debug(
-        { err: err instanceof Error ? err.message : "unknown" },
-        "Event append failed (non-fatal)"
+      logger.error(
+        { err, subscriptionId, runId: jobRunId },
+        "This feed run could not be recorded: its feed.entity_extract is lost"
       );
     }
 

@@ -37,7 +37,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 // The outbox itself: materialize-owed.pglite.test.ts.
 vi.mock("@synap/events", () => ({
-  emitSideEffects: vi.fn(async () => {}),
   oweEvent: vi.fn(async () => ({ id: "fact", at: new Date(), type: "t" })),
   dispatchOwed: vi.fn(async () => 0),
 }));

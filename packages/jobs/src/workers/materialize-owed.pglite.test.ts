@@ -72,7 +72,7 @@ const owed = () =>
     id: string;
     type: string;
     workspace_id: string;
-    payload: { subjectId: string; delivery: string };
+    payload: { subjectId: string; delivery: string; data: unknown };
   }>(`select id, type, workspace_id, payload from event_outbox`);
 const viewName = async () =>
   (await q<{ name: string }>(`select name from views where id = $1`, [VIEW]))[0]
@@ -159,6 +159,27 @@ describe("an approved write and its fact", () => {
     expect(await viewName()).toBe("By hand");
     expect(await owed()).toHaveLength(1);
     expect(h.logged).toHaveLength(1);
+  });
+
+  it("a command that ran is said once, its outcome kept on the request", async () => {
+    process.env.SYNAP_LOCAL_TERMINAL = "1";
+    await run("command/execute", randomUUID(), { command: "echo hello" });
+    const facts = await owed();
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({
+      type: "command.execute.completed",
+      payload: {
+        delivery: "full",
+        data: { command: "echo hello", exitCode: 0 },
+      },
+    });
+    const [request] = await q<{ data: Record<string, unknown> }>(
+      `select data from proposals where id = $1`,
+      [PROPOSAL]
+    );
+    expect(request!.data).toMatchObject({
+      commandOutcome: { exitCode: 0, stdoutPreview: "hello\n" },
+    });
   });
 
   it("a project member is owed for every reactor, never logged only", async () => {

@@ -5,7 +5,7 @@
  * delivered twice.
  *
  * Real: the worker, the create door, the owe, on PGlite. Stubbed: the
- * classifier (none configured), the event log, the fan-out, the delivery.
+ * classifier (none configured), the event log, the delivery.
  *
  * NEGATIVE CONTROL: owe on `db` after `commitOwedWrite` and "leaves no
  * record" fails; drop `dedupeKey` and the redelivery case fails.
@@ -40,7 +40,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/events")>();
   return {
     ...actual,
-    emitSideEffects: async () => undefined,
     oweEvent: async (...args: Parameters<typeof actual.oweEvent>) => {
       if (h.refuseOwe) throw new Error("outbox refused");
       return actual.oweEvent(...args);
@@ -66,15 +65,19 @@ const FEED = randomUUID();
 
 const q = async <T>(sql: string, params?: unknown[]) =>
   (await h.client!.query<T>(sql, params)).rows;
-const owed = () =>
+const owedOf = (type: string) =>
   q<{ type: string; payload: { subjectId: string; delivery: string } }>(
-    `select type, payload from event_outbox`
+    `select type, payload from event_outbox where type = $1`,
+    [type]
   );
+const owed = () => owedOf("feed.new_item.completed");
 const records = () => q<{ id: string }>(`select id from entities`);
 
+const RUN = randomUUID();
 const deliver = (...urls: string[]) =>
   handleEntityExtract({
     data: {
+      runId: RUN,
       subscriptionId: SUBSCRIPTION,
       feedId: FEED,
       userId: OWNER,
@@ -140,5 +143,24 @@ describe("a feed item's record and its fact", () => {
     await q(`update source_subscriptions set params = '{}'::jsonb`);
     await deliver("https://a.test/1");
     expect(await owed()).toHaveLength(1);
+  });
+
+  it("the run is said once, and what it read is kept on the subscription", async () => {
+    await deliver("https://a.test/1");
+    await q(`update source_subscriptions set params = '{}'::jsonb`);
+    await deliver("https://a.test/1");
+    const runs = await owedOf("feed.entity_extract.completed");
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.payload).toMatchObject({
+      subjectId: RUN,
+      delivery: "full",
+      data: { subscriptionId: SUBSCRIPTION, itemsReceived: 1 },
+    });
+    const [sub] = await q<{ params: Record<string, unknown> }>(
+      `select params from source_subscriptions`
+    );
+    expect(sub!.params).toMatchObject({
+      lastRead: { runId: RUN, itemsReceived: 1 },
+    });
   });
 });

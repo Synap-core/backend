@@ -29,6 +29,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       }),
     }),
   });
+  const update = () => ({ set: () => ({ where: async () => undefined }) });
   const found = { findFirst: async () => h.existing };
   return {
     ...actual,
@@ -36,7 +37,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: {
       ...(actual.db as object),
       insert,
-      transaction: (write: (tx: unknown) => unknown) => write({ insert }),
+      transaction: (write: (tx: unknown) => unknown) =>
+        write({ insert, update }),
       query: {
         proposals: { findFirst: async () => h.proposal },
         entities: found,
@@ -49,7 +51,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 // The outbox itself: materialize-owed.pglite.test.ts.
 vi.mock("@synap/events", () => ({
-  emitSideEffects: vi.fn(async () => {}),
   oweEvent: vi.fn(async () => ({ id: "fact", at: new Date(), type: "t" })),
   dispatchOwed: vi.fn(async () => 0),
 }));
@@ -59,7 +60,7 @@ import {
   ProfileKindTwinError,
   ProfileRepository,
 } from "@synap/database";
-import { emitSideEffects, oweEvent } from "@synap/events";
+import { oweEvent } from "@synap/events";
 import { handleMaterialize } from "../materializer.js";
 import {
   registerAppliedApprovalFailureRecorder,
@@ -68,10 +69,7 @@ import {
 
 const recorded = vi.fn(async (_input: AppliedApprovalFailureInput) => true);
 registerAppliedApprovalFailureRecorder(recorded);
-/** A command's log row: an outside act, with no write to owe it with. */
-const logged = vi
-  .spyOn(EventRepository.prototype, "append")
-  .mockResolvedValue({} as never);
+vi.spyOn(EventRepository.prototype, "append").mockResolvedValue({} as never);
 /** The facts owed with a write. */
 const completed = vi.mocked(oweEvent);
 const createKind = vi.spyOn(ProfileRepository.prototype, "create");
@@ -104,8 +102,6 @@ const run = (
 beforeEach(() => {
   recorded.mockClear();
   completed.mockClear();
-  logged.mockClear();
-  vi.mocked(emitSideEffects).mockClear();
   h.insert.mockReset();
   h.insert.mockResolvedValue(undefined);
   h.proposal = { id: "p-1", status: "approved", workspaceId: null };
@@ -157,7 +153,7 @@ describe("a write that will never happen", () => {
     process.env.SYNAP_LOCAL_TERMINAL = "0";
     await run("command/execute", { command: "true" });
     expect(recorded.mock.calls[0]![0].sentence).toMatch(/was not run/);
-    expect(logged).not.toHaveBeenCalled();
+    expect(completed).not.toHaveBeenCalled();
   });
 });
 
@@ -196,9 +192,7 @@ describe("a write that is done", () => {
   it("a command that ran and ended in an error did run", async () => {
     await run("command/execute", { command: "exit 3" });
     expect(recorded).not.toHaveBeenCalled();
-    // Said once: one log row, one fan-out.
-    expect(logged).toHaveBeenCalledTimes(1);
-    expect(emitSideEffects).toHaveBeenCalledTimes(1);
+    expect(completed).toHaveBeenCalledTimes(1);
   });
 
   it("a yes that is only noted has nothing to write", async () => {

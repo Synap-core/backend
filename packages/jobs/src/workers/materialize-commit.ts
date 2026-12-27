@@ -33,20 +33,22 @@ export interface ApprovedRequest {
  * Make one write in the transaction that owes its fact. `write` builds its
  * repositories on `tx` and passes `echo` to those that log their row. It
  * returns the id of what it wrote when that is not the request's subject, and
- * `false` when there was nothing to write: then nothing is owed.
+ * `false` when there was nothing to write: then nothing is owed. `data`: what
+ * the fact says, when it is not the request itself (a command's outcome).
  */
 export type CommitApproved = (
   write: (
     tx: ReturnType<typeof asDb>,
     echo: EchoReceipt
-  ) => Promise<string | false | void>
+  ) => Promise<string | false | void>,
+  data?: Record<string, unknown>
 ) => Promise<void>;
 
 /** An earlier delivery of this job already made the write. */
 class AlreadyMadeError extends Error {}
 
 export function commitApprovedOf(request: ApprovedRequest): CommitApproved {
-  return async (write) => {
+  return async (write, data = request.data) => {
     try {
       await commitOwedWrite(async (tx) => {
         const echo = {
@@ -61,8 +63,8 @@ export function commitApprovedOf(request: ApprovedRequest): CommitApproved {
         const owed = await oweApproved(
           tx,
           typeof written === "string"
-            ? { ...request, subjectId: written }
-            : request,
+            ? { ...request, data, subjectId: written }
+            : { ...request, data },
           echo
         );
         if (owed.duplicate) throw new AlreadyMadeError();
@@ -130,6 +132,14 @@ function oweApproved(
             : action === "update"
               ? "update"
               : "delete",
+        delivery: "full",
+      });
+    case "command":
+      return oweEvent(tx, {
+        ...fact,
+        workspaceId,
+        subjectType: "command",
+        action: "execute",
         delivery: "full",
       });
     case "link":

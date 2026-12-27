@@ -23,7 +23,6 @@ import {
   applyApprovedStatusMove,
   lifecycleSlugOf,
 } from "../utils/lifecycle-move.js";
-import { randomUUID } from "node:crypto";
 import { execFileSync } from "child_process";
 import { realpathSync, existsSync } from "fs";
 import { resolve as resolvePath } from "path";
@@ -42,6 +41,7 @@ import {
   db as sharedDb,
   eventRepository,
   createHtmlPage,
+  drizzleSql,
   and,
   eq,
   storedVersionValues,
@@ -74,7 +74,6 @@ import {
   commandPolicyRefusal,
   isPodShellAllowed,
 } from "@synap/governance-policy";
-import { emitSideEffects } from "@synap/events";
 import { isRelationDependencyType } from "@synap-core/types/connections";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import { commitApprovedOf, type CommitApproved } from "./materialize-commit.js";
@@ -322,10 +321,10 @@ export async function handleMaterialize(job: MaterializeJob): Promise<void> {
         break;
       case "command":
         await materializeCommand(
+          commit,
           action,
           subjectId,
           userId,
-          workspaceId,
           data,
           correlationId
         );
@@ -1433,10 +1432,10 @@ function validateWorkingDir(dir: string | undefined): string {
  * Re-applies the same security controls as the original REST endpoint.
  */
 async function materializeCommand(
+  commit: CommitApproved,
   action: string,
   subjectId: string,
   userId: string,
-  workspaceId: string | undefined,
   data: Record<string, unknown>,
   correlationId?: string
 ): Promise<void> {
@@ -1511,9 +1510,9 @@ async function materializeCommand(
     "Approved command executed"
   );
 
-  // A record of an outside act: there is no write to owe it with, so it is
-  // logged and fanned out after the run. BEST-EFFORT: the command has ALREADY
-  // executed, and a throw would make pg-boss run it again.
+  // The outcome is kept on the request the person approved, with the fact that
+  // says so. BEST-EFFORT: the command has ALREADY executed, and a throw would
+  // make pg-boss run it again.
   const ran = {
     command,
     workingDir,
@@ -1524,36 +1523,19 @@ async function materializeCommand(
     stdoutPreview: redactSecrets(stdout).slice(0, 500),
     approvedExecution: true,
   };
-  const failed = (err: unknown) => {
+  try {
+    await commit(async (tx) => {
+      await tx
+        .update(proposals)
+        .set({
+          data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ commandOutcome: { exitCode, stdoutPreview: ran.stdoutPreview, ranAt: new Date().toISOString() } })}::jsonb`,
+        })
+        .where(eq(proposals.id, data.sourceProposalId as string));
+    }, ran);
+  } catch (err) {
     logger.error(
       { err, subjectId, correlationId },
-      "Command event failed (command already executed; not retrying)"
+      "Command outcome not recorded (command already executed; not retrying)"
     );
-    return null;
-  };
-  const logged = await eventRepository
-    .append({
-      id: randomUUID(),
-      version: "v1",
-      type: "command.execute.completed",
-      subjectType: "command",
-      subjectId,
-      data: ran,
-      userId,
-      workspaceId,
-      source: "system",
-      timestamp: new Date(),
-      correlationId,
-      metadata: {},
-    })
-    .catch(failed);
-  await emitSideEffects({
-    subjectType: "command",
-    action: "execute",
-    subjectId,
-    userId,
-    workspaceId,
-    data: ran,
-    eventId: logged?.id ?? null,
-  }).catch(failed);
+  }
 }
