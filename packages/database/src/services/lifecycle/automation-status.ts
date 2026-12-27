@@ -7,7 +7,9 @@
  *
  * A schedule fires only from its slot's Wait, so a moved cron automation's
  * Wait is re-synced here, in the move's own transaction: every door arms on
- * the way to active and disarms on the way out.
+ * the way to active and disarms on the way out. A restarted schedule waits for
+ * its NEXT slot: one that passed while it was off is dropped, never run late
+ * because someone switched it back on.
  */
 import { and, eq, inArray, is, SQL, sql as drizzleSql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
@@ -68,6 +70,13 @@ function movedMetadata(input: SetAutomationStatusInput): SQL {
     : unmarked;
 }
 
+/**
+ * The slot a move to active keeps: none when it passed while the row was off
+ * (the re-sync then plans the next one). A row already active keeps an overdue
+ * slot: that one is late because the POD was off, and still runs once.
+ */
+const RESTARTED_SLOT = drizzleSql<Date | null>`case when ${automations.status} <> 'active' and ${automations.nextRunAt} <= now() then null else ${automations.nextRunAt} end`;
+
 /** A row the move wrote. */
 export interface MovedAutomation {
   id: string;
@@ -95,6 +104,7 @@ export async function setAutomationStatus(
       .update(automations)
       .set({
         updatedAt: new Date(),
+        ...(input.to === "active" ? { nextRunAt: RESTARTED_SLOT } : {}),
         ...input.set,
         metadata: movedMetadata(input),
         status: input.to,

@@ -81,6 +81,12 @@ vi.mock("@synap/database", (importOriginal) =>
     personsOfOwners: async () => new Map(),
     podWideAutomationAnswersTo: () => ({}),
     db: {
+      // The run door opens the run, its claim and its job in one transaction.
+      transaction: async function (
+        fn: (tx: unknown) => Promise<unknown>
+      ): Promise<unknown> {
+        return fn(this);
+      },
       query: {
         focusSessions: { findFirst: () => Promise.resolve(null) },
         links: { findMany: () => Promise.resolve([]) },

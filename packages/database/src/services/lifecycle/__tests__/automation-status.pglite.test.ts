@@ -211,6 +211,39 @@ describe("setAutomationStatus — a schedule's Wait follows the move", () => {
     ]);
   });
 
+  const slotOf = async (id: string) =>
+    (
+      await pg.query<{ next_run_at: Date }>(
+        `SELECT next_run_at FROM automations WHERE id = $1`,
+        [id]
+      )
+    ).rows[0]!.next_run_at;
+  const PASSED = "2026-01-05T09:00:00.000Z";
+
+  it.each(["paused", "error", "archived", "draft"] as const)(
+    "restarted from %s after its slot passed, waits for the next one",
+    async (from) => {
+      const id = await schedule(from, PASSED);
+      expect(
+        await setAutomationStatus(db, { id, from, to: "active" })
+      ).toHaveLength(1);
+      const next = await slotOf(id);
+      expect(next.getTime()).toBeGreaterThan(Date.now());
+      expect((await waitsOf(id)).map((w) => w.slot)).toEqual([
+        next.toISOString(),
+      ]);
+    }
+  );
+
+  it("said active again while it runs, keeps the slot the pod missed", async () => {
+    const id = await schedule("active", PASSED);
+    expect(
+      await setAutomationStatus(db, { id, from: "active", to: "active" })
+    ).toHaveLength(1);
+    expect((await slotOf(id)).toISOString()).toBe(PASSED);
+    expect((await waitsOf(id)).map((w) => w.slot)).toEqual([PASSED]);
+  });
+
   it.each(["paused", "error", "archived"] as const)(
     "leaves no Wait to fire after a move to %s",
     async (to) => {

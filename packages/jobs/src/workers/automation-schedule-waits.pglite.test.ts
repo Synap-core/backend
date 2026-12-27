@@ -482,6 +482,17 @@ describe("the schedule coverage pass", () => {
     expect(await waitsOf(paused)).toEqual([]);
   });
 
+  it("a slot missed while the pod was off runs once, late, and the next is planned from now", async () => {
+    const id = await cronAutomation();
+    await coverScheduleWaits();
+    const [late] = await waitsOf(id);
+    expect(await fireDue(late!.id)).toBe("fired");
+
+    expect(await runsOf(id)).toHaveLength(1);
+    expect(startsSent()).toHaveLength(1);
+    expect((await nextRunAtOf(id)).getTime()).toBeGreaterThan(Date.now());
+  });
+
   it("does not read or touch an automation that already waits on its slot", async () => {
     const waiting = await cronAutomation();
     const waitId = await armSlot(waiting);
