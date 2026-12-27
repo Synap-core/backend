@@ -9,10 +9,7 @@ import { safeCodeHostReturnTo } from "@synap-core/types/service-marks";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { userPreferences } from "@synap/database/schema";
-import {
-  parseRecipe,
-  type PageRecipe,
-} from "@synap-core/markdown-core/made-page";
+import { parseRecipe } from "@synap-core/markdown-core/made-page";
 import {
   ReviewPreferencesSchema,
   UpdatePreferencesInputSchema,
@@ -33,6 +30,11 @@ import {
   readConsoleView,
   writeShowOperations,
 } from "../services/preferences/console-view.js";
+import {
+  editPageTemplates,
+  PAGE_TEMPLATES_MAX,
+  readPageTemplates,
+} from "../services/preferences/page-templates.js";
 import type { Context } from "../context.js";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import {
@@ -149,56 +151,6 @@ const includeDocuments = z.boolean().optional();
 const DocumentPagePreferencesSchema = z.object({
   width: z.number().int().min(480).max(4096).nullable(),
 });
-
-/** A recipe the person kept from the Page panel ("Save as my template"). */
-export interface SavedPageTemplate {
-  id: string;
-  name: string;
-  recipe: PageRecipe;
-}
-
-const PAGE_TEMPLATES_MAX = 24;
-
-/** The kept templates; one whose recipe no longer reads is left out. */
-function pageTemplatesOf(uiPreferences: unknown): SavedPageTemplate[] {
-  const raw = (uiPreferences as { pageTemplates?: unknown } | null | undefined)
-    ?.pageTemplates;
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((row: Partial<SavedPageTemplate> | null) => {
-    const parsed = parseRecipe(row?.recipe);
-    return parsed.ok &&
-      typeof row?.id === "string" &&
-      typeof row.name === "string"
-      ? [{ id: row.id, name: row.name, recipe: parsed.recipe }]
-      : [];
-  });
-}
-
-/** Read the person's kept templates, edit them, save them: one row lock. */
-async function editPageTemplates(
-  db: Context["db"],
-  userId: string,
-  edit: (templates: SavedPageTemplate[]) => SavedPageTemplate[]
-): Promise<{ templates: SavedPageTemplate[] }> {
-  return db.transaction(async (tx) => {
-    await tx.insert(userPreferences).values({ userId }).onConflictDoNothing();
-    const [row] = await tx
-      .select({ ui: userPreferences.uiPreferences })
-      .from(userPreferences)
-      .where(eq(userPreferences.userId, userId))
-      .for("update");
-    const templates = edit(pageTemplatesOf(row?.ui));
-    const nextUi = {
-      ...((row?.ui as Record<string, unknown> | undefined) ?? {}),
-      pageTemplates: templates,
-    };
-    await tx
-      .update(userPreferences)
-      .set({ uiPreferences: nextUi, updatedAt: new Date() })
-      .where(eq(userPreferences.userId, userId));
-    return { templates };
-  });
-}
 
 /**
  * A code-host refusal as a TRPCError that keeps its code: `reasonCode` is the
@@ -893,13 +845,9 @@ export const preferencesRouter = router({
    * on a recipe, offered in the Page panel beside the built-in ones. Theirs
    * only, never shared.
    */
-  pageTemplates: protectedProcedure.query(async ({ ctx }) => {
-    const row = await ctx.db.query.userPreferences.findFirst({
-      where: eq(userPreferences.userId, ctx.userId),
-      columns: { uiPreferences: true },
-    });
-    return { templates: pageTemplatesOf(row?.uiPreferences) };
-  }),
+  pageTemplates: protectedProcedure.query(async ({ ctx }) => ({
+    templates: await readPageTemplates(ctx.userId),
+  })),
 
   /** Keep a recipe under a name; the same name in the same type replaces it. */
   savePageTemplate: protectedProcedure
@@ -919,7 +867,7 @@ export const preferencesRouter = router({
         throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
       }
       const { recipe } = parsed;
-      return editPageTemplates(ctx.db, ctx.userId, (templates) => {
+      return editPageTemplates(ctx.userId, (templates) => {
         const others = templates.filter(
           (t) => t.name !== input.name || t.recipe.type !== recipe.type
         );
@@ -936,7 +884,7 @@ export const preferencesRouter = router({
   removePageTemplate: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(({ ctx, input }) =>
-      editPageTemplates(ctx.db, ctx.userId, (templates) =>
+      editPageTemplates(ctx.userId, (templates) =>
         templates.filter((t) => t.id !== input.id)
       )
     ),
