@@ -36,6 +36,7 @@ import {
   entityIdentitySignals,
   inArray,
   not,
+  profileSlugScopeCondition,
   registerIdentitySignals,
   membershipHolderIds,
   entities,
@@ -700,7 +701,12 @@ async function visibleCodeHolders(
   owner: string
 ) {
   if (values.length === 0) return [];
-  return (database as Awaited<ReturnType<typeof getDb>>)
+  const reader = database as Awaited<ReturnType<typeof getDb>>;
+  // The record may have changed kind since its code was written.
+  const ofKind = await profileSlugScopeCondition(reader, kind, {
+    userId: owner,
+  });
+  return reader
     .select({
       entityId: entityIdentitySignals.entityId,
       value: entityIdentitySignals.signalValue,
@@ -714,7 +720,7 @@ async function visibleCodeHolders(
         eq(entityIdentitySignals.signalType, "external_id"),
         inArray(entityIdentitySignals.signalValue, [...values]),
         isNull(entities.deletedAt),
-        eq(entities.type, kind),
+        ofKind,
         accessScopeWhere({
           workspaceIdColumn: entities.workspaceId,
           entityIdColumn: entities.id,
