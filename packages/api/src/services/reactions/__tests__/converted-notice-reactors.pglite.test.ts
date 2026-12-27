@@ -125,6 +125,7 @@ import { db, runWithNamedSession } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { MAX_REACTION_DEPTH } from "@synap/jobs/utils/reactions.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { whileWritesFail } from "../../../__tests__/while-writes-fail.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const migration = (name: string) =>
@@ -436,6 +437,12 @@ describe("converted reactors: one outcome, however often delivered", () => {
     await q(
       `update links set state = 'released', release_reason = $2, released_at = now() where from_id = $1`,
       [waiting, DELIVERED_REASON.session]
+    );
+    expect(await notices("session.unblocked", waiting)).toBe(0);
+    // RED when the unblock's per-session catch only logs: the job resolves,
+    // and nobody is ever told.
+    await whileWritesFail(h.client, "notifications", () =>
+      expect(handleReactions(job)).rejects.toThrow()
     );
     expect(await notices("session.unblocked", waiting)).toBe(0);
     expect((await handleReactions(job)).applied).toBe(1);

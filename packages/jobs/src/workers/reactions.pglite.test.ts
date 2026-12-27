@@ -63,6 +63,7 @@ import { historyWaitFactDoor } from "@synap/database/testing/fact-doors";
 import {
   REACTION_FACT_DEDUP_SECONDS,
   REACTIONS_QUEUE,
+  REACTIONS_RETRY,
   RECEIPT_REACTIONS_DELAY_S,
   handleReactions,
   queueReceiptReactions,
@@ -532,6 +533,150 @@ describe("the guards, end to end (a stubbed effect plans on purpose)", () => {
         ["b", "conflict"],
       ])
     );
+  });
+
+  /**
+   * RED when `handleReactions` hands the whole `log` to
+   * `recordReactionOutcomes` on a retry: the refusal is logged at each try.
+   */
+  it("one rule failing on every try: the others' skip is logged once, each failure counted, and the last try still fails", async () => {
+    registerReactionSource({
+      id: "test",
+      subjectTypes: ["playbook_run"],
+      list: async () => [rule("refuses"), rule("fails", { order: 2 })],
+    });
+    stub(
+      async (_t, r) => [
+        target(r.id, "shipped"),
+        ...(r.id === "refuses" ? [target("other", "shipped")] : []),
+      ],
+      {
+        async apply(w, ctx) {
+          if (ctx.reaction.id === "fails") throw new Error("database is down");
+          return { status: "refused", detail: `not ${w.target.subjectId}` };
+        },
+      }
+    );
+    const t = await park(await run(await session([])));
+    const data = { transitionId: t.transitionId };
+    const { retryLimit } = REACTIONS_RETRY;
+    for (let retryCount = 0; retryCount <= retryLimit; retryCount++) {
+      await expect(
+        handleReactions(data, { retryCount, retryLimit })
+      ).rejects.toThrow("database is down");
+    }
+    const log = await logOf(t.transitionId);
+    // Two targets, two refusals: one row each, not one per try.
+    expect(
+      log
+        .filter((l) => l.data.code === "refused")
+        .map((l) => l.data.target)
+        .sort()
+    ).toEqual(["entity:other", "entity:refuses"]);
+    expect(log.filter((l) => l.data.code === "failed")).toHaveLength(
+      retryLimit + 1
+    );
+  });
+
+  /**
+   * RED for the person when `overtakenByAPerson` answers false; RED for the
+   * others when it takes any later move as a person's.
+   */
+  it.each([
+    ["a person", "human", null, null, 0],
+    ["a person's approval of an agent's move", "agent", "u1", null, 0],
+    ["an agent", "agent", null, null, 1],
+    ["the system", "system", null, null, 1],
+    ["a rule acting in the person's name", "human", null, { by: "rule" }, 1],
+  ])(
+    "what the plan reads was set after the fact by %s",
+    async (_who, actorKind, approvedBy, cause, applied) => {
+      registerReactionSource({
+        id: "test",
+        subjectTypes: ["playbook_run"],
+        list: async () => [rule("moves")],
+      });
+      const thing = randomUUID();
+      const effect = stub(async () => [target(thing, "shipped")]);
+      const move = (to: string, when: string) =>
+        q(
+          `insert into lifecycle_transition_outbox (transition_id, transition, created_at)
+           values ($1, $2::jsonb, now() + $3::interval)`,
+          [
+            randomUUID(),
+            JSON.stringify({
+              subjectType: "entity",
+              subjectId: thing,
+              to,
+              actorKind,
+              ...(approvedBy ? { approvedBy } : {}),
+              ...(cause ? { cause } : {}),
+            }),
+            when,
+          ]
+        );
+      const t = await park(await run(await session([])));
+      // Before the fact, or to another status than the plan reads: no matter.
+      await move("open", "-1 hour");
+      await move("shelved", "1 minute");
+      const data = { transitionId: t.transitionId };
+      expect((await handleReactions(data)).applied).toBe(1);
+
+      await move("open", "1 minute");
+      const later = await handleReactions(data);
+      expect(later.applied).toBe(applied);
+      expect(effect.applied).toHaveLength(1 + applied);
+      if (!applied) {
+        // Final: logged, the job does not fail.
+        expect((await logOf(t.transitionId)).at(-1)!.data).toMatchObject({
+          code: "moved_meanwhile",
+          detail: "a person set it to open after this happened",
+        });
+      }
+    }
+  );
+
+  /** RED when the plan loop has no catch: the second rule never acts. */
+  it("a rule whose plan throws stops only itself: the others act once, and its retry acts", async () => {
+    registerReactionSource({
+      id: "test",
+      subjectTypes: ["playbook_run"],
+      list: async () => [rule("breaks"), rule("works", { order: 2 })],
+    });
+    let down = true;
+    const done = new Set<string>();
+    stub(
+      async (_t, r) => {
+        if (r.id === "breaks" && down) throw new Error("database is down");
+        return [target(r.id, "shipped")];
+      },
+      {
+        async apply(w) {
+          const id = w.target.subjectId;
+          if (done.has(id)) return { status: "unchanged" };
+          done.add(id);
+          return { status: "applied", transitionIds: [] };
+        },
+      }
+    );
+    const t = await park(await run(await session([])));
+    const data = { transitionId: t.transitionId };
+    await expect(
+      handleReactions(data, { retryCount: 0, retryLimit: 9 })
+    ).rejects.toThrow("database is down");
+    expect([...done]).toEqual(["works"]);
+
+    down = false;
+    const again = await handleReactions(data, { retryCount: 1, retryLimit: 9 });
+    expect(again.applied).toBe(1);
+    expect([...done]).toEqual(["works", "breaks"]);
+    expect(
+      (await logOf(t.transitionId)).map((l) => [l.subject_id, l.data.code])
+    ).toEqual([
+      ["breaks", "failed"],
+      ["works", "applied"],
+      ["breaks", "applied"],
+    ]);
   });
 
   it("D3: a move into done is PROPOSED; an effect that cannot propose skips it, logged", async () => {

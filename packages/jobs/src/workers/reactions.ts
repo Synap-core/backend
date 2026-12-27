@@ -44,8 +44,10 @@ import {
   eventOutbox,
   events,
   lifecycleTransitionOutbox,
+  personSetSince,
   proposals,
   recordReactionOutcomes,
+  withoutLoggedSkips,
   type ReactionLogEntry,
 } from "@synap/database";
 import { getBoss, registerReactor, type Reactor } from "@synap/events";
@@ -62,6 +64,7 @@ import {
   someDeclaredRuleHears,
   factReactionMatches,
   isReactableFactType,
+  isPlannedMove,
   isReactionFact,
   listReactions,
   reactionMatches,
@@ -83,6 +86,19 @@ import {
 const logger = createLogger({ module: "reactions" });
 
 export const REACTIONS_QUEUE = "reactions";
+
+/**
+ * The queue's own retry policy (`createAllQueues`), so a rule outlives an
+ * outage as long as the outbox that sent it does (12 tries over an hour).
+ * pg-boss 10.4.2 (`src/plans.js`, `failJobs`) waits between `retryDelay * 2^n`
+ * and twice that after try n (from 0): 5-10 s, 10-20 s, ... 21-43 min. Ten
+ * tries over 43 to 85 minutes; the last one's failure leaves the job `failed`.
+ */
+export const REACTIONS_RETRY = {
+  retryLimit: 9,
+  retryDelay: 5,
+  retryBackoff: true,
+} as const;
 
 /**
  * The dedup window of a move's job (`singletonSeconds`). On this
@@ -117,12 +133,21 @@ export interface ReactionsJobResult {
   skipped: number;
 }
 
+/** What happened, and when its row was written (the database's clock). */
+interface HeardTrigger {
+  t: ReactionTrigger;
+  at: string;
+}
+
 /** The move, read off the transition log by its id. */
 async function readTransition(
   transitionId: string
-): Promise<AnyTransitionPayload | null> {
+): Promise<HeardTrigger | null> {
   const [row] = await db
-    .select({ transition: lifecycleTransitionOutbox.transition })
+    .select({
+      transition: lifecycleTransitionOutbox.transition,
+      createdAt: lifecycleTransitionOutbox.createdAt,
+    })
     .from(lifecycleTransitionOutbox)
     .where(eq(lifecycleTransitionOutbox.transitionId, transitionId))
     .limit(1);
@@ -132,13 +157,15 @@ async function readTransition(
       ? JSON.parse(row.transition)
       : row.transition
   ) as AnyTransitionPayload;
-  return t && typeof t.to === "string" ? t : null;
+  return t && typeof t.to === "string"
+    ? { t, at: new Date(row.createdAt).toISOString() }
+    : null;
 }
 
 /** A receipt born `auto_approved`, read as the move it stands for. */
 async function readBornReceipt(
   proposalId: string
-): Promise<AnyTransitionPayload | null> {
+): Promise<HeardTrigger | null> {
   const [row] = await db
     .select({
       id: proposals.id,
@@ -156,7 +183,8 @@ async function readBornReceipt(
     .from(proposals)
     .where(eq(proposals.id, proposalId))
     .limit(1);
-  return row ? bornReceiptTransition(row) : null;
+  const t = row ? bornReceiptTransition(row) : null;
+  return t ? { t, at: t.recordedAt } : null;
 }
 
 /**
@@ -166,7 +194,7 @@ async function readBornReceipt(
  * either is gone, when it was never delivered, or when its type is not one
  * a rule may listen to (`isReactableFactType`).
  */
-async function readFact(eventId: string): Promise<ReactionFact | null> {
+async function readFact(eventId: string): Promise<HeardTrigger | null> {
   const [owed] = await db
     .select({
       createdAt: eventOutbox.createdAt,
@@ -206,7 +234,8 @@ async function readFact(eventId: string): Promise<ReactionFact | null> {
     .where(and(eq(events.id, eventId), eq(events.timestamp, owed.createdAt)))
     .limit(1);
   if (!row || row.type !== owed.type) return null;
-  return {
+  const occurredAt = new Date(row.timestamp).toISOString();
+  const t: ReactionFact = {
     kind: "fact",
     transitionId: eventId,
     type: row.type,
@@ -216,7 +245,7 @@ async function readFact(eventId: string): Promise<ReactionFact | null> {
     workspaceId: row.workspaceId ?? null,
     sessionId: row.sessionId ?? null,
     agentUserId: row.agentUserId ?? null,
-    occurredAt: new Date(row.timestamp).toISOString(),
+    occurredAt,
     ...(owed.cause ? { cause: owed.cause } : {}),
     // The owed data over the row's: a door that logged the fact's row itself
     // may spell its keys another way, and the queue gate read the owed ones.
@@ -225,6 +254,7 @@ async function readFact(eventId: string): Promise<ReactionFact | null> {
       ...owed.payload.data,
     },
   };
+  return { t, at: occurredAt };
 }
 
 const subjectOf = (t: ReactionTrigger) => `${t.subjectType}:${t.subjectId}`;
@@ -268,6 +298,24 @@ function logEntry(
   };
 }
 
+/**
+ * A PERSON'S LATER MOVE WINS. The job may run long after its fact (an hour of
+ * retries), and its plan reads the target as it stands now: when a person set
+ * what the plan read after the fact happened, the rule is overtaken, for good.
+ * An agent's or the system's later move is no such word: the plan acts on it.
+ */
+async function overtakenByAPerson(
+  since: string,
+  write: PlannedWrite
+): Promise<boolean> {
+  if (!isPlannedMove(write) || write.expectedFrom === null) return false;
+  return personSetSince(db, {
+    ...write.target,
+    value: write.expectedFrom,
+    since,
+  });
+}
+
 /** Apply (or propose) one decided write; never throws for a refusal. */
 async function applyOne(
   t: ReactionTrigger,
@@ -296,7 +344,8 @@ async function applyOne(
  * A failed write throws after the others ran and were logged, so pg-boss
  * retries it; a write that already landed is then `unchanged` (its
  * compare-and-set no longer matches, or the act's own key holds), so a retry
- * never moves or sends anything twice. `attempt`: which try this is, as
+ * never moves or sends anything twice, and a skip an earlier try logged is
+ * not logged again. `attempt`: which try this is, as
  * pg-boss counts it (the worker passes its job's metadata); an effect that
  * must act on its LAST try reads it (`ReactionEffectContext.attempt`).
  */
@@ -305,14 +354,15 @@ export async function handleReactions(
   attempt?: ReactionJobAttempt
 ): Promise<ReactionsJobResult> {
   const result: ReactionsJobResult = { applied: 0, proposed: 0, skipped: 0 };
-  const t: ReactionTrigger | null = data.eventId
+  const heard: HeardTrigger | null = data.eventId
     ? await readFact(data.eventId)
     : data.bornProposalId
       ? await readBornReceipt(data.bornProposalId)
       : data.transitionId
         ? await readTransition(data.transitionId)
         : null;
-  if (!t) return result;
+  if (!heard) return result;
+  const { t } = heard;
   const all = await listReactions();
   const matching = all.filter((r) =>
     isReactionFact(t) ? factReactionMatches(r, t) : reactionMatches(r, t)
@@ -324,51 +374,69 @@ export async function handleReactions(
     reaction: ReactionDeclaration;
     writes: PlannedWrite[];
   }> = [];
+  /** A rule with nothing planned: said once per move. */
+  const unplanned = (
+    reaction: ReactionDeclaration,
+    code: "effect_unavailable" | "failed",
+    detail: string
+  ) =>
+    log.push({
+      reactionId: reaction.id,
+      outcome: "skipped",
+      code,
+      reason: reactionReason(code, null),
+      detail,
+      userId: t.userId,
+      sourceTransitionId: t.transitionId,
+      source: subjectOf(t),
+      target: null,
+      to: null,
+      chainId: t.cause?.chainId ?? t.transitionId,
+      depth: (t.cause?.depth ?? 0) + 1,
+      workspaceId: t.workspaceId ?? null,
+    });
+  // One rule's failure is its own: the others act, then the job fails so the
+  // failed one is tried again (what already acted finds nothing to do).
+  let failure: unknown = null;
   for (const reaction of matching) {
     const effect = reactionEffectOf(reaction.do.effect);
     if (!effect) {
-      // Nothing can be planned without its door: said once per move.
-      log.push({
-        reactionId: reaction.id,
-        outcome: "skipped",
-        code: "effect_unavailable",
-        reason: reactionReason("effect_unavailable", null),
-        detail: `effect ${reaction.do.effect} not registered`,
-        userId: t.userId,
-        sourceTransitionId: t.transitionId,
-        source: subjectOf(t),
-        target: null,
-        to: null,
-        chainId: t.cause?.chainId ?? t.transitionId,
-        depth: (t.cause?.depth ?? 0) + 1,
-        workspaceId: t.workspaceId ?? null,
+      // Nothing can be planned without its door.
+      unplanned(
+        reaction,
+        "effect_unavailable",
+        `effect ${reaction.do.effect} not registered`
+      );
+      continue;
+    }
+    if (isReactionFact(t) && !effect.planFact) {
+      // A move's effect reads a move's statuses: a fact has none.
+      unplanned(
+        reaction,
+        "effect_unavailable",
+        `effect ${reaction.do.effect} does not act on a fact`
+      );
+      continue;
+    }
+    try {
+      planned.push({
+        reaction,
+        writes: isReactionFact(t)
+          ? await effect.planFact!(t, reaction)
+          : await effect.plan(t, reaction),
       });
-      continue;
+    } catch (err) {
+      failure = err;
+      unplanned(
+        reaction,
+        "failed",
+        err instanceof Error ? err.message : String(err)
+      );
+      logger.warn(
+        { err, reactionId: reaction.id, transitionId: t.transitionId },
+        "reaction could not be planned — the job is retried"
+      );
     }
-    if (isReactionFact(t)) {
-      if (!effect.planFact) {
-        // A move's effect reads a move's statuses: a fact has none.
-        log.push({
-          reactionId: reaction.id,
-          outcome: "skipped",
-          code: "effect_unavailable",
-          reason: reactionReason("effect_unavailable", null),
-          detail: `effect ${reaction.do.effect} does not act on a fact`,
-          userId: t.userId,
-          sourceTransitionId: t.transitionId,
-          source: subjectOf(t),
-          target: null,
-          to: null,
-          chainId: t.cause?.chainId ?? t.transitionId,
-          depth: (t.cause?.depth ?? 0) + 1,
-          workspaceId: t.workspaceId ?? null,
-        });
-        continue;
-      }
-      planned.push({ reaction, writes: await effect.planFact(t, reaction) });
-      continue;
-    }
-    planned.push({ reaction, writes: await effect.plan(t, reaction) });
   }
 
   // Only a reaction's cause names a rule; an automation's names none here.
@@ -384,10 +452,14 @@ export async function handleReactions(
     log.push(logEntry(t, s, "skipped", s.code, s.reason, s.detail));
   }
 
-  let failure: unknown = null;
   for (const d of decided) {
     try {
-      const out = await applyOne(t, d, attempt);
+      const out = (await overtakenByAPerson(heard.at, d.write))
+        ? {
+            status: "moved_meanwhile" as const,
+            detail: `a person set it to ${d.write.expectedFrom} after this happened`,
+          }
+        : await applyOne(t, d, attempt);
       switch (out.status) {
         case "applied":
           result.applied++;
@@ -467,7 +539,12 @@ export async function handleReactions(
   }
   result.skipped = log.filter((l) => l.outcome === "skipped").length;
   try {
-    await recordReactionOutcomes(db, log);
+    await recordReactionOutcomes(
+      db,
+      attempt && attempt.retryCount > 0
+        ? await withoutLoggedSkips(db, t.transitionId, log)
+        : log
+    );
   } catch (err) {
     // The log is history: a failed append never undoes or repeats a move.
     logger.warn(

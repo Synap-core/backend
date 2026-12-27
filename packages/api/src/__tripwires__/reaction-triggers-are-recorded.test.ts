@@ -8,7 +8,8 @@
  *   - some door OWES it (the reactions job is queued on the owed fact's id);
  *   - no door ALSO sends it through `emitSideEffects` / `recordDomainMutation`,
  *     whose writes would never reach the rule;
- *   - every `where` key is written by a door that owes it.
+ *   - every `where` key is declared in its payload schema, with those values,
+ *     and written by a door that owes it.
  *
  * Neighbours, not repeated here: `emitted-types-catalogued` checks the other
  * direction (every emitted type is catalogued, with a matching reach) and
@@ -20,7 +21,7 @@
  *     constants), or a `<subject>.${x}.completed` template with the verb. A
  *     site built from variables is missed, and reads as "nothing records it";
  *   - a `where` key is matched as `key:` near the owe, not as part of its
- *     `data`, and its VALUES are not checked;
+ *     `data`; the values a door writes are not checked;
  *   - MOVE triggers: their subject type and filters are typed, and whether a
  *     door owes the transition is not checked here;
  *   - declared rules (a relation's roll-up): they are data, not source.
@@ -30,6 +31,11 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
 import { OperationalEventTypes } from "@synap/events/event-types";
+import {
+  factPayloadJsonSchema,
+  TrackUpdatedPayload,
+  type FactPayloadSchema,
+} from "@synap-core/types/fact-catalog";
 import { BUILT_IN_REACTIONS, isFactWhen } from "@synap/jobs/utils/reactions.js";
 
 const BACKEND_ROOT = join(import.meta.dirname, "../../../..");
@@ -145,12 +151,35 @@ function oldDoorSites(
   return out;
 }
 
-type Catalog = ReadonlyArray<{ type: string; class: string; reach: string }>;
+type Catalog = ReadonlyArray<{
+  type: string;
+  class: string;
+  reach: string;
+  payload: FactPayloadSchema;
+}>;
 const CATALOG = Object.values(OperationalEventTypes) as unknown as Catalog;
 
 interface Trigger {
   type: string;
-  where: string[];
+  where: Readonly<Record<string, readonly string[]>>;
+}
+
+/** What the payload schema says of a filter: null when it allows it. */
+function undeclared(
+  payload: FactPayloadSchema,
+  key: string,
+  values: readonly string[]
+): string | null {
+  const properties = (factPayloadJsonSchema(payload).properties ??
+    {}) as Record<string, { enum?: unknown[] }>;
+  const declared = properties[key];
+  if (!declared) return `\`where.${key}\` is not declared in its payload`;
+  const never = values.filter(
+    (v) => declared.enum && !declared.enum.includes(v)
+  );
+  return never.length > 0
+    ? `\`where.${key}\` is never ${never.join(", ")}`
+    : null;
 }
 
 /** Why a rule listening to this would never (or only partly) fire. */
@@ -170,12 +199,15 @@ function problems(
   const old = oldDoorSites(t.type, sources, constants).map(
     (f) => `${f} sends it through the old door, which no rule hears`
   );
-  const missing = t.where
+  const loose = Object.entries(t.where).flatMap(
+    ([key, values]) => undeclared(entry.payload, key, values) ?? []
+  );
+  const missing = Object.keys(t.where)
     .filter(
       (key) => !sites.some((s) => new RegExp(`\\b${key}\\s*:`).test(s.near))
     )
     .map((key) => `\`where.${key}\` is written by no door that owes it`);
-  return [...old, ...missing];
+  return [...old, ...loose, ...missing];
 }
 
 const TRIGGERS = BUILT_IN_REACTIONS.flatMap((r) => {
@@ -184,7 +216,7 @@ const TRIGGERS = BUILT_IN_REACTIONS.flatMap((r) => {
   return w.type.map((type) => ({
     rule: r.id,
     type,
-    where: Object.keys(w.where ?? {}),
+    where: w.where ?? {},
   }));
 });
 
@@ -207,31 +239,39 @@ describe("a built-in rule only listens to facts that are really recorded", () =>
   });
 
   it("refuses each way of being deaf (synthetic)", () => {
+    const payload = TrackUpdatedPayload;
     const catalog: Catalog = [
       { type: "thing.made.completed", class: "fact", reach: "fan-out" },
       { type: "thing.lost.completed", class: "fact", reach: "fan-out" },
       { type: "thing.seen.completed", class: "fact", reach: "log" },
       { type: "thing.tick.completed", class: "signal", reach: "fan-out" },
-    ];
+    ].map((e) => ({ ...e, payload }));
     const constants = new Map([["thing", ["THING"]]]);
     const sources: Sources = new Map([
       [
         "a.ts",
-        'oweEvent(tx, { subjectType: THING, action: "made", data: { kind: 1 } });',
+        'oweEvent(tx, { subjectType: THING, action: "made", data: { recounted: "open" } });',
       ],
       [
         "b.ts",
         'emitSideEffects({ subjectType: "thing", action: "made", data: {} });\nemitSideEffects({ subjectType: "thing", action: "lost" });',
       ],
     ]);
-    const of = (type: string, where: string[] = []) =>
+    const of = (type: string, where: Trigger["where"] = {}) =>
       problems({ type, where }, catalog, sources, constants);
     expect(of("thing.gone.completed")).toEqual(["not in the fact catalog"]);
     expect(of("thing.seen.completed")[0]).toContain("logged only");
     expect(of("thing.tick.completed")[0]).toContain("projection signal");
     expect(of("thing.lost.completed")[0]).toContain("no door owes it");
-    expect(of("thing.made.completed", ["kind", "colour"])).toEqual([
+    expect(
+      of("thing.made.completed", {
+        recounted: ["open", "shut"],
+        colour: ["red"],
+      })
+    ).toEqual([
       "b.ts sends it through the old door, which no rule hears",
+      "`where.recounted` is never shut",
+      "`where.colour` is not declared in its payload",
       "`where.colour` is written by no door that owes it",
     ]);
   });

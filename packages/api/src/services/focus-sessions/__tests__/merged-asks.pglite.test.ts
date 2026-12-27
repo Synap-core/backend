@@ -161,6 +161,7 @@ vi.mock("../provide-ref.js", () => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { whileWritesFail } from "../../../__tests__/while-writes-fail.js";
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
@@ -268,6 +269,14 @@ async function deliver(): Promise<string[]> {
   }
 }
 
+/** The moves the doors owed, taken off the outbox to deliver by hand. */
+const owedMoves = async (): Promise<AnyTransitionPayload[]> =>
+  (
+    await q<{ transition: AnyTransitionPayload }>(
+      `delete from lifecycle_transition_outbox returning transition`
+    )
+  ).rows.map((r) => r.transition);
+
 const handOver = (sessionId: string) =>
   answerSessionSlot({
     sessionId,
@@ -337,6 +346,41 @@ describe("the person did it: every merged ask is settled by it", () => {
     expect(h.wakes).toHaveLength(3);
   });
 
+  it("the same moves delivered twice settle each merged ask once", async () => {
+    const first = await session([connect()]);
+    const a = await session([connect("gmail", mergedInto(first))]);
+    const b = await session([connect("gmail", mergedInto(first))]);
+    await handOver(first);
+    const moves = await owedMoves();
+    for (const move of moves) await react(move);
+    const settled = [await slotOf(a), await slotOf(b)];
+    expect(settled.map((s) => s.answer?.value?.type)).toEqual([
+      "provide",
+      "provide",
+    ]);
+    for (const move of moves) expect(await react(move)).toEqual([]);
+    expect([await slotOf(a), await slotOf(b)]).toEqual(settled);
+    expect((await wokenSessions()).sort()).toEqual([first, a, b].sort());
+  });
+
+  it("failed on the second ask, the retry settles only that one", async () => {
+    const first = await session([connect()]);
+    const a = await session([connect("gmail", mergedInto(first))]);
+    const b = await session([connect("gmail", mergedInto(first))]);
+    await handOver(first);
+    const [move] = await owedMoves();
+    await whileWritesFail(
+      h.client,
+      "focus_sessions",
+      () => expect(react(move!)).rejects.toThrow(),
+      `new.id = '${b}'`
+    );
+    expect((await slotOf(b)).retiredReason).toBe("merged");
+    expect(await react(move!)).toEqual(["applied"]);
+    expect((await slotOf(b)).answer?.value?.type).toBe("provide");
+    expect((await wokenSessions()).sort()).toEqual([first, a, b].sort());
+  });
+
   it("“I did this” on an act settles the merged acts as done", async () => {
     const first = await session([act("dns:token")]);
     const a = await session([act("dns:token", mergedInto(first))]);
@@ -392,6 +436,30 @@ describe("the first ask ended undone: the next one is the card", () => {
     await handOver(a);
     await deliver();
     expect((await slotOf(b)).answer?.value?.type).toBe("provide");
+  });
+
+  it("failed halfway, the retry still leaves ONE card, the oldest", async () => {
+    const first = await session([connect()]);
+    const a = await session([connect("gmail", mergedInto(first))]);
+    const b = await session([connect("gmail", mergedInto(first))]);
+    const c = await session([connect("gmail", mergedInto(first))]);
+    await refuse(first);
+    const [move] = await owedMoves();
+    await whileWritesFail(
+      h.client,
+      "focus_sessions",
+      () => expect(react(move!)).rejects.toThrow(),
+      `new.id = '${c}'`
+    );
+    expect(await react(move!)).toEqual(["applied"]);
+    expect(await react(move!)).toEqual([]);
+    expect(isCard(await slotOf(a))).toBe(true);
+    for (const id of [b, c]) {
+      expect(await slotOf(id)).toMatchObject({
+        retiredReason: "merged",
+        mergedInto: { sessionId: a, key: KEY },
+      });
+    }
   });
 
   it("withdrawn: a merged ask is the card", async () => {

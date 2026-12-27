@@ -149,6 +149,7 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { whileWritesFail } from "../../../__tests__/while-writes-fail.js";
 import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import { advanceSessionStage } from "../advance-stage.js";
 import { moveStatus } from "../../lifecycle/move-status.js";
@@ -293,6 +294,11 @@ const movesOf = async (id: string) =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // The unique claim of an act once per fact (0531; the DDL emits no index).
+  await h.client!.exec(
+    `create unique index write_receipts_claim_uq
+       on write_receipts (principal, door, key, request_hash)`
+  );
   await q(
     `insert into users (id, name, email, user_type) values ($1, 'Founder', 'f@x', 'human')`,
     [USER]
@@ -688,6 +694,47 @@ describe("approval signal 1 is ONE built-in reaction: the doors owe the slot's m
     expect(await causesOf(post)).toEqual([REACH]);
   });
 
+  /** A run whose merged pull request reaches "Scripted". */
+  async function mergedRun() {
+    const post = await seedPost("Briefed");
+    const session = await runOn(post, "merged", [prSlot()], MERGE_STAGES);
+    await satisfyPullRequestByMerge({
+      sessionId: session.id,
+      userId: USER,
+      pr: parsePullRequestRef(PR_URL)!,
+    });
+    return { post, session };
+  }
+
+  it("delivered again after a person moved it back, the status stays theirs", async () => {
+    const { post, session } = await mergedRun();
+    expect(await react(session.id)).toMatchObject({ applied: 1 });
+    const back = await moveStatus({
+      entityId: post,
+      to: "Briefed",
+      actor: { kind: "human", userId: USER },
+    });
+    expect(back.status).toBe("moved");
+    expect(await react(session.id)).toMatchObject({ applied: 0, proposed: 0 });
+    expect(await statusOf(post)).toBe("Briefed");
+    expect((await movesOf(post)).map(([to]) => to)).toEqual([
+      "Scripted",
+      "Briefed",
+    ]);
+  });
+
+  /** RED when `writeSubjectStatusValue` answers `failed` for any error. */
+  it("a write that failed fails the job, is tried again by the retry, and lands once", async () => {
+    const { post, session } = await mergedRun();
+    await whileWritesFail(h.client, "entities", () =>
+      expect(react(session.id)).rejects.toThrow()
+    );
+    expect(await statusOf(post)).toBe("Briefed");
+    expect(await react(session.id)).toMatchObject({ applied: 1 });
+    expect(await react(session.id)).toMatchObject({ applied: 0 });
+    expect(await movesOf(post)).toEqual([["Scripted", session.id]]);
+  });
+
   it("a humanOnly status: written as the PERSON whose attestation approved the work", async () => {
     const post = await seedPost("In Draft");
     const session = await runOn(
@@ -748,6 +795,16 @@ describe("approval signal 1 is ONE built-in reaction: the doors owe the slot's m
     await satisfyClaimsByEvidence({ sessionId: session.id, userId: USER });
     expect(await react(session.id)).toMatchObject({ applied: 0, proposed: 1 });
     expect(await statusOf(post)).toBe("In Draft");
+    // Rejected, then the move is delivered again: it is not asked twice.
+    await q(`update proposals set status = 'rejected' where target_id = $1`, [
+      post,
+    ]);
+    expect(await react(session.id)).toMatchObject({ applied: 0, proposed: 0 });
+    const { rows } = await q<{ status: string }>(
+      `select status from proposals where target_id = $1`,
+      [post]
+    );
+    expect(rows).toEqual([{ status: "rejected" }]);
   });
 
   it("NEGATIVE: a stage still owed another output reaches nothing", async () => {
