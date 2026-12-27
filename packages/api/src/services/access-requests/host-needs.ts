@@ -82,13 +82,10 @@ export function grantsWithNeeds(
         out[same] = { ...g, permissions: [...g.permissions, p] };
         continue;
       }
-      const at = bounds(need, [p]);
-      out.push({
-        permissions: at.permissions,
-        ...(at.workspaceIds ? { workspaceIds: at.workspaceIds } : {}),
-        ...(at.projectIds ? { projectIds: at.projectIds } : {}),
-        ...(at.entityIds ? { entityIds: at.entityIds } : {}),
-      });
+      const { permissions, ...pins } = bounds(need, [p]);
+      // An axis that is not narrowed is left off the grant, not written null.
+      const named = Object.entries(pins).filter(([, ids]) => ids);
+      out.push({ permissions, ...Object.fromEntries(named) });
     }
   }
   return out;
