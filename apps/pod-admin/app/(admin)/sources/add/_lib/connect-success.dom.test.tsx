@@ -21,6 +21,8 @@ const h = vi.hoisted(() => ({
   reads: {} as Record<string, unknown>,
   pushed: [] as string[],
   refetched: [] as string[],
+  applied: [] as Array<{ path: string; input: unknown }>,
+  mutations: {} as Record<string, unknown>,
 }));
 
 vi.mock("../../../../../lib/trpc", () => {
@@ -40,6 +42,18 @@ vi.mock("../../../../../lib/trpc", () => {
               refetch: async () => void h.refetched.push(path),
             };
           };
+        if (key === "useMutation")
+          return () => ({
+            isPending: false,
+            mutateAsync: async (input: unknown) => {
+              h.applied.push({ path, input });
+              const out = h.mutations[path];
+              if (out instanceof Error) throw out;
+              return typeof out === "function"
+                ? (out as (i: unknown) => unknown)(input)
+                : out;
+            },
+          });
         return node(path ? `${path}.${key}` : key);
       },
     });
@@ -89,6 +103,8 @@ function reset() {
   h.reads = {};
   h.pushed = [];
   h.refetched = [];
+  h.applied = [];
+  h.mutations = {};
 }
 afterEach(() => {
   act(() => root?.unmount());
@@ -265,5 +281,286 @@ describe("the other states", () => {
     )!;
     act(() => again.click());
     expect(h.pushed).toEqual(["/sources/add?step=service&service=gmail&add=1"]);
+  });
+});
+
+// ─── Setup offers ───────────────────────────────────────────────────
+
+const ID1 = "11111111-1111-4111-8111-111111111111";
+const ID2 = "22222222-2222-4222-8222-222222222222";
+const offer = (over: Record<string, unknown>) => ({
+  kind: "automation",
+  id: ID1,
+  name: "Offer one",
+  description: "Does a thing",
+  level: "in_pod_off",
+  readOnly: true,
+  why: { type: "verb", value: "x" },
+  ...over,
+});
+const OFFERS = "connectors.setupOffers";
+const APPLY = "connectors.applySetupOffers";
+const level = (offers: unknown[]) => ({ ok: true, offers });
+const read = (inPod: unknown, catalog: unknown) => ({
+  data: { tool: { verbs: [], capabilityKeys: [] }, inPod, catalog },
+});
+const text = (el: Element) => el.textContent ?? "";
+const button = (label: string) =>
+  [...host.querySelectorAll("button")].find((b) => text(b).includes(label));
+const settle = () => act(async () => {});
+
+describe("setup offers", () => {
+  it("draws each offer with its switch ON, and the primary reads Turn on N", () => {
+    h.reads[OFFERS] = read(
+      level([offer({}), offer({ id: ID2, name: "Offer two", readOnly: false })]),
+      level([
+        offer({
+          kind: "package",
+          id: undefined,
+          slug: "pkg-a",
+          name: "Package A",
+          readOnly: false,
+          level: "installable",
+        }),
+      ])
+    );
+    open("gmail");
+    const rows = [...host.querySelectorAll("[data-offer]")];
+    expect(rows.map((r) => r.getAttribute("data-offer"))).toEqual([
+      `automation:${ID1}`,
+      `automation:${ID2}`,
+      "package:pkg-a",
+    ]);
+    const switches = [...host.querySelectorAll<HTMLInputElement>("input")];
+    expect(switches).toHaveLength(3);
+    expect(switches.every((i) => i.checked)).toBe(true);
+    expect(button("Turn on 3")).toBeDefined();
+    expect(button("Done")).toBeUndefined();
+    // ONE filled button: the primary alone.
+    expect(host.querySelectorAll("button[data-primary], button.bg-primary").length).toBeLessThanOrEqual(1);
+  });
+
+  it("a read-only offer says it runs by itself; a writing one asks first", () => {
+    h.reads[OFFERS] = read(
+      level([offer({}), offer({ id: ID2, name: "Offer two", readOnly: false })]),
+      level([])
+    );
+    open("gmail");
+    const [ro, rw] = [...host.querySelectorAll("[data-offer]")];
+    expect(ro!.querySelector("[data-runs-by-itself]")).not.toBeNull();
+    expect(ro!.querySelector("[data-asks-first]")).toBeNull();
+    expect(ro!.querySelector("button[data-runs-by-itself]")).toBeNull();
+    expect(rw!.querySelector("[data-asks-first]")).not.toBeNull();
+  });
+
+  it("the Asks you first mark changes ONE offer to Runs by itself, and back", () => {
+    h.reads[OFFERS] = read(
+      level([offer({ readOnly: false }), offer({ id: ID2, readOnly: false })]),
+      level([])
+    );
+    open("gmail");
+    const first = () => host.querySelectorAll("[data-offer]")[0]!;
+    act(() => first().querySelector<HTMLElement>("[data-asks-first]")!.click());
+    expect(first().querySelector("[data-asks-first]")).toBeNull();
+    expect(first().querySelector("button[data-runs-by-itself]")).not.toBeNull();
+    expect(
+      host.querySelectorAll("[data-offer]")[1]!.querySelector("[data-asks-first]")
+    ).not.toBeNull();
+    act(() =>
+      first().querySelector<HTMLElement>("button[data-runs-by-itself]")!.click()
+    );
+    expect(first().querySelector("[data-asks-first]")).not.toBeNull();
+  });
+
+  it("caps at three with Show all N, group-free, in-pod before catalog", () => {
+    h.reads[OFFERS] = read(
+      level([offer({ id: ID1 }), offer({ id: ID2 })]),
+      level([
+        offer({ kind: "package", id: undefined, slug: "p1", readOnly: false }),
+        offer({ kind: "package", id: undefined, slug: "p2", readOnly: false }),
+      ])
+    );
+    open("gmail");
+    expect(host.querySelectorAll("[data-offer]")).toHaveLength(3);
+    act(() => button("Show all 4")!.click());
+    expect(host.querySelectorAll("[data-offer]")).toHaveLength(4);
+    expect(host.querySelectorAll("[data-offer]")[3]!.getAttribute("data-offer")).toBe(
+      "package:p2"
+    );
+  });
+
+  it("switching every offer off falls back to the step's own Done", () => {
+    h.reads[OFFERS] = read(level([offer({})]), level([]));
+    open("gmail");
+    act(() => host.querySelector<HTMLInputElement>("input")!.click());
+    expect(button("Turn on")).toBeUndefined();
+    act(() => button("Done")!.click());
+    expect(h.pushed).toEqual(["/sources/service/gmail"]);
+    expect(h.applied).toEqual([]);
+  });
+
+  it("Turn on sends writes only for an offer that writes, and the person's choice", async () => {
+    h.reads[OFFERS] = read(
+      level([offer({}), offer({ id: ID2, name: "Offer two", readOnly: false })]),
+      level([
+        offer({
+          kind: "package",
+          id: undefined,
+          slug: "pkg-a",
+          name: "Package A",
+          readOnly: false,
+        }),
+      ])
+    );
+    h.mutations[APPLY] = { results: [] };
+    open("gmail");
+    // Offer two: let it run by itself. The package stays on ask first.
+    const two = host.querySelectorAll("[data-offer]")[1]!;
+    act(() => two.querySelector<HTMLElement>("[data-asks-first]")!.click());
+    await act(async () => button("Turn on 3")!.click());
+    expect(h.applied).toEqual([
+      {
+        path: APPLY,
+        input: {
+          provider: "gmail",
+          offers: [
+            { kind: "automation", id: ID1 },
+            { kind: "automation", id: ID2, writes: "auto" },
+            { kind: "package", slug: "pkg-a", writes: "ask_first" },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("a switched-off offer is not sent", async () => {
+    h.reads[OFFERS] = read(
+      level([offer({}), offer({ id: ID2, name: "Offer two" })]),
+      level([])
+    );
+    h.mutations[APPLY] = { results: [{ status: "applied" }] };
+    open("gmail");
+    act(() => host.querySelector<HTMLInputElement>("input")!.click());
+    await act(async () => button("Turn on 1")!.click());
+    expect(
+      (h.applied[0]!.input as { offers: unknown[] }).offers
+    ).toEqual([{ kind: "automation", id: ID2 }]);
+  });
+
+  it("each row shows its own result: applied, waiting for your yes, failed with a retry", async () => {
+    h.reads[OFFERS] = read(
+      level([
+        offer({}),
+        offer({ id: ID2, name: "Offer two", readOnly: false }),
+      ]),
+      level([
+        offer({
+          kind: "package",
+          id: undefined,
+          slug: "pkg-a",
+          name: "Package A",
+          readOnly: false,
+        }),
+      ])
+    );
+    h.mutations[APPLY] = {
+      results: [
+        { status: "applied" },
+        { status: "proposed", proposalId: "p-9" },
+        { status: "failed", reason: "The catalog is unreachable." },
+      ],
+    };
+    open("gmail");
+    await act(async () => button("Turn on 3")!.click());
+    const marks = [...host.querySelectorAll("[data-offer-result]")];
+    expect(marks.map((m) => m.getAttribute("data-offer-result"))).toEqual([
+      "applied",
+      "proposed",
+      "failed",
+    ]);
+    expect(text(marks[1]!)).toBe("Waiting for your yes");
+    expect(text(marks[2]!)).toContain("The catalog is unreachable.");
+    // The step's normal end: Done, no second Turn on.
+    expect(button("Turn on")).toBeUndefined();
+    expect(button("Done")).toBeDefined();
+    // Retry sends THAT offer alone.
+    h.mutations[APPLY] = { results: [{ status: "applied" }] };
+    await act(async () => marks[2]!.querySelector("button")!.click());
+    expect(h.applied[1]!.input).toEqual({
+      provider: "gmail",
+      offers: [{ kind: "package", slug: "pkg-a", writes: "ask_first" }],
+    });
+    expect(
+      [...host.querySelectorAll("[data-offer-result]")].map((m) =>
+        m.getAttribute("data-offer-result")
+      )
+    ).toEqual(["applied", "proposed", "applied"]);
+  });
+
+  it("a request that did not go through says so, with a retry, and keeps Turn on", async () => {
+    h.reads[OFFERS] = read(level([offer({})]), level([]));
+    h.mutations[APPLY] = new Error("network");
+    open("gmail");
+    await act(async () => button("Turn on 1")!.click());
+    await settle();
+    expect(host.textContent).toContain("Switching on didn’t go through");
+    expect(host.querySelector("[data-offer-result]")).toBeNull();
+    expect(button("Turn on 1")).toBeDefined();
+  });
+
+  it("inPod failed: the error is said AND the catalog offers still show", () => {
+    h.reads[OFFERS] = read(
+      { ok: false, reason: "boom" },
+      level([
+        offer({ kind: "package", id: undefined, slug: "pkg-a", readOnly: false }),
+      ])
+    );
+    open("gmail");
+    expect(host.textContent).toContain("Your own setups");
+    expect(host.textContent).toContain("couldn’t be read");
+    expect(host.querySelectorAll("[data-offer]")).toHaveLength(1);
+    const retry = button("Try again")!;
+    act(() => retry.click());
+    expect(h.refetched).toContain(OFFERS);
+  });
+
+  it("catalog failed: the error is said AND the in-pod offers still show", () => {
+    h.reads[OFFERS] = read(level([offer({})]), { ok: false, reason: "boom" });
+    open("gmail");
+    expect(host.textContent).toContain("The catalog’s setups couldn’t be read");
+    expect(host.querySelectorAll("[data-offer]")).toHaveLength(1);
+  });
+
+  it("a failed read is an error row, never drawn as no offers", () => {
+    h.reads[OFFERS] = { error: new Error("down") };
+    open("gmail");
+    expect(host.textContent).toContain("What else could be switched on");
+    expect(host.querySelector("[data-setup-offers]")).not.toBeNull();
+    expect(button("Done")).toBeDefined();
+  });
+
+  it("no offers at all: the section is omitted, with no empty shell", () => {
+    h.reads[OFFERS] = read(level([]), level([]));
+    open("gmail");
+    expect(host.querySelector("[data-setup-offers]")).toBeNull();
+    expect(host.textContent).not.toContain("Also ready");
+    expect(button("Done")).toBeDefined();
+  });
+
+  it("only unmatchable catalog rows: omitted too, no noise", () => {
+    h.reads[OFFERS] = read(level([]), { ok: true, offers: [], unmatchable: 4 });
+    open("gmail");
+    expect(host.querySelector("[data-setup-offers]")).toBeNull();
+  });
+
+  it("a tool the pod has not seen (NOT_FOUND) omits the section", () => {
+    h.reads[OFFERS] = {
+      error: Object.assign(new Error("Tool not found"), {
+        data: { code: "NOT_FOUND" },
+      }),
+    };
+    open("gmail");
+    expect(host.querySelector("[data-setup-offers]")).toBeNull();
+    expect(host.textContent).not.toContain("couldn’t be read");
   });
 });
