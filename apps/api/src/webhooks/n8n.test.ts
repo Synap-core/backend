@@ -5,6 +5,9 @@
  * answer and fanned out from the stored row; an item it could not store
  * answers 500 so n8n retries. It used to answer 200 even when the queue was
  * down, with the item living only inside the job.
+ *
+ * NEGATIVE CONTROL: drop `if (!member)` in the door and the outsider test
+ * stores an item.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -14,12 +17,30 @@ const h = vi.hoisted(() => ({
   failStore: false,
   /** delivery ids already stored (a resend). */
   seen: new Set<string>(),
+  /** People the pod knows, and the spaces each is a member of. */
+  members: new Map<string, string[]>(),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
   const { databaseMock } = await import("@synap/database/testing");
   return databaseMock(importOriginal, {
-    db: {},
+    db: {
+      query: {
+        users: {
+          findFirst: async (query: { where: { val: string } }) =>
+            h.members.has(query.where.val)
+              ? { id: query.where.val }
+              : undefined,
+        },
+      },
+    },
+    eq: (_col: unknown, val: string) => ({ val }),
+    getWorkspaceMembership: async (
+      _db: unknown,
+      workspaceId: string,
+      userId: string
+    ) =>
+      h.members.get(userId)?.includes(workspaceId) ? { role: "editor" } : null,
     recordInboundDelivery: async (
       _db: unknown,
       input: Record<string, unknown>
@@ -35,6 +56,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", () => ({
   N8N_INBOX_SOURCE: "n8n",
+  inboundFailureText: (err: unknown) => String(err),
   dispatchInboundDelivery: async (id: string) => {
     h.dispatched.push(id);
     return true;
@@ -45,6 +67,7 @@ import { n8nWebhookRouter } from "./n8n.js";
 
 const SECRET = "n8n-test-secret";
 const WS = "33333333-3333-4333-8333-333333333333";
+const WS2 = "44444444-4444-4444-8444-444444444444";
 
 beforeEach(() => {
   process.env.N8N_WEBHOOK_SECRET = SECRET;
@@ -52,6 +75,7 @@ beforeEach(() => {
   h.dispatched = [];
   h.failStore = false;
   h.seen.clear();
+  h.members = new Map([["user-1", [WS, WS2]]]);
 });
 
 const item = (externalId: string) => ({
@@ -64,13 +88,13 @@ const item = (externalId: string) => ({
   data: { from: "a@example.com" },
 });
 
-function post(items: unknown[], workspaceId = WS) {
+function post(items: unknown[], workspaceId = WS, userId = "user-1") {
   return n8nWebhookRouter.request("/inbox", {
     method: "POST",
     headers: {
       "content-type": "application/json",
       "X-Webhook-Secret": SECRET,
-      "X-User-Id": "user-1",
+      "X-User-Id": userId,
       "X-Workspace-Id": workspaceId,
     },
     body: JSON.stringify({ items }),
@@ -111,7 +135,6 @@ describe("POST /webhooks/n8n/inbox", () => {
   });
 
   it("fires the same item posted to two spaces in both", async () => {
-    const WS2 = "44444444-4444-4444-8444-444444444444";
     const a = await post([item("m1")], WS);
     const b = await post([item("m1")], WS2);
     expect(a.status).toBe(200);
@@ -126,6 +149,18 @@ describe("POST /webhooks/n8n/inbox", () => {
     expect(res.status).toBe(400);
     expect(h.stored).toHaveLength(1);
     expect(h.dispatched).toHaveLength(1);
+  });
+
+  it("refuses a person the pod does not know, and one who is not a member, storing nothing", async () => {
+    h.members.set("outsider", []);
+    const unknown = await post([item("m1")], WS, "nobody");
+    const outsider = await post([item("m1")], WS, "outsider");
+    expect(unknown.status).toBe(403);
+    expect(outsider.status).toBe(403);
+    // The same answer, so it does not say which accounts exist.
+    expect(await outsider.json()).toEqual(await unknown.json());
+    expect(h.stored).toEqual([]);
+    expect(h.dispatched).toEqual([]);
   });
 
   it("refuses a workspace header that is not a UUID", async () => {

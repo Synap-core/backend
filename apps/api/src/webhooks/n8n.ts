@@ -8,8 +8,18 @@
 import { timingSafeEqual } from "crypto";
 import { Hono } from "hono";
 import { createLogger } from "@synap-core/core";
-import { db, recordInboundDelivery } from "@synap/database";
-import { dispatchInboundDelivery, N8N_INBOX_SOURCE } from "@synap/events";
+import {
+  db,
+  eq,
+  getWorkspaceMembership,
+  recordInboundDelivery,
+  users,
+} from "@synap/database";
+import {
+  dispatchInboundDelivery,
+  inboundFailureText,
+  N8N_INBOX_SOURCE,
+} from "@synap/events";
 import { z } from "zod";
 
 const logger = createLogger({ module: "n8n-webhooks" });
@@ -66,7 +76,8 @@ const InboxItemSchema = z.object({
  * and the sweeper delivers it. This door used to answer 200 even when the
  * queue was down, with the item living only inside the job.
  *
- * Answers: 500 when an item could not be stored (n8n retries; an item already
+ * Answers: 403 when the named person is not a member of the named space;
+ * 500 when an item could not be stored (n8n retries; an item already
  * stored is recognised by `provider:account:externalId` and stored once);
  * else 400 when an item was invalid (the valid ones are stored); else 200.
  */
@@ -79,6 +90,29 @@ n8nWebhookRouter.post("/inbox", webhookAuth, async (c) => {
     return c.json({ error: "X-Workspace-Id header required" }, 400);
   if (!z.string().uuid().safeParse(workspaceId).success) {
     return c.json({ error: "X-Workspace-Id must be a UUID" }, 400);
+  }
+  // The headers only CLAIM a person and a space: the shared secret says the
+  // caller is n8n, not whose data it holds. So the person must exist and be a
+  // member of the space. One answer for both, so it names no account.
+  let member: boolean;
+  try {
+    const person = await db.query.users.findFirst({
+      where: eq(users.id, userId),
+      columns: { id: true },
+    });
+    member =
+      person != null &&
+      (await getWorkspaceMembership(db, workspaceId, userId)) != null;
+  } catch (error) {
+    logger.error(
+      { error: inboundFailureText(error) },
+      "N8N inbox: membership could not be read"
+    );
+    return c.json({ error: "Membership could not be checked" }, 500);
+  }
+  if (!member) {
+    logger.warn({ workspaceId }, "N8N inbox: not a member of the space");
+    return c.json({ error: "Forbidden" }, 403);
   }
 
   let body: unknown;
@@ -132,13 +166,11 @@ n8nWebhookRouter.post("/inbox", webhookAuth, async (c) => {
       }
     } catch (error) {
       logger.error(
-        { err: error, externalId: validated.externalId },
+        { error: inboundFailureText(error), externalId: validated.externalId },
         "N8N inbox item not stored"
       );
       results.notStored++;
-      results.errors.push(
-        error instanceof Error ? error.message : "store failed"
-      );
+      results.errors.push("store failed");
     }
   }
 
