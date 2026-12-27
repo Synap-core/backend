@@ -66,7 +66,7 @@ const REPO = path.resolve(__dirname, "../../../..");
  * (`apps/api/src/webhooks/intelligence.ts:72`, and the n8n inbox door's, now
  * fanned out from its stored row by `packages/events/src/inbound-delivery.ts`
  * `n8nInboxItemSideEffect`, 0500) and `user`'s
- * only producer is `apps/api/src/webhooks/kratos.ts:67`. `inbox_item` was
+ * only producer is `packages/api/src/utils/kratos-sync.ts`. `inbox_item` was
  * reported as the "second unproducible trigger" on the strength of such a scan;
  * it is not, and the n8n item passes a workspace, so it genuinely reaches the
  * matcher. Do not narrow this walk back to one root, and do not "fix"

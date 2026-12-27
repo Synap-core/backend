@@ -23,7 +23,6 @@ import {
   syncUserFromKratos,
 } from "@synap/api";
 import { createLogger } from "@synap-core/core";
-import { fanOutSideEffects } from "@synap/events";
 import { eq, getDb, TrustedIssuerService } from "@synap/database";
 import { users } from "@synap/database/schema";
 import {
@@ -61,16 +60,7 @@ kratosWebhookRouter.route(
   "/",
   createKratosIdentitySyncRouter({
     secret: () => process.env.KRATOS_WEBHOOK_SECRET,
-    syncUser: async (identityId) => {
-      await syncUserFromKratos(identityId);
-    },
-    emitUpdated: (identityId) =>
-      fanOutSideEffects({
-        subjectType: "user",
-        action: "updated",
-        subjectId: identityId,
-        userId: identityId,
-      }),
+    syncUser: syncUserFromKratos,
   })
 );
 
