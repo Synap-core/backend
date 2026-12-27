@@ -122,14 +122,8 @@ channel), `notification` (a notification row), `external` (a bound Discord,
 Telegram or other messaging channel, with `provider` and `channelRef`), and
 `suppress` (drop the signal).
 
-Two entry points share the preferences and defaults:
-
-- `routeSignal()` (`packages/api/src/utils/delivery-router.ts`) for
-  Intelligence Service and automation output. When the signal is
-  agent-initiated, external delivery goes through the external-send capability
-  gate. A caller may pass `externalOverride` to target a specific external
-  channel.
-- `routeProactiveMessage()` (`packages/jobs/src/utils/proactive-post.ts`) for
-  cron workers. Jobs cannot import the API package, so external delivery is
-  delegated to `routeSignal` through `registerSignalRouter`, which the API
-  registers at boot.
+The entry point is `routeSignal()`
+(`packages/api/src/utils/delivery-router.ts`). When the signal is
+agent-initiated, external delivery goes through the external-send capability
+gate. A caller may pass `externalOverride` to target a specific external
+channel.

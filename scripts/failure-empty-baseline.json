@@ -25,7 +25,6 @@
     "packages/hub-rest-client/src/setup.ts": 1,
     "packages/intelligence-client/src/intelligence-hub-client.ts": 4,
     "packages/jobs/src/utils/post-run-summary.ts": 1,
-    "packages/jobs/src/utils/proactive-post.ts": 1,
     "packages/jobs/src/workers/capability-template-sync.ts": 1,
     "packages/jobs/src/workers/cp-project-sync.ts": 1,
     "packages/jobs/src/workers/crm-daily-digest.ts": 1,
