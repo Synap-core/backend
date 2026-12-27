@@ -170,3 +170,16 @@ export const SOURCE_SUBSCRIPTION_STATUSES = [
 ] as const;
 export type SourceSubscriptionStatus =
   (typeof SOURCE_SUBSCRIPTION_STATUSES)[number];
+
+/**
+ * The keys of a subscription's `params` that its workers write (what was
+ * handled, what failed): never a caller's to set, and kept when a caller
+ * changes the rest. Shape and meaning: jobs `utils/feed-progress.ts`.
+ */
+export const SUBSCRIPTION_PROGRESS_KEYS = [
+  "seenUrls",
+  "pendingHighlights",
+  "failedAttempts",
+  "givenUpItems",
+  "fetchFailures",
+] as const;

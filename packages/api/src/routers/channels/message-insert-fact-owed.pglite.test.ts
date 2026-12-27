@@ -9,7 +9,9 @@
  *   - a new message writes the row AND exactly one owed fact, delivery "log",
  *     typed by its direction, its subject the channel;
  *   - an owe that fails rolls the message insert back (no row, no fact);
- *   - a replayed deterministic id (the onConflict no-op) owes nothing more.
+ *   - a replayed deterministic id (the onConflict no-op) owes nothing more;
+ *   - on a Discord-bound channel the egress row commits with the message: when
+ *     it cannot be written neither exists, and the replay writes both, once.
  *
  * Stubbed: the delivery after commit (the row stays owed, so it can be
  * read), by registering a door that wraps the real one.
@@ -228,5 +230,35 @@ describe("a channel message owes its fact with the insert (W-b)", () => {
     expect(replay.inserted).toBe(false);
     expect(await messageRows(ch)).toHaveLength(1);
     expect(await owed(ch)).toHaveLength(1);
+  });
+
+  it("a bound channel's outside copy commits with the message, once", async () => {
+    const ch = await channel();
+    await q(
+      `update channels set channel_type = 'external', external_source = 'discord',
+         external_id = $2, branch_purpose = 'team' where id = $1`,
+      [ch, `discord-${ch}`]
+    );
+    const egress = () =>
+      q(`select id from channel_egress where external_id = $1`, [
+        `discord-${ch}`,
+      ]);
+    const post = {
+      channelId: ch,
+      content: "mail",
+      userId: USER,
+      id: randomUUID(),
+    };
+
+    await q(`alter table channel_egress rename to channel_egress_down`);
+    await expect(insertChannelMessage(post)).rejects.toThrow();
+    await q(`alter table channel_egress_down rename to channel_egress`);
+    expect(await messageRows(ch)).toEqual([]);
+    expect(await owed(ch)).toEqual([]);
+
+    expect((await insertChannelMessage(post)).mirrored).toBe(true);
+    expect((await insertChannelMessage(post)).inserted).toBe(false);
+    expect(await messageRows(ch)).toHaveLength(1);
+    expect(await egress()).toHaveLength(1);
   });
 });

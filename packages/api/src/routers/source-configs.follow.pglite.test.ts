@@ -5,7 +5,8 @@
  * space, owned by the caller) and its first fetch is queued; one that fails
  * its test, or cannot be followed, leaves nothing behind (config, key,
  * subscription); a refused queue keeps the subscription and says so.
- * `sourceSubscriptions.create` goes through the same subscription door.
+ * `sourceSubscriptions.create` goes through the same subscription door, and an
+ * update never touches what the feed workers keep in `params`.
  *
  * Stubbed: the pod-admin probe, `fetch` (the feed), the queue (`getBoss`).
  */
@@ -274,5 +275,70 @@ describe("sourceSubscriptions.create shares the one subscription door", () => {
     await expect(
       subs(ADMIN).create({ feedId: randomUUID(), sourceConfigId: cfg.id })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});
+
+/**
+ * NEGATIVE CONTROL: set `params` to the caller's object in `update` and the
+ * first two cases fail; drop `callerParams` and the forged keys land.
+ */
+describe("a caller's params never touch the feed workers' own keys", () => {
+  const subs = sourceSubscriptionsRouter.createCaller(ctxOf(ADMIN));
+  const progress = {
+    seenUrls: ["https://a.test/1"],
+    pendingHighlights: [{ title: "One", url: "https://a.test/1", topics: [] }],
+    failedAttempts: { "https://a.test/2": 2 },
+    givenUpItems: [{ title: "Three", url: "https://a.test/3", reason: "x" }],
+    fetchFailures: { count: 3, at: "2026-12-01T05:00:00Z" },
+  };
+  const forged = { seenUrls: [], fetchFailures: null, givenUpItems: [] };
+
+  async function subscribed(status: string) {
+    const cfg = await caller(ADMIN).create({
+      providerType: "rss-direct",
+      name: "kept",
+      config: { url: "https://kept.example.test/feed.xml" },
+    });
+    const row = await subs.create({
+      feedId: randomUUID(),
+      sourceConfigId: cfg.id,
+      params: { query: "old", scheduleCron: "0 6 * * *", ...forged },
+    });
+    expect(row.params).toEqual({ query: "old", scheduleCron: "0 6 * * *" });
+    await q(
+      `update source_subscriptions set params = params || $2::jsonb, status = $3, error_message = 'why' where id = $1`,
+      [row.id, JSON.stringify(progress), status]
+    );
+    return row.id;
+  }
+
+  it("an update merges the caller's keys and keeps the rest", async () => {
+    const id = await subscribed("active");
+    const row = await subs.update({
+      id,
+      patch: { params: { query: "new", ...forged } },
+    });
+    expect(row).toMatchObject({ status: "active", errorMessage: "why" });
+    expect(row!.params).toEqual({
+      query: "new",
+      scheduleCron: "0 6 * * *",
+      ...progress,
+    });
+  });
+
+  it("switching a stopped source on starts its count afresh, and keeps what it handled", async () => {
+    const { fetchFailures: _f, givenUpItems: _g, ...handled } = progress;
+    const expected = { query: "old", scheduleCron: "0 6 * * *", ...handled };
+
+    const resumed = await subs.resume({ id: await subscribed("error") });
+    expect(resumed).toMatchObject({ status: "active", errorMessage: null });
+    expect(resumed!.params).toEqual(expected);
+
+    const updated = await subs.update({
+      id: await subscribed("error"),
+      patch: { status: "active", params: { query: "new" } },
+    });
+    expect(updated).toMatchObject({ status: "active", errorMessage: null });
+    expect(updated!.params).toEqual({ ...expected, query: "new" });
   });
 });

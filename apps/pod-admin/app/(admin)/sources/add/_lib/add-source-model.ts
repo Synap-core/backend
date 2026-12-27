@@ -1049,6 +1049,10 @@ export function firstSyncView(
   if (sub.lastFetchedAt) {
     return { state: "synced", at: new Date(sub.lastFetchedAt) };
   }
+  // Still followed: a temporary failure, tried again at its next turn.
+  if (sub.errorMessage?.trim()) {
+    return { state: "failed", detail: sub.errorMessage.trim() };
+  }
   const age = now.getTime() - new Date(sub.createdAt).getTime();
   return { state: age > FIRST_SYNC_LATE_MS ? "late" : "running" };
 }
