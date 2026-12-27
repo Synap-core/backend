@@ -500,6 +500,8 @@ describe("the read allowlist", () => {
         "flow.of",
         "sessions.get",
         "sessions.ask",
+        // Frame contract 63.
+        "sessions.openAsks",
         "proposals.get",
         "playbook.process",
         "playbook.scorecard",

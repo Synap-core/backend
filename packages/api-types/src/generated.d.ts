@@ -9924,6 +9924,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"kind",
 		"limit"
 	];
+	readonly "sessions.openAsks": readonly [
+		"limit"
+	];
 	readonly "sessions.outputs": readonly [
 		"id"
 	];
