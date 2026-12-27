@@ -9,6 +9,9 @@ import {
   ruleFactsOf,
   rulesUsingSkill,
   skillReach,
+  skillGroupsOf,
+  skillListRowsOf,
+  type OverviewItemLike,
   whereKeyOf,
   whereLabel,
   whereOptions,
@@ -304,5 +307,59 @@ describe("caps and doors", () => {
     expect(knowhowHref("admin", "rule", "r1")).toBe("/knowhow/rules/r1");
     expect(knowhowHref("member", "rule", "r1")).toBe("/open/skill/r1");
     expect(knowhowHref("member", "skill", "s1")).toBe("/open/skill/s1");
+  });
+});
+
+describe("skillGroupsOf — the pod's overview, grouped by delivery", () => {
+  const item = (
+    id: string,
+    over: Partial<OverviewItemLike> = {}
+  ): OverviewItemLike => ({
+    id,
+    kind: "skill",
+    name: id,
+    slug: null,
+    when: null,
+    appliesIn: { kind: "everywhere" },
+    delivery: "when-it-fits",
+    everyTurnBecause: [],
+    ...over,
+  });
+
+  it("groups by what the pod says; off, draft and ended are all Off; no rules", () => {
+    const groups = skillGroupsOf(
+      skillListRowsOf([
+        item("every", { delivery: "every-turn" }),
+        item("fits"),
+        item("off", { delivery: "off" }),
+        item("draft", { delivery: "draft" }),
+        item("ended", { delivery: "ended" }),
+        item("a-rule", { kind: "rule", delivery: "every-turn" }),
+      ])
+    );
+    expect(groups.everyTurn.map((r) => r.id)).toEqual(["every"]);
+    expect(groups.whenItFits.map((r) => r.id)).toEqual(["fits"]);
+    expect(groups.off.map((r) => r.id)).toEqual(["off", "draft", "ended"]);
+  });
+
+  it("carries where it applies, its cause and its marks", () => {
+    const [space, mine] = skillListRowsOf([
+      item("s", {
+        appliesIn: { kind: "space", workspaceId: "w1" },
+        everyTurnBecause: [{ kind: "space", workspaceId: "w1" }],
+        skipped: "no-room",
+      }),
+      item("m", {
+        appliesIn: { kind: "person", userId: "u" },
+        noTrigger: true,
+      }),
+    ]);
+    expect(space).toMatchObject({
+      where: "w1",
+      skipped: "no-room",
+      noTrigger: false,
+      causes: [{ kind: "space", workspaceId: "w1" }],
+    });
+    expect(mine).toMatchObject({ where: "user", noTrigger: true });
   });
 });

@@ -221,6 +221,11 @@ beforeAll(async () => {
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human'), ($2, 'bot@x.test', 'Claude', 'agent')`,
     [OWNER, BOT]
   );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [OWNER]
+  );
 }, 120_000);
 
 describe("every ask lands in the room", () => {

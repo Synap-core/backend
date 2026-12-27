@@ -47,7 +47,7 @@ describe("sharePageUrl: where a published copy is read", () => {
     );
   });
 
-  it("a body the console's page does not draw (a web page, a file, a whiteboard) gets no console link", () => {
+  it("a body the console's page does not draw (a file, a whiteboard) gets no console link", () => {
     process.env.PUBLIC_URL = "https://alice.pod.synap.live";
     expect(sharePageUrl("t", NOT_TEXT)).toBeUndefined();
     process.env.POD_ADMIN_URL = "https://console.acme.io";

@@ -9,6 +9,7 @@ import {
   createRefusalOf,
   doneHref,
   flowHref,
+  withReturn,
   intakesOf,
   gridTools,
   INTAKE_FILTERS,
@@ -1126,6 +1127,21 @@ describe("one record kind (?intake=record.<kind>)", () => {
     expect(readFlow(q(href.split("?")[1]!), admin).intent).toBe(
       "record.playlist"
     );
+  });
+  it("keeps the page to come back to from step to step", () => {
+    const back = "/workspaces/w1?tab=home";
+    for (const href of [
+      flowHref({ step: "grid" }),
+      flowHref({
+        step: "service",
+        service: "tunes",
+        intent: "record.playlist",
+      }),
+    ]) {
+      const query = withReturn(href, back).split("?").slice(1).join("?");
+      expect(readConnectParams(q(query)).returnTo).toBe(back);
+    }
+    expect(withReturn("/sources/add", null)).toBe("/sources/add");
   });
   it("drops a key that names no kind", () => {
     expect(readFlow(q("intake=record."), admin).intent).toBeNull();

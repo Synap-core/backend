@@ -3170,6 +3170,8 @@ CREATE TABLE IF NOT EXISTS "secrets" (
   "granted_scopes"         text[],
   "scopes_source"          text,
   "scopes_read_at"         timestamp with time zone,
+  "account_label"          text,
+  "account_label_read_at"  timestamp with time zone,
   "auth_method"            text,
   "deleted_at"             timestamp with time zone,
   "deleted_by"             text,
@@ -3240,6 +3242,8 @@ ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "last_auth_error_at" timestamp wi
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "granted_scopes" text[];
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_source"  text;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_read_at" timestamp with time zone;
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "account_label" text;
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "account_label_read_at" timestamp with time zone;
 -- Which way to connect a credential serves (0491).
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "auth_method" text;
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_secrets_capability_default" ON "secrets" ("capability_id", "is_pod_wide", (CASE WHEN "is_pod_wide" THEN '' ELSE "user_id" END)) WHERE "is_default" AND "capability_id" IS NOT NULL;

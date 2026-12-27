@@ -57,6 +57,11 @@ const STORED: Required<
   Pick<ExpectedOutput, (typeof SERVER_STAMPED_OUTPUT_FIELDS)[number]>
 > = {
   key: "stored-slot",
+  anchor: {
+    kind: "document",
+    documentId: "44444444-4444-4444-8444-444444444444",
+  },
+  handedBackAt: "2026-09-01T12:00:00.000Z",
   satisfiedByEvidence: {
     kind: "output",
     id: "document:stored",
@@ -136,6 +141,13 @@ const STORED: Required<
 const FORGED: typeof STORED = {
   // An agent re-pointing every claim that names this slot by key.
   key: "forged-slot",
+  // An agent pinning its question to a document it chose…
+  anchor: {
+    kind: "document",
+    documentId: "99999999-9999-4999-9999-999999999999",
+  },
+  // …or closing the person's card as handed back by them.
+  handedBackAt: "2026-09-08T12:00:00.000Z",
   // An agent closing its own claim with evidence nobody checked.
   satisfiedByEvidence: {
     kind: "ref",

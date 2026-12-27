@@ -23,6 +23,7 @@ import type {
   AskOnLapse,
   AskResolvedBy,
   AskResolvesWhen,
+  SlotAnchor,
 } from "@synap-core/types/ask";
 
 // ── Executor — the agnostic "hands" ──────────────────────────────────────────
@@ -647,6 +648,17 @@ export interface ExpectedOutput {
    * truthiness alone.
    */
   ref?: OutputRef | null;
+  /**
+   * WHERE on an object the question was asked: a comment's passage or an ask
+   * block's heading. SERVER-STAMPED (`services/focus-sessions/slot-anchor.ts`),
+   * never authored; the card links back to it (`askCardView().about`).
+   */
+  anchor?: SlotAnchor;
+  /**
+   * When the person handed it back ("Not mine", the unblock door). SERVER-
+   * STAMPED receipt: the room projector stamps the cards posted before it.
+   */
+  handedBackAt?: string;
   /**
    * The `SessionCriterion.key` this slot STANDS FOR. Set only on a slot whose
    * `kind` is the criterion-slot kind (`CRITERION_SLOT_KIND`, `@synap-core/types`),

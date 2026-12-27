@@ -175,11 +175,10 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // `visibleSkillsWhere`, agents by the roster floor (`queryAgentUsers`),
   // personal rows named to their person only, exceptions counted through
   // `userVisibleWhere` (what `governanceRules.listAll` lists). No write.
-  // Know-how › Skills, read-only: the instruction skills they can see, the
-  // reads Tools makes (`skills.list {allSpaces}`, floored by
-  // `visibleSkillsWhere`; `workspaces.list`, their memberships). The page
-  // makes no write; a member's row opens `/open/skill/<id>`, which
-  // re-checks. So it grants no reach.
+  // Know-how › Skills, read-only: the instruction skills they can see, from
+  // `knowhow.overview` (floored as above; `workspaces.list`, their
+  // memberships, names the spaces). The page makes no write; a member's row
+  // opens `/open/skill/<id>`, which re-checks. So it grants no reach.
   "/knowhow/skills",
   // Know-how › Rules, read-only: the rules that apply to their work.
   // `skills.list {allSpaces}` is floored by `visibleSkillsWhere` (pod rules,

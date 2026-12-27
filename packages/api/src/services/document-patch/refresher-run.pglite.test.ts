@@ -193,6 +193,7 @@ const DOCUMENT_UPDATE = {
   executionMode: null,
   intent: null,
   inputMap: null,
+  liveSource: false,
 };
 
 const BASIC =

@@ -94,6 +94,7 @@ import {
   type ProjectOutputItem,
   type ScannedSession,
 } from "../projects/project-outputs.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 import { isUuid } from "@synap-core/types/property-render";
 
 export const LANDED_OUTPUTS_MAX_LIMIT = PROJECT_OUTPUTS_MAX_LIMIT;
@@ -309,6 +310,9 @@ export async function attachLandedProvenance(
               inArray(proposals.targetType, [...PROVENANCE_KINDS]),
               userVisibleWhere(proposals.workspaceId, viewer)
             )
+          )
+          .then((found) =>
+            leaveUnreadableRequestsUnnamed(found, { userId: viewer })
           )
       : Promise.resolve([] as PendingFact[]),
   ]);

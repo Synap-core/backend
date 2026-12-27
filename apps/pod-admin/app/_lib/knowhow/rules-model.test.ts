@@ -2,12 +2,17 @@ import { describe, expect, it } from "vitest";
 import {
   approvedByIdOf,
   isMust,
+  needsLookOf,
+  ruleDaysLeft,
+  ruleGroupsOf,
+  ruleListRowsOf,
   ruleMarkOf,
   ruleSkillIsOff,
   ruleScopeKey,
   rulesOf,
   type RuleSourceLike,
 } from "./rules-model";
+import type { OverviewItemLike } from "./knowhow-model";
 
 /**
  * A rule's marks name the exception only (founder, 10 Dec 2026): Off, then
@@ -106,5 +111,79 @@ describe("a rule's one mark", () => {
   it("filters by the one Where key", () => {
     expect(ruleScopeKey({ scope: "workspace", workspaceId: "w1" })).toBe("w1");
     expect(ruleScopeKey({ scope: "user", workspaceId: null })).toBe("user");
+  });
+});
+
+/** The Rules list, from rows shaped as `knowhow.overview` returns them. */
+const NOW = Date.parse("2026-12-20T12:00:00.000Z");
+const inDays = (n: number) => new Date(NOW + n * 86_400_000).toISOString();
+
+function item(
+  id: string,
+  over: Partial<OverviewItemLike> = {}
+): OverviewItemLike {
+  return {
+    id,
+    kind: "rule",
+    name: id,
+    slug: null,
+    when: null,
+    appliesIn: { kind: "everywhere" },
+    delivery: "every-turn",
+    everyTurnBecause: [],
+    ...over,
+  };
+}
+
+describe("the Rules list", () => {
+  it("is the overview's rules, grouped Everywhere, spaces by name, Only me", () => {
+    const rows = ruleListRowsOf([
+      item("mine", { appliesIn: { kind: "person", userId: "u" } }),
+      item("zed", { appliesIn: { kind: "space", workspaceId: "z" } }),
+      item("a-skill", { kind: "skill" }),
+      item("abc", { appliesIn: { kind: "space", workspaceId: "a" } }),
+      item("all"),
+    ]);
+    const names: Record<string, string> = { a: "Brand", z: "CRM" };
+    expect(
+      ruleGroupsOf(rows, (k) => names[k] ?? k).map((g) => [
+        g.where,
+        g.rows.map((r) => r.id),
+      ])
+    ).toEqual([
+      ["pod", ["all"]],
+      ["a", ["abc"]],
+      ["z", ["zed"]],
+      ["user", ["mine"]],
+    ]);
+  });
+
+  it("says a rule ends within seven days, and not before", () => {
+    expect(ruleDaysLeft({ until: inDays(7) }, NOW)).toBe(7);
+    expect(ruleDaysLeft({ until: inDays(0.5) }, NOW)).toBe(1);
+    expect(ruleDaysLeft({ until: inDays(8) }, NOW)).toBeNull();
+    expect(ruleDaysLeft({ until: inDays(-1) }, NOW)).toBeNull();
+    expect(ruleDaysLeft({ until: null }, NOW)).toBeNull();
+  });
+
+  it("asks for the person only on the exceptions, one reason each", () => {
+    const rows = ruleListRowsOf([
+      item("fine"),
+      item("later", { expiresAt: inDays(30) }),
+      item("off", { delivery: "off" }),
+      item("off-skill-off", { delivery: "off", blockedBy: "skill-off" }),
+      item("auto", { automationFailing: true }),
+      item("long", { skipped: "too-long" }),
+      item("skill-off", { blockedBy: "skill-off", factSkillId: "s" }),
+      item("soon", { expiresAt: inDays(3), skipped: "no-room" }),
+      item("gone", { delivery: "ended", expiresAt: inDays(-3) }),
+    ]);
+    expect(needsLookOf(rows, NOW).map((l) => [l.row.id, l.why])).toEqual([
+      ["gone", "ended"],
+      ["soon", "ending"],
+      ["skill-off", "skill-off"],
+      ["long", "skipped"],
+      ["auto", "automation"],
+    ]);
   });
 });

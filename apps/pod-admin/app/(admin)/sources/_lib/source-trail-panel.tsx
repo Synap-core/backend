@@ -30,6 +30,7 @@ import { StatusDot } from "../../components/status-pill";
 import { SOURCE_CATALOGS } from "./source-copy";
 import {
   hasTrail,
+  landedNoun,
   outcomeTone,
   skipWhyWords,
   type FeedRowInput,
@@ -41,8 +42,7 @@ type Landed = NonNullable<FeedRowInput["landed"]>;
 /** A landed record as a door to its page; a record no longer there says so. */
 export function LandedDoor({ landed }: { landed: Landed }) {
   const t = useT(SOURCE_CATALOGS);
-  const name =
-    landed.title ?? resolveObjectNoun(landed.profileSlug ?? landed.type);
+  const name = landed.title ?? landedNoun(landed);
   const href = landed.gone
     ? null
     : objectPage(landed.type === "channel" ? "channel" : "entity", landed.id);
@@ -158,9 +158,7 @@ export function SourceTrailPanel({
               <LandedDoor landed={row.landed} />
               <span>
                 {t("feed.landedIn", {
-                  noun: resolveObjectNoun(
-                    row.landed.profileSlug ?? row.landed.type
-                  ),
+                  noun: landedNoun(row.landed),
                   space: spaceName(row.landed.workspaceId),
                 })}
                 {row.extractedFrom ? ` · ${t("feed.extracted")}` : ""}
@@ -203,9 +201,7 @@ export function SourceTrailPanel({
                       </span>
                       <span>
                         {t("feed.landedIn", {
-                          noun: resolveObjectNoun(
-                            step.landed.profileSlug ?? step.landed.type
-                          ),
+                          noun: landedNoun(step.landed),
                           space: spaceName(step.landed.workspaceId),
                         })}
                       </span>

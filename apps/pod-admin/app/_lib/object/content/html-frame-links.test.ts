@@ -4,6 +4,7 @@ import {
   FRAME_OPEN_SLUG_KINDS,
 } from "@synap-core/types/cell-bridge";
 import {
+  handleFrameConnectSource,
   handleFrameLink,
   handleFrameOpen,
   type FrameLinkEnv,
@@ -24,6 +25,7 @@ function env(over: Partial<FrameLinkEnv> = {}) {
   const e: FrameLinkEnv = {
     ownOrigins: () => [CONSOLE, POD],
     activated: () => true,
+    currentPath: () => "/workspaces/w1?tab=home",
     here: (href) => calls.push(`here ${href}`),
     newTab: (href) => calls.push(`tab ${href}`),
     confirmExternal: (l) => calls.push(`ask ${l.host} ${l.href}`),
@@ -571,5 +573,58 @@ describe("a goal's Home that links to its own goal goes to Progress, never to it
       activated: () => false,
     });
     expect(toProgress).not.toHaveBeenCalled();
+  });
+});
+
+describe("handleFrameConnectSource: a page asks to connect a source, the console decides where", () => {
+  const ask = (surface: Record<string, unknown>) => ({
+    type: "synap:surface:open",
+    surface: { kind: "connect-source", ...surface },
+  });
+
+  it("opens Add a source on that service, and comes back to this page", () => {
+    const { e, calls } = env();
+    const done = handleFrameConnectSource(
+      {
+        source: FRAME,
+        data: ask({ sourceKind: "record.playlist", provider: "acme-music" }),
+      },
+      FRAME,
+      e
+    );
+    const url = new URL((done as { href: string }).href, CONSOLE);
+    expect(url.pathname).toBe("/sources/add");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      intent: "record.playlist",
+      step: "service",
+      service: "acme-music",
+      return: "/workspaces/w1?tab=home",
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("with no service named, what brings that kind", () => {
+    const { e, calls } = env();
+    handleFrameConnectSource(
+      { source: FRAME, data: ask({ sourceKind: "record.playlist" }) },
+      FRAME,
+      e
+    );
+    expect(calls).toEqual([
+      "here /sources/add?intent=record.playlist&return=%2Fworkspaces%2Fw1%3Ftab%3Dhome",
+    ]);
+  });
+
+  it("another window, or no act of the reader: nothing opens", () => {
+    const data = ask({ sourceKind: "record.playlist" });
+    const other = env();
+    expect(
+      handleFrameConnectSource({ source: OTHER, data }, FRAME, other.e)
+    ).toBeNull();
+    const idle = env({ activated: () => false });
+    expect(
+      handleFrameConnectSource({ source: FRAME, data }, FRAME, idle.e)
+    ).toEqual({ action: "ignore", reason: "not-activated" });
+    expect([...other.calls, ...idle.calls]).toEqual([]);
   });
 });

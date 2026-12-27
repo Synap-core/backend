@@ -16,6 +16,7 @@
  *
  * The TTL sweeper (`release-expired-leases.ts`) releases the rest.
  */
+import { liveSourceVerbColumn } from "../event-sync/live-verbs.js";
 import {
   db,
   and,
@@ -73,6 +74,7 @@ export async function resolveReleaseVerb(
       executionMode: skills.executionMode,
       intent: skills.intent,
       inputMap: skills.inputMap,
+      liveSource: liveSourceVerbColumn,
     })
     .from(skills)
     .where(

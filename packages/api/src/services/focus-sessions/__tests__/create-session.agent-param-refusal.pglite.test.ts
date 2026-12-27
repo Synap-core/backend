@@ -98,6 +98,11 @@ beforeAll(async () => {
       ($2, 'r@x.test', 'Builder', 'agent')`,
     [USER, AGENT]
   );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await h.client!.query(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
+  );
   await h.client!.query(
     `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, channel_spec, expected_outputs, stages, criteria, tools, version, executor, status)
      values ($1, null, $2, 'Design a screen', 'Design {{design}}', $3::jsonb, '{"kind":"none"}'::jsonb, '{}'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, 1, 'is-agent', 'active')`,

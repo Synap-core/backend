@@ -196,12 +196,28 @@ describe("content is drawn, never injected", () => {
       "command-bar",
       "command-bar-frame.tsx"
     );
+    // The public copy page (`/d/<token>`) hands a published page's srcdoc to
+    // the page frame's OWN sandbox element (`SandboxedFrame`): no `<iframe>`
+    // of its own either, and nothing answers its reads (asserted below).
+    const publishedPage = join(
+      "app",
+      "_lib",
+      "public-copy",
+      "published-page-frame.tsx"
+    );
     const code = FILES.filter((f) => !f.test);
     const frames = code.filter((f) =>
       /<iframe\b|\bsrcDoc\b|createElement\(\s*["']iframe["']/i.test(f.body)
     );
     expect(frames.map((f) => f.path).sort()).toEqual(
-      [door, moduleDoor, commandBar].sort()
+      [door, moduleDoor, commandBar, publishedPage].sort()
+    );
+    const publishedBody =
+      code.find((f) => f.path === publishedPage)?.body ?? "";
+    expect(publishedBody).toContain("<SandboxedFrame");
+    expect(publishedBody).toContain('reads="none"');
+    expect(publishedBody).not.toMatch(
+      /<iframe\b|createElement\(\s*["']iframe["']|createPageFrameHost|\btrpc\b/i
     );
     const barBody = code.find((f) => f.path === commandBar)?.body ?? "";
     expect(barBody).toContain("<ModuleSandbox");
@@ -310,8 +326,18 @@ describe("content is drawn, never injected", () => {
       "content",
       "rendered-object.tsx"
     );
+    // A published copy a stranger opens (`/d/<token>`): the page in its
+    // published form, answered from its publish-time snapshot, no bridge
+    // (`public-copy-page.dom.test.tsx`).
+    const publishedSite = join(
+      "app",
+      "_lib",
+      "public-copy",
+      "published-page-frame.tsx"
+    );
     expect(sites.sort()).toEqual(
       [
+        publishedSite,
         pageSite,
         embedSite,
         previewDoor,
@@ -340,6 +366,8 @@ describe("content is drawn, never injected", () => {
     expect(html.wrappers).toContain("CellByKey");
     expect(html.mounters).toEqual(
       [
+        // The public copy page itself, ONE frame per page.
+        join("app", "_lib", "public-copy", "public-copy-page.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
         // The work map (a project's goals page; the goal page no longer mounts
         // it, its sessions are listed in Moving): the bundle's

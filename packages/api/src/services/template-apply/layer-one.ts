@@ -120,6 +120,8 @@ export interface LayerOneInput {
    * is re-synced, its own capabilities kept (merged, not replaced).
    */
   adoptWorkspaceId?: string;
+  /** Do not set the declared Home here: the caller applies it after layer two. */
+  deferHome?: boolean;
   /**
    * The owner of this space accepts its update: only this space is written
    * (`ReconcileOptions.withinSpace`), and only when the template is held by it.
@@ -460,11 +462,13 @@ export async function applyLayerOne(
       });
       if (proposalId) await stampKey(result.workspaceId, proposalId);
       await keepGiven(result.workspaceId, ownVersion);
-      await applyDeclaredStartPage({
-        workspaceId: result.workspaceId,
-        startPage: result.startPage,
-        userId,
-      });
+      // `deferHome`: the caller applies it after layer two (`template-home.ts`).
+      if (!input.deferHome)
+        await applyDeclaredStartPage({
+          workspaceId: result.workspaceId,
+          startPage: result.startPage,
+          userId,
+        });
       await recordBirth(result.workspaceId, result.leftOut);
       // The universal `base` defaults at birth (boot re-converges them).
       await reconcileBaseDefaults({ workspaceId: result.workspaceId, userId });
@@ -626,11 +630,13 @@ export async function applyLayerOne(
       });
       await keepGiven(workspaceId, ownVersion, fresh?.version);
       await recordBirth(result.workspaceId, result.leftOut);
-      await applyDeclaredStartPage({
-        workspaceId: result.workspaceId,
-        startPage: result.startPage,
-        userId,
-      });
+      // `deferHome`: the caller applies it after layer two (`template-home.ts`).
+      if (!input.deferHome)
+        await applyDeclaredStartPage({
+          workspaceId: result.workspaceId,
+          startPage: result.startPage,
+          userId,
+        });
       return {
         workspaceId: result.workspaceId,
         created: true,

@@ -57,6 +57,8 @@ export const en = {
   "sync.queued": "A sync is on its way.",
   "sync.debounced": "A sync is already on its way.",
   "sync.failed": "Couldn’t start a sync.",
+  "pause.failed": "Couldn’t pause this source.",
+  "resume.failed": "Couldn’t resume this source.",
   "read.failed": "Couldn’t read this source.",
   // Kind switch.
   "kinds.label": "What it brings",
@@ -75,6 +77,8 @@ export const en = {
   "in.lastImportOpen": "See what you declined",
   "in.truncated":
     "Its first import stopped at {itemLimit} {kinds}: older ones of the last {windowDays} days were not brought in.",
+  "in.continues":
+    "Its first import brought in the first {itemLimit} {kinds}. The rest arrives in the next runs.",
   "in.rateLimited":
     "{service} stopped its last run early: some items may have been passed by.",
   // Bring in again from a date (connectors.rereadKind).
@@ -236,6 +240,8 @@ export const fr: Catalog<typeof en> = {
   "sync.queued": "Une synchronisation est en route.",
   "sync.debounced": "Une synchronisation est déjà en route.",
   "sync.failed": "Impossible de lancer une synchronisation.",
+  "pause.failed": "Impossible de mettre cette source en pause.",
+  "resume.failed": "Impossible de reprendre cette source.",
   "read.failed": "Impossible de lire cette source.",
   "kinds.label": "Ce qu’elle apporte",
   "in.title": "Ce qui arrive : {kind}",
@@ -253,6 +259,8 @@ export const fr: Catalog<typeof en> = {
   "in.lastImportOpen": "Voir ce que vous avez refusé",
   "in.truncated":
     "Son premier import s’est arrêté à {itemLimit} {kinds} : les plus anciens des {windowDays} derniers jours n’ont pas été apportés.",
+  "in.continues":
+    "Son premier import a apporté les {itemLimit} premiers {kinds}. Le reste arrive aux prochains passages.",
   "in.rateLimited":
     "{service} a arrêté son dernier passage plus tôt : des éléments ont pu être sautés.",
   "reread.open": "Apporter à nouveau depuis…",

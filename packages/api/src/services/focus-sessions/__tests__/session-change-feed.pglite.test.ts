@@ -251,12 +251,24 @@ async function message(p: {
   authorType: string;
   content: string;
   at?: string;
+  metadata?: Record<string, unknown>;
+  parentId?: string;
 }): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into messages (id, channel_id, role, author_type, user_id, content, hash, timestamp)
-     values ($1, $2, $3, $4, $5, $6, 'h', coalesce($7::timestamptz, now()))`,
-    [id, p.channelId, p.role, p.authorType, p.userId, p.content, p.at ?? null]
+    `insert into messages (id, channel_id, role, author_type, user_id, content, hash, timestamp, metadata, parent_id)
+     values ($1, $2, $3, $4, $5, $6, 'h', coalesce($7::timestamptz, now()), $8::jsonb, $9)`,
+    [
+      id,
+      p.channelId,
+      p.role,
+      p.authorType,
+      p.userId,
+      p.content,
+      p.at ?? null,
+      p.metadata ? JSON.stringify(p.metadata) : null,
+      p.parentId ?? null,
+    ]
   );
   return id;
 }
@@ -586,6 +598,98 @@ describe("the session change feed", () => {
     expect((ev.message as { text: string }).text).toBe(
       "Switch to the EU account please"
     );
+  });
+
+  it("owner_message: a screen comment and the owner's reply in it carry `comment` (thread, screen, how to reply)", async () => {
+    const { sessionId, channelId } = await seed();
+    const screen = {
+      shown: { kind: "page" },
+      route: "/display/board?pack=local",
+      build: { source: "preview", tag: "slot-3", sha: "abc1234" },
+      viewport: { w: 390, h: 844 },
+    };
+    const owner = {
+      channelId,
+      userId: OWNER,
+      role: "user",
+      authorType: "human",
+    };
+    const root = await message({
+      ...owner,
+      content: "The Keep button is missing",
+      at: "2026-10-18T10:00:01.000Z",
+      metadata: { anchor: { kind: "session", sessionId, screen } },
+    });
+    const reply = await message({
+      ...owner,
+      content: "Still missing after your fix",
+      at: "2026-10-18T10:00:02.000Z",
+      parentId: root,
+    });
+    const plain = await message({
+      ...owner,
+      content: "Unrelated note",
+      at: "2026-10-18T10:00:03.000Z",
+    });
+    // Not a screen comment: another session's anchor, a proposal thread and
+    // a reply in one.
+    const foreign = await message({
+      ...owner,
+      content: "foreign anchor",
+      at: "2026-10-18T10:00:04.000Z",
+      metadata: {
+        anchor: { kind: "session", sessionId: randomUUID(), screen },
+      },
+    });
+    const proposalRoot = await message({
+      ...owner,
+      content: "about the proposal",
+      at: "2026-10-18T10:00:05.000Z",
+      metadata: { anchor: { proposalId: randomUUID(), contentVersion: 1 } },
+    });
+    const proposalReply = await message({
+      ...owner,
+      content: "reply about the proposal",
+      at: "2026-10-18T10:00:06.000Z",
+      parentId: proposalRoot,
+    });
+    const res = await hubWait(
+      sessionId,
+      `events=owner_message&since=${encodeURIComponent(BEFORE)}&timeoutSeconds=1`
+    );
+    const byId = new Map(res.body.events!.map((e) => [e.id, e]));
+    expect([...byId.keys()]).toEqual([
+      root,
+      reply,
+      plain,
+      foreign,
+      proposalRoot,
+      proposalReply,
+    ]);
+    expect(byId.get(root)!.comment).toEqual({
+      threadId: root,
+      reply: false,
+      screen,
+      replyWith: {
+        mcp: {
+          tool: "synap_post_message",
+          arguments: { comment: { replyTo: root } },
+        },
+        hub: {
+          method: "POST",
+          path: "/api/hub/comments",
+          body: { parentId: root },
+        },
+      },
+    });
+    expect(byId.get(reply)!.comment).toMatchObject({
+      threadId: root,
+      reply: true,
+      screen,
+    });
+    for (const id of [plain, foreign, proposalRoot, proposalReply]) {
+      expect(byId.get(id)!.comment, id).toBeUndefined();
+    }
   });
 
   it("the cursor is exclusive at millisecond precision: a microsecond row is never handed out twice", async () => {

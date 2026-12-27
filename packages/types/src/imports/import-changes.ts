@@ -18,6 +18,8 @@ export const IMPORT_CHANGE_RULES = [
   "section-copy-removed",
   /** A status, confidence or verdict nothing states was dropped (rule 8). */
   "invented-fields-dropped",
+  /** A field that only said again what the record says was left out. */
+  "repeated-fields-dropped",
   /** Another record of the same name was folded into this one. */
   "duplicate-merged",
   /** A record that only restated this note was folded into it (rule 6). */
@@ -51,6 +53,8 @@ export function importChangeWhy(
       return "Took out a passage copied from the note: the note keeps that text and this record links to it.";
     case "invented-fields-dropped":
       return `Left out ${list((detail.fields ?? []).map(humanizeToken))}: the note does not state it, so the record starts at its kind's default.`;
+    case "repeated-fields-dropped":
+      return `Left out ${list((detail.fields ?? []).map(humanizeToken))}: the record already says it.`;
     case "duplicate-merged":
       return "Folded in another record with the same name from the same import: one record, not two.";
     case "restatement-folded":

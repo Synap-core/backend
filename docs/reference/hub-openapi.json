@@ -7277,10 +7277,13 @@
                   },
                   "required": ["itemLimit", "windowDays"]
                 },
+                "firstImportContinues": { "type": "boolean" },
                 "connectionId": { "type": "string" },
                 "workspaceId": { "type": ["string", "null"] },
                 "kind": { "type": "string" },
                 "enabled": { "type": "boolean" },
+                "paused": { "type": "boolean" },
+                "mode": { "type": "string", "enum": ["live"] },
                 "profileSlugs": {
                   "type": "array",
                   "items": { "type": "string" }
@@ -27353,7 +27356,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Add a credential to a capability",
-        "description": "Server-encrypts and stores a new credential (secrets row) for the capability. Promotes it to default when requested or when it is the capability's first credential. Requires hub-protocol.write.",
+        "description": "Server-encrypts and stores a new credential (secrets row) for the capability. Promotes it to default when requested or when it is the capability's first credential. Requires hub-protocol.write. An agent's call is filed as a proposal (202, `status: 'proposed'`): a `value` it sends is not kept, the person adds the key on the request and approves it.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -27471,6 +27474,23 @@
               }
             }
           },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "message": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId"]
+                }
+              }
+            }
+          },
           "400": {
             "description": "Bad request",
             "content": {
@@ -27502,7 +27522,7 @@
       "patch": {
         "tags": ["Capabilities"],
         "summary": "Update a capability credential",
-        "description": "Updates credential fields; rotates (re-encrypts) when `value` is given; enforces a single default. Requires hub-protocol.write.",
+        "description": "Updates credential fields; rotates (re-encrypts) when `value` is given; enforces a single default. Requires hub-protocol.write. An agent's call is filed as a proposal (202, `status: 'proposed'`): a `value` it sends is not kept, the person adds the new key on the request and approves it.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -27579,6 +27599,23 @@
                     "health",
                     "persisted"
                   ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "message": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId"]
                 }
               }
             }
@@ -53701,6 +53738,198 @@
                             { "type": "null" }
                           ]
                         },
+                        "handedBackAt": { "type": "string" },
+                        "anchor": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["document"]
+                                },
+                                "documentId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "blockRef": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": ["heading"]
+                                    },
+                                    "text": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "occurrence": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 10000
+                                    }
+                                  },
+                                  "required": ["kind", "text", "occurrence"],
+                                  "additionalProperties": false
+                                },
+                                "quote": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "offset": {
+                                  "type": "object",
+                                  "properties": {
+                                    "start": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    },
+                                    "end": { "type": "integer", "minimum": 0 }
+                                  },
+                                  "required": ["start", "end"],
+                                  "additionalProperties": false
+                                },
+                                "revision": { "type": "integer", "minimum": 0 }
+                              },
+                              "required": ["kind", "documentId"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["entity"]
+                                },
+                                "entityId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "locator": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "surface": {
+                                          "type": "string",
+                                          "enum": ["design"]
+                                        },
+                                        "frameId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "blockId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "viewport": {
+                                          "type": "string",
+                                          "enum": ["desktop", "tablet", "phone"]
+                                        },
+                                        "point": {
+                                          "type": "object",
+                                          "properties": {
+                                            "x": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            },
+                                            "y": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            }
+                                          },
+                                          "required": ["x", "y"],
+                                          "additionalProperties": false
+                                        },
+                                        "contentVersion": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "screenshot": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        }
+                                      },
+                                      "required": [
+                                        "surface",
+                                        "frameId",
+                                        "viewport",
+                                        "point",
+                                        "contentVersion"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "surface": {
+                                          "type": "string",
+                                          "enum": ["story"]
+                                        },
+                                        "storyId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "viewport": {
+                                          "type": "string",
+                                          "enum": ["desktop", "tablet", "phone"]
+                                        },
+                                        "point": {
+                                          "type": "object",
+                                          "properties": {
+                                            "x": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            },
+                                            "y": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            }
+                                          },
+                                          "required": ["x", "y"],
+                                          "additionalProperties": false
+                                        },
+                                        "contentVersion": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "screenshot": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        }
+                                      },
+                                      "required": [
+                                        "surface",
+                                        "storyId",
+                                        "viewport",
+                                        "point",
+                                        "contentVersion"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": ["kind", "entityId"],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
                         "askedBy": { "type": "string" },
                         "askCause": {
                           "type": "object",
@@ -58673,6 +58902,198 @@
                               "required": ["mode", "provide"]
                             },
                             { "type": "null" }
+                          ]
+                        },
+                        "handedBackAt": { "type": "string" },
+                        "anchor": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["document"]
+                                },
+                                "documentId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "blockRef": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": ["heading"]
+                                    },
+                                    "text": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "occurrence": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 10000
+                                    }
+                                  },
+                                  "required": ["kind", "text", "occurrence"],
+                                  "additionalProperties": false
+                                },
+                                "quote": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "offset": {
+                                  "type": "object",
+                                  "properties": {
+                                    "start": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    },
+                                    "end": { "type": "integer", "minimum": 0 }
+                                  },
+                                  "required": ["start", "end"],
+                                  "additionalProperties": false
+                                },
+                                "revision": { "type": "integer", "minimum": 0 }
+                              },
+                              "required": ["kind", "documentId"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["entity"]
+                                },
+                                "entityId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "locator": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "surface": {
+                                          "type": "string",
+                                          "enum": ["design"]
+                                        },
+                                        "frameId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "blockId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "viewport": {
+                                          "type": "string",
+                                          "enum": ["desktop", "tablet", "phone"]
+                                        },
+                                        "point": {
+                                          "type": "object",
+                                          "properties": {
+                                            "x": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            },
+                                            "y": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            }
+                                          },
+                                          "required": ["x", "y"],
+                                          "additionalProperties": false
+                                        },
+                                        "contentVersion": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "screenshot": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        }
+                                      },
+                                      "required": [
+                                        "surface",
+                                        "frameId",
+                                        "viewport",
+                                        "point",
+                                        "contentVersion"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "surface": {
+                                          "type": "string",
+                                          "enum": ["story"]
+                                        },
+                                        "storyId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "viewport": {
+                                          "type": "string",
+                                          "enum": ["desktop", "tablet", "phone"]
+                                        },
+                                        "point": {
+                                          "type": "object",
+                                          "properties": {
+                                            "x": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            },
+                                            "y": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            }
+                                          },
+                                          "required": ["x", "y"],
+                                          "additionalProperties": false
+                                        },
+                                        "contentVersion": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "screenshot": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        }
+                                      },
+                                      "required": [
+                                        "surface",
+                                        "storyId",
+                                        "viewport",
+                                        "point",
+                                        "contentVersion"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": ["kind", "entityId"],
+                              "additionalProperties": false
+                            }
                           ]
                         },
                         "askedBy": { "type": "string" },
@@ -65687,7 +66108,7 @@
       "post": {
         "tags": ["Comments"],
         "summary": "Comment on an object, or reply in a comment thread",
-        "description": "A comment is a message in the object's one conversation. `anchor` opens a thread: `{kind:'entity', entityId, field?, locator?}` or `{kind:'document', documentId, quote?, blockRef?, offset?, revision?}`; `locator` pins it on a design (`{surface:'design', frameId, blockId?}`) or a story (`{surface:'story', storyId}`) with `viewport` (desktop / tablet / phone), `point` `{x, y}` (fractions 0 to 1), `contentVersion` and an optional `screenshot` (a pod file id). `parentId` replies in a thread instead (exactly one of the two). Needs read access to the object; a scoped key, its grant's read right on it (`entity.<kind>.read` or `document.read` in its space). 400 names every bad anchor field.",
+        "description": "A comment is a message in the object's one conversation. `anchor` opens a thread: `{kind:'entity', entityId, field?, locator?}` or `{kind:'document', documentId, quote?, blockRef?, offset?, revision?}`; `locator` pins it on a design (`{surface:'design', frameId, blockId?}`) or a story (`{surface:'story', storyId}`) with `viewport` (desktop / tablet / phone), `point` `{x, y}` (fractions 0 to 1), `contentVersion` and an optional `screenshot` (a pod file id). Or `{kind:'session', sessionId, screen}`: a comment on the screen the person saw while a work session ran, in that session's room; `screen` is `{shown: {kind:'page'} | {kind, id}, route (a path on the pod's own origin), build: {source:'local-pack', version?, setSha256?} | {source:'preview', tag, sha?}, viewport: {w, h}, selection?: {text}}`. It needs read access to the session; its room is opened only for the session's owner, and the owner's comment wakes the session's agent. `parentId` replies in a thread instead (exactly one of the two). Needs read access to the object; a scoped key, its grant's read right on it (`entity.<kind>.read` or `document.read` in its space). 400 names every bad anchor field.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -65742,11 +66163,14 @@
       "get": {
         "tags": ["Comments"],
         "summary": "An object's comment threads in one state",
-        "description": "The threads on one object (`objectType` entity or document, `objectId`) that are `open` (default) or `resolved`, each with its anchor (a pin's `locator` included), its replies, `resolvedAt` / `resolvedBy` and whether the caller may resolve it (`canResolve`), plus both counts. `channelId` is null when nobody has commented yet. Read through the caller's read floor on the object: one it cannot read is a 404.",
+        "description": "The threads on one object (`objectType` entity or document, `objectId`) that are `open` (default) or `resolved`; with `objectType` session, the screen comments in that work session's room (read access to the session). Each thread has its anchor (a pin's `locator` included), its replies, `resolvedAt` / `resolvedBy` and whether the caller may resolve it (`canResolve`), plus both counts. `channelId` is null when nobody has commented yet. Read through the caller's read floor on the object: one it cannot read is a 404.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
-            "schema": { "type": "string", "enum": ["document", "entity"] },
+            "schema": {
+              "type": "string",
+              "enum": ["document", "entity", "session"]
+            },
             "required": true,
             "name": "objectType",
             "in": "query"

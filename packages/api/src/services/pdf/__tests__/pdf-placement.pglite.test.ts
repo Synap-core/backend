@@ -29,7 +29,11 @@
  *    Export menu's read (`pdfOfDocumentKeep`) says so before any run;
  *  - the engine off returns `PDF_ENGINE_OFF` and writes nothing;
  *  - the `.md` the engine receives has no `:::synap` directive: embeds are
- *    their prose, section fences are gone, a code fence keeps its text.
+ *    their prose, section fences are gone, a code fence keeps its text;
+ *  - an HTML page (no owning entity, as "Make a page" writes it) goes as
+ *    stored to the HTML route and its PDF is kept in the page's space; an
+ *    engine that stops answering is `PDF_ENGINE_DOWN` with nothing written; a
+ *    whiteboard is still refused.
  *
  * NOT covered: a real Stirling (its Markdown rendering), production Postgres
  * (tables come from the Drizzle definitions without FKs/NOT NULL/enums), the
@@ -603,6 +607,93 @@ describe("pdf.from_document: who runs it and what it sends", () => {
     const outsideFences = call!.body.replace(/```md[\s\S]*?```/g, "");
     expect(outsideFences).not.toMatch(/:{3,}synap-/);
     expect(call!.body).toContain(':::synap-cell{cellKey="kept-as-code"}');
+  });
+});
+
+describe("pdf.from_document prints an HTML page", () => {
+  const PAGE =
+    "<!doctype html><html><head><style>h1{color:var(--synap-primary)}</style></head><body><h1>Offer</h1></body></html>";
+
+  /** A document with no owning entity, stored as given. */
+  async function bareDocument(type: string, mime: string, content: string) {
+    const id = randomUUID();
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, mime_type, size, content_revision)
+       values ($1,$2,$3,'Offer',$4,$5,$6,1)`,
+      [id, OWNER, TEAM, type, mime, content.length]
+    );
+    await q(
+      `insert into document_versions (id, document_id, version, content, size, author, author_id)
+       values ($1,$2,1,$3,$4,'user',$5)`,
+      [randomUUID(), id, content, content.length, OWNER]
+    );
+    return id;
+  }
+
+  it("goes as stored, as a .html, to the HTML route; the PDF is kept in the page's space with nothing to link to", async () => {
+    const documentId = await bareDocument("html", "text/html", PAGE);
+    const out = await runPdfFromDocument(
+      { documentId },
+      ctx({ workspaceId: null }),
+      { caller },
+      { fetch: engine.fetch }
+    );
+    expect(engine.converts).toHaveLength(1);
+    const [call] = engine.converts;
+    expect(call!.url).toBe(`${ENGINE}/api/v1/convert/html/pdf`);
+    expect(call!.body).toContain('filename="Offer.html"');
+    expect(call!.body).toContain(PAGE);
+    expect(out).toMatchObject({
+      status: "created",
+      title: "Offer (PDF)",
+      mimeType: "application/pdf",
+      sourceDocumentId: documentId,
+      link: "none",
+    });
+    expect(await placement(out.fileEntityId!)).toEqual({
+      workspace: null,
+      home: TEAM,
+    });
+  });
+
+  it("an engine that stops answering is PDF_ENGINE_DOWN, never an empty PDF", async () => {
+    const documentId = await bareDocument("html", "text/html", PAGE);
+    const before = await counts();
+    const err = await refusalOf(
+      runPdfFromDocument(
+        { documentId },
+        ctx(),
+        { caller },
+        {
+          fetch: async (url: string, init?: RequestInit) => {
+            if (url.endsWith("/api/v1/info/status")) {
+              return engine.fetch(url, init);
+            }
+            throw new TypeError("fetch failed");
+          },
+        }
+      )
+    );
+    expect(err.code).toBe("PDF_ENGINE_DOWN");
+    expect(await counts()).toEqual(before);
+  });
+
+  it("a whiteboard is still refused before the engine converts anything", async () => {
+    const documentId = await bareDocument(
+      "whiteboard",
+      "application/json",
+      "{}"
+    );
+    const err = await refusalOf(
+      runPdfFromDocument(
+        { documentId },
+        ctx(),
+        { caller },
+        { fetch: engine.fetch }
+      )
+    );
+    expect(err.code).toBe("NOT_A_TEXT_DOCUMENT");
+    expect(engine.converts).toEqual([]);
   });
 });
 

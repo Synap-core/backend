@@ -2,9 +2,18 @@
 
     GET  /health
       200 { ok: true, model }
-    POST /transcribe   multipart: file (any audio), language? (ISO-639-1)
-      200 { text, language?, durationMs, model }   durationMs = the clip's length
-      400 { code: "invalid_request" }         no file, or a language Whisper lacks
+    POST /transcribe   multipart: file (any audio), language? (ISO-639-1),
+                       mode? ("fast" | "best"; absent or empty = "best")
+      200 { text, language?, durationMs, model, mode, timingsMs }
+                       durationMs = the clip's length
+                       mode = what ran: "fast" decodes greedily (beam 1), "best"
+                       with a beam of 5 (the library's default: the old behaviour)
+                       timingsMs = { decode, voice, language, transcribe }, whole
+                       milliseconds: audio decode, voice detection, language
+                       detection (0 when a language was given, or no speech), and
+                       the segment loop (0 when no speech)
+      400 { code: "invalid_request" }         no file, a language Whisper lacks,
+                                              or a mode that is not fast or best
       413 { code: "audio_too_large", maxBytes }
       413 { code: "audio_too_long", maxSeconds }  longer than MAX_AUDIO_SECONDS
       415 { code: "unsupported_audio_type" }  not decodable, or no sound track
@@ -135,6 +144,22 @@ def choose_language(detected, probability):
     return detected if probability >= 0.5 else "fr"
 
 
+def cpu_threads():
+    """Threads for the model: TRANSCRIPTION_CPU_THREADS when it is a positive
+    integer, else the CPUs this container may use (the library's default is 4
+    whatever the container has)."""
+    configured = os.environ.get("TRANSCRIPTION_CPU_THREADS", "").strip()
+    if configured.isdecimal() and int(configured) > 0:
+        return int(configured)
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 4
+
+
+def ms_since(started):
+    return round((time.monotonic() - started) * 1000)
+
+
 class WhisperEngine:
     def __init__(self, name):
         path = os.path.join(MODELS_DIR, name)
@@ -144,14 +169,18 @@ class WhisperEngine:
         from faster_whisper import WhisperModel
 
         self.name = name
-        self._model = WhisperModel(path, device="cpu", compute_type="int8")
+        self._model = WhisperModel(
+            path, device="cpu", compute_type="int8", cpu_threads=cpu_threads()
+        )
         self.languages = frozenset(self._model.supported_languages)
 
-    def transcribe(self, audio, language, client_gone):
+    def transcribe(self, audio, language, client_gone, mode="best"):
         import av
         import numpy as np
         from faster_whisper.vad import collect_chunks, get_speech_timestamps
 
+        timings = {"decode": 0, "voice": 0, "language": 0, "transcribe": 0}
+        step = time.monotonic()
         try:
             raw = decode_bounded(audio, MAX_AUDIO_SECONDS, av)
             samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
@@ -160,29 +189,41 @@ class WhisperEngine:
             raise UnsupportedAudio(str(err)) from err
         if len(samples) == 0:
             raise UnsupportedAudio("no sound in the file")
+        timings["decode"] = ms_since(step)
         result = {
             "text": "",
             "durationMs": round(len(samples) * 1000 / SAMPLE_RATE),
             "model": self.name,
+            "mode": mode,
+            "timingsMs": timings,
         }
 
         # Voice detection: Whisper invents text on silence. Done here rather
         # than with vad_filter=True, whose language detection has nothing to
         # read (and raises) when the whole clip is silent.
+        step = time.monotonic()
         speech = get_speech_timestamps(samples)
+        timings["voice"] = ms_since(step)
         if not speech:
             return result
         samples = np.concatenate(collect_chunks(samples, speech)[0])
 
         if language is None:
+            step = time.monotonic()
             detected, probability, _ = self._model.detect_language(samples)
             language = choose_language(detected, probability)
-        segments, _ = self._model.transcribe(samples, language=language)
+            timings["language"] = ms_since(step)
+        step = time.monotonic()
+        # 5 is the library's default beam: "best" stays what it always was.
+        segments, _ = self._model.transcribe(
+            samples, language=language, beam_size=1 if mode == "fast" else 5
+        )
         texts = []
         for segment in segments:  # lazy: the work happens in this loop
             texts.append(segment.text)
             if client_gone():
                 raise ClientGone()
+        timings["transcribe"] = ms_since(step)
         result["text"] = "".join(texts).strip()
         result["language"] = language
         return result
@@ -281,13 +322,18 @@ class Handler(BaseHTTPRequestHandler):
             language = None
         elif language not in self.server.engine.languages:
             return self.refuse(400, "invalid_request", "Unknown `language`")
+        mode = form.get("mode", b"").decode("utf-8", "replace").strip().lower()
+        if mode == "":
+            mode = "best"
+        elif mode not in ("fast", "best"):
+            return self.refuse(400, "invalid_request", "Unknown `mode`")
 
         if not self.server.one_clip.acquire(blocking=False):
             return self.refuse(503, "busy", "Another clip is being written down")
         started = time.monotonic()
         try:
             status, payload = 200, self.server.engine.transcribe(
-                audio, language, self.client_gone
+                audio, language, self.client_gone, mode
             )
         except AudioTooLong:
             status, payload = 413, {
@@ -309,7 +355,8 @@ class Handler(BaseHTTPRequestHandler):
             self.server.one_clip.release()
         print(
             f"clip bytes={len(audio)} durationMs={payload.get('durationMs')}"
-            f" language={payload.get('language')} status={status or 'client gone'}"
+            f" language={payload.get('language')} mode={payload.get('mode')}"
+            f" timingsMs={payload.get('timingsMs')} status={status or 'client gone'}"
             f" took={time.monotonic() - started:.1f}s",
             flush=True,
         )

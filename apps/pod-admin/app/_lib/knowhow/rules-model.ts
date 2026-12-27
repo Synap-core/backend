@@ -19,10 +19,12 @@ import {
   type RuleStrength,
 } from "@synap-core/types/skill-rule";
 import {
-  matchesKnowhowSearch,
   ruleFactsOf,
   scopeOf,
   whereKeyOf,
+  whereOfApplies,
+  type Delivery,
+  type OverviewItemLike,
   type WhereScope,
 } from "./knowhow-model";
 
@@ -77,11 +79,6 @@ export function ruleScopeKey(row: Pick<RuleRow, "scope" | "workspaceId">) {
   return whereKeyOf(row);
 }
 
-/** Does the row match the search? Every word in its name, slug or description. */
-export function ruleMatchesSearch(row: RuleRow, query: string): boolean {
-  return matchesKnowhowSearch(row, query);
-}
-
 /**
  * The automations a rule came with, by rule id, from `skills.listRules`
  * (the `activates` edge, read by the pod). A rule with none is absent.
@@ -107,11 +104,11 @@ export function ruleIsEnded(
 /**
  * A rule's one STATE mark, the exception it is: Ended, then Off (not
  * approved), then Draft (it cannot fire), then "Its skill is off" (it joins a
- * skill that is off: agents read the rule, not that skill). None for a rule in
- * effect. Its strength is not a state: Must is drawn apart (`isMust`), in its
+ * skill that is off: agents read the rule, not that skill), then "Ends in N
+ * days" (`ruleDaysLeft`). None for a rule in effect. Its strength is not a state: Must is drawn apart (`isMust`), in its
  * own look, so Must and Draft never read as the same kind of mark.
  */
-export type RuleMark = "ended" | "off" | "draft" | "skill-off";
+export type RuleMark = "ended" | "off" | "draft" | "skill-off" | "ending";
 
 export function ruleMarkOf(
   row: Pick<RuleRow, "approved" | "draft" | "until">,
@@ -120,7 +117,25 @@ export function ruleMarkOf(
   if (ruleIsEnded(row)) return "ended";
   if (!row.approved) return "off";
   if (row.draft) return "draft";
-  return skillOff ? "skill-off" : null;
+  if (skillOff) return "skill-off";
+  return ruleDaysLeft(row) === null ? null : "ending";
+}
+
+/** A rule this close to its date says so, and asks to be renewed. */
+export const ENDING_DAYS = 7;
+
+const DAY_MS = 86_400_000;
+
+/** Days left when the rule stops within `ENDING_DAYS`; null otherwise. */
+export function ruleDaysLeft(
+  row: Pick<RuleRow, "until">,
+  now: number = Date.now()
+): number | null {
+  if (row.until === null) return null;
+  const left = Date.parse(row.until) - now;
+  return left > 0 && left <= ENDING_DAYS * DAY_MS
+    ? Math.ceil(left / DAY_MS)
+    : null;
 }
 
 /** A hard line (backend#1847); Guidance, the default, is never drawn. */
@@ -148,4 +163,112 @@ export function approvedByIdOf(
   skills: ReadonlyArray<{ id: string; approved: boolean }>
 ): Map<string, boolean> {
   return new Map(skills.map((s) => [s.id, s.approved] as const));
+}
+
+// ─── The Rules list, as the pod delivers it (`knowhow.overview`) ────────────
+
+/** One row of Know-how › Rules. */
+export interface RuleListRow {
+  id: string;
+  name: string;
+  slug: string | null;
+  /** Its own description: searched, not drawn. */
+  description: string | null;
+  /** `whereKeyOf`'s values: `"pod"`, `"user"`, or the space's id. */
+  where: string;
+  /** The space it applies in; null = not one space's. */
+  workspaceId: string | null;
+  delivery: Delivery;
+  approved: boolean;
+  draft: boolean;
+  until: string | null;
+  strength: RuleStrength;
+  factSkillId: string | null;
+  skillOff: boolean;
+  skipped: "too-long" | "no-room" | null;
+  automationFailing: boolean;
+}
+
+/** The overview's rules (its skills live under Skills), in the read's order. */
+export function ruleListRowsOf(
+  items: readonly OverviewItemLike[]
+): RuleListRow[] {
+  return items
+    .filter((i) => i.kind === "rule")
+    .map((i) => ({
+      id: i.id,
+      name: i.name,
+      slug: i.slug,
+      description: i.description ?? null,
+      where: whereOfApplies(i.appliesIn),
+      workspaceId:
+        i.appliesIn.kind === "space" ? i.appliesIn.workspaceId : null,
+      delivery: i.delivery,
+      approved: i.delivery !== "off",
+      draft: i.delivery === "draft",
+      until: i.expiresAt ?? null,
+      strength: i.strength ?? "guidance",
+      factSkillId: i.factSkillId ?? null,
+      skillOff: i.blockedBy === "skill-off",
+      skipped: i.skipped ?? null,
+      automationFailing: i.automationFailing === true,
+    }));
+}
+
+/** Everywhere, then each space by name, then Only me; empty ones are absent. */
+export function ruleGroupsOf<T extends Pick<RuleListRow, "where">>(
+  rows: readonly T[],
+  label: (where: string) => string
+): Array<{ where: string; rows: T[] }> {
+  const by = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = by.get(row.where) ?? [];
+    group.push(row);
+    by.set(row.where, group);
+  }
+  const rank = (where: string) =>
+    where === "pod" ? 0 : where === "user" ? 2 : 1;
+  return [...by]
+    .map(([where, group]) => ({ where, rows: group }))
+    .sort(
+      (a, b) =>
+        rank(a.where) - rank(b.where) ||
+        label(a.where).localeCompare(label(b.where))
+    );
+}
+
+/** Why a rule needs the person, most urgent first. */
+export type NeedsLookWhy =
+  "ended" | "ending" | "skill-off" | "skipped" | "automation";
+
+/**
+ * The rules that need the person, one reason each. A rule that is off or a
+ * draft was left so on purpose: only a failing automation brings it up.
+ */
+export function needsLookOf<T extends RuleListRow>(
+  rows: readonly T[],
+  now: number = Date.now()
+): Array<{ row: T; why: NeedsLookWhy }> {
+  const whyOf = (row: T): NeedsLookWhy | null => {
+    if (ruleIsEnded(row, now)) return "ended";
+    if (row.approved && !row.draft) {
+      if (ruleDaysLeft(row, now) !== null) return "ending";
+      if (row.skillOff) return "skill-off";
+      if (row.skipped) return "skipped";
+    }
+    return row.automationFailing ? "automation" : null;
+  };
+  const order: readonly NeedsLookWhy[] = [
+    "ended",
+    "ending",
+    "skill-off",
+    "skipped",
+    "automation",
+  ];
+  return rows
+    .flatMap((row) => {
+      const why = whyOf(row);
+      return why ? [{ row, why }] : [];
+    })
+    .sort((a, b) => order.indexOf(a.why) - order.indexOf(b.why));
 }
