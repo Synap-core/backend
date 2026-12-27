@@ -7,7 +7,6 @@
 
 import { db, eq } from "@synap/database";
 
-import { hubProtocolRouter } from "../index.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import {
   controlPlaneIssuerScopes,
@@ -129,6 +128,7 @@ export function registerEntityShareRoutes(app: HubHono): void {
         ["hub-protocol.read", "hub-protocol.write"],
         workspaceId
       );
+      const { hubProtocolRouter } = await import("../index.js");
       const caller = hubProtocolRouter.createCaller(callerCtx as any);
 
       const result = await caller.entities.createEntity({

@@ -21,6 +21,7 @@ import {
   DEV_DEPLOY_APPROVAL_TYPE,
   describeDevDeployProposal,
   type DevDeployStep,
+  withoutRepoNote,
 } from "@synap-core/types/proposals/dev-deploy";
 
 export interface ReleaseFacts {
@@ -77,7 +78,7 @@ export function releaseFactsOf(p: {
   const repoRaw = typeof data?.repo === "string" ? data.repo.trim() : "";
   // `Synap-core/app-bases (synap-app, apps/devplane)`: the slug is the part
   // before the note.
-  const slug = repoRaw.replace(/\s*\(.*\)\s*$/, "").trim();
+  const slug = withoutRepoNote(repoRaw).trim();
   const report = rec(data?.gateReport);
   const summary =
     typeof report?.summary === "string" && report.summary.trim()
