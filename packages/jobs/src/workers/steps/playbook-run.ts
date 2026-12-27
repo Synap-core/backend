@@ -849,8 +849,8 @@ function subjectPickedByRule(
   const from =
     resolved.entityId != null ? mapping?.entityId : mapping?.subjectId;
   if (typeof from !== "string") return false;
-  return [...from.matchAll(/\{\{(.+?)\}\}/g)].some(([, path]) =>
-    ["loop", "steps"].includes(parseContextPath(path!)?.[0] ?? "")
+  return [...from.matchAll(/\{\{([^{}\n\r\u2028\u2029]+)\}\}/g)].some(
+    ([, path]) => ["loop", "steps"].includes(parseContextPath(path!)?.[0] ?? "")
   );
 }
 
