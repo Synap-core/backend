@@ -15,6 +15,7 @@
 import type { PresenceSensitivityChoice } from "@synap-core/types/presence";
 import type { ReviewPackage } from "@synap-core/types/proposals/review-package";
 import {
+  requestReading,
   runSweep,
   sweepMarkOf,
   sweepPlan,
@@ -38,10 +39,14 @@ export interface SweepConfirm {
   ships: number;
   /** Taken, and cannot be undone once approved. */
   irreversible: number;
+  /** Those, by title: the person reads which ones, not only how many. */
+  irreversibleTitles: string[];
   /** Taken, and removes something or changes who may act. */
   highRisk: number;
-  /** In scope and not taken. */
+  /** In scope and not taken: it needs the person. */
   stays: number;
+  /** In scope and not taken: the page could not read it (yet). */
+  unread: number;
   /** The ids the sweep will send, in order. */
   ids: string[];
   /** The rows the press stands for (for the receipt's per-row count). */
@@ -75,7 +80,7 @@ export function sweepConfirmOf<R extends SweepRow>(
   let publishes = 0;
   let deploys = 0;
   let ships = 0;
-  let irreversible = 0;
+  const irreversibleTitles: string[] = [];
   let highRisk = 0;
   for (const p of plan.sweep) {
     const pkg = packageOf.get(p.id);
@@ -91,10 +96,20 @@ export function sweepConfirmOf<R extends SweepRow>(
       ships += 1;
     }
     const mark = sweepMarkOf(p);
-    if (mark === "irreversible") irreversible += 1;
+    if (mark === "irreversible")
+      irreversibleTitles.push(requestReading(p).heading);
     else if (mark === "high_risk") highRisk += 1;
   }
   const total = plan.sweep.length;
+  const read = new Set(pending.map((p) => p.id));
+  const unread = itemCount(
+    rows.filter(
+      (r) =>
+        r.detail?.kind === "proposal" &&
+        !r.expired &&
+        r.ids.some((id) => id !== r.key && !read.has(id))
+    )
+  );
   return {
     total,
     byPackage: [...byPackage]
@@ -104,9 +119,11 @@ export function sweepConfirmOf<R extends SweepRow>(
     publishes,
     deploys,
     ships,
-    irreversible,
+    irreversible: irreversibleTitles.length,
+    irreversibleTitles,
     highRisk,
-    stays: Math.max(0, itemCount(rows) - total),
+    stays: Math.max(0, itemCount(rows) - total - unread),
+    unread,
     ids: plan.sweep.map((p) => p.id),
     rows: take.rows,
     plan,
