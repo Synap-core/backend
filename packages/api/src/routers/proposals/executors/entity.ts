@@ -1527,8 +1527,8 @@ export function registerEntityExecutors(): void {
   // `belongs_to_project` AI-CORRECTION feedback signal (`emitAiCorrection` —
   // how the project-placement recommender learns it was wrong), the
   // relation→property REVERSE SYNC (`syncRelationToPropertyOnDelete`, which
-  // clears the mirrored entity_id property), and `recordDomainMutation`
-  // (audit + reactor bus). Writing the row delete here would have silently
+  // clears the mirrored entity_id property), and the owed
+  // `relation.delete` fact (audit row + reactors). Writing the row delete here would have silently
   // dropped three of them. So this replays through `relationsRouter.delete`.
   //
   // IDENTITY: acts as the relation's OWNER. `RelationRepository.delete` gates
@@ -1630,7 +1630,7 @@ export function registerEntityExecutors(): void {
   // SECOND EFFECT: the direct path is `assertWorkspaceWrite` →
   // `relationRepo.update` (row + the `relation.update` event through the SHARED
   // `eventRepository` singleton, whose hooks drive realtime/materialization) →
-  // `recordDomainMutation` (audit + reactor bus). A direct `db.update(relations)`
+  // the owed `relation.update` fact (audit row + reactors). A direct `db.update(relations)`
   // here would drop the event hooks and the reactor — the same trap
   // `relation/delete` above documents.
   //

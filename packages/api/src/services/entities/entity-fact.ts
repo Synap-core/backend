@@ -5,7 +5,7 @@
  * OWE its fact (`oweEvent`, `delivery: "full"`) in ONE transaction, then
  * deliver it after the commit (`dispatchOwed`); the outbox sweeper delivers
  * what that misses. Before, the row committed first and its fact followed
- * fire-and-forget (`recordDomainMutation`): a crash or a queue outage lost
+ * fire-and-forget: a crash or a queue outage lost
  * the fact, and the automations, webhooks and search index never heard of
  * the write.
  *

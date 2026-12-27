@@ -1512,8 +1512,8 @@ export function registerWorkspaceExecutors(): void {
   //
   // SECOND EFFECT: the direct path is `scopedDb` visibility load →
   // `assertWorkspaceWrite` on the ROLE's real workspace → `RoleRepository.delete`
-  // (row + `role.delete.completed`) → `recordDomainMutation` (the ONE audit +
-  // reactor door). Replayed through `rolesRouter.delete` so all of it fires.
+  // (row + `role.delete.completed`) → the owed `role.delete` fact (audit row +
+  // reactors). Replayed through `rolesRouter.delete` so all of it fires.
   //
   // IDENTITY: acts as the APPROVER — `RoleRepository.delete` carries no
   // ownership predicate, and the router's own `scopedDb` + `assertWorkspaceWrite`
