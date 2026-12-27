@@ -106,7 +106,7 @@ const stored = async () =>
 beforeAll(async () => {
   // One table per name: the schema exports some tables twice.
   const tables = new Map(
-    Object.values(schema)
+    (Object.values(schema) as unknown[])
       .filter((value): value is PgTable => is(value, PgTable))
       .map((table) => [getTableConfig(table).name, table])
   );
