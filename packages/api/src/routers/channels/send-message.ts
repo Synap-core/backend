@@ -199,6 +199,8 @@ export const sendMessageProcedure = protectedProcedure
     // protectedProcedure guarantees userId — narrow type for Drizzle compatibility
     const userId = ctx.userId!;
     let channelId = input.channelId;
+    // The conversation was made for this question: there is no history to read.
+    const newThread = Boolean(input.newConversation || ctx.newThread);
     if (input.newConversation && channelId) {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -1260,6 +1262,7 @@ export const sendMessageProcedure = protectedProcedure
     const intelligenceRequest = {
       query: content,
       threadId: channelId,
+      ...(newThread ? { newThread } : {}),
       userId,
       agentId: resolvedAgentId,
       agentType: effectiveAgentType,

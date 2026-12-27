@@ -120,6 +120,11 @@ export interface TurnPersonalityBody {
 export interface IntelligenceHubRequest {
   query: string;
   threadId: string;
+  /**
+   * The pod made this conversation for this very question: the IS does not
+   * read back a history that is empty. An older IS ignores it and reads.
+   */
+  newThread?: boolean;
   userId: string;
   agentId?: string;
   agentType?: string;
@@ -306,6 +311,7 @@ export function buildChatRequestBody(
   return {
     query: request.query,
     threadId: request.threadId,
+    ...(request.newThread ? { newThread: true } : {}),
     userId: request.userId,
     agentId: request.agentId || "orchestrator",
     agentType: request.agentType,

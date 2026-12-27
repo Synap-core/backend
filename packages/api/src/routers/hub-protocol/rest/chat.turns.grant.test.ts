@@ -591,6 +591,38 @@ describe("an outside AI runs a Synap AI turn (decision 4)", () => {
     expect(h.ownConversation).not.toHaveBeenCalled();
   });
 
+  it("only the turn that makes its conversation says it is new, and the body cannot say it", async () => {
+    const existing = await call(grantIn([WS_A]), "/chat/turns", {
+      method: "POST",
+      body: startBody({ newThread: true }),
+    });
+    await existing.text();
+    expect(h.calls.at(-1)!.ctx).not.toHaveProperty("newThread");
+    expect(h.calls.at(-1)!.input).not.toHaveProperty("newThread");
+
+    h.turns.clear();
+    h.target.mockResolvedValueOnce({
+      ok: true,
+      workspaceId: WS_A,
+      channelId: CHANNEL,
+      create: true,
+    });
+    const made = await call(grantIn([WS_A]), "/chat/turns", {
+      method: "POST",
+      body: {
+        clientRequestId: "new-thread-request",
+        content: "hello",
+        workspaceId: WS_A,
+        newChannelId: CHANNEL,
+      },
+    });
+    await made.text();
+    expect(h.calls.at(-1)!.ctx).toMatchObject({
+      appTurn: true,
+      newThread: true,
+    });
+  });
+
   it("naming no conversation starts its OWN new one (never the person's AI thread), the same one on a retry", async () => {
     const body = {
       clientRequestId: REQUEST,

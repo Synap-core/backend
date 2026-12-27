@@ -427,12 +427,15 @@ export function registerChatRoutes(app: HubHono): void {
 
     // The person's context, as `/api/chat/turns` builds it, plus `appTurn`
     // (and an outside AI's bounds): set HERE, never read from the request.
-    const context = await appTurnContext(c, {
-      userId,
-      workspaceId: target.workspaceId,
-      agentUserId,
-      grant,
-    });
+    const context: TrpcContext = {
+      ...(await appTurnContext(c, {
+        userId,
+        workspaceId: target.workspaceId,
+        agentUserId,
+        grant,
+      })),
+      ...(target.create ? { newThread: true } : {}),
+    };
     const { newChannelId: _created, ...turn } = body;
     return streamChatTurn(c, {
       context,

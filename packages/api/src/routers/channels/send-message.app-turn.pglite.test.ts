@@ -166,6 +166,14 @@ describe("an app's turn on the person's own thread with no agent", () => {
     expect(await replies(id)).toEqual(["Two quotes are due."]);
   });
 
+  it("the AI service is told the conversation is new on its first turn only", async () => {
+    const id = await thread();
+    await ask(id, { appTurn: true, newThread: true });
+    expect(h.streamRequests.at(-1)).toMatchObject({ newThread: true });
+    await ask(id, { appTurn: true });
+    expect(h.streamRequests.at(-1)).not.toHaveProperty("newThread");
+  });
+
   it("outside an app turn, and for an outside AI's turn, it stays silent", async () => {
     const before = h.streamRequests.length;
     const id = await thread();
