@@ -21,7 +21,10 @@ import { createLogger } from "@synap-core/core";
 import type { Context as HonoLikeContext } from "hono";
 import { hasScope, type HubHono } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
-import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
+import {
+  checkPermissionOrPropose,
+  type PermissionCheckOpts,
+} from "../../../utils/permission-check.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { mayExercisePrivilegedScopes } from "../../../services/privileged-mint.js";
 import {
@@ -126,7 +129,7 @@ function providerGateOpts(
   c: HonoLikeContext,
   action: "create" | "update" | "delete",
   payload: Record<string, unknown>
-) {
+): PermissionCheckOpts {
   const agentUserId = c.get("agentUserId") as string | undefined;
   const linkedUserId = c.get("linkedUserId") as string | undefined;
   const userId = linkedUserId ?? (c.get("userId") as string);
