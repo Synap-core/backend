@@ -2288,6 +2288,8 @@ export interface AIStep {
 	title?: string;
 	description?: string;
 	status?: "complete" | "error" | "pending" | "running";
+	/** Records the app already knew, sent before the assistant's first word: the command bar draws them at once. */
+	lead?: boolean;
 }
 /**
  * Branch decision from meta-agent
@@ -5412,6 +5414,80 @@ declare const relations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: false;
 			tableName: "relations";
 		}, {}, {}>;
+		releaseReason: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "release_reason";
+			notNull: false;
+			tableName: "relations";
+		}, {}, {}>;
+		releasedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "released_at";
+			notNull: false;
+			tableName: "relations";
+		}, {}, {}>;
+		releasedBy: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "released_by";
+			notNull: false;
+			tableName: "relations";
+		}, {}, {}>;
+		replacedByLinkId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "replaced_by_link_id";
+			notNull: false;
+			tableName: "relations";
+		}, {}, {}>;
 		sourceCellId: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgUUID";
@@ -5485,6 +5561,28 @@ declare const relations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: false;
 			tableName: "relations";
 		}, {}, {}>;
+		state: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: "active" | "released" | "voided";
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "state";
+			notNull: true;
+			tableName: "relations";
+		}, {}, {
+			$type: "active" | "released" | "voided";
+		}>;
 		targetCellId: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgUUID";
@@ -5559,6 +5657,23 @@ declare const relations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			isPrimaryKey: false;
 			name: "type";
 			notNull: true;
+			tableName: "relations";
+		}, {}, {}>;
+		updatedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "updated_at";
+			notNull: false;
 			tableName: "relations";
 		}, {}, {}>;
 		userId: import("drizzle-orm/pg-core").PgColumn<{
@@ -9920,6 +10035,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"entityId",
 		"status",
 		"kind",
+		"limit"
+	];
+	readonly "sessions.openAsks": readonly [
 		"limit"
 	];
 	readonly "sessions.outputs": readonly [
@@ -25863,6 +25981,12 @@ export interface Context {
 	appTurn?: boolean;
 	/**
 	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+	 * Hub app chat turn door when it has just made the conversation this turn is
+	 * the first of: the AI service is told, and reads no history back.
+	 */
+	newThread?: boolean;
+	/**
+	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
 	 * Hub chat turn door, beside `appTurn`, when an OUTSIDE AI (an agent key)
 	 * started this Synap AI turn (founder decision 4, 19 Dec 2026). Its text is
 	 * persisted and sent fenced as untrusted data, and its grant
@@ -40259,6 +40383,52 @@ export interface IntakeOffersResult {
 	/** Sources whose read failed or was partial: offers may be MISSING. */
 	unavailable: IntakeOfferSource[];
 }
+/** What linked a user to the tool: a verb it calls, or a capability key it requires. */
+export interface ProcessUserVia {
+	type: "requires" | "verb";
+	value: string;
+}
+export type SetupOfferState = "draft" | "off" | "paused";
+export interface SetupOffer {
+	kind: "automation" | "package" | "playbook";
+	/** The row id of an in-pod offer. */
+	id?: string;
+	/** The catalog slug of an installable offer. */
+	slug?: string;
+	name: string;
+	description: string | null;
+	level: "in_pod_off" | "installable";
+	/** In-pod offers only: why it is not running. */
+	state?: SetupOfferState;
+	/** What links it to the tool: a verb it calls, a key it requires, a dependency it declares. */
+	why: {
+		type: ProcessUserVia["type"] | "dependency";
+		value: string;
+	};
+}
+export type SetupOffersLevel<T> = {
+	offers: T[];
+	ok: true;
+} | {
+	ok: false;
+	reason: string;
+};
+export interface SetupOffersResult {
+	tool: {
+		capabilityKeys: string[];
+		verbs: string[];
+	};
+	inPod: SetupOffersLevel<SetupOffer> & {
+		alreadyOn?: Array<{
+			id: string;
+			kind: "automation" | "playbook";
+			name: string;
+		}>;
+	};
+	catalog: SetupOffersLevel<SetupOffer> & {
+		unmatchable?: number;
+	};
+}
 /** Where a declared kind lands, as the person sees it (`connectors.intakeRules`). */
 export interface LandingView {
 	/**
@@ -43297,6 +43467,9 @@ export interface GoalNamingPlaybook {
 	name: string;
 	projectId: string;
 	projectName: string;
+	/** The project's own look, for its mark beside the name. */
+	projectColorSlot: number | null;
+	projectIcon: string | null;
 	/** Its open checks that name the playbook. */
 	criterionKeys: string[];
 }
@@ -56343,6 +56516,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				paused: boolean;
 			};
 		}>;
+		setupOffers: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				provider?: string | undefined;
+				toolId?: string | undefined;
+			};
+			meta: object;
+			output: SetupOffersResult;
+		}>;
 		sourceFeed: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				connectionId: string;
@@ -64341,14 +64522,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdByUserId: string | null;
 					id: string;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
 					sourceCellId: string | null;
 					sourceEntityId: string | null;
 					sourceKind: RelationEndpointKind;
 					sourceProposalId: string | null;
+					state: "active" | "released" | "voided";
 					targetCellId: string | null;
 					targetEntityId: string | null;
 					targetKind: RelationEndpointKind;
 					type: string;
+					updatedAt: Date | null;
 					userId: string;
 					workspaceId: string | null;
 				}[];
@@ -64432,14 +64619,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdByUserId: string | null;
 					id: string;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
 					sourceCellId: string | null;
 					sourceEntityId: string | null;
 					sourceKind: RelationEndpointKind;
 					sourceProposalId: string | null;
+					state: "active" | "released" | "voided";
 					targetCellId: string | null;
 					targetEntityId: string | null;
 					targetKind: RelationEndpointKind;
 					type: string;
+					updatedAt: Date | null;
 					userId: string;
 					workspaceId: string | null;
 				}[];
@@ -83574,14 +83767,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdByUserId: string | null;
 					id: string;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
 					sourceCellId: string | null;
 					sourceEntityId: string | null;
 					sourceKind: RelationEndpointKind;
 					sourceProposalId: string | null;
+					state: "active" | "released" | "voided";
 					targetCellId: string | null;
 					targetEntityId: string | null;
 					targetKind: RelationEndpointKind;
 					type: string;
+					updatedAt: Date | null;
 					userId: string;
 					workspaceId: string | null;
 				}[] | undefined;
