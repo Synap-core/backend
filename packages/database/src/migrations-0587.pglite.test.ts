@@ -1,5 +1,5 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0586 — `api_keys.oauth_family_id`:
+ * REAL-POSTGRES (PGlite) test for migration 0587 — `api_keys.oauth_family_id`:
  * the pod app sign-in (refresh family) a key belongs to. Nullable, no
  * backfill (a key from before lives at most one hour). The migration is
  * idempotent, the baseline carries the column so both match the drizzle
@@ -17,7 +17,7 @@ import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
-const M0586 = read("0586_api_keys_oauth_family.sql");
+const M0586 = read("0587_api_keys_oauth_family.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 /** The baseline's api_keys section, plus the one column it adds further down. */
@@ -37,10 +37,10 @@ const columns = async (client: PGlite) =>
     )
   ).rows.map((r) => r.column_name);
 
-describe("migration 0586 — api_keys.oauth_family_id", () => {
+describe("migration 0587 — api_keys.oauth_family_id", () => {
   it("adds the nullable column, twice without error, keeping existing rows", async () => {
     const pg = new PGlite();
-    // A pod before 0586: the baseline section WITHOUT the new column.
+    // A pod before 0587: the baseline section WITHOUT the new column.
     await pg.exec(
       KEYS_BLOCK.split("\n")
         .filter((l) => !NEW_COLUMNS.some((c) => l.includes(c)))
@@ -80,7 +80,7 @@ describe("migration 0586 — api_keys.oauth_family_id", () => {
     expect(REQUIRED_COLUMNS).toContainEqual({
       table: "api_keys",
       column: "oauth_family_id",
-      addedBy: "0586_api_keys_oauth_family.sql",
+      addedBy: "0587_api_keys_oauth_family.sql",
     });
   });
 });

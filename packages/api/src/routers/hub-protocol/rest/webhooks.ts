@@ -28,7 +28,7 @@
  * agent's or, since 12 Nov 2026, the person's (the grant names the app). Its subscriptions move to
  * each new access key of its connection (`app-key-slot` `moveSlotWebhooks`),
  * so they survive the hourly rotation, and revoking the app deletes them. The
- * person may be signed in to it from several browsers (0586): the
+ * person may be signed in to it from several browsers (0587): the
  * subscriptions are the CONNECTION's, so a key of any of them lists and
  * deletes them all, whichever key holds them now.
  */

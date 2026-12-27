@@ -2303,7 +2303,7 @@ async function mintPersonOAuthAccessKey(
  * live pod app connection for this client, has nothing approved, or the
  * person is no longer a human user.
  *
- * One live key per SIGN-IN (0586): the mint replaces the key of its own
+ * One live key per SIGN-IN (0587): the mint replaces the key of its own
  * refresh family (`familyId`) and leaves the person's other browsers alone.
  *
  * `plainKey`: the refresh grant passes the key its successor refresh token
@@ -2415,7 +2415,7 @@ export async function isPodAppAgent(agentUserId: string): Promise<boolean> {
   return !!row;
 }
 
-// ─── Where a pod app is signed in (0586) ─────────────────────────────────────
+// ─── Where a pod app is signed in (0587) ─────────────────────────────────────
 
 /** One browser signed in to a pod app, as its owner reads it. */
 export interface AppSignIn {
@@ -2445,7 +2445,7 @@ async function loadOwnConnection(args: {
 
 /**
  * The browsers signed in to a pod app, the most recently active first.
- * Signing in on a second browser no longer ends the first (0586), so this list
+ * Signing in on a second browser no longer ends the first (0587), so this list
  * is how a person sees, and ends, a sign-in that is not theirs.
  */
 export async function appSignIns(args: {
@@ -2608,7 +2608,7 @@ export async function revokeApp(args: {
   // (`startRefreshFamily`, `loadAppOAuthConnection`): a sign-in or a refresh
   // that was minting during the first pass may have left a family, an active
   // key, or the webhooks it moved onto that key. Connecting the app again
-  // revives this same row, and them with it (0586).
+  // revives this same row, and them with it (0587).
   if (found.app.mode === "oauth") {
     await revokeConnectionRefreshTokens(found.app.id);
     await deleteAppWebhooks(found.app.publicId);

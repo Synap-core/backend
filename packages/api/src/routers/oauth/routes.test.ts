@@ -2095,7 +2095,7 @@ describe("CIMD clients", () => {
       ownerUserId: HUMAN_ID,
       oauthClientId: APP_ID,
       instanceId: `oauth:${APP_ID}:${HUMAN_ID}`,
-      // One more signed-in browser (0586): its own family, new.
+      // One more signed-in browser (0587): its own family, new.
       familyId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       isNew: true,
     });
@@ -2188,7 +2188,7 @@ describe("CIMD clients", () => {
     // Flipped on purpose in PB3 (was: no refresh_token): a pod app's code
     // starts a refresh family for its connection.
     expect(body.refresh_token).toBe("RT-1");
-    // The family its access key was minted for (0586).
+    // The family its access key was minted for (0587).
     const [[minted]] = appConnect.mint.mock.calls;
     expect(refresh.start).toHaveBeenCalledWith(
       { clientId: APP_ID, userId: HUMAN_ID, appId: APP_ROW_ID },
@@ -2774,7 +2774,7 @@ describe("CIMD clients", () => {
     expect(refresh.revokeFamily).not.toHaveBeenCalled();
   });
 
-  it("/revoke with a pod app's ACCESS key ends its whole sign-in (0586), not only the key", async () => {
+  it("/revoke with a pod app's ACCESS key ends its whole sign-in (0587), not only the key", async () => {
     store.users.set(HUMAN_ID, { id: HUMAN_ID, userType: "human" });
     store.keys.set("synap_hub_live_PERSONKEY", {
       id: "person-key-1",

@@ -2,17 +2,17 @@
  * The access keys of ONE pod app connection (person × app), by sign-in.
  *
  * A connection is one key SLOT (`api_keys.instance_id` =
- * `oauthKeyInstanceId(client, person)`). Since 0586 it holds one live key PER
+ * `oauthKeyInstanceId(client, person)`). Since 0587 it holds one live key PER
  * SIGNED-IN BROWSER: `oauth_family_id` is the refresh token family the key was
  * minted with (`oauth_refresh_tokens.family_id`). So a mint, a reuse or a
  * sign-out ends the keys of one family and never another browser's, while what
  * concerns the whole connection (its approval, its webhooks, revoking the app)
  * still reaches every key of the slot.
  *
- * UNMARKED keys: a key minted before 0586 names no family. It lived in a
+ * UNMARKED keys: a key minted before 0587 names no family. It lived in a
  * connection that held one family, so whatever ends a family's keys ends an
  * unmarked one too; a NEW sign-in does not (that would cut the older browser
- * off, the defect 0586 fixes). It expires within the hour either way.
+ * off, the defect 0587 fixes). It expires within the hour either way.
  */
 
 import {

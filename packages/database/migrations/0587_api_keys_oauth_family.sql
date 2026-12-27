@@ -1,4 +1,4 @@
--- 0586: which signed-in browser a pod app's access key belongs to.
+-- 0587: which signed-in browser a pod app's access key belongs to.
 --
 -- A pod app held ONE live key per connection (person x app), so signing in on
 -- a second browser revoked the first one's key. Each sign-in is already its

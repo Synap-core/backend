@@ -785,7 +785,7 @@ describe("W — a pod app's webhook follows its connection", () => {
   });
 });
 
-describe("B — one person signed in to an app from two browsers (0586)", () => {
+describe("B — one person signed in to an app from two browsers (0587)", () => {
   const TWO: Pair[] = [
     { permission: READ, workspaceId: BRAND },
     { permission: READ, workspaceId: SHARED },

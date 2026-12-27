@@ -159,11 +159,11 @@ export const apiKeys = pgTable(
     // by `isSynapAccountKey`). NULL = any other door. A rotation carries it.
     origin: text("origin"),
 
-    // The sign-in (one browser) a POD APP's key belongs to (0586): the
+    // The sign-in (one browser) a POD APP's key belongs to (0587): the
     // `family_id` of its refresh tokens (`oauth_refresh_tokens`). A person
     // signed in to one app from two browsers holds one live key per family,
     // all in one connection slot (`instance_id`). NULL = any other key, or a
-    // pod app key minted before 0586 (it lives at most one hour). Read and
+    // pod app key minted before 0587 (it lives at most one hour). Read and
     // written through api `services/app-key-slot.ts`.
     oauthFamilyId: uuid("oauth_family_id"),
 

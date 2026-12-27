@@ -49,7 +49,7 @@ export interface CreateApiKeyInput {
   instanceLabel?: string | null;
   /** The door that minted it (0400): only /mcp/redeem passes 'synap-account'. */
   origin?: string | null;
-  /** The pod app sign-in (refresh family) it belongs to (0586). */
+  /** The pod app sign-in (refresh family) it belongs to (0587). */
   oauthFamilyId?: string | null;
   /** MCP tool profile (0280). NULL/omitted = legacy (every tool listed). */
   toolProfile?: ApiKeyToolProfile | null;
@@ -267,7 +267,7 @@ export class ApiKeyRepository extends BaseRepository<
           instanceLabel: oldKey.instanceLabel,
           // Which door minted it (0400): the connector's key stays its key.
           origin: oldKey.origin,
-          // The pod app sign-in it belongs to (0586): signing that browser
+          // The pod app sign-in it belongs to (0587): signing that browser
           // out must still end the rotated key.
           oauthFamilyId: oldKey.oauthFamilyId,
           parentKeyId: oldKey.parentKeyId,

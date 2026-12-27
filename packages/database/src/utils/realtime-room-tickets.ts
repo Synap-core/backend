@@ -381,8 +381,8 @@ const keyIsLive = (k: KeyRow, now: Date) =>
  * itself is live, or — a pod app's person key rotates every hour
  * (`mintPodAppPersonToken` revokes the family's previous key) — another live
  * `app_person` key holds the same SIGN-IN: the same connection slot (person ×
- * `instance_id`) and the same refresh family (0586). A browser signed out is
- * not kept open by the person's other browser. A key from before 0586 names no
+ * `instance_id`) and the same refresh family (0587). A browser signed out is
+ * not kept open by the person's other browser. A key from before 0587 names no
  * family: its socket closes once and the app takes a new ticket.
  * Either way the person must still hold access to the pod. A failed read
  * throws: an unanswered question is not "ended".

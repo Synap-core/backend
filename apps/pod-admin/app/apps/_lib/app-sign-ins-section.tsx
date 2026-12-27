@@ -4,7 +4,7 @@
  * Where the person is signed in to a pod app, on its page: one row per
  * browser, each with Sign out, and Sign out everywhere when there are several.
  *
- * It ships with "one key per browser" (backend 0586) on purpose: signing in
+ * It ships with "one key per browser" (backend 0587) on purpose: signing in
  * again used to end every earlier sign-in, a stranger's included. It no longer
  * does, so this list is where a person sees and ends one that is not theirs.
  *

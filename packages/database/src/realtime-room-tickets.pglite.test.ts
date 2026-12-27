@@ -439,7 +439,7 @@ describe("which connections still stand", () => {
     expect([...live]).toEqual([rotated]);
   });
 
-  it("a signed-out browser's key is not kept by the person's other browser (0586)", async () => {
+  it("a signed-out browser's key is not kept by the person's other browser (0587)", async () => {
     const slot = `oauth:https://app.example/client:${randomUUID()}`;
     const [a, b] = [randomUUID(), randomUUID()];
     // A signed out: its key is revoked, no successor. B refreshed: a successor.
@@ -454,7 +454,7 @@ describe("which connections still stand", () => {
       isActive: false,
     });
     await key({ instanceId: slot, familyId: b, expiresAt: hour() });
-    // From before 0586: no family, so no successor can be told to be its own.
+    // From before 0587: no family, so no successor can be told to be its own.
     const unmarked = await key({ instanceId: slot, isActive: false });
     const live = await liveTicketConnections(
       db,

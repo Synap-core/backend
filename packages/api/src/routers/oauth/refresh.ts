@@ -31,7 +31,7 @@
  * family revoke can never miss a successor being inserted at the same moment.
  *
  * A pod app connection (person × app) has one live family PER SIGNED-IN
- * BROWSER, each with its own live key (0586, `services/app-key-slot.ts`): a new
+ * BROWSER, each with its own live key (0587, `services/app-key-slot.ts`): a new
  * authorization code starts a new family and ends no other, up to
  * `MAX_LIVE_SIGN_INS`. A reuse, /revoke or a sign-out ends ONE family and its
  * key; revoking the app ends them all.
@@ -294,7 +294,7 @@ const liveHeadOf = (appId: string) =>
  * The first refresh token of a new family, at an authorization-code
  * exchange. Returns the RAW token once; only its hash is stored.
  *
- * A pod app connection: a sign-in on one more browser. The others stay (0586);
+ * A pod app connection: a sign-in on one more browser. The others stay (0587);
  * only past `MAX_LIVE_SIGN_INS` do the ones renewed longest ago end, with
  * their keys. `opts.familyId` is the family its access key was minted for; the
  * family's first token takes that id as its own, which is how a sign-in's
@@ -393,7 +393,7 @@ export interface ConnectionSignIn {
   familyId: string;
   /**
    * When its authorization code was redeemed; null when that first token's row
-   * is gone (30 days old) or the family started before 0586.
+   * is gone (30 days old) or the family started before 0587.
    */
   signedInAt: Date | null;
   /** When it last got a refresh token: at sign-in, then at each refresh. */
