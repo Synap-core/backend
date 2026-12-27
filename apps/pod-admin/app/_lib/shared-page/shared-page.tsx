@@ -47,10 +47,10 @@ export function SharedPage({ shareId }: { shareId: string }) {
         {shared ? (
           <article className="flex flex-col gap-4">
             <header className="flex flex-col gap-1.5">
-              <h1 className="font-heading text-[26px] font-medium leading-tight tracking-tight text-foreground">
+              <h1 className="font-heading type-display font-medium leading-tight tracking-tight text-foreground">
                 {title}
               </h1>
-              <p className="text-[12.5px] text-foreground/65">
+              <p className="type-meta text-foreground/65">
                 {shared.sharedBy
                   ? t("sharedBy", { name: shared.sharedBy, date })
                   : t("sharedOn", { date })}
@@ -63,10 +63,10 @@ export function SharedPage({ shareId }: { shareId: string }) {
             role={missing ? undefined : "alert"}
             className="flex flex-col gap-2"
           >
-            <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
+            <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
               {t(missing ? "missing.title" : "failed.title")}
             </h1>
-            <p className="text-[14px] leading-relaxed text-foreground/70">
+            <p className="type-row-title leading-relaxed text-foreground/70">
               {t(missing ? "missing.body" : "failed.body")}
             </p>
             {missing ? null : (
