@@ -17,7 +17,15 @@
  *   - the rule's verdict on every write, and the link type declared,
  *   - per-connection stamps and "a link nobody here made survives".
  */
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  afterEach,
+  beforeAll,
+  beforeEach,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -1005,6 +1013,76 @@ describe("rules and declarations", () => {
       read?: { offset: number };
     };
     expect(progress.read?.offset).toBe(read);
+  });
+});
+
+describe("a pod-wide parent kind, filed for its home space", () => {
+  const NONE = async () => [];
+  let homes: string[] = [];
+  beforeEach(() => {
+    // The tool row is used in no space: the records land pod-wide.
+    h.toolWorkspace = null;
+    homes = [WS];
+    recordKindLookup.homeSpaces = async () => homes;
+  });
+  afterEach(() => {
+    recordKindLookup.homeSpaces = NONE;
+  });
+  const spaces = () =>
+    q<{ workspace_id: string | null }>(
+      `select distinct workspace_id from relations where type = $1`,
+      [LINK]
+    );
+
+  it("the links live in the home space, where their type is declared", async () => {
+    serve("s1", [song("A"), song("B")]);
+    const done = await run();
+    expect(done.parent.members?.error ?? null).toBeNull();
+    const [parent] = await q<{ workspace_id: string | null }>(
+      `select workspace_id from entities where type = 'playlist'`
+    );
+    expect(parent!.workspace_id).toBeNull();
+    expect(await spaces()).toEqual([{ workspace_id: WS }]);
+    expect((await listing()).rows).toEqual(["Song A@0", "Song B@1"]);
+  });
+
+  it("the space is kept: a kind that gains a second home writes no second set of links", async () => {
+    serve("s1", [song("A"), song("B")]);
+    await run();
+    await run();
+    homes = [WS, randomUUID()];
+    serve("s2", [song("A"), song("B"), song("C")]);
+    await run();
+    await run();
+    expect(await spaces()).toEqual([{ workspace_id: WS }]);
+    expect(await edges()).toHaveLength(3);
+    expect((await listing()).rows).toEqual([
+      "Song A@0",
+      "Song B@1",
+      "Song C@2",
+    ]);
+  });
+
+  it("with no single home, a type declared in one space joins nothing, and says so", async () => {
+    homes = [];
+    serve("s1", [song("A")]);
+    const done = await run();
+    expect(done.parent.phase).toBe("synced");
+    expect(done.parent.members?.error).toMatch(/is not declared/);
+    expect(await edges()).toHaveLength(0);
+  });
+
+  it("an owner who may no longer write in that space writes no link", async () => {
+    const before = recordKindLookup.canWrite;
+    recordKindLookup.canWrite = async (_user, space) => space !== WS;
+    try {
+      serve("s1", [song("A")]);
+      const done = await run();
+      expect(done.parent.members?.error).toMatch(/cannot write in the space/);
+      expect(await edges()).toHaveLength(0);
+    } finally {
+      recordKindLookup.canWrite = before;
+    }
   });
 });
 

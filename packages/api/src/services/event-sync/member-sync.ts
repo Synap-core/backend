@@ -46,7 +46,11 @@ import {
   listEffectiveRelationTypes,
 } from "../../utils/relation-types.js";
 import { fetchListPageWithResult } from "./declared-sync-kind.js";
-import { resolveLanding, syncKindsFor } from "./declared-record-kinds.js";
+import {
+  recordKindLookup,
+  resolveLanding,
+  syncKindsFor,
+} from "./declared-record-kinds.js";
 import {
   declaredRecordRef,
   isShapeSkip,
@@ -110,6 +114,12 @@ export interface MemberProgress {
 }
 
 export interface MemberState {
+  /**
+   * The space the member links live in (`linkSpaceOf`), chosen by the first
+   * pass and kept: links are unique per space, so another space on a later run
+   * would write every link a second time beside the old one.
+   */
+  linkSpace?: string | null;
   parents: Record<string, MemberProgress>;
   /** The pass could not run (or was stopped): its named reason. Parents are unaffected. */
   error?: string | null;
@@ -261,6 +271,19 @@ const REFUSED_LINK_TYPES: readonly string[] = [
   "depends_on",
 ];
 
+/**
+ * Where the member links live: the space the parents land in; for a POD-WIDE
+ * parent kind (it lands in no space), the space its records are filed for,
+ * which is the one that declares the link type and whose members read the
+ * parents. Null: the kind has no single home, and only a pod-wide link type
+ * can join its members.
+ */
+function linkSpaceOf(run: MemberRun): string | null {
+  const kept = run.state.members?.linkSpace;
+  if (kept !== undefined) return kept;
+  return run.ctx.workspaceId ?? run.ctx.landing?.homeWorkspaceId ?? null;
+}
+
 interface MemberSide {
   handler: SyncKindHandler;
   ctx: SyncKindContext;
@@ -276,7 +299,8 @@ interface MemberSide {
 async function resolveSide(
   run: MemberRun,
   plan: MemberPlan,
-  env: MemberEnv
+  env: MemberEnv,
+  linkSpace: string | null
 ): Promise<MemberSide> {
   const { items } = plan;
   const verb = items.read.verb;
@@ -324,11 +348,18 @@ async function resolveSide(
   const landing = await resolveLanding(ctx, mapping);
   ctx.workspaceId = landing.workspaceId;
   ctx.landing = landing;
-  // The link type must be declared where the links land (the parent's space).
-  const types = await listEffectiveRelationTypes(
-    await getDb(),
-    run.ctx.workspaceId
-  );
+  if (
+    linkSpace !== null &&
+    !(await recordKindLookup.canWrite(run.ctx.owner, linkSpace))
+  ) {
+    throw new SyncReadError(
+      `The owner of this ${run.ctx.provider} connection cannot write in the space that holds the ${plan.mapping.record.kind} links: no member was read`,
+      verb,
+      { errorClass: "permission" }
+    );
+  }
+  // The link type must be declared where the links land.
+  const types = await listEffectiveRelationTypes(await getDb(), linkSpace);
   if (
     !isBuiltinRelationType(items.linkType) &&
     !types.some((t) => t.slug === items.linkType)
@@ -366,7 +397,12 @@ export async function runMemberPass(
   env: MemberEnv
 ): Promise<MemberPassResult> {
   const result: MemberPassResult = { stop: null, byProfile: {} };
+  const linkSpace = linkSpaceOf(run);
+  const linkCtx: SyncKindContext = { ...run.ctx, workspaceId: linkSpace };
   const state: MemberState = {
+    ...(run.state.members?.linkSpace !== undefined
+      ? { linkSpace: run.state.members.linkSpace }
+      : {}),
     parents: { ...(run.state.members?.parents ?? {}) },
   };
   const stats = {
@@ -382,7 +418,7 @@ export async function runMemberPass(
 
   let side: MemberSide;
   try {
-    side = await resolveSide(run, plan, env);
+    side = await resolveSide(run, plan, env, linkSpace);
   } catch (err) {
     const { message, failure } = env.classifyKindFailure(err);
     state.error = message;
@@ -398,8 +434,9 @@ export async function runMemberPass(
   let budget = MEMBER_RUN_ITEM_LIMIT;
   let held: string | null = null;
   const pageSize = items.read.pageMax;
+  state.linkSpace = linkSpace;
   const edgeScope = {
-    workspaceId: run.ctx.workspaceId,
+    workspaceId: linkSpace,
     owner: run.ctx.owner,
     connectionId: run.ctx.connectionId,
   };
@@ -558,7 +595,7 @@ export async function runMemberPass(
             stamp: () => parentGate("relation", "update"),
           },
           createEdge: (targetId, metadata) =>
-            env.createEdge(run.ctx, {
+            env.createEdge(linkCtx, {
               sourceId: parent.entityId,
               targetId,
               type,
