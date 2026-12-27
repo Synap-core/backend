@@ -1115,7 +1115,8 @@ export class EntityRepository extends BaseRepository<
   async delete(
     id: string,
     userId: string,
-    options: DeleteEntityOptions = {}
+    options: DeleteEntityOptions = {},
+    echo?: EchoReceipt
   ): Promise<void> {
     const { deleteDocument = true } = options;
 
@@ -1158,7 +1159,8 @@ export class EntityRepository extends BaseRepository<
         type: entity.type,
         // Document cascade info is in event data, not entity record
       },
-      userId
+      userId,
+      echo
     );
   }
 }

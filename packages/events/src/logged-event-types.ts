@@ -571,6 +571,45 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  // Its one door is an approved request (`jobs/workers/materialize-commit.ts`).
+  PROFILE_UPDATED: {
+    type: "profile.update.completed",
+    label: "Kind updated",
+    domain: "Profiles",
+    description: "A kind (entity profile) was changed.",
+    subject: { type: "profile", id: "the profile" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  // Its one door is an approved request (`jobs/workers/materialize-commit.ts`).
+  PROFILE_DELETED: {
+    type: "profile.delete.completed",
+    label: "Kind deleted",
+    domain: "Profiles",
+    description: "A kind (entity profile) was deleted.",
+    subject: { type: "profile", id: "the profile" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  // Its one door is an approved request (`jobs/workers/materialize-commit.ts`).
+  CELL_CREATED: {
+    type: "cell.create.completed",
+    label: "Cell created",
+    domain: "Cells",
+    description: "A cell was placed on a page or a board.",
+    subject: { type: "cell", id: "the cell" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   // TODO(E-wave W-d, proposals and configuration objects): read its doors, replace UnreadPayload.
   PROFILE_RETIRED: {
     type: "profile.retire.completed",

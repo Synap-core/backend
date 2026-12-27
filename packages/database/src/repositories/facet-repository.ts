@@ -13,7 +13,7 @@ import {
   storedFacetWorkspaceId,
 } from "../utils/facet-visibility.js";
 import { entities } from "../schema/entities.js";
-import { BaseRepository } from "./base-repository.js";
+import { BaseRepository, type EchoReceipt } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
 import type { EntityFacet, NewEntityFacet } from "../schema/entity-facets.js";
 import {
@@ -421,12 +421,13 @@ export class FacetRepository extends BaseRepository<
     );
   }
 
-  /** Update a facet's status/properties. */
+  /** Update a facet's status/properties (`echo`: see `emitCompleted`). */
   async update(
     facetId: string,
     data: UpdateFacetInput,
     userId: string,
-    ownerUserId = userId
+    ownerUserId = userId,
+    echo?: EchoReceipt
   ): Promise<EntityFacet> {
     const existing = await this.db.query.entityFacets.findFirst({
       where: and(
@@ -501,7 +502,7 @@ export class FacetRepository extends BaseRepository<
       .where(eq(entityFacets.id, facetId))
       .returning();
 
-    await this.emitCompleted("update", facet, userId);
+    await this.emitCompleted("update", facet, userId, echo);
     return facet;
   }
 

@@ -26,6 +26,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     getDb: async () => ({}),
     db: {
       ...(actual.db as object),
+      transaction: (write: (tx: unknown) => unknown) => write({}),
       query: {
         proposals: { findFirst: vi.fn(async () => h.proposalRow) },
         views: { findFirst: vi.fn(async () => h.viewRow) },
@@ -34,7 +35,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn(async () => {}) }));
+// The outbox itself: materialize-owed.pglite.test.ts.
+vi.mock("@synap/events", () => ({
+  emitSideEffects: vi.fn(async () => {}),
+  oweEvent: vi.fn(async () => ({ id: "fact", at: new Date(), type: "t" })),
+  dispatchOwed: vi.fn(async () => 0),
+}));
 
 import {
   EventRepository,
@@ -82,6 +88,11 @@ describe("handleMaterialize: view.delete.validated", () => {
     h.viewRow = { id: VIEW_ID };
     remove.mockResolvedValueOnce(undefined);
     await expect(handleMaterialize(job())).resolves.toBeUndefined();
-    expect(remove).toHaveBeenCalledWith(VIEW_ID, "approver-human");
+    expect(remove).toHaveBeenCalledWith(
+      VIEW_ID,
+      "approver-human",
+      "approver-human",
+      expect.objectContaining({ id: expect.any(String) })
+    );
   });
 });
