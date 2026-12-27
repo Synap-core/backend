@@ -119,7 +119,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   h.catalogFails = false;
-  await q(
+  // Several statements: `exec` (a prepared `query` takes exactly one).
+  await h.client!.exec(
     `delete from automations; delete from playbooks; delete from tools; delete from capabilities; delete from links; delete from cp_catalog_cache;`
   );
   // A tool with two verbs, member of the `gh` capability container.
