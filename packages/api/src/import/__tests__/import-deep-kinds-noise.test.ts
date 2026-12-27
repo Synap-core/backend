@@ -215,7 +215,7 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
     }
   }
 
-  it("drops the unlinked copies, then keeps one record per 400 words, the richest", async () => {
+  it("drops the unlinked copies, then keeps one record per section, the richest", async () => {
     const out = await deepStructureImportItems(
       [item("Livre complet", body)],
       // A long note is read in parts: the first part answers for the note.
@@ -228,15 +228,16 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
       (o) => o.op === "create_entity" && o.ref !== "src0"
     );
     // 68 drawn: 17 copies linked to nothing else are not made (rule 5a),
-    // 51 remain, the cap is ceil(12,988 / 400) = 33 (rule 5b).
+    // 51 remain. The note has 68 sections, so its limit is 68, not the
+    // ceil(12,988 / 400) = 33 of its words (rule 5b follows the sections).
     expect(out.stats.extractedDropped).toEqual({
       "section-copy": 17,
       "no-own-content": 0,
-      "over-note-cap": 18,
+      "over-note-cap": 0,
       "restates-note": 0,
       "section-limit": 0,
     });
-    expect(drawn).toHaveLength(33);
+    expect(drawn).toHaveLength(51);
     // The richest are kept: every idea with a field or a link.
     const kept = new Set(drawn.map((o) => o.title));
     for (let j = 1; j < SECTIONS; j += 2) {
@@ -262,7 +263,7 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
         o.targetRef === "src0" &&
         o.type === "derived_from"
     );
-    expect(fromNote).toHaveLength(33);
+    expect(fromNote).toHaveLength(51);
   });
 
   it("a short note keeps up to five", async () => {
@@ -346,7 +347,7 @@ describe("rule 5 counts what a note says, not who it names (finding fd7e758c)", 
     relations: [],
   } as Answer;
 
-  it("keeps every person and organisation the essay names; the cap bounds the rest", async () => {
+  it("keeps every person and organisation the essay names; the limit follows the sections", async () => {
     const out = await deepStructureImportItems(
       [item("Essai", body)],
       clientAnswering(answer),
@@ -359,10 +360,11 @@ describe("rule 5 counts what a note says, not who it names (finding fd7e758c)", 
     const people = made.filter((o) => o.profileSlug === "person");
     expect(people.map((o) => o.title)).toEqual(THINKERS);
     expect(made.filter((o) => o.profileSlug === "company")).toHaveLength(1);
-    // ceil(about 1,480 / 400) = 4, at least 5: five of the eight ideas. (The
-    // drop count is per part read, so it is not asserted.)
-    expect(made.filter((o) => o.profileSlug === "idea")).toHaveLength(5);
-    expect(out.stats.extractedDropped["over-note-cap"]).toBeGreaterThan(0);
+    // The essay has 8 sections, so its limit is 8 (not the 5 of its words):
+    // all eight ideas are kept. A note of one section keeps the word limit
+    // (extracted-records-note-limit-sections.test.ts).
+    expect(made.filter((o) => o.profileSlug === "idea")).toHaveLength(8);
+    expect(out.stats.extractedDropped["over-note-cap"]).toBe(0);
   });
 });
 
