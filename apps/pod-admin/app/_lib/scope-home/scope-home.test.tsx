@@ -1162,11 +1162,11 @@ describe("a Home a template installed in its own space (27 Dec 2026)", () => {
     const declared: HomeChoice = { kind: "cell", cellKey: KEY };
     h.cellRow = ok(module);
     expect(html(<Page scope={space} open declared={declared} />)).toContain(
-      en["home.pick.fromTemplate"]
+      en["home.pick.fromTemplate.meta"]
     );
     h.cellRow = ok(null);
     expect(html(<Page scope={space} open declared={declared} />)).not.toContain(
-      en["home.pick.fromTemplate"]
+      en["home.pick.fromTemplate.meta"]
     );
   });
 
