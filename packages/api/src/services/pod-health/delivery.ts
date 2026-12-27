@@ -190,7 +190,9 @@ export async function readDeliveryHealth(): Promise<{
 
 /**
  * pg-boss's own retry of failed jobs (one more attempt each); it writes the
- * queue, this only reads which jobs failed, oldest first.
+ * queue, this only reads which jobs failed, oldest first. A job sent again
+ * more than a day after its fact runs only the rules that had failed
+ * (`handleReactions`).
  */
 async function retryFailedReactions(): Promise<number> {
   const result = await db.execute(drizzleSql`

@@ -7,8 +7,10 @@
  * THE store of a keyed write) before it runs and completed after it. An act
  * that throws or is refused releases its claim, so a retry tries again; any
  * other outcome (a person's move that won included) spends it for good. A new
- * fact has its own key. Residual: receipts are purged after 24 h, and a claim
- * whose process died is taken over after the store's stale bound.
+ * fact has its own key. Receipts are purged after 24 h: past that, a job sent
+ * again runs only what its log says is left (`reactionsLeftBy`, the worker).
+ * Residual: a claim whose process died is taken over after the store's stale
+ * bound.
  */
 import type {
   ReactionEffectContext,

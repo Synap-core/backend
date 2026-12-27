@@ -47,6 +47,7 @@ import {
   personSetSince,
   observationTrustClass,
   proposals,
+  reactionsLeftBy,
   recordReactionOutcomes,
   withoutLoggedSkips,
   type ReactionLogEntry,
@@ -54,6 +55,7 @@ import {
 import { getBoss, registerReactor, type Reactor } from "@synap/events";
 import { isObservationFactType } from "@synap/events/event-types";
 import { createLogger } from "@synap-core/core";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   isReactionCause,
   type AnyTransitionPayload,
@@ -119,6 +121,14 @@ export const REACTIONS_RETRY = {
  * compare-and-sets (a second apply of one rule finds the status moved).
  */
 export const REACTION_FACT_DEDUP_SECONDS = 3600;
+
+/**
+ * How long after its fact a retried job may run every rule again: an act's own
+ * key (`oncePerFact`'s receipt) is purged a day after the act, never before.
+ * Past it (a person's "Send again" retries a job up to 7 days old), only what
+ * the last failed try left runs ({@link reactionsLeftBy}).
+ */
+const REACTION_KEYS_HOLD_MS = DAY_MS;
 
 /**
  * One move (`transitionId`, off the outbox), or one RECEIPT born
@@ -397,9 +407,10 @@ async function applyOne(
  * retries it; a write that already landed is then `unchanged` (its
  * compare-and-set no longer matches, or the act's own key holds), so a retry
  * never moves or sends anything twice, and a skip an earlier try logged is
- * not logged again. `attempt`: which try this is, as
- * pg-boss counts it (the worker passes its job's metadata); an effect that
- * must act on its LAST try reads it (`ReactionEffectContext.attempt`).
+ * not logged again. Past {@link REACTION_KEYS_HOLD_MS} those keys may be gone:
+ * a retry then runs only what the log says is left. `attempt`: which try this
+ * is, as pg-boss counts it (the worker passes its job's metadata); an effect
+ * that must act on its LAST try reads it (`ReactionEffectContext.attempt`).
  */
 export async function handleReactions(
   data: ReactionsJobData,
@@ -416,8 +427,16 @@ export async function handleReactions(
   if (!heard) return result;
   const { t } = heard;
   const all = await listReactions();
-  const matching = all.filter((r) =>
-    isReactionFact(t) ? factReactionMatches(r, t) : reactionMatches(r, t)
+  const left =
+    attempt &&
+    attempt.retryCount > 0 &&
+    Date.now() - Date.parse(heard.at) >= REACTION_KEYS_HOLD_MS
+      ? await reactionsLeftBy(db, t.transitionId, new Date(heard.at))
+      : null;
+  const matching = all.filter(
+    (r) =>
+      (isReactionFact(t) ? factReactionMatches(r, t) : reactionMatches(r, t)) &&
+      (!left || left.rule(r.id))
   );
   if (matching.length === 0) return result;
 
@@ -471,11 +490,14 @@ export async function handleReactions(
       continue;
     }
     try {
+      const writes = isReactionFact(t)
+        ? await effect.planFact!(t, reaction)
+        : await effect.plan(t, reaction);
       planned.push({
         reaction,
-        writes: isReactionFact(t)
-          ? await effect.planFact!(t, reaction)
-          : await effect.plan(t, reaction),
+        writes: left
+          ? writes.filter((w) => left.write(reaction.id, targetOf(w)))
+          : writes,
       });
     } catch (err) {
       failure = err;

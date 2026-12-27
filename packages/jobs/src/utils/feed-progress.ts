@@ -20,6 +20,16 @@ export interface FeedHighlight {
   topics: string[];
 }
 
+/** What the tries of one items job have done so far, all together. */
+export interface FeedRunCounts {
+  runId: string;
+  itemsClassified: number;
+  itemsCreated: number;
+  itemsFiltered: number;
+  itemsGivenUp: number;
+  durationMs: number;
+}
+
 export interface FeedProgress {
   /** URLs done with: created, filtered out, or given up on. */
   seenUrls: string[];
@@ -33,6 +43,8 @@ export interface FeedProgress {
   fetchFailures: { count: number; at: string } | null;
   /** What the last items job read, kept by the write that owes its fact. */
   lastRead: Record<string, unknown> | null;
+  /** The items jobs not finished: a retry counts on from its earlier tries. */
+  openReads: FeedRunCounts[];
 }
 
 // A key added to one list and not the other stops the build.
@@ -47,6 +59,8 @@ void _sameKeys;
 
 const MAX_SEEN_URLS = 5000;
 const MAX_GIVEN_UP_ITEMS = 50;
+/** A job that dies on its last try leaves its counts: only the newest stay. */
+const MAX_OPEN_READS = 20;
 
 export function readProgress(params: unknown): FeedProgress {
   const p = (params ?? {}) as Partial<FeedProgress>;
@@ -57,7 +71,24 @@ export function readProgress(params: unknown): FeedProgress {
     givenUpItems: p.givenUpItems ?? [],
     fetchFailures: p.fetchFailures ?? null,
     lastRead: p.lastRead ?? null,
+    openReads: p.openReads ?? [],
   };
+}
+
+/** The run's counts, to add to in place; started when it has none. */
+export function openRead(progress: FeedProgress, runId: string): FeedRunCounts {
+  const open = progress.openReads.find((r) => r.runId === runId);
+  if (open) return open;
+  const started = {
+    runId,
+    itemsClassified: 0,
+    itemsCreated: 0,
+    itemsFiltered: 0,
+    itemsGivenUp: 0,
+    durationMs: 0,
+  };
+  progress.openReads.push(started);
+  return started;
 }
 
 /** What `error_message` says about the items given up on; null when none. */
@@ -98,6 +129,7 @@ export async function changeProgress<T>(
     ...progress,
     seenUrls: progress.seenUrls.slice(-MAX_SEEN_URLS),
     givenUpItems: progress.givenUpItems.slice(-MAX_GIVEN_UP_ITEMS),
+    openReads: progress.openReads.slice(-MAX_OPEN_READS),
   };
   await tx
     .update(sourceSubscriptions)

@@ -15,6 +15,8 @@
  *    reschedule that came before its event);
  *  - `actOnCalBooking`: `laterReschedule` returns false (the late retry);
  *  - the messaging route: `if (!verified)` dropped (the forged delivery);
+ *  - `connectedSince` returns false (the disconnection that came late);
+ *  - `connectedSince` returns true before it asks Unipile (the real one);
  *  - `updateBookingEvent`: the `oweEvent` dropped (the fact exists once).
  */
 import {
@@ -315,6 +317,7 @@ describe("cal.com", () => {
 describe("unipile", () => {
   const ACCOUNT = "acc-doors";
   let failing = false;
+  let live: Array<Record<string, unknown>> = [];
   beforeAll(async () => {
     await q(
       `insert into messaging_accounts (id, user_id, provider, external_id, display_name, status, workspace_id, metadata)
@@ -335,7 +338,7 @@ describe("unipile", () => {
       getProfile: async () => null,
       getAccounts: async () => {
         if (failing) throw new Error("unipile unreachable");
-        return [];
+        return live;
       },
     };
   });
@@ -393,6 +396,68 @@ describe("unipile", () => {
     });
     failing = false;
     expect(await retry(row!.id)).toBe(true);
+  });
+
+  describe.each([
+    ["account.disconnected", "disconnected"],
+    ["account.reconnection_required", "reconnection_required"],
+  ])("%s, whose first try failed", (type, status) => {
+    const external = `acc-${status}`;
+    const statusNow = async () =>
+      (
+        await q<{ status: string }>(
+          `select status from messaging_accounts where external_id = $1`,
+          [external]
+        )
+      )[0]!.status;
+
+    /** Received, not applied (the queue was down), then our row is written. */
+    async function lateRetry(liveStatus: string) {
+      await q(`delete from messaging_accounts where external_id = $1`, [
+        external,
+      ]);
+      await q(
+        `insert into messaging_accounts (id, user_id, provider, external_id, display_name, status, metadata, updated_at)
+         values ($1, $2, 'linkedin', $3, 'Me', 'connected', '{}'::jsonb, now() - interval '1 day')`,
+        [randomUUID(), OWNER, external]
+      );
+      await q(`alter table event_outbox rename to event_outbox_down`);
+      try {
+        await send(
+          JSON.stringify({
+            type,
+            accountExternalId: external,
+            provider: "linkedin",
+          })
+        );
+      } finally {
+        await q(`alter table event_outbox_down rename to event_outbox`);
+      }
+      const [row] = await deliveries("unipile");
+      expect(row!.dispatched).toBe(false);
+      expect(await statusNow()).toBe("connected");
+      await q(
+        `update messaging_accounts set updated_at = now() + interval '1 second' where external_id = $1`,
+        [external]
+      );
+      live = [
+        { externalId: external, provider: "linkedin", status: liveStatus },
+      ];
+      expect(await retry(row!.id)).toBe(true);
+      live = [];
+      return (await deliveries("unipile"))[0]!;
+    }
+
+    it("does not undo a later reconnection", async () => {
+      const row = await lateRetry("connected");
+      expect(await statusNow()).toBe("connected");
+      expect(row.last_error).toMatch(/connected again since/);
+    });
+
+    it("is applied when something else wrote the account since", async () => {
+      await lateRetry(status);
+      expect(await statusNow()).toBe(status);
+    });
   });
 
   it("a forged delivery stores nothing; one that could not be stored is not a 2xx", async () => {

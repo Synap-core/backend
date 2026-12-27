@@ -248,6 +248,21 @@ describe("a cron slot's Wait", () => {
     expect(await runsOf(id)).toHaveLength(1);
   });
 
+  /** RED with the raw `now` in `runOutside`'s input: `deferred` to the tick. */
+  it("fires at its time when the worker's clock reads a few ms before it", async () => {
+    const id = await cronAutomation();
+    const waitId = await armSlot(id);
+
+    expect(await fireDue(waitId, new Date(SLOT_MS - 5))).toBe("fired");
+
+    expect(startsSent()).toHaveLength(1);
+    expect((await nextRunAtOf(id)).getTime()).toBeGreaterThan(SLOT_MS);
+    expect((await waitsOf(id)).map((w) => w.state)).toEqual([
+      "fired",
+      "waiting",
+    ]);
+  });
+
   it("whose runner died after starting the run is sent again: one run, and the next slot armed", async () => {
     const id = await cronAutomation();
     const waitId = await armSlot(id);

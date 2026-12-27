@@ -47,7 +47,10 @@ import {
   subscriptionKeyLive,
 } from "@synap/jobs/workers/webhook-worker.js";
 import { getMessagingConnector } from "../connectors/index.js";
-import type { WebhookEvent } from "../connectors/MessagingConnector.js";
+import type {
+  MessagingConnector,
+  WebhookEvent,
+} from "../connectors/MessagingConnector.js";
 import { resolvePodOwnerUserId } from "../services/capabilities/pod-owner.js";
 import { MessagingAccountService } from "../services/messaging-account-service.js";
 import {
@@ -1297,6 +1300,36 @@ function unknownAccount(externalId: string): string {
   return `no connected account ${externalId}: stored only`;
 }
 
+const CONNECTED_SINCE = "the account was connected again since: stored only";
+
+/**
+ * Was the account connected again after this delivery (a disconnection, or a
+ * reconnection asked for) was received? Then it is history. Unipile has the
+ * last word: any write to our row moves its `updated_at`, an import's lease
+ * too. A failed read throws, so the row stays owed.
+ */
+async function connectedSince(
+  row: StoredInboundDelivery,
+  account: { accountExternalId: string; provider: string },
+  connector: MessagingConnector
+): Promise<boolean> {
+  const changed = await db.query.messagingAccounts.findFirst({
+    where: and(
+      eq(messagingAccounts.externalId, account.accountExternalId),
+      eq(messagingAccounts.provider, account.provider),
+      eq(messagingAccounts.status, "connected"),
+      drizzleSql`${messagingAccounts.updatedAt} > (SELECT d.received_at FROM inbound_deliveries d WHERE d.id = ${row.id})`
+    ),
+    columns: { userId: true },
+  });
+  if (!changed) return false;
+  const live = await connector.getAccounts(changed.userId);
+  return live.some(
+    (a) =>
+      a.externalId === account.accountExternalId && a.status === "connected"
+  );
+}
+
 const storedMessagingBody = z.object({ body: z.string() });
 
 /** The act of one stored Unipile delivery; a returned note = stored only, why. */
@@ -1496,6 +1529,7 @@ async function actOnMessagingDelivery(
       connector,
     });
   } else if (event.type === "account.reconnection_required") {
+    if (await connectedSince(row, event, connector)) return CONNECTED_SINCE;
     await MessagingAccountService.updateStatus(
       event.accountExternalId,
       event.provider,
@@ -1507,6 +1541,7 @@ async function actOnMessagingDelivery(
       "Account reconnection required"
     );
   } else if (event.type === "account.disconnected") {
+    if (await connectedSince(row, event, connector)) return CONNECTED_SINCE;
     await MessagingAccountService.updateStatus(
       event.accountExternalId,
       event.provider,

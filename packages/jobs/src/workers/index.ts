@@ -1124,8 +1124,11 @@ export async function registerAllWorkers(): Promise<void> {
   logger.info("Registered worker: feed-source-execute");
 
   // Entity extraction (consumes items from FEED_SOURCE_ITEMS_QUEUE — dedup, IS classify, filter, create entities, post to proactive feed)
-  await boss.work("feed-source-items", async ([job]: any[]) =>
-    handleEntityExtract(job)
+  // With its metadata: the last try says what the run did, finished or not.
+  await boss.work(
+    "feed-source-items",
+    { includeMetadata: true },
+    async ([job]: any[]) => handleEntityExtract(job)
   );
   logger.info("Registered worker: feed-source-items (entity-extract)");
 

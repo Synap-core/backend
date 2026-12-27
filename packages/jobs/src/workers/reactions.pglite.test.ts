@@ -679,6 +679,71 @@ describe("the guards, end to end (a stubbed effect plans on purpose)", () => {
     ]);
   });
 
+  /**
+   * "Send again" on a job that failed days ago: the acts' own keys are purged,
+   * so the log says what is left. RED when `left` in `handleReactions` is
+   * always null: `works` acts a third time, and `new` acts on an old move.
+   */
+  it.each([
+    ["apply", 0],
+    ["plan", 1],
+  ])(
+    "a job sent again days later runs only the rule whose %s failed",
+    async (step, planned) => {
+      const rules = [rule("works"), rule("breaks", { order: 2 })];
+      registerReactionSource({
+        id: "test",
+        subjectTypes: ["playbook_run"],
+        list: async () => rules,
+      });
+      let down = true;
+      const acted: string[] = [];
+      stub(
+        async (_t, r) => {
+          if (r.id === "breaks" && down && step === "plan")
+            throw new Error("database is down");
+          return [target(r.id, "shipped")];
+        },
+        {
+          // No key of its own: it acts each time it is asked.
+          async apply(w, ctx) {
+            if (ctx.reaction.id === "breaks" && down)
+              throw new Error("database is down");
+            acted.push(w.target.subjectId);
+            return { status: "applied", transitionIds: [] };
+          },
+        }
+      );
+      const t = await park(await run(await session([])));
+      const data = { transitionId: t.transitionId };
+      for (const retryCount of [0, 1]) {
+        await expect(
+          handleReactions(data, { retryCount, retryLimit: 1 })
+        ).rejects.toThrow("database is down");
+      }
+      // Within the day a retry asks every rule: its act's key answers it.
+      expect(acted).toEqual(["works", "works"]);
+      expect(
+        (await logOf(t.transitionId)).filter(
+          (l) => l.data.code === "failed" && l.data.target === null
+        )
+      ).toHaveLength(planned * 2);
+
+      await q(
+        `update lifecycle_transition_outbox set created_at = now() - interval '3 days' where transition_id = $1`,
+        [t.transitionId]
+      );
+      rules.push(rule("new", { order: 3 }));
+      down = false;
+      const again = await handleReactions(data, {
+        retryCount: 2,
+        retryLimit: 2,
+      });
+      expect(again.applied).toBe(1);
+      expect(acted).toEqual(["works", "works", "breaks"]);
+    }
+  );
+
   it("D3: a move into done is PROPOSED; an effect that cannot propose skips it, logged", async () => {
     registerReactionSource({
       id: "test",

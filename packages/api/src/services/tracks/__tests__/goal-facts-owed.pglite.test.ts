@@ -9,7 +9,8 @@
  *   - a refused compare-and-set owes nothing;
  *   - a move joined to the caller's transaction is delivered only when the
  *     caller says it committed, and rolls back with it;
- *   - a birth taken back half-way leaves no fact to deliver.
+ *   - a birth taken back half-way leaves no fact to deliver, and nobody can
+ *     deliver one still going on.
  *
  * Stubbed: governance (granted), the delivery (its ids are recorded).
  */
@@ -24,6 +25,8 @@ const h = vi.hoisted(() => ({
   failType: null as string | null,
   /** The birth's step after its row throws. */
   birthFails: false,
+  /** Runs inside the birth, once the goal's row is committed. */
+  duringBirth: null as null | (() => Promise<void>),
   delivered: [] as string[],
   echoes: [] as string[],
 }));
@@ -66,6 +69,7 @@ vi.mock("../track-participant-store.js", async (importOriginal) => {
     ...actual,
     seedGoalOwner: async (...args: Parameters<typeof actual.seedGoalOwner>) => {
       if (h.birthFails) throw new Error("no owner (test)");
+      await h.duringBirth?.();
       return actual.seedGoalOwner(...args);
     },
   };
@@ -73,7 +77,7 @@ vi.mock("../track-participant-store.js", async (importOriginal) => {
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { getDb } from "@synap/database";
+import { getDb, listDueOwedEvents, listFreshOwedEvents } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import {
   linksUniqueEdgeDdl,
@@ -215,6 +219,7 @@ beforeEach(async () => {
   await q(`delete from event_outbox`);
   h.failType = null;
   h.birthFails = false;
+  h.duringBirth = null;
   h.delivered.length = 0;
   h.echoes.length = 0;
 });
@@ -280,6 +285,27 @@ describe("a start", () => {
     expect((await start("Once")).status).toBe("exists");
     expect(await owedBy(first.track.id)).toHaveLength(1);
     expect(h.delivered).toHaveLength(1);
+  });
+
+  /** RED without `holdMs` on the goal's fact: both lists name it. */
+  it("a birth that takes long is announced by nobody before it is whole", async () => {
+    let due: string[] | null = null;
+    h.duringBirth = async () => {
+      await q(
+        `update event_outbox set created_at = now() - interval '5 minutes' where type = 'track.create.completed'`
+      );
+      expect(await goalNamed("Slow")).toHaveLength(1);
+      const db = (await getDb()) as never;
+      due = [
+        ...(await listFreshOwedEvents(db)),
+        ...(await listDueOwedEvents(db)),
+      ];
+    };
+    const started = await start("Slow");
+    expect(due).toEqual([]);
+    if (started.status !== "started") throw new Error(started.status);
+    const [owed] = await owedBy(started.track.id);
+    expect(h.delivered).toEqual([owed!.id]);
   });
 
   it("taken back half-way leaves nothing to deliver", async () => {

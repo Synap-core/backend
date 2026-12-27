@@ -1197,19 +1197,27 @@ export const NotificationService = {
    * per-recipient rows (the ratified fan-out shape). Reuses `create()` per
    * member, so per-user read/ack/snooze state, routing prefs, quiet hours, and
    * socket delivery all work unchanged (no shared-row rework). Per-member
-   * best-effort: one member's failure never blocks the rest. `subjectUserId` (in
+   * best-effort: one member's failure never blocks the rest; with
+   * `rethrowFailure` the first one is thrown once everyone else was told.
+   * `skipUserIds`: members a retrying producer already told. `subjectUserId` (in
    * `data`, optional) is the person the alert is ABOUT — never a recipient
    * filter; every member is notified. Returns the created notification ids.
    */
-  async createForWorkspace(
-    input: Omit<CreateNotificationInput, "userId"> & { workspaceId: string }
-  ): Promise<string[]> {
+  async createForWorkspace({
+    skipUserIds,
+    ...input
+  }: Omit<CreateNotificationInput, "userId"> & {
+    workspaceId: string;
+    skipUserIds?: ReadonlySet<string>;
+  }): Promise<string[]> {
     const members = await db.query.workspaceMembers.findMany({
       where: eq(workspaceMembers.workspaceId, input.workspaceId),
       columns: { userId: true },
     });
     const ids: string[] = [];
+    let failure: unknown = null;
     for (const member of members) {
+      if (skipUserIds?.has(member.userId)) continue;
       const id = await NotificationService.create({
         ...input,
         userId: member.userId,
@@ -1218,10 +1226,12 @@ export const NotificationService = {
           { err, userId: member.userId, type: input.type },
           "createForWorkspace: per-member create failed (continuing)"
         );
+        failure ??= err;
         return undefined;
       });
       if (id) ids.push(id);
     }
+    if (failure && input.rethrowFailure) throw failure;
     return ids;
   },
 
