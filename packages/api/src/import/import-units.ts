@@ -20,7 +20,7 @@ import type {
   ImportUnitLabel,
 } from "@synap/intelligence-client";
 import type { NoteUnit } from "./note-units.js";
-import type { KindShape } from "./extracted-records.js";
+import type { KindField, KindShape } from "./extracted-records.js";
 import {
   mergeStructureRunMeta,
   type ImportEngineName,
@@ -118,7 +118,7 @@ export function labelBatches(
   units: ReadonlyArray<NoteUnit>,
   max = LABEL_BATCH_MAX
 ): Array<ImportLabelRequest["units"]> {
-  const sent = units.map((u, k) => {
+  const sent = units.map((u: NoteUnit, k: number) => {
     const prev = units[k - 1]?.text;
     const next = units[k + 1]?.text;
     return {
@@ -152,13 +152,15 @@ export function labelKinds(
   const out: ImportLabelRequest["kinds"] = [];
   for (const slug of validSlugs) {
     const shape = kindShapes?.get(slug);
-    const profile = availableProfiles?.find((p) => p.slug === slug);
+    const profile = availableProfiles?.find(
+      (p: { slug: string }) => p.slug === slug
+    );
     const description = shape?.description ?? profile?.description;
     out.push({
       slug,
       label: shape?.displayName ?? profile?.displayName ?? slug,
       ...(description ? { description } : {}),
-      fields: (shape?.fields ?? []).map((f) => ({
+      fields: (shape?.fields ?? []).map((f: KindField) => ({
         key: f.slug,
         type: f.valueType ?? "text",
       })),
@@ -249,7 +251,7 @@ export async function labelNote(
     const answer = out.answer;
     if (!pin.model && answer.meta?.model) pin.model = answer.meta.model;
     meta = mergeStructureRunMeta(meta, metaOf(answer.meta));
-    const asked = new Set(batch.map((u) => u.n));
+    const asked = new Set(batch.map((u: { n: number }) => u.n));
     for (const label of answer.units ?? []) {
       if (!label || !asked.has(label.n) || labels.has(label.n)) continue;
       labels.set(label.n, label);
