@@ -954,8 +954,9 @@ export function matchedNoteIds(
  * Settle a run against what the pod already holds around its linked notes: a
  * record drawn again from one of them is linked to the older record
  * (`extracted-records.ts` rule 10), and an edge the pod already has is not
- * filed again. A record that only matches an older copy of its note
- * (`isNoteStandIn`) is not made: its links go to the note, and the next record
+ * filed again. A record that restates an older copy of its note
+ * (`isNoteStandIn`: titled as that copy or as the note) is not made: its links
+ * go to the note, and the next record
  * of its section (`runnersUp`: its ref → their rows, best first) is made in its
  * place, settled the same way, unless it folds too or the run already holds a
  * record of its kind and name. Returns a new array.
@@ -978,14 +979,21 @@ export function settleAgainstPod<
   existingEdgesSkipped: number;
 } {
   const idOf = podIdsByRef(operations);
-  /** Note id → the run's own row of it: its text, and the ref naming it. */
-  const noteRows = new Map<string, { text: string; ref: string }>();
+  /** Note id → the run's own row of it: its text, title and the ref naming it. */
+  const noteRows = new Map<
+    string,
+    { text: string; title?: string; ref: string }
+  >();
   for (const op of operations) {
     if (op.op !== "create_entity" || !op.existingEntityId) continue;
     const text = op.content ?? op.properties?.content;
     const ref = op.ref ?? op.existingEntityId;
     if (typeof text === "string")
-      noteRows.set(op.existingEntityId, { text, ref });
+      noteRows.set(op.existingEntityId, {
+        text,
+        ...(op.title ? { title: op.title } : {}),
+        ref,
+      });
   }
   // Record ref → the matched notes it is drawn from.
   const drawnFrom = new Map<string, string[]>();
@@ -1029,8 +1037,16 @@ export function settleAgainstPod<
       const older = match(all.filter((c) => !standIns.includes(c)));
       if (!older) {
         // A copy is told by the note's text, so only a run that holds the
-        // note's row folds into it.
-        if (!row || !match(standIns)) continue;
+        // note's row folds into it. Only an idea that restates the note
+        // folds: titled as the copy or as the note. A copy holds every
+        // passage of the note, so a passage or title words found in it say
+        // nothing (round 31: The standard model.md lost three section ideas
+        // to an older copy); such an idea is made.
+        const key = titleKey(record.title);
+        const restates =
+          (row?.title !== undefined && titleKey(row.title) === key) ||
+          standIns.some((c) => c.title && titleKey(c.title) === key);
+        if (!row || standIns.length === 0 || !restates) continue;
         return { into: row.ref };
       }
       return { older };
