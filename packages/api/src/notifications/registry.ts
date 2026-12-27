@@ -1096,7 +1096,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
         id: "view",
         label: "View Automation",
         variant: "primary",
-        // `sourceId` is the automation id (see `notify-automation-broken.ts`).
+        // `sourceId` is the automation id (see `scan-broken-automations.ts`).
         handler: { type: "navigate-object", kind: "automation" },
       },
     ],

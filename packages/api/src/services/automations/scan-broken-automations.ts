@@ -25,7 +25,7 @@ import { createLogger } from "@synap-core/core";
 import { DAY_MS } from "@synap-core/types/time";
 import { NotificationService } from "../../notifications/NotificationService.js";
 
-const logger = createLogger({ module: "notify-automation-broken" });
+const logger = createLogger({ module: "scan-broken-automations" });
 
 /** Was anybody told now? False: it is on again, already told, or has nobody. */
 export async function notifyAutomationBroken(

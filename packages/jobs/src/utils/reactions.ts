@@ -476,7 +476,7 @@ export type ReactionDo =
   /**
    * The pod turned an automation off: its space's members (its owner, when it
    * applies to all spaces) are told once per breakage (api
-   * `notify-automation-broken.ts`). An act.
+   * `scan-broken-automations.ts`). An act.
    */
   | { effect: "tell_automation_broken" }
   /**

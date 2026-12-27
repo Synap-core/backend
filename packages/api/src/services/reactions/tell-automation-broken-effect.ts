@@ -7,7 +7,7 @@
  * space's. A failed read throws, so the job is retried.
  */
 import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
-import { notifyAutomationBroken } from "../automations/notify-automation-broken.js";
+import { notifyAutomationBroken } from "../automations/scan-broken-automations.js";
 
 export const tellAutomationBrokenReactionEffect: ReactionEffect = {
   key: "tell_automation_broken",

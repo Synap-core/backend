@@ -19,6 +19,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import { DAY_MS } from "@synap-core/types/time";
 import type * as schema from "../../schema/index.js";
 import { readEvents } from "../../events/read-events.js";
 import { events } from "../../schema/events.js";
@@ -102,7 +103,7 @@ export async function recordReactionOutcomes(
 }
 
 /** Longer than one job's tries last. */
-const TRIES_WINDOW_MS = 24 * 60 * 60 * 1000;
+const TRIES_WINDOW_MS = DAY_MS;
 
 /**
  * What a RETRY of `sourceTransitionId`'s job still has to log: `entries` minus

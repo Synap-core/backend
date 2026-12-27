@@ -150,7 +150,7 @@
     "delivers": ["handleReactions("]
   },
   "tell_automation_broken": {
-    "file": "packages/api/src/services/automations/notify-automation-broken.pglite.test.ts",
+    "file": "packages/api/src/services/automations/scan-broken-automations.pglite.test.ts",
     "title": "a redelivered fact tells nobody again",
     "delivers": ["deliver("]
   },

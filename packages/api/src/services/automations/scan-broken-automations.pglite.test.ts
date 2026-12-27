@@ -49,7 +49,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 import {
   automations,
   notifications,
@@ -61,22 +61,10 @@ import {
   factReactionMatches,
   type ReactionFact,
 } from "@synap/jobs/utils/reactions.js";
+import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { tellAutomationBrokenReactionEffect } from "../reactions/tell-automation-broken-effect.js";
-import { announceUntoldBrokenAutomations } from "./notify-automation-broken.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
+import { announceUntoldBrokenAutomations } from "./scan-broken-automations.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -101,7 +89,7 @@ async function brokenRule(opts: {
 
 beforeAll(async () => {
   for (const t of [automations, notifications, users, workspaceMembers]) {
-    await h.client!.exec(ddlFor(t as PgTable));
+    await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   }
 }, 60_000);
 

@@ -30,7 +30,7 @@ import {
 import { judgeWaitNow } from "@synap/jobs/workers/waits-wake.js";
 import type { WaitEffectOutside } from "@synap/jobs/workers/waits.js";
 import { createLogger } from "@synap-core/core";
-import { DAY_MS } from "@synap-core/types/time";
+import { calendarDayIn, DAY_MS } from "@synap-core/types/time";
 import { EVENT_END_WAIT_ORIGIN } from "@synap-core/types/waits";
 import { updateFocusSession } from "../focus-sessions/update-session.js";
 
@@ -113,9 +113,7 @@ export async function coverEventEndWaits(
   now: Date = new Date()
 ): Promise<{ checked: number; armed: number }> {
   // Compared as text: a value that is no date is skipped, never cast.
-  const from = new Date(now.getTime() - LOOKBACK_DAYS * DAY_MS)
-    .toISOString()
-    .slice(0, 10);
+  const from = calendarDayIn(now.getTime() - LOOKBACK_DAYS * DAY_MS, "UTC");
   const bound = await db
     .selectDistinctOn([entities.id], {
       eventId: entities.id,

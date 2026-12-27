@@ -544,7 +544,7 @@ export { fileCleanupPacks } from "./services/pod-hygiene/cleanup-pack.js";
 // Exported for @synap/jobs' `registerNotificationCreator` IoC slot — the ONE
 // notification write door, reached from jobs without jobs importing @synap/api.
 export { NotificationService } from "./notifications/NotificationService.js";
-export { announceUntoldBrokenAutomations } from "./services/automations/notify-automation-broken.js";
+export { announceUntoldBrokenAutomations } from "./services/automations/scan-broken-automations.js";
 export {
   notifyPodUpdateOutcome,
   describePodUpdateOutcome,
