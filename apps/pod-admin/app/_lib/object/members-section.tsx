@@ -24,7 +24,7 @@ import { objectPage } from "./content/markdown-model";
 import { MEMBERS_PAGE, memberRows, type MembersAnswer } from "./members-model";
 
 const DOOR =
-  "inline-flex min-w-0 items-center gap-1.5 rounded-sm text-[13px] [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+  "inline-flex min-w-0 items-center gap-1.5 rounded-sm type-caption [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
 export function MembersSection({ entityId }: { entityId: string }) {
   const t = openT();
@@ -76,7 +76,7 @@ export function MembersSection({ entityId }: { entityId: string }) {
   return (
     <SectionCard variant="flat" title={title} count={total}>
       {rows.length === 0 ? (
-        <p className="text-[13px] text-foreground/65">{t("members.empty")}</p>
+        <p className="type-caption text-foreground/65">{t("members.empty")}</p>
       ) : (
         <ol className="flex flex-col" data-members>
           {rows.map((m) => {
@@ -90,7 +90,7 @@ export function MembersSection({ entityId }: { entityId: string }) {
               >
                 <span
                   aria-hidden
-                  className="w-8 shrink-0 text-right text-[12px] tabular-nums text-foreground/45"
+                  className="w-8 shrink-0 text-right type-meta tabular-nums text-foreground/45"
                 >
                   {m.position === null ? "" : m.position + 1}
                 </span>
@@ -103,12 +103,12 @@ export function MembersSection({ entityId }: { entityId: string }) {
                     {name}
                   </ObjectPageLink>
                 ) : (
-                  <span className="text-[13px] text-foreground/60 [overflow-wrap:anywhere]">
+                  <span className="type-caption text-foreground/60 [overflow-wrap:anywhere]">
                     {name}
                   </span>
                 )}
                 {showKind && (
-                  <span className="shrink-0 text-[12px] text-foreground/50">
+                  <span className="shrink-0 type-meta text-foreground/50">
                     {kindLabel(m.kind)}
                   </span>
                 )}
