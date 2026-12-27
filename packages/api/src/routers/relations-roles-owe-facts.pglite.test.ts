@@ -200,7 +200,7 @@ describe("the relation doors owe their fact in the write's transaction", () => {
     const made = (await relations().create({
       sourceEntityId: await seedEntity(),
       targetEntityId: await seedEntity(),
-      type: "relates_to",
+      type: "same_subject",
     })) as { id: string; status: string };
     expect(made.status).toBe("created");
     await expectOneFact("relation.create.completed", `relation:${made.id}`);
@@ -221,7 +221,11 @@ describe("the relation doors owe their fact in the write's transaction", () => {
     ];
     h.failOwe = "relation.create.completed";
     await expect(
-      relations().create({ sourceEntityId, targetEntityId, type: "relates_to" })
+      relations().create({
+        sourceEntityId,
+        targetEntityId,
+        type: "same_subject",
+      })
     ).rejects.toThrow();
     expect(await count("relations")).toBe(0);
     expect(await allOwed()).toEqual([]);

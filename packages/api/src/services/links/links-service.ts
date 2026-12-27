@@ -17,8 +17,8 @@
  *   - {@link deleteLinks}  → `link.delete.completed`, only with a reason from
  *     {@link LINK_DELETE_REASONS}.
  *
- * Each returns `afterCommit`: the log row under the owed id, the older
- * fan-out (shadow delivery, durable-events plan E2) and the owed dispatch;
+ * Each returns `afterCommit`: the log row under the owed id and the owed
+ * dispatch, which reaches every reactor;
  * a release's also delivers the link transitions it owes, right after its
  * own fact (the sweeper only retries what that delivery leaves owed).
  * {@link commitLinkWrite} opens the transaction and runs it for a caller that
@@ -187,16 +187,12 @@ function linkEventData(
 
 /**
  * Owe one fact per row, in `tx`. After commit: the log row under the owed id
- * and time (with the proposal, agent and session columns), the older fan-out
- * carrying that id (shadow: every reactor but the matcher), then the owed
- * dispatch, which adopts the log row and reaches the matcher. A crash after
+ * and time (with the proposal, agent and session columns), then the owed
+ * dispatch, which adopts the log row and reaches every reactor. A crash after
  * commit leaves the owed rows to the sweeper.
  */
 async function oweLinkFacts(
   tx: LinkExecutor,
-  // Spelled as a literal union: the trigger tripwire
-  // (`trigger-subject-has-producer`) resolves the log call's shorthand
-  // `action` from it.
   action: "create" | "release" | "void" | "delete",
   rows: Link[],
   actor: LinkActor,
@@ -236,7 +232,7 @@ async function oweLinkFacts(
         sessionId: actor.sessionId ?? null,
         source,
         data,
-        delivery: "shadow",
+        delivery: "full",
       })
     );
   }
@@ -244,32 +240,34 @@ async function oweLinkFacts(
     // Loaded here, not at the top: the log helper pulls in `@synap/jobs` (every
     // worker module), and this door is imported by ~40 modules whose tests
     // mock `@synap/database` whole. Only a committed write pays for it.
-    const { recordDomainMutation } =
-      await import("../../utils/domain-mutation.js");
+    const { auditLog } = await import("../../utils/audit-log.js");
     for (let i = 0; i < written.length; i++) {
       const { row, data } = written[i]!;
       const o = owed[i]!;
       if (o.duplicate) continue;
-      try {
-        await recordDomainMutation({
-          subjectType: LINK_EVENT_SUBJECT,
-          action,
-          subjectId: row.id,
-          userId: actor.userId,
-          workspaceId: row.workspaceId,
-          agentUserId: actor.agentUserId ?? null,
-          proposalId: actor.proposalId ?? null,
-          sessionId: actor.sessionId ?? null,
-          source,
-          data,
-          owed: { id: o.id, at: o.at },
-        });
-      } catch (err) {
-        logger.error(
-          { err, linkId: row.id, action },
-          "link event log failed (the owed delivery still runs)"
-        );
-      }
+      await auditLog({
+        subjectType: LINK_EVENT_SUBJECT,
+        // Literals again, for the same tripwire: it reads the log's type too.
+        action:
+          action === "create"
+            ? "create"
+            : action === "release"
+              ? "release"
+              : action === "void"
+                ? "void"
+                : "delete",
+        phase: "completed",
+        subjectId: row.id,
+        userId: actor.userId,
+        workspaceId: row.workspaceId,
+        agentUserId: actor.agentUserId ?? null,
+        proposalId: actor.proposalId ?? null,
+        sessionId: actor.sessionId ?? null,
+        source,
+        data,
+        id: o.id,
+        timestamp: o.at,
+      });
     }
     await dispatchOwed(owed);
   };

@@ -15,7 +15,6 @@ import { describe, it, expect, vi, beforeAll } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const holder = vi.hoisted(() => ({ db: undefined as unknown }));
-const mutations = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -35,14 +34,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
     return 0;
   },
 }));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async (o: Record<string, unknown>) => {
-    mutations.push(o);
-    return null;
-  }),
-}));
-
 const audits = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -128,7 +119,7 @@ describe("undo of a dependency edge", () => {
       expect.arrayContaining([DEP, OTHER_LINK])
     );
     await new Promise((r) => setTimeout(r, 0));
-    const linkEvents = mutations.filter((m) => m.subjectType === "link");
+    const linkEvents = audits.filter((m) => m.subjectType === "link");
     const owedRows = (
       await client.query<{ id: string; type: string; subject_key: string }>(
         `select id, type, subject_key from event_outbox order by subject_key`
@@ -156,14 +147,14 @@ describe("undo of a dependency edge", () => {
             toId: B,
             reason: "undo",
           }),
-          owed: expect.objectContaining({ id: owedIdOf(DEP) }),
+          id: owedIdOf(DEP),
         }),
         expect.objectContaining({
           subjectType: "link",
           action: "delete",
           subjectId: OTHER_LINK,
           data: expect.objectContaining({ linkType: "about", reason: "undo" }),
-          owed: expect.objectContaining({ id: owedIdOf(OTHER_LINK) }),
+          id: owedIdOf(OTHER_LINK),
         }),
       ])
     );
@@ -214,11 +205,5 @@ describe("undo of a created record", () => {
       id: owed[0]!.id,
       data: { reason: "proposal.revert", proposalId: CREATING_PROPOSAL },
     });
-    // No older fire-and-forget emit beside it.
-    expect(
-      mutations.filter(
-        (m) => m.subjectType === "entity" && m.subjectId === CREATED
-      )
-    ).toEqual([]);
   });
 });

@@ -205,9 +205,8 @@ function scanProducers(): Producer[] {
           : null;
 
       // SHORTHAND `action,` forwarded from a parameter typed as a literal
-      // union — the link door's `oweLinkFacts(…, action: "create" | …)` emits
-      // `link.create` and `link.delete`, and reading it as "no action" pinned
-      // `link` as wildcard-only, i.e. told the picker no verb of it can fire.
+      // union: reading it as "no action" would pin its subject as
+      // wildcard-only, i.e. tell the picker no verb of it can fire.
       // Resolved from the NEAREST preceding `action: "a" | "b"` declaration in
       // the same file; a non-literal type (`action: string`) still resolves to
       // nothing, exactly as before. One producer per member.
@@ -225,6 +224,16 @@ function scanProducers(): Producer[] {
           for (const lit of last[1]!.matchAll(/["'`]([A-Za-z_]\w*)["'`]/g)) {
             shorthandActions.push(lit[1]!);
           }
+        }
+      }
+      // A TERNARY of literals (the link door's `oweLinkFacts`, the undo's
+      // property restores): each branch is a verb this site emits.
+      if (at && action === null) {
+        const value = /^[^,;{}]*/.exec(
+          block.slice(at.index + at[0].length - at[1]!.length)
+        )![0];
+        for (const lit of value.matchAll(/[?:]\s*["'`]([A-Za-z_]\w*)["'`]/g)) {
+          shorthandActions.push(lit[1]!);
         }
       }
 
@@ -351,9 +360,9 @@ describe("every offered rule subject can actually fire", () => {
       .map((p) => `${p.subject}.${p.action}`)
   );
 
-  it("resolves a SHORTHAND action forwarded from a literal-union parameter (self-check)", () => {
-    // The link door's `oweLinkFacts(…, action: "create" | …)` is the live sample:
-    // if the shorthand resolution regresses, `link` silently rejoins the
+  it("resolves an action written as a ternary of literals (self-check)", () => {
+    // The link door's `oweLinkFacts` is the live sample: if the ternary
+    // resolution regresses, `link` silently rejoins the
     // wildcard-only set below and the picker is told its verbs cannot fire.
     expect(emitted.has("link.create")).toBe(true);
     expect(emitted.has("link.delete")).toBe(true);

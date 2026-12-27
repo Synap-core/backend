@@ -2,7 +2,7 @@
  * THE LINK WRITE DOOR (plan "Links keep their history" W2 L2; decision
  * 0180ee35), through the REAL `insertLinks` / `releaseLinks` / `deleteLinks`
  * on one PGlite with the real `links` and `event_outbox` tables. Only the log
- * writer (`recordDomainMutation`) and the owed dispatch are captured.
+ * writer (`auditLog`) and the owed dispatch are captured.
  *
  * Each case rules a wrong door out:
  *   - a create then a release give the row's state AND its owed fact, and a
@@ -75,9 +75,9 @@ vi.mock("@synap/events", async (importOriginal) => ({
     return true;
   },
 }));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
+vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: async (o: Record<string, unknown>) => {
+  auditLog: async (o: Record<string, unknown>) => {
     h.logged.push(o);
     return null;
   },
@@ -204,7 +204,7 @@ describe("the link write door", () => {
       subjectId: id,
       action: "release",
       agentUserId: AGENT,
-      delivery: "shadow",
+      delivery: "full",
       data: {
         linkType: "blocked_by",
         reason: "Re-planned",
@@ -266,7 +266,9 @@ describe("the link write door", () => {
           subjectId: row.id,
           userId: USER,
           proposalId: PROPOSAL,
-          owed: { id: w.owed[i]!.id, at: w.owed[i]!.at },
+          phase: "completed",
+          id: w.owed[i]!.id,
+          timestamp: w.owed[i]!.at,
         })
       )
     );
