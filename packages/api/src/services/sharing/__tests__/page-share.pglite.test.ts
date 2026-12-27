@@ -826,7 +826,10 @@ describe("who may share, and what", () => {
     const to = "x@example.test";
     expect(
       await errOf(sharePage(to, { documentId: SRC, versionId: V_SRC }))
-    ).toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/Only a page/) });
+    ).toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(/Only a page/),
+    });
     expect(
       (
         await errOf(
