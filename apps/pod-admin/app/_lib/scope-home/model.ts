@@ -16,8 +16,8 @@
  *   unbound     nothing is bound: the invitation
  *   hidden      a Home is set that this reader cannot open: said, never the
  *               invitation, and replacing it is asked first
- *   undrawable  a cell is the Home that pod admin cannot draw here
- *               (`isDrawableHomeCell`): EXPLAIN with "Choose another Home",
+ *   undrawable  a cell is the Home that pod admin cannot run here
+ *               (`cellRunsHere`): EXPLAIN with "Choose another Home",
  *               never a dead block and never another surface in its place
  *
  * The store: ONE, the surface attached to the space or the project in its
@@ -35,6 +35,10 @@ import type {
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import type { DrawFailure } from "../object/content/draw-failure";
 import { capRows } from "../picker/model";
+import {
+  cellIsHtmlPage,
+  moduleCellSource,
+} from "../object/content/markdown-model";
 import {
   bundleCellKey,
   type ObjectRendererState,
@@ -65,19 +69,17 @@ export type HomeState =
   | { state: "unbound" };
 
 /**
- * Whether pod admin can DRAW a cell as a Home: a positive check of what this
- * host runs, never "it is installed" (lane H3, finding 5d0bc7be: Builder's
- * Home, a space-package module made for the desktop app, is installed and
- * drew a dead "This block can't be shown here" tile). A Home cell draws here
- * when it is installed AND one of:
+ * Whether the pod-wide renderer status ALONE says pod admin draws a cell as a
+ * Home, with no second read. False is not "cannot": the status lists only
+ * pod-wide cells, and a template installs its Home in ITS space, so the cell's
+ * own row answers then (`homeCellToRead`, `cellRunsHere`). True when it is
+ * listed AND one of:
  *   - an HTML cell (runtime `direct`: `CellByKey` runs its page in the
  *     isolated frame);
  *   - the renderer bundle's own cell (`cell:<bundle slug>:<key>`, e.g. the
  *     space map), which pod admin's frame runs;
  *   - a frame cell that declares it is made for a page (`contentKind`
  *     `entity-detail`).
- * Any other frame module (a space package's, a desktop-era cell) is said,
- * not drawn.
  */
 export function isDrawableHomeCell(
   status: RenderersStatus,
@@ -92,8 +94,38 @@ export function isDrawableHomeCell(
   return ofBundle || cell.contentKind === "entity-detail";
 }
 
+/**
+ * Whether pod admin's frames run this cell: a positive check of its own row
+ * (`widgetDefinitions.get`), the one `CellByKey` makes before it draws. A
+ * module (a space package's Home) or an HTML page runs; a cell with no source
+ * of its own (host code) does not.
+ */
+export function cellRunsHere(row: unknown): boolean {
+  if (!row || typeof row !== "object") return false;
+  return moduleCellSource(row) !== null || cellIsHtmlPage(row);
+}
+
+/** The Home's cell whose own row must be read to know it runs, else null. */
+export function homeCellToRead(read: ObjectRendererState): string | null {
+  if (read.state !== "resolved" || read.resolution.kind !== "cell") return null;
+  const key = read.resolution.ref.cellKey;
+  return typeof key === "string" && !isDrawableHomeCell(read.status, key)
+    ? key
+    : null;
+}
+
+/** The read of that row. */
+export type HomeCellRead =
+  | { state: "loading" }
+  | { state: "failed"; failure: DrawFailure; retry?: () => void }
+  | { state: "ok"; row: unknown };
+
 /** The resolution's state → what the Home draws. */
-export function homeState(read: ObjectRendererState): HomeState {
+export function homeState(
+  read: ObjectRendererState,
+  /** The Home cell's own row, when `homeCellToRead` names one. */
+  cell?: HomeCellRead
+): HomeState {
   if (read.state === "loading") return { state: "loading" };
   if (read.state === "failed") {
     return {
@@ -106,6 +138,11 @@ export function homeState(read: ObjectRendererState): HomeState {
   if (resolution.kind === "cell") {
     const key = resolution.ref.cellKey;
     if (typeof key === "string" && isDrawableHomeCell(status, key)) {
+      return { state: "cell", cellKey: key };
+    }
+    // Unknown is not "cannot be shown": a read under way or failed is said.
+    if (cell && cell.state !== "ok") return cell;
+    if (typeof key === "string" && cell && cellRunsHere(cell.row)) {
       return { state: "cell", cellKey: key };
     }
     const title =
