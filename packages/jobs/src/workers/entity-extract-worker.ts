@@ -338,9 +338,9 @@ async function classifyWithIS(
             }
           );
 
-          if (!response.ok) {
+          if (!res.ok) {
             throw new ServiceUnavailableError(
-              `IS classify returned ${response.status}`
+              `IS classify returned ${res.status}`
             );
           }
 
