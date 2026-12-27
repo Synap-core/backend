@@ -40,6 +40,8 @@ const h = vi.hoisted(() => ({
   /** `documents.madePages`: the pages the pod holds. */
   pages: { isError: false, list: [] as unknown[] },
   engine: "ok",
+  /** A PDF is being made (`exportPdf`). */
+  pdfRunning: false,
   body: "",
   /** What savePageTemplate refuses with, if anything. */
   keepRefused: null as string | null,
@@ -161,7 +163,7 @@ vi.mock("../../../lib/trpc", async () => {
         },
         exportPdf: {
           useMutation: () => ({
-            isPending: false,
+            isPending: h.pdfRunning,
             mutateAsync: async () => ({}),
           }),
         },
@@ -495,6 +497,7 @@ beforeEach(() => {
   h.text = { isError: false };
   h.pages = { isError: false, list: [] };
   h.engine = "ok";
+  h.pdfRunning = false;
   h.body = "Lead words.\n\n## Goals\n\nShip it.\n";
   h.keepRefused = null;
   h.templates = { isError: false, list: [] };
@@ -535,6 +538,21 @@ describe("the button", () => {
     expect(panel()).toBeTruthy();
     expect(h.sent).toEqual([]);
     expect(h.asked).toEqual([]);
+  });
+
+  it("says a PDF is being made while the panel is closed, as Share's does", () => {
+    h.pdfRunning = true;
+    mount(
+      <PageMenu
+        documentId={DOC}
+        title="Launch plan"
+        workspaceId={SPACE}
+        spaceName="Menteo"
+      />
+    );
+    expect(
+      [...host.querySelectorAll("button")].map((b) => b.textContent)
+    ).toEqual(["Making the PDF…"]);
   });
 });
 
