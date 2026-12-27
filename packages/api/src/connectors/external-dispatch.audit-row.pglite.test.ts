@@ -1,9 +1,11 @@
 /**
- * A completed external send leaves its audit row in `events`.
+ * A completed external send leaves its one row in `events`, and an outbound
+ * webhook that lists its type hears it.
  *
  * Real door code end to end: `sendExternalMessage` → `recordExternalAction` →
- * the REAL log-only door (`recordLogOnly`) on PGlite. Only the connector and
- * the worker lookup are stubbed.
+ * the event outbox and its delivery, on PGlite. Only the connector, the worker
+ * lookup and the job queue are stubbed. Revert that turns the webhook half red:
+ * give `*.send.completed` `reach: "log"`.
  *
  * From 31 Jul to 2 Nov 2026 this row was never written: the outbound door
  * stamps `source: "external-dispatch"`, which `SynapEventSchema` did not
@@ -31,15 +33,20 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, {
-    schema: {
-      channels: actual.channels as never,
-      events: actual.events as never,
-    },
+    schema: await import("@synap/database/schema"),
   });
+  const EventRepository = actual.EventRepository as new (
+    sql: unknown
+  ) => unknown;
   return {
     ...actual,
     db,
     getDb: async () => db,
+    // The REAL repository on this PGlite: the delivery appends through it.
+    eventRepository: new EventRepository({
+      unsafe: async (text: string, params: unknown[]) =>
+        (await client.query(text, params)).rows,
+    }),
     // No send in this file is a stage worker's (the ceiling has its own test).
     workerAutomationOfSession: async () => null,
   };
@@ -50,25 +57,23 @@ vi.mock("./index.js", async (importOriginal) => ({
   getMessagingConnector: async () => ({ sendMessage }),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
 import { WORKER_SEND_EVENT_SOURCE } from "@synap/database";
 import {
   sendExternalMessage,
   recordExternalAction,
 } from "./external-dispatch.js";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
+const OUTBOX_DDL = readFileSync(
+  resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../database/migrations/0502_event_outbox.sql"
+  ),
+  "utf8"
+);
 
 interface EventRow {
   type: string;
@@ -92,17 +97,28 @@ const SESSION = "11111111-1111-4111-8111-111111111111";
 const PROVIDER_CALL = "33333333-3333-4333-8333-333333333333";
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 
+/** Every job a delivery queued. */
+const jobs: Array<{ queue: string; data: { eventType?: string } }> = [];
+const webhooksFor = (type: string) =>
+  jobs.filter(
+    (j) => j.queue === "webhook-delivery" && j.data.eventType === type
+  );
+
 beforeAll(async () => {
-  await h.client!.exec(ddlFor(schema.channels as unknown as PgTable));
-  await h.client!.exec(ddlFor(schema.events as unknown as PgTable));
-  // The send door reads the session (a trial run's refusal, fail closed) and
-  // its run (the guidance stamp).
-  await h.client!.exec(ddlFor(schema.focusSessions as unknown as PgTable));
-  await h.client!.exec(ddlFor(schema.playbookRuns as unknown as PgTable));
-  // A LinkedIn account counts its sends (linkedin-account-limits.ts): the
-  // thread send reads the account it sends from.
-  await h.client!.exec(ddlFor(schema.messagingAccounts as unknown as PgTable));
-});
+  await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
+  await h.client!.exec(OUTBOX_DDL);
+  await h.client!.query(
+    `insert into webhook_subscriptions (id, user_id, name, url, event_types, active, direction)
+     values (gen_random_uuid(), 'owner-1', 'My CRM', 'https://hook.test', '{messaging.send.completed}', true, 'outbound')`
+  );
+  (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
+    send: async (queue: string, data: { eventType?: string }) => {
+      jobs.push({ queue, data });
+      return "job";
+    },
+  };
+}, 120_000);
 
 describe("a completed external send writes its audit row", () => {
   it("sendExternalMessage: one `.send.completed` row, source external-dispatch, with the session", async () => {
@@ -130,6 +146,7 @@ describe("a completed external send writes its audit row", () => {
     expect(row!.data).toMatchObject({ status: "sent", target: "thread-1" });
     // What the worker send ceiling counts by: the same source and session.
     expect(row!.source).toBe(WORKER_SEND_EVENT_SOURCE);
+    expect(webhooksFor("messaging.send.completed")).toHaveLength(1);
   });
 
   it("recordExternalAction (the door triggerProviderAction calls) appends, never throws", async () => {
@@ -148,5 +165,6 @@ describe("a completed external send writes its audit row", () => {
     expect(rows.map((r) => [r.type, r.source])).toEqual([
       ["nango.action.completed", WORKER_SEND_EVENT_SOURCE],
     ]);
+    expect(webhooksFor("nango.action.completed")).toHaveLength(1);
   });
 });

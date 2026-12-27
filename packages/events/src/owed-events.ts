@@ -125,7 +125,7 @@ import {
   WAIT_EVENT_TYPES,
 } from "@synap-core/types/waits";
 import { randomUUID } from "node:crypto";
-import { isObservationFactType, OperationalEventTypes } from "./event-types.js";
+import { catalogEntryOf, isObservationFactType } from "./event-types.js";
 import { getReactors } from "./reactors.js";
 import { fanOutSideEffects, type SideEffectPayload } from "./side-effects.js";
 
@@ -240,15 +240,9 @@ export function owedEventType(
   return fact.type ?? `${fact.subjectType}.${fact.action}.completed`;
 }
 
-const CATALOGUED: ReadonlySet<string> = new Set(
-  Object.values(OperationalEventTypes as Record<string, { type: string }>).map(
-    (e) => e.type
-  )
-);
-
 /** Is this type in the fact catalog? (An owe of one that is not is refused: P2b.) */
 function isCataloguedFactType(type: string): boolean {
-  return CATALOGUED.has(type) || isObservationFactType(type);
+  return catalogEntryOf(type) !== undefined || isObservationFactType(type);
 }
 
 /**
@@ -262,20 +256,11 @@ export function uncataloguedFactRefusal(type: string): string | null {
 }
 
 /** The delivery the catalog binds a type to, or null (a fan-out fact: full or shadow). */
-const CATALOG_DELIVERY: ReadonlyMap<string, "log" | "signal"> = new Map(
-  Object.values(
-    OperationalEventTypes as Record<
-      string,
-      { type: string; reach?: string; class?: string }
-    >
-  ).flatMap((e): Array<[string, "log" | "signal"]> =>
-    e.class === "projection-signal"
-      ? [[e.type, "signal" as const]]
-      : e.reach === "log"
-        ? [[e.type, "log" as const]]
-        : []
-  )
-);
+function boundDelivery(type: string): "log" | "signal" | null {
+  const entry = catalogEntryOf(type);
+  if (entry?.class === "projection-signal") return "signal";
+  return entry?.reach === "log" ? "log" : null;
+}
 
 /**
  * Why a fact may not be owed with this delivery, or null. The catalog
@@ -288,7 +273,7 @@ export function deliveryMismatch(
   delivery: OwedEventPayload["delivery"]
 ): string | null {
   if (!isCataloguedFactType(type)) return null;
-  const bound = CATALOG_DELIVERY.get(type) ?? null;
+  const bound = boundDelivery(type);
   if (bound === null) {
     return delivery === "full" || delivery === "shadow"
       ? null

@@ -58,14 +58,9 @@ describe("recordLogOnly", () => {
     ]);
   });
 
-  it("takes a logged family's member and a proposal's request line", async () => {
-    for (const type of [
-      "linkedin.send.completed",
-      "nango.action.completed",
-      "entity.create.requested",
-    ])
-      await recordLogOnly(on, record(type));
-    expect(written).toHaveLength(3);
+  it("takes a proposal's request line", async () => {
+    await recordLogOnly(on, record("entity.create.requested"));
+    expect(written).toHaveLength(1);
   });
 
   it("refuses every type somebody hears, and an uncatalogued one", async () => {
@@ -73,7 +68,12 @@ describe("recordLogOnly", () => {
       OperationalEventTypes as Record<string, { type: string; reach: string }>
     ).filter((e) => e.reach === "fan-out");
     expect(heard.length).toBeGreaterThan(50);
-    for (const { type } of heard)
+    // A family's members too: a webhook may list `linkedin.send.completed`.
+    for (const type of [
+      ...heard.map((e) => e.type),
+      "linkedin.send.completed",
+      "nango.action.completed",
+    ])
       await expect(recordLogOnly(on, record(type)), type).rejects.toThrow(
         /recordLogOnly refused: .* is heard/
       );

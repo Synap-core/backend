@@ -136,6 +136,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: {
       select,
       update,
+      transaction: async (fn: (tx: unknown) => unknown) => fn({}),
       query: {
         skills: { findFirst: async () => h.skillRow },
         secrets: {
@@ -195,10 +196,11 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  recordLogOnly: async (_on: unknown, record: Record<string, unknown>) => {
-    h.audits.push(record);
-    return { id: "row-1", at: new Date() };
+  oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
+    h.audits.push(fact);
+    return { id: "row-1", at: new Date(), type: "", duplicate: false };
   },
+  dispatchOwed: async () => 1,
 }));
 vi.mock("../../routers/hub-protocol/utils.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

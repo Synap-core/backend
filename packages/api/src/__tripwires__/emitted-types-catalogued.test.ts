@@ -84,7 +84,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EVENT_PHASES } from "@synap-core/types/events";
+import { EVENT_PHASES, validateEventPattern } from "@synap-core/types/events";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
 // Sub-path: `@synap/events` is mocked wholesale by many suites; `event-types` is pure.
 import { OperationalEventTypes } from "@synap/events/event-types";
@@ -122,6 +122,16 @@ const FAN_OUT_DOORS = new Set([
 const MATCHER_WITHOUT_WORKSPACE = (type: string) =>
   type.startsWith("external_message.") ||
   type === "entity_facet.attach.completed";
+
+/** May a trigger name this type (a family: one of its members)? */
+function nameableAsTrigger(type: string): boolean {
+  try {
+    validateEventPattern(type.replace(/^\*/, "linkedin"));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Call sites whose type the scan cannot resolve, per door, at the time this
@@ -677,9 +687,12 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     // switch to FULL delivery the close is owed, never logged beside it.
     expect(at("focus_session.closed.completed")).toContain("oweEvent");
     expect(at("focus_session.closed.completed")).not.toContain("recordLogOnly");
-    // A literal, a constant and a family at the log-only door.
-    for (const t of ["accessLogs.create", "file.sent", "*.send.completed"])
+    // A literal and a constant at the log-only door.
+    for (const t of ["accessLogs.create", "file.sent"])
       expect(at(t)).toEqual(["recordLogOnly"]);
+    // A family (a template with the provider first), owed in full.
+    for (const t of ["*.send.completed", "*.action.completed"])
+      expect(result.owed.get(t)?.map((o) => o.delivery)).toEqual(["full"]);
     // A projection signal is owed `signal` (`connection-sync.ts`, W-b): the
     // delivery check below reads it.
     expect(
@@ -828,20 +841,23 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
   // fan-out type every door emits with no workspace never fires a trigger, so
   // its entry says `reachesMatcher: false` and no picker offers it. A type with
   // ONE workspace-passing site reaches the matcher from that site (kept).
+  // An act outside the pod (`*.send.completed`) never fires one either, with a
+  // space or not: the authoring gate refuses every provider's name.
   const neverMatched = [...result.workspaced.entries()]
     .filter(
       ([t, n]) =>
-        n.with === 0 &&
-        n.without > 0 &&
-        !MATCHER_WITHOUT_WORKSPACE(t) &&
-        !result.unresolvedActionSubjects.has(t.split(".")[0]!) &&
-        CATALOG_BY_TYPE.has(t)
+        CATALOG_BY_TYPE.has(t) &&
+        (!nameableAsTrigger(t) ||
+          (n.with === 0 &&
+            n.without > 0 &&
+            !MATCHER_WITHOUT_WORKSPACE(t) &&
+            !result.unresolvedActionSubjects.has(t.split(".")[0]!)))
     )
     .map(([t]) => t)
     .sort();
 
   it.each(neverMatched.map((t) => [t]))(
-    "%s is emitted with no workspace anywhere, so it never reaches the matcher",
+    "%s is emitted with no workspace anywhere, or no trigger may name it, so it fires none",
     (type) => {
       expect(
         (CATALOG_BY_TYPE.get(type) as { reachesMatcher?: false })
@@ -855,12 +871,15 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     Object.values(CATALOG)
       .filter((e) => (e as { reachesMatcher?: false }).reachesMatcher === false)
       .map((e) => [e.type])
-  )("%s says reachesMatcher: false, and no door passes a workspace", (type) => {
-    expect(
-      neverMatched,
-      `"${type}" has a door that passes a workspaceId`
-    ).toContain(type);
-  });
+  )(
+    "%s says reachesMatcher: false, and no trigger on it could fire",
+    (type) => {
+      expect(
+        neverMatched,
+        `"${type}" has a door that passes a workspaceId`
+      ).toContain(type);
+    }
+  );
 
   it("`workspace.create` passes the new space as its workspace at EVERY door, so a trigger fires for every space", () => {
     // The router (`routers/workspaces.ts`) used to omit it: the trigger fired

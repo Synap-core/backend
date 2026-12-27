@@ -100,7 +100,8 @@ export interface EventDefinition {
    * `false` = a `fan-out` type that NEVER reaches the automation matcher:
    * every door emits it with no `workspaceId`, and `automation-trigger-match`
    * (`side-effects.ts`) takes only workspace-scoped events (plus
-   * `external_message` and a pod-wide `entity_facet.attach`). Reactions and
+   * `external_message` and a pod-wide `entity_facet.attach`), or it is an act
+   * outside the pod, which no trigger may name. Reactions and
    * webhooks still receive it; a trigger on it would never fire, so no
    * picker offers it. Absent = reaches the matcher. The tripwire
    * `emitted-types-catalogued` derives the set from the emit sites.
@@ -793,6 +794,38 @@ const EmittedEventTypes = {
   },
 
   // ── External messaging ───────────────────────────────────────────────────
+  // ACTS OUTSIDE THE POD (`recordExternalAction`, api connectors). Families: the
+  // first word is the provider, an open set. Webhooks hear them by listing the
+  // type; no trigger can name one (`validateEventPattern`), or a rule that sends
+  // could answer its own send.
+  EXTERNAL_MESSAGE_SEND_RECORDED: {
+    type: "*.send.completed",
+    label: "Message sent outside",
+    domain: "Messaging",
+    description:
+      "A message left the pod through a connected account: one type per provider, the row's subject type names it.",
+    subject: { type: "external_message", id: "the send's correlation id" },
+    payload: P.ExternalActPayload,
+    source: "connector:*",
+    class: "fact",
+    reach: "fan-out",
+    reachesMatcher: false,
+    waitable: false,
+  },
+  EXTERNAL_CALL_RECORDED: {
+    type: "*.action.completed",
+    label: "Outside call made",
+    domain: "Connectors",
+    description:
+      "A provider call reached an outside service: one type per way of calling (nango, vault, mcp).",
+    subject: { type: "connector", id: "the call's correlation id" },
+    payload: P.ExternalActPayload,
+    source: "connector:*",
+    class: "fact",
+    reach: "fan-out",
+    reachesMatcher: false,
+    waitable: false,
+  },
   EXTERNAL_MESSAGE_RECEIVED: {
     type: "external_message.received.completed",
     label: "External message received",
@@ -970,6 +1003,21 @@ const EmittedEventTypes = {
 
   // ── Focus sessions (`services/focus-sessions/close-event.ts`,
   //    `lifecycle-events.ts`: one constant per verb) ─────────────────────────
+  // An undo owes it (`revert-creations.ts`). An ordinary edit writes the same
+  // type through `auditLog`: a log row nobody hears.
+  FOCUS_SESSION_UPDATED: {
+    type: "focus_session.update.completed",
+    label: "Session updated",
+    domain: "Focus sessions",
+    description:
+      "A session's fields changed (title, goal, outputs…). Only an undo of an edit is heard; an ordinary edit is logged.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SessionUpdatedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
   FOCUS_SESSION_CLOSED: {
     type: "focus_session.closed.completed",
     label: "Session closed",
@@ -1943,6 +1991,22 @@ const OBSERVATION_FAMILIES: readonly string[] = Object.values(
 export function isObservationFactType(type: string): boolean {
   return OBSERVATION_FAMILIES.some(
     (prefix) => type.length > prefix.length && type.startsWith(prefix)
+  );
+}
+
+/**
+ * The catalog entry of a type: its own, or its provider family's
+ * (`linkedin.send.completed` is `*.send.completed`). Undefined when neither.
+ */
+const ENTRY_BY_TYPE: ReadonlyMap<string, EventDefinition> = new Map(
+  Object.values(OperationalEventTypes as Record<string, EventDefinition>).map(
+    (e) => [e.type, e]
+  )
+);
+export function catalogEntryOf(type: string): EventDefinition | undefined {
+  return (
+    ENTRY_BY_TYPE.get(type) ??
+    ENTRY_BY_TYPE.get(`*${type.slice(type.indexOf("."))}`)
   );
 }
 

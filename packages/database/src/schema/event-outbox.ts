@@ -151,6 +151,8 @@ export interface OwedEventColumns {
   runStatus?: string;
   finishReason?: string;
   correlationId?: string;
+  /** The app whose key made the request (its `public_id`). */
+  appId?: string;
 }
 
 export const eventOutbox = pgTable(
