@@ -127,6 +127,9 @@
  *      (`typingEvidence`); otherwise it is `knowledge`: an open list of
  *      possible solutions is not a decision, a talk's "Needs" list is not the
  *      author's to-do, notes from someone else's talk are not research.
+ *      A decision whose passage only weighs options (a topic line over
+ *      "+ PROS" and "+ CONS", `weighsOptions`) is a `question` when the pod
+ *      has that kind (round 30). A strategy of doing something is a choice.
  *      A decision's passage is its whole sentence (`wholeSentence`): the
  *      reason said in it stays with it, as its body and, when the model's
  *      own wording of it was dropped (rule 8), as its rationale.
@@ -489,6 +492,7 @@ export function restatesSourceNote(input: {
 export const EXCERPT_INSTRUCTION = [
   "For EVERY entity, set `excerpt` (else `properties.excerpt`) to the passage of the note it was drawn from, copied VERBATIM: no summary, rewording or ellipsis; the lines that say what it is about.",
   'Never state what the note does not: leave a status, confidence or verdict empty unless the note says it, and never pick "Other" or "Unknown" to fill a list.',
+  'A choice the note states ("we opted for", "nous avons opté pour", "Solution:") is a `decision`.',
 ].join(" ");
 
 /** An excerpt shorter than this is a word or two, found in any note. */
@@ -777,7 +781,8 @@ export const OUTLINE_TITLE_MAX_WORDS = 8;
  * "- Quarks") is items of one section, not sections: no line has text of
  * its own under it. A numbered title ("2. Paymaster", up to 3 spaces in)
  * followed by bullet lines of the other marker kind opens a section too: the
- * bullets are its text. Pure.
+ * bullets are its text; so does a "-", "*" or "+" title ending in ":" followed
+ * by bullets of another marker kind at the same level. Pure.
  */
 function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
   const line = lines[i]!;
@@ -794,6 +799,16 @@ function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
     const next = lines[j]!;
     if (!next.trim()) continue;
     if (numbered && BULLET_LINE.test(next)) return true;
+    // A bullet title ending in ":" over bullets of another marker ("+ Title:",
+    // then "- a"): the other marker says they are its text, not siblings.
+    // Same marker is a flat list; no colon is a mixed list ("- pro", "+ con").
+    if (
+      !numbered &&
+      text.endsWith(":") &&
+      BULLET_LINE.test(next) &&
+      next.trim()[0] !== line[0]
+    )
+      return true;
     return (
       !OUTLINE_ITEM.test(next) &&
       !NUMBERED_TITLE.test(next) &&
@@ -808,28 +823,33 @@ function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
  * (`opensOutlineSection`), with the text under it, up to the next one; the
  * whole note when it has none. A heading with no text of its own opens the
  * section below it. `collapsed` includes the headings; `sentences` counts
- * the text only. Pure.
+ * the text only; `titled` is true when a heading or outline title comes
+ * before the section's text (an idea the author named). Pure.
  */
 export function noteSections(
   body: string
-): Array<{ collapsed: string; sentences: number }> {
-  const sections: Array<{ lines: string[]; sentences: number }> = [
-    { lines: [], sentences: 0 },
-  ];
+): Array<{ collapsed: string; sentences: number; titled: boolean }> {
+  const sections: Array<{
+    lines: string[];
+    sentences: number;
+    titled: boolean;
+  }> = [{ lines: [], sentences: 0, titled: false }];
   const lines = body.split("\n");
   for (const [i, line] of lines.entries()) {
     const heading = HEADING.test(line) || opensOutlineSection(lines, i);
     let section = sections[sections.length - 1]!;
     if (heading && section.sentences > 0) {
-      section = { lines: [], sentences: 0 };
+      section = { lines: [], sentences: 0, titled: false };
       sections.push(section);
     }
+    if (heading && section.sentences === 0) section.titled = true;
     section.lines.push(line);
     if (!heading) section.sentences += sentencesOfLine(line);
   }
   return sections.map((s) => ({
     collapsed: collapse(s.lines.join("\n")),
     sentences: s.sentences,
+    titled: s.titled,
   }));
 }
 
@@ -843,8 +863,9 @@ export function noteSections(
  * placed only in a note of one section (elsewhere nothing says where it is
  * from, so it stays). The record whose passage carries the most signal
  * (`passageSignal`) is kept, then the one covering most of the section, the
- * first on a tie; a section of SECTION_FOLD_MAX_SENTENCES or fewer keeps
- * only a record with signal. Pure.
+ * first on a tie; an untitled section of SECTION_FOLD_MAX_SENTENCES or
+ * fewer keeps only a record with signal (a section that opens with its own
+ * heading or outline title is never folded for being short). Pure.
  */
 export function recordsPastSectionLimit(
   records: ReadonlyArray<{
@@ -863,7 +884,7 @@ export function recordsPastSectionLimit(
   const spans = sections.map((s) => {
     const start = end + 1;
     end = start + s.collapsed.length;
-    return { start, end, sentences: s.sentences };
+    return { start, end, sentences: s.sentences, titled: s.titled };
   });
   const short = new Set<number>();
   // Past the section's one record: the record's index → its section.
@@ -892,7 +913,11 @@ export function recordsPastSectionLimit(
       });
     }
     if (section < 0) return;
-    if (spans[section]!.sentences <= SECTION_FOLD_MAX_SENTENCES && !signal) {
+    if (
+      spans[section]!.sentences <= SECTION_FOLD_MAX_SENTENCES &&
+      !spans[section]!.titled &&
+      !signal
+    ) {
       short.add(index);
       return;
     }
@@ -2032,9 +2057,13 @@ export function structureFields(kind: KindShape): string[] {
     : [];
 }
 
-/** An option taken, said in words (EN, FR; accents kept, lower case). */
+/**
+ * An option taken, said in words (EN, FR; accents kept, lower case). A
+ * strategy of doing something is one (round 30: "Strategy of maintaining a
+ * public paper" was made knowledge); a strategy named by a noun is not.
+ */
 const CHOSEN_OPTION =
-  /(?<!\p{L})(?:decided|chose|chosen|opted|we will|we'll|we use|going with|we go with|we thought of|that(?: is|'s) why we|(?:a|ont|avons) opté|opté pour|(?:a|ont|avons) choisi|choisie?s? de|(?:a|ont|avons) décidé|décidé de|on part sur|retenue?s?|c'est pourquoi nous|nous allons utiliser|on va utiliser)(?!\p{L})|→ *(?:chosen|retenu|choisi)/u;
+  /(?<!\p{L})(?:decided|chose|chosen|opted|we will|we'll|we use|going with|we go with|we thought of|that(?: is|'s) why we|(?:a|ont|avons) opté|opté pour|(?:a|ont|avons) choisi|choisie?s? de|(?:a|ont|avons) décidé|décidé de|on part sur|retenue?s?|c'est pourquoi nous|nous allons utiliser|on va utiliser|strategy (?:of \p{L}+ing|to (?!be )\p{L}+)|stratégie (?:de |d['’])\p{L}+(?:er|ir|re))(?!\p{L})|→ *(?:chosen|retenu|choisi)/u;
 
 /** A line that states the option taken ("Solution: ...", "Status: accepted"). */
 const CHOSEN_LINE =
@@ -2060,6 +2089,24 @@ const OWN_OBLIGATION =
  */
 const IMPERATIVE_START =
   /^(?:add|ask|book|build|buy|call|check|clean|contact|create|draft|email|finish|fix|implement|make|pay|plan|prepare|publish|read|register|reply|review|schedule|send|set up|test|try|update|write|acheter|ajouter|appeler|contacter|corriger|créer|envoyer|écrire|faire|finir|lire|payer|préparer|publier|relancer|réserver|tester|vérifier)(?!\p{L})/u;
+
+/** A label of one side of options weighed against each other. */
+const PROS_CONS_LINE = /^(?:pros|cons|avantages|inconvénients)(?!\p{L})/u;
+
+/**
+ * Does a decision's passage only open a comparison (round 30: "Creating
+ * SFTs:" over its "+ PROS" and "+ CONS")? It holds a pros or cons label, or
+ * the note's next line is one. Pure.
+ */
+export function weighsOptions(passage: string, source: SourceText): boolean {
+  const span = passageSpan(passage, source);
+  const next = span
+    ? source.body.slice(span.end).split("\n").map(normLine).find(Boolean)
+    : undefined;
+  return [...passage.split("\n"), next ?? ""].some((l) =>
+    PROS_CONS_LINE.test(normLine(l).toLowerCase())
+  );
+}
 
 /** A heading that lists the author's own actions. */
 const ACTION_HEADING =
@@ -2331,9 +2378,20 @@ export function reviewExtractedRecord(
     }
   }
   // 9. A decision without a chosen option, a task without an action of the
-  // author, a research without their own investigation, is knowledge.
-  if (!typingEvidence(slug, excerpt ?? content, source, context.sourceTitle))
-    retype(validSlugs.has("knowledge") ? "knowledge" : "note");
+  // author, a research without their own investigation, is knowledge. A
+  // decision whose passage only weighs options is still open: a question.
+  const typed = excerpt ?? content;
+  if (!typingEvidence(slug, typed, source, context.sourceTitle))
+    retype(
+      slug === "decision" &&
+        typed &&
+        validSlugs.has("question") &&
+        weighsOptions(typed, source)
+        ? "question"
+        : validSlugs.has("knowledge")
+          ? "knowledge"
+          : "note"
+    );
   // Rule 8 reads the whole note, what it says outside its body included.
   const noteText = `${context.noteHeader ?? ""}\n${source.collapsed}`;
   // A retyped record keeps what its new kind declares.
@@ -2569,11 +2627,20 @@ export const WORDS_PER_DRAWN_RECORD = 400;
  */
 export const MIN_DRAWN_RECORDS_PER_NOTE = 5;
 
-/** The most records one note gives (rule 5): one per WORDS_PER_DRAWN_RECORD words, at least MIN_DRAWN_RECORDS_PER_NOTE. Pure. */
+/**
+ * The most records one note gives (rule 5): one per WORDS_PER_DRAWN_RECORD
+ * words, at least MIN_DRAWN_RECORDS_PER_NOTE; a note of several sections
+ * (`noteSections`) gives at least one per section, as rule 6 already bounds
+ * it to one record per section (a 732-word meeting note of 29 numbered points
+ * lost 4 real ideas to the word limit). A note of one section keeps the word
+ * limit. Pure.
+ */
 export function drawnRecordCap(body: string): number {
+  const sections = noteSections(body).filter((s) => s.collapsed).length;
   return Math.max(
     MIN_DRAWN_RECORDS_PER_NOTE,
-    Math.ceil(wordsOf(body).length / WORDS_PER_DRAWN_RECORD)
+    Math.ceil(wordsOf(body).length / WORDS_PER_DRAWN_RECORD),
+    sections > 1 ? sections : 0
   );
 }
 
