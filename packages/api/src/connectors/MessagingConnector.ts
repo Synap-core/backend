@@ -271,10 +271,21 @@ export interface MessagingConnector {
     externalAccountId: string,
     chatId: string
   ): Promise<ChatDetails | null>;
-  parseWebhook(
+  /**
+   * Did the provider sign this delivery? False = refuse it (a provider whose
+   * deliveries carry no signature verifies none). Throws when the signing
+   * secrets could not be read: unknown, never "forged".
+   */
+  verifyWebhook(
     headers: Record<string, string>,
     rawBody: string | Buffer
-  ): Promise<WebhookEvent | null>;
+  ): Promise<boolean>;
+  /**
+   * The event a VERIFIED body carries; null = unreadable, or one the pod does
+   * not use. Takes no headers: a stored delivery is parsed again on a retry,
+   * when its signing secret may have rotated.
+   */
+  parseWebhook(rawBody: string | Buffer): Promise<WebhookEvent | null>;
   /**
    * Permanently remove an account from the provider.
    * The externalId is the provider-side account ID (e.g. Unipile account ID).

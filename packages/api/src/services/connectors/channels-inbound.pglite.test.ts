@@ -73,7 +73,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     }),
     emitSideEffects: (p: unknown) => h.emitSideEffects(p),
     getBoss: () => ({ send: (...a: unknown[]) => h.send(...a) }),
-    dispatchInboundDelivery: vi.fn(),
     // Delivered after commit on a pod; here the rows stay owed.
     dispatchOwed: async () => 0,
   };
@@ -110,12 +109,16 @@ vi.mock("../calcom/map-booking-to-graph.js", () => ({
 import { SQL } from "drizzle-orm";
 import { PgDialect, getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { dispatchInboundDelivery } from "@synap/events";
 import {
   extractIdentitySignals,
   registerIdentitySignals,
   db as pgDb,
 } from "@synap/database";
-import { webhooksInboundRouter } from "../../routers/webhooks-inbound.js";
+import {
+  registerInboundWebhookHandlers,
+  webhooksInboundRouter,
+} from "../../routers/webhooks-inbound.js";
 import { runMessagingHistoryImport } from "./messaging-history-import.js";
 import { openPersonChannel } from "./inbound-recorder.js";
 import { BUILTIN_VERBS } from "../capabilities/builtin-verbs.js";
@@ -195,7 +198,8 @@ const profiles: Record<string, unknown> = {};
 const conversations: Array<Record<string, unknown>> = [];
 const chatMessages: Record<string, FakeMsg[]> = {};
 const fake = {
-  parseWebhook: async (_h: unknown, raw: string) => JSON.parse(raw),
+  verifyWebhook: async () => true,
+  parseWebhook: async (raw: string) => JSON.parse(raw),
   getProfile: vi.fn(async (_acc: string, id: string) => profiles[id] ?? null),
   // A chat id starting "group-" is a group chat (no single counterpart).
   getChat: vi.fn(async (_acc: string, chatId: string) => ({
@@ -331,6 +335,7 @@ beforeAll(async () => {
     "channels_external_source_id_unique",
     "channels_external_pending_uniq",
     "entity_identity_signals_type_value_idx",
+    "inbound_deliveries_source_delivery_uq",
   ]) {
     await h.client!.exec(baselineIndex(name));
   }
@@ -339,6 +344,7 @@ beforeAll(async () => {
     [WS, OWNER]
   );
   h.connector = fake;
+  registerInboundWebhookHandlers();
 });
 
 beforeEach(async () => {
@@ -349,6 +355,7 @@ beforeEach(async () => {
     "entity_identity_signals",
     "messaging_accounts",
     "proposals",
+    "inbound_deliveries",
   ]) {
     await h.client!.exec(`delete from "${t}"`);
   }
@@ -1177,7 +1184,7 @@ describe("an external message's fact is owed with its row (durable events W-b)",
     // The owe fails INSIDE the insert's transaction: no row, no fact.
     h.failOwe = "external_message.received.completed";
     try {
-      await webhook(delivered()).catch(() => undefined);
+      expect(await webhook(delivered())).toBe(200);
     } finally {
       h.failOwe = null;
     }
@@ -1185,8 +1192,14 @@ describe("an external message's fact is owed with its row (durable events W-b)",
     expect(await owedOf()).toBe(0);
     expect(sideEffects("received")).toEqual([]);
 
-    // The provider's redelivery lands both, together.
-    expect(await webhook(delivered())).toBe(200);
+    // Stored, so our own retry lands both, together (the provider resends
+    // nothing after a 200).
+    const [stored] = (
+      await q<{ id: string }>(
+        `update inbound_deliveries set claimed_until = null returning id`
+      )
+    ).rows;
+    expect(await dispatchInboundDelivery(stored!.id)).toBe(true);
     expect(await rowsOf()).toHaveLength(1);
     expect(await owedOf()).toBe(1);
     expect(sideEffects("received")).toHaveLength(1);

@@ -46,6 +46,8 @@ import {
   subscriptionKeyLive,
 } from "@synap/jobs/workers/webhook-worker.js";
 import { getMessagingConnector } from "../connectors/index.js";
+import type { WebhookEvent } from "../connectors/MessagingConnector.js";
+import { resolvePodOwnerUserId } from "../services/capabilities/pod-owner.js";
 import { MessagingAccountService } from "../services/messaging-account-service.js";
 import {
   recordInboundMessage,
@@ -1158,6 +1160,272 @@ webhooksInboundRouter.post("/postiz/:token", async (c) => {
   return c.json({ received: true, ...result }, 200);
 });
 
+// ── Unipile inbound webhook — messages, receipts, accounts ───────────────────
+//
+// Unipile v2 signs every delivery (`unipile-signature`, HMAC of the raw body
+// under the endpoint's secret). It retries a non-2xx twice (2 s, then 12 s)
+// and then never again, so our own retries carry what it no longer sends.
+
+function unknownAccount(externalId: string): string {
+  return `no connected account ${externalId}: stored only`;
+}
+
+const storedMessagingBody = z.object({ body: z.string() });
+
+/** The act of one stored Unipile delivery; a returned note = stored only, why. */
+async function actOnMessagingDelivery(
+  row: StoredInboundDelivery
+): Promise<string | void> {
+  const { body } = storedMessagingBody.parse(row.payload);
+  const connector = await getMessagingConnector();
+  if (!connector) throw new Error("the messaging connector is not configured");
+  const event = await connector.parseWebhook(body);
+  if (!event) {
+    return row.event
+      ? `${row.event}: not an event the pod uses, or its content is unreadable`
+      : "unreadable payload: stored only";
+  }
+
+  if (event.type === "message.created") {
+    const account = await db.query.messagingAccounts.findFirst({
+      where: and(
+        eq(messagingAccounts.externalId, event.accountExternalId),
+        eq(messagingAccounts.provider, event.provider)
+      ),
+    });
+    if (!account) return unknownAccount(event.accountExternalId);
+
+    // The channel's workspace at birth: the account's own pin, else the
+    // owner's first workspace (legacy unpinned rows).
+    const workspaceId = await accountHomeWorkspace(account);
+    if (!workspaceId) {
+      return "the account's owner has no space for its messages: stored only";
+    }
+
+    const m = event.message;
+    const outbound = m.direction === "outbound";
+
+    // WHO the conversation is with. Inbound: the sender. Outbound (the
+    // owner wrote from their own app, or the provider's echo of a pod
+    // send): the sender is the owner, so the person is the chat's 1:1
+    // counterpart — asked from the provider only for a chat the pod has no
+    // channel for yet. Never our own name or id.
+    let participantExternalId = outbound ? undefined : m.senderProviderId;
+    let participantName = outbound ? undefined : m.senderName;
+    let publicIdentifier = outbound ? undefined : m.senderPublicIdentifier;
+    const known = await db.query.channels.findFirst({
+      where: and(
+        eq(channels.userId, account.userId),
+        eq(channels.channelType, ChannelType.EXTERNAL),
+        eq(channels.externalSource, event.provider),
+        eq(channels.externalId, event.threadId)
+      ),
+      columns: { id: true, contextObjectId: true, metadata: true },
+    });
+    // A GROUP chat is never one person's channel: no sender binds it.
+    let groupChat =
+      (known?.metadata as Record<string, unknown> | null | undefined)
+        ?.groupChat === true;
+    if (!known && connector.getChat) {
+      try {
+        const chat = await connector.getChat(
+          account.externalId,
+          event.threadId
+        );
+        if (chat && !chat.counterpart) {
+          groupChat = true;
+        } else if (outbound) {
+          participantExternalId = chat?.counterpart?.providerId;
+          participantName = chat?.counterpart?.name;
+          publicIdentifier = chat?.counterpart?.publicIdentifier ?? undefined;
+        }
+      } catch (err) {
+        // The message is still recorded; the channel stays unbound until
+        // a message names the person.
+        logger.warn(
+          { err, threadId: event.threadId },
+          "Messaging webhook: chat counterpart unreadable"
+        );
+      }
+    }
+
+    // The person, when the pod knows them: their provider id, their
+    // handle, or one profile lookup within the daily budget (cached on the
+    // channel, never repeated). An unknown sender stays unbound.
+    let contextEntityId: string | null = null;
+    let participantLookup: ParticipantLookupRecord | undefined;
+    if (groupChat) {
+      participantExternalId = undefined;
+      participantName = undefined;
+    }
+    if (participantExternalId && !known?.contextObjectId) {
+      const who = await resolveParticipant({
+        provider: event.provider,
+        userId: account.userId,
+        account: { id: account.id, externalId: account.externalId },
+        providerId: participantExternalId,
+        publicIdentifier,
+        chatId: event.threadId,
+        connector,
+      });
+      contextEntityId = who.entityId;
+      participantLookup = who.lookup;
+    }
+
+    // Resolve-or-create the EXTERNAL channel + dedup-record the message +
+    // fire `external_message.received` (or `.sent` for an outbound one).
+    // The seed is the provider message id, as the history import hashes
+    // it, so a message both paths see lands once; the echo of a message the
+    // pod sent collapses onto its row by external message id.
+    await recordInboundMessage({
+      provider: event.provider,
+      externalId: event.threadId,
+      userId: account.userId,
+      workspaceId,
+      text: m.body,
+      participant: participantName,
+      participantExternalId,
+      accountExternalId: account.externalId,
+      title:
+        participantName ??
+        `${event.provider} ${groupChat ? "group" : "conversation"}`,
+      idempotencySeed: m.externalMessageId
+        ? `${event.threadId}:${m.externalMessageId}`
+        : `${event.threadId}:${m.sentAt}:${m.body}`,
+      messageId: m.externalMessageId || undefined,
+      sentAt: m.sentAt,
+      direction: outbound ? "outbound" : "inbound",
+      ...(contextEntityId ? { contextEntityId } : {}),
+      ...(participantLookup ? { participantLookup } : {}),
+      ...(groupChat ? { groupChat: true } : {}),
+      // Origin: the Unipile messaging bridge has no tools/sources registry
+      // row, so the producer is the provider slug under the `source` kind
+      // (channel-origin convention).
+      origin: {
+        producerType: "source",
+        producerId: event.provider,
+        producerName: `${event.provider} (Unipile)`,
+      },
+    });
+  } else if (event.type === "message.status") {
+    // A receipt: the other side got or read a message we sent. Moves its
+    // delivery status forward only (sent → delivered → read).
+    const account = await db.query.messagingAccounts.findFirst({
+      where: and(
+        eq(messagingAccounts.externalId, event.accountExternalId),
+        eq(messagingAccounts.provider, event.provider)
+      ),
+      columns: { userId: true },
+    });
+    if (!account) return unknownAccount(event.accountExternalId);
+    await advanceDeliveryStatus({
+      provider: event.provider,
+      userId: account.userId,
+      threadId: event.threadId,
+      externalMessageId: event.externalMessageId,
+      status: event.status,
+    });
+  } else if (event.type === "account.created") {
+    // `account.add` / `account.reconnect` (state = the user who started the
+    // hosted auth): auto-sync the newly connected account into our DB
+    // A failed read throws (the row stays owed): it is not "no such account".
+    const liveAccounts = await connector.getAccounts(event.userId);
+    const account = liveAccounts.find(
+      (a) => a.externalId === event.accountExternalId
+    );
+    if (!account) return "Unipile does not list this account for its user";
+    await MessagingAccountService.upsert({
+      userId: event.userId,
+      provider: account.provider,
+      externalId: account.externalId,
+      displayName: account.displayName,
+      status: account.status,
+    });
+    logger.info(
+      {
+        userId: event.userId,
+        externalId: event.accountExternalId,
+        provider: account.provider,
+      },
+      "Account auto-synced after hosted auth connection"
+    );
+    // A new account: make sure its events reach the pod, and bring in its
+    // history with the people already here (silently). Both are safe to
+    // queue twice, so a queue that is down is retried from the row.
+    const boss = getBoss();
+    await boss.send(MESSAGING_WEBHOOK_ENSURE_QUEUE, {});
+    await boss.send(MESSAGING_HISTORY_IMPORT_QUEUE, {
+      accountExternalId: account.externalId,
+      userId: event.userId,
+    } satisfies MessagingHistoryImportJobData);
+  } else if (event.type === "relation.created") {
+    // `relation.new`: a connection request was accepted. The person (found
+    // by their LinkedIn member id or handle, never created) is connected.
+    await recordAcceptedRelation({
+      accountExternalId: event.accountExternalId,
+      provider: event.provider,
+      providerId: event.providerId,
+      publicIdentifier: event.publicIdentifier,
+      connector,
+    });
+  } else if (event.type === "account.reconnection_required") {
+    await MessagingAccountService.updateStatus(
+      event.accountExternalId,
+      event.provider,
+      "reconnection_required",
+      event.accountExternalId
+    );
+    logger.info(
+      { externalId: event.accountExternalId },
+      "Account reconnection required"
+    );
+  } else if (event.type === "account.disconnected") {
+    await MessagingAccountService.updateStatus(
+      event.accountExternalId,
+      event.provider,
+      "disconnected",
+      event.accountExternalId
+    );
+    logger.info(
+      { externalId: event.accountExternalId },
+      "Account disconnected"
+    );
+  }
+}
+
+/** The sender's own name for the event, or null when the body is unreadable. */
+function messagingEventType(rawBody: string): string | null {
+  try {
+    const type = (JSON.parse(rawBody) as { type?: unknown } | null)?.type;
+    return typeof type === "string" ? type : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whose delivery it is: the connected account's person, the person who just
+ * connected it, else the pod's owner (an account the pod does not know).
+ */
+async function messagingDeliveryOwner(
+  event: WebhookEvent | null
+): Promise<{ userId: string | null; workspaceId: string | null }> {
+  if (event) {
+    const account = await db.query.messagingAccounts.findFirst({
+      where: and(
+        eq(messagingAccounts.externalId, event.accountExternalId),
+        eq(messagingAccounts.provider, event.provider)
+      ),
+      columns: { userId: true, workspaceId: true },
+    });
+    if (account) return account;
+    if (event.type === "account.created") {
+      return { userId: event.userId, workspaceId: null };
+    }
+  }
+  return { userId: await resolvePodOwnerUserId(), workspaceId: null };
+}
+
 webhooksInboundRouter.post("/messaging", async (c) => {
   const rawBody = await c.req.text();
   const headers: Record<string, string> = {};
@@ -1170,255 +1438,40 @@ webhooksInboundRouter.post("/messaging", async (c) => {
     return c.json({ error: "Messaging connector not configured" }, 503);
   }
 
-  // Unipile v2 signs every delivery (`unipile-signature`, HMAC of the raw body
-  // under the endpoint's secret); parseWebhook verifies it and returns null for
-  // a request that is not a signed event it handles — acknowledged, ignored.
-  let parsed: Awaited<ReturnType<typeof connector.parseWebhook>>;
+  let verified: boolean;
   try {
-    parsed = await connector.parseWebhook(headers, rawBody);
+    verified = await connector.verifyWebhook(headers, rawBody);
   } catch (err) {
     // The signing secrets could not be read from Unipile: a 503 makes it
-    // retry (2 s, then 12 s) instead of the event being dropped.
+    // retry instead of the event being dropped.
     logger.warn({ err }, "Messaging webhook could not be verified");
     return c.json({ error: "Webhook could not be verified" }, 503);
   }
+  if (!verified) return c.json({ error: "Invalid signature" }, 401);
 
-  if (!parsed) return c.json({ ok: true });
-  // Bind to a const so non-null narrowing holds inside the closures below
-  // (e.g. liveAccounts.find(a => a.externalId === event.accountExternalId)).
-  const event = parsed;
-
+  let owner: Awaited<ReturnType<typeof messagingDeliveryOwner>>;
   try {
-    if (event.type === "message.created") {
-      const account = await db.query.messagingAccounts.findFirst({
-        where: and(
-          eq(messagingAccounts.externalId, event.accountExternalId),
-          eq(messagingAccounts.provider, event.provider)
-        ),
-      });
-      if (!account) return c.json({ ok: true });
-
-      // The channel's workspace at birth: the account's own pin, else the
-      // owner's first workspace (legacy unpinned rows).
-      const workspaceId = await accountHomeWorkspace(account);
-      if (!workspaceId) {
-        logger.warn(
-          { userId: account.userId },
-          "No workspace found for messaging account owner"
-        );
-        return c.json({ ok: true });
-      }
-
-      const m = event.message;
-      const outbound = m.direction === "outbound";
-
-      // WHO the conversation is with. Inbound: the sender. Outbound (the
-      // owner wrote from their own app, or the provider's echo of a pod
-      // send): the sender is the owner, so the person is the chat's 1:1
-      // counterpart — asked from the provider only for a chat the pod has no
-      // channel for yet. Never our own name or id.
-      let participantExternalId = outbound ? undefined : m.senderProviderId;
-      let participantName = outbound ? undefined : m.senderName;
-      let publicIdentifier = outbound ? undefined : m.senderPublicIdentifier;
-      const known = await db.query.channels.findFirst({
-        where: and(
-          eq(channels.userId, account.userId),
-          eq(channels.channelType, ChannelType.EXTERNAL),
-          eq(channels.externalSource, event.provider),
-          eq(channels.externalId, event.threadId)
-        ),
-        columns: { id: true, contextObjectId: true, metadata: true },
-      });
-      // A GROUP chat is never one person's channel: no sender binds it.
-      let groupChat =
-        (known?.metadata as Record<string, unknown> | null | undefined)
-          ?.groupChat === true;
-      if (!known && connector.getChat) {
-        try {
-          const chat = await connector.getChat(
-            account.externalId,
-            event.threadId
-          );
-          if (chat && !chat.counterpart) {
-            groupChat = true;
-          } else if (outbound) {
-            participantExternalId = chat?.counterpart?.providerId;
-            participantName = chat?.counterpart?.name;
-            publicIdentifier = chat?.counterpart?.publicIdentifier ?? undefined;
-          }
-        } catch (err) {
-          // The message is still recorded; the channel stays unbound until
-          // a message names the person.
-          logger.warn(
-            { err, threadId: event.threadId },
-            "Messaging webhook: chat counterpart unreadable"
-          );
-        }
-      }
-
-      // The person, when the pod knows them: their provider id, their
-      // handle, or one profile lookup within the daily budget (cached on the
-      // channel, never repeated). An unknown sender stays unbound.
-      let contextEntityId: string | null = null;
-      let participantLookup: ParticipantLookupRecord | undefined;
-      if (groupChat) {
-        participantExternalId = undefined;
-        participantName = undefined;
-      }
-      if (participantExternalId && !known?.contextObjectId) {
-        const who = await resolveParticipant({
-          provider: event.provider,
-          userId: account.userId,
-          account: { id: account.id, externalId: account.externalId },
-          providerId: participantExternalId,
-          publicIdentifier,
-          chatId: event.threadId,
-          connector,
-        });
-        contextEntityId = who.entityId;
-        participantLookup = who.lookup;
-      }
-
-      // Resolve-or-create the EXTERNAL channel + dedup-record the message +
-      // fire `external_message.received` (or `.sent` for an outbound one).
-      // The seed is the provider message id, as the history import hashes
-      // it, so a message both paths see lands once; the echo of a message the
-      // pod sent collapses onto its row by external message id.
-      await recordInboundMessage({
-        provider: event.provider,
-        externalId: event.threadId,
-        userId: account.userId,
-        workspaceId,
-        text: m.body,
-        participant: participantName,
-        participantExternalId,
-        accountExternalId: account.externalId,
-        title:
-          participantName ??
-          `${event.provider} ${groupChat ? "group" : "conversation"}`,
-        idempotencySeed: m.externalMessageId
-          ? `${event.threadId}:${m.externalMessageId}`
-          : `${event.threadId}:${m.sentAt}:${m.body}`,
-        messageId: m.externalMessageId || undefined,
-        sentAt: m.sentAt,
-        direction: outbound ? "outbound" : "inbound",
-        ...(contextEntityId ? { contextEntityId } : {}),
-        ...(participantLookup ? { participantLookup } : {}),
-        ...(groupChat ? { groupChat: true } : {}),
-        // Origin: the Unipile messaging bridge has no tools/sources registry
-        // row, so the producer is the provider slug under the `source` kind
-        // (channel-origin convention).
-        origin: {
-          producerType: "source",
-          producerId: event.provider,
-          producerName: `${event.provider} (Unipile)`,
-        },
-      });
-    } else if (event.type === "message.status") {
-      // A receipt: the other side got or read a message we sent. Moves its
-      // delivery status forward only (sent → delivered → read).
-      const account = await db.query.messagingAccounts.findFirst({
-        where: and(
-          eq(messagingAccounts.externalId, event.accountExternalId),
-          eq(messagingAccounts.provider, event.provider)
-        ),
-        columns: { userId: true },
-      });
-      if (!account) return c.json({ ok: true });
-      await advanceDeliveryStatus({
-        provider: event.provider,
-        userId: account.userId,
-        threadId: event.threadId,
-        externalMessageId: event.externalMessageId,
-        status: event.status,
-      });
-    } else if (event.type === "account.created") {
-      // `account.add` / `account.reconnect` (state = the user who started the
-      // hosted auth): auto-sync the newly connected account into our DB
-      const connector = await getMessagingConnector();
-      if (connector) {
-        // A failed read throws to the handler (500, Unipile retries): it is
-        // not "no such account".
-        const liveAccounts = await connector.getAccounts(event.userId);
-        const account = liveAccounts.find(
-          (a) => a.externalId === event.accountExternalId
-        );
-        if (account) {
-          await MessagingAccountService.upsert({
-            userId: event.userId,
-            provider: account.provider,
-            externalId: account.externalId,
-            displayName: account.displayName,
-            status: account.status,
-          });
-          logger.info(
-            {
-              userId: event.userId,
-              externalId: event.accountExternalId,
-              provider: account.provider,
-            },
-            "Account auto-synced after hosted auth connection"
-          );
-          // A new account: make sure its events reach the pod, and bring in
-          // its history with the people already here (silently). Non-fatal:
-          // the account is connected either way.
-          try {
-            const boss = getBoss();
-            await boss.send(MESSAGING_WEBHOOK_ENSURE_QUEUE, {});
-            await boss.send(MESSAGING_HISTORY_IMPORT_QUEUE, {
-              accountExternalId: account.externalId,
-              userId: event.userId,
-            } satisfies MessagingHistoryImportJobData);
-          } catch (err) {
-            logger.warn(
-              { err, externalId: event.accountExternalId },
-              "Account connected; webhook check / history import not queued"
-            );
-          }
-        }
-      }
-    } else if (event.type === "relation.created") {
-      // `relation.new`: a connection request was accepted. The person (found
-      // by their LinkedIn member id or handle, never created) is connected.
-      await recordAcceptedRelation({
-        accountExternalId: event.accountExternalId,
-        provider: event.provider,
-        providerId: event.providerId,
-        publicIdentifier: event.publicIdentifier,
-        connector,
-      });
-    } else if (event.type === "account.reconnection_required") {
-      await MessagingAccountService.updateStatus(
-        event.accountExternalId,
-        event.provider,
-        "reconnection_required",
-        event.accountExternalId
-      );
-      logger.info(
-        { externalId: event.accountExternalId },
-        "Account reconnection required"
-      );
-    } else if (event.type === "account.disconnected") {
-      await MessagingAccountService.updateStatus(
-        event.accountExternalId,
-        event.provider,
-        "disconnected",
-        event.accountExternalId
-      );
-      logger.info(
-        { externalId: event.accountExternalId },
-        "Account disconnected"
-      );
-    }
+    owner = await messagingDeliveryOwner(await connector.parseWebhook(rawBody));
   } catch (err) {
-    // An authenticated event that was NOT handled is a 500 so Unipile retries
-    // it (recordInboundMessage is idempotent on its seed); it used to answer
-    // 200 and the message was lost (pre-launch audit 2026-10-28, webhooks F6).
-    logger.error({ err, event }, "Webhook handler error");
-    return c.json({ error: "Not handled, retry later" }, 500);
+    logger.error(
+      { error: inboundFailureText(err) },
+      "Messaging webhook: its owner could not be read"
+    );
+    return c.json({ error: "Delivery not stored" }, 500);
   }
-
-  return c.json({ ok: true });
+  if (!owner.userId) {
+    return c.json({ error: "This pod has no owner yet" }, 503);
+  }
+  return storeThenAct(c, {
+    source: "unipile",
+    userId: owner.userId,
+    workspaceId: owner.workspaceId,
+    // The same body is the same delivery.
+    deliveryId: sha256(rawBody),
+    event: messagingEventType(rawBody),
+    // Postgres keeps no NUL in jsonb; an unreadable body may hold one.
+    payload: { body: rawBody.replaceAll("\u0000", "") },
+  });
 });
 
 /**
@@ -1427,4 +1480,5 @@ webhooksInboundRouter.post("/messaging", async (c) => {
  */
 export function registerInboundWebhookHandlers(): void {
   registerInboundSourceHandler("calcom", actOnCalBooking);
+  registerInboundSourceHandler("unipile", actOnMessagingDelivery);
 }

@@ -211,6 +211,9 @@ vi.mock("@synap/jobs/workers/webhook-worker.js", () => ({
 vi.mock("../connectors/index.js", () => ({
   getMessagingConnector: () => Promise.resolve(messagingConnector),
 }));
+vi.mock("../services/capabilities/pod-owner.js", () => ({
+  resolvePodOwnerUserId: async () => "pod-owner",
+}));
 vi.mock("../services/messaging-account-service.js", () => ({
   MessagingAccountService: {},
 }));
@@ -1285,13 +1288,20 @@ describe("cal.com inbound webhook", () => {
   });
 });
 
-describe("messaging inbound webhook: an unhandled event is not a 200", () => {
+describe("messaging inbound webhook: stored once verified, acted on from the row", () => {
+  beforeEach(() => {
+    recordInboundDelivery.mockClear();
+    dispatchInboundDelivery.mockClear();
+    storeResult = { id: "row-1", duplicate: false };
+    lastAct = null;
+  });
   afterEach(() => {
     messagingConnector = null;
   });
 
-  it("answers 500 when the handler fails (Unipile retries), not 200 ok", async () => {
+  it("an event that could not be handled stays owed on its stored row", async () => {
     messagingConnector = {
+      verifyWebhook: async () => true,
       parseWebhook: async () => ({
         type: "account.created",
         accountExternalId: "acc-1",
@@ -1307,13 +1317,20 @@ describe("messaging inbound webhook: an unhandled event is not a 200", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ type: "account.add" }),
     });
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(200);
+    expect(storedDelivery()).toMatchObject({
+      source: "unipile",
+      userId: OWNER_ID,
+      event: "account.add",
+    });
+    expect(String(lastAct?.error)).toContain("unipile unreachable");
   });
 
   it("relation.created (Unipile relation.new) marks the person connected through the reach door", async () => {
     recordAcceptedRelationMock.mockReset();
     recordAcceptedRelationMock.mockResolvedValue("person-1");
     messagingConnector = {
+      verifyWebhook: async () => true,
       parseWebhook: async () => ({
         type: "relation.created",
         accountExternalId: "acc-1",
@@ -1339,10 +1356,11 @@ describe("messaging inbound webhook: an unhandled event is not a 200", () => {
     });
   });
 
-  it("relation.created that cannot be recorded is a 500 (Unipile retries)", async () => {
+  it("relation.created that cannot be recorded stays owed; one that cannot be stored is a 500", async () => {
     recordAcceptedRelationMock.mockReset();
     recordAcceptedRelationMock.mockRejectedValue(new Error("db down"));
     messagingConnector = {
+      verifyWebhook: async () => true,
       parseWebhook: async () => ({
         type: "relation.created",
         accountExternalId: "acc-1",
@@ -1353,21 +1371,65 @@ describe("messaging inbound webhook: an unhandled event is not a 200", () => {
         at: "2026-11-04T07:00:00.000Z",
       }),
     };
-    const res = await app.request("/api/webhooks/messaging", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-    });
-    expect(res.status).toBe(500);
+    const send = () =>
+      app.request("/api/webhooks/messaging", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+    expect((await send()).status).toBe(200);
+    expect(String(lastAct?.error)).toContain("db down");
+
+    recordAcceptedRelationMock.mockClear();
+    storeResult = new Error("db down");
+    expect((await send()).status).toBe(500);
+    expect(recordAcceptedRelationMock).not.toHaveBeenCalled();
   });
 
-  it("still answers 200 to a request that is not a signed event (parseWebhook null)", async () => {
-    messagingConnector = { parseWebhook: async () => null };
+  it("a request Unipile did not sign is a 401 and stores nothing", async () => {
+    messagingConnector = { verifyWebhook: async () => false };
     const res = await app.request("/api/webhooks/messaging", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: "{}",
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
+    expectNothingFired();
+  });
+
+  it("a signed delivery the pod cannot read, or of an account it does not know, is kept and not processed", async () => {
+    messagingConnector = {
+      verifyWebhook: async () => true,
+      parseWebhook: async () => null,
+    };
+    const send = (body: string) =>
+      app.request("/api/webhooks/messaging", { method: "POST", body });
+    expect((await send("not json")).status).toBe(200);
+    expect(storedDelivery()).toMatchObject({
+      userId: "pod-owner",
+      event: null,
+      payload: { body: "not json" },
+    });
+    expect(lastAct?.note).toMatch(/unreadable payload/);
+
+    recordInboundDelivery.mockClear();
+    recordInboundMessageMock.mockClear();
+    messagingConnector = {
+      verifyWebhook: async () => true,
+      parseWebhook: async () => ({
+        type: "message.created",
+        accountExternalId: "acc-gone",
+        provider: "linkedin",
+        threadId: "chat-1",
+        message: {},
+      }),
+    };
+    expect((await send('{"type":"message.new"}')).status).toBe(200);
+    expect(storedDelivery()).toMatchObject({
+      userId: "pod-owner",
+      event: "message.new",
+    });
+    expect(lastAct?.note).toMatch(/no connected account acc-gone/);
+    expect(recordInboundMessageMock).not.toHaveBeenCalled();
   });
 });

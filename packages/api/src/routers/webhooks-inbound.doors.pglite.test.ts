@@ -14,6 +14,7 @@
  *  - `actOnCalBooking`: `matched === 0` returns instead of throwing (the
  *    reschedule that came before its event);
  *  - `actOnCalBooking`: `laterReschedule` returns false (the late retry);
+ *  - the messaging route: `if (!verified)` dropped (the forged delivery);
  *  - `updateBookingEvent`: the `oweEvent` dropped (the fact exists once).
  */
 import {
@@ -40,6 +41,8 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    /** Unipile, as the door reads it. */
+    connector: null as unknown,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -85,6 +88,10 @@ vi.mock("@synap/database", async (importOriginal) => {
     }),
   };
 });
+
+vi.mock("../connectors/index.js", () => ({
+  getMessagingConnector: async () => h.connector,
+}));
 
 import { dispatchInboundDelivery } from "@synap/events";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
@@ -170,6 +177,20 @@ beforeAll(async () => {
   );
   if (!index) throw new Error("0500 no longer has its unique index");
   await h.client!.exec(index[0]);
+  // What the message recorder conflicts on, as the baseline declares it.
+  const baseline = migration("0000_baseline_schema.sql");
+  for (const name of [
+    "messages_hash_unique",
+    "messages_channel_ext_msg_uniq",
+    "channels_external_source_id_unique",
+    "channels_external_pending_uniq",
+  ]) {
+    const m = new RegExp(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "${name}"[\\s\\S]*?;`
+    ).exec(baseline);
+    if (!m) throw new Error(`the baseline has no index ${name}`);
+    await h.client!.exec(m[0]);
+  }
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
     send: async () => "job",
   };
@@ -288,5 +309,99 @@ describe("cal.com", () => {
     const forged = await deliver("BOOKING_RESCHEDULED", payload, "other");
     expect(forged.status).toBe(401);
     expect(await deliveries("calcom")).toEqual([]);
+  });
+});
+
+describe("unipile", () => {
+  const ACCOUNT = "acc-doors";
+  let failing = false;
+  beforeAll(async () => {
+    await q(
+      `insert into messaging_accounts (id, user_id, provider, external_id, display_name, status, workspace_id, metadata)
+       values ($1, $2, 'linkedin', $3, 'Me', 'connected', $4, '{}'::jsonb)`,
+      [randomUUID(), OWNER, ACCOUNT, WS]
+    );
+    h.connector = {
+      verifyWebhook: async (headers: Record<string, string>) =>
+        headers["unipile-signature"] === "good",
+      parseWebhook: async (raw: string) => {
+        try {
+          return JSON.parse(raw);
+        } catch {
+          return null;
+        }
+      },
+      getChat: async () => null,
+      getProfile: async () => null,
+      getAccounts: async () => {
+        if (failing) throw new Error("unipile unreachable");
+        return [];
+      },
+    };
+  });
+
+  const send = (body: string, signature = "good") =>
+    webhooksInboundRouter.request("/messaging", {
+      method: "POST",
+      headers: { "unipile-signature": signature },
+      body,
+    });
+  const message = (id: string) =>
+    JSON.stringify({
+      type: "message.created",
+      accountExternalId: ACCOUNT,
+      provider: "linkedin",
+      threadId: `chat-${id}`,
+      message: {
+        externalMessageId: id,
+        threadId: `chat-${id}`,
+        senderName: "Ada",
+        body: "Hello",
+        sentAt: "2026-12-20T10:00:00.000Z",
+        direction: "inbound",
+      },
+    });
+
+  it("a message is stored for the account's person and lands once, with its fact once", async () => {
+    expect((await send(message("u1"))).status).toBe(200);
+    expect(await (await send(message("u1"))).json()).toMatchObject({
+      deduped: true,
+    });
+    expect(await deliveries("unipile")).toMatchObject([
+      { user_id: OWNER, dispatched: true, last_error: null },
+    ]);
+    const landed = await q<{ channel_id: string }>(
+      `select channel_id from messages where external_message_id = 'u1'`
+    );
+    expect(landed).toHaveLength(1);
+    expect(await factsOf("message.received", landed[0]!.channel_id)).toBe(1);
+  });
+
+  it("a crash after storing is finished by the retry", async () => {
+    failing = true;
+    const body = JSON.stringify({
+      type: "account.created",
+      accountExternalId: "acc-new",
+      provider: "linkedin",
+      userId: OWNER,
+    });
+    expect((await send(body)).status).toBe(200);
+    const [row] = await deliveries("unipile");
+    expect(row).toMatchObject({
+      dispatched: false,
+      last_error: "unipile unreachable",
+    });
+    failing = false;
+    expect(await retry(row!.id)).toBe(true);
+  });
+
+  it("a forged delivery stores nothing; one that could not be stored is not a 2xx", async () => {
+    expect((await send(message("u2"), "forged")).status).toBe(401);
+    expect(await deliveries("unipile")).toEqual([]);
+    const res = await whileStoreIsDown(() => send(message("u2")));
+    expect(res.status).toBe(500);
+    expect(
+      await q(`select id from messages where external_message_id = 'u2'`)
+    ).toEqual([]);
   });
 });
