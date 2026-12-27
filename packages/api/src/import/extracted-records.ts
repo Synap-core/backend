@@ -882,16 +882,50 @@ const HEADING_LEVEL = /^\s*(#{1,6})\s/;
 export function noteSections(
   body: string
 ): Array<{ collapsed: string; sentences: number; titled: boolean }> {
-  const sections: Array<{
-    lines: string[];
-    sentences: number;
-    titled: boolean;
-    /** Level of its last "#" heading while it has no text yet, else 0. */
-    depth: number;
-  }> = [{ lines: [], sentences: 0, titled: false, depth: 0 }];
+  return walkNoteSections(body).map((s) => ({
+    collapsed: collapse(s.lines.join("\n")),
+    sentences: s.sentences,
+    titled: s.titled,
+  }));
+}
+
+/** One section of a note as `walkNoteSections` cuts it. */
+export interface WalkedSection {
+  /** Index of its first line in the note's lines (split at "\n"). */
+  first: number;
+  lines: string[];
+  /**
+   * Per line: "heading" for a "#" heading, "outline" for an outline title
+   * (`opensOutlineSection`), "text" for any other line.
+   */
+  roles: Array<"heading" | "outline" | "text">;
+  sentences: number;
+  titled: boolean;
+}
+
+/**
+ * The one walk over a note's lines behind its sections: `noteSections`
+ * (rule 6) and the import's units (`note-units.ts`) both cut here, so a
+ * section is the same thing for both. Every line of the note is in exactly
+ * one section, in order. Pure.
+ */
+export function walkNoteSections(body: string): WalkedSection[] {
+  const sections: Array<
+    WalkedSection & {
+      /** Level of its last "#" heading while it has no text yet, else 0. */
+      depth: number;
+    }
+  > = [
+    { first: 0, lines: [], roles: [], sentences: 0, titled: false, depth: 0 },
+  ];
   const lines = body.split("\n");
   for (const [i, line] of lines.entries()) {
-    const heading = HEADING.test(line) || opensOutlineSection(lines, i);
+    const role = HEADING.test(line)
+      ? "heading"
+      : opensOutlineSection(lines, i)
+        ? "outline"
+        : "text";
+    const heading = role !== "text";
     const level = HEADING_LEVEL.exec(line)?.[1]!.length ?? 0;
     let section = sections[sections.length - 1]!;
     if (
@@ -899,16 +933,26 @@ export function noteSections(
       (section.sentences > 0 ||
         (level > 0 && section.depth > 0 && level <= section.depth))
     ) {
-      section = { lines: [], sentences: 0, titled: false, depth: 0 };
+      section = {
+        first: i,
+        lines: [],
+        roles: [],
+        sentences: 0,
+        titled: false,
+        depth: 0,
+      };
       sections.push(section);
     }
     if (heading && section.sentences === 0) section.titled = true;
     if (level > 0 && section.sentences === 0) section.depth = level;
     section.lines.push(line);
+    section.roles.push(role);
     if (!heading) section.sentences += sentencesOfLine(line);
   }
   return sections.map((s) => ({
-    collapsed: collapse(s.lines.join("\n")),
+    first: s.first,
+    lines: s.lines,
+    roles: s.roles,
     sentences: s.sentences,
     titled: s.titled,
   }));
