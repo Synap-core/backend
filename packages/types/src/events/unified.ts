@@ -289,14 +289,12 @@ export const DOMAIN_SUBJECT_TYPES = [
   // A person's decision on an access request
   // (`services/access-requests/requests.ts`): `access_request.decided`.
   "access_request",
-  // An automation the pod turned off (`turnAutomationOff`):
-  // `automation.turned_off`.
-  "automation",
   // An automation's run that could not start for its record
   // (`automation-executor.ts`): `automation_run.subject_refused`.
   "automation_run",
   // An undo put one back (`revert-creations.ts`): `automation.update`,
-  // `playbook.update`.
+  // `playbook.update`. The pod turned one off (`turnAutomationOff`):
+  // `automation.turned_off`.
   "automation",
   "playbook",
   "command",
