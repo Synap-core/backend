@@ -958,7 +958,7 @@ describe("event pattern round trip", () => {
     it(`\`${subjectCategory}\` with NO verb round-trips as a wildcard`, () => {
       // An absent verb means "any activity on this subject" and compiles to
       // `X.*`. It used to default to `"create"`, so the author's wildcard was
-      // silently narrowed — and for the four PATTERN_MAP subjects it was
+      // silently narrowed — and for the PATTERN_MAP subjects it was
       // narrowed to a single hardcoded action regardless of what they picked.
       const pattern = buildEventPattern({
         triggerType: "event",

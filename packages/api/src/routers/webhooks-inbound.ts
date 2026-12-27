@@ -336,6 +336,20 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
   return c.json({ received: true }, 200);
 });
 
+/**
+ * The n8n inbox door is gone: n8n posts to a source like any service. Whoever
+ * still calls the old address is told where to go. Delete once no caller is left.
+ */
+webhooksInboundRouter.all("/n8n/inbox", (c) =>
+  c.json(
+    {
+      error:
+        "This address is closed: create an inbound webhook source and post to /api/webhooks/inbound/<source id>, signed with its secret.",
+    },
+    410
+  )
+);
+
 // ── A provider's delivery: stored, then acted on FROM the row ─────────────────
 //
 // Every provider route below verifies its sender first (an unverified one can

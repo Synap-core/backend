@@ -76,9 +76,21 @@ describe("Is the pod keeping up?", () => {
         true
       )
     );
-    expect(out).toContain("2 events were given up on");
+    // The button beside it tries them again: only the pod has stopped.
+    expect(out).toContain(
+      "2 events were given up on and won’t be tried again on their own"
+    );
     expect(out).toContain("1 event is waiting, for 15m");
     expect(out).toContain(">Stuck<");
+  });
+
+  it.each([
+    [1, "ne sera pas réessayé automatiquement"],
+    [2, "ne seront pas réessayés automatiquement"],
+  ])("stuck, in French, for %i", (n, says) => {
+    expect(createT("fr", HEALTH_CATALOGS)("delivery.gaveUp", { n })).toContain(
+      says
+    );
   });
 
   it("older given-up events keep on time, say so and offer the act", () => {

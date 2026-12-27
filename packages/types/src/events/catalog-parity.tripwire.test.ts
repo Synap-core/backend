@@ -78,12 +78,9 @@ function catalogEventTypes(): string[] {
  */
 const FAN_OUT_DOORS = /\b(?:emitSideEffects|oweEvents?)\(/g;
 function emittedPatterns(): string[] {
-  // EVERY root that emits, not the three I happened to think of. `apps` holds 4
-  // emitting files — `apps/api/src/webhooks/{n8n,intelligence}.ts` emit
-  // `inbox_item.received` / `.analyzed` — and `packages/events/src` 3 more. Both
-  // validate today, so omitting them was green over a blind spot: the next
-  // webhook emit with a new subject would have gone unnoticed. Under-coverage
-  // that reports green is the exact failure this file's own header warns about.
+  // EVERY root that emits: `apps` does too (`webhooks/intelligence.ts` owes
+  // `inbox_item.analyzed`), and so does `packages/events/src`. A root left out
+  // is green over a blind spot: its next emit with a new subject goes unnoticed.
   const roots = [
     "apps",
     "packages/api/src",

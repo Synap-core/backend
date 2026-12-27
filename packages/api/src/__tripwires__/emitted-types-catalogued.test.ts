@@ -708,9 +708,9 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
       with: 0,
       without: 1,
     });
-    // ...and one that passes it (the n8n item's builder, `inbound-delivery.ts`).
+    // ...and one that passes it (the stored delivery's builder, `inbound-delivery.ts`).
     expect(
-      result.workspaced.get("inbox_item.received.completed")?.with
+      result.workspaced.get("external_webhook.received.completed")?.with
     ).toBeGreaterThan(0);
     // A member of a constants object (`WAIT_EVENT_TYPES.fired`) at the
     // durable door (`WAIT_FACT_DOOR`).

@@ -396,6 +396,20 @@ describe("inbound webhook ingress auth", () => {
     expect(dispatchInboundDelivery).not.toHaveBeenCalled();
   });
 
+  // Remove the /n8n/inbox route and this is a 404.
+  it("the closed n8n address answers 410 and names the new one", async () => {
+    const res = await app.request("/api/webhooks/n8n/inbox", {
+      method: "POST",
+      body: "{}",
+    });
+
+    expect(res.status).toBe(410);
+    expect(((await res.json()) as { error: string }).error).toContain(
+      "/api/webhooks/inbound/"
+    );
+    expectNothingFired();
+  });
+
   it("rejects a bad signature with 401 and fires no event", async () => {
     const body = JSON.stringify({ order: 42 });
     const res = await post(SUB_ID, body, {

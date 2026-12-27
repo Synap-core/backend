@@ -82,6 +82,24 @@ function parentEnd(r: ReactionDeclaration) {
   return r.via.parent === "target" ? r.declaredOn.target : r.declaredOn.source;
 }
 
+const plain = (values: readonly string[]) =>
+  values.join(" or ").replace(/[-_]/g, " ");
+
+/**
+ * What each `where` key of a fact rule narrows it to, in words. A built-in
+ * rule's key must be here (`reaction-when-words.test.ts`): left out, the rule
+ * would read as acting on every fact of its type.
+ */
+export const FACT_WHERE_WORDS: Readonly<
+  Record<string, (values: readonly string[]) => string>
+> = {
+  profileSlug: (v) => `to ${article(plain(v)).toLowerCase()}`,
+  toStatus: (v) => `and its status becomes ${plain(v)}`,
+  toStage: (v) => `and the step it moves to is "${plain(v)}"`,
+  relationType: (v) => `and the link says ${plain(v)}`,
+  recounted: () => "and a check that counted as met is found not to be",
+};
+
 /** WHEN, in words. Pure. */
 export function reactionWhenWords(r: ReactionDeclaration): string {
   // A durable fact (R4): its catalog label (THE reader of it,
@@ -91,16 +109,15 @@ export function reactionWhenWords(r: ReactionDeclaration): string {
     const happens = r.when.type
       .map((t) => `"${readableEventType(t)}" happens`)
       .join(" or ");
-    const kinds = r.when.where?.profileSlug;
     return [
       happens,
-      ...(kinds
-        ? [
-            `to ${article(kinds.join(" or ").replace(/[-_]/g, " ")).toLowerCase()}`,
-          ]
-        : []),
+      ...Object.entries(r.when.where ?? {}).map(
+        ([key, values]) =>
+          FACT_WHERE_WORDS[key]?.(values) ??
+          `and its ${plain([key])} is ${plain(values)}`
+      ),
       ...(r.when.onlyIf === "named_in_a_room" ? ["and a room names it"] : []),
-      ...(r.when.podActs ? ["(one this pod acts on)"] : []),
+      ...(r.when.podActs ? ["and it can change work in this pod"] : []),
       ...(r.when.skipsSync ? ["(unless a sync did it)"] : []),
     ].join(" ");
   }

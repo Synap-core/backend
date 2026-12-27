@@ -16,8 +16,8 @@
   },
   "bind_session": {
     "file": "packages/api/src/services/focus-sessions/__tests__/standing-sessions.pglite.test.ts",
-    "title": "finishes, and the built-in rule's effect then opens Pod care",
-    "delivers": ["planFact!("]
+    "title": "finishes; its rule's job, delivered twice, opens Pod care and binds it once",
+    "delivers": ["handleReactions("]
   },
   "close_ask": {
     "file": "packages/api/src/services/reactions/__tests__/explicit-target-effects.pglite.test.ts",

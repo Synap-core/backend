@@ -861,22 +861,6 @@ const EmittedEventTypes = {
   },
 
   // ── Inbox items ──────────────────────────────────────────────────────────
-  INBOX_ITEM_RECEIVED: {
-    type: "inbox_item.received.completed",
-    label: "Inbox item received",
-    domain: "Inbox",
-    description: "A new item arrived from an external integration.",
-    filterKeys: ["provider", "type"],
-    subject: {
-      type: "inbox_item",
-      id: "the stored delivery (`inbound_deliveries.id`, also `inboundDeliveryId`), stable across retries",
-    },
-    payload: P.InboxItemReceivedPayload,
-    source: "connector:n8n",
-    class: "fact",
-    reach: "fan-out",
-    waitable: true,
-  },
   INBOX_ITEM_ANALYZED: {
     type: "inbox_item.analyzed.completed",
     label: "Inbox item analyzed",

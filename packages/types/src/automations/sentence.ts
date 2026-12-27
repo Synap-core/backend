@@ -115,6 +115,8 @@ export interface SentenceBeyond {
  *   that it removed the entry for exactly this reason. A match in a catalog is
  *   not a call site. `sharing` — ZERO producers since its router was deleted.
  *   `user` — a producer exists but passes no workspace (condition 2).
+ *   `inbox_item` — its one producer (`webhooks/intelligence.ts`, `analyzed`)
+ *   passes no workspace either.
  *   `entity_facet` — not a picker subject. Its pattern IS authorable now
  *   (`DOMAIN_SUBJECT_TYPES`), reached only as an entity trigger on a ROLE
  *   (`profileKind: "role"` + `created` → `entity_facet.attach.completed`), so
@@ -175,7 +177,6 @@ export const TRIGGER_SUBJECT_CATEGORIES = [
   "external_message",
   "external_webhook",
   "messaging_account",
-  "inbox_item",
 ] as const;
 
 export type TriggerSubjectCategory =
@@ -418,20 +419,19 @@ export function buildEventPattern(trigger: SentenceTrigger): string {
   // not wrong; the pattern was. Narrowing a choice the author made, invisibly,
   // is the same class as the dropped WHERE operator above.
   //
-  // RESIDUAL, stated rather than hidden: for the four non-`entity` entries the
+  // RESIDUAL, stated rather than hidden: for the three non-`entity` entries the
   // chosen verb is still IGNORED — `notification` + "updated" compiles to
   // `notification.created.completed`, because that is the only notification
   // event with a producer and `notification.update.completed` would be inert.
   // The honest fix is at the PICKER (offer no verb for a subject whose pattern
   // does not vary with one), not here: mapping the verb through would trade a
   // narrowed rule for a dead one. Until a picker does that, an absent verb is
-  // the only fully-truthful choice for these four.
+  // the only fully-truthful choice for these three.
   const PATTERN_MAP: Record<string, string> = {
     entity: `entity.${entityAction}.completed`,
     external_message: "external_message.received.completed",
     capture: "capture.complete.completed",
     notification: "notification.created.completed",
-    inbox_item: "inbox_item.received.completed",
   };
 
   return (
