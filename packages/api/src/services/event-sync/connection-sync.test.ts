@@ -56,7 +56,6 @@ const h = vi.hoisted(() => ({
   lookup: vi.fn(),
   /** The log row of each owed write (`auditLog`). */
   log: vi.fn(),
-  record: vi.fn(),
   dbUpdate: vi.fn(),
   findRejected: vi.fn(),
   relationExists: vi.fn(),
@@ -108,11 +107,6 @@ vi.mock("../../utils/pending-capture-dedup.js", async (importOriginal) => {
   return { ...actual, findRejectedConnectionSyncImport: h.findRejected };
 });
 
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../utils/domain-mutation.js")>();
-  return { ...actual, recordDomainMutation: h.record };
-});
 vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: h.log,
@@ -1084,7 +1078,12 @@ describe("steady run under an auto rule", () => {
     const owed = h.owe.mock.calls.map((c) => c[0] as Record<string, unknown>);
     const writes = owed
       .map((fact, i) => ({ fact, tx: h.oweTx[i] }))
-      .filter(({ fact }) => fact.subjectType !== "connection_sync");
+      // The run's own facts (its progress, its end) are no write's.
+      .filter(
+        ({ fact }) =>
+          fact.subjectType !== "connection_sync" &&
+          fact.subjectType !== "connector_sync"
+      );
     // ev1, the attendee person, its company, and their two edges.
     expect(writes.length).toBe(
       h.upsert.mock.calls.length + h.relCreate.mock.calls.length
@@ -1855,7 +1854,7 @@ describe("a failed kind carries its CLASS, and the operator hears of it once", (
       failure,
     });
     expect(h.state.event).toMatchObject({ phase: "failed", failure });
-    const done = h.record.mock.calls
+    const done = h.owe.mock.calls
       .map((c) => c[0] as { subjectType: string; data: unknown })
       .find((r) => r.subjectType === "connector_sync");
     expect(done!.data).toMatchObject({
@@ -2609,7 +2608,7 @@ describe("steady auto — writes held for review across pages", () => {
 
 describe("connector_sync.complete — one run-completion fact per connection", () => {
   const completions = () =>
-    h.record.mock.calls
+    h.owe.mock.calls
       .map((c) => c[0] as Record<string, unknown>)
       .filter((r) => r.subjectType === "connector_sync");
 
@@ -2832,7 +2831,7 @@ describe("intake rules act before the write (Sources S3)", () => {
     ],
   };
   const completions = () =>
-    h.record.mock.calls
+    h.owe.mock.calls
       .map((c) => c[0] as Record<string, unknown>)
       .filter((r) => r.subjectType === "connector_sync");
 
@@ -2866,7 +2865,7 @@ describe("intake rules act before the write (Sources S3)", () => {
     expect(written.some((id) => id.includes("shop.example"))).toBe(false);
     // No event for anything the rule skipped.
     expect(
-      [...h.record.mock.calls, ...h.log.mock.calls].some((c) =>
+      [...h.owe.mock.calls, ...h.log.mock.calls].some((c) =>
         JSON.stringify(c[0]).includes("shop.example")
       )
     ).toBe(false);

@@ -23,9 +23,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
-vi.mock("../../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => null),
-}));
 // The undo owes its facts for real (`event_outbox`); the delivery is not run.
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -472,6 +469,32 @@ describe("a rebuild's update ops are undone by revert", () => {
       )
     ).toEqual({ preview: "Your group note: old", deleted_at: null });
     expect(outcome.remaining.rowPatches).toEqual([]);
+  });
+
+  it("owes one update fact per restored row, so its rules and webhooks hear the undo", async () => {
+    const { client, database } = await freshDb();
+    const { ids, proposalId } = await fileAndApply(client, database);
+    await revertWhole(client, database, proposalId);
+    const { rows } = await client.query<{
+      type: string;
+      subject_key: string;
+      payload: { delivery: string; data: Record<string, unknown> };
+    }>(`select type, subject_key, payload from event_outbox`);
+    const configFacts = rows.filter((r) => !r.type.startsWith("entity."));
+    expect(configFacts.map((r) => `${r.type} ${r.subject_key}`).sort()).toEqual(
+      [
+        `automation.update.completed automation:${ids.automation}`,
+        `playbook.update.completed playbook:${ids.playbook}`,
+        `skill.update.completed skill:${ids.rule}`,
+        `skill.update.completed skill:${ids.skill}`,
+        `view.update.completed view:${ids.view}`,
+      ].sort()
+    );
+    for (const r of configFacts)
+      expect(r.payload).toMatchObject({
+        delivery: "full",
+        data: { reason: "proposal.revert", proposalId },
+      });
   });
 
   it("keeps a field somebody edited after the update — and says why", async () => {

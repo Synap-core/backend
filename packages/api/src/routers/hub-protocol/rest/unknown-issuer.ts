@@ -31,18 +31,13 @@
  * per API process. The ceiling is the durable bound.
  */
 
-import { randomUUID } from "crypto";
 import jwt from "jsonwebtoken";
 import type { Context } from "hono";
-import {
-  db,
-  eventRepository,
-  TrustedIssuerService,
-  podAdmins,
-} from "@synap/database";
+import { db, TrustedIssuerService, podAdmins } from "@synap/database";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import {
-  NOTIFICATION_EVENT_TYPE_MAP,
+  ISSUER_APPROVAL_EVENT,
   NOTIFICATION_EVENT_SOURCE,
 } from "../../../notifications/notification-event-map.js";
 import { podAudience, verifyIssuerJwt } from "../../../utils/jwks-client.js";
@@ -119,20 +114,35 @@ export function resetUnknownIssuerAttempts(): void {
   attemptsBySource.clear();
 }
 
-async function notifyAdminsOfPendingIssuer(
-  issuer: { id: string },
-  iss: string,
-  derivedDisplayName: string
-): Promise<void> {
+/** Who hears of a pending issuer, and where; null when nobody can be named. */
+async function pendingIssuerAudience(
+  iss: string
+): Promise<{ spaceId: string; admins: Array<{ userId: string }> } | null> {
   try {
     // THE reader of the pod role (R3 W2). The notice is still homed in the
     // Pod Admin space until it is retired (W5: pod-level).
     const { spaceId, admins } = await podAdmins(db);
-    if (!spaceId) return;
-    for (const admin of admins) {
+    return spaceId ? { spaceId, admins } : null;
+  } catch (err) {
+    logger.warn(
+      { err, issuerUrl: iss },
+      "unknown issuer: the pod admins could not be read; nobody is told"
+    );
+    return null;
+  }
+}
+
+async function notifyAdminsOfPendingIssuer(
+  issuer: { id: string },
+  iss: string,
+  derivedDisplayName: string,
+  audience: { spaceId: string; admins: Array<{ userId: string }> }
+): Promise<void> {
+  try {
+    for (const admin of audience.admins) {
       await NotificationService.create({
         type: "system.issuer_pending_approval",
-        workspaceId: spaceId,
+        workspaceId: audience.spaceId,
         userId: admin.userId,
         sourceType: "system",
         sourceId: issuer.id,
@@ -140,26 +150,6 @@ async function notifyAdminsOfPendingIssuer(
           issuerUrl: iss,
           displayName: derivedDisplayName,
         },
-      });
-    }
-    // Domain-typed event alongside the per-admin notifications — see
-    // notification-event-map.ts. Attributed to the first resolved admin
-    // (there is no single "acting user" for an issuer asking to be trusted).
-    // Runs once per issuer: the next request for the same URL finds the row
-    // `registerPending` just created and never reaches this function.
-    const mappedEventType =
-      NOTIFICATION_EVENT_TYPE_MAP["system.issuer_pending_approval"];
-    if (mappedEventType && admins[0]) {
-      await eventRepository.append({
-        id: randomUUID(),
-        version: "v1",
-        type: mappedEventType,
-        subjectType: "issuer",
-        subjectId: issuer.id,
-        data: { issuerUrl: iss, displayName: derivedDisplayName },
-        userId: admins[0].userId,
-        source: NOTIFICATION_EVENT_SOURCE,
-        timestamp: new Date(),
       });
     }
   } catch (notifyErr) {
@@ -210,12 +200,40 @@ export async function requestTrustForUnknownIssuer(input: {
   }
 
   const derivedDisplayName = new URL(issuerUrl).hostname;
-  const issuer = await issuerSvc.registerPending(
-    issuerUrl,
-    derivedDisplayName,
-    { requestedVia }
-  );
-  await notifyAdminsOfPendingIssuer(issuer, issuerUrl, derivedDisplayName);
+  const audience = await pendingIssuerAudience(issuerUrl);
+  // The row and its typed fact, beside the per-admin notices (see
+  // notification-event-map.ts), commit together. Attributed to the first admin:
+  // no single person acts when an issuer asks to be trusted. Once per issuer:
+  // the next request for the same URL finds the row and never reaches this.
+  const firstAdmin = audience?.admins[0];
+  const { issuer, owed } = await db.transaction(async (tx) => {
+    const row = await new TrustedIssuerService(
+      tx as unknown as typeof db
+    ).registerPending(issuerUrl, derivedDisplayName, { requestedVia });
+    const fact = firstAdmin
+      ? await oweEvent(tx, {
+          type: ISSUER_APPROVAL_EVENT,
+          subjectType: "issuer",
+          action: "approval",
+          subjectId: row.id,
+          userId: firstAdmin.userId,
+          data: { issuerUrl, displayName: derivedDisplayName },
+          source: NOTIFICATION_EVENT_SOURCE,
+          dedupeKey: `issuer.pending:${row.id}`,
+          delivery: "log",
+        })
+      : null;
+    return { issuer: row, owed: fact };
+  });
+  if (owed) await dispatchOwed(owed);
+  if (audience) {
+    await notifyAdminsOfPendingIssuer(
+      issuer,
+      issuerUrl,
+      derivedDisplayName,
+      audience
+    );
+  }
   logger.warn(
     { issuerUrl, requestedVia },
     "unknown issuer: verified JWT from an unregistered issuer filed as pending — admin approval required"

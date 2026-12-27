@@ -57,7 +57,6 @@ const h = vi.hoisted(() => ({
   lookup: vi.fn(),
   /** The log row of each owed write (`auditLog`). */
   log: vi.fn(),
-  record: vi.fn(),
   dbUpdate: vi.fn(),
   findRejected: vi.fn(),
   relationExists: vi.fn(),
@@ -116,11 +115,6 @@ vi.mock("../../utils/pending-capture-dedup.js", async (importOriginal) => {
   return { ...actual, findRejectedConnectionSyncImport: h.findRejected };
 });
 
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../utils/domain-mutation.js")>();
-  return { ...actual, recordDomainMutation: h.record };
-});
 vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: h.log,

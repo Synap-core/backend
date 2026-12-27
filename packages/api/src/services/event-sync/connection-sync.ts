@@ -118,7 +118,7 @@ import {
 import { submitSyncGraphToImport } from "../connector-import-bridge.js";
 import { importGraphIdempotencyKey } from "../import/structuring.js";
 import { findRejectedConnectionSyncImport } from "../../utils/pending-capture-dedup.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
+import { oweWithNoWrite } from "../../utils/nudge-fact.js";
 import { auditLog } from "../../utils/audit-log.js";
 import {
   channelMessageKey,
@@ -2219,57 +2219,69 @@ async function recordRunCompleted(
       runs.map((r) => r.proposalId).filter((id): id is string => !!id)
     ),
   ];
-  await recordDomainMutation({
-    subjectType: "connector_sync",
-    action: "complete",
-    subjectId: conn.id,
-    userId: conn.userId,
-    workspaceId,
-    source: "sync",
-    data: {
-      provider,
-      connectionId: conn.id,
-      syncStatus: runs.some((r) => r.phase === "failed") ? "error" : "success",
-      kinds: Object.fromEntries(
-        runs.map((r) => [r.ctx.kind, r.phase ?? "failed"])
-      ),
-      // WHY each failed kind failed. Without it this fact said only
-      // `syncStatus: "error"`, and an automation reacting to it had nothing to
-      // act on — the message lived solely in the tool row's metadata.
-      ...(runs.some((r) => r.error)
+  const data = {
+    provider,
+    connectionId: conn.id,
+    syncStatus: runs.some((r) => r.phase === "failed") ? "error" : "success",
+    kinds: Object.fromEntries(
+      runs.map((r) => [r.ctx.kind, r.phase ?? "failed"])
+    ),
+    // WHY each failed kind failed. Without it this fact said only
+    // `syncStatus: "error"`, and an automation reacting to it had nothing to
+    // act on — the message lived solely in the tool row's metadata.
+    ...(runs.some((r) => r.error)
+      ? {
+          failures: Object.fromEntries(
+            runs
+              .filter((r) => r.error)
+              .map((r) => [
+                r.ctx.kind,
+                {
+                  error: r.error,
+                  errorClass: r.failure?.errorClass ?? "unknown",
+                },
+              ])
+          ),
+        }
+      : {}),
+    counts: {
+      fetched: sum("fetched"),
+      created: sum("created"),
+      merged: sum("merged"),
+      skipped: sum("skipped"),
+      // Per kind, the records each of the connection's intake rules skipped.
+      ...(runs.some((r) => r.counts.skippedByRule)
         ? {
-            failures: Object.fromEntries(
+            skippedByKindRule: Object.fromEntries(
               runs
-                .filter((r) => r.error)
-                .map((r) => [
-                  r.ctx.kind,
-                  {
-                    error: r.error,
-                    errorClass: r.failure?.errorClass ?? "unknown",
-                  },
-                ])
+                .filter((r) => r.counts.skippedByRule)
+                .map((r) => [r.ctx.kind, r.counts.skippedByRule])
             ),
           }
         : {}),
-      counts: {
-        fetched: sum("fetched"),
-        created: sum("created"),
-        merged: sum("merged"),
-        skipped: sum("skipped"),
-        // Per kind, the records each of the connection's intake rules skipped.
-        ...(runs.some((r) => r.counts.skippedByRule)
-          ? {
-              skippedByKindRule: Object.fromEntries(
-                runs
-                  .filter((r) => r.counts.skippedByRule)
-                  .map((r) => [r.ctx.kind, r.counts.skippedByRule])
-              ),
-            }
-          : {}),
-      },
-      ...(proposalIds.length > 0 ? { proposalIds } : {}),
     },
-  });
+    ...(proposalIds.length > 0 ? { proposalIds } : {}),
+  };
+  // The kinds' own states are written; the run's end is no write of its own.
+  try {
+    await oweWithNoWrite((tx) =>
+      oweEvent(tx, {
+        subjectType: "connector_sync",
+        action: "complete",
+        subjectId: conn.id,
+        userId: conn.userId,
+        workspaceId,
+        source: "sync",
+        data,
+        delivery: "full",
+      })
+    );
+  } catch (err) {
+    logger.error(
+      { err, provider, connectionId: conn.id },
+      "connector_sync.complete could not be owed: rules on this run did not hear it"
+    );
+  }
 }
 
 /** Scheduled tick: every sync-enabled tool row of every registered provider. */
