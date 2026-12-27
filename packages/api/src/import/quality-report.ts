@@ -473,7 +473,11 @@ export function buildImportQualityReport(
       const claim = op.properties?.ek_claim;
       if (op.profileSlug === "knowledge") {
         knowledge++;
-        if (typeof claim === "string" && claimKey(claim) === claimKey(op.title))
+        if (
+          typeof claim === "string" &&
+          typeof op.title === "string" &&
+          claimKey(claim) === claimKey(op.title)
+        )
           claimRepeatsTitle++;
       }
       if (!isCont) {
