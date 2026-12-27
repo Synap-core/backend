@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   streamRequests: [] as Array<Record<string, unknown>>,
+  deliver: (async () => 0) as () => Promise<number>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -64,7 +65,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => undefined,
-  dispatchOwed: async () => 0,
+  dispatchOwed: () => h.deliver(),
 }));
 
 vi.mock("../../utils/chat-realtime-broadcast.js", async (importOriginal) => ({
@@ -172,6 +173,45 @@ describe("an app's turn on the person's own thread with no agent", () => {
     expect(h.streamRequests.at(-1)).toMatchObject({ newThread: true });
     await ask(id, { appTurn: true });
     expect(h.streamRequests.at(-1)).not.toHaveProperty("newThread");
+  });
+
+  it("the answer does not wait for the question's facts to be delivered, nor falls with them", async () => {
+    let delivered!: (n: number) => void;
+    h.deliver = vi.fn(() => new Promise<number>((done) => (delivered = done)));
+    const slow = await thread();
+    await ask(slow, { appTurn: true });
+    expect(h.deliver).toHaveBeenCalled();
+    expect(await replies(slow)).toEqual(["Two quotes are due."]);
+    delivered(1);
+
+    h.deliver = async () => {
+      throw new Error("the queue is down");
+    };
+    const failing = await thread();
+    await ask(failing, { appTurn: true });
+    expect(await replies(failing)).toEqual(["Two quotes are due."]);
+    h.deliver = async () => 0;
+  });
+
+  it("a new conversation is given its session, and asks for no focus session or open question", async () => {
+    const asked = vi.spyOn(db.query.focusSessions, "findFirst");
+    const id = await thread();
+    await ask(id, { appTurn: true, newThread: true });
+    expect(asked).not.toHaveBeenCalled();
+    const { rows } = await h.client!.query<{ session_id: string | null }>(
+      `select session_id from messages where channel_id = $1 and role = 'user'`,
+      [id]
+    );
+    expect(rows[0]!.session_id).toBeTruthy();
+
+    await ask(id, { appTurn: true });
+    expect(asked).toHaveBeenCalled();
+    asked.mockRestore();
+    const { rows: kept } = await h.client!.query<{ n: number }>(
+      `select count(distinct session_id)::int as n from messages where channel_id = $1 and role = 'user'`,
+      [id]
+    );
+    expect(kept[0]!.n).toBe(1);
   });
 
   it("outside an app turn, and for an outside AI's turn, it stays silent", async () => {

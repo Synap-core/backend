@@ -466,16 +466,20 @@ export const sendMessageProcedure = protectedProcedure
 
     // Get or create an active session for this channel so messages are session-scoped.
     // This is idempotent — the IS also calls getOrCreate, they'll both resolve to the same session.
-    let activeSessionId: string | undefined;
-    if (usesInternalSessionBoundary(channel.channelType)) {
+    // A conversation made for this question has neither session to find.
+    const readActiveSessionId = async (): Promise<string | undefined> => {
+      if (!usesInternalSessionBoundary(channel.channelType)) return undefined;
+      let activeSessionId: string | undefined;
       try {
-        const existingSession = await db.query.sessions.findFirst({
-          where: and(
-            eq(sessions.channelId, channelId),
-            eq(sessions.status, SessionStatus.ACTIVE)
-          ),
-          columns: { id: true },
-        });
+        const existingSession = newThread
+          ? undefined
+          : await db.query.sessions.findFirst({
+              where: and(
+                eq(sessions.channelId, channelId),
+                eq(sessions.status, SessionStatus.ACTIVE)
+              ),
+              columns: { id: true },
+            });
         if (existingSession) {
           activeSessionId = existingSession.id;
         } else {
@@ -503,25 +507,33 @@ export const sendMessageProcedure = protectedProcedure
       } catch {
         // Non-fatal — messages still saved, session tracking degrades gracefully
       }
-    }
+      return activeSessionId;
+    };
 
     // Look up active focus session for this channel — explicit, user-visible sessions
     // that link proposals from this run to a goal-bound context.
     // Separate from `activeSessionId` (IS memory compaction, internal).
-    let activeFocusSessionId: string | undefined;
-    try {
-      const activeFocusSession = await db.query.focusSessions.findFirst({
-        where: and(
-          eq(focusSessions.channelId, channelId),
-          eq(focusSessions.status, "active")
-        ),
-        columns: { id: true },
-        orderBy: (fs, { desc }) => [desc(fs.startedAt)],
-      });
-      activeFocusSessionId = activeFocusSession?.id;
-    } catch {
-      // Non-fatal — proposal linking degrades gracefully
-    }
+    const readActiveFocusSessionId = async (): Promise<string | undefined> => {
+      if (newThread) return undefined;
+      try {
+        const activeFocusSession = await db.query.focusSessions.findFirst({
+          where: and(
+            eq(focusSessions.channelId, channelId),
+            eq(focusSessions.status, "active")
+          ),
+          columns: { id: true },
+          orderBy: (fs, { desc }) => [desc(fs.startedAt)],
+        });
+        return activeFocusSession?.id;
+      } catch {
+        // Non-fatal — proposal linking degrades gracefully
+        return undefined;
+      }
+    };
+    const [activeSessionId, activeFocusSessionId] = await Promise.all([
+      readActiveSessionId(),
+      readActiveFocusSessionId(),
+    ]);
 
     // Save user message
     const userMessageId = randomUUID();
@@ -613,6 +625,24 @@ export const sendMessageProcedure = protectedProcedure
         delivery: "full",
       });
 
+    // Delivering the two facts is about eleven round trips that the person's
+    // answer does not need. They are committed with the message (the outbox):
+    // one that fails here is delivered by the outbox's own listener or sweeper.
+    const deliverLater = (
+      owed: Parameters<typeof dispatchMessageEvent>[0],
+      facts: Extract<Parameters<typeof dispatchOwed>[0], readonly unknown[]>
+    ) => {
+      void (async () => {
+        await dispatchMessageEvent(owed);
+        if (facts.length) await dispatchOwed(facts);
+      })().catch((err: unknown) => {
+        logger.error(
+          { err, channelId, messageId: userMessageId },
+          "Delivering the message's facts failed; the outbox delivers them"
+        );
+      });
+    };
+
     if (input.clientRequestId) {
       const claimed = await createOrGetChatTurnWithUserMessage({
         turn: {
@@ -626,8 +656,7 @@ export const sendMessageProcedure = protectedProcedure
         messageFact,
         alsoOwe: async (tx) => [await oweUserMessageCreated(tx)],
       });
-      await dispatchMessageEvent(claimed.owed);
-      if (claimed.owedFacts?.length) await dispatchOwed(claimed.owedFacts);
+      deliverLater(claimed.owed, claimed.owedFacts ?? []);
       durableTurn = claimed.turn;
 
       // The unique `(user, channel, request)` key is the only authority for
@@ -663,8 +692,7 @@ export const sendMessageProcedure = protectedProcedure
           created: await oweUserMessageCreated(tx),
         };
       });
-      await dispatchMessageEvent(owed);
-      await dispatchOwed(created);
+      deliverLater(owed, [created]);
     }
 
     // Additive lifecycle event. Existing Socket.IO consumers can ignore it;
@@ -892,7 +920,8 @@ export const sendMessageProcedure = protectedProcedure
     // nothing. Never throws.
     let ownerReply: Awaited<ReturnType<typeof recordOwnerRoomReply>> | null =
       null;
-    if (!input.ephemeral && !ctx.agentUserId) {
+    // (a conversation made for this question holds no question to answer)
+    if (!input.ephemeral && !ctx.agentUserId && !newThread) {
       ownerReply = await recordOwnerRoomReply({
         channelId,
         messageId: userMessageId,
