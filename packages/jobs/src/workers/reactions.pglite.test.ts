@@ -633,6 +633,49 @@ describe("the guards, end to end (a stubbed effect plans on purpose)", () => {
     }
   );
 
+  /** RED when the plan loop has no catch: the second rule never acts. */
+  it("a rule whose plan throws stops only itself: the others act once, and its retry acts", async () => {
+    registerReactionSource({
+      id: "test",
+      subjectTypes: ["playbook_run"],
+      list: async () => [rule("breaks"), rule("works", { order: 2 })],
+    });
+    let down = true;
+    const done = new Set<string>();
+    stub(
+      async (_t, r) => {
+        if (r.id === "breaks" && down) throw new Error("database is down");
+        return [target(r.id, "shipped")];
+      },
+      {
+        async apply(w) {
+          const id = w.target.subjectId;
+          if (done.has(id)) return { status: "unchanged" };
+          done.add(id);
+          return { status: "applied", transitionIds: [] };
+        },
+      }
+    );
+    const t = await park(await run(await session([])));
+    const data = { transitionId: t.transitionId };
+    await expect(
+      handleReactions(data, { retryCount: 0, retryLimit: 9 })
+    ).rejects.toThrow("database is down");
+    expect([...done]).toEqual(["works"]);
+
+    down = false;
+    const again = await handleReactions(data, { retryCount: 1, retryLimit: 9 });
+    expect(again.applied).toBe(1);
+    expect([...done]).toEqual(["works", "breaks"]);
+    expect(
+      (await logOf(t.transitionId)).map((l) => [l.subject_id, l.data.code])
+    ).toEqual([
+      ["breaks", "failed"],
+      ["works", "applied"],
+      ["breaks", "applied"],
+    ]);
+  });
+
   it("D3: a move into done is PROPOSED; an effect that cannot propose skips it, logged", async () => {
     registerReactionSource({
       id: "test",

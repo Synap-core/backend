@@ -372,51 +372,69 @@ export async function handleReactions(
     reaction: ReactionDeclaration;
     writes: PlannedWrite[];
   }> = [];
+  /** A rule with nothing planned: said once per move. */
+  const unplanned = (
+    reaction: ReactionDeclaration,
+    code: "effect_unavailable" | "failed",
+    detail: string
+  ) =>
+    log.push({
+      reactionId: reaction.id,
+      outcome: "skipped",
+      code,
+      reason: reactionReason(code, null),
+      detail,
+      userId: t.userId,
+      sourceTransitionId: t.transitionId,
+      source: subjectOf(t),
+      target: null,
+      to: null,
+      chainId: t.cause?.chainId ?? t.transitionId,
+      depth: (t.cause?.depth ?? 0) + 1,
+      workspaceId: t.workspaceId ?? null,
+    });
+  // One rule's failure is its own: the others act, then the job fails so the
+  // failed one is tried again (what already acted finds nothing to do).
+  let failure: unknown = null;
   for (const reaction of matching) {
     const effect = reactionEffectOf(reaction.do.effect);
     if (!effect) {
-      // Nothing can be planned without its door: said once per move.
-      log.push({
-        reactionId: reaction.id,
-        outcome: "skipped",
-        code: "effect_unavailable",
-        reason: reactionReason("effect_unavailable", null),
-        detail: `effect ${reaction.do.effect} not registered`,
-        userId: t.userId,
-        sourceTransitionId: t.transitionId,
-        source: subjectOf(t),
-        target: null,
-        to: null,
-        chainId: t.cause?.chainId ?? t.transitionId,
-        depth: (t.cause?.depth ?? 0) + 1,
-        workspaceId: t.workspaceId ?? null,
+      // Nothing can be planned without its door.
+      unplanned(
+        reaction,
+        "effect_unavailable",
+        `effect ${reaction.do.effect} not registered`
+      );
+      continue;
+    }
+    if (isReactionFact(t) && !effect.planFact) {
+      // A move's effect reads a move's statuses: a fact has none.
+      unplanned(
+        reaction,
+        "effect_unavailable",
+        `effect ${reaction.do.effect} does not act on a fact`
+      );
+      continue;
+    }
+    try {
+      planned.push({
+        reaction,
+        writes: isReactionFact(t)
+          ? await effect.planFact!(t, reaction)
+          : await effect.plan(t, reaction),
       });
-      continue;
+    } catch (err) {
+      failure = err;
+      unplanned(
+        reaction,
+        "failed",
+        err instanceof Error ? err.message : String(err)
+      );
+      logger.warn(
+        { err, reactionId: reaction.id, transitionId: t.transitionId },
+        "reaction could not be planned — the job is retried"
+      );
     }
-    if (isReactionFact(t)) {
-      if (!effect.planFact) {
-        // A move's effect reads a move's statuses: a fact has none.
-        log.push({
-          reactionId: reaction.id,
-          outcome: "skipped",
-          code: "effect_unavailable",
-          reason: reactionReason("effect_unavailable", null),
-          detail: `effect ${reaction.do.effect} does not act on a fact`,
-          userId: t.userId,
-          sourceTransitionId: t.transitionId,
-          source: subjectOf(t),
-          target: null,
-          to: null,
-          chainId: t.cause?.chainId ?? t.transitionId,
-          depth: (t.cause?.depth ?? 0) + 1,
-          workspaceId: t.workspaceId ?? null,
-        });
-        continue;
-      }
-      planned.push({ reaction, writes: await effect.planFact(t, reaction) });
-      continue;
-    }
-    planned.push({ reaction, writes: await effect.plan(t, reaction) });
   }
 
   // Only a reaction's cause names a rule; an automation's names none here.
@@ -432,7 +450,6 @@ export async function handleReactions(
     log.push(logEntry(t, s, "skipped", s.code, s.reason, s.detail));
   }
 
-  let failure: unknown = null;
   for (const d of decided) {
     try {
       const out = (await overtakenByAPerson(heard.at, d.write))
