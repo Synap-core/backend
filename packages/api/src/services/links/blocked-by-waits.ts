@@ -75,11 +75,13 @@ import {
   and,
   cancelWait,
   createWait,
-  type db,
+  db,
   eq,
+  gte,
   inArray,
   links,
   liveLinkWhere,
+  or,
   waits,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
@@ -131,14 +133,46 @@ const BLOCKER_SUBJECT: Readonly<Record<string, TransitionSubjectType>> = {
 };
 
 /**
- * The words a released link keeps, per blocker kind. Read back by whoever asks
- * which links a blocker's end released (`session-unblock-reactor.ts`).
+ * The words a released link keeps, per blocker kind. Read back by
+ * {@link waitingWhenItEnded}.
  */
 export const DELIVERED_REASON = {
   session: "The session it waited on delivered",
   track: "The goal it waited on delivered",
   entity: "The item it waited on delivered",
 } as const;
+
+/**
+ * Whoever waited on one of these blockers when it ended at `endedAt`. A
+ * blocker that delivers also releases its links (`release_link`, on the
+ * Waits' own queue), and that may run first: a link this end released was
+ * waiting when the blocker ended, so it still counts. One released by an
+ * earlier end, or let go by its dependent, does not.
+ */
+export async function waitingWhenItEnded(
+  kind: keyof typeof DELIVERED_REASON,
+  blockerIds: readonly string[],
+  endedAt: Date
+): Promise<Array<{ fromType: string; fromId: string }>> {
+  return db
+    .select({ fromType: links.fromType, fromId: links.fromId })
+    .from(links)
+    .where(
+      and(
+        or(
+          liveLinkWhere(),
+          and(
+            eq(links.state, "released"),
+            eq(links.releaseReason, DELIVERED_REASON[kind]),
+            gte(links.releasedAt, endedAt)
+          )
+        ),
+        eq(links.linkType, DEPENDENCY_LINK_TYPE),
+        eq(links.toType, kind),
+        inArray(links.toId, [...blockerIds])
+      )
+    );
+}
 
 /** One stored `blocked_by` row, as the bind reads it. */
 export interface BlockedByLink {

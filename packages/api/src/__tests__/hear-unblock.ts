@@ -1,8 +1,8 @@
 /**
  * What a close, a goal's end, a delivered thing or an answer does to what
  * waited on it, for suites that build the event by hand: the REAL built-in
- * rules are matched (`BUILT_IN_REACTIONS`) and their effect applied. A goal
- * ended at `endedAt`, else a minute ago. The effect's `plan` (which only reads
+ * rules are matched (`BUILT_IN_REACTIONS`) and their effect applied. The
+ * blocker ended at `endedAt`, else a minute ago. The effect's `plan` (which only reads
  * the target's owner for the log) is not run here: the rule's own job is
  * proven by
  * `services/reactions/__tests__/converted-notice-reactors.pglite.test.ts`.

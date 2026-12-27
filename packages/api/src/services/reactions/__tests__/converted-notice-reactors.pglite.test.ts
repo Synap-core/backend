@@ -119,6 +119,7 @@ import { dismissAccessRequest } from "../../access-requests/requests.js";
 import { readOpenBlocks } from "../../focus-sessions/session-blocks.js";
 import { blockExpectedOutput } from "../../focus-sessions/block-output.js";
 import { completeFocusSession } from "../../focus-sessions/complete-session.js";
+import { DELIVERED_REASON } from "../../links/blocked-by-waits.js";
 import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
 import { db, runWithNamedSession } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
@@ -430,6 +431,11 @@ describe("converted reactors: one outcome, however often delivered", () => {
     const job = await jobOf(
       "focus_session.closed.completed",
       `focus_session:${blocker}`
+    );
+    // The Waits' queue ran first and released the link: it waited all the same.
+    await q(
+      `update links set state = 'released', release_reason = $2, released_at = now() where from_id = $1`,
+      [waiting, DELIVERED_REASON.session]
     );
     expect(await notices("session.unblocked", waiting)).toBe(0);
     expect((await handleReactions(job)).applied).toBe(1);

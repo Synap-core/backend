@@ -54,7 +54,8 @@ export const tellUnblockedReactionEffect: ReactionEffect = {
     return actOn(
       { subjectType: "entity", subjectId: t.subjectId },
       "tell_unblocked",
-      {},
+      // When it was recorded: a backdated move released its links only now.
+      { endedAt: t.recordedAt ?? t.occurredAt },
       freedWords
     );
   },
@@ -72,21 +73,19 @@ export const tellUnblockedReactionEffect: ReactionEffect = {
     return actOn(
       { subjectType: "focus_session", subjectId: fact.subjectId },
       "tell_unblocked",
-      {},
+      { endedAt: fact.occurredAt },
       freedWords
     );
   },
   async apply(write) {
     const { subjectType, subjectId } = write.target;
+    const endedAt = new Date(String(write.detail.endedAt));
     const freed =
       subjectType === "entity"
-        ? await unblockAfterEntityDelivered(subjectId)
+        ? await unblockAfterEntityDelivered(subjectId, endedAt)
         : subjectType === "track"
-          ? await unblockAfterGoalEnded(
-              subjectId,
-              new Date(String(write.detail.endedAt))
-            )
-          : await unblockAfterClose(subjectId);
+          ? await unblockAfterGoalEnded(subjectId, endedAt)
+          : await unblockAfterClose(subjectId, endedAt);
     return freed > 0 ? DONE : NOTHING;
   },
 };
