@@ -1789,7 +1789,7 @@ export async function handleAutomationTriggerMatch(job: {
     // silently inert, which is worse than not firing. Skip loudly instead.
     // (This case was unreachable while the workspace predicate used only
     // `eq`/`inArray`; the `isNull` branch above makes it reachable. The same
-    // shape already exists on HEAD in automation-cron-scheduler.ts, which sends
+    // shape already exists on HEAD in automation-schedule-waits.ts, which fires
     // a nullable `automation.workspaceId`. The real fix is executor-side —
     // `ExecutionPayload.workspaceId: string | null` with explicit pod-wide
     // handling — and is owned by automation-executor.ts.)

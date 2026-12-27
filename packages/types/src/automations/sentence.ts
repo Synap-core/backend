@@ -591,7 +591,7 @@ export function toBackendTrigger(
       triggerType: "cron",
       triggerConfig: {
         // `expression` is the EXECUTOR-TRUE key — AUTHORITATIVE. The cron
-        // scheduler (`jobs/src/workers/automation-cron-scheduler.ts`) and the
+        // scheduler (`jobs/src/workers/automation-schedule-waits.ts`) and the
         // create/update door's `nextRunAt` computation
         // (`routers/automations.ts`) both read `triggerConfig.expression`; a
         // flow compiled with only `.cron` gets `nextRunAt: null` and NEVER

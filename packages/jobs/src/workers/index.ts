@@ -51,7 +51,6 @@ import {
 } from "./api-key-rotation-check.js";
 import { handleAutomationTriggerMatch } from "./automation-trigger-matcher.js";
 import { handleAutomationExecute } from "./automation-executor.js";
-import { handleAutomationCronScheduler } from "./automation-cron-scheduler.js";
 import {
   handleAutomationRunReaper,
   AUTOMATION_RUN_REAPER_QUEUE,
@@ -433,7 +432,6 @@ const ALL_QUEUES = [
   PROMPT_QUALITY_SCAN_QUEUE,
   "automation-trigger-match",
   "automation-execute",
-  "automation-cron-scheduler",
   AUTOMATION_RUN_REAPER_QUEUE,
   LIFECYCLE_TRANSITION_SWEEPER_QUEUE,
   INBOUND_DELIVERY_SWEEPER_QUEUE,
@@ -591,6 +589,10 @@ const RETIRED_QUEUES: string[] = [
   // (`earnedStreak`, read by `governanceRules.nextRungs`), granted through
   // `fileRuleGrant`.
   "governance.lane-scan",
+  // Removed 2026-12-27: polled due cron automations every minute. Each slot
+  // fires from its own Wait (`automation-schedule-waits.ts`), and the waits
+  // tick's `schedule` pass arms a missing one.
+  "automation-cron-scheduler",
 ];
 
 /**
@@ -939,12 +941,6 @@ export async function registerAllWorkers(): Promise<void> {
     handleAutomationExecute(job)
   );
   logger.info("Registered worker: automation-execute");
-
-  // Automation cron scheduler (polls due cron automations every minute)
-  await boss.work("automation-cron-scheduler", async () =>
-    handleAutomationCronScheduler()
-  );
-  logger.info("Registered worker: automation-cron-scheduler");
 
   // Automation run reaper (cron: every ~5min — finalizes stale "running" runs
   // orphaned by a setup-window throw or worker death; delay-suspended runs exempt)

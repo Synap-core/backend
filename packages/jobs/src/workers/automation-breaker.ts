@@ -18,7 +18,7 @@
  *     nothing in the pod ever wrote `status='error'` — which is exactly why 541
  *     failures were invisible.
  *   • Both statuses stop it firing (`automation-trigger-matcher` and
- *     `automation-cron-scheduler` both require `status='active'`), and `error`
+ *     `automation-schedule-waits` both require `status='active'`), and `error`
  *     is in the user-facing create/update enum, so re-enabling is the ordinary
  *     "set it back to Active" edit — no admin door needed.
  *

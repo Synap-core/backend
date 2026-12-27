@@ -425,13 +425,13 @@ describe("per-automation daily AI cap — on the cron path", () => {
     expect(rows.reduce((n, x) => n + Number(x.ai_dispatch_count), 0)).toBe(1);
   });
 
-  it("the cron scheduler enqueues runs to the executor queue this test drives", async () => {
+  it("a schedule enqueues runs to the executor queue this test drives", async () => {
     // The cap lives in the executor; this pins that the cron path reaches it,
     // through the one run-creation door and the one starter (reactions plan
     // R2), which sends to that queue.
     const source = (path: string) =>
       readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
-    expect(source("../automation-cron-scheduler.ts")).toMatch(
+    expect(source("../automation-schedule-waits.ts")).toMatch(
       /\bfireAutomationRun\(/
     );
     expect(source("../../utils/automation-fire.ts")).toMatch(
