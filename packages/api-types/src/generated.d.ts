@@ -36920,6 +36920,22 @@ export interface SpaceNeedCoverageResult {
 	/** The empty needs, in order. */
 	empty: string[];
 }
+export interface MemberRow {
+	relationId: string;
+	entityId: string;
+	title: string;
+	/** The member's kind (its profile slug). */
+	kind: string;
+	/** Its place in the parent (0-based), null for a link nobody ordered. */
+	position: number | null;
+}
+export interface MembersRead {
+	/** The link types this parent carries members under. */
+	types: string[];
+	members: MemberRow[];
+	/** Rows in all pages (a record at two positions counts twice). */
+	total: number;
+}
 declare const SHARE_KINDS: readonly [
 	"entity",
 	"document",
@@ -78117,6 +78133,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					type: string;
 				}[];
 			};
+		}>;
+		members: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				entityId: string;
+				limit?: number | undefined;
+				offset?: number | undefined;
+				type?: string | undefined;
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: MembersRead;
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
