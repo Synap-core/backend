@@ -89,7 +89,7 @@ const owed = () =>
 const run = (
   outputType: string,
   config: Record<string, unknown>,
-  automationRunId = RUN
+  automationRunId: string = RUN
 ) =>
   executeOutputStep(
     { outputType, config },
