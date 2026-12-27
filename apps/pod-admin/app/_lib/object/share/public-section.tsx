@@ -93,13 +93,13 @@ export function PublicSection({ copy }: { copy: PublicCopy }) {
       className="flex flex-col items-start gap-2"
       data-public-section={view.kind}
     >
-      <h2 id={headingId} className="text-[13px] font-medium text-foreground">
+      <h2 id={headingId} className="type-caption font-medium text-foreground">
         {t("share.public.title")}
       </h2>
       <PublicBody copy={copy} t={t} />
       {failed && (
         <p
-          className="text-[12.5px] leading-relaxed text-danger"
+          className="type-meta leading-relaxed text-danger"
           role="alert"
           data-public-failed={failure ?? ""}
         >
@@ -110,7 +110,7 @@ export function PublicSection({ copy }: { copy: PublicCopy }) {
   );
 }
 
-const LINE = "text-[12.5px] leading-relaxed text-foreground/65";
+const LINE = "type-meta leading-relaxed text-foreground/65";
 
 function PublicBody({
   copy,
@@ -181,7 +181,7 @@ function PublicBody({
     case "confirmStop":
       return (
         <div role="group" className="flex flex-col items-start gap-2">
-          <p className="text-[12.5px] font-medium text-foreground">
+          <p className="type-meta font-medium text-foreground">
             {t("share.public.stop.question")}
           </p>
           <p className={LINE}>{t("share.public.stop.consequence")}</p>

@@ -152,13 +152,13 @@ export function RunsColumn({
             // and the button beneath opens the run.
             <p
               title={lead.text}
-              className="line-clamp-2 text-[13px] leading-relaxed text-foreground/80"
+              className="line-clamp-2 type-caption leading-relaxed text-foreground/80"
             >
               {lead.text}
             </p>
           )}
           {summary.shown > 0 && (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {focus.kind === "fails_often"
                 ? t("runs.failedTally", {
                     failed: focus.failed,
@@ -184,7 +184,7 @@ export function RunsColumn({
         </div>
         {rows.length > 0 && (
           <div className="flex flex-col gap-1">
-            <h3 className="text-[12px] font-semibold text-foreground/65">
+            <h3 className="type-meta font-semibold text-foreground/65">
               {t("failures.label")}
             </h3>
             <div className="-mx-3 divide-y divide-foreground/[0.05]">
@@ -211,7 +211,7 @@ export function RunsColumn({
             href={runsHref}
             replace
             scroll={false}
-            className="text-[13px] font-medium text-primary underline-offset-4 hover:underline"
+            className="type-caption font-medium text-primary underline-offset-4 hover:underline"
           >
             {t("runs.openAll")}
           </Link>
@@ -224,7 +224,7 @@ export function RunsColumn({
     <section aria-labelledby="automation-runs" className="flex flex-col gap-3">
       <h2
         id="automation-runs"
-        className="text-[13px] font-semibold text-foreground/80"
+        className="type-caption font-semibold text-foreground/80"
       >
         {t("runs.label")}
       </h2>

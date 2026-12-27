@@ -136,7 +136,7 @@ export function DocumentUpdateChanges({
       <p
         role="status"
         aria-busy="true"
-        className="text-[12.5px] text-foreground/65"
+        className="type-meta text-foreground/65"
       >
         {candidate ? t("html.loading") : t("doc.loading")}
       </p>
@@ -154,7 +154,7 @@ export function DocumentUpdateChanges({
             onRetry={() => void query.refetch()}
           />
         ) : (
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {live.kind === "hidden"
               ? t("doc.hidden")
               : candidate
@@ -330,7 +330,7 @@ function HunkVerbs({
       {decision && (
         <span
           data-hunk-state=""
-          className="text-[12px] font-medium text-foreground/70"
+          className="type-meta font-medium text-foreground/70"
         >
           {decision === "accept" ? t("hunk.willApply") : t("frame.leftOut")}
         </span>
@@ -411,7 +411,7 @@ export function InlineDocument({
       {drift && (
         <p
           data-drift-mark=""
-          className="flex items-center gap-1.5 text-[12.5px] font-medium text-warning"
+          className="flex items-center gap-1.5 type-meta font-medium text-warning"
         >
           <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" />
           {t("frame.drift")}
@@ -426,7 +426,7 @@ export function InlineDocument({
             className="flex min-w-0 flex-col gap-2"
           >
             {actionable && (
-              <p className="flex items-center gap-1.5 text-[12.5px] text-warning">
+              <p className="flex items-center gap-1.5 type-meta text-warning">
                 <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" />
                 {t("doc.driftedRegion")}
               </p>
@@ -512,7 +512,7 @@ export function HtmlPagesPanel({
             onSelectionChange={(key) => setPicked(key as HtmlReading)}
             classNames={{
               tabList: "w-fit bg-foreground/[0.04] rounded-lg",
-              tab: "text-[12px]",
+              tab: "type-meta",
             }}
           >
             {readings.map((r) => (
@@ -521,7 +521,7 @@ export function HtmlPagesPanel({
           </Tabs>
         )}
         {framed && (
-          <p data-frame-note="" className="text-[12px] text-foreground/60">
+          <p data-frame-note="" className="type-meta text-foreground/60">
             {live ? t("html.beforeNow") : (hostNote ?? t("html.afterNote"))}
           </p>
         )}
@@ -539,12 +539,10 @@ export function HtmlPagesPanel({
         )}
       </div>
       {before === null && !pageOnly && (
-        <p className="text-[12.5px] text-foreground/65">{t("html.noBefore")}</p>
+        <p className="type-meta text-foreground/65">{t("html.noBefore")}</p>
       )}
       {htmlUnchanged(pages) && (
-        <p className="text-[12.5px] text-foreground/65">
-          {t("html.unchanged")}
-        </p>
+        <p className="type-meta text-foreground/65">{t("html.unchanged")}</p>
       )}
       {linesBefore === null ? (
         <HtmlPageBody

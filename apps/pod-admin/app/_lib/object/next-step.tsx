@@ -81,7 +81,7 @@ function MoveAct({
     move.data && (move.data as { status?: string }).status === "proposed";
   if (proposed) {
     return (
-      <span className="text-[13px] text-foreground/70">
+      <span className="type-caption text-foreground/70">
         {t("nextStep.move.proposed")}
       </span>
     );
@@ -131,7 +131,7 @@ function MoveAct({
         </Button>
       </span>
       {move.isError && (
-        <span role="alert" className="text-[12px] text-danger">
+        <span role="alert" className="type-meta text-danger">
           {t("nextStep.move.failed")}
         </span>
       )}
@@ -168,7 +168,7 @@ export function NextStepAction({
               })
             : undefined
         }
-        className="h-auto min-w-0 px-0 text-[13px] font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground data-[hover=true]:bg-transparent"
+        className="h-auto min-w-0 px-0 type-caption font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground data-[hover=true]:bg-transparent"
       >
         {resolveActionLabel("review", "imperative")}
       </Button>
@@ -192,7 +192,7 @@ export function NextStepAction({
           ? objectViewsT()("nextStep.actOn", { act: label, name })
           : undefined
       }
-      className="text-[13px] font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground"
+      className="type-caption font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground"
     >
       {label}
     </ObjectPageLink>
@@ -227,21 +227,21 @@ export function NextStepBlock({
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span
           id="next-step-title"
-          className="text-[12px] font-medium text-foreground/65"
+          className="type-meta font-medium text-foreground/65"
         >
           {t("nextStep.title")}
         </span>
         <span className="flex flex-wrap items-center gap-2">
           {mark && <StatusPill kind={step.pill.kind} label={step.pill.label} />}
           {step.line && (
-            <span className="text-[13px] text-foreground/85">{step.line}</span>
+            <span className="type-caption text-foreground/85">{step.line}</span>
           )}
         </span>
       </span>
       {sessionPage ? (
         <Link
           href={sessionPage}
-          className="shrink-0 text-[13px] font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground"
+          className="shrink-0 type-caption font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground"
         >
           {t("nextStep.openSession")}
         </Link>

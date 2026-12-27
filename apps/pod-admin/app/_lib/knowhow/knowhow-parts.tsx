@@ -258,7 +258,7 @@ export const SKIP_WORD = {
 export function MustChip() {
   const t = useT(KNOWHOW_CATALOGS);
   return (
-    <span className="inline-flex shrink-0 items-center rounded px-1.5 text-[11px] font-semibold leading-[18px] text-foreground/80 ring-1 ring-inset ring-foreground/25">
+    <span className="inline-flex shrink-0 items-center rounded px-1.5 type-label font-semibold leading-[18px] text-foreground/80 ring-1 ring-inset ring-foreground/25">
       {t("mark.must")}
     </span>
   );
@@ -437,8 +437,8 @@ export function OffBanner({
         aria-hidden
       />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <p className="text-[13px] text-foreground">{lead}</p>
-        {detail && <p className="text-[12px] text-foreground/65">{detail}</p>}
+        <p className="type-caption text-foreground">{lead}</p>
+        {detail && <p className="type-meta text-foreground/65">{detail}</p>}
       </div>
       {href && (
         <Button
@@ -472,7 +472,7 @@ export function KnowhowEmpty({
 }) {
   return (
     <span className="flex flex-col items-center gap-2">
-      <span className="text-[13px] font-medium text-foreground">{title}</span>
+      <span className="type-caption font-medium text-foreground">{title}</span>
       <span>{hint}</span>
       {action}
     </span>

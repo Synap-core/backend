@@ -110,7 +110,7 @@ function Section({
 }) {
   return (
     <section aria-labelledby={id} className="flex flex-col gap-1.5">
-      <h2 id={id} className="text-[13px] font-medium text-foreground">
+      <h2 id={id} className="type-caption font-medium text-foreground">
         {title}
       </h2>
       {children}
@@ -255,7 +255,7 @@ export function AccessRequestReview({
     return (
       <ReceiverShell podHost={podHost} identity={identity} width="md">
         <CardBody className="px-7 py-6">
-          <p role="status" className="text-[13px] text-foreground/65">
+          <p role="status" className="type-caption text-foreground/65">
             {t("access.request.loading")}
           </p>
         </CardBody>
@@ -270,10 +270,10 @@ export function AccessRequestReview({
         <CardBody className="gap-2 px-7 py-6">
           {missing ? (
             <>
-              <h1 className="font-heading text-[18px] font-medium">
+              <h1 className="font-heading type-title font-medium">
                 {t("access.request.notFound.title")}
               </h1>
-              <p className="text-[13px] text-foreground/70">
+              <p className="type-caption text-foreground/70">
                 {t("access.request.notFound.body")}
               </p>
             </>
@@ -296,7 +296,7 @@ export function AccessRequestReview({
       podHost={podHost}
       identity={identity}
       requested={
-        <span className="text-[12.5px] text-foreground/65">{view.filed}</span>
+        <span className="type-meta text-foreground/65">{view.filed}</span>
       }
       width="md"
       pinsBar={bar}
@@ -304,7 +304,7 @@ export function AccessRequestReview({
       <CardBody className="gap-5 px-7 py-8">
         <header className="flex flex-col gap-1">
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <h1 className="flex min-w-0 items-start gap-2 font-heading text-[18px] font-medium">
+            <h1 className="flex min-w-0 items-start gap-2 font-heading type-title font-medium">
               <HolderIcon
                 aria-hidden
                 className="mt-1 h-4 w-4 shrink-0 text-foreground/60"
@@ -319,7 +319,7 @@ export function AccessRequestReview({
             </h1>
             <StatusPill kind={view.chip.kind} label={view.chip.label} />
           </div>
-          <p className="text-[12.5px] text-foreground/70">
+          <p className="type-meta text-foreground/70">
             <WithDoor
               sentence={view.onKey}
               door={<Door href={view.key.href}>{view.key.name}</Door>}
@@ -337,7 +337,7 @@ export function AccessRequestReview({
                 <li
                   key={line.key}
                   data-level={line.level}
-                  className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px]"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-0.5 type-meta"
                 >
                   <span aria-hidden className="text-foreground/55">
                     +
@@ -372,16 +372,16 @@ export function AccessRequestReview({
 
         <Section id="access-request-why" title={t("access.request.why.title")}>
           {view.why.map((s, i) => (
-            <p key={i} className="text-[12.5px] text-foreground/85">
+            <p key={i} className="type-meta text-foreground/85">
               {s}
             </p>
           ))}
           {view.quote ? (
             <figure className="flex flex-col gap-1">
-              <figcaption className="text-[12px] text-foreground/65">
+              <figcaption className="type-meta text-foreground/65">
                 {view.quote.by}
               </figcaption>
-              <blockquote className="border-l-2 border-foreground/15 pl-3 text-[12.5px] text-foreground/85">
+              <blockquote className="border-l-2 border-foreground/15 pl-3 type-meta text-foreground/85">
                 {view.quote.text}
               </blockquote>
             </figure>
@@ -394,7 +394,7 @@ export function AccessRequestReview({
             title={t("access.request.effect.title")}
           >
             {view.effect.map((s, i) => (
-              <p key={i} className="text-[12.5px] text-foreground/85">
+              <p key={i} className="type-meta text-foreground/85">
                 {s}
               </p>
             ))}
@@ -402,7 +402,7 @@ export function AccessRequestReview({
         ) : null}
 
         {view.outcome ? (
-          <p role="status" className="text-[13px] text-foreground/80">
+          <p role="status" className="type-caption text-foreground/80">
             {view.outcome}
           </p>
         ) : null}
@@ -416,7 +416,7 @@ export function AccessRequestReview({
                 role="status"
                 className="flex flex-wrap items-center gap-x-3 gap-y-2"
               >
-                <p className="text-[12.5px] text-foreground">
+                <p className="type-meta text-foreground">
                   {proposed.keyChanged && data
                     ? t("access.request.partly", { key: data.key.name })
                     : t("access.request.proposed")}
@@ -443,9 +443,9 @@ export function AccessRequestReview({
               <>
                 {error ? (
                   <div role="alert" className="flex flex-col gap-0.5">
-                    <p className="text-[12.5px] text-danger">{error.title}</p>
+                    <p className="type-meta text-danger">{error.title}</p>
                     {error.detail ? (
-                      <p className="text-[12px] text-foreground/70">
+                      <p className="type-meta text-foreground/70">
                         {error.detail}
                       </p>
                     ) : null}

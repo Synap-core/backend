@@ -185,7 +185,7 @@ function VersionUnread({
         className="min-w-0 flex-1"
       >
         {missing ? (
-          <p role="alert" className="text-[13px] text-foreground">
+          <p role="alert" className="type-caption text-foreground">
             {t("reading.missing")}
           </p>
         ) : (
@@ -193,7 +193,7 @@ function VersionUnread({
             message={t("reading.failed")}
             hint={
               said ? (
-                <span className="block text-[12px] text-foreground/70">
+                <span className="block type-meta text-foreground/70">
                   {said}
                 </span>
               ) : null
@@ -304,10 +304,10 @@ function VersionRead({
         <p
           role="status"
           data-version-sentence=""
-          className="min-w-0 flex-1 text-[13px] text-foreground"
+          className="min-w-0 flex-1 type-caption text-foreground"
         >
           {readingSentence(answer.at, t, locale)}{" "}
-          <span className="whitespace-nowrap rounded-full border border-foreground/15 px-1.5 text-[11.5px] text-foreground/70">
+          <span className="whitespace-nowrap rounded-full border border-foreground/15 px-1.5 type-meta text-foreground/70">
             {t("reading.readOnly")}
           </span>
         </p>
@@ -424,27 +424,27 @@ function VersionCompare({
         <p
           role="status"
           data-version-sentence=""
-          className="min-w-0 flex-1 text-[13px] text-foreground"
+          className="min-w-0 flex-1 type-caption text-foreground"
         >
           {t("compare.title", { from, to })}{" "}
-          <span className="whitespace-nowrap rounded-full border border-foreground/15 px-1.5 text-[11.5px] text-foreground/70">
+          <span className="whitespace-nowrap rounded-full border border-foreground/15 px-1.5 type-meta text-foreground/70">
             {t("reading.readOnly")}
           </span>
         </p>
         <BackButton go={go} t={t} />
       </BarShell>
       {!diff.comparable ? (
-        <p data-compare="cannot" className="text-[13px] text-foreground/75">
+        <p data-compare="cannot" className="type-caption text-foreground/75">
           {t("compare.cannot")}
         </p>
       ) : diff.same ? (
-        <p data-compare="same" className="text-[13px] text-foreground/75">
+        <p data-compare="same" className="type-caption text-foreground/75">
           {t("compare.same")}
         </p>
       ) : (
         <div data-compare="changes" className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <p className="text-[13px] text-foreground">
+            <p className="type-caption text-foreground">
               {t("compare.lines", {
                 added: diff.counts.added,
                 removed: diff.counts.removed,

@@ -448,7 +448,7 @@ export function LoginForm({
       )}
 
       {loading ? (
-        <div className="rounded-medium bg-foreground/[0.04] p-4 text-[13px] text-foreground/65">
+        <div className="rounded-medium bg-foreground/[0.04] p-4 type-caption text-foreground/65">
           Loading sign-in…
         </div>
       ) : stateView ? null : flow ? (
@@ -488,7 +488,7 @@ export function LoginForm({
       {!loading && !isRefresh ? (
         <a
           href="/recovery"
-          className="self-start rounded-sm text-[12.5px] text-foreground/65 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="self-start rounded-sm type-meta text-foreground/65 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           Can&apos;t sign in?
         </a>
@@ -520,10 +520,10 @@ function SignInHeader({
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <h1 className="font-heading text-[20px] font-medium tracking-tight text-foreground">
+      <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
         {refresh ? "Confirm it's you" : "Sign in to this Pod"}
       </h1>
-      <p className="text-[13.5px] leading-relaxed text-foreground/65">
+      <p className="type-caption leading-relaxed text-foreground/65">
         {refresh
           ? reason
           : "Your session is scoped to this Pod and this device."}
@@ -630,7 +630,7 @@ function RefusalPanel({
 function AccountLinkNotice({ email }: { email: string | null }) {
   return (
     <div
-      className="flex flex-col gap-2 rounded-medium bg-primary/10 p-3 text-[13px] leading-relaxed text-foreground/80 ring-1 ring-inset ring-primary/25"
+      className="flex flex-col gap-2 rounded-medium bg-primary/10 p-3 type-caption leading-relaxed text-foreground/80 ring-1 ring-inset ring-primary/25"
       role="status"
     >
       <div className="flex items-start gap-2">
@@ -647,7 +647,7 @@ function AccountLinkNotice({ email }: { email: string | null }) {
       <p className="pl-6 text-foreground/60">
         Forgot your pod password? Ask the pod owner to reset it. On the
         pod&apos;s server, the operator runs{" "}
-        <code className="font-mono text-[12px] text-foreground/80">
+        <code className="font-mono type-meta text-foreground/80">
           synap users reset-password {email ?? "<email>"}
         </code>
         .

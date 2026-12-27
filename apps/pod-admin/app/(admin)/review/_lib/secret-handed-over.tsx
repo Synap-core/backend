@@ -82,12 +82,12 @@ export function SecretHandedOver({
         <Spinner size="sm" />
       ) : found && state ? (
         <>
-          <p className="text-[14px] font-medium text-foreground">
+          <p className="type-row-title font-medium text-foreground">
             {found.secretName}
           </p>
           <p
             data-secret-use={state.kind}
-            className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-foreground/80"
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 type-caption text-foreground/80"
           >
             <span>{t("secret.used", { n: found.useCount })}</span>
             {found.lastUsedAt && (

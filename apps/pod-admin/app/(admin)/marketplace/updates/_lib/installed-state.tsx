@@ -105,12 +105,12 @@ export function InstalledState({ slug }: { slug: string }) {
       <div className="flex flex-wrap items-center gap-2">
         <UpdateMark mark={groupMark(group)} label={groupMarkLabel(t, group)} />
         {group === "current" ? (
-          <span className="text-[12.5px] text-foreground/65">
+          <span className="type-meta text-foreground/65">
             {t("installed.current")}
           </span>
         ) : (
           counts && (
-            <span className="text-[12.5px] text-foreground/65">{counts}</span>
+            <span className="type-meta text-foreground/65">{counts}</span>
           )
         )}
         {group !== "current" && group !== "nothing" && (
@@ -134,7 +134,7 @@ export function InstalledState({ slug }: { slug: string }) {
           <li>
             <Link
               href={packageUpdateHref(slug)}
-              className="flex min-h-11 items-center gap-2 rounded-sm text-[13px] text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="flex min-h-11 items-center gap-2 rounded-sm type-caption text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <span className="flex-1">{t("installed.compare")}</span>
               <ChevronRight
@@ -150,7 +150,7 @@ export function InstalledState({ slug }: { slug: string }) {
               fullWidth
               isDisabled={!plan.data}
               onPress={() => setStopping(true)}
-              className="h-auto min-h-11 justify-start gap-2 px-0 text-left text-[13px] text-foreground data-[hover=true]:bg-transparent data-[hover=true]:text-primary"
+              className="h-auto min-h-11 justify-start gap-2 px-0 text-left type-caption text-foreground data-[hover=true]:bg-transparent data-[hover=true]:text-primary"
             >
               <CircleSlash
                 aria-hidden
@@ -158,7 +158,7 @@ export function InstalledState({ slug }: { slug: string }) {
               />
               <span className="flex flex-1 flex-col">
                 <span>{t("installed.stop", { kind })}</span>
-                <span className="text-[12px] text-foreground/60">
+                <span className="type-meta text-foreground/60">
                   {t("installed.stop.hint")}
                 </span>
               </span>
@@ -170,7 +170,7 @@ export function InstalledState({ slug }: { slug: string }) {
       {stopped && (
         <p
           role="status"
-          className={`text-[12.5px] ${stopped === "failed" ? "text-status-down" : "text-foreground/75"}`}
+          className={`type-meta ${stopped === "failed" ? "text-status-down" : "text-foreground/75"}`}
         >
           {stopped === "done"
             ? t("stop.done", { name: summary.name })
@@ -196,7 +196,7 @@ export function InstalledState({ slug }: { slug: string }) {
 export function UpdatePromise() {
   const t = useT(CATALOGS);
   return (
-    <p className="text-[12.5px] leading-relaxed text-foreground/65">
+    <p className="type-meta leading-relaxed text-foreground/65">
       {t("installed.promise")}
     </p>
   );

@@ -218,13 +218,13 @@ export function PodDefaults() {
         ))}
       </ul>
       {canManage === false && (
-        <p className="mt-2 text-[12px] text-foreground/65">
+        <p className="mt-2 type-meta text-foreground/65">
           {t("podDefaults.adminOnly")}
         </p>
       )}
 
       <div className="mt-3 flex flex-col gap-1.5 border-t border-foreground/[0.05] pt-3">
-        <p className="text-[12px] font-medium text-foreground/80">
+        <p className="type-meta font-medium text-foreground/80">
           {t("podDefaults.floors")}
         </p>
         {floors.isError ? (
@@ -234,7 +234,7 @@ export function PodDefaults() {
             onRetry={() => void floors.refetch()}
           />
         ) : floors.data ? (
-          <ul className="flex flex-col gap-0.5 text-[12px] text-foreground/65">
+          <ul className="flex flex-col gap-0.5 type-meta text-foreground/65">
             {floorsStillAsking(floors.data.alwaysPropose, switchable).map(
               (f) => (
                 <li key={f.key}>{f.label}</li>
@@ -278,10 +278,10 @@ function DialRow({
     <li className="flex flex-col">
       <div className="flex min-h-14 items-center gap-3 px-3 py-2">
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] font-medium text-foreground">
+          <span className="block type-caption font-medium text-foreground">
             {words.label}
           </span>
-          <span className="block text-[12px] text-foreground/65">
+          <span className="block type-meta text-foreground/65">
             {words.line} {door}
           </span>
         </span>
@@ -295,7 +295,7 @@ function DialRow({
           <div className="h-6 w-11 shrink-0 rounded-full bg-foreground/10 shimmer-pulse" />
         ) : (
           <>
-            <span className="hidden text-[12px] text-foreground/65 sm:inline">
+            <span className="hidden type-meta text-foreground/65 sm:inline">
               {state.on ? t("podDefaults.on") : t("podDefaults.off")}
             </span>
             <Switch
@@ -338,7 +338,7 @@ function SettingRow({
     <div
       className={`flex min-h-12 items-center gap-3 py-2 pr-3 ${nested ? "pl-8" : "pl-3"}`}
     >
-      <span className="min-w-0 flex-1 text-[12.5px] text-foreground/80">
+      <span className="min-w-0 flex-1 type-meta text-foreground/80">
         {words.label}
       </span>
       {state.kind === "failed" ? (
@@ -351,7 +351,7 @@ function SettingRow({
         <div className="h-6 w-16 shrink-0 rounded bg-foreground/10 shimmer-pulse" />
       ) : (
         <>
-          <span className="shrink-0 text-[12.5px] font-medium tabular-nums text-foreground">
+          <span className="shrink-0 type-meta font-medium tabular-nums text-foreground">
             {words.value(state.value)}
           </span>
           {state.canManage && (
@@ -431,7 +431,7 @@ function SettingModal({
       }}
     >
       {words.line && (
-        <p className="text-[12.5px] leading-relaxed text-foreground/65">
+        <p className="type-meta leading-relaxed text-foreground/65">
           {words.line}
         </p>
       )}
@@ -476,11 +476,11 @@ function ChoiceRow({
   return (
     <li className="flex min-h-14 items-center gap-3 px-3 py-2">
       <span className="min-w-0 flex-1">
-        <span className="block text-[13px] font-medium text-foreground">
+        <span className="block type-caption font-medium text-foreground">
           {words.label}
         </span>
         {state.kind === "ready" && (
-          <span className="block text-[12px] text-foreground/65">
+          <span className="block type-meta text-foreground/65">
             {words.option(state.value).label}
           </span>
         )}
@@ -564,7 +564,7 @@ function ChoiceModal({
       }}
     >
       {words.line && (
-        <p className="text-[12.5px] leading-relaxed text-foreground/65">
+        <p className="type-meta leading-relaxed text-foreground/65">
           {words.line}
         </p>
       )}

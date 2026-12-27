@@ -240,7 +240,7 @@ function RailSection({
 }) {
   return (
     <section className="flex flex-col gap-1.5">
-      <h2 className="text-[13px] font-medium text-foreground">{title}</h2>
+      <h2 className="type-caption font-medium text-foreground">{title}</h2>
       {children}
     </section>
   );
@@ -442,7 +442,7 @@ function LinkRow({
   const router = useRouter();
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="text-[11.5px] text-foreground/65">{label}</span>
+      <span className="type-meta text-foreground/65">{label}</span>
       <div className="-mx-2">
         <ResourceRow
           Icon={Icon}
@@ -518,7 +518,7 @@ export function RuleBody({
           role="status"
           className="flex flex-wrap items-center gap-3 rounded-lg bg-status-stale/[0.08] px-3 py-2.5 ring-1 ring-inset ring-status-stale/30"
         >
-          <p className="min-w-0 flex-1 text-[13px] text-foreground">
+          <p className="min-w-0 flex-1 type-caption text-foreground">
             {t("rule.ended", { date: formatDate(facts.until) })}
           </p>
           {role === "admin" && (
@@ -546,7 +546,7 @@ export function RuleBody({
         // A Must is words only (backend#1847): the pod stops it only as an
         // Exception, whose home is Permissions › Exceptions (its space).
         <div className="flex flex-wrap items-center gap-3 rounded-lg bg-foreground/[0.04] px-3 py-2.5">
-          <p className="min-w-0 flex-1 text-[12.5px] text-foreground/80">
+          <p className="min-w-0 flex-1 type-meta text-foreground/80">
             {t("rule.mustWhy")}
           </p>
           <Button
@@ -561,7 +561,7 @@ export function RuleBody({
         </div>
       )}
       {facts.draft && (
-        <p className="text-[12.5px] text-foreground/80">{t("rule.draftWhy")}</p>
+        <p className="type-meta text-foreground/80">{t("rule.draftWhy")}</p>
       )}
       {failed && (
         <ResourceRowError
@@ -616,7 +616,7 @@ export function RuleBody({
         />
       ))}
       {role === "admin" && strength !== "must" && (
-        <p className="flex flex-wrap items-center gap-1 text-[12px] text-foreground/65">
+        <p className="flex flex-wrap items-center gap-1 type-meta text-foreground/65">
           {t("rule.exception")}
           <Link
             href={exceptionHref}
@@ -786,29 +786,27 @@ export function ReachesNow({
         title={`${t("reaches.title")} · ${t("reaches.count", { n: reached.length })}`}
       >
         {usual && usual !== said && (
-          <p className="text-[12px] text-foreground/65">{reachWord(usual)}</p>
+          <p className="type-meta text-foreground/65">{reachWord(usual)}</p>
         )}
         {reached.length === 0 ? (
-          <p className="text-[12px] text-foreground/65">{t("reaches.none")}</p>
+          <p className="type-meta text-foreground/65">{t("reaches.none")}</p>
         ) : (
           <div className="-mx-2 divide-y divide-foreground/[0.05]">
             {reached.map((a) => row(a, reachedLine(a)))}
           </div>
         )}
         {data.capped && (
-          <p className="text-[12px] text-foreground/65">
-            {t("reaches.capped")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("reaches.capped")}</p>
         )}
         {data.unreadAgents > 0 && (
-          <p className="text-[12px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("reaches.unread", { n: data.unreadAgents })}
           </p>
         )}
       </RailSection>
       {notReached.length > 0 && (
         <section className="flex flex-col gap-1.5">
-          <h3 className="text-[12px] text-foreground/65">
+          <h3 className="type-meta text-foreground/65">
             {t("reaches.notNow")}
           </h3>
           <div className="-mx-2 divide-y divide-foreground/[0.05]">

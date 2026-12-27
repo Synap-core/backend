@@ -213,10 +213,10 @@ function Head({
   return (
     <header className="flex items-start gap-2">
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <h1 className="break-words font-heading text-[20px] font-medium tracking-tight text-foreground">
+        <h1 className="break-words font-heading type-title font-medium tracking-tight text-foreground">
           {title}
         </h1>
-        <div className="flex flex-wrap items-center gap-2 text-[12px] text-foreground/65">
+        <div className="flex flex-wrap items-center gap-2 type-meta text-foreground/65">
           {meta}
         </div>
       </div>
@@ -238,10 +238,10 @@ function Field({ field, children }: { field: string; children: ReactNode }) {
   const locale = useConsoleLocale();
   return (
     <div data-step-field={field}>
-      <dt className="text-[12px] font-medium text-foreground/65">
+      <dt className="type-meta font-medium text-foreground/65">
         {resolveStepFieldLabel(field, { locale })}
       </dt>
-      <dd className="mt-1 flex flex-wrap items-center gap-1.5 text-[13px] text-foreground/85">
+      <dd className="mt-1 flex flex-wrap items-center gap-1.5 type-caption text-foreground/85">
         {children}
       </dd>
     </div>
@@ -252,7 +252,7 @@ function Chip({ children, mono }: { children: ReactNode; mono?: boolean }) {
   return (
     <span
       className={[
-        "inline-flex min-h-6 max-w-full items-center break-all rounded-md bg-foreground/[0.07] px-2 text-[11.5px] text-foreground/85",
+        "inline-flex min-h-6 max-w-full items-center break-all rounded-md bg-foreground/[0.07] px-2 type-meta text-foreground/85",
         mono ? "font-mono" : "",
       ].join(" ")}
     >
@@ -274,7 +274,7 @@ function ShowAll({ all, onToggle }: { all: boolean; onToggle: () => void }) {
       size="sm"
       variant="light"
       radius="md"
-      className="h-6 min-w-0 px-1.5 text-[12px] text-foreground/65"
+      className="h-6 min-w-0 px-1.5 type-meta text-foreground/65"
       aria-expanded={all}
       onPress={onToggle}
     >
@@ -292,7 +292,7 @@ function LongText({ text, mono }: { text: string; mono: boolean }) {
       <span
         className={
           mono
-            ? "max-w-full whitespace-pre-wrap break-all rounded-md bg-foreground/[0.07] px-2 py-1 font-mono text-[11.5px] text-foreground/85"
+            ? "max-w-full whitespace-pre-wrap break-all rounded-md bg-foreground/[0.07] px-2 py-1 font-mono type-meta text-foreground/85"
             : "whitespace-pre-line leading-relaxed"
         }
       >
@@ -500,8 +500,8 @@ export function ProcessStepPanel({
   );
   const instruction = (said: string, label: string) => (
     <section className="flex flex-col gap-1.5" data-step-field="goal">
-      <h2 className="text-[12px] font-medium text-foreground/65">{label}</h2>
-      <p className="whitespace-pre-line text-[13px] leading-relaxed text-foreground/85">
+      <h2 className="type-meta font-medium text-foreground/65">{label}</h2>
+      <p className="whitespace-pre-line type-caption leading-relaxed text-foreground/85">
         {said}
       </p>
     </section>
@@ -538,7 +538,7 @@ export function ProcessStepPanel({
             isDisabled={saving}
             onValueChange={(goal) => setForm({ ...form, goal })}
           />
-          <p className="text-[12px] leading-relaxed text-foreground/65">
+          <p className="type-meta leading-relaxed text-foreground/65">
             {t("edit.approvalNote")}
           </p>
           <SaveProblem outcome={problem} />
@@ -589,7 +589,7 @@ export function ProcessStepPanel({
       <>
         {head}
         <section
-          className="flex flex-col gap-1.5 rounded-lg bg-foreground/[0.05] px-3 py-2.5 text-[12.5px] leading-relaxed text-foreground/85"
+          className="flex flex-col gap-1.5 rounded-lg bg-foreground/[0.05] px-3 py-2.5 type-meta leading-relaxed text-foreground/85"
           data-step-waiting=""
         >
           <p className="font-medium">{t("waiting.title")}</p>
@@ -605,7 +605,7 @@ export function ProcessStepPanel({
           ? instruction(filed.edit.goal.trim(), t("waiting.proposed"))
           : null}
         {step.goal || step.name !== filed.edit.name ? (
-          <details className="text-[12.5px] text-foreground/65">
+          <details className="type-meta text-foreground/65">
             <summary className="cursor-pointer select-none">
               {t("waiting.current")}
             </summary>

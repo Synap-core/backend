@@ -133,7 +133,7 @@ function UnreadSettings({
       message={t("read.failed")}
       hint={
         reasonCode === "BASE_UNREADABLE" ? (
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("error.BASE_UNREADABLE")}
           </p>
         ) : undefined
@@ -171,7 +171,7 @@ function Ready({
         <ResourceRowError
           message={t("save.failed.title")}
           hint={
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("save.failed.body")}
               {errorKey ? ` ${t(errorKey)}` : ""}
             </p>
@@ -180,7 +180,7 @@ function Ready({
         />
       )}
       {saving && (
-        <p role="status" className="text-[12.5px] text-foreground/65">
+        <p role="status" className="type-meta text-foreground/65">
           {t("saving")}
         </p>
       )}
@@ -207,11 +207,11 @@ function Ready({
             </Chip>
           }
         >
-          <p className="text-[12.5px] text-foreground/65">{t("config.hint")}</p>
+          <p className="type-meta text-foreground/65">{t("config.hint")}</p>
         </SectionCard>
       </div>
       <SectionCard title={t("keep.title")} hint={t("keep.hint")}>
-        <p className="text-[13px]">{t("keep.body")}</p>
+        <p className="type-caption">{t("keep.body")}</p>
       </SectionCard>
       <SectionCard
         title={t("drill.title")}
@@ -226,12 +226,12 @@ function Ready({
           </Button>
         }
       >
-        <p className="text-[13px]">
+        <p className="type-caption">
           {t("drill.body", { days: view.plan.drill.everyDays })}
         </p>
       </SectionCard>
       <SectionCard title={t("quiet.title")}>
-        <p className="text-[13px]">{t("quiet.body")}</p>
+        <p className="type-caption">{t("quiet.body")}</p>
       </SectionCard>
       <DrillSheet
         open={state.drillOpen}
@@ -280,11 +280,11 @@ function ScopeCard({
       }
     >
       {!on ? (
-        <p className="text-[12.5px] text-foreground/65">{t("off.hint")}</p>
+        <p className="type-meta text-foreground/65">{t("off.hint")}</p>
       ) : (
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[12.5px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               {t("often.label")}
             </span>
             {scope === "database" ? (
@@ -308,15 +308,15 @@ function ScopeCard({
                 ))}
               </Select>
             ) : (
-              <span className="text-[13px]">{t("often.withDatabase")}</span>
+              <span className="type-caption">{t("often.withDatabase")}</span>
             )}
           </div>
           <div className="flex flex-col gap-1.5">
-            <span className="text-[12.5px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               {t("where.label")}
             </span>
             {placesUnknown(view) ? (
-              <p className="text-[12.5px]">{t("where.unknown")}</p>
+              <p className="type-meta">{t("where.unknown")}</p>
             ) : (
               <div className="flex flex-wrap items-center gap-1.5">
                 {here ? (
@@ -346,7 +346,7 @@ function ScopeCard({
                   ) : (
                     <Link
                       href={ADD_PLACE_HREF}
-                      className="rounded-md px-2 py-1 text-[12.5px] text-primary hover:underline"
+                      className="rounded-md px-2 py-1 type-meta text-primary hover:underline"
                     >
                       {t("where.add")}
                     </Link>
@@ -383,7 +383,7 @@ function PlaceChip({
   const t = useT(BACKUP_SETTINGS_CATALOGS);
   const label = destinationName(place, useConsoleLocale());
   return (
-    <span className="inline-flex items-center gap-0.5 rounded-md bg-default-100 pl-2 text-[12.5px]">
+    <span className="inline-flex items-center gap-0.5 rounded-md bg-default-100 pl-2 type-meta">
       {/* The place's name only: never its repository URL (finding
           af6237e1), not even as a tooltip. */}
       <span>{label}</span>
@@ -488,12 +488,12 @@ export function ConfirmBody({
   const t = useT(BACKUP_SETTINGS_CATALOGS);
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-[13px]">{t(`confirm.${move}.body` as const)}</p>
-      <p className="text-[12.5px] text-foreground/65">{t("confirm.undo")}</p>
+      <p className="type-caption">{t(`confirm.${move}.body` as const)}</p>
+      <p className="type-meta text-foreground/65">{t("confirm.undo")}</p>
       {reauth && (
         <div className="flex flex-col gap-0.5 rounded-lg border border-default-200 p-3">
-          <strong className="text-[13px]">{t("confirm.reauth.title")}</strong>
-          <span className="text-[12.5px] text-foreground/65">
+          <strong className="type-caption">{t("confirm.reauth.title")}</strong>
+          <span className="type-meta text-foreground/65">
             {t("confirm.reauth.body")}
           </span>
         </div>
