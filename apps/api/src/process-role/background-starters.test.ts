@@ -61,6 +61,7 @@ describe("all = the one process as it ran before the split", () => {
       "retire-unasked-decision-asks",
       "update-setting-host-sync",
       "session-changed-listener",
+      "chat-turn-stop-listener",
     ]);
   });
 
@@ -103,6 +104,7 @@ describe("api: the request side, no background work", () => {
       "pg-boss-send",
       "startup-hooks",
       "session-changed-listener",
+      "chat-turn-stop-listener",
       "event-stream-relay-listener",
       "side-effect-reactors",
       "jobs-ioc-slots",
@@ -133,6 +135,7 @@ describe("worker: the background side, no request side", () => {
     for (const k of [
       "startup-hooks",
       "session-changed-listener",
+      "chat-turn-stop-listener",
       "event-stream-relay-listener",
       "kratos-cors-probe",
       "control-plane-issuer-probe",

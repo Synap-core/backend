@@ -107,6 +107,7 @@ const EFFECT_TARGET: Record<
   bind_session: null,
   // People told; no status.
   tell_pod_admins: null,
+  tell_automation_broken: null,
   // The room's cards; no status.
   converge_asks: null,
 };

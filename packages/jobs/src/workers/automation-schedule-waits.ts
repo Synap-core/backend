@@ -38,7 +38,6 @@ import {
   armScheduleWait,
   sameScheduleSlot,
   scheduleWaitSlotOf,
-  setAutomationStatus,
   syncScheduleWaits,
   uuidFromTextSql,
   waits,
@@ -52,6 +51,7 @@ import {
   fireAutomationRun,
   type AutomationFireOutcome,
 } from "../utils/automation-fire.js";
+import { turnAutomationOff } from "./automation-breaker.js";
 import {
   loadExpiredRuleIds,
   ruleIdOfAutomation,
@@ -244,15 +244,11 @@ async function scheduleUnslottedAutomations(now: Date): Promise<void> {
     const triggerConfig = automation.triggerConfig as Record<string, unknown>;
     const expression = triggerConfig?.expression as string | undefined;
     const timezone = triggerConfig?.timezone as string | undefined;
-    await setAutomationStatus(db, {
-      id: automation.id,
-      from: "active",
-      to: "error",
-      set: {
-        errorMessage: expression
-          ? `Unparseable cron schedule: "${expression}"${timezone ? ` in time zone "${timezone}"` : ""}. Only 5-field cron (minute hour day-of-month month day-of-week) in an IANA time zone is supported.`
-          : "Cron automation has no trigger expression (triggerConfig.expression is missing).",
-      },
+    await turnAutomationOff({
+      automationId: automation.id,
+      errorMessage: expression
+        ? `Unparseable cron schedule: "${expression}"${timezone ? ` in time zone "${timezone}"` : ""}. Only 5-field cron (minute hour day-of-month month day-of-week) in an IANA time zone is supported.`
+        : "Cron automation has no trigger expression (triggerConfig.expression is missing).",
       // A row fixed since the read above holds a slot: left as it is.
       where: isNull(automations.nextRunAt),
     });

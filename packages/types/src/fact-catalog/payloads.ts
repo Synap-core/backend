@@ -444,6 +444,11 @@ export const AccessRequestDecidedPayload = z.looseObject({
   decidedByUserId: id,
 });
 
+/** `automation.turned_off`: the pod moved it to `error`; why, as its author reads it. */
+export const AutomationTurnedOffPayload = z.looseObject({
+  errorMessage: z.string(),
+});
+
 /** `automation_run.subject_refused`: a run was skipped, its thing cannot be used in its space. */
 export const AutomationRunSubjectRefusedPayload = z.looseObject({
   automationId: id,

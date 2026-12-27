@@ -139,6 +139,12 @@ export {
   type OutboxOwedListenerOptions,
 } from "./outbox-owed-listener.js";
 
+export {
+  listenWithHeartbeat,
+  postgresSource as postgresNotifySource,
+  type NotifySource,
+} from "./notify-listener.js";
+
 // Reactor registry, for plumbing only: a product reaction is a built-in rule
 // (@synap/jobs utils/reactions). getReactors() is exposed for tests.
 export {

@@ -1238,6 +1238,22 @@ const EmittedEventTypes = {
     waitable: true,
   },
 
+  // Owed in the move to `error` (`turnAutomationOff`, jobs). The built-in rule
+  // `builtin:turned-off-automation-told` tells its space, or its owner.
+  AUTOMATION_TURNED_OFF: {
+    type: "automation.turned_off.completed",
+    label: "Automation turned off by the pod",
+    domain: "Automations",
+    description:
+      "The pod turned an automation off: it kept failing, or its schedule cannot be read.",
+    subject: { type: "automation", id: "the automation" },
+    payload: P.AutomationTurnedOffPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+
   // Owed in the write that records the run as skipped (`automation-executor`).
   // The built-in rule `builtin:run-without-its-subject-told` tells the owner.
   AUTOMATION_RUN_SUBJECT_REFUSED: {

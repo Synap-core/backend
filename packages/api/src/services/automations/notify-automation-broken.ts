@@ -1,0 +1,96 @@
+/**
+ * THE telling of a broken automation: the pod turned it off (`status='error'`,
+ * with an `errorMessage`), it stopped firing, and without this nobody knows.
+ * A space rule tells the space's members (their work is not happening); a rule
+ * for all spaces has no members, so it tells its owner's person.
+ *
+ * Called by the rule `builtin:turned-off-automation-told` on the fact owed with
+ * the move (`turnAutomationOff`, jobs). ONCE PER BREAKAGE (founder D3, 21 Dec
+ * 2026): a notice written at or after the move already told it, so a second
+ * delivery tells nobody. A rule that recovers and breaks again is told again.
+ */
+
+import {
+  db,
+  automations,
+  notifications,
+  eq,
+  and,
+  gte,
+  personOfOwner,
+} from "@synap/database";
+import { createLogger } from "@synap-core/core";
+import { NotificationService } from "../../notifications/NotificationService.js";
+
+const logger = createLogger({ module: "notify-automation-broken" });
+
+/** Was anybody told now? False: it is on again, already told, or has nobody. */
+export async function notifyAutomationBroken(
+  automationId: string,
+  /** When it was turned off. */
+  brokeAt: Date
+): Promise<boolean> {
+  const [a] = await db
+    .select({
+      id: automations.id,
+      workspaceId: automations.workspaceId,
+      createdBy: automations.createdBy,
+      name: automations.name,
+      errorMessage: automations.errorMessage,
+    })
+    .from(automations)
+    .where(
+      and(eq(automations.id, automationId), eq(automations.status, "error"))
+    )
+    .limit(1);
+  if (!a) return false;
+
+  // Keyed on the automation alone, so it holds for both audiences.
+  const [told] = await db
+    .select({ id: notifications.id })
+    .from(notifications)
+    .where(
+      and(
+        eq(notifications.type, "automation.broken"),
+        eq(notifications.sourceId, a.id),
+        gte(notifications.createdAt, brokeAt)
+      )
+    )
+    .limit(1);
+  if (told) return false;
+
+  const alert = {
+    type: "automation.broken",
+    sourceType: "system",
+    sourceId: a.id,
+    data: {
+      automationId: a.id,
+      automationName: a.name,
+      errorMessage: a.errorMessage ?? "The automation stopped with an error.",
+    },
+  } as const;
+  if (a.workspaceId) {
+    const ids = await NotificationService.createForWorkspace({
+      ...alert,
+      workspaceId: a.workspaceId,
+    });
+    return ids.length > 0;
+  }
+  // The owner's person: an agent owner (a legacy row) stands for the human who
+  // created it. No person (a system owner, an orphaned agent): said in the log
+  // rather than notifying an id no one reads.
+  const owner = await personOfOwner(db, a.createdBy);
+  if (!owner) {
+    logger.warn(
+      { automationId: a.id, createdBy: a.createdBy },
+      "automation.broken: a rule for all spaces has no person to tell"
+    );
+    return false;
+  }
+  const id = await NotificationService.create({
+    ...alert,
+    workspaceId: null,
+    userId: owner,
+  });
+  return Boolean(id);
+}

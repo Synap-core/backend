@@ -95,6 +95,11 @@ export const DURATIONS = {
    * Well under the sweeper's 30 s grace, so the push still beats it.
    */
   freshOwedMinAge: { seconds: 2 },
+  /**
+   * How often a process re-reads whether a chat turn it runs was asked to stop.
+   * A safety net only: the stop is pushed (`chat-turn-stop-listener.ts`, api).
+   */
+  chatTurnStopFallbackCheck: { seconds: 15 },
   /** A conversation wait's floor poll (the bridge's push channel), same net. */
   conversationWaitFallbackPoll: { seconds: 60 },
   /**

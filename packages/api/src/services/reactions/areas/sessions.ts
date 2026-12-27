@@ -21,6 +21,7 @@ import { goalLoopReactionEffect } from "../goal-loop-effect.js";
 import { gradeEndedRunReactionEffect } from "../grade-ended-run-effect.js";
 import { wakeSessionNewsReactionEffect } from "../wake-session-news-effect.js";
 import { reachStageStatusReactionEffect } from "../reach-stage-status-effect.js";
+import { tellAutomationBrokenReactionEffect } from "../tell-automation-broken-effect.js";
 import { recapSessionReactionEffect } from "../recap-session-effect.js";
 
 export const SESSIONS_REACTION_EFFECTS: readonly ReactionEffect[] = [
@@ -36,6 +37,8 @@ export const SESSIONS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   advanceStageReactionEffect,
   // A session whose event is over gets its recap.
   recapSessionReactionEffect,
+  // An automation the pod turned off: the people it works for are told.
+  tellAutomationBrokenReactionEffect,
   // What a session's end owes, in this order: the ended run graded,
   // its closing report written, whoever waits on the news woken, its goal
   // moved on.

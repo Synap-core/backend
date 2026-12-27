@@ -224,8 +224,8 @@ export async function cancelChatTurnResponse<E extends Env>(
     turnId: turn.id,
     cancelled: true,
     abortDelivered: abortActiveChatTurn(turn.id),
-    // A different replica observes cancelRequested through the turn worker's
-    // short poll, so 200 always means cancellation is durably scheduled.
+    // Another process running the turn hears the stop's NOTIFY
+    // (`chat-turn-stop-listener.ts`), so 200 always means it is scheduled.
     cancellationScheduled: true,
   });
 }

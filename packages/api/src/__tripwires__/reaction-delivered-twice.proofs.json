@@ -139,6 +139,11 @@
     "title": "a move delivered again after its run ended starts no second session",
     "delivers": ["handleReactions("]
   },
+  "tell_automation_broken": {
+    "file": "packages/api/src/services/automations/notify-automation-broken.pglite.test.ts",
+    "title": "a redelivered fact tells nobody again",
+    "delivers": ["deliver("]
+  },
   "tell_pod_admins": {
     "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
     "title": "pod-wide proposal: the pod's admin is told once; a space's or a decided one tells nobody",

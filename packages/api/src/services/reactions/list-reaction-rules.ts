@@ -219,6 +219,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "is filed in your Pod care session, if it has no session yet";
     case "tell_pod_admins":
       return "is sent to the pod's owner and admins, if it belongs to no space";
+    case "tell_automation_broken":
+      return "is announced to its space, or to its owner when it applies to all spaces";
     case "converge_asks":
       return "has its questions shown and kept current in its room";
   }

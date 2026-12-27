@@ -11,6 +11,10 @@
  * `.update(automations)` (comments stripped) up to its `.where(` /
  * `.returning(` / `;`, and flags a `status:` key there.
  *
+ * And only `turnAutomationOff` (jobs `automation-breaker.ts`) moves one to
+ * `error`: it owes the fact its people are told from, so a second mover would
+ * turn an automation off in silence.
+ *
  * WHAT IT DOES NOT SEE, stated: a status assigned onto a variable that is
  * then passed to `.set(set)`, and the replica upsert (`sync.ts`), which
  * copies a peer's row as it is. An automation BORN with a status
@@ -108,5 +112,16 @@ describe("automations.status has one writer", () => {
         "automation through setAutomationStatus (@synap/database), which " +
         "holds the compare-and-set over AUTOMATION_TRANSITIONS."
     ).toEqual([]);
+  });
+
+  it("only turnAutomationOff moves one to error", () => {
+    const movers = ROOTS.flatMap((root) => walk(join(BACKEND_ROOT, root)))
+      .filter((file) =>
+        /\bsetAutomationStatus\(\s*[\w.]+\s*,\s*\{[^}]*?\bto:\s*"error"/.test(
+          stripComments(readFileSync(file, "utf8"), "ts")
+        )
+      )
+      .map((f) => relative(BACKEND_ROOT, f).split("\\").join("/"));
+    expect(movers).toEqual(["packages/jobs/src/workers/automation-breaker.ts"]);
   });
 });

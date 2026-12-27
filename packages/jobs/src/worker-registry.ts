@@ -129,15 +129,6 @@ export const workerRegistry: WorkerMetadata[] = [
     category: "ai",
   },
   {
-    id: "event-end-cron",
-    name: "Event End",
-    description:
-      "Every 5min, runs the api-side event-end runner (in-process) which finds `event` entities whose endDate just crossed now and, for each with an ACTIVE focus session bound to it (event mode), flips that session into its `post` stage — emitting focus_session.stage_changed.post which triggers the session recap. Idempotent via a systemData.eventEndFired stamp on the event entity.",
-    triggers: ["cron:*/5 * * * *"],
-    outputs: ["focus_session.stage_changed.post"],
-    category: "ai",
-  },
-  {
     id: "session-recap",
     name: "Session Recap",
     description:

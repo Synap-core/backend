@@ -247,6 +247,7 @@ export { podAccessOf, type PodAccess } from "./access/pod-access.js";
 export { eventStreamManager } from "./event-stream-manager.js";
 export { setupEventBroadcasting } from "./setup-event-broadcasting.js";
 export { startSessionChangedListener } from "./utils/session-changed-listener.js";
+export { startChatTurnStopListener } from "./services/chat-turns/chat-turn-stop-listener.js";
 export { startEventStreamRelayListener } from "./utils/event-stream-relay.js";
 
 // Export CORS cache for dynamic origin management
@@ -708,10 +709,9 @@ export { sweepSessionBlocks } from "./services/focus-sessions/session-block-swee
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
 export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
 export { runNeedsYouShadowTick } from "./services/signals/attention-projection/shadow.js";
-export { scanBrokenAutomations } from "./services/automations/scan-broken-automations.js";
 export {
-  runEventEnd,
-  type RunEventEndResult,
+  coverEventEndWaits,
+  eventEndWaitEffect,
 } from "./services/event-end/run-event-end.js";
 // The external-agent status poll (services/agent-dispatch) — apps/api fills
 // the @synap/jobs `registerExternalAgentPoller` slot with it at boot.

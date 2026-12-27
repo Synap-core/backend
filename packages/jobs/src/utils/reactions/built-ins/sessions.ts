@@ -189,6 +189,28 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     enabled: true,
   },
   {
+    // Owed with the move to `error` (`turnAutomationOff`): a rule that failed
+    // too often, or whose schedule cannot be read.
+    id: "builtin:turned-off-automation-told",
+    title: "An automation the pod turns off is announced",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.AUTOMATION_TURNED_OFF.type],
+    },
+    via: { link: "subject" },
+    do: { effect: "tell_automation_broken" },
+    order: 56,
+    // One notice per breakage, which cannot loop. Capped, an automation that
+    // broke deep in a chain would stop in silence.
+    ...HEARS_EVERY_FACT,
+    alwaysOn: {
+      why: "Without it an automation that keeps failing is turned off and nobody is told.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
     // `post` is the step a session bound to an event moves to once the event
     // is over (api `event-end/run-event-end.ts`), whoever moves it there.
     id: "builtin:ended-event-gets-its-recap",

@@ -395,6 +395,22 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     },
   },
   {
+    key: "chat-turn-stop-listener",
+    runsIn: API_SIDE,
+    phase: "boot",
+    detached: true,
+    why: "the API runs the chat turns; a stop another API process took reaches this one by NOTIFY",
+    async start({ log }) {
+      const { startChatTurnStopListener } = await import("@synap/api");
+      startChatTurnStopListener().catch((err) => {
+        log.error(
+          { err },
+          "Chat turn stop listener failed to start (non-fatal, a stop reaches only the process that took it)"
+        );
+      });
+    },
+  },
+  {
     key: "event-stream-relay-listener",
     runsIn: ["api"],
     phase: "boot",
@@ -830,16 +846,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/connection-sync-run.js");
         const { registerStaleProposalRunner } =
           await import("@synap/jobs/workers/stale-proposal-cron.js");
-        const { registerBrokenAutomationRunner } =
-          await import("@synap/jobs/workers/broken-automation-cron.js");
         const { registerCleanupPackRunner } =
           await import("@synap/jobs/workers/pod-hygiene-cleanup-pack-cron.js");
         const { registerNotificationCreator } =
           await import("@synap/jobs/utils/notification-creator.js");
         const { registerParkedEventsSignal } =
           await import("@synap/jobs/workers/lifecycle-transition-sweeper.js");
-        const { registerEventEndRunner } =
-          await import("@synap/jobs/workers/event-end-cron.js");
         const { registerKeyGrantAudience } =
           await import("@synap/jobs/workers/webhook-worker.js");
         const { registerExternalAgentPoller } =
@@ -978,6 +990,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/automation-schedule-waits.js");
         registerWaitEffect("run_flow", scheduleRunFlowWaitEffect);
         registerWaitCoveragePass("schedule", coverScheduleWaits);
+        // An event's end moves the session bound to it to its `post` step;
+        // the `event_end` pass arms an end that moved.
+        registerWaitEffect("advance_stage", api.eventEndWaitEffect);
+        registerWaitCoveragePass("event_end", (now) =>
+          api.coverEventEndWaits(now)
+        );
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the
@@ -1114,7 +1132,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
               })
             : api.runScheduledConnectionSyncs(data.reason ?? "cron")
         );
-        registerEventEndRunner(() => api.runEventEnd());
         // D7: a key-bound webhook's domain events are delivered only when
         // the key's grant reads the subject — the API's access layer.
         // Unfilled, the fan-out sends key-bound subscriptions nothing.
@@ -1152,7 +1169,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           }
           return { stale, lapsed };
         });
-        registerBrokenAutomationRunner(() => api.scanBrokenAutomations());
         registerCleanupPackRunner(() => api.fileCleanupPacks());
         // The ONE notification write door, reached from jobs. Until this
         // call, three jobs producers inserted into `notifications` directly,
@@ -1179,7 +1195,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await api.raiseParkedEventSignals(types);
         });
         log.info(
-          "Registered capability / mail-feed / event-sync / event-end / session-recap / signal handlers (IoC)"
+          "Registered capability / mail-feed / event-sync / session-recap / signal handlers (IoC)"
         );
       }
     },
