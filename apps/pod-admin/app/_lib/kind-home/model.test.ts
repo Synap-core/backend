@@ -90,8 +90,9 @@ describe("stageRows", () => {
     ]);
     // No window read: never a guessed number of days.
     expect(
-      stageRows(OPTIONS, [{ key: "won", count: 3, items: [], windowed: true }])
-        .find((r) => r.key === "won")?.windowDays
+      stageRows(OPTIONS, [
+        { key: "won", count: 3, items: [], windowed: true },
+      ]).find((r) => r.key === "won")?.windowDays
     ).toBeNull();
   });
   it("an unread board is unmeasured (null), not 0", () => {

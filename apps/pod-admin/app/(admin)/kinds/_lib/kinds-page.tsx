@@ -211,8 +211,7 @@ export function KindsPage() {
   // tidy"): none while it loads, so the page does not jump. Its list is the
   // whole pod's and Retire hides a kind everywhere, so a space's page leaves
   // it out.
-  const tidyShown =
-    spaceId === null && (diagnose.isError || items.length > 0);
+  const tidyShown = spaceId === null && (diagnose.isError || items.length > 0);
 
   return (
     <PageShell width={tidyShown ? "wide" : undefined}>

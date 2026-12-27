@@ -353,11 +353,7 @@ function DrawnHome({
     case "surface":
       if (home.surface.type === "view") {
         return (
-          <HomeView
-            viewId={home.surface.id}
-            title={home.title}
-            scope={scope}
-          />
+          <HomeView viewId={home.surface.id} title={home.title} scope={scope} />
         );
       }
       if (home.surface.type === "document") {

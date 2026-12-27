@@ -350,9 +350,7 @@ describe("what the Records tab does when a read fails", () => {
       (b) => b.textContent === "Save this view"
     );
     expect(save).toBeDefined();
-    act(() =>
-      save!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
-    );
+    act(() => save!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     expect(h.created).toHaveLength(1);
     expect(h.created[0]).toMatchObject({ type: "table" });
   });

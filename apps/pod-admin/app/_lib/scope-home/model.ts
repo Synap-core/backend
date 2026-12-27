@@ -45,7 +45,6 @@ import {
   type RenderersStatus,
 } from "../object/content/use-object-renderer";
 
-
 /**
  * The space a drawn Home reads in. A scope that names `readsIn` reads there
  * (`null` = the whole pod: a kind's Home counts the kind pod-wide, like its

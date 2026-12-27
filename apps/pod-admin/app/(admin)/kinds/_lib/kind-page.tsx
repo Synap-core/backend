@@ -78,9 +78,7 @@ import {
 } from "../../../_lib/kind-home/model";
 
 /** What the side panel shows: the facts, or ONE inspector in their place. */
-type Side =
-  | { type: "facts" }
-  | { type: "stage"; key: string };
+type Side = { type: "facts" } | { type: "stage"; key: string };
 
 export function KindPage() {
   const t = kindsT();

@@ -99,8 +99,7 @@ export function KindWorkTab({
 }) {
   const t = kindsT();
   const { lifecycle, none, stages } = ctx.reads;
-  const { map, refs, more, loading, complete, retryUnread } =
-    useKindWork(ctx);
+  const { map, refs, more, loading, complete, retryUnread } = useKindWork(ctx);
 
   let stageBody: ReactNode;
   if (lifecycle.isLoading || ctx.processesRead === "loading" || loading) {
