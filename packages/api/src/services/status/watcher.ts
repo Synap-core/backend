@@ -1298,7 +1298,7 @@ export async function runStatusWatcher(
             subjectType: c.subjectType,
             subjectId: c.subjectId,
           },
-          "status signal not raised — nothing was claimed, so the next tick raises it"
+          "status signal not raised: nothing was claimed, so the next tick raises it"
         );
       }
     }

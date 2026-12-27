@@ -825,7 +825,10 @@ export const facetProcs = {
       });
       // The change and what it says commit together (durable events).
       const updated = await commitEntityWrite(db, async (tx, events) => {
-        const row = await new FacetRepository(tx, events).update(
+        const row = await new FacetRepository(
+          tx as unknown as typeof db,
+          events
+        ).update(
           input.facetId,
           {
             status: input.status,
@@ -1022,7 +1025,7 @@ export const facetProcs = {
         subjectType: "entity_facet",
       });
       const detached = await commitEntityWrite(db, async (tx, events) => {
-        await new FacetRepository(tx, events).detach(
+        await new FacetRepository(tx as unknown as typeof db, events).detach(
           input.facetId,
           ctx.userId,
           existing.userId

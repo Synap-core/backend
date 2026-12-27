@@ -57,7 +57,10 @@ export async function recordDeprecatedIntakePaths(
         import("@synap/database"),
         import("@synap/events"),
       ]);
-      return recordLogOnly(db, record);
+      return recordLogOnly(db, {
+        ...record,
+        type: DEPRECATED_INTAKE_PATH_EVENT,
+      });
     });
   const recorded: string[] = [];
   for (const pathId of pathIds) {
