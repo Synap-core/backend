@@ -60,7 +60,9 @@ export function commitApprovedOf(request: ApprovedRequest): CommitApproved {
         if (written === false) return { result: undefined, owed: [] };
         const owed = await oweApproved(
           tx,
-          written ? { ...request, subjectId: written } : request,
+          typeof written === "string"
+            ? { ...request, subjectId: written }
+            : request,
           echo
         );
         if (owed.duplicate) throw new AlreadyMadeError();
