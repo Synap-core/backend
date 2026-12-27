@@ -59,8 +59,8 @@ const known = (excerpt: string) => ({
 });
 
 describe("each fold tells which condition fired", () => {
-  it("a short section keeps none", () => {
-    const body = `## Pier\n${PLAIN}`;
+  it("a short untitled section keeps none", () => {
+    const body = PLAIN;
     expect([...recordsPastSectionLimit([known(PLAIN)], body)]).toEqual([
       [0, null],
     ]);

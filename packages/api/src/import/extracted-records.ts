@@ -758,7 +758,8 @@ export const OUTLINE_TITLE_MAX_WORDS = 8;
  * "- Quarks") is items of one section, not sections: no line has text of
  * its own under it. A numbered title ("2. Paymaster", up to 3 spaces in)
  * followed by bullet lines of the other marker kind opens a section too: the
- * bullets are its text. Pure.
+ * bullets are its text; so does a "-", "*" or "+" title ending in ":" followed
+ * by bullets of another marker kind at the same level. Pure.
  */
 function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
   const line = lines[i]!;
@@ -775,6 +776,16 @@ function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
     const next = lines[j]!;
     if (!next.trim()) continue;
     if (numbered && BULLET_LINE.test(next)) return true;
+    // A bullet title ending in ":" over bullets of another marker ("+ Title:",
+    // then "- a"): the other marker says they are its text, not siblings.
+    // Same marker is a flat list; no colon is a mixed list ("- pro", "+ con").
+    if (
+      !numbered &&
+      text.endsWith(":") &&
+      BULLET_LINE.test(next) &&
+      next.trim()[0] !== line[0]
+    )
+      return true;
     return (
       !OUTLINE_ITEM.test(next) &&
       !NUMBERED_TITLE.test(next) &&
@@ -789,28 +800,33 @@ function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
  * (`opensOutlineSection`), with the text under it, up to the next one; the
  * whole note when it has none. A heading with no text of its own opens the
  * section below it. `collapsed` includes the headings; `sentences` counts
- * the text only. Pure.
+ * the text only; `titled` is true when a heading or outline title comes
+ * before the section's text (an idea the author named). Pure.
  */
 export function noteSections(
   body: string
-): Array<{ collapsed: string; sentences: number }> {
-  const sections: Array<{ lines: string[]; sentences: number }> = [
-    { lines: [], sentences: 0 },
-  ];
+): Array<{ collapsed: string; sentences: number; titled: boolean }> {
+  const sections: Array<{
+    lines: string[];
+    sentences: number;
+    titled: boolean;
+  }> = [{ lines: [], sentences: 0, titled: false }];
   const lines = body.split("\n");
   for (const [i, line] of lines.entries()) {
     const heading = HEADING.test(line) || opensOutlineSection(lines, i);
     let section = sections[sections.length - 1]!;
     if (heading && section.sentences > 0) {
-      section = { lines: [], sentences: 0 };
+      section = { lines: [], sentences: 0, titled: false };
       sections.push(section);
     }
+    if (heading && section.sentences === 0) section.titled = true;
     section.lines.push(line);
     if (!heading) section.sentences += sentencesOfLine(line);
   }
   return sections.map((s) => ({
     collapsed: collapse(s.lines.join("\n")),
     sentences: s.sentences,
+    titled: s.titled,
   }));
 }
 
@@ -824,8 +840,9 @@ export function noteSections(
  * placed only in a note of one section (elsewhere nothing says where it is
  * from, so it stays). The record whose passage carries the most signal
  * (`passageSignal`) is kept, then the one covering most of the section, the
- * first on a tie; a section of SECTION_FOLD_MAX_SENTENCES or fewer keeps
- * only a record with signal. Pure.
+ * first on a tie; an untitled section of SECTION_FOLD_MAX_SENTENCES or
+ * fewer keeps only a record with signal (a section that opens with its own
+ * heading or outline title is never folded for being short). Pure.
  */
 export function recordsPastSectionLimit(
   records: ReadonlyArray<{
@@ -844,7 +861,7 @@ export function recordsPastSectionLimit(
   const spans = sections.map((s) => {
     const start = end + 1;
     end = start + s.collapsed.length;
-    return { start, end, sentences: s.sentences };
+    return { start, end, sentences: s.sentences, titled: s.titled };
   });
   const short = new Set<number>();
   // Past the section's one record: the record's index → its section.
@@ -873,7 +890,11 @@ export function recordsPastSectionLimit(
       });
     }
     if (section < 0) return;
-    if (spans[section]!.sentences <= SECTION_FOLD_MAX_SENTENCES && !signal) {
+    if (
+      spans[section]!.sentences <= SECTION_FOLD_MAX_SENTENCES &&
+      !spans[section]!.titled &&
+      !signal
+    ) {
       short.add(index);
       return;
     }
