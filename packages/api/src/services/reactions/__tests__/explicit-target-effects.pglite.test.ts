@@ -29,6 +29,7 @@
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { TRPCError } from "@trpc/server";
 
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
@@ -42,6 +43,10 @@ const h = vi.hoisted(() => {
     sends: [] as Array<{ queue: string; data: Record<string, unknown> }>,
     runs: [] as Array<Record<string, unknown>>,
     runAnswer: null as null | Record<string, unknown>,
+    /** The run door throws this. */
+    runError: null as null | Error,
+    /** The notice's row cannot be written: the door says it as the real one. */
+    noticeFails: false,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -98,6 +103,10 @@ vi.mock("@synap/events", async (importOriginal) => ({
 vi.mock("../../../notifications/NotificationService.js", () => ({
   NotificationService: {
     create: async (input: Record<string, unknown>) => {
+      if (h.noticeFails) {
+        if (input.rethrowFailure) throw new Error("database is down");
+        return undefined;
+      }
       h.notices.push(input);
       return randomUUID();
     },
@@ -106,6 +115,7 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
 vi.mock("../../playbooks/run-playbook.js", () => ({
   runPlaybook: async (input: Record<string, unknown>) => {
     h.runs.push(input);
+    if (h.runError) throw h.runError;
     return h.runAnswer ?? { run: { id: randomUUID() }, session: {} };
   },
 }));
@@ -253,6 +263,8 @@ beforeEach(() => {
   h.sends = [];
   h.runs = [];
   h.runAnswer = null;
+  h.runError = null;
+  h.noticeFails = false;
   resetReactionRegistryForTests();
   resetReactionEffectsForTests();
   resetReactionNoticesForTests();
@@ -567,6 +579,31 @@ describe("notify", () => {
     ]);
   });
 
+  /** RED without `rethrowFailure` on the effect: the notice is dropped. */
+  it("a notice that could not be written fails the job, and the retry sends it", async () => {
+    const id = await thing("Signed lease");
+    registerReactionNotice(NOTICE, async () => ({
+      sourceType: "entity",
+      sourceId: id,
+      data: {},
+    }));
+    rules = [
+      rule(
+        "r-notify-fault",
+        { subjectType: "entity", category: ["done"] },
+        { effect: "notify", notification: NOTICE }
+      ),
+    ];
+    const transitionId = await moved("entity", id, "done", "done");
+    h.noticeFails = true;
+    await expect(handleReactions({ transitionId })).rejects.toThrow(
+      "database is down"
+    );
+    h.noticeFails = false;
+    expect((await handleReactions({ transitionId })).applied).toBe(1);
+    expect(h.notices).toHaveLength(1);
+  });
+
   it("never plans a type with no dedupe window: a retried move would send it twice", async () => {
     const id = await thing();
     registerReactionNotice("track.loop_stopped", async () => ({
@@ -765,6 +802,31 @@ describe("start_playbook", () => {
         idempotentBySubject: true,
         onMissingRequired: "owe",
       }),
+    ]);
+  });
+
+  /** RED when any `TRPCError` is a refusal: the first case does not throw. */
+  it("a server fault the run door wrapped is retried; a refusal is said and is not", async () => {
+    const id = await thing();
+    const playbookId = await playbook();
+    rules = [
+      rule(
+        "r-start-fault",
+        { subjectType: "entity", category: ["done"] },
+        { effect: "start_playbook", playbookId }
+      ),
+    ];
+    const transitionId = await moved("entity", id, "done", "done");
+    h.runError = new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    await expect(handleReactions({ transitionId })).rejects.toThrow();
+    h.runError = new TRPCError({ code: "FORBIDDEN", message: "Not yours" });
+    expect((await handleReactions({ transitionId })).skipped).toBe(1);
+    h.runError = null;
+    expect((await handleReactions({ transitionId })).applied).toBe(1);
+    expect((await logOf("r-start-fault")).map((l) => l.code).sort()).toEqual([
+      "applied",
+      "failed",
+      "refused",
     ]);
   });
 

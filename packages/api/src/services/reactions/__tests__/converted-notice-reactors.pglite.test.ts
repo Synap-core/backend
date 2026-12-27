@@ -116,6 +116,7 @@ import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
 import { db, runWithNamedSession } from "@synap/database";
 import { MAX_REACTION_DEPTH } from "@synap/jobs/utils/reactions.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { whileWritesFail } from "../../../__tests__/while-writes-fail.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const migration = (name: string) =>
@@ -417,6 +418,12 @@ describe("converted reactors: one outcome, however often delivered", () => {
     const job = await jobOf(
       "focus_session.closed.completed",
       `focus_session:${blocker}`
+    );
+    expect(await notices("session.unblocked", waiting)).toBe(0);
+    // RED when the unblock's per-session catch only logs: the job resolves,
+    // and nobody is ever told.
+    await whileWritesFail(h.client, "notifications", () =>
+      expect(handleReactions(job)).rejects.toThrow()
     );
     expect(await notices("session.unblocked", waiting)).toBe(0);
     expect((await handleReactions(job)).applied).toBe(1);

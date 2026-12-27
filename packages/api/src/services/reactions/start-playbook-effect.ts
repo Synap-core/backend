@@ -22,12 +22,12 @@
  *
  * Registered at boot by apps/api (`registerReactionEffect`).
  */
-import { TRPCError } from "@trpc/server";
 import { db, eq, playbooks } from "@synap/database";
 import {
   targetedReactionEffect,
   type TargetedEffect,
 } from "@synap/jobs/utils/reaction-effects.js";
+import { refusalCodeInCause } from "../../utils/trpc-cause-code.js";
 import { runPlaybook } from "../playbooks/run-playbook.js";
 import { readEffectTarget } from "./effect-targets.js";
 import { oncePerFact } from "./once-per-fact.js";
@@ -102,10 +102,13 @@ export const startPlaybookEffect: TargetedEffect<"start_playbook"> = {
         }
         return { status: "applied", transitionIds: [] };
       } catch (err) {
-        // The run door's refusal (a playbook not visible there, retired, a
-        // param of the wrong type): said, never retried.
-        if (err instanceof TRPCError) {
-          return { status: "refused", detail: err.message };
+        // The run door's refusal: said, never retried. A server fault it
+        // wrapped is not one.
+        if (refusalCodeInCause(err)) {
+          return {
+            status: "refused",
+            detail: err instanceof Error ? err.message : String(err),
+          };
         }
         throw err;
       }

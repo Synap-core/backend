@@ -299,7 +299,9 @@ export const sessionUnblockNotifyReactor: Reactor = {
 
 /**
  * A session CLOSED: whoever waited only on it is woken and told. Returns how
- * many. Fired by `builtin:closed-session-unblocks-waiting`.
+ * many. Fired by `builtin:closed-session-unblocks-waiting`. One it could not
+ * tell does not stop the others, then fails the call, so the rule's job tries
+ * again; those already told are not told twice.
  */
 export async function unblockAfterClose(closedId: string): Promise<number> {
   // Inbound `blocked_by` edges — the sessions that DECLARED they were
@@ -364,6 +366,7 @@ export async function unblockAfterClose(closedId: string): Promise<number> {
   ).map((d) => ({ ...d, title: resolveSessionTitle(d) }));
 
   let freed = 0;
+  let failure: unknown = null;
   for (const dependent of dependents) {
     try {
       // THE DERIVATION, across BOTH kinds of wait. Anything still open ⇒
@@ -409,14 +412,17 @@ export async function unblockAfterClose(closedId: string): Promise<number> {
           blockerSessionId: closedId,
           blockerTitle: closed?.title ?? "A blocking session",
         },
+        rethrowFailure: true,
       });
     } catch (error) {
+      failure = error;
       logger.error(
         { error, sessionId: dependent.id, blockerSessionId: closedId },
         "Failed to notify session unblocked"
       );
     }
   }
+  if (failure) throw failure;
   return freed;
 }
 
@@ -636,7 +642,7 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
 /**
  * An entity DELIVERED (a decision accepted): the sessions that waited on it
  * (directly, or on an entity it replaced) are told once nothing else holds
- * them — the rule every blocker follows.
+ * them — the rule every blocker follows. Fails as {@link unblockAfterClose}.
  */
 export async function unblockAfterEntityDelivered(
   entityId: string
@@ -722,6 +728,7 @@ export async function unblockAfterEntityDelivered(
     .where(inArray(focusSessions.id, sessionIds));
 
   let freed = 0;
+  let failure: unknown = null;
   for (const dep of sessions) {
     if (isDependencyEnded("session", dep.status)) continue;
     try {
@@ -773,14 +780,17 @@ export async function unblockAfterEntityDelivered(
               ? entity.title
               : "Something it was waiting on",
         },
+        rethrowFailure: true,
       });
     } catch (error) {
+      failure = error;
       logger.error(
         { error, sessionId: dep.id, blockerEntityId: entity.id },
         "Failed to notify session unblocked by an entity"
       );
     }
   }
+  if (failure) throw failure;
   return freed;
 }
 

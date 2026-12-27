@@ -723,9 +723,12 @@ describe("approval signal 1 is ONE built-in reaction: the doors owe the slot's m
     ]);
   });
 
-  it("a write that failed is tried again by the retry, and lands once", async () => {
+  /** RED when `writeSubjectStatusValue` answers `failed` for any error. */
+  it("a write that failed fails the job, is tried again by the retry, and lands once", async () => {
     const { post, session } = await mergedRun();
-    await whileWritesFail(h.client, "entities", () => react(session.id));
+    await whileWritesFail(h.client, "entities", () =>
+      expect(react(session.id)).rejects.toThrow()
+    );
     expect(await statusOf(post)).toBe("Briefed");
     expect(await react(session.id)).toMatchObject({ applied: 1 });
     expect(await react(session.id)).toMatchObject({ applied: 0 });
