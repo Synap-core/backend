@@ -78,7 +78,9 @@ describe("a section of a note gives at most one record", () => {
     expect(out).toEqual({ made: ["Weak", "Filler"], folded: 1 });
   });
 
-  it("a section of two sentences gives none, its task kept", async () => {
+  // Round 30: a section that opens with its own heading is never folded for
+  // being short (an untitled fragment still is: import-titled-short-sections).
+  it("a titled section of two sentences keeps its idea and its task", async () => {
     const body = [
       "## Gravitons",
       "What about gravity, and how to link it to quantum theory?",
@@ -93,7 +95,10 @@ describe("a section of a note gives at most one record", () => {
       ),
       record("Read about it", "Read about the graviton this week", "task"),
     ]);
-    expect(out).toEqual({ made: ["Read about it"], folded: 1 });
+    expect(out).toEqual({
+      made: ["Gravity and quantum theory", "Read about it"],
+      folded: 0,
+    });
   });
 
   it("a heading with no text of its own opens the section below it", async () => {
