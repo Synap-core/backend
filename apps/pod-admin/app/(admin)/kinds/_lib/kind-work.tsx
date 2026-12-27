@@ -47,6 +47,13 @@ export function useKindWork(ctx: KindCtx): {
   map: WorkMap | null;
   refs: readonly ProcessRefLike[];
   more: number;
+  /** A process read is still in flight: its starts are not unread, just not here yet. */
+  loading: boolean;
+  /**
+   * Every process was read: none loading, none failed, none cut by the cap.
+   * Only then is "nothing starts here" a fact.
+   */
+  complete: boolean;
   /** Read again the processes whose read failed. */
   retryUnread: () => void;
 } {
@@ -66,10 +73,16 @@ export function useKindWork(ctx: KindCtx): {
         )
       : null,
   }));
+  const loading = results.some((r) => r.isLoading);
   return {
     map: stages ? workMap(stages, processes) : null,
     refs,
     more: all.length - refs.length,
+    loading,
+    complete:
+      !loading &&
+      all.length === refs.length &&
+      results.every((r) => r.isSuccess),
     retryUnread: () =>
       results.forEach((r) => {
         if (r.isError) void r.refetch();
@@ -86,10 +99,11 @@ export function KindWorkTab({
 }) {
   const t = kindsT();
   const { lifecycle, none, stages } = ctx.reads;
-  const { map, refs, more, retryUnread } = useKindWork(ctx);
+  const { map, refs, more, loading, complete, retryUnread } =
+    useKindWork(ctx);
 
   let stageBody: ReactNode;
-  if (lifecycle.isLoading || ctx.processesRead === "loading") {
+  if (lifecycle.isLoading || ctx.processesRead === "loading" || loading) {
     stageBody = <ResourceRowSkeleton count={3} />;
   } else if (ctx.processesRead === "failed") {
     stageBody = (
@@ -136,7 +150,9 @@ export function KindWorkTab({
                   ? starting
                       .map((p) => t("work.starts", { process: p.name }))
                       .join(" · ")
-                  : t("work.nothing")
+                  : complete
+                    ? t("work.nothing")
+                    : undefined
               }
               actions={
                 stage.count === null ? undefined : (
@@ -169,7 +185,7 @@ export function KindWorkTab({
               )}
             </>
           )}
-          {map && map.unread.length > 0 && (
+          {map && !loading && map.unread.length > 0 && (
             <ResourceRowError
               compact
               message={`${t("work.unread")}: ${map.unread.map((p) => p.name).join(", ")}`}
@@ -221,7 +237,7 @@ export function StageInspector({
   onAdding: (adding: boolean) => void;
 }) {
   const t = kindsT();
-  const { map, refs } = useKindWork(ctx);
+  const { map, refs, complete } = useKindWork(ctx);
   const [adding, setAdding] = useState(false);
   const entry = map?.stages.find((s) => s.stage.key === stageKey);
   if (!entry) return null;
@@ -252,7 +268,9 @@ export function StageInspector({
         </Button>
       </div>
       {starting.length === 0 ? (
-        <p className="text-[13px] text-foreground/65">{t("work.nothing")}</p>
+        complete && (
+          <p className="text-[13px] text-foreground/65">{t("work.nothing")}</p>
+        )
       ) : (
         <ul className="flex flex-col gap-1 text-[13px]">
           {starting.map((p) => (

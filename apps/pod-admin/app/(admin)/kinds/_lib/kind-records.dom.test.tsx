@@ -19,6 +19,9 @@ const h = vi.hoisted(() => ({
   view: null as string | null,
   stage: null as string | null,
   views: [] as unknown[],
+  created: [] as unknown[],
+  updateError: null as Error | null,
+  refetched: 0,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -65,6 +68,21 @@ vi.mock("../../components/filter-chip", () => ({
     <div data-testid="chip">{label}</div>
   ),
 }));
+vi.mock("../../components/resource-row", () => ({
+  ResourceRowEmpty: ({ message }: { message: ReactNode }) => <p>{message}</p>,
+  ResourceRowError: ({
+    message,
+    onRetry,
+  }: {
+    message: ReactNode;
+    onRetry?: () => void;
+  }) => (
+    <div role="alert">
+      {message}
+      {onRetry && <button onClick={onRetry}>Try again</button>}
+    </div>
+  ),
+}));
 vi.mock("../../../../lib/use-replace-params", () => ({
   useReplaceParams: () => () => {},
 }));
@@ -84,13 +102,19 @@ vi.mock("../../../../lib/trpc", () => ({
       },
       create: {
         useMutation: () => ({
-          mutate: () => {},
+          mutate: (input: unknown) => void h.created.push(input),
           reset: () => {},
           isError: false,
           isPending: false,
         }),
       },
-      update: { useMutation: () => ({ mutate: () => {} }) },
+      update: {
+        useMutation: () => ({
+          mutate: () => {},
+          isError: !!h.updateError,
+          error: h.updateError,
+        }),
+      },
     },
   },
 }));
@@ -141,12 +165,13 @@ afterEach(() => {
   host = null;
   vi.useRealTimers();
 });
-const mount = () => {
+const mount_ = (c: KindCtx) => {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root!.render(<KindRecordsTab ctx={ctx} />));
+  act(() => root!.render(<KindRecordsTab ctx={c} />));
 };
+const mount = () => mount_(ctx);
 const frame = () => host!.querySelector('[data-testid="frame"]')!;
 const narrowOf = () => frame().getAttribute("data-narrow");
 const type = (value: string) => {
@@ -166,6 +191,9 @@ const type = (value: string) => {
 beforeEach(() => {
   h.view = null;
   h.stage = null;
+  h.created = [];
+  h.updateError = null;
+  h.refetched = 0;
   h.views = [
     { id: "v-table", type: "table", config: { profileSlug: "finding" } },
     { id: "v-pipe", type: "pipeline", config: { profileSlug: "finding" } },
@@ -250,5 +278,59 @@ describe("the Records tab", () => {
     act(() => void vi.advanceTimersByTime(SEARCH_DELAY_MS));
     expect(narrowOf()).not.toBe("");
     expect(frame()).toBe(before);
+  });
+});
+
+describe("what the Records tab does when a read fails", () => {
+  const failedLifecycle = {
+    ...ctx,
+    reads: {
+      ...ctx.reads,
+      lifecycle: {
+        isLoading: false,
+        isError: true,
+        isFetching: false,
+        data: undefined,
+        refetch: () => void h.refetched++,
+      },
+    },
+  } as unknown as KindCtx;
+
+  it("a failed lifecycle read says so with Try again, draws no view and makes none", () => {
+    h.views = [];
+    mount_(failedLifecycle);
+    expect(host!.textContent).toContain("Couldn’t read this part.");
+    expect(host!.textContent).toContain("Try again");
+    expect(host!.querySelector('[data-testid="frame"]')).toBeNull();
+    expect(h.created).toEqual([]);
+    act(() =>
+      host!
+        .querySelector<HTMLButtonElement>("button")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    );
+    expect(h.refetched).toBe(1);
+  });
+
+  it("a failed Group-by change shows the error and keeps the board", () => {
+    const kanban = {
+      ...ctx,
+      fields: [
+        { slug: "area", label: "Area", type: "enum", isLifecycle: false },
+      ],
+      reads: { none: true, lifecycle: { isLoading: false, data: undefined } },
+    } as unknown as KindCtx;
+    h.view = "board";
+    h.views = [
+      {
+        id: "v-kanban",
+        type: "kanban",
+        config: { profileSlug: "finding", groupByField: "properties.area" },
+      },
+    ];
+    h.updateError = new Error("Not allowed");
+    mount_(kanban);
+    expect(host!.querySelector('[role="alert"]')?.textContent).toContain(
+      "Couldn’t change the grouping"
+    );
   });
 });

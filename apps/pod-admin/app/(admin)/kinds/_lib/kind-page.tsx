@@ -63,8 +63,8 @@ import {
   type KindOverviewLike,
   type WireFieldLike,
 } from "./kind-cards-model";
-import { HowItLooks, KindRail, RecordInspector } from "./kind-rail";
-import { KindRecordsTab, type KindRecord } from "./kind-records";
+import { HowItLooks, KindRail } from "./kind-rail";
+import { KindRecordsTab } from "./kind-records";
 import { useKindReads } from "./kind-reads";
 import { MarkSheet, NewRecordSheet } from "./kind-sheets";
 import { KindWorkTab, StageInspector } from "./kind-work";
@@ -79,7 +79,6 @@ import {
 /** What the side panel shows: the facts, or ONE inspector in their place. */
 type Side =
   | { type: "facts" }
-  | { type: "record"; record: KindRecord }
   | { type: "stage"; key: string };
 
 export function KindPage() {
@@ -441,13 +440,7 @@ export function KindPage() {
     profileKind: profile.profileKind ?? null,
   };
   const rail: ReactNode =
-    side.type === "record" && shownTab === "records" ? (
-      <RecordInspector
-        ctx={ctx}
-        record={side.record}
-        onClose={() => setSide({ type: "facts" })}
-      />
-    ) : side.type === "stage" && shownTab === "work" ? (
+    side.type === "stage" && shownTab === "work" ? (
       <StageInspector
         ctx={ctx}
         stageKey={side.key}

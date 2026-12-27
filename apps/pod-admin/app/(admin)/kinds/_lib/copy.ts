@@ -135,12 +135,11 @@ export const en = {
   "records.proposed":
     "This view was proposed. It shows here once it is approved.",
   "records.groupBy": "Group by",
+  "records.groupBy.failed": "Couldn’t change the grouping: {reason}",
   "records.noRenderer": "No renderer is installed to draw this view.",
   "records.role":
     "A role is worn by records of other kinds; they are listed on those kinds.",
   "records.none": "No record is of this kind yet.",
-  "records.podWide": "Pod-wide",
-  "records.open": "Open the record",
   // Work
   "work.title": "Stage by stage",
   "work.onCreate": "When a record is made",
@@ -178,10 +177,6 @@ export const en = {
   "rail.look.change": "Change",
   "rail.look.title": "How {name} looks",
   "rail.links": "Points to",
-  "inspector.record": "Record",
-  "inspector.stage": "Stage",
-  "inspector.space": "Space",
-  "inspector.added": "Added",
   // New record / mark someone
   "new.title": "New {name}",
   "new.field": "Title",
@@ -323,13 +318,12 @@ export const fr: Catalog<typeof en> = {
   "records.proposed":
     "Cette vue a été proposée. Elle s’affichera ici une fois approuvée.",
   "records.groupBy": "Regrouper par",
+  "records.groupBy.failed": "Impossible de changer le regroupement : {reason}",
   "records.noRenderer":
     "Aucun moteur de rendu n’est installé pour afficher cette vue.",
   "records.role":
     "Un rôle est porté par des fiches d’autres types ; elles figurent sur ces types.",
   "records.none": "Aucune fiche de ce type pour l’instant.",
-  "records.podWide": "Tout le pod",
-  "records.open": "Ouvrir la fiche",
   "work.title": "Étape par étape",
   "work.onCreate": "Quand une fiche est créée",
   "work.starts": "{process} démarre",
@@ -365,10 +359,6 @@ export const fr: Catalog<typeof en> = {
   "rail.look.change": "Changer",
   "rail.look.title": "Apparence de {name}",
   "rail.links": "Pointe vers",
-  "inspector.record": "Fiche",
-  "inspector.stage": "Étape",
-  "inspector.space": "Espace",
-  "inspector.added": "Ajoutée",
   "new.title": "Nouvelle fiche {name}",
   "new.field": "Titre",
   "new.create": "Créer",

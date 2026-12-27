@@ -39,6 +39,7 @@ import { SectionCard } from "../../components/section-card";
 import { SegmentedChoice } from "../../components/segmented-choice";
 import { RenderedObject } from "../../../_lib/object/content/rendered-object";
 import { loadFailure } from "../../../_lib/object/load-failure";
+import { personError } from "../../../_lib/person-error";
 import {
   choiceFieldsOf,
   groupedBy,
@@ -52,15 +53,6 @@ import {
 import { UNCLASSIFIED_KEY } from "../../../_lib/kind-home/model";
 import { kindsT } from "./copy";
 import type { KindCtx } from "./kind-context";
-
-/** A row of `entities.adminList`, as the side panel reads it. */
-export interface KindRecord {
-  id: string;
-  title: string | null;
-  status: string | null;
-  workspaceName: string | null;
-  createdAt: Date | string;
-}
 
 /** Wait for the typing to settle: the frame read budget is per minute. */
 export const SEARCH_DELAY_MS = 300;
@@ -109,6 +101,9 @@ export function KindRecordsTab({ ctx }: { ctx: KindCtx }) {
           ...(stage ? { statuses: [stage] } : {}),
         }
       : undefined;
+  // A failed lifecycle read is not "no lifecycle": the kind may well board on
+  // its stages, so no view is chosen (or made) from a guess.
+  const lifecycleFailed = lifecycle.isError && !ctx.reads.none;
   const labels: Record<RecordViewKey, string> = {
     table: t("records.table"),
     board: t("records.board"),
@@ -120,6 +115,16 @@ export function KindRecordsTab({ ctx }: { ctx: KindCtx }) {
       <SectionCard title={t("section.records")}>
         <ResourceRowEmpty message={t("records.role")} />
       </SectionCard>
+    );
+  }
+
+  if (lifecycleFailed) {
+    return (
+      <ResourceRowError
+        message={t("section.failed")}
+        retrying={lifecycle.isFetching}
+        onRetry={() => void lifecycle.refetch()}
+      />
     );
   }
 
@@ -298,6 +303,8 @@ function GroupByChip({
     },
     { retry: false, staleTime: 30_000 }
   );
+  // A failed change says so (the chip keeps its old choice) and clears itself
+  // on the next try.
   const update = trpc.views.update.useMutation({
     onSuccess: () => void utils.views.list.invalidate(),
   });
@@ -310,23 +317,33 @@ function GroupByChip({
   const choices = choiceFieldsOf(ctx.fields);
   const current = groupedBy(saved) ?? choices[0]?.slug ?? null;
   return (
-    <FilterChip
-      label={t("records.groupBy")}
-      value={current}
-      allLabel={null}
-      showCount={false}
-      clearable={false}
-      options={choices.map((c) => ({ id: c.slug, label: c.label }))}
-      onChange={(next) => {
-        if (!next || next === current) return;
-        update.mutate({
-          id: saved.id,
-          config: {
-            ...((saved.config as Record<string, unknown> | null) ?? {}),
-            groupByField: `${GROUP_BY_PREFIX}${next}`,
-          },
-        });
-      }}
-    />
+    <>
+      <FilterChip
+        label={t("records.groupBy")}
+        value={current}
+        allLabel={null}
+        showCount={false}
+        clearable={false}
+        options={choices.map((c) => ({ id: c.slug, label: c.label }))}
+        onChange={(next) => {
+          if (!next || next === current) return;
+          update.mutate({
+            id: saved.id,
+            config: {
+              ...((saved.config as Record<string, unknown> | null) ?? {}),
+              groupByField: `${GROUP_BY_PREFIX}${next}`,
+            },
+          });
+        }}
+      />
+      {update.isError && (
+        <ResourceRowError
+          compact
+          message={t("records.groupBy.failed", {
+            reason: personError(update.error),
+          })}
+        />
+      )}
+    </>
   );
 }
