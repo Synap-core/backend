@@ -155,6 +155,19 @@ export async function answeredPart(id: string): Promise<boolean> {
   return rows.length > 0;
 }
 
+/** Whoever was told of it before is told again. */
+export async function tellAnew(at: {
+  workspaceId: string;
+  slug: string;
+}): Promise<void> {
+  await db
+    .update(workspaces)
+    .set({
+      settings: drizzleSql`${workspaces.settings} #- array['updateNotices', ${at.slug}::text]`,
+    })
+    .where(eq(workspaces.id, at.workspaceId));
+}
+
 /** Their yes did not finish it: it is theirs again, and they are told anew. */
 export async function askOwnerAgain(at: {
   workspaceId: string;

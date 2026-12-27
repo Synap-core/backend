@@ -30,6 +30,7 @@ import { reads } from "../../_lib/__shots__/mock-trpc";
 import { renderShot } from "../../_lib/__shots__/shot-harness";
 import { ConsoleLocaleProvider } from "../../../lib/i18n/locale-provider";
 import { ProposalReview } from "./ProposalReview";
+import install from "../../../../../packages/api/src/routers/proposals/__fixtures__/install-as-filed.json";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const SALES = "99999999-9999-4999-8999-999999999999";
@@ -83,46 +84,12 @@ const request = (reason: string) => ({
   },
 });
 
-/** A template install as `proposeMarketInstall` files it, waiting on a pod admin. */
-const install = () => {
-  const data = {
-    slug: "finance",
-    kind: "template",
-    version: "1.4.0",
-    source: "synap",
-    listingSha256: null,
-    installReach: "pod",
-    params: {},
-    targetName: "Finance",
-    name: "Finance",
-    description: "Revenue, invoices and cash flow, in one space.",
-  };
-  return {
-    ...request("not-authorized: requires admin"),
-    targetType: "capability",
-    targetId: "market:template:finance",
-    targetName: "Finance",
-    proposalType: "capability.install",
-    data,
-    request: { data },
-    // One row per key, as the pod sends them (`buildProposalChanges`).
-    review: {
-      changes: [
-        ["description", "Description", data.description],
-        ["slug", "Slug", data.slug],
-        ["kind", "Kind", data.kind],
-        ["version", "Version", data.version],
-        ["installReach", "Install Reach", data.installReach],
-        ["name", "Name", data.name],
-      ].map(([path, label, after]) => ({
-        path,
-        label,
-        operation: "create",
-        after,
-      })),
-    },
-  };
-};
+/** A template install as the pod files and sends it, waiting on a pod admin. */
+const installAsked = () => ({
+  ...request("not-authorized: requires admin"),
+  ...install,
+  request: { data: install.data },
+});
 
 const ADMIN = "not-authorized: requires admin";
 const states = [
@@ -153,8 +120,18 @@ const states = [
   },
   {
     state: "install",
-    row: install,
-    shows: ["You can’t decide this request.", "Finance"],
+    row: installAsked,
+    shows: [
+      "You can’t decide this request.",
+      "Space template",
+      "Your whole company",
+    ],
+  },
+  {
+    state: "install-fr",
+    row: installAsked,
+    locale: "fr",
+    shows: ["Modèle d’espace", "Toute votre entreprise"],
   },
   {
     state: "admin-needed-fr",
@@ -198,5 +175,7 @@ describe("a request this person may not decide, shots", () => {
       });
       expect(html).toContain("data-cannot-decide");
       expect(html).not.toContain("data-decision-verbs");
+      // An install may be a pod admin's alone: no space's admin is promised.
+      if (state === "install") expect(html).not.toContain("An admin of");
     });
 });

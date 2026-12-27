@@ -774,8 +774,10 @@ describe("the intent actions doors admit a key that runs an intent", () => {
     expect([...FENCED_RAW_VERBS].sort()).toEqual([
       "market.install",
       "market.search",
+      "perf.report",
       "pod_health.read_section",
     ]);
+    expect(fencedRawVerbPermission("perf.report")).toBe("perf.read");
     expect(fencedRawVerbPermission("market.search")).toBe("market.search");
     expect(fencedRawVerbPermission("market.install")).toBe("market.install");
     // Every other verb (and no inherited key) is not one: intent-only.

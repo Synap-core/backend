@@ -59,6 +59,7 @@ import type { SynapAiStatusLike } from "../intelligence/_lib/intelligence-model"
 import {
   AGENT_EXCEPTIONS,
   agentListMark,
+  agentListName,
   agentOwnerKey,
   agentOwnerOf,
   agentReviewHref,
@@ -163,16 +164,11 @@ function AgentsInner() {
   const router = useRouter();
   const openAgent = (id: string) => router.push(agentHref(id));
 
-  /** A person's Synap AI is named for them, never by its generated address. */
-  const nameOf = (v: AgentRowView): string => {
-    if (v.row.isPersonalAgent) {
-      const owner = ownerName(v.row.createdByUserId);
-      return owner && v.row.createdByUserId !== viewerId
-        ? t("synapAi.of", { owner })
-        : t("synapAi.name");
-    }
-    return v.row.name ?? v.row.email ?? t("synapAi.name");
-  };
+  const nameOf = (v: AgentRowView): string =>
+    agentListName(v.row, viewerId, ownerName, {
+      synapAi: t("synapAi.name"),
+      synapAiOf: (owner) => t("synapAi.of", { owner }),
+    });
 
   const ownerFace = (v: AgentRowView): AgentOwnerFace => {
     const o = agentOwnerOf(v.row);

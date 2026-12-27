@@ -96,6 +96,7 @@ import {
   commitEntityWrite,
   entityFactReceipt,
   owedOfReceipt,
+  UNNAMED_AI_WRITE,
 } from "../../services/entities/entity-fact.js";
 import { randomUUID } from "crypto";
 import { syncPropertyToRelations } from "../../utils/property-relation-sync.js";
@@ -1495,12 +1496,16 @@ export const createProcs = {
           validated.modeled
         );
         if (misnamed.length > 0) {
+          const issues = misnamed.map((m) => ({
+            key: m.key,
+            message: `not a field of this kind: its status field is '${m.field}'. Send the value as '${m.field}'.`,
+          }));
           throw new PropertyValidationError(
-            misnamed.map((m) => ({
-              field: m.key,
-              message: `not a field of this kind: its status field is '${m.field}'. Send the value as '${m.field}'.`,
-            })),
-            validated.profile.id
+            issues.map((i) => ({ field: i.key, message: i.message })),
+            validated.profile.id,
+            [],
+            null,
+            issues
           );
         }
       }
@@ -1683,7 +1688,14 @@ export const createProcs = {
         proposalId: factProposalId,
         correlationId,
         // What the audit row carried beside the record (`global` included).
-        data: { profileSlug, title: input.title, global: input.global },
+        data: {
+          profileSlug,
+          title: input.title,
+          global: input.global,
+          ...(isAiWriteRequest(input) && !actingAgentUserId
+            ? { [UNNAMED_AI_WRITE]: true }
+            : {}),
+        },
       });
       let owedCreate: OwedEvent | undefined;
       let createdEcho: (() => Promise<void>) | undefined;

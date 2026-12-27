@@ -23,6 +23,10 @@ import { isSourcePath, REPO } from "./source-scope.js";
  * is not a call. NOT counted, for every such ratchet: a call through an alias
  * or an injected function (`const f = name; f(x)`, `deps.notify(x)`) — only
  * the place that names it is.
+ *
+ * NOT covered: where in a file the call sits. The count is per FILE, so a call
+ * moved from one function to another in the same file passes, and so does a
+ * call swapped for another in a file that already makes the same number.
  */
 export interface CallSiteRatchet {
   noun: string;

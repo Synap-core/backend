@@ -425,6 +425,7 @@ function resolveRef(git: Git, o: Resolve): string | { error: string } {
     stale(fresh.err);
   }
   const head = text(["rev-parse", "HEAD"]);
+  const commitsOf = (ref: string) => Number(text(["rev-list", "--count", ref]));
   let found = mergeBase();
   let headErr = "";
   let deepened = 0;
@@ -437,7 +438,22 @@ function resolveRef(git: Git, o: Resolve): string | { error: string } {
     if (!m.ok) {
       return { error: `cannot deepen ${tracking} by ${n} commits: ${m.err}` };
     }
-    const h = run(git, [...deepen, head], 5 * MINUTE_MS, o.attempts, o.pause);
+    const known = commitsOf(head);
+    let h = run(git, [...deepen, head], 5 * MINUTE_MS, o.attempts, o.pause);
+    found = mergeBase();
+    if (h.ok && typeof found !== "string" && commitsOf(head) === known) {
+      // A pull request's merge commit that GitHub replaced while the run
+      // waited (main moved) is named by no ref: GitHub still serves it, but
+      // answers `--deepen` with nothing, and no error. `--depth` it honours;
+      // counted from what is known, it never cuts history already here.
+      h = run(
+        git,
+        ["fetch", "-q", "--no-tags", `--depth=${known + n}`, o.remote, head],
+        5 * MINUTE_MS,
+        o.attempts,
+        o.pause
+      );
+    }
     if (!h.ok) headErr = h.err;
     deepened += n;
     found = mergeBase();

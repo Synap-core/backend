@@ -416,6 +416,24 @@ export async function enqueueDocumentPassages(
   });
 }
 
+/**
+ * THE one enqueue for the `page-preview` job (the small picture of an html
+ * page version; the trigger is `api/services/pages/page-preview-trigger.ts`).
+ * Trailing debounce per document: `startAfter` >= the singleton window, so
+ * every send the window drops happened before the job reads the body.
+ */
+export async function enqueuePagePreview(
+  input: { documentId: string },
+  boss: Pick<ReturnType<typeof getBoss>, "send"> = getBoss()
+): Promise<void> {
+  await boss.send("page-preview", input, {
+    singletonKey: `page-preview:${input.documentId}`,
+    singletonSeconds: 30,
+    startAfter: 30,
+    retryLimit: 1,
+  });
+}
+
 // 10. Interaction note — "when did we last speak to them" (CRM recall C-W2).
 // An edge an interaction is read from (`attended_by`, `met_at`,
 // `discussed_with`, `sent_to`), or an outreach touch moving to `sent` /

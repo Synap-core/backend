@@ -39,6 +39,11 @@ import {
   unmatchedSlotClaimWarning,
 } from "./slot-keys.js";
 
+import {
+  isReservedOutputLabel,
+  SESSION_DOCUMENT_LABEL,
+} from "../session-document/label.js";
+
 const logger = createLogger({ module: "session-artifact" });
 
 /**
@@ -91,6 +96,12 @@ export interface RecordSessionArtifactParams {
    * label stays the alias older readers and the unique index use.
    */
   expectedKey?: string | null;
+  /**
+   * This IS the session's own report (`getOrCreateSessionDocument` alone). Any
+   * other caller that names its reserved label, or a slot declared under it,
+   * records a plain output: no claim.
+   */
+  sessionReport?: true;
   /**
    * Where the output lands. Omitted ⇒ `desk` only when the session DECLARED
    * an expected output of this kind (the person asked for it), else `library`
@@ -217,10 +228,15 @@ export async function recordSessionArtifact(
   if (!sessionId || !refId) return null;
   try {
     const slots = await sessionSlots(sessionId);
-    const claim = resolveArtifactSlotClaim(slots, {
+    const named = resolveArtifactSlotClaim(slots, {
       key: params.expectedKey,
       label: params.expectedLabel,
     });
+    const claim: { key?: string; label?: string } = params.sessionReport
+      ? { label: SESSION_DOCUMENT_LABEL }
+      : isReservedOutputLabel(named.label)
+        ? {}
+        : named;
     const expectedLabel = claim.label;
     const placement =
       params.placement ??

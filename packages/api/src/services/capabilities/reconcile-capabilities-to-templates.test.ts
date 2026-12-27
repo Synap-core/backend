@@ -83,12 +83,14 @@ const {
     memberSkillLinkRows: Row[];
     installedSkillRows: Row[];
     memberToolRows: Row[];
+    wayRows: Row[];
     updateCalls: Array<{ table: unknown; set: unknown }>;
   } = {
     containersRows: [],
     memberSkillLinkRows: [],
     installedSkillRows: [],
     memberToolRows: [],
+    wayRows: [],
     updateCalls: [],
   };
 
@@ -122,6 +124,7 @@ const {
     if (table === s.links && joined === s.tools) return state.memberToolRows;
     if (table === s.links && !joined) return state.memberSkillLinkRows;
     if (table === s.skills) return state.installedSkillRows;
+    if (table === s.tools) return state.wayRows;
     return [];
   }
 
@@ -257,6 +260,32 @@ describe("reconcileCapabilitiesToTemplates — tool membership self-heal", () =>
     );
     expect(report.conflicts).toHaveLength(0);
     expect(report.skipped).toHaveLength(0);
+  });
+
+  it("applies a template that only moved a method's credentialRef", async () => {
+    loadCapabilityTemplate.mockResolvedValue({
+      ...templateDef,
+      tools: [
+        {
+          name: "toolA",
+          methods: [{ key: "app", credentialRef: "code-host://github" }],
+        },
+      ],
+    });
+    state.memberToolRows = [{ id: "a1", name: "toolA" }];
+    state.wayRows = [
+      { methodOf: "a1", authMethod: "app", credentialRef: "nango://github" },
+    ];
+
+    const { reconcileCapabilitiesToTemplates } =
+      await import("./reconcile-capabilities-to-templates.js");
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
+
+    expect(createCapabilityFromDefinition).toHaveBeenCalledTimes(1);
+    expect(report.applied[0]!.reason).toContain("toolDeclarationDrift=[toolA]");
+    state.wayRows = [];
   });
 
   it("is a no-op when every declared tool already has a member_of edge (idempotent)", async () => {

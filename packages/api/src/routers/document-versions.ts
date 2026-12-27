@@ -23,6 +23,7 @@ import {
   DOCUMENT_VERSION_LIST_MAX_LIMIT,
   listDocumentVersions,
 } from "../services/document-versions/list-versions.js";
+import { readPagePreview } from "../services/pages/page-preview-read.js";
 
 export const documentVersionsRouter = router({
   /**
@@ -50,6 +51,26 @@ export const documentVersionsRouter = router({
         kind: input.kind,
         cursor: input.cursor ?? null,
         limit: input.limit,
+      })
+    ),
+
+  /**
+   * The small picture of an html page, as a `data:` URL (a sandboxed frame
+   * loads no pod URL). Without `versionId`: the current content's picture, else
+   * the newest one (`current: false`). No picture = `previewId: null`.
+   */
+  preview: protectedProcedure
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        versionId: z.string().uuid().optional(),
+      })
+    )
+    .query(({ ctx, input }) =>
+      readPagePreview({
+        documentId: input.documentId,
+        versionId: input.versionId,
+        userId: requireUserId(ctx.userId),
       })
     ),
 

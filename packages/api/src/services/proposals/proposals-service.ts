@@ -430,11 +430,20 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
  * and listing, where its install reaches, and every word of its card are read
  * from the catalog when it is filed. Its settings (`params`, the setup
  * repair) are the author's to change.
+ *
+ * `delete`, `purge`: the record it names is all there is to approve, so
+ * nothing in it is revisable. Withdraw it and ask again.
  */
 export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   Record<string, readonly string[]>
 > = {
   "capability.install": ["params"],
+  // An agent's ask to add or change a credential: only the key a person hands
+  // over (the approval checks that they did) is written onto it.
+  add_credential: ["newKeySecretId", "newKeyIsNew"],
+  update_credential: ["newKeySecretId", "newKeyIsNew"],
+  delete: [],
+  purge: [],
   // A step's request: the step, and the finished record an answer reopens
   // (`reopens`, `refusalReopens`), are what the person answers and what their
   // answer is checked against. Nothing in it is the author's to change.
@@ -492,10 +501,18 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it names who the message goes to and through which account; the person approves that. Withdraw it and file a new one to write to someone else.",
   "inbound_source.connect":
     "it is what the person approves: which source gets a new secret and which host project receives it. Withdraw it and file inbound_source.connect again.",
+  add_credential:
+    "it is what the person approves: which credential is added, and where. Withdraw it and file it again.",
+  update_credential:
+    "it is what the person approves: which credential changes, and how. Withdraw it and file the change again.",
   "installation.request":
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
   "capability.install":
     "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
+  delete:
+    "it names what the person approves deleting. Withdraw it and ask to delete the other one.",
+  purge:
+    "it names what the person approves deleting for good. Withdraw it and ask to delete the other one.",
   "playbook.stage_gate":
     "it is what the person answers: which step, and what their answer changes on the record.",
   "personality.create":
@@ -1740,6 +1757,7 @@ async function validateRevisedOperations(
       workspaceId: proposals.workspaceId,
       subjectUserId: proposals.subjectUserId,
       createdBy: proposals.createdBy,
+      agentUserId: proposals.agentUserId,
       data: proposals.data,
     })
     .from(proposals)
@@ -1760,11 +1778,14 @@ async function validateRevisedOperations(
   }
   const { validateCompositeOperations } =
     await import("../capture-agent/submit-capture-graph.js");
+  const { draftingAgentOf } =
+    await import("./materialize-approved-document.js");
   return validateCompositeOperations(db, {
     operations: (candidate as { operations: never }).operations,
     userId: row.subjectUserId ?? row.createdBy ?? params.actorId ?? "",
     workspaceId:
       params.workspaceId !== undefined ? params.workspaceId : row.workspaceId,
+    agentUserId: draftingAgentOf(row.agentUserId, row.subjectUserId),
   });
 }
 

@@ -1,6 +1,7 @@
 /**
- * The `tell_unblocked` and `recheck_answer` effects (W1 S4): the durable
- * halves of the former `session-unblock-notify` reactor. The work stays in
+ * The `tell_unblocked` and `recheck_answer` effects: the durable
+ * halves of what frees a waiting session (a goal's end is the hand-wired
+ * `session-unblock-notify` reactor). The work stays in
  * `notifications/session-unblock-reactor.ts`, which re-derives everything
  * from the rows, wakes through the status door, and tells once per
  * (dependent, blocker). Both are acts: a second delivery finds it done.

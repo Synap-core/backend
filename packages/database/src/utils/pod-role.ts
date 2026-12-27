@@ -26,7 +26,7 @@
  * archived Pod Admin space grants nothing.
  */
 
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { type SQL, and, eq, exists, inArray, isNull } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import {
   POD_ADMIN_ROLES,
@@ -173,14 +173,38 @@ export interface PodRoleDrift {
   record: PodAdminRole | null;
 }
 
+const livePodAdminSpace = () =>
+  and(
+    eq(workspaces.systemSlug, POD_ADMIN_SYSTEM_SLUG),
+    isNull(workspaces.archivedAt)
+  );
+
+/** Their own seat, by their own id: an agent holds none, so it is never a pod admin. */
+const adminSeatOf = (userId: string) =>
+  and(
+    eq(workspaceMembers.userId, userId),
+    inArray(workspaceMembers.role, [...POD_ADMIN_ROLES])
+  );
+
+/**
+ * "Is `userId` the pod's owner or an admin" as a predicate, for a query that
+ * cannot ask {@link podRoleOf} first. Answers from the space, as the readers.
+ */
+export function podAdminWhere(userId: string): SQL {
+  return exists(
+    db
+      .select({ id: workspaceMembers.id })
+      .from(workspaceMembers)
+      .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+      .where(and(adminSeatOf(userId), livePodAdminSpace()))
+  );
+}
+
 async function livePodAdminSpaceId(
   conn: PodRoleReadConn
 ): Promise<string | null> {
   const space = await conn.query.workspaces.findFirst({
-    where: and(
-      eq(workspaces.systemSlug, POD_ADMIN_SYSTEM_SLUG),
-      isNull(workspaces.archivedAt)
-    ),
+    where: livePodAdminSpace(),
     columns: { id: true },
   });
   return space?.id ?? null;
@@ -302,8 +326,7 @@ export async function podRoleOf(
     const seat = await conn.query.workspaceMembers.findFirst({
       where: and(
         eq(workspaceMembers.workspaceId, spaceId),
-        eq(workspaceMembers.userId, userId),
-        inArray(workspaceMembers.role, [...POD_ADMIN_ROLES])
+        adminSeatOf(userId)
       ),
       columns: { role: true },
     });

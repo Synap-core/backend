@@ -50,6 +50,9 @@
  * NULL workspace while their view carries one. Without this branch those
  * boards were unreachable for every workspace member but their creator.
  *
+ * A SESSION'S REPORT (`getOrCreateSessionDocument`) also opens for whoever
+ * reads its session (decision 05edbb30), by its own id: a READ, gate 1 only.
+ *
  * The realtime (Yjs) room gate consumes THIS file through the
  * `@synap/api/document-access` entry (`resolveDocumentRoomAccess`), so a room
  * and a save can never disagree about who may write.
@@ -72,8 +75,11 @@ import {
   views,
   getWorkspaceMembership,
   membershipHolderIds,
+  getActingAgentUserId,
+  getRequestGrant,
 } from "@synap/database";
 import { AccessContext, scopedDb } from "../access/index.js";
+import { sessionReportReadableWhere } from "../access/session-visibility.js";
 // The access index registers the object-room floors
 // (`utils/object-room-floors.ts`). The realtime server reaches channel
 // visibility through THIS entry (`@synap/api/document-access`), so a
@@ -82,6 +88,8 @@ import { assertWorkspaceWrite } from "./workspace-write-access.js";
 import {
   BELONGS_TO_PROJECT,
   EXPOSURE_RELATION_TYPES,
+  GUEST_PROJECT_ROLE,
+  VISIBLE_TO,
   podSharedDocumentWhere,
 } from "./project-scope.js";
 import {
@@ -157,18 +165,39 @@ export async function loadReadableDocument(
         where: and(eq(documents.id, documentId), isNull(documents.deletedAt)),
       })
     : undefined;
-  if (!owned) {
+  if (owned) return owned;
+  // A session's report opens at its own link for whoever reads the session.
+  const report = await db.query.documents.findFirst({
+    columns: { workingState: false },
+    where: and(
+      eq(documents.id, documentId),
+      isNull(documents.deletedAt),
+      sessionReportReadableWhere(documents.id, reportReader(userId))
+    ),
+  });
+  if (!report) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
   }
-  return owned;
+  return report;
 }
+
+/**
+ * Who asks for a session's report: the person themselves reads a session they
+ * take part in; an agent or an app reads only its own person's sessions, as on
+ * the session doors (`rosterReadFor`).
+ */
+const reportReader = (userId: string) => ({
+  userId,
+  roster: !getActingAgentUserId() && !getRequestGrant(),
+});
 
 /**
  * Gate 1 for MANY documents in one go: the title of each of `documentIds` the
  * caller may see, by id (an id it cannot see, or that does not exist, is
  * absent). The same rule as {@link loadReadableDocument}, read in at most
- * three queries whatever the count: the scoped documents read, then the
- * view-owned documents among the rest (readable when their view is).
+ * four queries whatever the count: the scoped documents read, then among the
+ * rest the sessions' reports and the view-owned documents (readable when their
+ * session or their view is).
  */
 export async function loadReadableDocumentTitles(
   userId: string,
@@ -186,7 +215,20 @@ export async function loadReadableDocumentTitles(
     }
   );
   for (const d of direct) out.set(d.id, d.title);
-  const rest = ids.filter((id) => !out.has(id));
+  const notDirect = ids.filter((id) => !out.has(id));
+  if (notDirect.length === 0) return out;
+  const reports = await db
+    .select({ id: documents.id, title: documents.title })
+    .from(documents)
+    .where(
+      and(
+        inArray(documents.id, notDirect),
+        isNull(documents.deletedAt),
+        sessionReportReadableWhere(documents.id, reportReader(userId))
+      )
+    );
+  for (const d of reports) out.set(d.id, d.title);
+  const rest = notDirect.filter((id) => !out.has(id));
   if (rest.length === 0) return out;
   const owning = await access.findMany<{ documentId: string | null }>(views, {
     where: inArray(views.documentId, rest),
@@ -383,7 +425,69 @@ export async function resolveDocumentRoomAccess(
     if (err instanceof TRPCError && err.code === "NOT_FOUND") return "none";
     throw err;
   }
+  // A released-only reader (project guest) never joins the live room: it
+  // carries the working draft, which a guest does not read.
+  if (await isReleasedOnlyReader(userId, doc)) return "none";
   return (await canEditDocument(userId, doc)).allowed ? "edit" : "read";
+}
+
+/**
+ * Does `userId` read this document ONLY as a project GUEST (a person-share or
+ * share-by-email: `project_members.role = 'guest'` plus a `visible_to` edge)?
+ * Such a reader sees RELEASED versions only, never drafts: a guest is shown
+ * what the owner chose to release. Any other way to the document (owner,
+ * workspace or body-space member, a non-guest project role, a pod-shared
+ * body) keeps today's full read. Fails closed: a failed read throws.
+ */
+export async function isReleasedOnlyReader(
+  userId: string,
+  doc: DocumentRow
+): Promise<boolean> {
+  if (doc.userId === userId) return false;
+  const exposure = await db
+    .select({ role: projectMembers.role, edge: relations.type })
+    .from(entities)
+    .innerJoin(
+      relations,
+      and(
+        eq(relations.sourceEntityId, entities.id),
+        inArray(relations.type, [...EXPOSURE_RELATION_TYPES])
+      )
+    )
+    .innerJoin(
+      projectMembers,
+      eq(projectMembers.projectId, relations.targetEntityId)
+    )
+    .where(
+      and(
+        eq(entities.documentId, doc.id),
+        isNull(entities.deletedAt),
+        inArray(projectMembers.userId, membershipHolderIds(userId))
+      )
+    );
+  const viaGuestShare = exposure.some(
+    (r: { role: string | null; edge: string }) =>
+      r.role === GUEST_PROJECT_ROLE && r.edge === VISIBLE_TO
+  );
+  if (!viaGuestShare) return false;
+  // Another path in (a NULL role counts as a member, as the floor does).
+  if (
+    exposure.some((r: { role: string | null }) => r.role !== GUEST_PROJECT_ROLE)
+  )
+    return false;
+  const view = await owningView(doc.id);
+  const bodySpaces =
+    doc.workspaceId === null ? await bodyEntitySpaces(doc.id) : [];
+  for (const workspaceId of [
+    doc.workspaceId ?? view?.workspaceId ?? null,
+    ...bodySpaces,
+  ]) {
+    if (workspaceId && (await getWorkspaceMembership(db, workspaceId, userId)))
+      return false;
+  }
+  if (doc.workspaceId === null && (await isPodSharedDocument(userId, doc.id)))
+    return false;
+  return true;
 }
 
 /**

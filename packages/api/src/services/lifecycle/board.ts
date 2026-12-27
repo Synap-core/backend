@@ -49,11 +49,18 @@ export const boardLensInput = {
   /** A kind (grouped by `entities.status`) or a role (by facet status). */
   profileSlug: z.string().min(1),
   projectId: z.string().uuid().optional(),
-  /** The track's project (L7 will add its enabled workers). */
+  /**
+   * The goal's project (L7 will add its enabled workers). Alone, without
+   * `projectId`, it reads that project across every space the reader may
+   * read, and `workspaceId` is ignored.
+   */
   trackId: z.string().uuid().optional(),
   /** `undefined` → the active workspace header; `null` → pod-wide only. */
   workspaceId: z.string().uuid().nullable().optional(),
 };
+
+/** The done/lost window when nobody names one. */
+export const BOARD_WINDOW_DAYS = 30;
 
 /** `lifecycle.board`'s input. */
 export const boardInput = z.object({
@@ -63,7 +70,7 @@ export const boardInput = z.object({
     .object({
       days: z.number().int().min(1).max(TIME_READ_CAPS.dated.narrowedDays),
     })
-    .default({ days: 30 }),
+    .default({ days: BOARD_WINDOW_DAYS }),
   /** Items per column (capped list; the count is always exact). */
   firstN: z.number().int().min(0).max(50).default(10),
   /**
@@ -115,7 +122,9 @@ export async function readBoard(
   input: BoardInput,
   ctx: BoardReader,
   /** The lens the caller already resolved for this input (no second read). */
-  resolved?: BoardLens
+  resolved?: BoardLens,
+  /** done/lost columns count nothing that entered them before this moment. */
+  notBefore?: Date
 ): Promise<LifecycleBoardWire> {
   const lens = resolved ?? (await resolveBoardLens(input, ctx));
   const { projectId, lifecycle, subject } = lens;
@@ -131,7 +140,12 @@ export async function readBoard(
       ]
     : lens.conditions;
 
-  const since = new Date(Date.now() - input.window.days * 86_400_000);
+  const since = new Date(
+    Math.max(
+      Date.now() - input.window.days * 86_400_000,
+      notBefore?.getTime() ?? 0
+    )
+  );
   const terminalKeys = lifecycle.options
     .filter((o) => isTerminalLifecycleCategory(o.category))
     .map((o) => o.key);

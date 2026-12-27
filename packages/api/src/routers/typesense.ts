@@ -15,6 +15,7 @@ import { getBoss } from "@synap/jobs";
 import { db, eq, and } from "@synap/database";
 import { workspaceMembers } from "@synap/database/schema";
 import { withoutUnlistableEntityHits } from "../services/retrieval/listable-search-hits.js";
+import { searchPrincipal } from "../services/retrieval/readable-search-hits.js";
 
 export const typesenseRouter = router({
   /**
@@ -61,7 +62,10 @@ export const typesenseRouter = router({
           prefix: input.prefix,
           facetBy: input.facetBy,
         });
-        return await withoutUnlistableEntityHits(response);
+        return await withoutUnlistableEntityHits(
+          response,
+          searchPrincipal(ctx)
+        );
       } catch (error: any) {
         const message =
           error?.message ||
@@ -122,7 +126,10 @@ export const typesenseRouter = router({
           }
         );
         // THE listing rule over raw hits (no-op for non-entity collections).
-        return await withoutUnlistableEntityHits(response);
+        return await withoutUnlistableEntityHits(
+          response,
+          searchPrincipal(ctx)
+        );
       } catch (error: any) {
         const message =
           error?.message ||

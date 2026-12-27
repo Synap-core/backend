@@ -1,5 +1,5 @@
 /**
- * A CRON SLOT FIRES FROM ITS WAIT (W1-S5b), ONE RUN WHOEVER FIRES FIRST.
+ * A CRON SLOT FIRES FROM ITS WAIT ONE RUN WHOEVER FIRES FIRST.
  *
  * An active cron automation waits for its slot as one Wait (origin
  * `schedule`, then `run_flow`). The Wait's effect fires the slot through the

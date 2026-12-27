@@ -72,6 +72,7 @@ import {
 } from "@synap/database/schema";
 import { guidelinesRouter } from "./guidelines.js";
 import { applyStructureGuidelineApproval } from "../services/guidelines/guideline-versions.js";
+import { pgliteRecordRuleDdl } from "../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const OTHER = "user-2";
@@ -196,6 +197,8 @@ describe("guidelines.recordCorrection — make a correction a rule", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The requests its doors list are asked for the records they name.
+    await h.client!.exec(pgliteRecordRuleDdl());
   });
   beforeEach(async () => {
     await h.client!.exec(
@@ -352,12 +355,11 @@ describe("guidelines.recordCorrection — make a correction a rule", () => {
   });
 
   it("a VIEWER's agent cannot file a workspace rule the owner floor would refuse", async () => {
-    // LIMIT, measured: today the visibility floor refuses first — a workspace
-    // proposal needs owner/admin/editor to be SEEN, the same set the approve
-    // floor requires — so this outcome holds with or without the explicit
-    // `assertCanApproveStructureGuideline` on the agent path (negative control
-    // stayed green). That call is kept so the agent path does not depend on
-    // visibility staying as strict as authority.
+    // The proposal's maker sees its page (in a space too), so the visibility
+    // floor no longer hides it from a viewer who made it: it is the explicit
+    // `assertCanApproveStructureGuideline` on the agent path that refuses,
+    // with FORBIDDEN. A proposal made by someone else stays NOT_FOUND (the
+    // test below).
     await member(USER, "viewer");
     const id = await proposal({ sourceId: USER, workspaceId: WS });
 
@@ -367,7 +369,7 @@ describe("guidelines.recordCorrection — make a correction a rule", () => {
         text: "Invoices are documents, not tasks.",
         scope: "workspace",
       })
-    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await countProposals("governance.structure_guideline")).toBe(0);
     expect(await guidelineRows()).toEqual([]);
   });

@@ -66,8 +66,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     // hand-over's transaction.
     recordInviteAcceptance: (invite: unknown, userId: string, conn?: unknown) =>
       call(actual.recordInviteAcceptance, invite, userId, conn ?? h.db),
-    listPodInviteFanOutWorkspaceIds: () =>
-      call(actual.listPodInviteFanOutWorkspaceIds, h.db),
   };
 });
 

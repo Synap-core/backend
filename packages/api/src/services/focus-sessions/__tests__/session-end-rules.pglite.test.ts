@@ -1,5 +1,5 @@
 /**
- * WHAT A SESSION'S END OWES (W1 S3), driven as on a pod, on one PGlite: the
+ * WHAT A SESSION'S END OWES driven as on a pod, on one PGlite: the
  * REAL close (`completeFocusSession`) owes `focus_session.closed`, the REAL
  * dispatch hands it to the REAL reactions reactor, and the REAL job
  * (`handleReactions`) applies the four rules: the ended run graded, the
@@ -387,6 +387,73 @@ describe("closing one session applies the four rules, once", () => {
     expect(new Set(grades.map((g) => g.id)).size).toBe(1);
     for (const g of grades) {
       await grading.gradeEndedRun({ sessionId: g.data.sessionId as string });
+    }
+    expect(h.judged).toBe(1);
+  });
+
+  // The close tells an agent which checks are graded after it, on the fact
+  // itself: a rule that reads only the row would break that promise for a
+  // session an outside agent worked, and grade by another rule for a run the
+  // pod worked.
+  it.each([
+    ["an outside agent", "agent", true],
+    ["the pod's own AI", "synap_ai", true],
+    ["an outside agent, closed by its person", "agent", false],
+  ])("%s: graded once, by the rule its close named", async (...args) => {
+    const [, holder, byAgent] = args;
+    const playbookId = randomUUID();
+    const run = await session({
+      playbookId,
+      criteria: [
+        {
+          key: "pairs-only",
+          statement: "Only pairs",
+          check: { kind: "judge" },
+        },
+      ],
+    });
+    await q(
+      `insert into playbook_runs (id, playbook_id, session_id, executor, status, holder, created_by, started_at)
+       values ($1, $2, $3, 'is-agent', 'completed', $4::jsonb, $5, now())`,
+      [
+        randomUUID(),
+        playbookId,
+        run,
+        JSON.stringify({
+          kind: holder,
+          id: null,
+          assignedAt: new Date().toISOString(),
+          claimedAt: new Date().toISOString(),
+        }),
+        USER,
+      ]
+    );
+    h.sends.length = 0;
+    h.judged = 0;
+    await completeFocusSession({
+      sessionId: run,
+      userId: USER,
+      ...(byAgent
+        ? { agentUserId: randomUUID(), notDoneReason: "Not graded yet." }
+        : {}),
+    });
+    const eventIds = h.sends
+      .filter((s) => s.queue === REACTIONS_QUEUE && s.data.eventId)
+      .map((s) => s.data.eventId as string);
+    expect(eventIds).toHaveLength(1);
+    // Delivered twice, as the outbox may.
+    await handleReactions({ eventId: eventIds[0]! });
+    await handleReactions({ eventId: eventIds[0]! });
+
+    const jobs = h.sends.filter((s) => s.queue === ENDED_RUN_GRADE_QUEUE);
+    if (!byAgent) {
+      expect(jobs).toEqual([]);
+      return;
+    }
+    expect(new Set(jobs.map((j) => j.id)).size).toBe(1);
+    for (const j of jobs) {
+      expect(j.data).toEqual({ sessionId: run, agentClose: true });
+      await grading.gradeEndedRun({ sessionId: run, agentClose: true });
     }
     expect(h.judged).toBe(1);
   });

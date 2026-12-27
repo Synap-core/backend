@@ -53,6 +53,12 @@ vi.mock("../../utils/user-visible-where.js", () => ({
 vi.mock("../../utils/project-scope.js", () => ({
   accessScopeWhere: vi.fn(() => ({ accessScope: true })),
 }));
+// A run's content by its reader's rights: `run-content.pglite.test.ts`.
+const mockReadRunContent = vi.hoisted(() => vi.fn());
+vi.mock("./run-content.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./run-content.js")>()),
+  readRunContent: mockReadRunContent,
+}));
 
 import {
   buildNodeLabelMap,
@@ -96,16 +102,6 @@ function selectChain(rows: unknown[]) {
   chain.groupBy.mockReturnValue(chain);
   chain.having.mockReturnValue(chain);
   chain.orderBy.mockReturnValue(chain);
-  return chain;
-}
-
-/** Select builder for the automation-step query, which resolves at `.where()`. */
-function selectWhereChain(rows: unknown[]) {
-  const chain = {
-    from: vi.fn(),
-    where: vi.fn().mockResolvedValue(rows),
-  };
-  chain.from.mockReturnValue(chain);
   return chain;
 }
 
@@ -328,19 +324,17 @@ describe("runs.getRun — exact lookup is independent from feed windows", () => 
       replayOf: null,
     };
     const exactRunQuery = selectChain([oldRun]);
-    mockDb.select
-      .mockReturnValueOnce(exactRunQuery)
-      .mockReturnValueOnce(selectWhereChain([]))
-      .mockReturnValueOnce(
-        selectChain([
-          {
-            triggerPayload: null,
-            outputSummary: { summary: "Done" },
-            definitionSnapshot: null,
-            pathTaken: null,
-          },
-        ])
-      );
+    mockDb.select.mockReturnValueOnce(exactRunQuery);
+    mockReadRunContent.mockResolvedValueOnce({
+      run: {
+        triggerPayload: null,
+        outputSummary: { summary: "Done" },
+        errorMessage: null,
+        definitionSnapshot: null,
+        pathTaken: null,
+      },
+      steps: [],
+    });
 
     const detail = await getRun({
       userId: USER,
@@ -351,6 +345,8 @@ describe("runs.getRun — exact lookup is independent from feed windows", () => 
     expect(detail?.run.id).toBe(oldRunId);
     // The row's stop reason reaches the wire (a no-change turn reads so).
     expect(detail?.run.stopReason).toBe("budget");
+    // The one run says what its list row leaves out.
+    expect(detail?.run.summary).toBe("Done");
     // The detail query is a direct by-id lookup, not "newest 100 then filter".
     expect(exactRunQuery.limit).toHaveBeenCalledWith(1);
     const where = exactRunQuery._captured.where as {

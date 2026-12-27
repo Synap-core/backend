@@ -111,6 +111,7 @@ vi.mock("../../../lib/trpc", async () => ({
         approvalProgress: { invalidate() {} },
       },
       activity: { list: { invalidate() {} } },
+      documents: { versions: { list: { invalidate() {} } } },
       signals: { invalidate() {} },
     }),
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },

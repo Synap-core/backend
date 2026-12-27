@@ -30,6 +30,7 @@ import {
   computeMessageHash,
   dispatchMessageEvent,
   oweMessageEvent,
+  liveLinkWhere,
 } from "@synap/database";
 import {
   channels,
@@ -314,6 +315,10 @@ import {
 import { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
 import { encodeFormBody } from "./form-encode.js";
 import {
+  LIVE_SOURCE_REFUSAL,
+  toolHasLiveKind,
+} from "../services/event-sync/live-verbs.js";
+import {
   CODE_HOST_GITHUB,
   codeHostToken,
   GITHUB_API_BASE_URL,
@@ -400,9 +405,10 @@ export type NangoConnectionPick =
 /**
  * Pick the Nango connection for a provider from the user's live connections.
  * Honors an explicit `accountHint` (matched as a substring of the connectionId,
- * e.g. the exact connection a registry row pins); with no hint, the
- * most-recently-created. A connection with no reported creation time is never
- * taken as the newest: it sorts after every dated one.
+ * e.g. the exact connection a registry row pins); with no hint, the person's
+ * DEFAULT account (`defaultConnectionId`), else the FIRST (oldest) one — never
+ * the newest, so adding an account does not change which one runs. A
+ * connection with no reported creation time sorts after every dated one.
  *
  * A hint that matches NOTHING is a refusal (`hint_mismatch`), never a fallback:
  * the caller pinned a specific account, and silently running the call as a
@@ -411,7 +417,8 @@ export type NangoConnectionPick =
 export function pickNangoConnection(
   connections: SyncConnectorConnection[],
   providerConfigKey: string,
-  accountHint: string | undefined
+  accountHint: string | undefined,
+  defaultConnectionId?: string
 ): NangoConnectionPick {
   const matching = connections.filter((c) => c.provider === providerConfigKey);
   if (matching.length === 0) return { ok: false, reason: "no_connection" };
@@ -423,12 +430,64 @@ export function pickNangoConnection(
   }
   return {
     ok: true,
-    connection: [...matching].sort(
-      (a, b) =>
-        (b.createdAt?.getTime() ?? -Infinity) -
-        (a.createdAt?.getTime() ?? -Infinity)
-    )[0]!,
+    connection:
+      matching.find((c) => c.connectionId === defaultConnectionId) ??
+      [...matching].sort(
+        (a, b) =>
+          (a.createdAt?.getTime() ?? Infinity) -
+          (b.createdAt?.getTime() ?? Infinity)
+      )[0]!,
   };
+}
+
+/**
+ * The broker connection the person marked default for this provider, read from
+ * the registry — only when there is a choice to make. The dispatched tool's own
+ * capability wins when several capabilities share the provider.
+ */
+async function defaultBrokerAccount(
+  userId: string,
+  connections: SyncConnectorConnection[],
+  providerConfigKey: string,
+  tool?: { id: string; methodOf: string | null }
+): Promise<string | undefined> {
+  const ids = connections
+    .filter((c) => c.provider === providerConfigKey)
+    .map((c) => c.connectionId);
+  if (ids.length < 2) return undefined;
+  const rows = await db
+    .select({
+      accountHint: secrets.accountHint,
+      capabilityId: secrets.capabilityId,
+    })
+    .from(secrets)
+    .where(
+      and(
+        eq(secrets.userId, userId),
+        eq(secrets.isDefault, true),
+        inArray(secrets.accountHint, ids),
+        isNull(secrets.deletedAt)
+      )
+    )
+    .orderBy(secrets.createdAt);
+  let own: (typeof rows)[number] | undefined;
+  if (tool && new Set(rows.map((r) => r.accountHint)).size > 1) {
+    const [edge] = await db
+      .select({ capabilityId: links.toId })
+      .from(links)
+      .where(
+        and(
+          eq(links.fromType, "tool"),
+          eq(links.fromId, tool.methodOf ?? tool.id),
+          eq(links.linkType, "member_of"),
+          eq(links.toType, "capability"),
+          liveLinkWhere()
+        )
+      )
+      .limit(1);
+    own = rows.find((r) => r.capabilityId === edge?.capabilityId);
+  }
+  return (own ?? rows[0])?.accountHint ?? undefined;
 }
 
 /**
@@ -442,7 +501,9 @@ export function pickNangoConnection(
 export async function resolveNangoCall(
   userId: string,
   providerConfigKey: string,
-  accountHint: string | undefined
+  accountHint: string | undefined,
+  /** The dispatched tool, to read ITS capability's default account. */
+  tool?: { id: string; methodOf: string | null }
 ): Promise<
   | {
       ok: true;
@@ -522,7 +583,15 @@ export async function resolveNangoCall(
   const pick = pickNangoConnection(
     listed.connections,
     providerConfigKey,
+    accountHint,
     accountHint
+      ? undefined
+      : await defaultBrokerAccount(
+          userId,
+          listed.connections,
+          providerConfigKey,
+          tool
+        )
   );
   if (!pick.ok) {
     return {
@@ -2501,7 +2570,7 @@ function providerErrorText(body: unknown): string | null {
 
 // ── nango:// handler (the connection broker — CP broker or this pod's key) ────
 //
-// Same providerConfigKey resolution, accountHint / most-recent pick, proxy and
+// Same providerConfigKey resolution, accountHint / default-account pick, proxy and
 // result shape for both brokers; `resolveBroker` decides which one answers.
 const brokerHandler: SchemeHandler = async ({ input, tool }) => {
   const { userId, method, path, body, accountHint, baseUrlOverride } = input;
@@ -2512,7 +2581,12 @@ const brokerHandler: SchemeHandler = async ({ input, tool }) => {
     (toolConfig.providerConfigKey as string) ??
     tool.credentialRef!.replace(/^nango:\/\//, "");
 
-  const call = await resolveNangoCall(userId, providerConfigKey, accountHint);
+  const call = await resolveNangoCall(
+    userId,
+    providerConfigKey,
+    accountHint,
+    tool
+  );
   if (!call.ok) return call.result;
   const { broker, connection } = call;
 
@@ -3728,6 +3802,29 @@ export async function triggerProviderAction(
   let usedWay: string | null = null;
   let accountHintOverride: string | null = null;
   const ways = await waysToConnectOf(tool, credentialRef);
+
+  // ── A live source is read through its declared verbs only ───────────────────
+  // A tool that declares a `mode: "live"` kind keeps nothing of that service
+  // and hands none of it to an AI or a script. A raw call (the tool-execute
+  // door, a provider.action replay) and a code skill's bridge call (`verbAct`)
+  // would read it with the person's connection, so only a declarative verb
+  // (`verb`, never `verbAct`) reaches the provider; the verbs the live mapping
+  // names are held to the live read by the capability runner (`live-verbs.ts`).
+  // `metadata.sync` sits on the ANCHOR of a tool with ways to connect: a call
+  // that names a way's row is tested on its anchor too.
+  const declaresLive =
+    toolHasLiveKind(tool.metadata) ||
+    (ways !== null && toolHasLiveKind(ways.anchor.metadata));
+  if (declaresLive && (!input.verb || input.verbAct)) {
+    return {
+      success: false,
+      status: 403,
+      errorCode: "bad_request",
+      error: LIVE_SOURCE_REFUSAL,
+      errorClass: "permission",
+    };
+  }
+
   if (!ways && !credentialRef) {
     return {
       success: false,
@@ -4485,7 +4582,15 @@ async function probeWay(
     const pick = pickNangoConnection(
       listed.connections,
       providerConfigKey,
+      input.accountHint,
       input.accountHint
+        ? undefined
+        : await defaultBrokerAccount(
+            input.userId,
+            listed.connections,
+            providerConfigKey,
+            row
+          )
     );
     if (!pick.ok) return { kind: "not_connected" };
     const [dead] = await db

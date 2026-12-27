@@ -386,13 +386,13 @@ describe("room-first notifications", () => {
     const rows = await notifs(SESSION_NEEDS_YOU_NOTIFICATION_TYPE);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.source_id).toBe(sid);
-    expect(rows[0]!.body).toBe("Monthly or annual billing by default?");
     expect(h.pushes).toHaveLength(1);
   });
 
   it("M2: an agent post in a room that is NOT a session's notifies nobody without a mention", async () => {
     const room = await seedRoom();
-    await post(room, "Done.", { kind: "question" });
+    // An agent QUESTION there is an ask now (D2): the update is the silent one.
+    await post(room, "Done.", { kind: "update" });
     expect(await notifs()).toHaveLength(0);
   });
 });

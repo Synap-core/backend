@@ -4,11 +4,11 @@
  */
 import { OperationalEventTypes } from "@synap/events/event-types";
 import type { BuiltInReaction } from "../../reactions.js";
+import { HEARS_EVERY_FACT } from "./hears.js";
 
 export const ACCESS_REACTIONS: readonly BuiltInReaction<"access">[] = [
   {
-    // W1 S4: was the `access-block-lift` reactor on the same owed fact. "Not
-    // now" lifts too: the door the card offered is gone.
+    // "Not now" lifts too: the door the card offered is gone.
     id: "builtin:decided-access-lifts-block",
     title: "Your decision on an access request unblocks the session",
     when: {
@@ -18,10 +18,9 @@ export const ACCESS_REACTIONS: readonly BuiltInReaction<"access">[] = [
     via: { link: "subject" },
     do: { effect: "lift_access_block" },
     order: 43,
-    hearsUnchained: true,
-    // Not under the chain cap: it lifts the open blocks once, through
-    // `session-blocks.ts`. Capped, a decided request left its session blocked.
-    underChainGuard: false,
+    // It lifts the open blocks once, through `session-blocks.ts`. Capped, a
+    // decided request left its session blocked.
+    ...HEARS_EVERY_FACT,
     alwaysOn: {
       why: "Without it a session stays blocked on a request you already decided.",
     },

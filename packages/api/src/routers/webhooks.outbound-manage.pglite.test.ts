@@ -131,3 +131,110 @@ describe("outbound webhooks — a viewer cannot delete or disable the space's in
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });
+
+describe("a webhook for a space is set up by who manages it", () => {
+  const MORE = {
+    name: "relay",
+    url: "https://example.com/relay",
+    eventTypes: ["entity.update.completed"],
+  };
+  const ED = randomUUID();
+  const hooks = async () =>
+    (
+      await q<{ id: string; active: boolean; url: string }>(
+        `select id, active, url from webhook_subscriptions order by id`
+      )
+    ).rows;
+  const KEPT = { viewer: randomUUID(), editor: randomUUID() };
+  const OWN = randomUUID();
+
+  beforeAll(async () => {
+    await q(`delete from webhook_subscriptions`);
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'editor')`,
+      [WA, ED]
+    );
+    // Set up before the rule, one by each; and Carol's personal one.
+    for (const [id, owner, space] of [
+      [KEPT.viewer, CAROL, WA],
+      [KEPT.editor, ED, WA],
+      [OWN, CAROL, null],
+    ])
+      await q(
+        `insert into webhook_subscriptions (id, user_id, workspace_id, name, url, event_types, secret, active, direction)
+         values ($1,$2,$3,'before','https://example.com/before','{entity.update.completed}','s',true,'outbound')`,
+        [id, owner, space]
+      );
+  });
+
+  it.each([
+    ["viewer", CAROL],
+    ["editor", ED],
+  ])("a %s sets none up, and no row is written", async (_role, who) => {
+    const before = await hooks();
+    await expect(caller(who).createForWorkspace(MORE)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(await hooks()).toEqual(before);
+  });
+
+  it.each([
+    ["owner", ALICE],
+    ["admin", ERIN],
+  ])("an %s sets one up", async (_role, who) => {
+    const made = await caller(who).createForWorkspace(MORE);
+    expect(made.subscription).toMatchObject({ workspaceId: WA, userId: who });
+    await caller(who).deleteForWorkspace({ id: made.subscription.id });
+  });
+
+  it("one's own webhook, for no space, stays free: a viewer makes and changes it", async () => {
+    const made = await caller(CAROL).create(MORE);
+    expect(made.subscription.workspaceId).toBeNull();
+    const changed = await caller(CAROL).update({
+      id: made.subscription.id,
+      url: "https://example.com/other",
+    });
+    expect(changed.url).toBe("https://example.com/other");
+    await caller(CAROL).delete({ id: made.subscription.id });
+  });
+
+  it.each([
+    ["viewer", CAROL, KEPT.viewer],
+    ["editor", ED, KEPT.editor],
+  ])(
+    "a %s who set one up before: it runs, they see it alone, may not change it, may stop it",
+    async (_role, who, id) => {
+      expect((await stateOf(id)).active).toBe(true);
+      expect(
+        (await caller(who).listForWorkspace()).map((row) => row.id)
+      ).toEqual([id]);
+
+      const before = await hooks();
+      for (const change of [
+        { url: "https://example.com/elsewhere" },
+        { eventTypes: ["chat:message"] },
+        { active: false, url: "https://example.com/elsewhere" },
+        { active: true },
+      ])
+        await expect(
+          caller(who).update({ id, ...change })
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(await hooks()).toEqual(before);
+
+      await caller(who).update({ id, active: false });
+      expect((await stateOf(id)).active).toBe(false);
+      await expect(
+        caller(who).toggleForWorkspace({ id, active: true })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect((await stateOf(id)).active).toBe(false);
+    }
+  );
+
+  it("an admin sees every one of the space, and switches one on again", async () => {
+    await caller(ERIN).toggleForWorkspace({ id: KEPT.viewer, active: true });
+    await caller(ERIN).toggleForWorkspace({ id: KEPT.editor, active: true });
+    expect(
+      (await caller(ERIN).listForWorkspace()).map((row) => row.id).sort()
+    ).toEqual([KEPT.viewer, KEPT.editor].sort());
+  });
+});

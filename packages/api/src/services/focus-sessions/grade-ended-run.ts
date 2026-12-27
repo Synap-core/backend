@@ -15,10 +15,10 @@
  * WHICH RUNS ({@link gradableRun}): a `run` session that closed `closed`,
  * whose last playbook run was claimed and `completed`, and that the pod ran
  * itself (Synap AI, a one-shot generate) or an automation started. So never a
- * cancelled, failed, timed-out or unclaimed run, and never a session an
- * outside agent or a person works: they grade their own work through
- * `evaluate_session` before they close it. The scorecard counts only `closed`
- * runs.
+ * cancelled, failed, timed-out or unclaimed run, and never a session a person
+ * closed. The scorecard counts only `closed` runs. A session an AGENT closed
+ * itself, whoever worked it, has its own rule alone (`agent-close-grade.ts`):
+ * what it grades is said there.
  *
  * WHICH CRITERIA: only those the AI judge reads, and only the ones nobody
  * graded yet. NEVER a capability check: this grading has no agent, so the
@@ -44,6 +44,7 @@ import {
   ENDED_RUN_GRADE_QUEUE,
   type EndedRunGradeJobData,
 } from "@synap/jobs/workers/ended-run-grade-worker.js";
+import { gradableAgentClose } from "./agent-close-grade.js";
 import { evaluateSession } from "./evaluations/evaluate.js";
 import {
   ENDED_RUN_GRADE_METADATA_KEY,
@@ -64,14 +65,26 @@ function gradeMetadataSql(grade: EndedRunGrade) {
   return drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || ${patch}::jsonb`;
 }
 
+/**
+ * ONE rule per close. An agent closed it: only what the close said
+ * (`agent-close-grade.ts`), also on a run the pod works itself, else a check of
+ * a stage never reached would be graded after the agent was told it is not.
+ */
+function dueOf(sessionId: string, backfill?: true, agentClose?: true) {
+  return agentClose
+    ? gradableAgentClose(sessionId)
+    : gradableRun(sessionId, backfill);
+}
+
 export type GradeEndedRunResult = { status: "skipped" } | EndedRunGrade;
 
 /** The `ended-run-grade` job (apps/api fills the @synap/jobs slot with it). */
 export async function gradeEndedRun({
   sessionId,
   backfill,
+  agentClose,
 }: EndedRunGradeJobData): Promise<GradeEndedRunResult> {
-  const due = await gradableRun(sessionId, backfill);
+  const due = await dueOf(sessionId, backfill, agentClose);
   if (!due) return { status: "skipped" };
   const { userId, criterionKeys } = due;
   const at = new Date().toISOString();
@@ -145,6 +158,22 @@ export async function gradeEndedRun({
 }
 
 /**
+ * Is this close one to grade, and by whose rule? `close` is the close fact's
+ * own data. An agent's close carries the list it promised (`gradedAfterClose`),
+ * empty too: no promise without a job, and no job without a promise.
+ */
+export async function endedRunDue(
+  sessionId: string,
+  close: Readonly<Record<string, unknown>>
+): Promise<{ agentClose?: true } | null> {
+  const promised = close.gradedAfterClose;
+  if (Array.isArray(promised) && promised.length === 0) return null;
+  const agentClose = Array.isArray(promised) ? true : undefined;
+  if (!(await dueOf(sessionId, undefined, agentClose))) return null;
+  return agentClose ? { agentClose } : {};
+}
+
+/**
  * Queue the grading of this ended run, when it is one to grade (the
  * `builtin:ended-run-is-graded` rule, `services/reactions/grade-ended-run-effect.ts`).
  * Read here too, so the many closes that are no such run queue no job. The
@@ -152,12 +181,16 @@ export async function gradeEndedRun({
  */
 export async function enqueueEndedRunGrade(
   sessionId: string,
-  factId: string
+  factId: string,
+  agentClose?: true
 ): Promise<boolean> {
-  if (!(await gradableRun(sessionId))) return false;
+  if (!(await dueOf(sessionId, undefined, agentClose))) return false;
   await getBoss().send(
     ENDED_RUN_GRADE_QUEUE,
-    { sessionId } satisfies EndedRunGradeJobData,
+    {
+      sessionId,
+      ...(agentClose ? { agentClose } : {}),
+    } satisfies EndedRunGradeJobData,
     {
       id: factJobId(factId, ENDED_RUN_GRADED_RULE_ID, ENDED_RUN_GRADE_QUEUE, 0),
       retryLimit: 3,

@@ -68,6 +68,7 @@ vi.mock("../../middleware/ai-rate-limit.js", async (importOriginal) => {
       typeof import("../../middleware/ai-rate-limit.js")
     >()),
     aiRateLimitMiddleware: t.middleware(({ next }) => next()),
+    aiChatRateLimitMiddleware: t.middleware(({ next }) => next()),
   };
 });
 vi.mock("@synap/database", async (importOriginal) => {

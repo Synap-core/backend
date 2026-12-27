@@ -32,6 +32,10 @@ import {
   personalityRequestView,
   type PersonalityRequestView,
 } from "./personality.js";
+import {
+  credentialUpdateView,
+  type CredentialUpdateView,
+} from "./credential-update.js";
 import { PROPOSAL_READINGS, readingKeyOf } from "./registry.js";
 
 export {
@@ -70,6 +74,10 @@ export {
   type SessionUpdateView,
 } from "./session-update.js";
 export { dutyRequestView, type DutyRequestView } from "./duty.js";
+export {
+  credentialUpdateView,
+  type CredentialUpdateView,
+} from "./credential-update.js";
 export { releaseRequestView, type ReleaseRequestView } from "./release.js";
 export {
   personalityRequestView,
@@ -204,6 +212,7 @@ export type ProposalReadingBody =
   | { kind: "outbound"; flow: OutboundFlow }
   | { kind: "release"; release: ReleaseRequestView }
   | { kind: "personality"; personality: PersonalityRequestView }
+  | { kind: "credentialUpdate"; credential: CredentialUpdateView }
   | { kind: "generic" };
 
 export interface ProposalReading {
@@ -287,6 +296,12 @@ function bodyOf(
       const personality = personalityRequestView(payload, row.proposalType);
       return personality
         ? { kind: "personality", personality }
+        : { kind: "generic" };
+    }
+    case "credentialUpdate": {
+      const credential = credentialUpdateView(payload);
+      return credential
+        ? { kind: "credentialUpdate", credential }
         : { kind: "generic" };
     }
     default:

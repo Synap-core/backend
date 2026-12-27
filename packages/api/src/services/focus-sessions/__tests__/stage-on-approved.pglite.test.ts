@@ -149,6 +149,7 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import { advanceSessionStage } from "../advance-stage.js";
 import { moveStatus } from "../../lifecycle/move-status.js";
 import {
@@ -175,6 +176,8 @@ import { reachStageStatusReactionEffect } from "../../reactions/reach-stage-stat
 
 // apps/api fills the effect's slot at boot; here, once.
 registerReactionEffect(reachStageStatusReactionEffect);
+// The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
+registerInertProposalRules();
 const REACH = "builtin:approved-output-reaches-status";
 
 const migration = (f: string) =>

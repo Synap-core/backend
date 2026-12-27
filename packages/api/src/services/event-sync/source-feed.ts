@@ -47,6 +47,7 @@ import {
   events,
   proposals,
   entities,
+  profiles,
   channels,
   entityExternalLinks,
   and,
@@ -165,6 +166,8 @@ export interface FeedLanding {
   id: string;
   title: string | null;
   profileSlug: string | null;
+  /** The record kind's own name ("Track"): a slug is not an object noun. */
+  kindName?: string | null;
   workspaceId: string | null;
   /** The record is no longer in the pod (deleted, or not visible to you). */
   gone?: true;
@@ -654,6 +657,7 @@ interface NamedRow {
 }
 
 interface EntityRow extends NamedRow {
+  kindName: string | null;
   recurring: boolean | null;
   nextOccurrence: string | null;
 }
@@ -661,6 +665,7 @@ interface EntityRow extends NamedRow {
 /** What the feed says of a landed record besides its name. */
 interface Landed {
   title: string | null;
+  kindName?: string | null;
   workspaceId: string | null;
   repeats?: { next: string | null };
 }
@@ -719,6 +724,7 @@ async function readLandings(
             id: entities.id,
             title: entities.title,
             workspaceId: entities.workspaceId,
+            kindName: profiles.displayName,
             // Two keys of the record's properties, never the whole payload.
             recurring: drizzleSql<
               boolean | null
@@ -728,6 +734,7 @@ async function readLandings(
             >`${entities.properties} ->> 'nextOccurrence'`,
           })
           .from(entities)
+          .leftJoin(profiles, eq(profiles.id, entities.profileId))
           .where(
             and(
               inArray(entities.id, entityIds),
@@ -780,6 +787,7 @@ async function readLandings(
         e.id,
         {
           title: e.title,
+          kindName: e.kindName,
           workspaceId: e.workspaceId,
           ...(e.recurring
             ? { repeats: { next: e.nextOccurrence ?? null } }
@@ -811,6 +819,7 @@ function landingOf(
     id: c.landing.id,
     title: found?.title ?? null,
     profileSlug: c.landing.profileSlug,
+    ...(found?.kindName ? { kindName: found.kindName } : {}),
     workspaceId: found?.workspaceId ?? null,
     ...(found ? {} : { gone: true as const }),
     ...(found?.repeats ? { repeats: found.repeats } : {}),

@@ -272,11 +272,15 @@ function makePublicId(): string {
  * roster: true for any user that is NOT some app's `agent_user_id`. An app
  * agent is shown only as its app (Connected), never as an agent.
  *
- * Pass the users-id column of the query's own `users` reference (in a
- * relational `findMany`, the callback's aliased column).
+ * Pass the users-id column of the query's own `users` reference.
+ *
+ * The `apps` column is written by NAME, not as a column object: a relational
+ * `findMany` gives every column object of its `where` the alias of its own
+ * table, so `apps.agentUserId` became a column that table does not have and
+ * the whole read failed.
  */
 export function notAnAppAgent(userIdColumn: AnyPgColumn) {
-  return sql`NOT EXISTS (SELECT 1 FROM ${apps} WHERE ${apps.agentUserId} = ${userIdColumn})`;
+  return sql`NOT EXISTS (SELECT 1 FROM ${apps} WHERE ${apps}.${sql.identifier(apps.agentUserId.name)} = ${userIdColumn})`;
 }
 
 export class AppRepository {

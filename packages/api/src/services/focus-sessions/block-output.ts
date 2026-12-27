@@ -64,6 +64,7 @@ import {
   type SlotRef,
 } from "./slot-keys.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
+import { askRevised } from "./ask-version.js";
 import { reconcileOwedSince } from "./update-session.js";
 import {
   derivedResolvesWhenNote,
@@ -187,10 +188,14 @@ export interface UnblockExpectedOutputParams {
   sessionId: string;
   userId: string;
   expectedLabel: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }
 
 export type BlockExpectedOutputResult =
   | { status: "not_found" }
+  /** Unblock only: the question was revised after the person saw it. */
+  | { status: "ask_revised" }
   /** No declared slot carries that label. */
   | { status: "unknown_label" }
   /** The slot is already satisfied — handing a delivered thing over is a no-op. */
@@ -702,12 +707,23 @@ export async function unblockExpectedOutput(
   const { slot } = loaded;
   const slotRef = slotRefAt(loaded.outputs, loaded.outputs.indexOf(slot));
 
-  const locked: { before?: ExpectedOutput } = {};
+  const locked: { before?: ExpectedOutput; revised?: boolean } = {};
   const stamped = await updateExpectedOutputsLocked(
     params.sessionId,
     (current) => {
       locked.before = current[findSlotIndex(current, slotRef)];
-      return stampUnblocked(current, slotRef);
+      if (askRevised(locked.before, params.askVersion)) {
+        locked.revised = true;
+        return null;
+      }
+      const at = findSlotIndex(current, slotRef);
+      const next = stampUnblocked(current, slotRef);
+      // The receipt the room projector stamps the slot's cards from.
+      return locked.before?.owner === "human"
+        ? next.map((o, i) =>
+            i === at ? { ...o, handedBackAt: new Date().toISOString() } : o
+          )
+        : next;
     },
     {
       actor: workUnitActorOf(params.userId, null),
@@ -715,7 +731,12 @@ export async function unblockExpectedOutput(
       ...(opts.owe ? { owe: (tx) => opts.owe!(tx, locked.before) } : {}),
     }
   );
+  if (locked.revised) return { status: "ask_revised" };
   if (!stamped) return { status: "not_found" };
+  // Converged now, as the answer and attest doors do: the room's card and a
+  // thread at the passage read "handed back" when this returns.
+  const { projectRoomAsksNow } = await import("./room-projector.js");
+  await projectRoomAsksNow(params.sessionId);
 
   return {
     status: "unblocked",

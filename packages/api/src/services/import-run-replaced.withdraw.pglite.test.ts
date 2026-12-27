@@ -1,7 +1,9 @@
 /**
  * The withdraw door settles an import's run (finding 9ac8772b, live 18 Dec):
  * an edited re-run withdrew run 02d41d41's proposal as superseded, and the
- * run stayed `active` and "working" with nothing to review.
+ * run stayed `active` and "working" with nothing to review. And only an
+ * import's own run (finding 4ae61a6e): an assistant that took back a request
+ * it had filed in a playbook's run closed that whole run at its first step.
  *
  * Real: `withdrawOwnProposal` (the ONE withdraw door) → the proposal's
  * transition (PGlite) → `settleImportRunOfEndedProposal` with its real reads
@@ -68,12 +70,17 @@ beforeAll(async () => {
 
 beforeEach(() => h.close.mockClear());
 
-/** A run session of the owner. */
-async function run(): Promise<string> {
+/** What `ensureIntakeSession` writes on the room it opens for an import. */
+const IMPORT_ROOM = {
+  intake: { door: "import", mintedAt: "2026-12-18T10:00:00.000Z" },
+};
+
+/** A session of the owner: by default a run an import opened for itself. */
+async function run(metadata: object = IMPORT_ROOM): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into focus_sessions (id, user_id, goal, status, metadata) values ($1, $2, 'Import', 'active', '{}'::jsonb)`,
-    [id, OWNER]
+    `insert into focus_sessions (id, user_id, goal, status, metadata) values ($1, $2, 'A run', 'active', $3::jsonb)`,
+    [id, OWNER, JSON.stringify(metadata)]
   );
   return id;
 }
@@ -143,6 +150,42 @@ describe("the withdraw door settles an import's run", () => {
       summary: expect.stringContaining("Import withdrawn"),
     });
     expect(await replacedByOf(r)).toBeNull();
+  });
+
+  it("the room a capture opened for itself closes too", async () => {
+    const r = await run({ intake: { door: "capture" } });
+    await withdrawOwnProposal({ userId: OWNER }, await proposal(r), {
+      reason: "author",
+    });
+    expect(h.close).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a playbook's run", { source: "playbook" }],
+    [
+      "a session that only remembers a question about a capture",
+      { intake: { clarification: { round: 1 } } },
+    ],
+  ])(
+    "%s goes on when a request filed in it is taken back",
+    async (_what, metadata) => {
+      const r = await run(metadata);
+      await withdrawOwnProposal({ userId: OWNER }, await proposal(r), {
+        reason: "author",
+      });
+      expect(h.close).not.toHaveBeenCalled();
+    }
+  );
+
+  it("a playbook's run goes on when a request filed in it is replaced from another run", async () => {
+    const working = await run({ source: "playbook" });
+    const newP = await proposal(await run());
+    await withdrawOwnProposal({ userId: OWNER }, await proposal(working), {
+      reason: "superseded",
+      supersededBy: newP,
+    });
+    expect(h.close).not.toHaveBeenCalled();
+    expect(await replacedByOf(working)).toBeNull();
   });
 
   it("a withdrawn proposal that is not an import leaves its session alone", async () => {

@@ -11,8 +11,9 @@
  * CP's invite row stayed pending forever. Both now call this.
  *
  * Kept from the access rules it must not bend (console-security #72): a pod
- * invite fans out over ORDINARY spaces only (`listPodInviteFanOutWorkspaceIds`,
- * never a system space such as pod-admin), and `pod_members` records the
+ * invite seats the person in the spaces open to the pod only
+ * (`listPodInviteSpaces`: never a members-only space, never a system space such
+ * as pod-admin), and `pod_members` records the
  * person as a plain member whatever the invite's role.
  *
  * A PROJECT invite (0529: a record shared with a person by email, written only
@@ -23,6 +24,9 @@
  * existing membership of any role is kept as it is (an invite never demotes
  * or promotes). A project invite is pod-local: the CP is told nothing of it
  * (it only emailed the link).
+ *
+ * An invite of any OTHER type (written by a newer version, read after a
+ * rollback) is refused and stays unspent: it is never taken for a pod invite.
  *
  * One exception, by design: an OWNERSHIP invite ("Change the owner", a pod
  * invite whose role is `owner`; only the pod's owner makes one with
@@ -43,7 +47,7 @@ import {
   WorkspaceMemberRepository,
   ensureTeamPersonForMember,
   recordInviteAcceptance,
-  listPodInviteFanOutWorkspaceIds,
+  listPodInviteSpaces,
   ProjectMemberRepository,
   projectMembers,
   projects,
@@ -69,6 +73,7 @@ import {
   notifyCpInviteLifecycle,
   type CpOwnershipChange,
 } from "./helpers.js";
+import { unknownInviteTypeError } from "./invite-type.js";
 
 type InviteRow = typeof invites.$inferSelect;
 type MemberRole = "owner" | "editor" | "viewer";
@@ -78,7 +83,10 @@ export type InviteAccepted =
   | {
       status: "accepted";
       type: "pod";
+      /** The seats this accept made (one already held is not counted). */
       workspacesJoined: number;
+      /** The spaces open to the pod, which the person is now in. */
+      spaces?: Array<{ id: string; name: string }>;
       /** An ownership invite: the person now owns the pod. */
       becameOwner?: true;
     }
@@ -177,10 +185,11 @@ export async function acceptInviteFor(
     };
   } else if (invite.type === "project") {
     accepted = await seatProjectGuest(invite, user.id);
-  } else {
+  } else if (invite.type === "pod") {
     // Pod invite: durable pod membership (always a plain member), then the
-    // ordinary spaces only — a system space (pod-admin) is never fanned into,
-    // so an invite's role can never become pod admin. A person removed before
+    // spaces open to the pod only — a members-only space is entered by its own
+    // invite, and a system space (pod-admin) never, so an invite's role can
+    // never become pod admin. A person removed before
     // (`removed_at`, 0357) is let back in by this invite: the row is revived,
     // its role and history kept.
     await db
@@ -199,13 +208,18 @@ export async function acceptInviteFor(
       );
     // `db` named on purpose: the helpers default to the database package's
     // own client, and the accept reads and writes through ONE connection.
-    const fanOutIds = await listPodInviteFanOutWorkspaceIds(db);
-    for (const workspaceId of fanOutIds) await joinSpace(workspaceId);
+    const spaces = await listPodInviteSpaces(db);
+    let seated = 0;
+    for (const space of spaces) if (await joinSpace(space.id)) seated += 1;
     accepted = {
       status: "accepted",
       type: "pod",
-      workspacesJoined: fanOutIds.length,
+      workspacesJoined: seated,
+      spaces,
     };
+  } else {
+    // Nothing is written before this line: the invite stays as it was.
+    throw unknownInviteTypeError();
   }
 
   await recordInviteAcceptance(invite, user.id, db);

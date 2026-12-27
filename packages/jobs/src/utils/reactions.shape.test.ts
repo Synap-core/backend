@@ -1,5 +1,5 @@
 /**
- * The rule SHAPE the hand-wired reactors convert into (W1 S1), pure:
+ * The rule SHAPE the hand-wired reactors convert into, pure:
  *   - a move rule may hear ANY subject's move (`subjectType: "*"`), in the
  *     matcher, in the reactor's queue gate for a declared source, and nowhere
  *     wider (its other filters still apply);

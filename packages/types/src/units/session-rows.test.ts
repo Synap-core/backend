@@ -63,4 +63,36 @@ describe("criterionRows", () => {
       },
     ]);
   });
+
+  it("says which checks the AI could not grade, and why; a verdict wins", () => {
+    const rows = (
+      more: { noService?: true; noOtherJudge?: true; stopped?: true } = {},
+      kind = "judge"
+    ) =>
+      criterionRows(
+        [
+          { key: "a", statement: "A", check: { kind } },
+          { key: "b", statement: "B", check: { kind } },
+        ],
+        [{ criterionKey: "b", verdict: "pass" }],
+        {
+          heldGrade: {
+            keys: ["a", "b"],
+            reason: "down",
+            since: "2026-12-25T00:00:00Z",
+            at: "2026-12-25T00:00:00Z",
+            ...more,
+          },
+        }
+      ).map((r) => r.held);
+    expect(rows()).toEqual(["ai", undefined]);
+    expect(rows({ noOtherJudge: true })).toEqual(["no_other_judge", undefined]);
+    // The check was replaced by another kind: it waits for no AI.
+    expect(rows({}, "capability")).toEqual([undefined, undefined]);
+    expect(rows({ noService: true })).toEqual(["no_service", undefined]);
+    expect(rows({ noService: true, stopped: true })).toEqual([
+      "stopped",
+      undefined,
+    ]);
+  });
 });

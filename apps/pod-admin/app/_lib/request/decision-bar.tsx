@@ -97,8 +97,14 @@ export function DecisionBar({
   quietReceipt = false,
   hunks = null,
   verbs = null,
+  rejectOnly = false,
 }: {
   proposal: ProposalReviewData;
+  /**
+   * The page cannot draw the change: Reject alone, never an Approve (nor an
+   * "always") over what nobody can read.
+   */
+  rejectOnly?: boolean;
   /**
    * The request names its own two verbs (a document release asks "Release"
    * / "Not now"): the same approve and the same Refuse, worded for it.
@@ -227,6 +233,13 @@ export function DecisionBar({
       onPress={() => setStep("rejecting")}
     />
   );
+  if (rejectOnly) {
+    return (
+      <div data-decision-reject-only="" className="flex">
+        {rejectButton}
+      </div>
+    );
+  }
   /* The twin verbs approve in one press each, with no confirm step: there
      "Can't be undone" stays a mark beside Reject. The plain Approve says it
      on its first press instead (`ApproveConfirm`). */

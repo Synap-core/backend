@@ -1,5 +1,5 @@
 /**
- * The reactors converted into built-in rules by W1 S4, each through the REAL
+ * The notice and access built-in rules, each through the REAL
  * door, the event outbox, the real reactions reactor and the real job
  * (`handleReactions`), on one PGlite: the effect happens ONCE however often
  * the job is delivered.
@@ -350,6 +350,54 @@ describe("converted reactors: one outcome, however often delivered", () => {
     await atTheCap(job);
     expect((await handleReactions(job)).applied).toBeGreaterThanOrEqual(1);
     expect(await appliedBy("builtin:answer-rechecks-what-it-named")).toBe(1);
+  });
+
+  it("answer: the person's own check it named brings ONE card, its asker's", async () => {
+    const id = await session("Decide", [
+      {
+        kind: "document",
+        label: "Pursue it?",
+        owner: "human",
+        owedSince: "2026-12-01T00:00:00.000Z",
+        askedBy: AGENT,
+        unblocksTarget: { criterion: "chosen" },
+      },
+    ]);
+    await q(`update focus_sessions set criteria = $2::jsonb where id = $1`, [
+      id,
+      JSON.stringify([
+        { key: "chosen", statement: "They chose.", check: { kind: "human" } },
+      ]),
+    ]);
+    await answerExpectedOutput({
+      sessionId: id,
+      userId: OWNER,
+      expectedLabel: "Pursue it?",
+      text: "Pursue it",
+      messageId: null,
+    });
+    const cards = async () =>
+      (
+        await q<{ o: Array<Record<string, unknown>> }>(
+          `select expected_outputs as o from focus_sessions where id = $1`,
+          [id]
+        )
+      ).rows[0]!.o.filter((s) => s.kind === "criterion");
+    const job = await jobOf(
+      "focus_session.slot_answered.completed",
+      `focus_session:${id}`
+    );
+    // Who asked rides on the stored fact, and only the rule files the card.
+    expect(await cards()).toEqual([]);
+    await handleReactions(job);
+    await handleReactions(job);
+    expect(await cards()).toEqual([
+      expect.objectContaining({
+        criterionKey: "chosen",
+        owner: "human",
+        askedBy: AGENT,
+      }),
+    ]);
   });
 
   it("unblock: a close tells the session that waited on it, once", async () => {

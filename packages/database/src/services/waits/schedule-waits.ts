@@ -1,5 +1,5 @@
 /**
- * A cron automation's next slot is a Wait (W1-S5b, R3 "time as events"):
+ * A cron automation's next slot is a Wait (R3 "time as events"):
  * origin `schedule`, subject the automation, until the slot, then `run_flow`.
  * Its firing is a `wait.fired` fact on the log, on time, and runs through the
  * same claim the minute poll takes, so the two start one run. Doors that move

@@ -57,6 +57,7 @@ import {
   sharedRecordHref,
   type SharedRecord,
   inviteLine,
+  inviteSpacesLine,
   inviteTitle,
   isOwnershipSubject,
   joinedHeadline,
@@ -614,6 +615,9 @@ async function settle(
 const JOIN_UNREACHABLE =
   "We could not reach this pod's sign-in. Check your connection and try again.";
 
+/** Why joining asks for a name: without one the person is only "Member". */
+const NAME_WHY = "Your colleagues see this name.";
+
 function PasskeyPanel({
   token,
   inviteEmail,
@@ -639,7 +643,7 @@ function PasskeyPanel({
         {
           token,
           email: inviteEmail,
-          ...(name.trim() ? { name: name.trim() } : {}),
+          name: name.trim(),
           returnTo: joinReturnTo(token, "passkey"),
           placement,
         },
@@ -671,12 +675,14 @@ function PasskeyPanel({
         classNames={{ input: "text-foreground/65" }}
       />
       <Input
-        label="Display name (optional)"
+        label="Your name"
         type="text"
         placeholder="Jane Smith"
         value={name}
         onValueChange={setName}
         autoComplete="name"
+        description={NAME_WHY}
+        isRequired
         size="sm"
         radius="md"
         variant="flat"
@@ -684,6 +690,7 @@ function PasskeyPanel({
       <PasskeyPlacementMenu
         button={{ color: "primary", radius: "md", size: "md" }}
         isLoading={submitting}
+        isDisabled={!name.trim()}
         onChoose={(placement) => void join(placement)}
       >
         {resolveSignInWayLabel("passkey", "action")}
@@ -815,7 +822,7 @@ function RegisterPanel({
           body: JSON.stringify({
             email: inviteEmail,
             password,
-            name: name.trim() || undefined,
+            name: name.trim(),
             inviteToken: token,
           }),
         });
@@ -858,12 +865,14 @@ function RegisterPanel({
         classNames={{ input: "text-foreground/65" }}
       />
       <Input
-        label="Display name (optional)"
+        label="Your name"
         type="text"
         placeholder="Jane Smith"
         value={name}
         onValueChange={setName}
         autoComplete="name"
+        description={NAME_WHY}
+        isRequired
         size="sm"
         radius="md"
         variant="flat"
@@ -886,7 +895,7 @@ function RegisterPanel({
         radius="md"
         size="md"
         isLoading={submitting}
-        isDisabled={password.length < MIN_PASSWORD}
+        isDisabled={!name.trim() || password.length < MIN_PASSWORD}
       >
         {submitting
           ? "Creating account…"
@@ -1082,6 +1091,7 @@ function Shell({
 function InviteHeader({ preview }: { preview: OpenInvite }) {
   const t = inviteT();
   const owning = isOwnershipSubject(preview);
+  const spaces = owning ? null : inviteSpacesLine(preview);
   return (
     <>
       <span
@@ -1102,6 +1112,11 @@ function InviteHeader({ preview }: { preview: OpenInvite }) {
               })
             : inviteLine(preview)}
         </p>
+        {spaces ? (
+          <p className="text-[13.5px] leading-relaxed text-foreground/65">
+            {spaces}
+          </p>
+        ) : null}
         <InviteExpiry expiresAt={preview.expiresAt} />
       </div>
     </>

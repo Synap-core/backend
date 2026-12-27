@@ -22,6 +22,8 @@ const h = vi.hoisted(() => {
     pending: [] as Array<Record<string, unknown>>,
     ran: [] as string[],
     layerTwoFails: null as string | null,
+    /** The account its capabilities wait for. */
+    needsAccount: null as string | null,
     /** What the real layer 2 would do on the way. */
     duringLayerTwo: null as null | (() => Promise<void>),
     /** Why the pod would refuse a move, by what is left behind. */
@@ -124,7 +126,18 @@ vi.mock("../package-apply-post-workspace.js", async (importOriginal) => ({
     h.layerTwo.push(input.body);
     await h.duringLayerTwo?.();
     if (h.layerTwoFails) throw new Error(h.layerTwoFails);
-    return {};
+    const waits = input.body.capabilities as
+      Array<{ templateKey: string }> | undefined;
+    return h.needsAccount && waits?.length
+      ? {
+          capabilities: waits.map((c) => ({
+            key: c.templateKey,
+            status: "error",
+            message: `Needs setup: connect ${h.needsAccount}.`,
+            needsSetup: true,
+          })),
+        }
+      : {};
   },
 }));
 vi.mock("../move-to-space.js", async (importOriginal) => {
@@ -272,6 +285,7 @@ beforeEach(async () => {
   h.pending = [];
   h.ran.length = 0;
   h.layerTwoFails = null;
+  h.needsAccount = null;
   h.refusesMove = null;
   await h.client!.exec(
     `delete from notifications; delete from profile_relations; delete from relation_defs; delete from space_access; delete from views; delete from playbook_automations; delete from automations; delete from playbooks; delete from profile_properties; delete from property_defs; delete from profiles; delete from workspace_members; delete from workspaces; delete from cp_catalog_cache; delete from users;`
@@ -1094,6 +1108,62 @@ describe("a space that may be newer than the catalog: a person chooses the catal
   });
 });
 
+/**
+ * Changing a kind's look by hand asks for the manage right of the space
+ * (`profiles.saveDashboard`). An update does not pass there: it makes no look,
+ * and a pod admin who may write in the space takes the rest of it, as its admin
+ * or as an editor, and nobody is left half way.
+ */
+describe("an update whose template has a look for a kind, by a pod admin seated in the space", () => {
+  const LOOK = "Sponsors at a glance";
+  it.each(["admin", "editor"])(
+    "as its %s: the rest lands, and no look is made",
+    async (role) => {
+      const pod = randomUUID();
+      await q(
+        `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin','{"systemSlug":"pod-admin"}'::jsonb)`,
+        [pod, EVE]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+        [randomUUID(), pod, EVE]
+      );
+      await q(
+        `update workspace_members set role = $1 where workspace_id = $2 and user_id = $3`,
+        [role, MINE, EVE]
+      );
+      publish({
+        ...IN_THE_SPACE,
+        views: [
+          ...IN_THE_SPACE.views,
+          {
+            name: LOOK,
+            type: "bento",
+            scopeProfileSlug: "sponsor",
+            blocks: [],
+          },
+        ],
+      });
+      const plan = await getPackageUpdatePlan("crm", { userId: EVE });
+      const shown = plan.spaces!.flatMap((s) =>
+        (s.choices ?? []).map((c) => c.id)
+      );
+      const said = await applyWholeUpdateAsPerson(
+        EVE,
+        (await listSpacePackages()).find((p) => p.slug === "crm")!,
+        {
+          expectedVersion: "h-2",
+          acceptItems: shown,
+          shownItems: shown,
+        } as never
+      );
+      expect(said).toMatchObject({ status: "applied" });
+      expect(await offered()).toBe(false);
+      expect((await mine()).views).toEqual(["All deals"]);
+    }
+  );
+});
+
 describe("an update that also reaches every space is answered in two halves", () => {
   const POD = randomUUID();
   beforeEach(async () => {
@@ -1342,6 +1412,77 @@ describe("an update that also reaches every space is answered in two halves", ()
     h.layerTwoFails = null;
     await accept();
     expect(await offered()).toBe(false);
+  });
+
+  describe("all of it lands but what waits for the owner's account", () => {
+    const WAITS = ['"Space of crm" waits for your setup'];
+    const waitsFor = async () =>
+      (await listSpacePackages()).find((p) => p.slug === "crm")!.setupIn?.[0]
+        ?.needs;
+    beforeEach(async () => {
+      h.needsAccount = "google";
+      await syncSpaceUpdateNotices();
+    });
+
+    it("both said yes: its owner is told what it waits for, and no admin is", async () => {
+      expect(await toldTo(ANN)).toEqual([
+        '"Space of crm" has an update waiting',
+      ]);
+      await accept();
+      expect(await toldTo(ANN)).toEqual([]);
+      expect((await answer("yes")).outcome).toBe("unfinished");
+      expect(await offered()).toBe(false);
+      expect(await waitsFor()).toEqual(["Google"]);
+      expect(await toldTo(ANN)).toEqual(WAITS);
+      expect(await toldTo(BOB)).toEqual([]);
+      const list = await listed();
+      expect(list.parts).toEqual([]);
+      expect(JSON.stringify(list)).not.toContain("Space of crm");
+      const plan = await getOwnSpaceUpdatePlan(as(ANN), at);
+      expect(plan.waitsForSetup).toEqual(["Google"]);
+      expect(plan.unfinished).toBeUndefined();
+
+      // Too early: still theirs, and still said.
+      await accept();
+      expect(await waitsFor()).toEqual(["Google"]);
+      expect(await toldTo(ANN)).toEqual(WAITS);
+
+      h.needsAccount = null;
+      await accept();
+      expect(await waitsFor()).toBeUndefined();
+      expect(await toldTo(ANN)).toEqual([]);
+    });
+
+    it("no admin was asked before: they are once its owner says it is there, and their yes finishes it", async () => {
+      await q(
+        `update workspaces set settings = jsonb_set(settings, '{template}', $2::jsonb) where id = $1`,
+        [
+          MINE,
+          JSON.stringify({
+            slug: "crm",
+            version: null,
+            pendingVersion: "h-2",
+            state: "partial",
+            needsSetup: ["capabilities:gmail: Needs setup: connect google."],
+            at: "2026-12-20T00:00:00.000Z",
+          }),
+        ]
+      );
+      await syncSpaceUpdateNotices();
+      expect(await toldTo(ANN)).toEqual(WAITS);
+      expect((await listed()).parts).toEqual([]);
+      expect(await toldTo(BOB)).toEqual([]);
+
+      h.needsAccount = null;
+      await accept();
+      expect((await listed()).parts).toHaveLength(1);
+      expect(await toldTo(BOB)).toEqual([
+        "Parts for the whole pod wait, from a private space",
+      ]);
+      expect(await answer("yes")).toEqual({ outcome: "added" });
+      expect(await waitsFor()).toBeUndefined();
+      expect([await toldTo(ANN), await toldTo(BOB)]).toEqual([[], []]);
+    });
   });
 });
 

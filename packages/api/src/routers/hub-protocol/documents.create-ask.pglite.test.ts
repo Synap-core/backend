@@ -126,7 +126,11 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { documents, documentVersions } from "@synap/database/schema";
+import {
+  documents,
+  documentVersions,
+  focusSessions,
+} from "@synap/database/schema";
 import { documentsRouter as hubDocumentsRouter } from "./documents.js";
 import { runWithGrant } from "@synap/database";
 import { auditLog } from "../../utils/audit-log.js";
@@ -207,7 +211,8 @@ const agent = (ctx: Record<string, unknown> = {}) => ({
 });
 
 beforeAll(async () => {
-  for (const t of [documents, documentVersions])
+  // The session is read for where the document is stored; none is seeded.
+  for (const t of [documents, documentVersions, focusSessions])
     await h.client!.exec(ddlFor(t as PgTable));
 });
 

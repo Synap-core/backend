@@ -16,6 +16,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx (§4.2)
  */
 
+import { unfitForRecord } from "../services/playbooks/record-state.js";
 import { trialRunInputSchema } from "../services/playbooks/trial-run.js";
 import { randomUUID } from "node:crypto";
 import { createLogger } from "@synap-core/core";
@@ -78,8 +79,11 @@ import {
   usableInSpaceWhere,
   withSpaceGrants,
   verifyPermission,
+  userVisibleWhere,
+  workspaces,
   type FlowDefinition,
 } from "@synap/database";
+import { spacesWithinRequestGrant } from "../utils/grant-spaces.js";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
   Playbook,
@@ -359,17 +363,69 @@ function assertGoalPlaceholdersDeclared(
 }
 
 /**
+ * Why a record the person reads cannot be used here, naming the space it is
+ * kept in and ONE next step, offered only when this person can take it:
+ * sharing a playbook and starting it there both ask to write that space, and
+ * sharing also the playbook's own (`assertMayPlace`); an archived space takes
+ * no start, so there only the reason is said. `null` when the person, or the
+ * key they ask with, may not read that space: then nothing is said about it.
+ */
+async function keptElsewhere(
+  database: Awaited<ReturnType<typeof getDb>>,
+  record: { title: string | null; workspaceId: string | null },
+  userId: string,
+  playbook: Pick<Playbook, "workspaceId"> | undefined
+): Promise<string | null> {
+  if (spacesWithinRequestGrant([record.workspaceId!]).length === 0) return null;
+  const [space] = await database
+    .select({
+      id: workspaces.id,
+      name: workspaces.name,
+      archivedAt: workspaces.archivedAt,
+    })
+    .from(workspaces)
+    .where(
+      and(
+        eq(workspaces.id, record.workspaceId!),
+        userVisibleWhere(workspaces.id, userId)
+      )
+    );
+  if (!space) return null;
+  const why = `${record.title?.trim() ? `"${record.title.trim()}"` : "This record"} is kept in the space "${space.name}", so it can’t be used in this space.`;
+  if (!playbook || space.archivedAt) return why;
+  const writes = (workspaceId: string) =>
+    assertWorkspaceWrite(database, userId, { workspaceId }).then(
+      () => true,
+      (err: unknown) => {
+        if (err instanceof TRPCError) return false;
+        throw err;
+      }
+    );
+  const home = playbook.workspaceId;
+  const mine = (await writes(space.id)) && (!home || (await writes(home)));
+  if (!home)
+    return mine
+      ? `${why} Start it in "${space.name}" instead.`
+      : `${why} Somebody who can edit in "${space.name}" can start it there.`;
+  return mine
+    ? `${why} Share the playbook with "${space.name}", then start it there.`
+    : `${why} Somebody who can edit in both spaces can share the playbook with "${space.name}" and start it there.`;
+}
+
+/**
  * Resolve a subject entity id to bind to a run/session: `subject_entity_id`
  * has no FK, so the id must name a record the person can read (the entity
  * read floor) that a run in this space can be about (`subjectReachInSpace`:
  * pod-wide, the space's own, or one it knows by role that everybody here
  * reads). Throws NOT_FOUND otherwise, or says why one they read is kept out.
+ * `playbook`: the one being started, so the refusal can say what to do next.
  */
 async function resolveVisibleSubjectId(
   database: Awaited<ReturnType<typeof getDb>>,
   subjectId: string | undefined,
   workspaceId: string | null,
-  ownerId: string
+  ownerId: string,
+  playbook?: Pick<Playbook, "workspaceId">
 ): Promise<string | undefined> {
   if (!subjectId) return undefined;
   const subj = await database.query.entities.findFirst({
@@ -395,6 +451,11 @@ async function resolveVisibleSubjectId(
       code: "FORBIDDEN",
       message: subjectKeptPrivate(subj.title),
     });
+  const kept =
+    subj?.workspaceId && subj.workspaceId !== workspaceId
+      ? await keptElsewhere(database, subj, ownerId, playbook)
+      : null;
+  if (kept) throw new TRPCError({ code: "FORBIDDEN", message: kept });
   throw new TRPCError({
     code: "NOT_FOUND",
     message:
@@ -1861,8 +1922,19 @@ export async function matchPlaybooks(
           .map((r) => r.id)
       : []
   );
+  // An OFFER for a record looks at its state, not its kind alone. The entity
+  // page's own strip stays the person's menu.
+  const unfit =
+    input.entityId && !forStrip
+      ? await unfitForRecord({
+          userId: ctx.userId,
+          entityId: input.entityId,
+          offered: rows as Playbook[],
+        })
+      : new Set<string>();
   const applicable = rows.filter((r) => {
     const row = r as Playbook;
+    if (unfit.has(row.id)) return false;
     // A playbook dedicated to one record is offered for that record only.
     const dedicated = dedicatedSubjectId(row.subjectProfile);
     if (dedicated && dedicated !== input.entityId?.toLowerCase()) return false;
@@ -3741,7 +3813,8 @@ export const playbooksRouter = router({
         database,
         input.subjectId,
         runWorkspaceId,
-        ctx.userId
+        ctx.userId,
+        playbook
       );
 
       // ONE LIVE RUN PER OBJECT (founder, 2026-11-16, decisions 1–4): a

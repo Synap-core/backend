@@ -20,25 +20,21 @@
  *    door's own floor (it refuses or drops an unseen subject), and reporting a
  *    "kind mismatch" for a row that is not there would be a false fact.
  *
- * ONE call site, in the `runPlaybook` spine (after the subject is resolved,
- * before a session is minted), so every door — tRPC `playbooks.run`, MCP
- * `synap_start_session` `launch: true`, the automation `playbook_run` step, the entity action
- * strip — is guarded by existing.
+ * TWO call sites, each before a session is minted: the `runPlaybook` spine
+ * (tRPC `playbooks.run`, MCP `synap_start_session` `launch: true`, the
+ * automation `playbook_run` step, the entity action strip) and the start door
+ * (`createFocusSession`), for a playbook that requires its record. One that
+ * can do without starts on any: its steps then leave that record alone
+ * (`offKind`, `@synap/jobs` `utils/session-process.ts`).
  */
 
 import { TRPCError } from "@trpc/server";
-import {
-  getDb,
-  entities,
-  profiles,
-  eq,
-  loadFacetSlugsBatch,
-} from "@synap/database";
+import { getDb, entities, eq, loadFacetSlugsBatch } from "@synap/database";
+import { entityKindSlugs } from "@synap/jobs/utils/entity-kinds.js";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
+import { listMemberWorkspaces } from "../../utils/workspace-membership.js";
 import { dedicatedSubjectId, subjectProfileSlug } from "./pinned-subject.js";
-
-/** Profile inheritance is shallow in practice; the walk is bounded anyway. */
-const MAX_ANCESTOR_DEPTH = 8;
 
 export const SUBJECT_KIND_MISMATCH = "SUBJECT_KIND_MISMATCH" as const;
 
@@ -67,10 +63,14 @@ export class SubjectKindMismatchError extends TRPCError {
     expected: string;
     actual: string[];
     subjectId: string;
+    /** Said instead of the person's words: to an agent, how to go on. */
+    message?: string;
   }) {
     super({
       code: "BAD_REQUEST",
-      message: subjectKindMismatchMessage(input.expected, input.actual),
+      message:
+        input.message ??
+        subjectKindMismatchMessage(input.expected, input.actual),
     });
     this.name = "SubjectKindMismatchError";
     this.expected = input.expected;
@@ -81,13 +81,14 @@ export class SubjectKindMismatchError extends TRPCError {
 
 /**
  * Every slug the entity counts as: its kind, the kind's ancestors, and its live
- * facet roles visible to `userId` in `workspaceId`. `null` when the entity does
- * not exist (see the header — not judged here).
+ * facet roles visible to `userId` in `workspaceId` (left out: in any space this
+ * caller reads). `null` when the entity does not exist (see the header — not
+ * judged here).
  */
 export async function subjectKindSlugs(input: {
   subjectId: string;
   userId: string;
-  workspaceId: string | null;
+  workspaceId?: string | null;
 }): Promise<string[] | null> {
   const db = await getDb();
   const [entity] = await db
@@ -97,31 +98,20 @@ export async function subjectKindSlugs(input: {
     .limit(1);
   if (!entity) return null;
 
-  const slugs: string[] = [];
+  const slugs = await entityKindSlugs(db, entity);
   const push = (s: string | null | undefined) => {
     if (s && !slugs.includes(s)) slugs.push(s);
   };
-  push(entity.type);
-
-  // The kind's ancestors — "webinar" extends "event" runs an event playbook.
-  let profileId = entity.profileId ?? null;
-  for (let depth = 0; profileId && depth < MAX_ANCESTOR_DEPTH; depth++) {
-    const [p] = await db
-      .select({
-        slug: profiles.slug,
-        parentProfileId: profiles.parentProfileId,
-      })
-      .from(profiles)
-      .where(eq(profiles.id, profileId))
-      .limit(1);
-    if (!p) break;
-    push(p.slug);
-    profileId = p.parentProfileId ?? null;
-  }
 
   const facets = await loadFacetSlugsBatch(db, [input.subjectId], {
     userId: input.userId,
-    workspaceId: input.workspaceId,
+    ...(input.workspaceId === undefined
+      ? {
+          allowedWorkspaceIds: spacesWithinRequestGrant(
+            (await listMemberWorkspaces(input.userId)).map((w) => w.id)
+          ),
+        }
+      : { workspaceId: input.workspaceId }),
   });
   for (const s of facets.get(input.subjectId) ?? []) push(s);
   return slugs;
@@ -136,7 +126,8 @@ export async function assertRunSubjectMatchesPlaybook(input: {
   subjectId: string | null | undefined;
   subjectProfile: unknown;
   userId: string;
-  workspaceId: string | null;
+  /** Where its roles are read; left out: in any space this caller reads. */
+  workspaceId?: string | null;
 }): Promise<void> {
   const subjectId =
     typeof input.subjectId === "string" ? input.subjectId.trim() : "";

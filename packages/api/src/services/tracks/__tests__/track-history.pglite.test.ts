@@ -150,7 +150,10 @@ vi.mock("../../focus-sessions/block-guidelines.js", async (orig) => ({
 }));
 
 import type { PgTable } from "drizzle-orm/pg-core";
-import { pgliteSchemaDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  pgliteRecordRuleDdl,
+  pgliteSchemaDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import {
   events,
   focusSessions,
@@ -240,11 +243,18 @@ beforeAll(async () => {
       trackParticipants,
     ] as unknown as PgTable[])
   );
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   await q(
     `insert into users (id, email, name, user_type, agent_metadata) values
       ($1, 'ana@example.test', 'Ana', 'human', null),
       ($2, 'agent@example.test', null, 'agent', '{"agentType":"Claude Code"}'::jsonb)`,
     [USER, AGENT]
+  );
+  // A pod-wide row is read by a person with a seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
   );
   await h.client!.exec(`
     create table project_tracks (

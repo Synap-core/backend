@@ -46,6 +46,9 @@ export * from "./action.js";
 export * from "./duplicate-check.js";
 // How a review card reads that answer: the twins, the approve verbs (B2).
 export * from "./duplicate-review.js";
+// A new project that is the twin of a space (or the other way round): what the
+// pod answers the person who looks, and its sentence.
+export * from "./place-double.js";
 // The required-link check's answer (a template's `entityLinks[].required`),
 // persisted on the proposal like `duplicateCheck` + its accessor and sentences.
 export * from "./required-links.js";
@@ -398,7 +401,11 @@ export type ProposalFieldDrift = "unchanged" | "changed_since" | "unknown";
  * two can never contradict each other.
  */
 export interface ProposalRemoval {
-  /** The removed object's display name, when resolved. */
+  /**
+   * The removed object's name as it is now, read for this viewer. Absent when
+   * it cannot be read, or when the request does not delete its own target:
+   * nobody should approve it from this card.
+   */
   name?: string;
   /** Object-kind token: the entity's profile slug, else the target type. */
   kind: string;
@@ -612,6 +619,8 @@ export interface ProposalReviewGraph {
     sessionRef?: string;
     sessionId?: string;
     expectedLabel?: string;
+    /** Where it goes and who reads it (`planDocumentHomeLine`). */
+    storedIn?: string;
   }>;
   /**
    * EVERY session↔session edge — a session's `parentRef` / `blockedByRefs` and
@@ -1052,6 +1061,13 @@ export interface CompositeCreateEntityOp {
    * approve path unchanged). entities.create validates membership.
    */
   targetWorkspaceId?: string;
+  /**
+   * The space a POD-WIDE record is filed FOR (`home_workspace_id`), passed to
+   * entities.create as `homeWorkspaceId`. Never pins: the row still lands
+   * pod-wide, and only when this op creates it (a linked existing entity keeps
+   * its own home).
+   */
+  homeWorkspaceId?: string;
   title?: string;
   description?: string;
   properties?: Record<string, unknown>;
@@ -1567,6 +1583,31 @@ export interface CompositeCreateDocumentOp {
   sessionId?: string;
   /** The declared output slot of that session this document claims (as `synap_create_document`). */
   expectedLabel?: string;
+  /**
+   * Where an agent's document of a named session goes when the plan names no
+   * space. Set by the pod at propose/revise time, shown on the card, and what
+   * the approval applies.
+   */
+  home?: PlanDocumentHome;
+}
+
+/** The space a plan's document goes to; none = the person alone reads it. */
+export interface PlanDocumentHome {
+  workspaceId: string | null;
+  /** The space's name, and whether everyone on the pod reads what it holds. */
+  space?: string;
+  openToPod?: boolean;
+}
+
+/** Where a plan's document goes and who reads it, as the reviewer sees it. */
+export function planDocumentHomeLine(
+  home: PlanDocumentHome | undefined
+): string | null {
+  if (!home) return null;
+  if (!home.workspaceId || !home.space) return "Kept for you alone";
+  return `${home.space}: everyone ${
+    home.openToPod ? "on this pod" : "in that space"
+  } can read it`;
 }
 
 /** The pod's evidence verdict on a `create_project` step, stamped at propose/revise time. */
@@ -1627,6 +1668,15 @@ export interface CompositeCreateTrackOp {
   /** A goal lives in a project: a `create_project` ref or a real id. */
   projectRef?: string;
   projectId?: string;
+  /** A goal template, and the answers to its params: filled in at filing. */
+  playbookId?: string;
+  params?: Record<string, unknown>;
+  /** Server-stamped with `playbookId`: the goal's id, which its checks name. */
+  id?: string;
+  /** Server-stamped with `playbookId`: the template as it was then. */
+  goalOrigin?: Record<string, unknown>;
+  uncertainty?: string;
+  dropConditions?: string[];
   direction?: string;
   kpi?: Record<string, unknown>;
   criteria?: Array<Record<string, unknown>>;

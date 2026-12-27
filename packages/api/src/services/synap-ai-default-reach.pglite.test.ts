@@ -59,8 +59,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     ensureTeamPersonForMember: async () => undefined,
     recordInviteAcceptance: (invite: unknown, userId: string) =>
       call(actual.recordInviteAcceptance, invite, userId, h.db),
-    listPodInviteFanOutWorkspaceIds: () =>
-      call(actual.listPodInviteFanOutWorkspaceIds, h.db),
   };
 });
 
@@ -176,7 +174,7 @@ beforeAll(async () => {
   }
   await addHuman(OWNER);
   await q(
-    `insert into workspaces (id, name, owner_id) values ($1, 'Brand', $2)`,
+    `insert into workspaces (id, name, owner_id, settings) values ($1, 'Brand', $2, '{"workspaceVisibility":"pod_visible"}'::jsonb)`,
     [BRAND, OWNER]
   );
   await q(

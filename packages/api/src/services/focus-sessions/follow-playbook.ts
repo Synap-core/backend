@@ -53,6 +53,8 @@
  * the attach rather than performing it and filing a note about it.
  */
 
+import type { FittingStart } from "./fitting-start.js";
+import { START_STANDING_META_KEY } from "./session-metadata.js";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -225,6 +227,12 @@ export interface FollowPlaybookParams {
    * valid keys listed — never silently ignored, never mapped to stage 1.
    */
   followStageKey?: string | null;
+  /**
+   * SERVER ONLY (a bind on facts at the start): `followStageKey` is the step
+   * the record has reached, and nothing of the steps behind is owed
+   * (`fitting-start.ts`). No request input reaches it.
+   */
+  fitting?: FittingStart | null;
   /**
    * Answers to the playbook's declared params. Until this existed the door
    * could not accept them AT ALL — a live session could be made a run of a
@@ -582,9 +590,10 @@ export async function followPlaybook(
       collectPlaybookCriteria(playbook)
     );
     if (overflowLocked) throw new CriteriaOverflowError(overflowLocked);
+    const methodCriteria = collectPlaybookCriteria(playbook);
     const nextCriteria: SessionCriterion[] = mergeCriteria(
       currentCriteria,
-      collectPlaybookCriteria(playbook)
+      params.fitting?.criteria(methodCriteria) ?? methodCriteria
     );
 
     const currentOutputs: ExpectedOutput[] = Array.isArray(
@@ -609,8 +618,12 @@ export async function followPlaybook(
           PARAM_SLOT_CIRCUMSTANCE.followed,
           fill.inferred
         );
-    const playbookAdded = sanitizeDeclaredOutputs(
-      playbookSlotsMissingFrom(playbook, currentOutputs)
+    const owed = (list: ExpectedOutput[]) =>
+      params.fitting?.outputs(list) ?? list;
+    const playbookAdded = owed(
+      sanitizeDeclaredOutputs(
+        playbookSlotsMissingFrom(playbook, currentOutputs)
+      )
     );
     // STAGE SLOTS (db6a5e17): the work is IN a stage (named now, or one of
     // this playbook's it already held), so it owes what every stage up to it
@@ -623,10 +636,12 @@ export async function followPlaybook(
       (locked?.currentStage && validKeys.includes(locked.currentStage)
         ? locked.currentStage
         : null);
-    const stageAdded = stageSlotsThrough(playbook.stages, inStage, [
-      ...currentOutputs,
-      ...playbookAdded,
-    ]);
+    const stageAdded = owed(
+      stageSlotsThrough(playbook.stages, inStage, [
+        ...currentOutputs,
+        ...playbookAdded,
+      ])
+    );
     // Deduped by label like the playbook's own slots, so following twice does
     // not file the same question again.
     const newParamSlots = paramSlots.filter(
@@ -701,6 +716,9 @@ export async function followPlaybook(
           {
             [FOLLOWED_AT_METADATA_KEY]: followedAt,
             [FOLLOWED_VIA_METADATA_KEY]: FOLLOWED_VIA_ATTACH,
+            ...(params.fitting
+              ? { [START_STANDING_META_KEY]: params.fitting.say }
+              : {}),
             // MERGED over what the row already carried, never replacing it:
             // a session that was started with some answers and later follows
             // the playbook keeps them. Read out of the LOCKED row inside the

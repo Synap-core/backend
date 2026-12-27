@@ -38,16 +38,21 @@ export function rowViewOf(read: ConnectionsRead): ConnectionRowView {
 /**
  * Add a source, on this service, coming back to this page. `return` is a path
  * this console serves; anything else is dropped. A service the marks do not
- * know opens the plain list of tools.
+ * know opens the plain list of tools. `add` (default) asks for ANOTHER account;
+ * `replaces` is a reconnect of that one broker connection instead.
  */
 export function addAnotherHref(input: {
   service: string | null;
   returnTo: string | null;
+  add?: boolean;
+  replaces?: string | null;
 }): string {
   const q = new URLSearchParams();
   if (input.service) {
     q.set("step", "service");
     q.set("service", input.service);
+    if (input.replaces) q.set("replaces", input.replaces);
+    else if (input.add !== false) q.set("add", "1");
   }
   if (input.returnTo && /^\/(?!\/)/.test(input.returnTo)) {
     q.set("return", input.returnTo);

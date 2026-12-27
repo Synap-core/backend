@@ -193,7 +193,9 @@ import { proposalExecRegistry } from "../../../routers/proposals/execution-regis
 import { withAgentOutputsLanding } from "../../../routers/proposals/session-before.js";
 import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
 import { answerExpectedOutput } from "../answer-slot.js";
-import { retireSatisfiedProposalsReactor } from "../../proposals/retire-satisfied-reactor.js";
+import { retireMootReactionEffect } from "../../reactions/retire-moot-effect.js";
+import { BUILT_IN_REACTIONS } from "@synap/jobs/utils/reactions.js";
+import { MOOT_SLOT_PROPOSALS_REACTION_ID } from "@synap/jobs/utils/reactions/built-ins/proposals.js";
 import { fileEntitiesGoverned } from "../../projects/file-entities.js";
 import { ownWorkOrganiseForFiling } from "../../governance/own-organise.js";
 import { updateEntities } from "../../entities/update-entities.js";
@@ -2473,7 +2475,10 @@ describe("M9: a withdrawal request ends with the step it names", () => {
     expect(row.status).toBe("pending");
     return row;
   }
-  /** Deliver every owed slot move to the reactor; how many there were. */
+  /**
+   * Deliver every owed slot move to the retire rule (the slot
+   * rule), as the reactions job hands it a move; how many there were.
+   */
   async function deliverSlotMoves(sessionId: string): Promise<number> {
     const { rows } = await q<{ transition: Record<string, unknown> }>(
       `select transition from lifecycle_transition_outbox
@@ -2481,17 +2486,18 @@ describe("M9: a withdrawal request ends with the step it names", () => {
           and transition ->> 'subjectId' like $1`,
       [`${sessionId}/%`]
     );
+    const MOOT_RULE = BUILT_IN_REACTIONS.find(
+      (r) => r.id === MOOT_SLOT_PROPOSALS_REACTION_ID
+    )!;
     for (const { transition } of rows) {
-      await retireSatisfiedProposalsReactor.handler(
-        {
-          subjectType: "slot",
-          action: "transition",
-          subjectId: transition.subjectId,
-          userId: USER,
-          data: transition,
-        } as never,
-        {} as never
-      );
+      const t = transition as never;
+      for (const w of await retireMootReactionEffect.plan(t, MOOT_RULE)) {
+        await retireMootReactionEffect.apply(w, {
+          transition: t,
+          reaction: MOOT_RULE,
+          cause: {} as never,
+        });
+      }
     }
     return rows.length;
   }

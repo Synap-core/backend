@@ -129,6 +129,22 @@ describe("entry-key MCP instructions", () => {
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(900);
   });
 
+  // A client that reads only this text never sees START_RULE
+  // (services/playbooks/start-rule.ts): its short line must say the same.
+  it.each(["entry", "full"] as const)(
+    "%s: a wish names the matcher, asked work starts, a question waits, a goal needs a yes",
+    (profile) => {
+      const line = liveInstructions(profile)
+        .split("\n")
+        .find((l) => l.includes("`match_playbooks`"))!;
+      expect(line).toMatch(/[Aa]sked for: start/);
+      expect(line).toMatch(/question[^.]*: name it, wait\./);
+      expect(line).toMatch(
+        /A goal \(TRACK\), project, (or )?what runs by itself: (one|a) yes first/
+      );
+    }
+  );
+
   it("legacy / builder keys keep today's reflexes; entry keys get the entry text", () => {
     expect(liveInstructions("full")).toBe(SYNAP_INSTRUCTIONS);
     expect(liveInstructions("entry")).toBe(ENTRY_REFLEX_PROSE);

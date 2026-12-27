@@ -59,6 +59,9 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
       findService((read.data?.services ?? []) as ServiceInput[], serviceKey),
     [read.data, serviceKey]
   );
+  // The cards draw the server's own rows: they say whose each one is.
+  const connections =
+    read.data?.services.find((s) => s.key === entry?.key)?.connections ?? [];
   if (read.isLoading) return <PageFallback />;
   const crumbs = [{ label: navWord("sources"), href: navHref("sources") }];
   if (read.isError) {
@@ -154,7 +157,7 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
         <ConnectionsRow
           read={{
             state: "ok",
-            connections: entry.connections,
+            connections,
             partial: (read.data?.unavailable.length ?? 0) > 0,
           }}
           service={

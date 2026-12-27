@@ -279,6 +279,15 @@ export const workerRegistry: WorkerMetadata[] = [
     category: "ai",
   },
   {
+    id: "page-preview",
+    name: "Page Preview",
+    description:
+      "After an html page is created or its content changes (trailing 30s debounce per document): renders the stored page in the pod's headless browser with no network and keeps a small JPEG with that content (documents.metadata.pagePreviews). A failed render is recorded on metadata.pagePreviewError and never blocks a save.",
+    triggers: ["document.create.completed", "document.update.completed"],
+    outputs: [],
+    category: "shared",
+  },
+  {
     id: "entity-media-copy",
     name: "Entity Media Copy",
     description:
@@ -295,6 +304,15 @@ export const workerRegistry: WorkerMetadata[] = [
     triggers: ["queue:ended-run-grade"],
     outputs: ["session_evaluations.insert"],
     category: "ai",
+  },
+  {
+    id: "goal-count",
+    name: "Goal Count After an Approval",
+    description:
+      "On-demand (enqueued when a person approves a proposal of a run filed in an open goal that has counted checks). About 30 seconds later the goal's counted checks are measured again, once for approvals in a row; a grade is written only when the answer changed, and the hourly sweep is the floor.",
+    triggers: ["queue:goal-count"],
+    outputs: ["session_evaluations.insert"],
+    category: "shared",
   },
 
   // ============================================================================

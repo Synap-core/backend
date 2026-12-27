@@ -1272,7 +1272,11 @@ function ReadyStep({
       <TruthLine
         tone={pending ? "stale" : "healthy"}
         headline={
-          pending ? summary.sentence : t("ready.installed", { name: pkg.name })
+          summary.waitsForSetup
+            ? t("ready.waits", { needs: summary.waitsForSetup.join(", ") })
+            : pending
+              ? summary.sentence
+              : t("ready.installed", { name: pkg.name })
         }
         why={null}
       />
@@ -1284,6 +1288,20 @@ function ReadyStep({
           >
             {t("ready.openSpace")}
           </Link>
+          {summary.waitsForSetup && (
+            <Link
+              href={`/marketplace/updates/${encodeURIComponent(pkg.slug)}`}
+              prefetch={false}
+              className={`w-fit ${QUIET_LINK}`}
+            >
+              {t("ready.finish")}
+            </Link>
+          )}
+          {summary.waitsForApproval && (
+            <Link href={navHref("review")} className={`w-fit ${QUIET_LINK}`}>
+              {t("ready.alsoApproval")}
+            </Link>
+          )}
           {firstSession && (
             <p className="text-[12.5px] text-foreground/70">
               {t("ready.firstSession", { title: firstSession.title })}

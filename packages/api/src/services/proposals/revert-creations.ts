@@ -25,6 +25,7 @@ import { auditLog } from "../../utils/audit-log.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { syncRelationToPropertyOnDelete } from "../../utils/property-relation-sync.js";
 import {
+  diffTargetKey,
   entityBodyChange,
   entityFieldApiName,
 } from "../../utils/entity-property-diff.js";
@@ -92,6 +93,7 @@ export function revertTargetsFromPlan(
       ...Object.keys(diff.after).map((key) => ({
         kind: "property" as const,
         entityId: diff.entityId,
+        ...(diff.facetId ? { facetId: diff.facetId } : {}),
         key,
         after: diff.after[key],
         before: diff.before[key],
@@ -101,6 +103,7 @@ export function revertTargetsFromPlan(
       ...(diff.absentAfter ?? []).map((key) => ({
         kind: "property" as const,
         entityId: diff.entityId,
+        ...(diff.facetId ? { facetId: diff.facetId } : {}),
         key,
         after: undefined,
         before: diff.before[key],
@@ -225,16 +228,18 @@ export function revertSkipView(skip: RevertSkip | DocumentEditSkip): {
 /** Fold retired targets back into record shape. */
 function undoneRecord(reverted: RevertTarget[]): CompleteMaterializedRecord {
   const diffs = new Map<string, EntityPropertyDiff>();
-  const diffFor = (entityId: string) => {
-    const existing = diffs.get(entityId);
+  const diffFor = (entityId: string, facetId?: string) => {
+    const target = diffTargetKey({ entityId, facetId });
+    const existing = diffs.get(target);
     if (existing) return existing;
     const fresh: EntityPropertyDiff = {
       entityId,
+      ...(facetId ? { facetId } : {}),
       before: {},
       after: {},
       absentBefore: [],
     };
-    diffs.set(entityId, fresh);
+    diffs.set(target, fresh);
     return fresh;
   };
   const record: Required<
@@ -299,7 +304,7 @@ function undoneRecord(reverted: RevertTarget[]): CompleteMaterializedRecord {
         record.ruleIds.push(target.id);
         break;
       case "property": {
-        const diff = diffFor(target.entityId);
+        const diff = diffFor(target.entityId, target.facetId);
         if (target.absentAfter) {
           diff.absentAfter = [...(diff.absentAfter ?? []), target.key];
           diff.before[target.key] = target.before;
@@ -613,9 +618,9 @@ function emitRevertEvents(args: {
     ];
     void recordDomainMutation({
       ...base,
-      subjectType: "entity",
+      subjectType: diff.facetId ? "entity_facet" : "entity",
       action: "update",
-      subjectId: diff.entityId,
+      subjectId: diff.facetId ?? diff.entityId,
       data: { changedKeys, ...reason },
       logData: reason,
     });

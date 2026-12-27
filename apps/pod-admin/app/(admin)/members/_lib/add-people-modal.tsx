@@ -22,6 +22,7 @@ import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { ResourceRowError } from "../../components/resource-row";
 import { personError } from "../../../_lib/person-error";
+import { podInviteSentence } from "./pod-invite-words";
 
 const ROLE_OPTIONS: Array<{
   key: "admin" | "editor" | "viewer";
@@ -31,7 +32,7 @@ const ROLE_OPTIONS: Array<{
   {
     key: "admin",
     label: "Admin",
-    hint: "Full access, can sign in to the Pod Console",
+    hint: "Full access in the spaces they join",
   },
   { key: "editor", label: "Editor", hint: "Can read and write content" },
   { key: "viewer", label: "Viewer", hint: "Read-only access" },
@@ -77,6 +78,10 @@ export function AddPeopleModal({
   const wsQuery = trpc.workspaces.adminListAll.useQuery(undefined, {
     enabled: isOpen && scope === "workspaces",
     staleTime: 60_000,
+  });
+
+  const openSpaces = trpc.workspaces.podInviteSpaces.useQuery(undefined, {
+    enabled: isOpen && scope === "pod",
   });
 
   useEffect(() => {
@@ -162,8 +167,11 @@ export function AddPeopleModal({
     onClose();
   }
 
+  // A pod invite waits until the form could say what it gives.
   const canSubmit =
-    !!email.trim() && !sending && (scope === "pod" || selectedWs.size > 0);
+    !!email.trim() &&
+    !sending &&
+    (scope === "pod" ? Boolean(openSpaces.data) : selectedWs.size > 0);
 
   return (
     <Modal
@@ -282,12 +290,20 @@ export function AddPeopleModal({
                     </button>
                   ))}
                 </div>
-                {scope === "pod" && (
-                  <p className="text-[11.5px] text-foreground/65">
-                    Person joins all existing workspaces. Admins can also sign
-                    in to the Pod Console.
-                  </p>
-                )}
+                {scope === "pod" ? (
+                  openSpaces.data ? (
+                    <p className="text-[11.5px] text-foreground/65">
+                      {podInviteSentence(openSpaces.data.map((s) => s.name))}
+                    </p>
+                  ) : openSpaces.isError ? (
+                    <ResourceRowError
+                      message="Couldn’t read which spaces are open to the pod."
+                      onRetry={() => void openSpaces.refetch()}
+                    />
+                  ) : (
+                    <div className="h-8 rounded-md bg-foreground/[0.04] shimmer-pulse" />
+                  )
+                ) : null}
               </div>
 
               {scope === "workspaces" && (

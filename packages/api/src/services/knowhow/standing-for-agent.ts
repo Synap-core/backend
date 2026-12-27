@@ -17,8 +17,11 @@
  * agent reads it too (`./agent-reach.ts`, K2 W2).
  *
  * What differs from a turn, on purpose:
- *   - personality: a connected agent wears its OWN default (`users.agent_role`)
- *     or none (ORCHESTRATOR DEFAULT, see `readTurnInputs`);
+ *   - personality (founder decision k2-persona-outside-hand, 25 Dec 2026):
+ *     outside a hand, a connected agent wears its OWN default
+ *     (`users.agent_role`) or none, never the space's. Its words are served
+ *     beside `text`, never inside it. A role handed with a piece of work wins
+ *     over it for that work;
  *   - every-turn skills (the space's, core DNA, the personality's) are NAMES
  *     and load refs, never bodies: the budget is the 2,000-token rules tier,
  *     not the 6,000-token block. A seeded `system/*` always-on row is left
@@ -74,6 +77,14 @@ export interface Standing {
   rules: Array<{ id: string; name: string; strength: RuleStrength }>;
   /** Rules whose words did NOT fit the tier (the IS names them skipped). */
   skipped: Array<{ id: string; name: string; why: "too-long" | "no-room" }>;
+  /**
+   * The agent's OWN default personality, with its words; null when it has
+   * none, or one its person can no longer wear (archived). HAND PRECEDENCE: a
+   * role handed with a piece of work (`handedToYou` on orient, the session
+   * roster) wins over this one for that work; this is how the agent works
+   * outside a hand. A failed read is null AND `unavailable: personality`.
+   */
+  personality: { slug: string; name: string; instructions: string } | null;
   /** Skills a turn carries every time: named, loaded on request. */
   everyTurnSkills: Array<{
     id: string;
@@ -176,6 +187,13 @@ export async function readStandingForAgent(input: {
     text: tiers.standingText,
     rules,
     skipped,
+    personality: inputs.personality
+      ? {
+          slug: inputs.personality.slug,
+          name: inputs.personality.name,
+          instructions: inputs.personality.instructions,
+        }
+      : null,
     everyTurnSkills,
     // Filled as the reads fail, in no fixed order.
     unavailable: [...inputs.unavailable].sort(),

@@ -4,7 +4,7 @@
  * A pod invite's accept used to add the invitee, with the invite's role (which
  * can be `admin`), to EVERY space, including the `pod-admin` system space where
  * admin means pod admin. Every accept path now takes its spaces from
- * `listPodInviteFanOutWorkspaceIds` (ordinary spaces only).
+ * `listPodInviteSpaces` (the spaces open to the pod, never a system one).
  *
  * HOW (derived, not hand-listed): every non-test `.ts` under `packages/api/src`
  * and `apps/api/src` that calls `recordInviteAcceptance` is an accept path;

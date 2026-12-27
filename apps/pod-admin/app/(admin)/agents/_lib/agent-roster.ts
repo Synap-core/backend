@@ -104,6 +104,25 @@ export function viaSynapAccount(row: AgentRosterRowLike): boolean {
   return isSynapAccountSeat(row.hostSeat);
 }
 
+/**
+ * What an agent is called in a list: a person's Synap AI is named for them
+ * (someone else's by their name), never by its generated address.
+ */
+export function agentListName(
+  row: AgentRosterRowLike,
+  viewerId: string | null,
+  ownerName: (userId: string | null | undefined) => string | null,
+  words: { synapAi: string; synapAiOf: (owner: string) => string }
+): string {
+  if (row.isPersonalAgent) {
+    const owner = ownerName(row.createdByUserId);
+    return owner && row.createdByUserId !== viewerId
+      ? words.synapAiOf(owner)
+      : words.synapAi;
+  }
+  return row.name ?? row.email ?? words.synapAi;
+}
+
 /** What a pause does, in one line: the fact a person needs before pausing. */
 export const AGENT_PAUSE_NOTE = "Takes no new work until you resume it.";
 

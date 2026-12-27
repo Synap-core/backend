@@ -1,5 +1,5 @@
 /**
- * The `lift_access_block` effect (W1 S4): a decided access request lifts the
+ * The `lift_access_block` effect: a decided access request lifts the
  * session blocks that named it, through THE blocks door (`session-blocks.ts`),
  * in one transaction. "Not now" lifts too: the door the card offered is gone,
  * so it must not keep offering it. Only open blocks are lifted, so a second

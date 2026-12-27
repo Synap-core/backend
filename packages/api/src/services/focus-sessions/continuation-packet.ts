@@ -176,6 +176,7 @@ import {
 } from "@synap-core/types/units";
 import { getTrack, toTrackView } from "../tracks/tracks-service.js";
 import { loadTrackGoalFacts } from "../tracks/goal-content.js";
+import { gradesForReader } from "../tracks/goal-count-reader.js";
 import {
   prFactsSinceFor,
   pullRequestKey,
@@ -247,6 +248,7 @@ import {
   type PacketInboxSection,
 } from "./session-inbox.js";
 import type { EntityProfileRef } from "../profiles/entity-profile-refs.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 const logger = createLogger({ module: "continuation-packet" });
 
@@ -1548,6 +1550,7 @@ function pendingProposalTitle(r: {
 
 async function readPendingProposals(
   database: typeof db,
+  userId: string,
   sessionId: string
 ): Promise<PacketSection<PacketProposalItem>> {
   const where = and(
@@ -1568,7 +1571,8 @@ async function readPendingProposals(
       .where(where)
       // Oldest first: the one waiting longest is the next move.
       .orderBy(asc(proposals.createdAt))
-      .limit(PACKET_TOP_N),
+      .limit(PACKET_TOP_N)
+      .then((found) => leaveUnreadableRequestsUnnamed(found, { userId })),
   ]);
   return {
     status: "ok",
@@ -2615,6 +2619,7 @@ function slotDeliveredAt(s: ExpectedOutput): string | null {
  */
 async function readAppliedProposals(
   database: typeof db,
+  userId: string,
   sessionId: string,
   expectedOutputs: ExpectedOutput[]
 ): Promise<{ total: number; items: PacketDoneItem[] }> {
@@ -2654,7 +2659,8 @@ async function readAppliedProposals(
           drizzleSql`coalesce(${proposals.reviewedAt}, ${proposals.updatedAt})`
         )
       )
-      .limit(PACKET_TOP_N),
+      .limit(PACKET_TOP_N)
+      .then((found) => leaveUnreadableRequestsUnnamed(found, { userId })),
   ]);
   return {
     total: Number(totalRow?.n ?? 0),
@@ -2744,6 +2750,7 @@ export function deriveAlreadyDone(input: {
  */
 async function readLastDecision(
   database: typeof db,
+  userId: string,
   sessionId: string
 ): Promise<PacketDecision | null> {
   const [r] = await database
@@ -2774,7 +2781,8 @@ async function readLastDecision(
         drizzleSql`coalesce(${proposals.reviewedAt}, ${proposals.updatedAt})`
       )
     )
-    .limit(1);
+    .limit(1)
+    .then((found) => leaveUnreadableRequestsUnnamed(found, { userId }));
   if (!r) return null;
   const decidedAt = r.reviewedAt ?? r.updatedAt;
   const outcome =
@@ -3643,7 +3651,7 @@ export async function projectContinuationPacket(
         ),
       packetSectionNotRead
     ),
-    readPendingProposals(database, row.id).catch(
+    readPendingProposals(database, reader.userId, row.id).catch(
       unavailable(
         row.id,
         "pendingProposals",
@@ -3778,7 +3786,10 @@ export async function projectContinuationPacket(
     readIf(
       wants("alreadyDone"),
       () =>
-        Promise.all([allOutputs, readAppliedProposals(database, row.id, all)])
+        Promise.all([
+          allOutputs,
+          readAppliedProposals(database, reader.userId, row.id, all),
+        ])
           .then(([outs, appliedProposals]) =>
             deriveAlreadyDone({
               outputs: outs,
@@ -3798,7 +3809,7 @@ export async function projectContinuationPacket(
     readIf(
       wants("lastDecision"),
       () =>
-        readLastDecision(database, row.id)
+        readLastDecision(database, reader.userId, row.id)
           .then((decision): ContinuationPacket["lastDecision"] => ({
             status: "ok",
             decision,
@@ -3813,6 +3824,17 @@ export async function projectContinuationPacket(
       packetSectionNotRead
     ),
     loadSessionEvaluation(row)
+      .then(async ({ summary, spent }) => ({
+        spent,
+        summary: {
+          ...summary,
+          evaluations: await gradesForReader(
+            summary.evaluations,
+            summary.criteria,
+            reader.userId
+          ),
+        },
+      }))
       .then(({ summary, spent }): ContinuationPacket["evaluation"] => ({
         status: "ok",
         criteria: summary.criteria,

@@ -34,6 +34,8 @@ vi.mock("@synap/jobs", async (importOriginal) => {
     ...actual,
     getBoss: () => ({
       send: async (queue: string, payload: any) => {
+        if (payload.data?.command === "queue-down")
+          throw new Error("queue is down");
         sent.push({ queue, payload });
         return "job-id";
       },
@@ -152,5 +154,27 @@ describe("the layers behind the door (documented, not the gate)", () => {
       subjectType: "command",
       workspaceId: "22222222-2222-4222-8222-222222222222",
     });
+  });
+
+  it("tells the approval that wrote the event when its job was not queued", async () => {
+    const { handoffOf } =
+      await import("../services/proposals/materialize-handoff.js");
+    const event = (id: string, command: string) => ({
+      id,
+      eventType: FORGED.eventType,
+      subjectId: FORGED.subjectId,
+      subjectType: "system",
+      userId: "person",
+      data: { command, sourceProposalId: "p-1" },
+    });
+    const heard = (e: unknown) =>
+      hooks.map((h) => Promise.resolve(h(e as never)).catch(() => undefined));
+
+    // Not awaited: the event log does not wait for its hooks either.
+    const down = heard(event("event-down", "queue-down"));
+    await expect(handoffOf("event-down")).rejects.toThrow("queue is down");
+    const up = heard(event("event-up", "true"));
+    await expect(handoffOf("event-up")).resolves.toBeUndefined();
+    await Promise.all([...down, ...up]);
   });
 });

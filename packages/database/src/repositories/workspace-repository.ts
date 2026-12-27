@@ -14,6 +14,7 @@ import { webhookSubscriptions } from "../schema/webhook_subscriptions.js";
 import { retireWebhookSecretRefs } from "../utils/webhook-secret-refs.js";
 import { keepKindsUsedElsewhere } from "../utils/keep-kinds-used-elsewhere.js";
 import { documents, documentVersions } from "../schema/documents.js";
+import { pagePreviewKeys } from "../utils/page-preview.js";
 import { BaseRepository } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
 import type {
@@ -612,8 +613,18 @@ export class WorkspaceRepository extends BaseRepository<
       const entityIds = ents.map((e) => e.id);
 
       // Documents owned by the workspace + documents linked from those entities.
-      const wsDocs: Array<{ id: string; storageKey: string | null }> = await tx
-        .select({ id: documents.id, storageKey: documents.storageKey })
+      type PurgedDoc = {
+        id: string;
+        storageKey: string | null;
+        metadata: unknown;
+      };
+      const docColumns = {
+        id: documents.id,
+        storageKey: documents.storageKey,
+        metadata: documents.metadata,
+      };
+      const wsDocs: PurgedDoc[] = await tx
+        .select(docColumns)
         .from(documents)
         .where(eq(documents.workspaceId, workspaceId));
       const linkedDocIds = ents
@@ -622,10 +633,10 @@ export class WorkspaceRepository extends BaseRepository<
       const missingLinked = linkedDocIds.filter(
         (id) => !wsDocs.some((d) => d.id === id)
       );
-      let linkedDocs: Array<{ id: string; storageKey: string | null }> = [];
+      let linkedDocs: PurgedDoc[] = [];
       if (missingLinked.length) {
         linkedDocs = await tx
-          .select({ id: documents.id, storageKey: documents.storageKey })
+          .select(docColumns)
           .from(documents)
           .where(inArray(documents.id, missingLinked));
       }
@@ -645,7 +656,11 @@ export class WorkspaceRepository extends BaseRepository<
             .filter((k: string | null): k is string => !!k)
         : [];
       const storageKeys = Array.from(
-        new Set([...documentStorageKeys, ...versionStorageKeys])
+        new Set([
+          ...documentStorageKeys,
+          ...versionStorageKeys,
+          ...allDocs.flatMap((d) => pagePreviewKeys(d.metadata)),
+        ])
       );
 
       // 1) relations — workspace-scoped OR touching a workspace entity.

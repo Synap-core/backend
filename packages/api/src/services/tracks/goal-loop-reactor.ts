@@ -8,7 +8,7 @@
  *     {@link runGoalLoopFor}: a failure fails the rule and is retried;
  *   · `track.update` — the goal's status moved (`applyTrackStatus`) or a
  *     person switched its loop on (`applyTrackDirection`). Still the reactor
- *     below (its fact is not owed yet: W2).
+ *     below (these two do not owe their fact yet: W2).
  *
  * Both only route: the goal id → `runGoalLoop`, then the pathway re-plan
  * beside it (`runPathwayReplan`, P9: a step of a pathway that ended without
@@ -56,7 +56,7 @@ export async function runGoalLoopFor(goalId: string): Promise<boolean> {
   return filed;
 }
 
-export const goalLoopReactor: Reactor = {
+const goalLoopReactor: Reactor = {
   id: "goal-loop",
   match: (payload) =>
     payload.subjectType === "track" && payload.action === "update",

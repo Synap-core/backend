@@ -55,7 +55,10 @@ import {
   parsePermission,
 } from "@synap-core/types/grants";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
-import { HEALTH_READ_PERMISSION } from "../services/access-requests/decider.js";
+import {
+  HEALTH_READ_PERMISSION,
+  PERF_READ_PERMISSION,
+} from "../services/access-requests/decider.js";
 import { UNCLASSIFIED_WRITE_ROUTES } from "./grant-door-write-baseline.js";
 
 /** How a fenced read door is bounded by a grant. */
@@ -151,11 +154,16 @@ export const NARROWED = (
  *    never a bare `*`); the read keeps its pod-admin floor. Without it the
  *    route refuses with `GRANT_PERMISSION_MISSING` naming `health.read` and
  *    files the key's access request.
+ *  - `perf.report` (founder decision, 25 Dec 2026): admitted on `perf.read`,
+ *    a permission the owner gives to one agent (in no preset). The route asks
+ *    the read's own rule (`perfReadRefusal`): the person is a pod admin, the
+ *    key has no space, project or object limit, and a pattern names `perf`.
  */
 export const FENCED_RAW_VERB_PERMISSIONS: Readonly<Record<string, string>> =
   Object.freeze({
     ...Object.fromEntries(AI_MARKET_VERBS.map((verb) => [verb, verb])),
     "pod_health.read_section": HEALTH_READ_PERMISSION,
+    "perf.report": PERF_READ_PERMISSION,
   });
 
 /** The verbs of {@link FENCED_RAW_VERB_PERMISSIONS}. */
@@ -955,7 +963,9 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // An object's comment threads (`listObjectComments`, rest/comments.ts): the
   // object through its read floor (`assertObjectReadable`: `scopedDb` for an
   // entity, grant ANDed; `loadReadableDocument` for a document), its room
-  // through `canUserSeeChannel`, then only that room's anchored messages.
+  // through `canUserSeeChannel`, then only that room's anchored messages. A
+  // session's screen comments: the session through `sessionReadableWhere`
+  // (owner + the key's grant, `session` subject), then its room the same way.
   /^\/comments\/?$/,
   route("/threads/:id/branches"),
   /^\/messaging\/channels\/?$/,
@@ -2042,7 +2052,7 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // (an install through a limited key is ALWAYS a proposal, the capability
   // gate's LIMITED_KEY_INSTALL floor and `runMarketInstall`), and reading a
   // pod health section on `health.read` (`pod_health.read_section`, 22 Dec
-  // 2026). The route checks the ONE permission the named verb needs again
+  // 2026) or the perf report on `perf.read` (25 Dec 2026). The route checks the ONE permission the named verb needs again
   // (`fencedRawVerb`, `admitFencedRawVerb`).
   [
     /^\/capabilities\/execute\/?$/,

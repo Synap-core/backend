@@ -1,5 +1,5 @@
 /**
- * The `push_needs_you` effect (W1 S4): an agent's hand-over, owed as
+ * The `push_needs_you` effect: an agent's hand-over, owed as
  * `focus_session.needs_you_raised`, is pushed to the person it names. It
  * moves nothing: the push producer and THE notification door do the work
  * (`pushNeedsYouRaised`, which reads the slots as they stand now). A failed

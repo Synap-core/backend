@@ -25,6 +25,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const MEMBER = "0aaaaaaa-0000-4000-8000-000000000001";
 const ADMIN = "0aaaaaaa-0000-4000-8000-000000000002";
 const VICTIM = "0aaaaaaa-0000-4000-8000-000000000003";
+const POD_OWNER = "0aaaaaaa-0000-4000-8000-000000000004";
 const NEW_AGENT = "0bbbbbbb-0000-4000-8000-000000000002";
 const WS = "0ddddddd-0000-4000-8000-000000000004";
 const OTHER_WS = "0ddddddd-0000-4000-8000-000000000005";
@@ -35,6 +36,7 @@ const h = vi.hoisted(() => ({
   /** Answers to `workspaceMembers.findFirst`, in call order. */
   memberAnswers: [] as Array<{ role?: string; userId?: string } | undefined>,
   inserts: [] as Array<Record<string, unknown>>,
+  podOwner: null as string | null,
 }));
 
 const validateApiKey = vi.fn();
@@ -95,6 +97,10 @@ vi.mock("../../../services/key-grant.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../services/key-grant.js")>()),
   liveGrantsOfKey,
   attachGrantsOrRevoke,
+}));
+vi.mock("../../../services/capabilities/pod-owner.js", async (o) => ({
+  ...(await o<typeof import("../../../services/capabilities/pod-owner.js")>()),
+  resolvePodOwnerUserId: async () => h.podOwner,
 }));
 vi.mock("@synap/database/api-key-revocation", async (importOriginal) => ({
   ...(await importOriginal<
@@ -188,6 +194,7 @@ beforeEach(() => {
   h.podAdmins = new Set([ADMIN]);
   h.memberAnswers = [];
   h.inserts = [];
+  h.podOwner = ADMIN;
   everywhere.permissions = ["*"];
   everywhere.workspaceIds = null;
   everywhere.projectIds = null;
@@ -385,4 +392,30 @@ describe("F5 — a surface key adds its AI only to a space its person administer
     // The agent holds no seat: it acts through its person's membership.
     expect(h.inserts).toEqual([]);
   });
+});
+
+describe("an operator's key sets an agent up, and writes no seat", () => {
+  it("for a space with no owner row: the agent is made, nobody is seated", async () => {
+    key(ADMIN, ["setup.agent"]);
+    const res = await connect({ workspaceId: WS, linkedUserId: VICTIM_EMAIL });
+    expect(res.status).toBe(200);
+    expect(provisionSurfaceAgentKey).toHaveBeenCalledWith(
+      expect.objectContaining({ createdByUserId: VICTIM, linkedUserId: VICTIM })
+    );
+    expect(h.inserts).toEqual([]);
+  });
+
+  it.each([{}, { workspaceId: WS }])(
+    "for the whole pod (%j): the pod's owner answers for it",
+    async (space) => {
+      key(ADMIN, ["setup.agent"]);
+      h.podOwner = POD_OWNER;
+      const res = await connect({ podWide: true, ...space });
+      expect(res.status).toBe(200);
+      expect(provisionSurfaceAgentKey).toHaveBeenCalledWith(
+        expect.objectContaining({ createdByUserId: POD_OWNER, podWide: true })
+      );
+      expect(h.inserts).toEqual([]);
+    }
+  );
 });

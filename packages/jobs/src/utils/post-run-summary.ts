@@ -59,6 +59,7 @@ import { createLogger } from "@synap-core/core";
 import { EventNames } from "@synap-core/types/events";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { READ_ONLY_NODE_TYPES } from "../workers/node-effects.js";
+import { runErrorShown } from "./run-error-shown.js";
 
 const logger = createLogger({ module: "post-run-summary" });
 
@@ -282,6 +283,20 @@ function chip(
   );
 }
 
+/** A run or a step as a room with other readers is told it: no error text, no record's name. */
+export function withoutTexts<
+  T extends { errorMessage: string | null; output?: unknown },
+>(row: T): T {
+  const output = row.output as Record<string, unknown> | null | undefined;
+  return {
+    ...row,
+    errorMessage: runErrorShown(row.errorMessage),
+    ...(output && typeof output === "object" && "title" in output
+      ? { output: { ...output, title: undefined } }
+      : {}),
+  };
+}
+
 /** First non-empty line of a possibly-multiline error, trimmed. */
 function firstErrorLine(err: string | null | undefined): string | null {
   if (!err) return null;
@@ -466,8 +481,11 @@ export function renderSummary(input: {
  * failure. Peek the previous terminal run (started before this one) — post iff
  * that run did not itself succeed. A first-ever run with no prior run is not a
  * "change", so it stays quiet.
+ *
+ * Looks past `skipped` runs: they did no work, so a rule that failed, then had
+ * nothing to do, then worked is back to green with the last one.
  */
-async function isFirstSuccessAfterFailure(
+export async function isFirstSuccessAfterFailure(
   run: AutomationRun
 ): Promise<boolean> {
   const prev = await db.query.automationRuns.findFirst({
@@ -475,14 +493,13 @@ async function isFirstSuccessAfterFailure(
       eq(automationRuns.automationId, run.automationId),
       ne(automationRuns.id, run.id),
       settledRunStatusWhere(automationRuns.status),
+      ne(automationRuns.status, "skipped"),
       lt(automationRuns.startedAt, run.startedAt)
     ),
     orderBy: desc(automationRuns.startedAt),
     columns: { status: true },
   });
-  // A prior `skipped` run (precondition-gated, did no work) is NOT a failure to
-  // recover from — only a genuine non-`completed` terminal run counts.
-  return !!prev && prev.status !== "completed" && prev.status !== "skipped";
+  return !!prev && prev.status !== "completed";
 }
 
 // ── A run that did nothing ─────────────────────────────────────────────────────
@@ -587,7 +604,7 @@ export async function postRunSummary(
     }
 
     // Load step rows once — used for entity harvest, failure detail, and counts.
-    const steps = await db.query.automationStepRuns.findMany({
+    const storedSteps = await db.query.automationStepRuns.findMany({
       where: eq(automationStepRuns.runId, runId),
       orderBy: (t, { asc }) => asc(t.startedAt),
     });
@@ -600,7 +617,7 @@ export async function postRunSummary(
       status === "success" &&
       mode !== "changes" &&
       ranWithoutEffect(
-        steps,
+        storedSteps,
         (run.definitionSnapshot as { flowDefinition?: unknown } | null)
           ?.flowDefinition ?? automation.flowDefinition
       )
@@ -608,7 +625,28 @@ export async function postRunSummary(
       return;
     }
 
-    const content = renderSummary({ automation, run, steps, status }).trim();
+    // A subject's room and the channel that triggered it have their own readers,
+    // who were not judged able to read the run's content: they get the reason
+    // code, never an error text or a record's name. The rule's own feed is its
+    // owner's (and who they named there).
+    const shared =
+      selectRunChannelBranch({
+        routing: resolveResultRouting(automation.metadata),
+        hasSubject: Boolean(run.subjectEntityId),
+        triggerChannelId: (
+          automation.triggerConfig as AutomationTriggerConfig | null
+        )?.channelId,
+      }).branch !== "automation_run_channel";
+    const told = shared
+      ? { run: withoutTexts(run), steps: storedSteps.map(withoutTexts) }
+      : { run, steps: storedSteps };
+    const { steps } = told;
+    const content = renderSummary({
+      automation,
+      run: told.run,
+      steps,
+      status,
+    }).trim();
     if (!content) return;
 
     // ── Exactly-once claim ────────────────────────────────────────────────
@@ -622,7 +660,7 @@ export async function postRunSummary(
     // back-compat clients and feed search.
     const messageMetadata = buildSummaryCardMeta({
       automation,
-      run,
+      run: told.run,
       steps,
       status,
     });

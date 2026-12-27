@@ -192,6 +192,7 @@ import { AccessContext, scopedDb } from "../../../access/index.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 import { registerTrackExecutors } from "../../../routers/proposals/executors/track.js";
 import type { ProposalExecutorArgs } from "../../../routers/proposals/execution-registry.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const OWNER = "owner-1";
 const JUDGE = "judge-1";
@@ -342,6 +343,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The column default the pod has (a new notification is `unread`): the
   // settles compare `status <> 'actioned'`, which a NULL never satisfies.
   await h.client!.exec(
@@ -500,6 +503,23 @@ describe("a goal is born with its owner; the read shows who is on it", () => {
     expect(nameOf(ON_DEVBOX)).toBe("Claude Code on devbox");
     // Unknown is null — never the id.
     expect(nameOf("nobody-1")).toBeNull();
+  });
+
+  it("a participant who set no name reads Member to the goal's readers, never their address", async () => {
+    const id = await goal("Owned by somebody with no name");
+    await q(`update users set name = null where id = $1`, [OWNER]);
+    try {
+      const view = await loadTrackView(
+        (await getTrack(id, person(DELEGATE)))!,
+        person(DELEGATE)
+      );
+      expect(
+        view.participants!.find((p) => p.principalId === OWNER)?.displayName
+      ).toBe("Member");
+      expect(JSON.stringify(view)).not.toContain("@example.test");
+    } finally {
+      await q(`update users set name = id where id = $1`, [OWNER]);
+    }
   });
 });
 

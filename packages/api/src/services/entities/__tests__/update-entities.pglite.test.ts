@@ -220,6 +220,7 @@ import {
   profiles,
   profileProperties,
   propertyDefs,
+  spaceAccess,
   type db as DatabaseHandle,
   lifecycleTransitionOutbox,
   eventOutbox,
@@ -283,6 +284,8 @@ async function freshDb() {
   // The outbox an entity door owes its fact in (E-gamma), as the shared
   // fixture builds it.
   await client.exec(pgliteTableDdl(eventOutbox as unknown as PgTable));
+  // Which spaces use a shared role: whoever edits there corrects a lead.
+  await client.exec(pgliteTableDdl(spaceAccess as unknown as PgTable));
   await client.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
   );

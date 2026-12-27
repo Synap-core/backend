@@ -937,6 +937,7 @@ export const NOTIFICATION_DOOR_RULES: Readonly<
   "track.commitment_asked": "source",
   "track.blocker_ended": { opens: "track" },
   "track.loop_stopped": "source",
+  "track.recounted": "source",
   "proposal.created": "source",
   "proposal.approval_failed": "source",
   "governance.proposal_stale": "source",

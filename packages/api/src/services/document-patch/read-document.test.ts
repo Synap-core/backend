@@ -102,6 +102,20 @@ describe("projectAgentDocument — every field a guarded edit needs arrives", ()
   };
   const raw = '::::synap-section{id="a" owner="ai"}\n## A\n::::\n';
 
+  it("never serves the stored metadata (page picture keys, render errors)", () => {
+    const stored = {
+      ...row,
+      metadata: {
+        pagePreviews: { "sha256:a": { key: "preview-obj" } },
+        pagePreviewError: { reason: "render-reason" },
+      },
+    };
+    const out = JSON.stringify(
+      projectAgentDocument(stored, raw, "raw", { items: [] })
+    );
+    expect(out).not.toMatch(/pagePreview|preview-obj|render-reason/);
+  });
+
   it("carries revision, version, workspace, sections and diagnostics", () => {
     const out = projectAgentDocument(row, raw, "raw", { items: [] });
     expect(out).toMatchObject({

@@ -32,7 +32,12 @@ import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import { loadProjectSubjects } from "../../utils/project-subject.js";
 import { openGoalCriteria } from "./goal-run-criteria.js";
-import { movedByOf, playbookNamed } from "./goal-moved-by.js";
+import {
+  movedByOf,
+  playbookNamed,
+  playbookTemplateNames,
+  playbooksNamedWhere,
+} from "./goal-moved-by.js";
 import { goalStartedFrom } from "./goal-template.js";
 import { loadTrackForWrite } from "./tracks-service.js";
 
@@ -48,6 +53,9 @@ export interface GoalNamingPlaybook {
   name: string;
   projectId: string;
   projectName: string;
+  /** The project's own look, for its mark beside the name. */
+  projectColorSlot: number | null;
+  projectIcon: string | null;
   /** Its open checks that name the playbook. */
   criterionKeys: string[];
 }
@@ -75,6 +83,11 @@ export async function goalsNamingPlaybook(input: {
     ),
   });
   if (goals.length === 0) return [];
+  // A template knows it by the name it gave, whatever its person calls it now.
+  const own = await scoped.findFirst<Playbook>(playbooks, {
+    where: eq(playbooks.id, playbook.id),
+  });
+  const names = own ? playbookTemplateNames(own) : [playbook.name];
 
   const templateIds = [
     ...new Set(goals.flatMap((g) => goalStartedFrom(g) ?? [])),
@@ -89,44 +102,53 @@ export async function goalsNamingPlaybook(input: {
   const naming = goals.flatMap((goal) => {
     const movedBy = templates.get(goalStartedFrom(goal) ?? "") ?? {};
     const keys = Object.keys(movedBy).filter((key) =>
-      movedBy[key]!.includes(playbook.name)
+      movedBy[key]!.some((name) => names.includes(name))
     );
-    return keys.length > 0 ? [{ goal, keys }] : [];
+    return keys.length > 0 ? [{ goal, keys, movedBy }] : [];
   });
   if (naming.length === 0) return [];
 
   const projectIds = [...new Set(naming.map((n) => n.goal.projectId))];
   const [projectRows, sameName, subjects] = await Promise.all([
-    scoped.findMany<{ id: string; name: string; workspaceId: string | null }>(
-      projects,
-      {
-        where: and(
-          inArray(projects.id, projectIds),
-          eq(projects.status, "active")
-        ),
-        columns: { id: true, name: true, workspaceId: true },
-      }
-    ),
-    scoped.findMany<Playbook>(playbooks, {
+    scoped.findMany<{
+      id: string;
+      name: string;
+      workspaceId: string | null;
+      colorSlot: number | null;
+      icon: string | null;
+    }>(projects, {
       where: and(
-        eq(playbooks.name, playbook.name),
-        eq(playbooks.status, "active")
+        inArray(projects.id, projectIds),
+        eq(projects.status, "active")
       ),
+      columns: {
+        id: true,
+        name: true,
+        workspaceId: true,
+        colorSlot: true,
+        icon: true,
+      },
+    }),
+    scoped.findMany<Playbook>(playbooks, {
+      where: and(playbooksNamedWhere(names), eq(playbooks.status, "active")),
     }),
     loadProjectSubjects(await getDb(), projectIds, userId),
   ]);
   const projectOf = new Map(projectRows.map((p) => [p.id, p]));
 
   const found: GoalNamingPlaybook[] = [];
-  for (const { goal, keys } of naming) {
+  for (const { goal, keys: named, movedBy } of naming) {
     const project = projectOf.get(goal.projectId);
     if (!project) continue;
     // The name must mean THIS playbook there, not a namesake.
-    if (
-      playbookNamed(sameName, playbook.name, project.workspaceId)?.id !==
-      playbook.id
-    )
-      continue;
+    const keys = named.filter((key) =>
+      movedBy[key]!.some(
+        (name) =>
+          names.includes(name) &&
+          playbookNamed(sameName, name, project.workspaceId)?.id === playbook.id
+      )
+    );
+    if (keys.length === 0) continue;
     const about = subjects.get(goal.projectId)?.entityId ?? null;
     if (about && input.subjectId && about !== input.subjectId) continue;
     const open = new Set((await openGoalCriteria(goal)).map((c) => c.key));
@@ -138,6 +160,8 @@ export async function goalsNamingPlaybook(input: {
       name: goal.name,
       projectId: project.id,
       projectName: project.name,
+      projectColorSlot: project.colorSlot,
+      projectIcon: project.icon,
       criterionKeys,
     });
   }

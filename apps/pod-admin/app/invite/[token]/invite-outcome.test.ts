@@ -10,6 +10,7 @@ import {
   acceptLabel,
   createAccountRefusal,
   inviteLine,
+  inviteSpacesLine,
   inviteTitle,
   isOwnershipSubject,
   joinedHeadline,
@@ -153,5 +154,20 @@ describe("an ownership invite (Change the owner)", () => {
     expect(isOwnershipSubject({ type: "workspace", role: "owner" })).toBe(
       false
     );
+  });
+});
+
+describe("a pod invite names the spaces it opens", () => {
+  it("the spaces by name; none yet; nothing for another invite or a pod that did not say", () => {
+    expect(
+      inviteSpacesLine({ type: "pod", spaceNames: ["Studio", "Library"] })
+    ).toBe("You get into: Studio, Library.");
+    expect(inviteSpacesLine({ type: "pod", spaceNames: [] })).toBe(
+      "You join the pod first; its people then invite you to their spaces."
+    );
+    expect(inviteSpacesLine({ type: "pod" })).toBeNull();
+    expect(
+      inviteSpacesLine({ type: "workspace", spaceNames: ["Studio"] })
+    ).toBeNull();
   });
 });

@@ -65,12 +65,14 @@ import { loadSessionEvaluationSummary } from "../focus-sessions/evaluations/reco
 import { listSessionOutputs } from "../focus-sessions/session-outputs.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 import { goalCriteriaNotPassedLine } from "../tracks/goal-copies.js";
+import { withoutCountedNumbers } from "../tracks/goal-count-reader.js";
 import { parseSections, sectionOwner, serializeSection } from "./sections.js";
 import { findSessionDocumentId } from "./session-document.js";
 import {
   readSessionDocument,
   upsertSessionDocumentSection,
 } from "./upsert-section.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 /** `author` stamped on every closing-report section. */
 export const CLOSING_REPORT_AUTHOR = "system:closing-report";
@@ -84,7 +86,7 @@ export const CLOSING_REPORT_SECTION_IDS = {
 } as const;
 
 /** Decided proposals listed by title; the rest are counted. */
-export const CLOSING_REPORT_TOP_DECISIONS = 5;
+const CLOSING_REPORT_TOP_DECISIONS = 5;
 
 const DECIDED_STATUSES = [
   ProposalStatus.APPROVED,
@@ -366,7 +368,9 @@ export type ClosingReportResult =
     };
 
 async function loadDecisions(
-  sessionId: string
+  sessionId: string,
+  /** Who reads the report: everybody in the session's space, or its owner. */
+  readers: { userId: string } | { spaceId: string }
 ): Promise<ClosingReportInput["decisions"]> {
   const where = and(
     eq(proposals.sessionId, sessionId),
@@ -378,6 +382,7 @@ async function loadDecisions(
     .where(where);
   const rows = await db
     .select({
+      id: proposals.id,
       proposalType: proposals.proposalType,
       targetType: proposals.targetType,
       data: proposals.data,
@@ -386,7 +391,8 @@ async function loadDecisions(
     .from(proposals)
     .where(where)
     .orderBy(desc(proposals.reviewedAt), desc(proposals.createdAt))
-    .limit(CLOSING_REPORT_TOP_DECISIONS);
+    .limit(CLOSING_REPORT_TOP_DECISIONS)
+    .then((found) => leaveUnreadableRequestsUnnamed(found, readers));
   return {
     total: Number(totalRow?.n ?? 0),
     items: rows.map((r) => ({
@@ -445,7 +451,10 @@ export async function writeClosingReport(
     row,
     summary,
     outputs,
-    await loadDecisions(row.id)
+    await loadDecisions(
+      row.id,
+      row.workspaceId ? { spaceId: row.workspaceId } : { userId: row.userId }
+    )
   );
   const sections = buildClosingReportSections(report);
 
@@ -527,7 +536,11 @@ function toClosingReportInput(
     summary: typeof vr?.summary === "string" ? vr.summary : null,
     criteria: summary.criteria,
     declaredOutputs: declaredOutputsOf(row.expectedOutputs),
-    evaluations: summary.evaluations.map((e) => ({
+    // A stored document has no reader to ask: a goal's number stays out.
+    evaluations: withoutCountedNumbers(
+      summary.evaluations,
+      summary.criteria
+    ).map((e) => ({
       criterionKey: e.criterionKey,
       verdict: e.verdict,
       evaluatorKind: e.evaluatorKind,

@@ -34,7 +34,7 @@ import {
 import { proposalHeading } from "@synap-core/types/proposals/readings";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import { LG_UP, useMediaQuery } from "../../../../lib/use-media-query";
+import { SM_UP, useMediaQuery } from "../../../../lib/use-media-query";
 import { useBeside } from "../../beside/beside-host";
 import { HISTORY_LINE_READ } from "../history/history-line-model";
 import { pendingChangesInput } from "../proposed/proposed-changes-model";
@@ -196,13 +196,14 @@ export function TimePanel({ documentId }: { documentId: string }) {
 
 /**
  * The Time door on a document's page header: opens the time panel beside the
- * page. Nothing where nothing opens beside (no host, a window under 1024 px,
+ * page (docked from 1024 px, over the page from 640 px: `BesideFromAddress`).
+ * Nothing where nothing opens beside (no host, a window under 640 px,
  * the person switched it off): a page's door never changes the page.
  */
 export function TimeDoor({ documentId }: { documentId: string }) {
   const door = useBeside();
   const t = useT(TIME_CATALOGS);
-  const wide = useMediaQuery(LG_UP);
+  const fits = useMediaQuery(SM_UP);
   // The object door's own read (one cache answers both): a dot while a
   // change waits, said in words for a screen reader; nothing while it loads
   // or when the read failed (the page's chip says that failure).
@@ -211,7 +212,7 @@ export function TimeDoor({ documentId }: { documentId: string }) {
     { staleTime: 30_000 }
   );
   const waits = (waiting.data?.items?.length ?? 0) > 0;
-  if (!door || !door.on || !wide) return null;
+  if (!door || !door.on || !fits) return null;
   return (
     <Button
       size="sm"

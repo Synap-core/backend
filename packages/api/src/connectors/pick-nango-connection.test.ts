@@ -37,12 +37,22 @@ describe("pickNangoConnection", () => {
     expect(pick).toEqual({ ok: true, connection: PERSONAL });
   });
 
-  it("no hint → the most recently created connection", () => {
-    const pick = pickNangoConnection([PERSONAL, WORK], "google", undefined);
+  it("no hint, no default → the first account, never the newest", () => {
+    const pick = pickNangoConnection([WORK, PERSONAL], "google", undefined);
+    expect(pick).toEqual({ ok: true, connection: PERSONAL });
+  });
+
+  it("no hint → the default account when there is one", () => {
+    const pick = pickNangoConnection(
+      [PERSONAL, WORK],
+      "google",
+      undefined,
+      WORK.connectionId
+    );
     expect(pick).toEqual({ ok: true, connection: WORK });
   });
 
-  it("no hint → a connection with no reported creation time is never taken as the newest", () => {
+  it("no hint → a connection with no reported creation time is never taken as the first", () => {
     const undated: SyncConnectorConnection = {
       ...conn("conn-undated-ccc333", "2026-01-01T00:00:00.000Z"),
       createdAt: null,

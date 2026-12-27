@@ -6,17 +6,16 @@
  * through the REAL door (`suggestDocumentPatch` → `createEventBackedProposal`
  * → `createPendingProposal`, on PGlite with every @synap/database table). The
  * proposal is filed with no space and carries the edit text (`ops`, the
- * before/after `preview`). The list floor (`proposalUserFloor`) admits a
- * no-space row to every pod reader, so a member of any space listed it,
- * text included. The REAL `proposals.list` (the display enrichment that
+ * before/after `preview`). A row in no space is listed to its own people only
+ * (`unplacedRequestVisibleWhere`); the same edit filed in a space is listed to
+ * that space's viewers, who may not read the document. The REAL `proposals.list` (the display enrichment that
  * `proposals.get` and Hub `GET /proposals/:id` share) and the shared
  * redaction the Hub `listProposals` and MCP `synap_list_proposals` doors call
  * on raw rows are driven here.
  *
  * Rows rule out:
- *  - MEMBER (editor of another space, a pod reader who cannot read the
- *    document): the row is listed (counts and cards still work), its text is
- *    not. Red before the fix.
+ *  - MEMBER (editor of the space, cannot read the document): the row in no
+ *    space is not listed to them.
  *  - VIEWER of the space an edit is filed in (an edit filed in a session takes
  *    the session's space, whatever the document's): text withheld too. The
  *    row is built by hand from the real one, with only its space changed.
@@ -267,14 +266,11 @@ describe("a document edit's text, through the proposal list doors", () => {
     expect(JSON.stringify(row!.data)).toContain(BEFORE);
   });
 
-  it("a pod reader who cannot read the document lists the row, never its text (tRPC list)", async () => {
-    const items = await list(MEMBER);
-    const row = items.find((r) => r.id === proposalId);
-    expect(row, "the row stays listed").toBeDefined();
-    expect(row!.targetType).toBe("document");
-    expect(row!.status).toBe("pending");
-    expect(JSON.stringify(row)).not.toContain(SECRET);
-    expect(JSON.stringify(row)).not.toContain(BEFORE);
+  it("the row in no space is listed to its own people only (tRPC list)", async () => {
+    for (const other of [MEMBER, VIEWER]) {
+      const items = await list(other);
+      expect(items.map((r) => r.id)).toEqual([IN_TEAM]);
+    }
   });
 
   it("the shared redaction the Hub and MCP list doors call withholds it from raw rows", async () => {
@@ -293,6 +289,8 @@ describe("a document edit's text, through the proposal list doors", () => {
     const items = await list(VIEWER);
     const row = items.find((r) => r.id === IN_TEAM);
     expect(row, "listed through the space lens").toBeDefined();
+    expect(row!.targetType).toBe("document");
+    expect(row!.status).toBe("pending");
     expect(JSON.stringify(row)).not.toContain(SECRET);
     expect(JSON.stringify(row)).not.toContain(BEFORE);
   });
@@ -311,12 +309,12 @@ describe("a document edit's text, through the proposal list doors", () => {
 
 // Documents are hard-deleted. The proposal row keeps the text it copied, so a
 // rule that only withheld an EXISTING document's edit would hand it back to
-// every pod reader the moment the document is gone. This describe runs last:
+// every reader of the row the moment the document is gone. This describe runs last:
 // it deletes the document the cases above read.
 describe("after the document is hard-deleted", () => {
-  it("a pod reader still gets the row, never the old edit text", async () => {
+  it("a viewer of the space still gets the row there, never the old edit text", async () => {
     await q(`delete from documents where id = $1`, [DOC]);
-    const row = (await list(MEMBER)).find((r) => r.id === proposalId);
+    const row = (await list(VIEWER)).find((r) => r.id === IN_TEAM);
     expect(row, "the row stays listed").toBeDefined();
     expect(JSON.stringify(row)).not.toContain(SECRET);
     expect(JSON.stringify(row)).not.toContain(BEFORE);

@@ -33,6 +33,8 @@ import { createContext, useContext, type ReactNode } from "react";
 import { HostName } from "./host-name";
 import { SynapLockup } from "./brand/synap-mark";
 import { navHref } from "../../lib/console-nav";
+import { useT } from "../../lib/i18n/locale-provider";
+import { RECEIVER_SHELL_CATALOGS } from "./receiver-shell-copy";
 
 /**
  * Pod identity for a receiver page, provided once per route.
@@ -207,6 +209,7 @@ function ReceiverHeader({
   identity?: string;
   canGoHome?: boolean;
 }) {
+  const t = useT(RECEIVER_SHELL_CATALOGS);
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
       <SynapLockup
@@ -221,7 +224,8 @@ function ReceiverHeader({
 
       {identity && (
         <span className="ml-auto min-w-0 truncate text-xs text-foreground/65">
-          Signed in as <span className="text-foreground/80">{identity}</span>
+          {t("signedInAs")}{" "}
+          <span className="text-foreground/80">{identity}</span>
         </span>
       )}
     </header>

@@ -1181,8 +1181,8 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
-  // Owed FULL in the hand-over's own write (`needs-you-raised.ts`); its
-  // reactor there is what calls the push producer.
+  // Owed FULL in the hand-over's own write (`needs-you-raised.ts`); the push
+  // is the rule `builtin:handed-to-you-is-pushed`.
   FOCUS_SESSION_NEEDS_YOU_RAISED: {
     type: "focus_session.needs_you_raised.completed",
     label: "Needs you",
@@ -1236,6 +1236,22 @@ const EmittedEventTypes = {
     class: "fact",
     reach: "fan-out",
     reachesMatcher: false,
+    waitable: true,
+  },
+
+  // Owed in the write that records the run as skipped (`automation-executor`).
+  // The built-in rule `builtin:run-without-its-subject-told` tells the owner.
+  AUTOMATION_RUN_SUBJECT_REFUSED: {
+    type: "automation_run.subject_refused.completed",
+    label: "Run not started for its record",
+    domain: "Automations",
+    description:
+      "An automation's run started nothing: the record it was about cannot be used in its space.",
+    subject: { type: "automation_run", id: "the automation's run" },
+    payload: P.AutomationRunSubjectRefusedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
     waitable: true,
   },
 
