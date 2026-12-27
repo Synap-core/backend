@@ -11,6 +11,11 @@ import {
   newProviderRow,
   type AiProviderProposalPayloadInput,
 } from "../../ai-providers.schema.js";
+import {
+  CredentialOverrideProposalPayload,
+  applyCredentialOverrideProposal,
+  removeCredentialOverride,
+} from "../../ai-provider-credential-write.js";
 import { pushProvidersToIS } from "../../../utils/push-providers-to-is.js";
 
 /**
@@ -151,12 +156,41 @@ export function registerAiProviderExecutors(): void {
     return parsed.data;
   };
 
+  /**
+   * An agent's ask to set or remove a credential OVERRIDE (the key that pays
+   * for a scope's prompts) rides the same `aiProvider/update` and
+   * `aiProvider/delete` doors, marked `credentialOverride`. Null when the
+   * proposal is a provider config.
+   */
+  const credentialOverrideOf = (proposal: { data: unknown }) => {
+    const raw = (proposal.data ?? {}) as Record<string, unknown>;
+    const inner = (raw.data ?? raw) as Record<string, unknown>;
+    if (inner.credentialOverride === undefined) return null;
+    const parsed = CredentialOverrideProposalPayload.safeParse(inner);
+    if (!parsed.success) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "AI provider credential proposal is invalid or incomplete — nothing was applied. Re-file the proposal.",
+      });
+    }
+    return parsed.data;
+  };
+
   for (const key of ["aiProvider/create", "aiProvider/update"] as const) {
     registerProposalExecutor({
       key,
       async execute({ proposal, input, deps, userId }) {
         if (await alreadyApproved(input.proposalId)) {
           return { success: true, alreadyApproved: true };
+        }
+        const override = credentialOverrideOf(proposal);
+        if (override) {
+          // Credentials are read at request time: no IS push needed.
+          await applyCredentialOverrideProposal(override);
+          await markApproved(proposal, input.proposalId, userId, deps);
+          reportApproved(deps, proposal, input.proposalId);
+          return { success: true };
         }
         const payload = parsePayload(proposal, "AI provider");
         await applyUpsert(payload);
@@ -179,6 +213,13 @@ export function registerAiProviderExecutors(): void {
     async execute({ proposal, input, deps, userId }) {
       if (await alreadyApproved(input.proposalId)) {
         return { success: true, alreadyApproved: true };
+      }
+      const override = credentialOverrideOf(proposal);
+      if (override) {
+        await removeCredentialOverride(override);
+        await markApproved(proposal, input.proposalId, userId, deps);
+        reportApproved(deps, proposal, input.proposalId);
+        return { success: true };
       }
       const raw = (proposal.data ?? {}) as Record<string, unknown>;
       const inner = (raw.data ?? raw) as Record<string, unknown>;

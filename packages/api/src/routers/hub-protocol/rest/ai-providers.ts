@@ -14,15 +14,8 @@
 
 import { randomUUID } from "node:crypto";
 import { type z } from "zod";
-import {
-  db,
-  eq,
-  and,
-  isNull,
-  inArray,
-  getWorkspaceMembership,
-} from "@synap/database";
-import { aiProviders, aiProviderCredentials } from "@synap/database/schema";
+import { db, eq, getWorkspaceMembership } from "@synap/database";
+import { aiProviders } from "@synap/database/schema";
 import { encryptServiceKey, resolveServiceKey } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import type { Context as HonoLikeContext } from "hono";
@@ -44,6 +37,12 @@ import {
   probeProviderOnIS,
   ISProviderError,
 } from "../../../utils/push-providers-to-is.js";
+import {
+  CREDENTIAL_COLUMN,
+  CredentialOverrideProposalPayload,
+  removeCredentialOverride,
+  writeCredentialOverride,
+} from "../../ai-provider-credential-write.js";
 import {
   resolveProviderCredentialsBatch,
   SetCredentialSchema,
@@ -245,6 +244,10 @@ function maskSecret(secret: string | null): string | null {
  *  - a workspace-level override needs workspace owner/admin;
  *  - a user-level override is always the caller's OWN row;
  *  - every key is bounded by its grant (`ai_provider.update` / `.delete`).
+ *
+ * Passing this gate is not enough for an AGENT: its set or remove is then filed
+ * as an `aiProvider/update` / `aiProvider/delete` proposal (a person's call
+ * applies at once), and `executors/ai-provider.ts` applies it on approval.
  */
 async function credentialWriteGate(
   c: HonoLikeContext,
@@ -575,84 +578,52 @@ export function registerAiProvidersRoutes(app: HubHono): void {
       return c.json({ error: `No such provider: ${body.providerId}` }, 404);
     }
 
-    // Bound to the row it is written to (its id is the AAD).
-    const sealFor = (rowId: string) =>
-      encryptServiceKey(body.apiKey, {
-        column: "ai_provider_credentials.encrypted_api_key",
-        rowId,
+    // An agent's ask never writes: it is filed for a person. The key is sealed
+    // outside `proposals.data` (never the plaintext), like provider CRUD.
+    if (c.get("agentUserId")) {
+      const keyRowId = randomUUID();
+      const payload = CredentialOverrideProposalPayload.parse({
+        credentialOverride: "set",
+        providerId: body.providerId,
+        workspaceId: workspaceId ?? null,
+        userId,
+        enabled: body.enabled,
+        priority: body.priority,
+        encryptedApiKey: encryptServiceKey(body.apiKey, {
+          column: CREDENTIAL_COLUMN,
+          rowId: keyRowId,
+        }),
+        keyRowId,
       });
-    const now = new Date();
-
-    // `?workspaceId=` → workspace-level override (owner/admin, checked by the gate)
-    if (workspaceId) {
-      const existing = await db.query.aiProviderCredentials.findFirst({
-        where: and(
-          eq(aiProviderCredentials.providerId, body.providerId),
-          eq(aiProviderCredentials.workspaceId, workspaceId as any),
-          isNull(aiProviderCredentials.userId)
-        ),
-      });
-
-      if (existing) {
-        await db
-          .update(aiProviderCredentials)
-          .set({
-            encryptedApiKey: sealFor(existing.id),
-            enabled: body.enabled,
-            priority: body.priority,
-            updatedAt: now,
-          })
-          .where(eq(aiProviderCredentials.id, existing.id));
-      } else {
-        const id = randomUUID();
-        await db.insert(aiProviderCredentials).values({
-          id,
-          providerId: body.providerId,
-          workspaceId: workspaceId as any,
-          userId: null,
-          encryptedApiKey: sealFor(id),
-          enabled: body.enabled,
-          priority: body.priority,
-          createdBy: userId,
-          createdAt: now,
-          updatedAt: now,
-        });
+      const verdict = await gateProviderWrite(
+        c,
+        "update",
+        payload as unknown as Record<string, unknown>
+      );
+      if (verdict.kind === "denied") {
+        return c.json({ error: verdict.reason }, 403);
       }
-    } else {
-      // Store as user-level override
-      const existing = await db.query.aiProviderCredentials.findFirst({
-        where: and(
-          eq(aiProviderCredentials.providerId, body.providerId),
-          eq(aiProviderCredentials.userId, userId)
-        ),
-      });
-
-      if (existing) {
-        await db
-          .update(aiProviderCredentials)
-          .set({
-            encryptedApiKey: sealFor(existing.id),
-            enabled: body.enabled,
-            priority: body.priority,
-            updatedAt: now,
-          })
-          .where(eq(aiProviderCredentials.id, existing.id));
-      } else {
-        const id = randomUUID();
-        await db.insert(aiProviderCredentials).values({
-          id,
+      if (verdict.kind === "proposed") {
+        return jsonGoverned(c, {
+          status: "proposed",
+          proposalId: verdict.proposalId,
           providerId: body.providerId,
-          workspaceId: null,
-          userId,
-          encryptedApiKey: sealFor(id),
-          enabled: body.enabled,
-          priority: body.priority,
-          createdBy: userId,
-          createdAt: now,
-          updatedAt: now,
+          message:
+            "Credential change filed for approval — it takes effect once approved.",
         });
       }
     }
+
+    await writeCredentialOverride({
+      providerId: body.providerId,
+      workspaceId: workspaceId ?? null,
+      userId,
+      enabled: body.enabled,
+      priority: body.priority,
+      // Bound to the row it is written to (its id is the AAD).
+      sealFor: (rowId) =>
+        encryptServiceKey(body.apiKey, { column: CREDENTIAL_COLUMN, rowId }),
+    });
 
     return c.json({ ok: true });
   });
@@ -664,31 +635,33 @@ export function registerAiProvidersRoutes(app: HubHono): void {
     const { userId, workspaceId } = gate;
     const providerId = c.req.param("providerId");
 
+    const target = {
+      providerId,
+      workspaceId: workspaceId ?? null,
+      userId,
+    };
+
+    // An agent's ask never deletes: it is filed for a person.
+    if (c.get("agentUserId")) {
+      const verdict = await gateProviderWrite(c, "delete", {
+        credentialOverride: "remove",
+        ...target,
+      });
+      if (verdict.kind === "denied") {
+        return c.json({ error: verdict.reason }, 403);
+      }
+      if (verdict.kind === "proposed") {
+        return jsonGoverned(c, {
+          status: "proposed",
+          proposalId: verdict.proposalId,
+          providerId,
+          message: `Request to remove the "${providerId}" credential filed for approval.`,
+        });
+      }
+    }
+
     // The caller's own row, or the workspace row (owner/admin, checked by the gate)
-    const conditions = [eq(aiProviderCredentials.providerId, providerId)];
-
-    if (workspaceId) {
-      conditions.push(
-        eq(aiProviderCredentials.workspaceId, workspaceId as any),
-        isNull(aiProviderCredentials.userId)
-      );
-    } else {
-      conditions.push(eq(aiProviderCredentials.userId, userId));
-    }
-
-    const existing = await db.query.aiProviderCredentials.findMany({
-      where: and(...conditions),
-    });
-
-    if (existing.length === 0) {
-      return c.json({ ok: true, deleted: 0 });
-    }
-
-    const ids = existing.map((e) => e.id);
-    await db
-      .delete(aiProviderCredentials)
-      .where(inArray(aiProviderCredentials.id, ids));
-
-    return c.json({ ok: true, deleted: ids.length });
+    const deleted = await removeCredentialOverride(target);
+    return c.json({ ok: true, deleted });
   });
 }
