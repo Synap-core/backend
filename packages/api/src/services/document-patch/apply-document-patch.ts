@@ -1383,6 +1383,9 @@ export async function applyApprovedDocumentPatch(
     });
   }
 
+  // The approver writes the document: their own edit floor on it, as the
+  // direct save asks, whatever space the request was filed in.
+  await loadEditableDocument(approverUserId, proposal.targetId);
   const doc = await loadPatchDocument(proposal.targetId);
   // The rename as DRAFTED (what the reviewer approved): the write compares
   // its `before` with the name as it is now, so a name changed since is a

@@ -21,7 +21,7 @@
  *    row is built by hand from the real one, with only its space changed.
  *  - OWNER (the author, who reads the document): text kept.
  *  - ADMIN (pod admin: may review a pod-wide proposal, cannot read the
- *    document): text kept, so a reviewer never approves blind.
+ *    document): the row without the text.
  *
  * Only the event append and side effects are stubbed, and storage is an
  * in-memory map. Cannot see: production Postgres (no FKs, NOT NULL, enums).
@@ -300,10 +300,95 @@ describe("a document edit's text, through the proposal list doors", () => {
     expect(JSON.stringify(row)).toContain(SECRET);
   });
 
-  it("a pod admin, who may review a pod-wide proposal, keeps the text", async () => {
+  it("a pod admin, who may not read the document, gets the row without the text", async () => {
     const row = (await list(ADMIN)).find((r) => r.id === proposalId);
     expect(row).toBeDefined();
-    expect(JSON.stringify(row)).toContain(SECRET);
+    expect(JSON.stringify(row)).not.toContain(SECRET);
+    expect(JSON.stringify(row)).not.toContain(BEFORE);
+  });
+});
+
+// Filing and applying an edit both ask the document's own edit floor, and the
+// text follows the reader's read of the document as it is now. MEMBER edits a
+// team document, then loses their seat.
+describe("a person without a seat in the document's space", () => {
+  const TEAM_DOC = randomUUID();
+  const TEAM_BEFORE = "The payroll run is on the 28th.";
+  const TEAM_AFTER = "TEAM-EDIT-MARKER";
+  const key = `docs/${TEAM_DOC}.md`;
+  const STRANGER = randomUUID();
+  let filedId = "";
+  const caller = (userId: string) =>
+    proposalsRouter.createCaller({
+      db,
+      authenticated: true,
+      userId,
+    } as never);
+
+  beforeAll(async () => {
+    await q(
+      `insert into users (id, email, user_type) values ($1, 'stranger@test', 'human')`,
+      [STRANGER]
+    );
+    h.blobs.set(key, `# Pay\n\n${TEAM_BEFORE}\n`);
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, storage_key, size, mime_type, current_version, last_saved_version, content_revision)
+       values ($1, $2, $3, 'Pay', 'markdown', $4, 40, 'text/markdown', 1, 0, 1)`,
+      [TEAM_DOC, OWNER, TEAM, key]
+    );
+    const filed = await suggestDocumentPatch({
+      userId: MEMBER,
+      documentId: TEAM_DOC,
+      ops: [{ op: "replace_text", old: "the 28th", new: TEAM_AFTER }] as never,
+    });
+    filedId = filed.proposalId;
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+      [TEAM, MEMBER]
+    );
+  });
+
+  it("cannot file a change to a document there", async () => {
+    await expect(
+      caller(STRANGER).submit({
+        targetType: "document",
+        targetId: TEAM_DOC,
+        changeType: "update",
+        data: {
+          workspaceId: TEAM,
+          ops: [{ op: "replace_all", content: "harmless" }],
+          baseRevision: 1,
+        },
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // Naming no space does not get round the document's own floor.
+    await expect(
+      caller(STRANGER).submit({
+        targetType: "document",
+        targetId: TEAM_DOC,
+        changeType: "update",
+        data: { ops: [], baseRevision: 1 },
+      })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const { rows } = await q(`select id from proposals where created_by = $1`, [
+      STRANGER,
+    ]);
+    expect(rows).toHaveLength(0);
+  });
+
+  it("still sees the request they filed, without the document's text", async () => {
+    const row = (await list(MEMBER)).find((r) => r.id === filedId);
+    expect(row, "the maker still lists their request").toBeDefined();
+    expect(JSON.stringify(row)).not.toContain(TEAM_AFTER);
+    expect(JSON.stringify(row)).not.toContain(TEAM_BEFORE);
+  });
+
+  it("cannot apply it: the approver's own edit right is asked", async () => {
+    await expect(
+      caller(MEMBER).approve({ proposalId: filedId })
+    ).rejects.toThrow();
+    expect(h.blobs.get(key)).toContain(TEAM_BEFORE);
+    expect(h.blobs.get(key)).not.toContain(TEAM_AFTER);
   });
 });
 
@@ -320,8 +405,9 @@ describe("after the document is hard-deleted", () => {
     expect(JSON.stringify(row)).not.toContain(BEFORE);
   });
 
-  it("the proposer, whom the by-id gate admits, keeps the text", async () => {
+  it("nobody gets the old edit text back, the proposer included", async () => {
     const row = (await list(OWNER)).find((r) => r.id === proposalId);
-    expect(JSON.stringify(row)).toContain(SECRET);
+    expect(row).toBeDefined();
+    expect(JSON.stringify(row)).not.toContain(SECRET);
   });
 });
