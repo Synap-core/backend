@@ -278,11 +278,6 @@ const SCHEDULES: Record<string, Declared> = {
     kind: "batch",
     why: "recomputes graph centrality",
   },
-  '"automation-cron-scheduler"': {
-    kind: "debt",
-    why: "polls for due automations: each slot is a date Wait (being removed)",
-    retiring: true,
-  },
   '"api-key-rotation-check"': {
     kind: "debt",
     why: "re-reads keys for a date reached: a date Wait",

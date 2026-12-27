@@ -44,6 +44,11 @@
     "title": "graded once, by the rule its close named",
     "delivers": ["handleReactions("]
   },
+  "keep_connection_syncing": {
+    "file": "packages/api/src/services/reactions/__tests__/proposal-rules-delivered-twice.pglite.test.ts",
+    "title": "an approved connection import: ONE standing rule, by the rule; nothing before its job",
+    "delivers": ["deliverAndRunTwice("]
+  },
   "lift_access_block": {
     "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
     "title": "access: the decision's job lifts the block, once",
@@ -53,6 +58,11 @@
     "file": "packages/api/src/services/reactions/__tests__/meet-outcomes.pglite.test.ts",
     "title": "the recipe case",
     "delivers": ["react("]
+  },
+  "note_interaction": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "last spoke to: a past meeting linked and an outreach sent each move the person's date, once",
+    "delivers": ["handleReactions("]
   },
   "notify": {
     "file": "packages/api/src/notifications/__tests__/session-attention-notifications.pglite.test.ts",
@@ -73,6 +83,11 @@
     "file": "packages/api/src/services/focus-sessions/__tests__/stage-on-approved.pglite.test.ts",
     "title": "delivered again after a person moved it back, the status stays theirs",
     "delivers": ["react("]
+  },
+  "recap_session": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "recap: a session moved to its last step queues one recap, once",
+    "delivers": ["handleReactions("]
   },
   "recheck_answer": {
     "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
@@ -122,6 +137,11 @@
   "start_playbook": {
     "file": "packages/api/src/services/reactions/__tests__/start-playbook-delivered-twice.pglite.test.ts",
     "title": "a move delivered again after its run ended starts no second session",
+    "delivers": ["handleReactions("]
+  },
+  "tell_pod_admins": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "pod-wide proposal: the pod's admin is told once; a space's or a decided one tells nobody",
     "delivers": ["handleReactions("]
   },
   "tell_unblocked": {
