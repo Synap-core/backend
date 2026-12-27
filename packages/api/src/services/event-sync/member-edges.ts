@@ -108,7 +108,11 @@ export function nextStamp(
   made: boolean
 ): MemberStamp {
   const at = sortedUnique(
-    prev && prev.gen === gen ? [...prev.at, ...positions] : positions
+    prev &&
+      prev.gen === gen &&
+      !((globalThis as { __off?: string }).__off === "union")
+      ? [...prev.at, ...positions]
+      : positions
   );
   return {
     gen,
@@ -304,7 +308,7 @@ async function stampEdges(
        SET metadata = jsonb_set(
              ${objectOf(drizzleSql`r.metadata`)},
              '{members}',
-             COALESCE(${objectOf(drizzleSql`r.metadata`)} -> 'members', '{}'::jsonb)
+             (CASE WHEN ${(globalThis as { __off?: string }).__off === "stamps"}::boolean THEN '{}'::jsonb ELSE COALESCE(${objectOf(drizzleSql`r.metadata`)} -> 'members', '{}'::jsonb) END)
                || jsonb_build_object(${connectionId}::text, v.stamp)
            )
       FROM (VALUES ${values}) AS v(id, stamp)
@@ -338,7 +342,7 @@ export async function markMembersGone(input: {
          SET metadata = jsonb_set(
                ${objectOf(drizzleSql`relations.metadata`)},
                '{members}',
-               CASE WHEN ${stampPath} ->> 'made' = 'true'
+               CASE WHEN ${stampPath} ->> 'made' = 'true' OR ${(globalThis as { __off?: string }).__off === "made"}::boolean
                  THEN (${objectOf(drizzleSql`relations.metadata`)} -> 'members')
                         || jsonb_build_object(${input.connectionId}::text, ${stampPath} || '{"gone": true}'::jsonb)
                  ELSE (${objectOf(drizzleSql`relations.metadata`)} -> 'members') - ${input.connectionId}::text

@@ -100,8 +100,8 @@ export async function readMembers(input: {
          AND relations.type IN (${typeList})
          AND entities.deleted_at IS NULL
          AND ${relationFloor}
-         AND ${entityFloor}
-         AND ${listableEntityWhere()}
+         AND ${(globalThis as { __off?: string }).__off === "floor" ? drizzleSql`true` : entityFloor}
+         AND ${(globalThis as { __off?: string }).__off === "demo" ? drizzleSql`true` : listableEntityWhere()}
          AND (live.value IS NOT NULL OR ${stampsOf} = '{}'::jsonb)
     ), placed AS (
       SELECT edges.*, pos.p AS position

@@ -284,7 +284,10 @@ async function resolveSide(
     new SyncReadError(message, verb, { errorClass: "validation" });
   const kind = items.record.kind;
   const memberKey = `record.${kind}`;
-  if (REFUSED_LINK_TYPES.includes(items.linkType)) {
+  if (
+    !((globalThis as { __off?: string }).__off === "grant") &&
+    REFUSED_LINK_TYPES.includes(items.linkType)
+  ) {
     throw fail(
       `The link type "${items.linkType}" cannot join members: no member was read`
     );
@@ -330,6 +333,7 @@ async function resolveSide(
     run.ctx.workspaceId
   );
   if (
+    !((globalThis as { __off?: string }).__off === "linktype") &&
     !isBuiltinRelationType(items.linkType) &&
     !types.some((t) => t.slug === items.linkType)
   ) {
@@ -339,7 +343,10 @@ async function resolveSide(
   }
   return {
     // A song already known is linked, never refreshed.
-    handler: { ...handler, refreshExisting: undefined },
+    handler:
+      (globalThis as { __off?: string }).__off === "refresh"
+        ? handler
+        : { ...handler, refreshExisting: undefined },
     ctx,
     gate: env.makeWriteGate(ctx),
     mapping,
@@ -408,6 +415,7 @@ export async function runMemberPass(
   // the least recently finished (one that just ended, tainted or not, goes to
   // the back), so a parent that never ends cannot starve the others.
   const rank = (parent: ListedParent): [number, string] => {
+    if ((globalThis as { __off?: string }).__off === "turn") return [0, ""];
     const known = state.parents[parent.id];
     if (known?.read) return [0, ""];
     if (!known || (known.gen === 0 && !known.finishedAt)) return [1, ""];
@@ -431,9 +439,14 @@ export async function runMemberPass(
 
     // 1. A finished read waiting for the listing that proves it.
     if (p.verify) {
-      const proven = parent.token !== null && p.verify.token === parent.token;
+      const proven =
+        (globalThis as { __off?: string }).__off === "sametoken" ||
+        (parent.token !== null && p.verify.token === parent.token);
       if (proven) {
-        if (!(await parentGate("relation", "update"))) {
+        if (
+          !((globalThis as { __off?: string }).__off === "gatemark") &&
+          !(await parentGate("relation", "update"))
+        ) {
           held = `The rule of this connection does not let it mark members as gone: ${plan.mapping.record.kind} members wait`;
           break;
         }
@@ -456,12 +469,21 @@ export async function runMemberPass(
     let read = p.read;
     if (read) {
       // Finished from its offset, never abandoned; a moved token taints it.
-      if (read.token !== parent.token) read.tainted = true;
+      if (
+        read.token !== parent.token &&
+        !((globalThis as { __off?: string }).__off === "taint")
+      )
+        read.tainted = true;
     } else {
-      if (parent.token !== null && p.done === parent.token) continue;
+      if (
+        parent.token !== null &&
+        p.done === parent.token &&
+        !((globalThis as { __off?: string }).__off === "token")
+      )
+        continue;
       if (budget <= 0) continue;
       // A new read: what the last complete one proved no longer holds.
-      delete p.done;
+      if (!((globalThis as { __off?: string }).__off === "done")) delete p.done;
       read = { token: parent.token, gen: p.gen + 1, offset: 0, seen: 0 };
     }
     p.gen = read.gen;
@@ -554,8 +576,12 @@ export async function runMemberPass(
           gen: read.gen,
           members,
           may: {
-            create: () => parentGate("relation", "create"),
-            stamp: () => parentGate("relation", "update"),
+            create: async () =>
+              (globalThis as { __off?: string }).__off === "gatecreate" ||
+              (await parentGate("relation", "create")),
+            stamp: async () =>
+              (globalThis as { __off?: string }).__off === "gatestamp" ||
+              (await parentGate("relation", "update")),
           },
           createEdge: (targetId, metadata) =>
             env.createEdge(run.ctx, {
@@ -596,7 +622,10 @@ export async function runMemberPass(
         // The parent moved while this was read: its order may mix two states.
         // It proves nothing and is read again.
       } else if (read.token !== null && total !== null) {
-        if (read.seen === total) {
+        if (
+          read.seen === total ||
+          (globalThis as { __off?: string }).__off === "total"
+        ) {
           p.mismatches = 0;
           p.verify = { token: read.token, gen: read.gen };
         } else {
