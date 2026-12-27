@@ -25,6 +25,16 @@ const bound = (value: unknown): unknown =>
       ? JSON.stringify(value)
       : value;
 
+/**
+ * One placeholder read in two ways (`start_after`: a delay or a date) becomes
+ * two here, each typed by its own use, so "30" would be refused as a date.
+ * Text says what it is, and pg-boss's own casts read it from there.
+ */
+const placed = (value: unknown) =>
+  typeof value === "string"
+    ? drizzleSql`${drizzleSql.param(value)}::text`
+    : drizzleSql`${drizzleSql.param(value)}`;
+
 export function sendIn(tx: Pick<Tx, "execute">): JobDb {
   return {
     async executeSql(text, values = []) {
@@ -34,7 +44,7 @@ export function sendIn(tx: Pick<Tx, "execute">): JobDb {
           .map((part, i) =>
             i % 2 === 0
               ? drizzleSql.raw(part)
-              : drizzleSql`${drizzleSql.param(bound(values[Number(part) - 1]))}`
+              : placed(bound(values[Number(part) - 1]))
           )
       );
       // postgres.js answers the rows themselves, PGlite `{ rows }`.

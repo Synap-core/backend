@@ -12,8 +12,10 @@
  *
  * NOT covered: two connections (PGlite is one, so a second fire waits for the
  * whole of the first, never at the unique index); postgres.js binding
- * pg-boss's insert (PGlite's driver binds it here).
+ * pg-boss's insert (PGlite's driver binds it here; checked by hand on
+ * Postgres 16 with every `startAfter` form).
  */
+import { db } from "@synap/database";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import PgBoss from "pg-boss";
@@ -45,6 +47,7 @@ import {
   AUTOMATION_EXECUTE_QUEUE,
   type AutomationStartSender,
 } from "./automation-start.js";
+import { sendIn } from "./send-in-transaction.js";
 
 const client = () => h.client as PGlite;
 const SPACE = randomUUID();
@@ -207,5 +210,25 @@ describe("the job", () => {
     const after = await left();
     expect(after.runs.sort()).toEqual(["running", "skipped"]);
     expect(after.jobs).toHaveLength(1);
+  });
+});
+
+describe("sendIn", () => {
+  it.each([
+    ["seconds", 30],
+    ["a date", new Date(Date.now() + 60_000)],
+  ])("takes a delay given as %s", async (_name, startAfter) => {
+    const id = await db.transaction((tx) =>
+      boss.send(
+        AUTOMATION_EXECUTE_QUEUE,
+        { runId: "later" },
+        { startAfter, db: sendIn(tx) as PgBoss.Db }
+      )
+    );
+    const { rows } = await client().query<{ later: boolean }>(
+      `select start_after > now() + interval '20 seconds' as later from pgboss.job where id = $1`,
+      [id]
+    );
+    expect(rows).toEqual([{ later: true }]);
   });
 });
