@@ -126,14 +126,14 @@ export const en = {
   "connect.codeHost.refused.noInstall":
     "{service} lists no installation of the Synap App on your account or an organization you administer. Install it, then connect again.",
   "connect.codeHost.refused.expired":
-    "That confirmation expired or was already used. Connect again.",
+    "That confirmation expired or was already used. Connect {service} again.",
   "connect.codeHost.refused.unreachable":
     "{service} didn’t answer. Try again in a moment.",
   "connect.codeHost.refused.notConfigured":
     "Connecting {service} isn’t set up on this pod yet. A pod admin sets it up.",
   "connect.codeHost.refused.declined":
     "{service} refused the sign-in. Nothing was connected.",
-  "connect.codeHost.refused.other": "Try connecting again.",
+  "connect.codeHost.refused.other": "Try connecting {service} again.",
 
   // Step 3, a webhook.
   "webhook.title": "Any service that sends webhooks",
@@ -328,14 +328,14 @@ export const fr: Catalog<typeof en> = {
   "connect.codeHost.refused.noInstall":
     "{service} ne liste aucune installation de l’app Synap sur votre compte ni sur une organisation que vous administrez. Installez-la, puis reconnectez.",
   "connect.codeHost.refused.expired":
-    "Cette confirmation a expiré ou a déjà servi. Reconnectez.",
+    "Cette confirmation a expiré ou a déjà servi. Reconnectez {service}.",
   "connect.codeHost.refused.unreachable":
     "{service} n’a pas répondu. Réessayez dans un instant.",
   "connect.codeHost.refused.notConfigured":
     "La connexion à {service} n’est pas encore configurée sur ce pod. Un admin du pod la configure.",
   "connect.codeHost.refused.declined":
     "{service} a refusé la connexion. Rien n’a été connecté.",
-  "connect.codeHost.refused.other": "Essayez de vous reconnecter.",
+  "connect.codeHost.refused.other": "Essayez de reconnecter {service}.",
 
   "webhook.title": "Tout service qui envoie des webhooks",
   "webhook.name": "Nom",

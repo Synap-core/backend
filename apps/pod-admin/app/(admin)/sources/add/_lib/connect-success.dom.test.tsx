@@ -202,8 +202,8 @@ describe("success", () => {
     open("gmail");
     expect(host.querySelector("[data-switched-on]")).toBeNull();
     expect(host.textContent).toContain("What it can do couldn’t be read");
-    const retry = [...host.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Retry")
+    const retry = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "Try again"
     )!;
     act(() => retry.click());
     expect(h.refetched).toContain("capabilities.registry.sections");
