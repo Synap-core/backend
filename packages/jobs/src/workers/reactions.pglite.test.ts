@@ -278,6 +278,7 @@ describe("the reactor", () => {
       reactionsReactor.match!({ ...payload, subjectType: "entity" } as never)
     ).toBe(true);
     expect(rulesHearing(running, "entity")).toEqual([
+      "builtin:moved-thing-told-in-its-rooms",
       MOOT_PROPOSALS_REACTION_ID,
     ]);
     expect(rulesHearing(running, "slot")).toEqual([
@@ -350,6 +351,7 @@ describe("the reactor", () => {
       reactionsReactor.match!({ ...close, data: betweenClosed } as never)
     ).toBe(true);
     expect(rulesHearing(betweenClosed, "entity")).toEqual([
+      "builtin:moved-thing-told-in-its-rooms",
       MOOT_PROPOSALS_REACTION_ID,
     ]);
   });

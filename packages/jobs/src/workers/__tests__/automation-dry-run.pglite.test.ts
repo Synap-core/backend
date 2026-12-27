@@ -67,12 +67,15 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
+  const actual = await importOriginal<typeof import("@synap/events")>();
   return {
     ...actual,
-    oweEvent: async () => {
+    // The real owe, counted; its delivery is events' own suite.
+    oweEvent: async (...args: Parameters<typeof actual.oweEvent>) => {
       h.calls.sideEffects += 1;
+      return actual.oweEvent(...args);
     },
+    dispatchOwed: async () => 0,
     dispatchLifecycleTransition: async () => undefined,
     getBoss: () => {
       h.calls.boss += 1;

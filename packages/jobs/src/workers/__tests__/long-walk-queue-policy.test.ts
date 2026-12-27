@@ -139,7 +139,7 @@ describe("long-retry queue policy (reactions)", () => {
 
   it("reaches the queue, through the same createQueue and updateQueue", () => {
     expect(indexSrc).toMatch(
-      /const LONG_RETRY_QUEUES[^;]*?\[REACTIONS_QUEUE, REACTIONS_RETRY\]/s
+      /const LONG_RETRY_QUEUES = new Map<[^>]*>\(\[\[REACTIONS_QUEUE, REACTIONS_RETRY\]\]\)/
     );
     expect(indexSrc).toMatch(
       /const longRetry = LONG_RETRY_QUEUES\.get\(name\)[\s\S]*?\{ name, \.\.\.longRetry \}[\s\S]*?createQueue\(name, policy\)[\s\S]*?updateQueue\(name, policy\)/

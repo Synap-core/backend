@@ -72,6 +72,9 @@ const OWNER = randomUUID();
 const SPACE = randomUUID();
 const KIND = randomUUID();
 const THING = randomUUID();
+/** The runs that write: a run's id is what its records' changes share. */
+const RUN = randomUUID();
+const OTHER_RUN = randomUUID();
 
 const q = async <T>(sql: string, params?: unknown[]) =>
   (await h.client!.query<T>(sql, params)).rows;
@@ -86,7 +89,7 @@ const owed = () =>
 const run = (
   outputType: string,
   config: Record<string, unknown>,
-  automationRunId = "run-1"
+  automationRunId = RUN
 ) =>
   executeOutputStep(
     { outputType, config },
@@ -149,7 +152,7 @@ describe("entity_update", () => {
     expect(rows[0]).toMatchObject({
       type: "entity.update.completed",
       payload: { subjectId: THING, data: { titleChanged: true } },
-      cause: { transitionId: "run-1" },
+      cause: { transitionId: RUN },
     });
     expect(h.dispatched).toEqual([rows[0]!.id]);
     // The delivery appends the one log row; the repository adds none.
@@ -177,7 +180,7 @@ describe("entity_update", () => {
     await rename("After");
     expect(await owed()).toHaveLength(1);
     await rename("Later");
-    await rename("After", "run-2");
+    await rename("After", OTHER_RUN);
     expect(await owed()).toHaveLength(3);
   });
 });
