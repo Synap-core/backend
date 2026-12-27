@@ -499,6 +499,7 @@ export const EXCERPT_INSTRUCTION = [
   "For EVERY entity, set `excerpt` (else `properties.excerpt`) to the passage of the note it was drawn from, copied VERBATIM: no summary, rewording or ellipsis; the lines that say what it is about.",
   'Never state what the note does not: leave a status, confidence or verdict empty unless the note says it, and never pick "Other" or "Unknown" to fill a list.',
   'A choice the note states ("we opted for", "nous avons opté pour", "Solution:") is a `decision`.',
+  "Write `title` and `summary` in the language of that passage.",
 ].join(" ");
 
 /** An excerpt shorter than this is a word or two, found in any note. */
@@ -2289,6 +2290,110 @@ export function typingEvidence(
   );
 }
 
+/** An order to oneself ("Build the page"), not a label ("Plan: ..."). */
+const orders = (line: string): boolean => {
+  const verb = IMPERATIVE_START.exec(line);
+  return verb !== null && !/^[ \t]*[:-]/.test(line.slice(verb[0].length));
+};
+
+/** A line that opens with the author's plan or debt (EN, FR; lower case). */
+const OWN_PLAN_START =
+  /^(?:planning to|plans? to|(?:i|we)(?: am| are|'m|'re)? (?:plan|planning) to|(?:i|we) (?:need to|have to|must|should)|remember to|don't forget|je dois|je vais|je prévois|on prévoit|nous devons|on doit|reste à|ne pas oublier)(?!\p{L})/u;
+
+/** A thing said to be unfinished (EN, FR; lower case). */
+const UNFINISHED =
+  /(?<!\p{L})(?:not (?:yet )?(?:finished|done|completed?)|(?:still|needs?) to be (?:finished|done|completed)|pas (?:encore )?(?:fini|terminé)e?|à (?:finir|terminer))(?!\p{L})/u;
+
+/** A passage of more lines than this is a section, not one point. */
+export const ACTION_POINT_MAX_LINES = 3;
+
+/**
+ * Does the note state an action of the author's own here (round 31: no task
+ * came out of a note of plan points)? One point of at most
+ * ACTION_POINT_MAX_LINES lines that is a checkbox or under an action heading,
+ * opens with the author's plan, or calls unfinished what the title orders. A
+ * bare order is not enough: feature specs are written that way ("- Créer un
+ * compte"). Never under a needs or problems heading; what someone else was
+ * asked to do carries none of these. Pure.
+ */
+export function statesOwnAction(
+  title: string,
+  passage: string,
+  source: SourceText
+): boolean {
+  const lines = passage
+    .split("\n")
+    .filter((l) => !HEADING.test(l))
+    .map((l) => normLine(l).toLowerCase())
+    .filter(Boolean);
+  if (lines.length === 0 || lines.length > ACTION_POINT_MAX_LINES) return false;
+  const inNote = [...source.lines].filter((noteLine) =>
+    lines.some((l) => noteLine.toLowerCase().includes(l))
+  );
+  const headings = inNote.map((l) =>
+    (source.context?.get(l)?.[0] ?? "").toLowerCase()
+  );
+  if (headings.some((h) => NOT_OWN_ACTION_HEADING.test(h))) return false;
+  if (headings.some((h) => ACTION_HEADING.test(h))) return true;
+  if (inNote.some((l) => TODO_MARK.test(l.toLowerCase()))) return true;
+  const ordered = orders(normLine(title).toLowerCase());
+  return lines.some(
+    (l) =>
+      TODO_MARK.test(l) ||
+      OWN_PLAN_START.test(l) ||
+      (ordered && UNFINISHED.test(l))
+  );
+}
+
+/** A claim is a sentence: fewer words than this is a label. */
+export const CLAIM_SENTENCE_MIN_WORDS = 4;
+
+/** Two wordings that differ only in case and the final period are one. */
+const sameWording = (a: string, b: string): boolean => {
+  const key = (x: string) =>
+    collapse(x)
+      .toLowerCase()
+      .replace(/(?<![.\s])[.\s]+$/, "");
+  return key(a) === key(b);
+};
+
+/**
+ * A claim that only repeats its title says nothing (round 31: two thirds of a
+ * run's claims). It becomes the note's own whole sentence from the record's
+ * verified passage: the one sharing the most words with the title, the fuller
+ * one on a tie; never a label, a heading or other text than the note's. With no
+ * passage, or none that says more, the claim stays. Pure.
+ */
+export function claimFromPassage(
+  properties: Record<string, unknown>,
+  title: string,
+  passage: string | undefined,
+  source: SourceText
+): Record<string, unknown> {
+  const claim = properties.ek_claim;
+  if (!passage || !hasText(claim) || !sameWording(claim, title))
+    return properties;
+  const named = new Set(contentWords(title));
+  let best: string | undefined;
+  let most = -1;
+  let length = 0;
+  for (const raw of passage.split(/\n|(?<=[.!?\u2026])\s+/)) {
+    const part = normLine(raw);
+    if (!part || HEADING.test(raw) || part.endsWith(":")) continue;
+    if (wordsOf(part).length < CLAIM_SENTENCE_MIN_WORDS) continue;
+    const sentence = normLine(wholeSentence(raw.trim(), source));
+    if (sameWording(sentence, title)) continue;
+    const words = contentWords(sentence);
+    const shared = words.filter((w) => named.has(w)).length;
+    if (shared > most || (shared === most && words.length > length)) {
+      most = shared;
+      length = words.length;
+      best = sentence;
+    }
+  }
+  return best ? { ...properties, ek_claim: best } : properties;
+}
+
 /**
  * The keys of a stack line that name the role a tool fills ("runtime: bun",
  * "framework: NextJS"; lower case). Short on purpose: "date: Monday" or
@@ -2586,7 +2691,13 @@ export function reviewExtractedRecord(
   // author, a research without their own investigation, is knowledge. A
   // decision whose passage only weighs options is still open: a question.
   const typed = excerpt ?? content;
-  if (!typingEvidence(slug, typed, source, context.sourceTitle))
+  // An action of the author's own makes a task, whatever the model called it.
+  const acts =
+    typed !== undefined && statesOwnAction(record.title, typed, source);
+  if (
+    !(acts && slug === "task") &&
+    !typingEvidence(slug, typed, source, context.sourceTitle)
+  )
     retype(
       slug === "decision" &&
         typed &&
@@ -2597,6 +2708,8 @@ export function reviewExtractedRecord(
           ? "knowledge"
           : "note"
     );
+  if (acts && !retypedFrom && (slug === "knowledge" || slug === "note"))
+    retype("task");
   // 9, round 31: the same passage gets the same kind whatever the model
   // first typed. A drawn note the model typed as one may be an organisation
   // by the identity rules (rule 4); one rule 4 retyped was already asked.
