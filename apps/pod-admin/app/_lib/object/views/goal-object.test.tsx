@@ -133,13 +133,18 @@ vi.mock("../../../../lib/trpc", () => {
       },
       workspaces: { list: query(() => []) },
       documents: { get: query(() => null) },
-      // The cell's code, asked only when the bundle carries the cell.
+      // The cell's row: a read that is switched off asks nothing, and
+      // `cell:gone:page` is installed nowhere.
       widgetDefinitions: {
         get: {
-          useQuery: (input: unknown) => {
-            h.cellAsked.push(input);
+          useQuery: (
+            input: { typeKey: string },
+            options?: { enabled?: boolean }
+          ) => {
+            const asks = options?.enabled !== false;
+            if (asks) h.cellAsked.push(input);
             return {
-              isLoading: true,
+              isLoading: asks && input.typeKey !== "cell:gone:page",
               error: null,
               data: undefined,
               refetch: () => {},
