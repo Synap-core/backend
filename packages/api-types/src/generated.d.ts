@@ -7297,8 +7297,11 @@ export interface WorkspaceSettings {
 		localTerminalEnabled?: boolean;
 	};
 }
-/** What an invite admits to: one space, the whole pod, or one project as a guest. */
-export type InviteType = "pod" | "project" | "workspace";
+/**
+ * What an invite admits to: one space, the whole pod, one project as a guest,
+ * or one page and nothing else (`page`, 0588).
+ */
+export type InviteType = "page" | "pod" | "project" | "workspace";
 declare const views: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	columns: {
 		category: import("drizzle-orm/pg-core").PgColumn<{
@@ -30581,7 +30584,8 @@ export interface AccessRequestPreview {
 	/** The computer's limit that must rise with it; null = it already allows. */
 	readonly ceilingRaise: {
 		readonly computer: AccessSource;
-		readonly levels: AreaLevelInput;
+		/** Exactly what it gains: the asked permissions it does not allow yet. */
+		readonly permissions: readonly string[];
 	} | null;
 	/** The key's areas after Allow ("Allow less…" starts from these). */
 	readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
@@ -37685,6 +37689,11 @@ export type InviteAccepted = {
 	seated: boolean;
 	status: "accepted";
 	type: "project";
+} | {
+	/** Where the person lands: `/shared/<shareId>`. */
+	shareId: string;
+	status: "accepted";
+	type: "page";
 };
 /**
  * Standard paginated response envelope.
@@ -37863,6 +37872,71 @@ export interface PublicCopyStatus {
 		/** When the copy now served was taken. */
 		publishedAt: Date | null;
 	} | null;
+}
+/** What a share did about the person's way in. */
+export interface PagePersonInvite {
+	/** `joined`: they already accepted, so they read it now. */
+	status: "already_invited" | "invited" | "joined";
+	inviteId: string | null;
+	expiresAt: Date | null;
+	emailSent: boolean;
+	/** Why the email of a NEW invite did not go; the link is then copied. */
+	emailError: string | null;
+	/** The invite link's token: ONCE, to a signed-in person's fresh invite only. */
+	token?: string;
+}
+export type PageShareResult = {
+	proposalId: string;
+	status: "proposed";
+} | {
+	email: string;
+	expiresAt: Date | null;
+	/** How many of the page's reads were frozen, and how many as errors. */
+	frozen: {
+		failed: number;
+		reads: number;
+	} | null;
+	person: PagePersonInvite;
+	rowsWritten: number;
+	shareId: string;
+	/** `updated`: the same person, now with this version (or this expiry). */
+	status: "created" | "exists" | "updated";
+	versionId: string;
+};
+export interface SharedPage {
+	title: string | null;
+	/** The page, composed to run in a scripts-allowed sandbox with no bridge. */
+	page: string;
+	/** Who sent it, by name; null when the account has none. Never an address. */
+	sharedBy: string | null;
+	sharedAt: Date;
+}
+export interface PageSharePerson {
+	shareId: string;
+	email: string;
+	/** Their account's name once they joined, else null. */
+	name: string | null;
+	/** `expired`: past its date. `invite_expired`: never joined, link dead. */
+	status: "expired" | "invite_expired" | "invited" | "joined";
+	inviteId: string | null;
+	versionId: string | null;
+	versionNumber: number | null;
+	/** The page has a newer version than the one they were sent. */
+	behind: boolean;
+	sharedAt: Date | null;
+	expiresAt: Date | null;
+}
+export interface PageShareListing {
+	/** The page's newest version: what "Send the new version" sends. */
+	latestVersion: {
+		createdAt: Date;
+		id: string;
+		number: number;
+	} | null;
+	/** May this space's documents go to people outside it (its policy)? */
+	allowed: boolean;
+	people: PageSharePerson[];
+	truncated: boolean;
 }
 declare const SiteConfigV1Schema: z.ZodObject<{
 	collections: z.ZodRecord<z.ZodString, z.ZodObject<{
@@ -46490,6 +46564,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "recovery_code";
 					} | undefined;
 					raiseComputer?: boolean | undefined;
+					shown?: {
+						areas?: {
+							activity?: "change" | "full" | "none" | "see" | undefined;
+							agents?: "change" | "full" | "none" | "see" | undefined;
+							content?: "change" | "full" | "none" | "see" | undefined;
+							records?: "change" | "full" | "none" | "see" | undefined;
+							schema?: "change" | "full" | "none" | "see" | undefined;
+							secrets?: "change" | "full" | "none" | "see" | undefined;
+							work?: "change" | "full" | "none" | "see" | undefined;
+						} | undefined;
+						computer: string[];
+						permissions: string[];
+					} | undefined;
 				};
 				meta: object;
 				output: AllowAccessRequestResult;
@@ -50756,7 +50843,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						added: string[];
 						destinations: string[] | null;
 						enabled: boolean;
-						everyMinutes: 60 | 15 | 1440 | 360;
+						everyMinutes: 15 | 60 | 1440 | 360;
 					};
 					drill: {
 						everyDays: 7 | 30 | 14;
@@ -75812,9 +75899,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null | undefined;
 				parent?: ProjectRef | null | undefined;
 				phaseCategory: PlaybookStageCategory;
-				pillars?: Pillar[] | {
+				pillars?: {
 					readonly status: "unavailable";
-				} | undefined;
+				} | Pillar[] | undefined;
 				project: {
 					colorSlot: number | null;
 					createdAt: Date;
@@ -75834,9 +75921,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string;
 					workspaceId: string | null;
 				};
-				rootHealth?: ProjectRootHealth | {
+				rootHealth?: {
 					readonly status: "unavailable";
-				} | undefined;
+				} | ProjectRootHealth | undefined;
 				subject: ProjectSubject | null;
 				usedWorkspaceIds: string[];
 				usedWorkspaces: UsedWorkspaceRef[];
@@ -78696,6 +78783,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: PublicDoorsState;
 		}>;
+		listPageShares: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: PageShareListing;
+		}>;
 		listShares: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				resourceId: string;
@@ -78705,6 +78799,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: ShareListing;
+		}>;
+		openPage: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				shareId: string;
+			};
+			meta: object;
+			output: SharedPage;
 		}>;
 		policyChangeEffect: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
@@ -78932,6 +79033,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: ShareResult;
 		}>;
+		sharePage: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				documentId: string;
+				email: string;
+				expiresAt?: unknown;
+				reasoning?: string | undefined;
+				versionId: string;
+			};
+			meta: object;
+			output: PageShareResult;
+		}>;
 		siteStatus: import("@trpc/server").TRPCQueryProcedure<{
 			input: ({
 				siteId: string;
@@ -79000,6 +79112,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				revokedLinks: number;
 				status: "none" | "removed";
 			};
+		}>;
+		unsharePage: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				shareId: string;
+			};
+			meta: object;
+			output: {
+				shareId: string;
+				status: "already_revoked" | "revoked";
+			};
+		}>;
+		updatePage: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				reasoning?: string | undefined;
+				shareId: string;
+				versionId: string;
+			};
+			meta: object;
+			output: PageShareResult;
 		}>;
 	}>>;
 	signal: import("@trpc/server").TRPCBuiltRouter<{
@@ -86180,6 +86311,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resource?: undefined;
 				resourceTitle?: undefined;
 				role?: undefined;
+				shareId?: undefined;
 				spaceNames?: undefined;
 				type?: undefined;
 				workspaceName?: undefined;
@@ -86192,9 +86324,23 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resource?: undefined;
 				resourceTitle?: undefined;
 				role: string;
+				shareId?: undefined;
 				spaceNames?: undefined;
 				type: "workspace";
 				workspaceName: string;
+			} | {
+				email: string;
+				expired: false;
+				expiresAt: Date;
+				inviterName: string;
+				projectName?: undefined;
+				resource?: undefined;
+				resourceTitle: string | null;
+				role: string;
+				shareId: string;
+				spaceNames?: undefined;
+				type: "page";
+				workspaceName?: undefined;
 			} | {
 				email: string;
 				expired: false;
@@ -86207,6 +86353,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				resourceTitle: string | null;
 				role: string;
+				shareId?: undefined;
 				spaceNames?: undefined;
 				type: "project";
 				workspaceName?: undefined;
@@ -86219,6 +86366,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resource?: undefined;
 				resourceTitle?: undefined;
 				role: string;
+				shareId?: undefined;
 				spaceNames: string[] | null;
 				type: "pod";
 				workspaceName?: undefined;

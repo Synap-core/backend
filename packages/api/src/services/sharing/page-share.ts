@@ -49,6 +49,7 @@ import {
   workspaces,
 } from "@synap/database/schema";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { auditLog } from "../../utils/audit-log.js";
 import {
@@ -111,8 +112,16 @@ interface PageRow {
   ownerId: string;
 }
 
-/** A live HTML page filed in a space, or the refusal that says what to do. */
-async function loadPage(database: Db, documentId: string): Promise<PageRow> {
+/**
+ * A live HTML page filed in a space that `userId` may share, or the refusal
+ * that says what to do. Who may is asked FIRST: a caller who may not learns
+ * nothing of what the document is.
+ */
+async function loadSharablePage(
+  database: Db,
+  userId: string,
+  documentId: string
+): Promise<PageRow> {
   const [doc] = await database
     .select({
       id: documents.id,
@@ -127,6 +136,14 @@ async function loadPage(database: Db, documentId: string): Promise<PageRow> {
     .limit(1);
   if (!doc) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Page not found" });
+  }
+  if (doc.workspaceId) {
+    await assertMaySharePage(database, userId, {
+      workspaceId: doc.workspaceId,
+      ownerId: doc.ownerId,
+    });
+  } else {
+    await assertWorkspaceWrite(database, userId, doc);
   }
   if (!isFramePage(doc)) {
     throw badRequest(
@@ -189,8 +206,7 @@ export async function planPageShare(
   userId: string,
   req: PageShareRequest
 ): Promise<PageSharePlan> {
-  const page = await loadPage(database, req.documentId);
-  await assertMaySharePage(database, userId, page);
+  const page = await loadSharablePage(database, userId, req.documentId);
   if (!(await spaceLetsGuestsRead(database, page.workspaceId))) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -758,8 +774,7 @@ export async function listPageShares(
 ): Promise<PageShareListing> {
   assertHumanSession(actor, "Seeing who a page is shared with");
   const database = await getDb();
-  const page = await loadPage(database, documentId);
-  await assertMaySharePage(database, actor.userId, page);
+  const page = await loadSharablePage(database, actor.userId, documentId);
   const [latest, rows, allowed] = await Promise.all([
     database
       .select({
