@@ -206,6 +206,17 @@ describe("a fetch that failed", () => {
     expect(after.params).not.toHaveProperty("fetchFailures");
   });
 
+  /** RED when the fetch's update sets `status: "active"`. */
+  it("a source paused while it is fetched stays paused, its cursor moved", async () => {
+    await subscribe({}, null);
+    h.fetch = async () => {
+      await q(`update source_subscriptions set status = 'paused'`);
+      return { items: [], nextToken: "cursor-2" };
+    };
+    expect(await fetchNow()).toMatchObject({ ok: true });
+    expect(await row()).toMatchObject({ status: "paused", cursor: "cursor-2" });
+  });
+
   it("a success keeps what was said about an item given up on", async () => {
     await subscribe(
       {

@@ -434,7 +434,9 @@ export async function handleFeedSourceExecute(job: {
   }
 
   // The reason of an earlier failed fetch goes; what the items worker said
-  // about an item it gave up on stays, until a person resumes the source.
+  // about an item it gave up on stays, until a person resumes the source. The
+  // status is left alone: it was active when read, and a person may have paused
+  // the source since.
   const progress = readProgress(subscription.params);
 
   await db
@@ -443,7 +445,6 @@ export async function handleFeedSourceExecute(job: {
       cursor: nextToken ?? subscription.cursor,
       lastFetchedAt: new Date(),
       lastItemAt: latestItemAt ?? subscription.lastItemAt,
-      status: "active",
       ...(progress.fetchFailures && {
         errorMessage: givenUpNotice(progress),
         params: drizzleSql`${sourceSubscriptions.params} - 'fetchFailures'`,
