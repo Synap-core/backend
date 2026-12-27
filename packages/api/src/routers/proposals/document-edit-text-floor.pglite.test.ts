@@ -390,6 +390,27 @@ describe("a person without a seat in the document's space", () => {
     expect(h.blobs.get(key)).toContain(TEAM_BEFORE);
     expect(h.blobs.get(key)).not.toContain(TEAM_AFTER);
   });
+
+  it("cannot apply a whole-content edit either, a pod admin included", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by, subject_user_id, created_at, updated_at)
+       values ($1, null, 'document', $2, 'update', 'pending', $3::jsonb, $4, $4, now(), now())`,
+      [
+        id,
+        TEAM_DOC,
+        JSON.stringify({
+          targetType: "document",
+          changeType: "update",
+          proposedContent: TEAM_AFTER,
+        }),
+        ADMIN,
+      ]
+    );
+    await expect(caller(ADMIN).approve({ proposalId: id })).rejects.toThrow();
+    expect(h.blobs.get(key)).toContain(TEAM_BEFORE);
+    expect(h.blobs.get(key)).not.toContain(TEAM_AFTER);
+  });
 });
 
 // Documents are hard-deleted. The proposal row keeps the text it copied, so a
