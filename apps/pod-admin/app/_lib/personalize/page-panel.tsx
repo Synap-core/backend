@@ -28,10 +28,7 @@ import {
   addToast,
 } from "@heroui/react";
 import { MoreHorizontal, X } from "lucide-react";
-import {
-  resolveActionLabel,
-  resolveObjectNoun,
-} from "@synap-core/types/vocabulary";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
@@ -251,7 +248,6 @@ export function PagePanel(props: PagePanelProps) {
 function Personalize(props: PagePanelProps) {
   const { state, onMove, onMake, onClose, title } = props;
   const t = useT(PERSONALIZE_CATALOGS);
-  const locale = useConsoleLocale();
   const recipe = currentRecipe(state);
   const mine = useMyTemplates();
   const [naming, setNaming] = useState(false);
@@ -304,7 +300,7 @@ function Personalize(props: PagePanelProps) {
         }
       >
         {PAGE_TYPES.map((type) => (
-          <Tab key={type} title={typeWord(t, type, locale)} />
+          <Tab key={type} title={typeWord(t, type)} />
         ))}
       </Tabs>
       <TemplateGallery recipe={recipe} mine={mine.list} onMove={onMove} />
@@ -332,7 +328,6 @@ function Preview({
   recipe: PageRecipe;
 }) {
   const t = useT(PERSONALIZE_CATALOGS);
-  const locale = useConsoleLocale();
   // Fresh each time the panel opens: the live editor changes the text without
   // telling this page.
   const text = trpc.documents.get.useQuery(
@@ -380,7 +375,7 @@ function Preview({
         variables={facts.data}
         recipe={recipe}
         label={t("preview.label", {
-          type: typeWord(t, recipe.type, locale),
+          type: typeWord(t, recipe.type),
           template: templateWord(t, recipe.template),
         })}
       />
@@ -415,7 +410,6 @@ function More({
   onSave: () => void;
 }) {
   const t = useT(PERSONALIZE_CATALOGS);
-  const locale = useConsoleLocale();
   const own = myTemplateShown(mine.list, recipe);
   // Until a room can change the recipe itself, asking hands the request to
   // the person's own AI (the console's rule for an ask it cannot run: Kinds).
@@ -425,7 +419,7 @@ function More({
         t("ask.request", {
           title,
           link: currentShareLink(`/open/document/${documentId}`),
-          type: typeWord(t, recipe.type, locale),
+          type: typeWord(t, recipe.type),
           template: templateWord(t, recipe.template),
         })
       );

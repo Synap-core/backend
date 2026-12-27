@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  PAGE_SETTINGS,
   PAGE_TYPES,
   defaultRecipe,
   parseRecipe,
   recipeOfLook,
+  settingsOf,
   templatesOf,
   type PageRecipe,
   type PageType,
@@ -194,10 +194,11 @@ const NOTED = `${DOC}\n\nNotes: open with the chart.\n`;
 
 describe("the settings", () => {
   const CASES = PAGE_TYPES.flatMap((type) =>
-    PAGE_SETTINGS[type].flatMap((f) =>
-      (f.type === "boolean" ? [!f.default] : f.options.slice(1)).map(
-        (value) => [type, f.key, value] as const
-      )
+    settingsOf(type).flatMap((f) =>
+      (f.type === "boolean"
+        ? [!f.default]
+        : f.options.filter((o) => o !== f.default)
+      ).map((value) => [type, f.key, value] as const)
     )
   );
 

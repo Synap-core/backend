@@ -3,9 +3,9 @@
  * catalogs (`@synap-core/types/i18n`). English is the source and the type.
  * DRAFT French ("vous"), awaiting the founder's review.
  *
- * Words this feature does NOT own: the nouns ("Page", "PDF", "Document") and
- * the verbs ("Save", "Share", "Close", "Try again") are the vocabulary's
- * (`resolveObjectNoun`, `resolveActionLabel`); Share's sections keep their own
+ * "Page", "Slides" and "PDF" are this feature's three types, so its words: the
+ * vocabulary names a stored page "HTML artifact". It does NOT own the verbs
+ * ("Save", "Open", "Close", "Try again": `resolveActionLabel`); Share's sections keep their own
  * catalog (`../object/export/copy.ts`).
  */
 import type { Catalog } from "@synap-core/types/i18n";
@@ -14,7 +14,9 @@ export const en = {
   "panel.title": "Make a page",
   "panel.more": "More",
   "type.label": "Type",
+  "type.page": "Page",
   "type.slides": "Slides",
+  "type.pdf": "PDF",
   "template.label": "Template",
   "template.blank": "Start blank",
   "template.report": "Report",
@@ -108,7 +110,9 @@ export const fr: Catalog<typeof en> = {
   "panel.title": "Créer une page",
   "panel.more": "Plus",
   "type.label": "Type",
+  "type.page": "Page",
   "type.slides": "Diaporama",
+  "type.pdf": "PDF",
   "template.label": "Modèle",
   "template.blank": "Vierge",
   "template.report": "Rapport",

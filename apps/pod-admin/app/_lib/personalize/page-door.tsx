@@ -14,8 +14,7 @@
 
 import { useReducer, useState } from "react";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
-import { resolveObjectNoun } from "@synap-core/types/vocabulary";
-import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
+import { useT } from "../../../lib/i18n/locale-provider";
 import {
   ShareLiveRegion,
   WithShare,
@@ -40,7 +39,6 @@ export function PageDoor({
   ...document
 }: PageDoorProps & { share: ShareState }) {
   const t = useT(PERSONALIZE_CATALOGS);
-  const locale = useConsoleLocale();
   const [open, setOpen] = useState(false);
   const [state, move] = useReducer(panelMove, PANEL_START);
   const make = useMakePage();
@@ -62,7 +60,7 @@ export function PageDoor({
         <Popover placement="bottom-end" isOpen={open} onOpenChange={setOpen}>
           <PopoverTrigger>
             <Button size="sm" color="primary" radius="md" className="shrink-0">
-              {resolveObjectNoun("html", locale)}
+              {t("type.page")}
             </Button>
           </PopoverTrigger>
           <PopoverContent
