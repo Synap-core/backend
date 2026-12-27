@@ -15857,6 +15857,12 @@ export interface CompositeCreateEntityOp {
 		externalId: string;
 		provider: string;
 		/**
+		 * The universal codes this record carries (`same-as.ts`), as identity-signal
+		 * values: registered on the entity when the link is, so a later record of
+		 * the same kind holding one lands on it instead of making another.
+		 */
+		sameAs?: string[];
+		/**
 		 * What the source wrote into this record, as digests the declared-record
 		 * refresh reads (`entity_external_links.sync_hash`): stamped on the link
 		 * when the approval creates it, so a later source change can tell the
@@ -39999,6 +40005,12 @@ export type SyncCounts = {
 		channels: number;
 		messages: number;
 	};
+	/**
+	 * Records whose universal code another record the owner can see already
+	 * holds (`same-as.ts`): neither was changed and they were not merged. Absent
+	 * when none.
+	 */
+	sameAsHeld?: number;
 	skipped: number;
 	/**
 	 * `skipped` per reason: the mapping's rule or the cause (`SKIP_REASONS`, or
@@ -58144,6 +58156,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdAt: string;
 					externalId: string;
 					provider: string;
+					url?: string | undefined;
 				}[] | undefined;
 				facets?: {
 					effectiveProperties: Record<string, unknown>[];
