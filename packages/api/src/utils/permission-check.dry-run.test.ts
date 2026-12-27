@@ -145,7 +145,7 @@ vi.mock("./event-backed-proposal.js", () => ({
   createEventBackedProposal: mockCreateEventBackedProposal,
 }));
 vi.mock("../lib/event-helpers.js", () => ({
-  logEvent: vi.fn().mockResolvedValue("event-1"),
+  logRequested: vi.fn().mockResolvedValue("event-1"),
 }));
 
 import {

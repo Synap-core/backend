@@ -103,7 +103,7 @@ vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
     return null;
   },
 }));
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => {
+vi.mock("../../utils/fan-out-origin.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const resolve = actual.resolveFanOutOrigin as (
     ...a: unknown[]

@@ -85,9 +85,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("./audit-log.js", () => ({ auditLog: auditSpy }));
-vi.mock("./domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => undefined),
-}));
 vi.mock("./split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));

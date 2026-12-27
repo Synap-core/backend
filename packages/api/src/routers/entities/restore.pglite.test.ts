@@ -56,7 +56,7 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
 }));
 vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logEvent: vi.fn(async () => undefined),
+  logRequested: vi.fn(async () => undefined),
 }));
 vi.mock("../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

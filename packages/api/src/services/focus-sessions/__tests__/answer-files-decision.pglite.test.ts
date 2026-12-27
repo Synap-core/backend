@@ -100,7 +100,11 @@ vi.mock("@synap/events", async (importOriginal) => {
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async (_u: string, type: string, data: Record<string, unknown>) => {
+  logRequested: async (
+    _u: string,
+    type: string,
+    data: Record<string, unknown>
+  ) => {
     h.events.push({ type, data });
     return "evt";
   },

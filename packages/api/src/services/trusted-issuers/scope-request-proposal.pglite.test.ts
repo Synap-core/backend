@@ -36,6 +36,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client, { schema }) };
 });
 vi.mock("@synap/events", () => ({
+  recordLogOnly: async () => ({ id: "event-1", at: new Date() }),
+
   emitSideEffects: vi.fn(async () => undefined),
 }));
 vi.mock("../../notifications/notify-pod-wide-proposal.js", () => ({

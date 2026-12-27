@@ -67,7 +67,7 @@ vi.mock("@synap/events", async (importOriginal) => {
   return { ...actual, emitSideEffects: async () => undefined };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../../services/focus-sessions/session-nudges.js", () => ({
   loadSessionNudges: async () => undefined,

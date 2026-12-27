@@ -59,7 +59,7 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
   checkPermissionOrPropose: async () => ({ granted: true }),
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,

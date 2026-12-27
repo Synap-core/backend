@@ -95,7 +95,7 @@ vi.mock("../notifications/notify-pod-wide-proposal.js", () => ({
   notifyPodWideProposal: vi.fn(),
 }));
 vi.mock("../lib/event-helpers.js", () => ({
-  logEvent: vi.fn().mockResolvedValue("event-1"),
+  logRequested: vi.fn().mockResolvedValue("event-1"),
 }));
 
 vi.mock("../routers/proposals/apply-approval.js", () => ({

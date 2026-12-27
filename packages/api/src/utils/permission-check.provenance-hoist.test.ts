@@ -98,6 +98,8 @@ vi.mock("@synap/jobs", () => ({
 }));
 // Returns a promise: notifyProposalCreatedOrdered chains .catch on it.
 vi.mock("@synap/events", () => ({
+  recordLogOnly: async () => ({ id: "event-1", at: new Date() }),
+
   emitSideEffects: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("../notifications/NotificationService.js", () => ({

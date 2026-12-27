@@ -106,7 +106,7 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
   checkPermissionOrPropose: async () => ({ granted: true }),
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../evaluations/judge-material.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

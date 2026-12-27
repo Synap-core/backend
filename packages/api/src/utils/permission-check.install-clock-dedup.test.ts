@@ -102,7 +102,7 @@ vi.mock("../notifications/notify-pod-wide-proposal.js", () => ({
   notifyPodWideProposal: vi.fn(),
 }));
 vi.mock("../lib/event-helpers.js", () => ({
-  logEvent: vi.fn().mockResolvedValue("event-1"),
+  logRequested: vi.fn().mockResolvedValue("event-1"),
 }));
 
 import { computeProposalDedupHash } from "@synap/database";

@@ -104,7 +104,7 @@ vi.mock(
   })
 );
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
+  logRequested: async () => "evt",
 }));
 vi.mock("../../../notifications/expo-push.js", () => ({
   sendExpoPush: async () => ({ sent: 1, revoked: 0, failed: 0 }),

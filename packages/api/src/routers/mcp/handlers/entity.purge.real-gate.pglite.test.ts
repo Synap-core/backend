@@ -116,9 +116,6 @@ vi.mock("../../../utils/chat-realtime-broadcast.js", () => ({
 vi.mock("../../../utils/audit-log.js", () => ({
   auditLog: vi.fn(async () => null),
 }));
-vi.mock("../../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => undefined),
-}));
 // The key lookup only: what the store answers for the agent's bearer.
 const keyLookup = vi.hoisted(() => ({ record: null as null | object }));
 vi.mock("../../../services/api-keys.js", () => ({

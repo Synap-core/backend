@@ -109,9 +109,6 @@ vi.mock("../../routers/hub-protocol/rest/link-endpoint-visibility.js", () => ({
   },
   checkLinkEndpointVisible: async () => null,
 }));
-vi.mock("../domain-mutation.js", () => ({
-  recordDomainMutation: async () => null,
-}));
 vi.mock("../workspace-write-access.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   assertWorkspaceWrite: async () => undefined,
