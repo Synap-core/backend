@@ -69,9 +69,10 @@ describe("all = the one process as it ran before the split", () => {
     expect(keys("all", "listening")).toEqual([
       "side-effect-reactors",
       "local-sync-driver",
+      // The slots first: a job worked before its function is filled fails.
+      "jobs-ioc-slots",
       "pg-boss-workers",
       "outbox-owed-listener",
-      "jobs-ioc-slots",
       "boot-one-shots",
       "cron-schedules",
       "media-backfills",

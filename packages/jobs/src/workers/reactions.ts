@@ -37,6 +37,7 @@
  * per move, the target's own compare-and-set door as the `system`), not the
  * registry.
  */
+import type PgBoss from "pg-boss";
 import {
   and,
   db,
@@ -137,6 +138,8 @@ export interface ReactionsJobResult {
   applied: number;
   proposed: number;
   skipped: number;
+  /** The effects this process could not run: their rules are not done. */
+  unavailable?: string[];
 }
 
 /** What happened, and when its row was written (the database's clock). */
@@ -416,6 +419,9 @@ export async function handleReactions(
       depth: (t.cause?.depth ?? 0) + 1,
       workspaceId: t.workspaceId ?? null,
     });
+  const notRun = (effect: string) => {
+    result.unavailable = [...(result.unavailable ?? []), effect];
+  };
   // One rule's failure is its own: the others act, then the job fails so the
   // failed one is tried again (what already acted finds nothing to do).
   let failure: unknown = null;
@@ -423,6 +429,7 @@ export async function handleReactions(
     const effect = reactionEffectOf(reaction.do.effect);
     if (!effect) {
       // Nothing can be planned without its door.
+      if (reaction.enabled) notRun(reaction.do.effect);
       unplanned(
         reaction,
         "effect_unavailable",
@@ -432,6 +439,7 @@ export async function handleReactions(
     }
     if (isReactionFact(t) && !effect.planFact) {
       // A move's effect reads a move's statuses: a fact has none.
+      if (reaction.enabled) notRun(reaction.do.effect);
       unplanned(
         reaction,
         "effect_unavailable",
@@ -575,6 +583,30 @@ export async function handleReactions(
     );
   }
   if (failure) throw failure;
+  return result;
+}
+
+/**
+ * THE queue's handler. A rule whose effect this process does not hold fails
+ * the job, once every other rule has acted: it is retried until the effect is
+ * there, and one that never is ends as a failed job. Finished, the reaction
+ * would be lost with one line in the log.
+ */
+export async function workReactionsJob(
+  job: Pick<
+    PgBoss.JobWithMetadata<ReactionsJobData>,
+    "data" | "retryCount" | "retryLimit"
+  >
+): Promise<ReactionsJobResult> {
+  const result = await handleReactions((job.data ?? {}) as ReactionsJobData, {
+    retryCount: job.retryCount,
+    retryLimit: job.retryLimit,
+  });
+  if (result.unavailable) {
+    throw new Error(
+      `reactions: no effect registered for ${result.unavailable.join(", ")}`
+    );
+  }
   return result;
 }
 

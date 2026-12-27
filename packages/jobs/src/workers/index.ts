@@ -93,7 +93,7 @@ import {
 } from "./hold-resume.js";
 import { handleWaits, WAITS_QUEUE, type WaitsJobData } from "./waits.js";
 import {
-  handleReactions,
+  workReactionsJob,
   REACTIONS_QUEUE,
   REACTIONS_RETRY,
   type ReactionsJobData,
@@ -1036,12 +1036,7 @@ export async function registerAllWorkers(): Promise<void> {
     REACTIONS_QUEUE,
     { includeMetadata: true },
     async ([job]: PgBoss.JobWithMetadata<ReactionsJobData>[]) =>
-      handleReactions(
-        (job?.data ?? {}) as ReactionsJobData,
-        job
-          ? { retryCount: job.retryCount, retryLimit: job.retryLimit }
-          : undefined
-      )
+      job ? workReactionsJob(job) : undefined
   );
   logger.info("Registered worker: reactions");
 

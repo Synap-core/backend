@@ -561,47 +561,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     },
   },
   {
-    key: "pg-boss-workers",
-    runsIn: WORKER_SIDE,
-    phase: "listening",
-    why: "the job workers, pg-boss maintenance and its cron clock run in one process",
-    async start(ctx) {
-      if (ctx.localMode) return;
-      // Start pg-boss job queue
-      try {
-        const { startBoss, registerAllWorkers } = await import("@synap/jobs");
-        await startBoss();
-        await registerAllWorkers();
-        ctx.boss.started = true;
-      } catch (err) {
-        ctx.log.error(
-          { err },
-          "Failed to start pg-boss (non-fatal, side-effects will be unavailable)"
-        );
-      }
-    },
-  },
-  {
-    key: "outbox-owed-listener",
-    runsIn: ["all", "worker"],
-    phase: "listening",
-    detached: true,
-    why: "delivers an owed fact right after its commit (migration 0552 NOTIFY) instead of at the sweeper; its reactors register in this phase",
-    async start({ localMode, log }) {
-      if (localMode) return;
-      // Pollers-vs-push plan step 5: the ONE dispatcher of owed facts, on the
-      // background side (the sweeper's own). The claim keeps it exactly-once
-      // beside an inline dispatch and the sweeper, which stays the safety net.
-      const { startOutboxOwedListener } = await import("@synap/events");
-      startOutboxOwedListener().catch((err) => {
-        log.error(
-          { err },
-          "Outbox owed listener failed to start (non-fatal, the sweeper delivers)"
-        );
-      });
-    },
-  },
-  {
     key: "jobs-ioc-slots",
     runsIn: ALL_ROLES,
     phase: "listening",
@@ -1011,8 +970,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         });
         // The reactions reactor: the effects whose door is api-side, one
         // array per area (`services/reactions/areas/<area>.ts`, api), all
-        // registered here. Unfilled, a rule's writes are skipped and logged
-        // `effect_unavailable`.
+        // registered here. Unfilled, a rule's job fails and is retried
+        // (`effect_unavailable`).
         for (const effect of api.REACTION_AREA_EFFECTS) {
           registerReactionEffect(effect);
         }
@@ -1189,6 +1148,47 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           "Registered capability / mail-feed / event-sync / session-recap / signal handlers (IoC)"
         );
       }
+    },
+  },
+  {
+    key: "pg-boss-workers",
+    runsIn: WORKER_SIDE,
+    phase: "listening",
+    why: "the job workers, pg-boss maintenance and its cron clock run in one process; after the slots, so no job runs before the function it needs is filled",
+    async start(ctx) {
+      if (ctx.localMode) return;
+      // Start pg-boss job queue
+      try {
+        const { startBoss, registerAllWorkers } = await import("@synap/jobs");
+        await startBoss();
+        await registerAllWorkers();
+        ctx.boss.started = true;
+      } catch (err) {
+        ctx.log.error(
+          { err },
+          "Failed to start pg-boss (non-fatal, side-effects will be unavailable)"
+        );
+      }
+    },
+  },
+  {
+    key: "outbox-owed-listener",
+    runsIn: ["all", "worker"],
+    phase: "listening",
+    detached: true,
+    why: "delivers an owed fact right after its commit (migration 0552 NOTIFY) instead of at the sweeper; its reactors register in this phase",
+    async start({ localMode, log }) {
+      if (localMode) return;
+      // Pollers-vs-push plan step 5: the ONE dispatcher of owed facts, on the
+      // background side (the sweeper's own). The claim keeps it exactly-once
+      // beside an inline dispatch and the sweeper, which stays the safety net.
+      const { startOutboxOwedListener } = await import("@synap/events");
+      startOutboxOwedListener().catch((err) => {
+        log.error(
+          { err },
+          "Outbox owed listener failed to start (non-fatal, the sweeper delivers)"
+        );
+      });
     },
   },
   {

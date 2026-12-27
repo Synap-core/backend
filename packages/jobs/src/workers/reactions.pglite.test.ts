@@ -68,6 +68,7 @@ import {
   handleReactions,
   queueReceiptReactions,
   reactionsReactor,
+  workReactionsJob,
 } from "./reactions.js";
 import {
   pauseSessionEffect,
@@ -742,6 +743,31 @@ describe("the guards, end to end (a stubbed effect plans on purpose)", () => {
         }),
       ])
     );
+  });
+
+  // The revert that turns it red: return `result` without the throw in
+  // `workReactionsJob`.
+  it("a rule whose effect is not registered fails its job, and acts once it is", async () => {
+    resetReactionEffectsForTests();
+    let on = false;
+    registerReactionSource({
+      id: "test",
+      subjectTypes: ["playbook_run"],
+      list: async () => [rule("api-side", { order: 99 })],
+    });
+    registerReactionStateSource(async () => new Map([["api-side", on]]));
+    const t = await park(await run(await session([])));
+    const data = { transitionId: t.transitionId };
+    // Paused, the rule has nothing to do: its missing effect fails nothing.
+    await workReactionsJob({ data, retryCount: 0, retryLimit: 9 });
+    on = true;
+    await expect(
+      workReactionsJob({ data, retryCount: 1, retryLimit: 9 })
+    ).rejects.toThrow("no effect registered for");
+    stub(async () => [target("e9", "x")]);
+    expect(
+      await workReactionsJob({ data, retryCount: 2, retryLimit: 9 })
+    ).toMatchObject({ applied: 1 });
   });
 
   it("a write that throws is logged and fails the job (retried), after the others ran", async () => {

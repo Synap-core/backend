@@ -6,8 +6,8 @@
  *
  * An effect whose door lives in @synap/api (the done door of an outcome) is
  * registered at boot by apps/api (`registerReactionEffect`), the pattern of
- * `registerHoldResumeFollowUp`. Unfilled, the worker skips its writes with
- * `effect_unavailable`, logged: fail-closed, never a guess.
+ * `registerHoldResumeFollowUp`. Unfilled, the worker writes nothing, logs
+ * `effect_unavailable` and fails the job, which is retried: never a guess.
  */
 import {
   HoldRefusedError,
