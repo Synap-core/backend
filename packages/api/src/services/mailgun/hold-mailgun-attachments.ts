@@ -14,9 +14,10 @@
  *
  * WHY INLINE and not on the INBOUND_ATTACHMENT_QUEUE: that queue carries
  * `{type,url}` and its runner FETCHES. Bytes cannot ride a pg-boss payload
- * (jsonb in the jobs table: up to 8 x 25 MB), and a second queue or a staging
- * store would be a second path. The route holds them after the message is
- * recorded and marked seen, inside a bounded deadline.
+ * (jsonb in the jobs table: up to 8 x 25 MB), and a second queue would be a
+ * second path. The email's stored delivery holds them once its message is
+ * recorded, inside a bounded deadline; until then the bytes wait in storage
+ * (`stage-mailgun-attachments.ts`), so a retry still has them.
  */
 
 import { db, eq, drizzleSql, messages } from "@synap/database";

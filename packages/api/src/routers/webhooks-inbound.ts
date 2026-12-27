@@ -14,6 +14,7 @@ import {
   inboundDeliveries,
   channels,
   ChannelType,
+  messages,
   messagingAccounts,
   webhookSubscriptions,
   resolveVaultSecret,
@@ -74,6 +75,13 @@ import {
 import { mapMailgunInboundToMessage } from "../services/mailgun/map-inbound-to-message.js";
 import { collectMailgunAttachments } from "../services/mailgun/collect-mailgun-attachments.js";
 import { holdMailgunAttachments } from "../services/mailgun/hold-mailgun-attachments.js";
+import {
+  discardStagedMailgunAttachments,
+  readStagedMailgunAttachments,
+  stagedMailgunFile,
+  stageMailgunAttachments,
+  type StagedMailgunFile,
+} from "../services/mailgun/stage-mailgun-attachments.js";
 import { resolveToolByWebhookToken } from "../services/webhooks/resolve-tool-by-webhook-token.js";
 import {
   postizWebhookPayload,
@@ -337,8 +345,15 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
 // and by the sweeper's retries. A throw leaves the row owed; after
 // INBOUND_DELIVERY_MAX_ATTEMPTS it stays undelivered with its `last_error`.
 
-/** Store one verified delivery and act on it. 500 = not stored: resend. */
-async function storeThenAct(c: Context, input: RecordInboundDeliveryInput) {
+/**
+ * Store one verified delivery and act on it. 500 = not stored: resend.
+ * `onNotKept` runs when no row was made for it (a failure, or a duplicate).
+ */
+async function storeThenAct(
+  c: Context,
+  input: RecordInboundDeliveryInput,
+  onNotKept?: () => Promise<void>
+) {
   let stored: { id: string; duplicate: boolean };
   try {
     stored = await recordInboundDelivery(db, input);
@@ -347,9 +362,13 @@ async function storeThenAct(c: Context, input: RecordInboundDeliveryInput) {
       { error: inboundFailureText(err), source: input.source },
       "Provider webhook could not be stored — answered 500 so it is sent again"
     );
+    await onNotKept?.();
     return c.json({ error: "Delivery not stored" }, 500);
   }
-  if (stored.duplicate) return c.json({ received: true, deduped: true }, 200);
+  if (stored.duplicate) {
+    await onNotKept?.();
+    return c.json({ received: true, deduped: true }, 200);
+  }
   await dispatchInboundDelivery(stored.id);
   return c.json({ received: true }, 200);
 }
@@ -1039,38 +1058,92 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
     return c.json({ received: true, ignored: true }, 200);
   }
 
+  // The files first: a row may only name files that are kept.
+  let files: StagedMailgunFile[];
+  try {
+    files = await stageMailgunAttachments(attachments.files);
+  } catch (err) {
+    logger.error(
+      { err, toolId: mgTool.id },
+      "mailgun webhook: the email's files could not be kept — answered 500 so it is sent again"
+    );
+    return c.json({ error: "Delivery not stored" }, 500);
+  }
+  // Postgres keeps no NUL in jsonb or text.
+  const clean = (text: string) => text.replaceAll("\u0000", "");
+  return storeThenAct(
+    c,
+    {
+      source: "mailgun",
+      userId: ownerUserId,
+      workspaceId,
+      // Hashed: the Message-Id is the writer's own text, of any length.
+      deliveryId: `${mgTool.id}:${sha256(mapped.messageId)}`,
+      event: "email.received",
+      payload: {
+        toolId: mgTool.id,
+        messageId: clean(mapped.messageId),
+        senderEmail: clean(mapped.senderEmail),
+        text: clean(mapped.text),
+        files: files.map((f) => ({
+          key: f.key,
+          name: clean(f.name),
+          type: clean(f.type),
+        })),
+        overCap: attachments.overCap,
+      } satisfies StoredMailgunEmail,
+    },
+    () => discardStagedMailgunAttachments(files)
+  );
+});
+
+const storedMailgunEmail = z.object({
+  toolId: z.string(),
+  messageId: z.string(),
+  senderEmail: z.string(),
+  text: z.string(),
+  files: z.array(stagedMailgunFile),
+  /** Files past the cap: refused, counted on the message. */
+  overCap: z.number(),
+});
+type StoredMailgunEmail = z.infer<typeof storedMailgunEmail>;
+
+/** The act of one stored email: the message, then its files, then the mark. */
+async function actOnMailgunEmail(row: StoredInboundDelivery): Promise<void> {
+  const email = storedMailgunEmail.parse(row.payload);
+
   // Resolve the sender to an existing client entity via the strong `email`
   // signal. Unresolved → fall back to the sender email as the channel key
   // (unlinked channel, same posture as the Fireflies unlinked-transcript path).
   let resolvedClientEntityId: string | null = null;
   try {
     const resolution = await resolveIdentity(db, {
-      userId: ownerUserId,
-      signals: [{ type: "email", value: mapped.senderEmail }],
+      userId: row.userId,
+      signals: [{ type: "email", value: email.senderEmail }],
     });
     if (resolution.match === "strong" && resolution.entity) {
       resolvedClientEntityId = resolution.entity.id;
     }
   } catch (err) {
     logger.warn(
-      { err, senderEmail: mapped.senderEmail },
+      { err, senderEmail: email.senderEmail },
       "mailgun webhook: identity resolution failed — falling back to sender-email channel"
     );
   }
-  const externalId = resolvedClientEntityId ?? mapped.senderEmail;
+  const externalId = resolvedClientEntityId ?? email.senderEmail;
 
   const result = await recordInboundMessage({
     provider: "mailgun",
     externalId,
-    userId: ownerUserId,
-    workspaceId,
+    userId: row.userId,
+    workspaceId: row.workspaceId,
     // `recordInboundMessage` has no separate subject field — the mapper folds
     // "Subject: <subject>" into the stored text (mirrors fireflies' header).
-    text: mapped.text,
-    participant: mapped.senderEmail,
-    title: mapped.senderEmail,
-    idempotencySeed: mapped.messageId,
-    messageId: mapped.messageId,
+    text: email.text,
+    participant: email.senderEmail,
+    title: email.senderEmail,
+    idempotencySeed: email.messageId,
+    messageId: email.messageId,
     // A strong match is the person: the channel binds to them (not only
     // keyed by their id), so it follows them like any channel with a person.
     ...(resolvedClientEntityId
@@ -1079,33 +1152,42 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
     // Origin: the Mailgun connector TOOL row is a real registry id.
     origin: {
       producerType: "tool",
-      producerId: mgTool.id,
+      producerId: email.toolId,
       producerName: "Mailgun inbound",
     },
   });
 
-  // Mark seen via the shared race-safe single-leaf writer.
-  if (result.recorded) {
-    await markWebhookSeen(mgTool.id, "mailgun", mapped.messageId);
-    // The email's own files (no fetch): held through the one door, bound to
-    // this channel + message, AFTER the message is recorded and marked seen
-    // (a Mailgun retry then dedups instead of holding twice). A refused file
-    // is a visible `heldFailure` on the message.
-    if (attachments.files.length + attachments.overCap > 0) {
-      if (result.messageRowId) {
-        await holdMailgunAttachments({
-          channelId: result.channelId,
-          messageId: result.messageRowId,
-          userId: ownerUserId,
-          workspaceId,
-          collected: attachments,
-        });
-      }
+  // The email's own files (no fetch): held through the one door, bound to the
+  // message, whose metadata then says each file's fate. That fate is also what
+  // tells a retry that the files are done.
+  if (email.files.length + email.overCap > 0) {
+    const message = await db.query.messages.findFirst({
+      // The owner's own message only: the hash comes from the writer's text.
+      where: and(
+        eq(messages.hash, result.inboundHash),
+        eq(messages.userId, row.userId)
+      ),
+      columns: { id: true, channelId: true, metadata: true },
+    });
+    const metadata = message?.metadata as
+      Record<string, unknown> | null | undefined;
+    if (message && !metadata?.attachments) {
+      await holdMailgunAttachments({
+        channelId: message.channelId,
+        messageId: message.id,
+        userId: row.userId,
+        workspaceId: row.workspaceId,
+        collected: {
+          files: await readStagedMailgunAttachments(email.files),
+          overCap: email.overCap,
+        },
+      });
     }
+    await discardStagedMailgunAttachments(email.files);
   }
-
-  return c.json({ received: true, deduped: !result.recorded }, 200);
-});
+  // Last: a mark set earlier would hide an email whose files are still owed.
+  await markWebhookSeen(email.toolId, "mailgun", email.messageId);
+}
 
 // ── Postiz inbound webhook — a published post → the Synap post is Published ──
 //
@@ -1514,4 +1596,5 @@ export function registerInboundWebhookHandlers(): void {
   registerInboundSourceHandler("unipile", actOnMessagingDelivery);
   registerInboundSourceHandler("fireflies", actOnFirefliesTranscript);
   registerInboundSourceHandler("postiz", actOnPostizPublished);
+  registerInboundSourceHandler("mailgun", actOnMailgunEmail);
 }

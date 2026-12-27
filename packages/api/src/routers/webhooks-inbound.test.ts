@@ -123,6 +123,15 @@ const recordInboundMessageMock = vi.fn((..._args: unknown[]) =>
     messageRowId: "msg-row-1",
   })
 );
+/** The email's stored message, as the files' step reads it. */
+let landedMessage: {
+  id: string;
+  channelId: string;
+  metadata: Record<string, unknown> | null;
+} | null = null;
+/** The object storage an email's files wait in, by key. */
+const objects = new Map<string, Buffer>();
+let uploadFails = false;
 const holdMailgunAttachmentsMock = vi.fn((..._args: unknown[]) =>
   Promise.resolve({ held: 1, failed: 0 })
 );
@@ -166,6 +175,7 @@ vi.mock("@synap/database", async (importOriginal) => ({
       entities: { findMany: () => Promise.resolve([]) },
       messagingAccounts: { findFirst: () => Promise.resolve(null) },
       workspaces: { findFirst: () => Promise.resolve(null) },
+      messages: { findFirst: () => Promise.resolve(landedMessage) },
     },
     update: () => chainable(undefined),
   },
@@ -193,6 +203,23 @@ vi.mock("@synap/events", () => ({
   inboundFailureText: (err: unknown) => String(err),
 }));
 
+vi.mock("@synap/storage", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  storage: {
+    upload: async (key: string, bytes: Buffer) => {
+      if (uploadFails) throw new Error("storage down");
+      objects.set(key, bytes);
+    },
+    downloadBuffer: async (key: string) => {
+      const bytes = objects.get(key);
+      if (!bytes) throw new Error(`no object ${key}`);
+      return bytes;
+    },
+    delete: async (key: string) => {
+      objects.delete(key);
+    },
+  },
+}));
 vi.mock("@synap/jobs", () => ({
   getBoss: () => ({ send: (...args: unknown[]) => sendJob(...args) }),
 }));
@@ -810,6 +837,13 @@ describe("mailgun inbound webhook", () => {
   beforeEach(() => {
     recordInboundMessageMock.mockClear();
     holdMailgunAttachmentsMock.mockClear();
+    recordInboundDelivery.mockClear();
+    dispatchInboundDelivery.mockClear();
+    storeResult = { id: "row-1", duplicate: false };
+    lastAct = null;
+    landedMessage = { id: "msg-row-1", channelId: "chan-1", metadata: null };
+    objects.clear();
+    uploadFails = false;
     vaultSecret = MG_SIGNING_KEY;
     identityResolution = { match: null, entity: null };
     toolRow = {
@@ -833,7 +867,15 @@ describe("mailgun inbound webhook", () => {
   it("accepts a valid signature and lands the message via recordInboundMessage", async () => {
     const res = await postMailgun(MG_TOKEN, mailgunForm());
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ received: true, deduped: false });
+    expect(await res.json()).toEqual({ received: true });
+    expect(storedDelivery()).toMatchObject({
+      source: "mailgun",
+      userId: OWNER_ID,
+      workspaceId: WS_ID,
+      payload: { toolId: "tool-mg", messageId: "<abc123@mail.gmail.com>" },
+    });
+    // The provider's nonce and signature are not kept.
+    expect(JSON.stringify(storedDelivery())).not.toContain("nonce-abc");
     expect(recordInboundMessageMock).toHaveBeenCalledTimes(1);
     const arg = recordInboundMessageMock.mock.calls[0][0] as {
       provider: string;
@@ -1020,18 +1062,74 @@ describe("mailgun inbound webhook", () => {
     expect(holdMailgunAttachmentsMock).not.toHaveBeenCalled();
   });
 
-  it("a duplicate delivery (not recorded) holds nothing twice", async () => {
-    recordInboundMessageMock.mockResolvedValueOnce({
+  const withFile = () => {
+    const form = mailgunForm();
+    form.set("attachment-1", new File(["x"], "a.txt", { type: "text/plain" }));
+    return form;
+  };
+
+  it("a retry whose message already landed still holds the files, and holds them once", async () => {
+    recordInboundMessageMock.mockResolvedValue({
       channelId: "chan-1",
       contextObjectId: null,
       inboundHash: "hash-1",
       recorded: false,
     } as never);
-    const form = mailgunForm();
-    form.set("attachment-1", new File(["x"], "a.txt", { type: "text/plain" }));
-    const res = await postMailgun(MG_TOKEN, form);
-    expect(res.status).toBe(200);
-    expect(holdMailgunAttachmentsMock).not.toHaveBeenCalled();
+    try {
+      // The earlier try recorded the message and ended before its files.
+      expect((await postMailgun(MG_TOKEN, withFile())).status).toBe(200);
+      expect(holdMailgunAttachmentsMock).toHaveBeenCalledTimes(1);
+      expect(objects.size).toBe(0);
+
+      // Their fate is on the message: nothing is held again.
+      landedMessage!.metadata = { attachments: [{ name: "a.txt" }] };
+      await postMailgun(MG_TOKEN, withFile());
+      expect(holdMailgunAttachmentsMock).toHaveBeenCalledTimes(1);
+      expect(objects.size).toBe(0);
+    } finally {
+      recordInboundMessageMock.mockReset();
+      recordInboundMessageMock.mockImplementation(() =>
+        Promise.resolve({
+          channelId: "chan-1",
+          contextObjectId: null,
+          inboundHash: "hash-1",
+          recorded: true,
+          messageRowId: "msg-row-1",
+        })
+      );
+    }
+  });
+
+  it("an act that fails keeps the files for its retry", async () => {
+    recordInboundMessageMock.mockRejectedValueOnce(new Error("db down"));
+    expect((await postMailgun(MG_TOKEN, withFile())).status).toBe(200);
+    expect(String(lastAct?.error)).toContain("db down");
+    expect([...objects.values()].map(String)).toEqual(["x"]);
+    // Read back from the stored row, as the sweeper does.
+    await dispatchInboundDelivery("row-1");
+    expect(holdMailgunAttachmentsMock).toHaveBeenCalledTimes(1);
+    expect(objects.size).toBe(0);
+  });
+
+  it("an email that could not be stored is a 500, records nothing and leaves no file behind", async () => {
+    storeResult = new Error("db down");
+    expect((await postMailgun(MG_TOKEN, withFile())).status).toBe(500);
+    expect(objects.size).toBe(0);
+
+    storeResult = { id: "row-1", duplicate: false };
+    uploadFails = true;
+    recordInboundDelivery.mockClear();
+    expect((await postMailgun(MG_TOKEN, withFile())).status).toBe(500);
+    expect(recordInboundDelivery).not.toHaveBeenCalled();
+    expect(recordInboundMessageMock).not.toHaveBeenCalled();
+  });
+
+  it("a duplicate delivery acts once and keeps no second copy of the files", async () => {
+    storeResult = { id: "row-1", duplicate: true };
+    const res = await postMailgun(MG_TOKEN, withFile());
+    expect(await res.json()).toEqual({ received: true, deduped: true });
+    expect(recordInboundMessageMock).not.toHaveBeenCalled();
+    expect(objects.size).toBe(0);
   });
 
   it("accepts a body past the 1 MB webhook cap (files ride it) and refuses one past the Mailgun bound", async () => {
