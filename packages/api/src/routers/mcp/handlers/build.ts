@@ -1757,12 +1757,60 @@ export const buildHandlers = {
           `Tool '${toolName}': pass either channelId / toSessionId (a post) or comment (a comment on an object), not both.`
         );
       }
-      // A comment is speech: it asks nobody. Posting a question as one would
-      // report success while the person is never asked.
+      // A QUESTION in a comment is one session ask at that passage, and the
+      // thread root points to it (`askInComment`).
       if (args.kind === "question" || args.ask !== undefined) {
-        return toolError(
-          `Tool '${toolName}': a comment cannot ask a question (kind 'question' / ask) — a question on a document: write it as a :::synap-ask in synap_update_document, or post it to the session room.`
-        );
+        if (
+          !agentUserId ||
+          comment.anchor === undefined ||
+          comment.replyTo !== undefined
+        ) {
+          return toolError(
+            `Tool '${toolName}': a question in a comment starts a thread: pass comment.anchor (no replyTo), with an agent key. In a thread already open, reply in words.`
+          );
+        }
+        if (args.slotLabel !== undefined || args.resolvesWhen !== undefined) {
+          return toolError(
+            `Tool '${toolName}': a question in a comment files its own ask: slotLabel and resolvesWhen do not go with comment.`
+          );
+        }
+        const parsedAsk = AskSchema.optional().safeParse(args.ask);
+        if (!parsedAsk.success) {
+          return toolError(
+            `Tool '${toolName}': invalid ask — ${parsedAsk.error.issues[0]?.message ?? "does not match the ask schema"}.${ASK_SKILL_HINT}`
+          );
+        }
+        const namedSessionId: unknown = args.sessionId;
+        if (
+          namedSessionId !== undefined &&
+          typeof namedSessionId !== "string"
+        ) {
+          return toolError(`Tool '${toolName}': sessionId must be a string.`);
+        }
+        const { askInComment } =
+          await import("../../../services/comments/comments.js");
+        const { ask, posted } = await askInComment({
+          userId,
+          agentUserId,
+          anchor: comment.anchor as never,
+          content: args.content,
+          ...(parsedAsk.data ? { ask: parsedAsk.data } : {}),
+          idempotencyKey: args.idempotencyKey,
+          ...(namedSessionId ? { namedSessionId } : {}),
+          verifiedSessionId: ctx.sessionId,
+        });
+        if (ask.status !== "asked" || !posted) {
+          return ok({ success: false, ...ask });
+        }
+        const { sessionId, slotKey } = ask.askRef;
+        return ok({
+          success: true,
+          ...posted,
+          status: "asked",
+          sessionId,
+          slotKey,
+          next: `Wait for the answer with synap_wait_for_answer({sessionId: "${sessionId}"}).`,
+        });
       }
       const { postComment } =
         await import("../../../services/comments/comments.js");

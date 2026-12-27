@@ -300,6 +300,8 @@ const ENTITY_CARD_SIZE = { w: 240, h: 160 };
 const DEFAULT_VIEW_SIZE = { w: 600, h: 400 };
 const DEFAULT_CELL_SIZE = { w: 360, h: 240 };
 const GRID_GAP = 32;
+/** Gap an arrow between two pieces of one call needs to read as an arrow. */
+const ARROW_GAP = 96;
 /** Space between a conversation frame's edge and its shapes. */
 const FRAME_PADDING = 24;
 const MIN_FRAME_SIZE = { w: 320, h: 200 };
@@ -373,21 +375,40 @@ export function imageDisplaySize(image: { w: number; h: number }): {
   };
 }
 
+/**
+ * The gap between the pieces of one call: wider when an arrow of the call joins
+ * two of them, wide enough for its label on one line.
+ */
+function pieceGap(resources: BuildPlacementInput["resources"]): number {
+  let gap = GRID_GAP;
+  for (const r of resources) {
+    if (r.kind !== "arrow") continue;
+    if (!r.from.startsWith("ref:") || !r.to.startsWith("ref:")) continue;
+    // About 12 page units per letter of an `m` label, plus the visible line.
+    const need = r.label
+      ? Math.min(400, Math.max(160, r.label.length * 12 + ARROW_GAP))
+      : ARROW_GAP;
+    gap = Math.max(gap, need);
+  }
+  return gap;
+}
+
 function positionFor(
   index: number,
   size: { w: number; h: number },
   anchor: { x: number; y: number },
-  layout: BoardPlacementOptions["layout"]
+  layout: BoardPlacementOptions["layout"],
+  gap: number
 ) {
   if (layout === "grid") {
     return {
-      x: anchor.x + (index % 2) * (size.w + GRID_GAP) - size.w / 2,
-      y: anchor.y + Math.floor(index / 2) * (size.h + GRID_GAP) - size.h / 2,
+      x: anchor.x + (index % 2) * (size.w + gap) - size.w / 2,
+      y: anchor.y + Math.floor(index / 2) * (size.h + gap) - size.h / 2,
     };
   }
   if (layout === "flow") {
     return {
-      x: anchor.x + index * (size.w + GRID_GAP) - size.w / 2,
+      x: anchor.x + index * (size.w + gap) - size.w / 2,
       y: anchor.y - size.h / 2,
     };
   }
@@ -831,6 +852,7 @@ export function buildPlacementRecords(
     }
   });
   const sizes = input.resources.map((r) => sizeFor(r, options));
+  const gap = pieceGap(input.resources);
   // A section's children in a two-column grid (one row for `flow`); the
   // section takes the size that holds them.
   const childAt: Record<number, { x: number; y: number }> = {};
@@ -842,13 +864,13 @@ export function buildPlacementRecords(
     const h = Math.max(...kids.map((k) => sizes[k].h));
     kids.forEach((k, n) => {
       childAt[k] = {
-        x: FRAME_PADDING + (n % cols) * (w + GRID_GAP),
-        y: FRAME_PADDING + Math.floor(n / cols) * (h + GRID_GAP),
+        x: FRAME_PADDING + (n % cols) * (w + gap),
+        y: FRAME_PADDING + Math.floor(n / cols) * (h + gap),
       };
     });
     const need = {
-      w: FRAME_PADDING * 2 + cols * w + (cols - 1) * GRID_GAP,
-      h: FRAME_PADDING * 2 + rows * h + (rows - 1) * GRID_GAP,
+      w: FRAME_PADDING * 2 + cols * w + (cols - 1) * gap,
+      h: FRAME_PADDING * 2 + rows * h + (rows - 1) * gap,
     };
     const asked = options.w && options.h ? sizes[section] : MIN_FRAME_SIZE;
     sizes[section] = {
@@ -994,11 +1016,12 @@ export function buildPlacementRecords(
 
   let nextArtboardPage = ctx.maxArtboardPageIndex + 1;
 
-  // Sections would bury each other stacked 24 apart: with one in the call and
-  // no layout asked, the pieces go side by side.
+  // Stacked 24 apart, sections would bury each other and an arrow between two
+  // pieces would not show: with either in the call and no layout asked, the
+  // pieces go side by side.
   const sideBySide =
     options.layout === undefined &&
-    input.resources.some((r) => r.kind === "section");
+    (gap > GRID_GAP || input.resources.some((r) => r.kind === "section"));
   let cursorRight = anchor.x - firstSize.w / 2;
   let slot = 0;
 
@@ -1185,7 +1208,7 @@ export function buildPlacementRecords(
         idsByResource[index].push(artboardId);
         cursorX += (props.w as number) + DECK_GAP;
       });
-      cursorRight = cursorX - DECK_GAP + GRID_GAP;
+      cursorRight = cursorX - DECK_GAP + gap;
       slot++;
       return;
     }
@@ -1193,8 +1216,8 @@ export function buildPlacementRecords(
     const size = sizes[index];
     const at = sideBySide
       ? { x: cursorRight, y: anchor.y - firstSize.h / 2 }
-      : positionFor(slot, size, anchor, options.layout ?? "stack");
-    cursorRight += size.w + GRID_GAP;
+      : positionFor(slot, size, anchor, options.layout ?? "stack", gap);
+    cursorRight += size.w + gap;
     slot++;
     place(index, at, parentId);
   });

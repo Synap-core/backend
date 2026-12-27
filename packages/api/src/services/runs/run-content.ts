@@ -48,6 +48,7 @@ import {
   RUN_REASON_CODES,
   runErrorShown,
 } from "@synap/jobs/utils/run-error-shown.js";
+import { NOT_LISTED_KEY } from "@synap/jobs/utils/not-listed.js";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import { scopedDb, type AccessContext } from "../../access/index.js";
@@ -60,6 +61,7 @@ import {
   type Needed,
   type RecordTable,
   type Records,
+  sentFromOutside,
 } from "./run-content-touches.js";
 
 const logger = createLogger({ module: "run-content" });
@@ -68,6 +70,49 @@ export { CONTENT_NOT_SHOWN };
 
 /** What a list says of a run that stopped, to everybody: its text is content. */
 export const OPEN_THE_RUN = "Open the run to read why it stopped.";
+
+/** To somebody who is not the rule's owner, beside {@link CONTENT_NOT_SHOWN}. */
+export const ASK_THE_OWNER = `${CONTENT_NOT_SHOWN} Ask the rule's owner why it stopped.`;
+/** To the owner, when the error may quote what they cannot read. */
+export const MAY_QUOTE = `${CONTENT_NOT_SHOWN} It may name something you cannot open.`;
+/** An error text the owner reads: what came from outside may be quoted in it. */
+const OWNER_ERROR_MAX = 300;
+
+/** Short, on one line, and no address a page could turn into a link. */
+function ownerError(text: string): string {
+  const line = text
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\//gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return line.length > OWNER_ERROR_MAX
+    ? `${line.slice(0, OWNER_ERROR_MAX - 1)}…`
+    : line;
+}
+
+/** To the owner of the rule: what one of its lists did not look at. */
+export const notListedWords = (n: number | null): string =>
+  n === null
+    ? "More of these may be kept in spaces this step does not look in: they could not be counted."
+    : `${n} more of these, which you can open, ${n === 1 ? "is" : "are"} kept in spaces this step does not look in.`;
+
+/**
+ * A step's inputs without the reserved key, and what it says, for the rule's
+ * owner alone: the number tells of records others may not see.
+ */
+function notListedOf(
+  inputs: Step["resolvedInputs"],
+  toOwner: boolean
+): { inputs: Step["resolvedInputs"]; said: { notListed?: string } } {
+  if (!inputs || !Object.hasOwn(object(inputs), NOT_LISTED_KEY))
+    return { inputs, said: {} };
+  const { [NOT_LISTED_KEY]: n, ...rest } = object(inputs);
+  return {
+    inputs: rest,
+    said: toOwner
+      ? { notListed: notListedWords(typeof n === "number" ? n : null) }
+      : {},
+  };
+}
 
 /** Content longer than this, in all, is not looked through: it is not shown. */
 export const RUN_CONTENT_MAX = 5_000_000;
@@ -91,6 +136,8 @@ const REF = new RegExp(
 /** One part of a run: the records it is made of, and every id written in it. */
 interface Part {
   records: Records;
+  /** The things it names as such, also when nothing else of it can be told. */
+  things: Needed[];
   ids: Set<string>;
 }
 function partOf(records: Records, ...content: unknown[]): Part {
@@ -103,6 +150,7 @@ function partOf(records: Records, ...content: unknown[]): Part {
   // A thing named as such must be there: one that is gone is not readable.
   return {
     records: records && [...records, ...things],
+    things,
     ids: withAll(ids, things),
   };
 }
@@ -146,12 +194,23 @@ async function rowsOf(
   return found;
 }
 
+interface Verdict {
+  start: boolean;
+  steps: Map<string, boolean>;
+  /** The reader's part in the rule: its owner reads why it stopped. */
+  owner:
+    | "reads why"
+    | "may quote what they cannot read"
+    | "not the owner"
+    | "not judged";
+}
+
 /** Which parts of the run are proven readable: its start, and each step. */
 async function judge(
   viewer: AccessContext,
   run: Run,
   steps: readonly Step[]
-): Promise<{ start: boolean; steps: Map<string, boolean> }> {
+): Promise<Verdict> {
   // May they read it at all: never narrowed by the space they are looking at.
   const access = viewer.withLens(undefined);
   const flow = (
@@ -228,7 +287,23 @@ async function judge(
 
   const startShown = about.every(reads) && proven(start, startedIt);
   const bad = steps.filter((s) => !proven(parts.get(s.id)!, isOwner));
+  // Why their own rule stopped: the error text only. It may quote anything the
+  // run held, so not when a record it names is one they may not read (or is
+  // gone, which nobody can look up), and not when it started from words of
+  // somebody else on this pod, which can name a record without its id.
+  const mayQuote =
+    [...ids].some(refused) ||
+    ![
+      ...about,
+      ...everyPart.flatMap((p) => [...(p.records ?? []), ...p.things]),
+    ].every(reads) ||
+    !(start.records || startedIt || sentFromOutside(run));
   return {
+    owner: !isOwner
+      ? "not the owner"
+      : mayQuote
+        ? "may quote what they cannot read"
+        : "reads why",
     start: startShown,
     steps: new Map(
       steps.map((s) => [
@@ -265,6 +340,10 @@ function hiddenAnswer(value: unknown): Record<string, unknown> {
     ...(reason ? { reason } : {}),
     ...(reason === SAID_WITHOUT_A_NAME && typeof v.message === "string"
       ? { message: v.message }
+      : {}),
+    // Whether that record was the run's own: yes or no, never which.
+    ...(reason === SAID_WITHOUT_A_NAME && typeof v.ownSubject === "boolean"
+      ? { ownSubject: v.ownSubject }
       : {}),
     note: CONTENT_NOT_SHOWN,
   };
@@ -351,7 +430,11 @@ async function shown(
   steps: Step[],
   tooLarge: boolean
 ): Promise<{ run: Run; steps: Step[] }> {
-  let verdict = { start: false, steps: new Map<string, boolean>() };
+  let verdict: Verdict = {
+    start: false,
+    steps: new Map(),
+    owner: "not judged",
+  };
   if (!tooLarge)
     try {
       verdict = await judge(viewer, run, steps);
@@ -359,6 +442,23 @@ async function shown(
       // Not looked up is not "readable": all of it is hidden.
       logger.error({ err, runId: run.id }, "run content not judged: not shown");
     }
+  const why = <T extends string | null | undefined>(error: T): T | string => {
+    const told = runErrorShown(error);
+    if (told === error || !error) return error;
+    switch (verdict.owner) {
+      case "reads why":
+        return ownerError(error);
+      case "may quote what they cannot read":
+        return MAY_QUOTE;
+      case "not the owner":
+        return ASK_THE_OWNER;
+      case "not judged":
+        return CONTENT_NOT_SHOWN;
+    }
+  };
+  const toOwner =
+    verdict.owner === "reads why" ||
+    verdict.owner === "may quote what they cannot read";
   const outcome =
     verdict.start && steps.every((s) => verdict.steps.get(s.id) === true);
   return {
@@ -371,19 +471,23 @@ async function shown(
         ? {}
         : {
             outputSummary: hiddenOutcome(run.outputSummary),
-            errorMessage: runErrorShown(run.errorMessage),
+            errorMessage: why(run.errorMessage),
           }),
     },
-    steps: steps.map((s) =>
-      verdict.steps.get(s.id)
-        ? s
+    steps: steps.map((s) => {
+      const { inputs, said } = notListedOf(s.resolvedInputs, toOwner);
+      return verdict.steps.get(s.id)
+        ? {
+            ...s,
+            resolvedInputs: said.notListed ? { ...inputs, ...said } : inputs,
+          }
         : {
             ...s,
-            resolvedInputs: { note: CONTENT_NOT_SHOWN },
+            resolvedInputs: { note: CONTENT_NOT_SHOWN, ...said },
             output: hiddenAnswer(s.output),
-            errorMessage: runErrorShown(s.errorMessage),
-          }
-    ),
+            errorMessage: why(s.errorMessage),
+          };
+    }),
   };
 }
 

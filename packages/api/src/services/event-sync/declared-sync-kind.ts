@@ -344,10 +344,17 @@ export async function fetchDeclaredPage(
   };
 }
 
-async function fetchListPage(
+/**
+ * One page of a mapping's list. `parentId` (a live read of one record's
+ * items): the mapping then carries the items' read, and `{id}` is the parent.
+ * A live mapping's verbs run as the live read (`liveRead`), the only run they
+ * allow (`live-verbs.ts`).
+ */
+export async function fetchListPage(
   ctx: SyncKindContext,
   req: SyncFetchRequest,
-  mapping: SyncKindMapping
+  mapping: SyncKindMapping,
+  parentId?: string
 ): Promise<SyncFetchPage> {
   const read = mapping.read;
   const bySource = readUsesSources(read);
@@ -367,11 +374,12 @@ async function fetchListPage(
     source: sources[cursor.calendar] ?? null,
     ...(offset !== null ? { offset } : {}),
   });
-  const result = await readVerbPage(
-    ctx,
-    read.verb,
-    mappingParams(mapping, req, vars)
-  );
+  if (parentId !== undefined) vars.id = parentId;
+  const params = mappingParams(mapping, req, vars);
+  const result =
+    mapping.form === "declared" && mapping.mode === "live"
+      ? await readVerbPage(ctx, read.verb, params, { liveRead: true })
+      : await readVerbPage(ctx, read.verb, params);
   const items = readCollection(result, read.collection, read.verb);
   const rawNext = result[read.nextPageToken];
   const more = typeof rawNext === "string" && rawNext.length > 0;

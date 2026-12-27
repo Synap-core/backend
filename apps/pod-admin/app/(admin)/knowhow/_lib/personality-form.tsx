@@ -5,6 +5,9 @@
  * is for, its words, the skills it loads and the rules it brings. A signed-in
  * person writes their own; a pod admin also writes everyone's. It never
  * changes access, so nothing here offers to.
+ *
+ * `only` opens it on one of its two pickers (the personality page's "Add" on
+ * "Skills it loads" or "Rules it brings"): same write, the rest sent as read.
  */
 
 import { Input, Select, SelectItem, Textarea } from "@heroui/react";
@@ -32,10 +35,13 @@ import {
 
 export function PersonalityForm({
   personality,
+  only,
   onClose,
 }: {
   /** Absent: a new one. */
   personality?: EditablePersonality;
+  /** An existing one, edited on that picker alone. */
+  only?: "skills" | "rules";
   onClose: () => void;
 }) {
   const t = useT(KNOWHOW_CATALOGS);
@@ -63,17 +69,24 @@ export function PersonalityForm({
   const chosen = picked ?? pickedIds(personality?.skills ?? [], known);
   const groups = [
     {
+      key: "skills",
       label: t("personality.pickSkills"),
       rows: known.filter((s) => s.kind === "instruction" && !isRuleSkill(s)),
     },
-    { label: t("personality.pickRules"), rows: known.filter(isRuleSkill) },
-  ];
+    {
+      key: "rules",
+      label: t("personality.pickRules"),
+      rows: known.filter(isRuleSkill),
+    },
+  ].filter((group) => !only || group.key === only);
 
   const save = trpc.personalities.upsert.useMutation({
     onSuccess: async (result) => {
       await Promise.all([
         utils.personalities.list.invalidate(),
         utils.personalities.get.invalidate(),
+        // What a personality holds changes how it is delivered.
+        utils.knowhow.overview.invalidate(),
       ]);
       onClose();
       if (!personality && result.personality)
@@ -110,7 +123,13 @@ export function PersonalityForm({
 
   return (
     <FormModal
-      title={personality ? t("personality.edit.title") : t("personality.new")}
+      title={
+        only
+          ? groups[0]!.label
+          : personality
+            ? t("personality.edit.title")
+            : t("personality.new")
+      }
       submitLabel={personality ? t("edit.save") : t("create.save")}
       isPending={save.isPending}
       canSubmit={ready && name.trim().length > 0}
@@ -125,41 +144,45 @@ export function PersonalityForm({
       onSubmit={submit}
       onClose={onClose}
     >
-      <Input
-        label={t("create.name")}
-        labelPlacement="outside"
-        value={name}
-        onValueChange={setName}
-        size="sm"
-        radius="md"
-        variant="bordered"
-        maxLength={200}
-        autoFocus
-      />
-      <Input
-        label={t("personality.purpose")}
-        labelPlacement="outside"
-        value={description}
-        onValueChange={setDescription}
-        size="sm"
-        radius="md"
-        variant="bordered"
-        maxLength={300}
-      />
-      <Textarea
-        label={t("personality.words")}
-        labelPlacement="outside"
-        placeholder={t("personality.instructions.hint")}
-        value={instructions}
-        onValueChange={setInstructions}
-        minRows={5}
-        size="sm"
-        radius="md"
-        variant="bordered"
-      />
+      {!only && (
+        <>
+          <Input
+            label={t("create.name")}
+            labelPlacement="outside"
+            value={name}
+            onValueChange={setName}
+            size="sm"
+            radius="md"
+            variant="bordered"
+            maxLength={200}
+            autoFocus
+          />
+          <Input
+            label={t("personality.purpose")}
+            labelPlacement="outside"
+            value={description}
+            onValueChange={setDescription}
+            size="sm"
+            radius="md"
+            variant="bordered"
+            maxLength={300}
+          />
+          <Textarea
+            label={t("personality.words")}
+            labelPlacement="outside"
+            placeholder={t("personality.instructions.hint")}
+            value={instructions}
+            onValueChange={setInstructions}
+            minRows={5}
+            size="sm"
+            radius="md"
+            variant="bordered"
+          />
+        </>
+      )}
       {groups.map((group) => (
         <Select
-          key={group.label}
+          key={group.key}
           label={group.label}
           labelPlacement="outside"
           selectionMode="multiple"

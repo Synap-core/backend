@@ -684,6 +684,8 @@ const declaredRecord = z
     id: recordPath,
     title: recordPath,
     url: recordPath.optional(),
+    /** A live read only: the path of the record's picture (an https url). */
+    image: recordPath.optional(),
     /** property slug → where its value is read from (`propertySource`). */
     properties: z
       .record(recordPropertySlug, propertySource)
@@ -695,6 +697,18 @@ const declaredRecord = z
         }
       ),
     skipWhen: z.array(condition).default([]),
+  })
+  .strict();
+
+/**
+ * A live kind's second level (a playlist's tracks): the verb that lists the
+ * children of one record (`{id}` in its params is the parent's id) and the
+ * paths each child is read by. One level only, and only for `mode: "live"`.
+ */
+const liveItems = z
+  .object({
+    read: readDecl,
+    record: declaredRecord.omit({ kind: true, skipWhen: true }),
   })
   .strict();
 
@@ -745,6 +759,15 @@ export const syncKindMappingSchema = z.discriminatedUnion("form", [
       ...common,
       shape: z.literal("record"),
       form: z.literal("declared"),
+      /**
+       * `keep` (default): the sync copies the records into the pod. `live`:
+       * the person reads the list on demand (`connectors.liveRecords`) and
+       * nothing is stored, indexed, embedded or readable by an agent, for
+       * a service that forbids copies. `read.items` and `record.image` only
+       * mean something to a live kind.
+       */
+      mode: z.enum(["keep", "live"]).default("keep"),
+      read: z.object({ ...readFields, items: liveItems.optional() }).strict(),
       record: declaredRecord,
     })
     .strict(),

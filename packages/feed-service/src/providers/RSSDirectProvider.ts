@@ -13,6 +13,10 @@
 
 import { z } from "zod";
 import { XMLParser } from "fast-xml-parser";
+import {
+  safePublicFetch,
+  PUBLIC_FETCH_REDIRECT_HOPS,
+} from "@synap/shared-utils";
 import type {
   ISourceProvider,
   ResolvedConfig,
@@ -127,6 +131,32 @@ export function parseFeed(xml: string): SourceItem[] | null {
   return null;
 }
 
+/** The most a feed may weigh (a feed is a few hundred KB; this is generous). */
+export const FEED_MAX_BYTES = 5 * 1024 * 1024;
+
+/** The body as text, refused as soon as it passes FEED_MAX_BYTES. */
+export async function readFeedText(res: Response): Promise<string> {
+  const tooBig = () =>
+    new Error("This feed is too large to follow (the limit is 5 MB)");
+  const declared = Number(res.headers.get("content-length"));
+  if (declared > FEED_MAX_BYTES) throw tooBig();
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > FEED_MAX_BYTES) {
+      await reader.cancel();
+      throw tooBig();
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder("utf-8").decode(Buffer.concat(chunks));
+}
+
 export class RSSDirectProvider implements ISourceProvider {
   readonly meta: SourceProviderMeta = {
     type: "rss-direct",
@@ -145,19 +175,24 @@ export class RSSDirectProvider implements ISourceProvider {
     params: FetchParams
   ): Promise<FetchResult> {
     const cfg = RSSDirectConfigSchema.parse(config);
-    const response = await fetch(cfg.url, {
-      headers: {
-        Accept:
-          "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8",
+    // An outside address only: the pod's guarded fetch vets and pins every hop.
+    const response = await safePublicFetch(
+      cfg.url,
+      {
+        headers: {
+          Accept:
+            "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8",
+        },
+        signal: AbortSignal.timeout(30_000),
       },
-      signal: AbortSignal.timeout(30_000),
-    });
+      PUBLIC_FETCH_REDIRECT_HOPS
+    );
     if (!response.ok) {
       throw new Error(
         `The feed answered ${response.status} ${response.statusText}`.trim()
       );
     }
-    const items = parseFeed(await response.text());
+    const items = parseFeed(await readFeedText(response));
     if (items === null) {
       throw new Error("This address is not an RSS or Atom feed");
     }

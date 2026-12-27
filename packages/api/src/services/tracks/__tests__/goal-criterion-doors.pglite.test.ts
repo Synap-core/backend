@@ -323,6 +323,11 @@ beforeAll(async () => {
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human'), ($2, 'b@x.test', 'Agent', 'agent')`,
     [USER, AGENT]
   );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
+  );
   await q(
     `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
      values ($1, $2, null, 'Website', 'active', now(), now())`,

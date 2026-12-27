@@ -214,8 +214,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
         : undefined;
       // Named = in the body, or the key is bound to it. The request's ambient
       // space is a focus: the space of the work comes first.
-      const keyBound =
-        c.get("keyType") === "service" && !!c.get("keyWorkspaceId");
+      const keyBound = !!c.get("keyWorkspaceId");
       const named =
         typeof body.workspaceId === "string" || keyBound
           ? workspaceId

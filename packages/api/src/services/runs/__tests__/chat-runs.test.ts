@@ -18,6 +18,11 @@ const { mockDb, mockUserVisibleWhere } = vi.hoisted(() => ({
   mockUserVisibleWhere: vi.fn(),
 }));
 
+vi.mock("../../proposals/record-gate.js", (importOriginal) =>
+  import("../../../__tests__/open-record-gate.js").then((m) =>
+    m.openRecordGate(importOriginal)
+  )
+);
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {

@@ -6,8 +6,9 @@
  * question is filed only when something WOULD have acted: here, an active
  * event automation of theirs whose trigger takes the fact's type and whose
  * flow has a `move_named` step whose text, filled from the fact, names at
- * least one id (security review 24 Dec, finding 56960c4a). A merged PR whose
- * body names nothing asks nothing.
+ * least one id (security review 24 Dec, finding 56960c4a), or any other step an
+ * unverified run holds (`node-effects.ts`, decision bc17d17f). A merged PR
+ * whose body names nothing asks nothing for a `move_named` step.
  *
  * Read-only. The automation's own guard is not run: a question it would have
  * refused costs the person one tap, never a move.
@@ -16,9 +17,11 @@ import { and, automations, db, eq } from "@synap/database";
 import { parseKeyedIdLines } from "@synap-core/types/automations";
 import { matchPattern } from "./automation-trigger-matcher.js";
 import { resolveTemplate } from "./template-resolve.js";
+import { heldOnUnverifiedRun } from "./node-effects.js";
 import type { StepContext } from "./automation-executor-types.js";
 
 interface FlowNode {
+  type?: string;
   data?: { outputType?: unknown; config?: Record<string, unknown> };
 }
 
@@ -57,7 +60,11 @@ export async function automationsMovingOnFact(input: {
     } as unknown as StepContext;
     const namesIds = nodes.some((node) => {
       const config = node.data?.config;
-      if (node.data?.outputType !== "move_named" || !config) return false;
+      // Any other step an unverified run holds (`node-effects.ts`) is one the
+      // fact would have set off: ask once for it too.
+      if (node.data?.outputType !== "move_named")
+        return heldOnUnverifiedRun(node.type, node.data?.outputType);
+      if (!config) return false;
       const { text, lineKey } = config;
       if (typeof text !== "string" || typeof lineKey !== "string") return false;
       return parseKeyedIdLines(resolveTemplate(text, ctx), lineKey).length > 0;

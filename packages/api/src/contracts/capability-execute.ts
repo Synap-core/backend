@@ -189,6 +189,7 @@ export const SERVER_DERIVED_PARAMS = [
   "observability",
   "toolId",
   "requestEnableForOwner",
+  "liveRead",
   "intentRequest",
   "automationRun",
 ] as const;

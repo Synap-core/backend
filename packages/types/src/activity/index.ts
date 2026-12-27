@@ -360,7 +360,11 @@ export function activityObjectTitle(action: string, title: string): string {
     // A whole word only ("Created", not "Creates…"), with its separator.
     const m = /^(?::\s*|\s+)/.exec(rest);
     if (!m) continue;
-    const object = rest.slice(m[0].length).trim().replace(/\?+$/, "").trim();
+    const object = rest
+      .slice(m[0].length)
+      .trim()
+      .replace(/(?<!\?)\?+$/, "")
+      .trim();
     if (object) return object;
   }
   return action === "ask" || /\?\s*$/.test(title) ? `“${title.trim()}”` : title;

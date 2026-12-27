@@ -46,6 +46,9 @@ export * from "./action.js";
 export * from "./duplicate-check.js";
 // How a review card reads that answer: the twins, the approve verbs (B2).
 export * from "./duplicate-review.js";
+// A new project that is the twin of a space (or the other way round): what the
+// pod answers the person who looks, and its sentence.
+export * from "./place-double.js";
 // The required-link check's answer (a template's `entityLinks[].required`),
 // persisted on the proposal like `duplicateCheck` + its accessor and sentences.
 export * from "./required-links.js";
@@ -1058,6 +1061,13 @@ export interface CompositeCreateEntityOp {
    * approve path unchanged). entities.create validates membership.
    */
   targetWorkspaceId?: string;
+  /**
+   * The space a POD-WIDE record is filed FOR (`home_workspace_id`), passed to
+   * entities.create as `homeWorkspaceId`. Never pins: the row still lands
+   * pod-wide, and only when this op creates it (a linked existing entity keeps
+   * its own home).
+   */
+  homeWorkspaceId?: string;
   title?: string;
   description?: string;
   properties?: Record<string, unknown>;

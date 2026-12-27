@@ -324,6 +324,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { entityExternalLinks } from "@synap/database";
 import {
+  enqueueConnectionSync,
   getConnectionSyncStatus,
   runConnectionSync,
 } from "./connection-sync.js";
@@ -498,6 +499,7 @@ beforeEach(() => {
   recordKindLookup.properties = lookup;
   recordKindLookup.canWrite = canWrite;
   recordKindLookup.writableSpaces = writableSpaces;
+  recordKindLookup.homeSpaces = vi.fn(async () => []);
 });
 
 describe("first run: proposed for review, as every source is", () => {
@@ -921,5 +923,76 @@ describe("a provider with neither code nor a declaration runs nothing", () => {
     h.sync = { enabled: true, kinds: {} };
     const res = await runConnectionSync({ provider: PROVIDER });
     expect(res).toEqual({ skipped: true, reason: "no_sync_kinds_registered" });
+  });
+});
+
+describe("a live kind is never copied", () => {
+  const LIVE = { ...MAPPING, mode: "live" };
+  const OTHER_KEY = "record.album";
+  const OTHER = {
+    ...MAPPING,
+    read: { ...MAPPING.read, verb: "acme_list_albums" },
+    record: { ...MAPPING.record, kind: "album" },
+  };
+
+  it.each(["cron", "manual", "connect"] as const)(
+    "a %s run reads nothing, takes no lease and files nothing for it, while a kept kind of the same source runs",
+    async (reason) => {
+      h.sync = {
+        enabled: true,
+        kinds: { [KEY]: { mapping: LIVE }, [OTHER_KEY]: { mapping: OTHER } },
+      };
+      const res = await runConnectionSync({ provider: PROVIDER, reason });
+      expect(res.connections?.[0]?.kinds[KEY]).toEqual({
+        skipped: true,
+        reason: "live",
+      });
+      // No state of its own was ever written (no lease, no phase).
+      expect(h.state[KEY]).toBeUndefined();
+      // Only the kept kind's verb was called.
+      const verbs = h.executeCapability.mock.calls.map(
+        (c) => (c[0] as { verbId: string }).verbId
+      );
+      expect(verbs.length).toBeGreaterThan(0);
+      expect(new Set(verbs)).toEqual(new Set(["acme_list_albums"]));
+      expect(h.state[OTHER_KEY]).toBeDefined();
+    }
+  );
+
+  it("an enqueue does not mark it as fetching", async () => {
+    h.sync = { enabled: true, kinds: { [KEY]: { mapping: LIVE } } };
+    await enqueueConnectionSync({
+      provider: PROVIDER,
+      connectionId: "conn-1",
+      reason: "manual",
+    });
+    expect(h.state[KEY]).toBeUndefined();
+  });
+
+  it("the status says it is live", async () => {
+    h.toolRows = [
+      {
+        id: "tool-1",
+        name: PROVIDER,
+        workspaceId: null,
+        metadata: {
+          sync: { enabled: true, kinds: { [KEY]: { mapping: LIVE } } },
+        },
+      },
+    ];
+    const rows = await getConnectionSyncStatus({ provider: PROVIDER });
+    expect(rows.find((r) => r.kind === KEY)).toMatchObject({ mode: "live" });
+  });
+
+  it("an older reader of the declaration refuses `mode` (strict), so it copies nothing", async () => {
+    const { syncKindMappingSchema } = await import("./sync-mapping.js");
+    const { mode: _m, ...withoutMode } = LIVE;
+    expect(syncKindMappingSchema.safeParse(LIVE).success).toBe(true);
+    expect(syncKindMappingSchema.parse(withoutMode)).toMatchObject({
+      mode: "keep",
+    });
+    expect(
+      syncKindMappingSchema.safeParse({ ...LIVE, mode: "elsewhere" }).success
+    ).toBe(false);
   });
 });

@@ -82,11 +82,13 @@ import {
   type CompositeCreateTrackOp,
   type CompositeRemoveLinkOp,
   type CompositeUpdateSessionOp,
+  type PlaceDouble,
   type PlanProjectEvidence,
 } from "@synap-core/types/proposals";
 import { buildPlanCallers } from "../../utils/plan-callers.js";
 import { onceApproved } from "../document-home/document-home.js";
 import { preflightPlanOperations } from "./capture-plan-preflight.js";
+import { doublesInPlan, placeDoubleReply } from "../projects/place-double.js";
 import { completeKnowledgeProposalProperties } from "../proposals/complete-knowledge-proposal.js";
 import {
   CAPTURE_PLAN_KEYS,
@@ -352,6 +354,8 @@ export interface CapturePlanStepReceipt extends PlanStepSummary {
   id: string | null;
   /** `create_project` only: the pod's evidence verdict. */
   evidence?: PlanProjectEvidence;
+  /** The space (or project) this step is the twin of, and the sentence. */
+  doubles?: PlaceDouble & { say: string };
   /** An applied skill step with a slug: the call that loads it. */
   loadWith?: string;
 }
@@ -1831,11 +1835,20 @@ export async function submitCaptureGraph(
   // its marker — it can never be auto-applied past that human.
   // A domain's space, kinds and lifecycles are a person's: their own doors
   // always propose for an agent (a lifecycle for a person too).
-  const planNeedsReview = operations.some(
-    (op) =>
-      (op.op === "create_project" && op.evidence?.belowAgentFloor === true) ||
-      isDomainOperation(op)
-  );
+  // So is a project that is the twin of a space: said to the caller here, and
+  // to whoever looks at the request, never stored on it.
+  const doubles = await doublesInPlan(db, {
+    userId,
+    workspaceId: workspaceId ?? null,
+    operations,
+  });
+  const planNeedsReview =
+    doubles.size > 0 ||
+    operations.some(
+      (op) =>
+        (op.op === "create_project" && op.evidence?.belowAgentFloor === true) ||
+        isDomainOperation(op)
+    );
 
   // NOTE: `summary`, `source`, `bindingNote` are computed ABOVE (before the
   // re-submit idempotency lookup, which needs them); not re-declared here.
@@ -2361,7 +2374,16 @@ export async function submitCaptureGraph(
     reviewUrl,
     summary,
     applied: false,
-    ...(isPlan ? { plan: { steps: planStepReceipts(operations) } } : {}),
+    ...(isPlan
+      ? {
+          plan: {
+            steps: planStepReceipts(operations).map((step) => ({
+              ...step,
+              ...placeDoubleReply(doubles.get(step.opIndex)),
+            })),
+          },
+        }
+      : {}),
     sessionId: pendingScope.sessionId,
     scope: pendingScope,
     ...(unmodeledProperties.length > 0
