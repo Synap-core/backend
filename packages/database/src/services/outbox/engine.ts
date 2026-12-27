@@ -23,8 +23,11 @@
 import {
   and,
   asc,
+  desc,
   eq,
   getTableColumns,
+  gte,
+  isNotNull,
   isNull,
   lt,
   or,
@@ -236,6 +239,28 @@ export async function settleOutboxRow<T extends PgTable>(
 }
 
 /**
+ * What the sweeper owes a delivery NOW: claimable and past the sweep grace.
+ * THE definition of a late row: a lease, a backoff, a held signal and a row
+ * younger than the grace are not it.
+ */
+function dueForSweep<T extends PgTable>(store: OutboxStore<T>): SQL {
+  return and(
+    claimable(store),
+    // A store that PARKS lists a row at its ceiling too: a last try that
+    // never settled (a crash, a settle that threw) is claimed once more
+    // and parked by that settle, never left unlisted and unparked, which
+    // would hold its subject's later rows back forever (`inTurn`).
+    store.maxAttempts === null || store.parkedAt
+      ? undefined
+      : lt(col(store, store.attempts), store.maxAttempts),
+    lt(
+      col(store, store.owedAt),
+      sql`now() - make_interval(secs => ${store.sweepGraceSeconds})`
+    )
+  ) as SQL;
+}
+
+/**
  * Unsettled rows whose lease or backoff has lapsed and that are past the
  * sweep grace, in the store's order; at most `limit` ids.
  */
@@ -250,22 +275,7 @@ export async function listDueOutboxRows<T extends PgTable>(
   const rows = (await db
     .select({ id: idCol })
     .from(store.table as PgTable)
-    .where(
-      and(
-        claimable(store),
-        // A store that PARKS lists a row at its ceiling too: a last try that
-        // never settled (a crash, a settle that threw) is claimed once more
-        // and parked by that settle, never left unlisted and unparked, which
-        // would hold its subject's later rows back forever (`inTurn`).
-        store.maxAttempts === null || store.parkedAt
-          ? undefined
-          : lt(attempts, store.maxAttempts),
-        lt(
-          owedAt,
-          sql`now() - make_interval(secs => ${store.sweepGraceSeconds})`
-        )
-      )
-    )
+    .where(dueForSweep(store))
     .orderBy(
       ...(store.order === "least-tried-first"
         ? [asc(attempts), asc(owedAt)]
@@ -273,4 +283,109 @@ export async function listDueOutboxRows<T extends PgTable>(
     )
     .limit(limit)) as Array<{ id: string }>;
   return rows.map((r) => r.id);
+}
+
+/** Where one store stands, for a person asking whether it is keeping up. */
+export interface OutboxBacklog {
+  /** Due and not delivered (`dueForSweep`), counted up to the cap. */
+  waiting: number;
+  /** Age since owed of the oldest of them, by the database clock. */
+  oldestWaitingSeconds: number | null;
+  /** Failed at least once and in backoff: not due, but not delivered. */
+  retrying: number;
+  oldestRetryingSeconds: number | null;
+  /** Given up on (parked, or past `maxAttempts`), counted up to the cap. */
+  parked: number;
+  newestParked: { type: string | null; at: Date } | null;
+}
+
+/**
+ * Count one store's backlog, each count bounded by `cap` and read on the
+ * store's partial indexes (unsettled by `owedAt`; parked by `parkedAt`).
+ * `typeColumn` names what a parked row is, when the store knows.
+ */
+export async function readOutboxBacklog<T extends PgTable>(
+  store: OutboxStore<T>,
+  db: Db,
+  { cap, typeColumn }: { cap: number; typeColumn?: ColumnKey<T> }
+): Promise<OutboxBacklog> {
+  const table = store.table as PgTable;
+  const owedAt = col(store, store.owedAt);
+  const attempts = col(store, store.attempts);
+  const unsettled = isNull(col(store, store.settledAt));
+  const parkedAt = store.parkedAt ? col(store, store.parkedAt) : null;
+  const notParked = parkedAt ? isNull(parkedAt) : undefined;
+  const belowCeiling =
+    !parkedAt && store.maxAttempts !== null
+      ? lt(attempts, store.maxAttempts)
+      : undefined;
+
+  /** The first `cap` rows of `where` by `at`, and the oldest one's age. */
+  const count = async (where: SQL, at: PgColumn) => {
+    const rows = db
+      .select({ owed: sql`${owedAt}`.as("owed") })
+      .from(table)
+      .where(where)
+      .orderBy(asc(at))
+      .limit(cap)
+      .as("backlog");
+    const [row] = await db
+      .select({
+        n: sql<number>`count(*)::int`,
+        age: sql<
+          number | null
+        >`floor(extract(epoch from (now() - min(${rows.owed}))))::int`,
+      })
+      .from(rows);
+    return {
+      n: Number(row?.n ?? 0),
+      age: row?.age == null ? null : Math.max(0, Number(row.age)),
+    };
+  };
+
+  const waiting = await count(dueForSweep(store), owedAt);
+  const retrying = await count(
+    and(
+      unsettled,
+      notParked,
+      belowCeiling,
+      isNotNull(col(store, store.lastError)),
+      gte(col(store, store.claimedUntil), sql`now()`)
+    ) as SQL,
+    owedAt
+  );
+
+  let parked = 0;
+  let newestParked: OutboxBacklog["newestParked"] = null;
+  if (parkedAt || store.maxAttempts !== null) {
+    const where = (
+      parkedAt
+        ? isNotNull(parkedAt)
+        : and(unsettled, gte(attempts, store.maxAttempts as number))
+    ) as SQL;
+    // A store with no parked stamp dates a given-up row by when it was owed.
+    const when = parkedAt ?? owedAt;
+    parked = (await count(where, when)).n;
+    if (parked > 0) {
+      const [newest] = (await db
+        .select({
+          at: when,
+          type: typeColumn ? col(store, typeColumn) : sql<null>`null`,
+        })
+        .from(table)
+        .where(where)
+        .orderBy(desc(when))
+        .limit(1)) as Array<{ at: Date; type?: string | null }>;
+      if (newest) newestParked = { at: newest.at, type: newest.type ?? null };
+    }
+  }
+
+  return {
+    waiting: waiting.n,
+    oldestWaitingSeconds: waiting.age,
+    retrying: retrying.n,
+    oldestRetryingSeconds: retrying.age,
+    parked,
+    newestParked,
+  };
 }

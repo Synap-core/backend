@@ -606,6 +606,7 @@ export {
   settleTransitionOutbox,
   listDueTransitions,
   listUndeliveredTransitionsOf,
+  readTransitionOutboxBacklog,
   type ClaimedTransition,
 } from "./services/lifecycle/transition-outbox.js";
 export {
@@ -622,6 +623,7 @@ export {
   undeliveredOwedData,
   pruneOwedEvents,
   countParkedEvents,
+  readEventOutboxBacklog,
   summarizeParkedEventTypes,
   owedEventLogged,
   type ParkedEventTypeSummary,
@@ -639,11 +641,16 @@ export {
   settleInboundDelivery,
   listDueInboundDeliveries,
   pruneInboundDeliveries,
+  readInboundDeliveryBacklog,
   INBOUND_DELIVERY_MAX_ATTEMPTS,
   INBOUND_DELIVERY_SOURCES,
   type InboundDeliverySource,
   type RecordInboundDeliveryInput,
 } from "./services/inbound-delivery-outbox.js";
+export {
+  OUTBOX_SWEEP_GRACE_SECONDS,
+  type OutboxBacklog,
+} from "./services/outbox/engine.js";
 export {
   claimObservationKey,
   settleObservationKey,

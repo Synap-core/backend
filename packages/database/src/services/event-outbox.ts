@@ -37,7 +37,9 @@ import {
   claimOutboxRow,
   defineOutboxStore,
   listDueOutboxRows,
+  readOutboxBacklog,
   settleOutboxRow,
+  type OutboxBacklog,
 } from "./outbox/engine.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -449,6 +451,14 @@ export async function pruneOwedEvents(db: Db): Promise<number> {
     )
     .returning({ id: eventOutbox.id });
   return rows.length;
+}
+
+/** The event outbox's backlog (pod health's delivery read). */
+export async function readEventOutboxBacklog(
+  db: Db,
+  cap: number
+): Promise<OutboxBacklog> {
+  return readOutboxBacklog(EVENT_OUTBOX, db, { cap, typeColumn: "type" });
 }
 
 /** How many rows are parked, and the oldest one's time (the health metric). */

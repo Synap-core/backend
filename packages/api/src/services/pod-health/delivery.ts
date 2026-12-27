@@ -1,0 +1,162 @@
+/**
+ * Is what happened being handled on time? One read over the pod's four
+ * delivery lanes: the three outboxes (what is due is the outbox engine's own
+ * definition) and the `reactions` queue. Each lane is read alone: a failed
+ * one is `read: false`, never zero.
+ */
+
+import { createLogger } from "@synap-core/core";
+import {
+  db,
+  drizzleSql,
+  readEventOutboxBacklog,
+  readInboundDeliveryBacklog,
+  readTransitionOutboxBacklog,
+  OUTBOX_SWEEP_GRACE_SECONDS,
+  type OutboxBacklog,
+} from "@synap/database";
+import { REACTIONS_QUEUE } from "@synap/jobs/workers/reactions.js";
+import { rowsOf } from "../../utils/execute-rows.js";
+import { readableEventType } from "../event-outbox/parked-events-signal.js";
+
+const logger = createLogger({ module: "pod-health-delivery" });
+
+/** The sweepers run every minute: two passes missed is no longer normal. */
+export const DELIVERY_LATE_SECONDS = 2 * 60;
+/** Ten sweeps have passed it by: it is not going to clear on its own soon. */
+export const DELIVERY_STUCK_SECONDS = 10 * 60;
+/** Counting stops here, so an outage never makes this read heavy. */
+export const DELIVERY_COUNT_CAP = 1000;
+
+export type DeliveryState = "on_time" | "late" | "stuck" | "unknown";
+export type DeliveryLaneId =
+  "events" | "status_changes" | "incoming" | "follow_ups";
+
+export type DeliveryLane =
+  | { lane: DeliveryLaneId; read: false }
+  | {
+      lane: DeliveryLaneId;
+      read: true;
+      waiting: number;
+      oldestWaitingSeconds: number | null;
+      retrying: number;
+      oldestRetryingSeconds: number | null;
+      parked: number;
+      newestParked: { type: string | null; at: string } | null;
+    };
+
+/**
+ * The worst thing known wins; a lane that could not be read only matters when
+ * nothing worse is known, and then nothing is called on time.
+ */
+export function deliveryState(lanes: readonly DeliveryLane[]): DeliveryState {
+  const read = lanes.flatMap((l) => (l.read ? [l] : []));
+  const oldest = Math.max(
+    0,
+    ...read.flatMap((l) => [
+      l.oldestWaitingSeconds ?? 0,
+      l.oldestRetryingSeconds ?? 0,
+    ])
+  );
+  if (read.some((l) => l.parked > 0) || oldest >= DELIVERY_STUCK_SECONDS)
+    return "stuck";
+  if (oldest >= DELIVERY_LATE_SECONDS) return "late";
+  return read.length < lanes.length || lanes.length === 0
+    ? "unknown"
+    : "on_time";
+}
+
+/**
+ * The `reactions` pg-boss queue, its own partition. Waiting and retrying use
+ * `job_i5` (name, start_after; unfinished jobs). Given-up jobs have no index:
+ * the read scans the partition, which holds 7 days of finished jobs.
+ */
+async function readReactionsBacklog(): Promise<OutboxBacklog> {
+  const result = await db.execute(drizzleSql`
+    WITH waiting AS (
+      SELECT created_on FROM pgboss.job
+      WHERE name = ${REACTIONS_QUEUE} AND state < 'active'
+        AND start_after < now() - make_interval(secs => ${OUTBOX_SWEEP_GRACE_SECONDS})
+      ORDER BY start_after LIMIT ${DELIVERY_COUNT_CAP}
+    ), retrying AS (
+      SELECT created_on FROM pgboss.job
+      WHERE name = ${REACTIONS_QUEUE} AND state < 'active'
+        AND state = 'retry' AND start_after >= now()
+      ORDER BY start_after LIMIT ${DELIVERY_COUNT_CAP}
+    ), parked AS (
+      SELECT completed_on FROM pgboss.job
+      WHERE name = ${REACTIONS_QUEUE} AND state = 'failed'
+      ORDER BY completed_on DESC LIMIT ${DELIVERY_COUNT_CAP}
+    )
+    SELECT
+      (SELECT count(*) FROM waiting)::int AS waiting,
+      (SELECT floor(extract(epoch from (now() - min(created_on)))) FROM waiting)::int AS waiting_age,
+      (SELECT count(*) FROM retrying)::int AS retrying,
+      (SELECT floor(extract(epoch from (now() - min(created_on)))) FROM retrying)::int AS retrying_age,
+      (SELECT count(*) FROM parked)::int AS parked,
+      (SELECT floor(extract(epoch from max(completed_on))) FROM parked)::float8 AS parked_epoch
+  `);
+  const [row] = rowsOf<Record<string, unknown>>(result);
+  if (!row) throw new Error("reactions backlog: no row");
+  const n = (v: unknown) => (v == null ? null : Number(v));
+  const parkedEpoch = n(row.parked_epoch);
+  return {
+    waiting: Number(row.waiting),
+    oldestWaitingSeconds: n(row.waiting_age),
+    retrying: Number(row.retrying),
+    oldestRetryingSeconds: n(row.retrying_age),
+    parked: Number(row.parked),
+    newestParked:
+      parkedEpoch === null
+        ? null
+        : { type: null, at: new Date(parkedEpoch * 1000) },
+  };
+}
+
+async function readLane(
+  lane: DeliveryLaneId,
+  read: () => Promise<OutboxBacklog>,
+  typeWords: (type: string) => string = (type) => type
+): Promise<DeliveryLane> {
+  try {
+    const { newestParked, ...counts } = await read();
+    return {
+      lane,
+      read: true,
+      ...counts,
+      newestParked: newestParked && {
+        type: newestParked.type && typeWords(newestParked.type),
+        at: newestParked.at.toISOString(),
+      },
+    };
+  } catch (err) {
+    logger.warn({ err, lane }, "delivery health: this lane was not read");
+    return { lane, read: false };
+  }
+}
+
+export async function readDeliveryHealth(): Promise<{
+  state: DeliveryState;
+  countCap: number;
+  lanes: DeliveryLane[];
+}> {
+  const lanes = await Promise.all([
+    readLane(
+      "events",
+      () => readEventOutboxBacklog(db, DELIVERY_COUNT_CAP),
+      readableEventType
+    ),
+    readLane("status_changes", () =>
+      readTransitionOutboxBacklog(db, DELIVERY_COUNT_CAP)
+    ),
+    readLane("incoming", () =>
+      readInboundDeliveryBacklog(db, DELIVERY_COUNT_CAP)
+    ),
+    readLane("follow_ups", readReactionsBacklog),
+  ]);
+  return {
+    state: deliveryState(lanes),
+    countCap: DELIVERY_COUNT_CAP,
+    lanes,
+  };
+}

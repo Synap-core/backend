@@ -28,7 +28,9 @@ import {
   claimOutboxRow,
   defineOutboxStore,
   listDueOutboxRows,
+  readOutboxBacklog,
   settleOutboxRow,
+  type OutboxBacklog,
 } from "./outbox/engine.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -190,6 +192,17 @@ export async function listDueInboundDeliveries(
   limit = 100
 ): Promise<string[]> {
   return listDueOutboxRows(INBOUND_DELIVERY_OUTBOX, db, limit);
+}
+
+/** The inbound door's backlog (pod health's delivery read). */
+export async function readInboundDeliveryBacklog(
+  db: Db,
+  cap: number
+): Promise<OutboxBacklog> {
+  return readOutboxBacklog(INBOUND_DELIVERY_OUTBOX, db, {
+    cap,
+    typeColumn: "event",
+  });
 }
 
 /** Drop delivered rows past retention; an undelivered row is never dropped. */
