@@ -514,7 +514,7 @@ describe("the button", () => {
 describe("personalize", () => {
   it.each([
     ["Page", 15],
-    ["Slides", 14],
+    ["Slides", 15],
     ["PDF", 15],
   ])("%s: %i controls, ONE filled", async (name, count) => {
     await open();
@@ -526,6 +526,10 @@ describe("personalize", () => {
   it("the preview is the page the pod would store, in the document's brand, reading nothing", async () => {
     await open();
     const frame = panel().querySelector("[data-frame]")!;
+    expect(preview()).toContain("<h1>Launch plan</h1>");
+    // Nobody is named until the person asks for it.
+    expect(preview()).not.toContain("Camille Roy");
+    await type(select("Cover"), "byline");
     expect(preview()).toContain("Camille Roy · 26 Dec 2026");
     expect(frame.getAttribute("data-brand-of")).toBe(DOC);
     expect(frame.getAttribute("data-reads")).toBe("none");
@@ -540,8 +544,8 @@ describe("personalize", () => {
     expect(update).not.toBe(before);
     await type(select("Width"), "wide");
     expect(preview()).not.toBe(update);
-    await click(named("Cover", panel()));
-    expect(preview()).not.toContain("Camille Roy");
+    await type(select("Cover"), "none");
+    expect(preview()).not.toContain('class="cover"');
     await click(named("Just save"));
     expect(h.sent).toEqual([
       {
@@ -551,7 +555,7 @@ describe("personalize", () => {
         settings: {
           theme: "paper",
           width: "wide",
-          cover: false,
+          cover: "none",
           contents: false,
         },
       },
@@ -775,7 +779,7 @@ describe("share, in the same panel", () => {
     await open();
     await click(named("Just save"));
     await click(named("Edit settings"));
-    await click(named("Cover", panel()));
+    await type(select("Cover"), "none");
     await click(named("Share…"));
     expect(filled()).toEqual(["Make it"]);
     expect(who().getAttribute("data-share-who")).toBe("nobody");

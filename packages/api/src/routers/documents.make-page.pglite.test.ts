@@ -210,7 +210,7 @@ describe("documents.makePage", () => {
         settings: {
           theme: "paper",
           width: "narrow",
-          cover: true,
+          cover: "title",
           contents: false,
         },
       },
@@ -319,7 +319,11 @@ describe("documents.makePage", () => {
     const variables = await caller().pageVariables({ documentId: src.id });
     expect(variables.owner).toBe("Camille Roy");
     expect(Number.isNaN(Date.parse(variables.date!))).toBe(false);
-    const made = await caller().makePage({ documentId: src.id, ...REPORT });
+    const made = await caller().makePage({
+      documentId: src.id,
+      ...REPORT,
+      settings: { cover: "byline" },
+    });
     const body = h.blobs.get((await pageRow(made.pageId)).storage_key)!;
     expect(body).toContain("By Camille Roy");
     expect(body).toContain('class="byline">Camille Roy · ');

@@ -35,6 +35,13 @@ const THEME = {
   default: "paper",
 } as const;
 
+/**
+ * Who wrote the document, and when. OFF until the person asks: a made page can
+ * be published, and nobody's name goes public by default. A page says it in its
+ * `cover` (its panel is at its control budget).
+ */
+const BYLINE = { key: "byline", type: "boolean", default: false } as const;
+
 export const PAGE_SETTINGS = {
   page: [
     THEME,
@@ -44,7 +51,12 @@ export const PAGE_SETTINGS = {
       options: ["narrow", "wide"],
       default: "narrow",
     },
-    { key: "cover", type: "boolean", default: true },
+    {
+      key: "cover",
+      type: "enum",
+      options: ["none", "title", "byline"],
+      default: "title",
+    },
     { key: "contents", type: "boolean", default: false },
   ],
   slides: [
@@ -52,6 +64,7 @@ export const PAGE_SETTINGS = {
     THEME,
     /** Shows a paragraph that starts with "Notes:" under its slide; off, it is left out. */
     { key: "notes", type: "boolean", default: false },
+    BYLINE,
   ],
   pdf: [
     {
@@ -66,8 +79,14 @@ export const PAGE_SETTINGS = {
       options: ["narrow", "normal", "wide"],
       default: "normal",
     },
-    { key: "header", type: "boolean", default: true },
-    { key: "numbers", type: "boolean", default: true },
+    /** What runs at the top of every page. */
+    {
+      key: "header",
+      type: "enum",
+      options: ["none", "title", "numbers", "both"],
+      default: "both",
+    },
+    BYLINE,
   ],
 } as const satisfies Record<PageType, readonly PageSettingField[]>;
 
@@ -186,19 +205,24 @@ const LOOK_RECIPES: Readonly<Record<string, PageRecipe>> = {
     settings: {
       theme: "paper",
       width: "narrow",
-      cover: false,
+      cover: "none",
       contents: false,
     },
   },
   report: {
     type: "page",
     template: "report",
-    settings: { theme: "paper", width: "narrow", cover: true, contents: true },
+    settings: {
+      theme: "paper",
+      width: "narrow",
+      cover: "title",
+      contents: true,
+    },
   },
   slides: {
     type: "slides",
     template: "blank",
-    settings: { size: "16:9", theme: "paper", notes: false },
+    settings: { size: "16:9", theme: "paper", notes: false, byline: false },
   },
 };
 

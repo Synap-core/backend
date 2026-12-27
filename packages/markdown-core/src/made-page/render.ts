@@ -470,6 +470,12 @@ const MARGIN: Record<string, string> = {
   wide: "32mm",
 };
 
+/** What the PDF's `header` setting puts at the top of every page. */
+const hasTitle = ({ header }: PageRecipe["settings"]) =>
+  header === "title" || header === "both";
+const hasNumbers = ({ header }: PageRecipe["settings"]) =>
+  header === "numbers" || header === "both";
+
 /** Text as a CSS string: every character that is not plain is an escape. */
 function cssString(text: string): string {
   return `"${[...text]
@@ -487,8 +493,8 @@ function paperCss(settings: PageRecipe["settings"], title: string): string {
   const paper = PAPER[String(settings.paper)]!;
   const margin = MARGIN[String(settings.margins)]!;
   const boxes =
-    (settings.header ? `@top-left{content:${cssString(title)}}` : "") +
-    (settings.numbers ? "@top-right{content:counter(page)}" : "");
+    (hasTitle(settings) ? `@top-left{content:${cssString(title)}}` : "") +
+    (hasNumbers(settings) ? "@top-right{content:counter(page)}" : "");
   return `
 main{width:min(100%,${paper.width});min-height:${paper.height};margin:var(--synap-space-200,1rem) auto;padding:${margin};border:${RULE};position:relative}
 section>h2{margin-top:var(--synap-space-300,1.5rem)}
@@ -506,6 +512,7 @@ type Outline = ReturnType<typeof outline>;
 
 interface Facts {
   recipe: PageRecipe;
+  /** Null unless the recipe asks for them, or when nobody can be named. */
   owner: string | null;
   date: string | null;
 }
@@ -557,15 +564,16 @@ function sectionsHtml(o: Outline, template: PageTemplate): string {
 
 function bodyPage(o: Outline, facts: Facts): string {
   const { template, settings } = facts.recipe;
-  const head = settings.cover ? cover(o, facts) : `<h1>${esc(o.title)}</h1>`;
+  const head =
+    settings.cover === "none" ? `<h1>${esc(o.title)}</h1>` : cover(o, facts);
   return `<main>${head}${settings.contents ? contents(o) : ""}${sectionsHtml(o, template)}</main>`;
 }
 
 function bodyPdf(o: Outline, facts: Facts): string {
   const { template, settings } = facts.recipe;
   const running =
-    settings.header || settings.numbers
-      ? `<div class="running"><span>${settings.header ? esc(o.title) : ""}</span><span>${settings.numbers ? "1" : ""}</span></div>`
+    settings.header !== "none"
+      ? `<div class="running"><span>${hasTitle(settings) ? esc(o.title) : ""}</span><span>${hasNumbers(settings) ? "1" : ""}</span></div>`
       : "";
   const sections = sectionsHtml(o, template);
   const row = (term: string, value: string | null) =>
@@ -574,8 +582,8 @@ function bodyPdf(o: Outline, facts: Facts): string {
     template === "report"
       ? `${cover(o, facts)}${contents(o)}${sections}`
       : template === "memo"
-        ? `<header class="memo"><p class="eyebrow">Memo</p><h1>${esc(o.title)}</h1><dl>${row("From", facts.owner)}${row("Date", facts.date)}</dl></header>${sections}`
-        : `<h1>${esc(o.title)}</h1>${template === "brief" ? `<div class="columns">${sections}</div>` : sections}`;
+        ? `<header class="memo"><p class="eyebrow">Memo</p><h1>${esc(o.title)}</h1>${facts.owner || facts.date ? `<dl>${row("From", facts.owner)}${row("Date", facts.date)}</dl>` : ""}</header>${sections}`
+        : `<h1>${esc(o.title)}</h1>${byline(facts)}${template === "brief" ? `<div class="columns">${sections}</div>` : sections}`;
   return `<main>${running}${body}</main>`;
 }
 
@@ -602,7 +610,7 @@ function bodySlides(o: Outline, facts: Facts): string {
   };
   // Slide 1 is the title slide; the lead text rides on it. Each h2 is a slide.
   add(
-    `${eyebrow(template)}<h1>${esc(o.title)}</h1>${template === "blank" ? "" : byline(facts)}`,
+    `${eyebrow(template)}<h1>${esc(o.title)}</h1>${byline(facts)}`,
     o.lead.body
   );
   const named = o.sections.filter((s) => s.heading !== null);
@@ -627,7 +635,14 @@ export function renderPage(input: RenderPageInput): string {
   const root = parseMarkdown(input.markdown) as unknown as MdNode;
   fillNodes(root, { title: input.title, owner, date });
   const o = outline(root, input.title);
-  const facts: Facts = { recipe, owner, date };
+  // A name shows where the recipe puts it, never by default; `{{owner}}`
+  // written in the document is the writer's own choice.
+  const named = settings.byline === true || settings.cover === "byline";
+  const facts: Facts = {
+    recipe,
+    owner: named ? owner : null,
+    date: named ? date : null,
+  };
   const ink = settings.theme === "ink";
   const [css, body] =
     type === "slides"

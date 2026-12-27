@@ -26,7 +26,7 @@ describe("parseRecipe", () => {
         settings: {
           theme: "paper",
           width: "wide",
-          cover: true,
+          cover: "title",
           contents: false,
         },
       },
@@ -38,7 +38,7 @@ describe("parseRecipe", () => {
     // A template of another type.
     [{ type: "page", template: "pitch" }],
     [{ type: "page", template: "report", settings: { width: "huge" } }],
-    [{ type: "page", template: "report", settings: { cover: "yes" } }],
+    [{ type: "page", template: "report", settings: { contents: "yes" } }],
     [{ type: "page", template: "report", settings: { notes: true } }],
     [{ type: "page", template: "report", settings: ["wide"] }],
     [null],

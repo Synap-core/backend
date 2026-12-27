@@ -79,11 +79,11 @@ describe("making", () => {
       { do: "make", then: "made" },
       { do: "madeIt", pageId: "p1", recipe },
     ]);
-    const moved = run([{ do: "setting", key: "cover", value: false }], made);
+    const moved = run([{ do: "setting", key: "cover", value: "none" }], made);
     expect(madeAsShown(moved)).toBeNull();
     // Moved back: it is the page made before again.
     expect(
-      madeAsShown(run([{ do: "setting", key: "cover", value: true }], moved))
+      madeAsShown(run([{ do: "setting", key: "cover", value: "title" }], moved))
         ?.pageId
     ).toBe("p1");
     expect(madeAsShown(run([{ do: "type", type: "pdf" }], made))).toBeNull();

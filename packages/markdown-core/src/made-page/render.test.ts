@@ -217,12 +217,25 @@ describe("the settings", () => {
     }
   });
 
-  it("cover: the title, who and when; off, the title alone", () => {
-    const on = render(recipe("page", "report"));
-    expect(on).toContain("Camille Roy · 26 Dec 2026");
-    const off = render(recipe("page", "report", { cover: false }));
-    expect(off).not.toContain("Camille Roy");
-    expect(off.match(/<h1>/g)).toHaveLength(1);
+  it.each(RECIPES)("%s: names nobody until asked to", (_, r) => {
+    const html = render(r);
+    expect(html).not.toContain("Camille Roy");
+    expect(html).not.toContain("26 Dec 2026");
+    const asked = render({
+      ...r,
+      settings: {
+        ...r.settings,
+        ...(r.type === "page" ? { cover: "byline" } : { byline: true }),
+      },
+    });
+    expect(asked).toContain("Camille Roy");
+    expect(asked).toContain("26 Dec 2026");
+  });
+
+  it("no cover: the title alone, once", () => {
+    const html = render(recipe("page", "report", { cover: "none" }));
+    expect(html).not.toContain('class="cover"');
+    expect(html.match(/<h1>/g)).toHaveLength(1);
   });
 
   it("speaker notes leave the slide, and show under it only when on", () => {
@@ -241,9 +254,7 @@ describe("the settings", () => {
     expect(styleOf(html)).toContain(
       '@page{size:letter landscape;margin:32mm;@top-left{content:"Launch plan"}@top-right{content:counter(page)}}'
     );
-    const bare = render(
-      recipe("pdf", "memo", { header: false, numbers: false })
-    );
+    const bare = render(recipe("pdf", "memo", { header: "none" }));
     expect(bare).not.toContain("@top-");
     expect(bare).not.toContain('class="running"');
   });
@@ -277,7 +288,7 @@ describe("the variables", () => {
     const html = renderPage({
       title: "Plan",
       markdown: "By {{owner}}",
-      recipe: recipe("page", "report"),
+      recipe: recipe("page", "report", { cover: "byline" }),
       variables: { owner: null, date: null },
     });
     expect(html).toContain("By {{owner}}");
