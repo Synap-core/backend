@@ -87,9 +87,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     getBoss: () => ({ send: async () => null }),
   };
 });
-vi.mock("../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async () => ({ id: "evt" }),
-}));
 // The proposal ROW is real; only the notification / dedup / session plumbing
 // of the one insert door is left out.
 vi.mock("../utils/permission-check.js", async (importOriginal) => ({

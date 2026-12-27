@@ -1,7 +1,6 @@
 {
   "packages/api/src/notifications/registry.ts": 6,
   "packages/api/src/routers/activity.ts": 2,
-  "packages/api/src/routers/content.ts": 1,
   "packages/api/src/routers/feeds.ts": 1,
   "packages/api/src/routers/health.ts": 1,
   "packages/api/src/routers/hub-protocol/_middleware/auth.ts": 1,

@@ -32,7 +32,7 @@ export type RendererBundleUpdatePatch = Partial<
 export async function patchRendererBundleUpdateRow(
   slug: string,
   patch: RendererBundleUpdatePatch,
-  /** The caller's transaction, when the write owes a fact with it. */
+  /** The caller's transaction, when the write is logged with it. */
   tx?: Pick<Awaited<ReturnType<typeof getDb>>, "insert">
 ): Promise<void> {
   const db = tx ?? (await getDb());

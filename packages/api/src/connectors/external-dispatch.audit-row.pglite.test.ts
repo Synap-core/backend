@@ -2,9 +2,8 @@
  * A completed external send leaves its audit row in `events`.
  *
  * Real door code end to end: `sendExternalMessage` → `recordExternalAction` →
- * `recordDomainMutation` → `auditLog` → the REAL `EventRepository.append`
- * (its `SynapEventSchema` validation included) on PGlite. Only the connector,
- * the worker lookup and the side-effect fan-out are stubbed.
+ * the REAL log-only door (`recordLogOnly`) on PGlite. Only the connector and
+ * the worker lookup are stubbed.
  *
  * From 31 Jul to 2 Nov 2026 this row was never written: the outbound door
  * stamps `source: "external-dispatch"`, which `SynapEventSchema` did not
@@ -41,12 +40,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db,
     getDb: async () => db,
-    // `auditLog` builds `new EventRepository(sql)`: the postgres.js client,
-    // of which `EventRepository` uses `.unsafe()` only.
-    sql: {
-      unsafe: async (text: string, params: unknown[]) =>
-        (await client.query(text, params)).rows,
-    },
     // No send in this file is a stage worker's (the ceiling has its own test).
     workerAutomationOfSession: async () => null,
   };
@@ -55,11 +48,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("./index.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getMessagingConnector: async () => ({ sendMessage }),
-}));
-
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";

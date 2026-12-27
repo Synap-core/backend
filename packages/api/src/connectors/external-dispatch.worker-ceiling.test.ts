@@ -64,11 +64,11 @@ vi.mock("./index.js", async (importOriginal) => ({
   getMessagingConnector: async () => ({ sendMessage }),
 }));
 
-vi.mock("../utils/domain-mutation.js", async (importOriginal) => ({
+vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: async (opts: Record<string, unknown>) => {
-    h.audits.push(opts);
-    return null;
+  recordLogOnly: async (_on: unknown, record: Record<string, unknown>) => {
+    h.audits.push(record);
+    return { id: "row-1", at: new Date() };
   },
 }));
 

@@ -77,7 +77,7 @@ import {
 } from "@synap-core/types/package-updates";
 
 import type { Context } from "../../types/context.js";
-import { dispatchOwed, oweEvent } from "@synap/events";
+import { recordLogOnly } from "@synap/events";
 import { officialCatalogStandingNow } from "../capabilities/official-catalog-trust.js";
 import { resolvePodOwnerUserId } from "../capabilities/pod-owner.js";
 import { recordPackageUpdateUndone } from "../package-updates/receipts.js";
@@ -573,9 +573,9 @@ export async function readRendererBundleLatest(): Promise<
 }
 
 /**
- * Pause one bundle's updates, or resume them: a person's act, owed to the
- * pod's log in the same transaction. Paused, a newer version is listed and applies only when a
- * person applies it.
+ * Pause one bundle's updates, or resume them: a person's act, written to the
+ * pod's log in the same transaction. Paused, a newer version is listed and
+ * applies only when a person applies it.
  */
 export async function setRendererBundleUpdatesPaused(
   ctx: Context,
@@ -589,7 +589,7 @@ export async function setRendererBundleUpdatesPaused(
   const state = await readRow(input.slug);
   const waiting = !!state?.waitReason && state.waitReason !== "refused";
   const db = await getDb();
-  const owed = await db.transaction(async (tx) => {
+  await db.transaction(async (tx) => {
     await patchState(
       input.slug,
       {
@@ -601,19 +601,18 @@ export async function setRendererBundleUpdatesPaused(
       },
       tx
     );
-    return oweEvent(tx, {
+    // Not owed: the subject is a package's slug, which the delivery's append
+    // refuses (its subject must be a uuid).
+    await recordLogOnly(tx, {
       type: input.paused
         ? PACKAGE_UPDATES_PAUSED_EVENT_TYPE
         : PACKAGE_UPDATES_RESUMED_EVENT_TYPE,
       subjectType: "package",
-      action: input.paused ? "updates_paused" : "updates_resumed",
       subjectId: input.slug,
       userId,
       data: { slug: input.slug, kind: RENDERER_BUNDLE_KIND },
-      delivery: "log",
     });
   });
-  await dispatchOwed(owed);
   return readRendererBundleUpdateState(input.slug);
 }
 

@@ -1,20 +1,17 @@
 /**
- * The raw `events` insert (`logEvent`) and the source vocabulary guard.
- * A fact is owed in its write's transaction (`oweEvent`), never logged here.
+ * A proposal's `.requested` line (`logRequested`) and the source vocabulary
+ * guard. A fact is owed in its write's transaction (`oweEvent`), never here.
  */
 
-import { db } from "@synap/database";
-import { events } from "@synap/database/schema";
-import { randomUUID } from "crypto";
-import { EVENT_SOURCES } from "@synap-core/core";
+import { recordLogOnly } from "@synap/events";
+import { EVENT_SOURCES, type SynapEventSource } from "@synap-core/core";
 
 /**
  * The closed set of valid event sources: `EVENT_SOURCES` (`@synap-core/core`),
  * the vocabulary `SynapEventSchema` validates, never a copy (a copy here would
  * coerce `"external-dispatch"` to `"api"`). `events.source` is a plain `text`
- * column (no DB check constraint), and THIS raw-insert path has no Zod gate
- * (unlike `auditLog`),
- * so without a guard an invalid source (e.g. the legacy `"agent"`) drifts
+ * column (no DB check constraint), and a raw insert has no Zod gate (unlike
+ * `auditLog`), so without a guard an invalid source (e.g. the legacy `"agent"`) drifts
  * silently into the event spine — a class of data-integrity bug that consumers
  * treating `source` as a closed union then mis-handle. `normalizeEventSource`
  * is the ONE place that guarantees a valid value: it maps known legacy aliases
@@ -23,7 +20,7 @@ import { EVENT_SOURCES } from "@synap-core/core";
 const VALID_EVENT_SOURCES: ReadonlySet<string> = new Set(EVENT_SOURCES);
 
 /** Legacy/business values callers have historically passed as a `source`. */
-const EVENT_SOURCE_ALIASES: Record<string, string> = {
+const EVENT_SOURCE_ALIASES: Record<string, SynapEventSource> = {
   agent: "intelligence", // agent authorship lives on agentUserId, not source
   ai: "intelligence",
   user: "api",
@@ -31,9 +28,9 @@ const EVENT_SOURCE_ALIASES: Record<string, string> = {
 
 export function normalizeEventSource(
   source: string | undefined | null
-): string {
+): SynapEventSource {
   if (!source) return "api";
-  if (VALID_EVENT_SOURCES.has(source)) return source;
+  if (VALID_EVENT_SOURCES.has(source)) return source as SynapEventSource;
   const aliased = EVENT_SOURCE_ALIASES[source];
   if (aliased) return aliased;
   console.warn(`[Event] coercing unknown event source "${source}" → "api"`);
@@ -41,52 +38,30 @@ export function normalizeEventSource(
 }
 
 /**
- * Base event logging function.
- *
- * Returns the id of the inserted event so callers (e.g. the permission gate)
- * can link the proposal back to the originating `.requested` event on the
- * spine. The id is pre-generated rather than read back via `.returning()`
- * because `events` has a composite PK (id, timestamp).
+ * Write the `.requested` line a proposal starts from, in the transaction that
+ * files the proposal: the two commit together. Returns the line's id, which
+ * the proposal keeps. It is a record, never a fact: no reactor hears it.
  */
-export async function logEvent(
+export async function logRequested(
   userId: string,
-  type: string,
-  data: Record<string, any>,
-  options?: {
-    subjectId?: string;
-    subjectType?: string;
-    metadata?: Record<string, any>;
-    source?: string;
-    /**
-     * The row's id and timestamp, when the fact is also OWED (`oweEvent`,
-     * durable-events plan E2): the owed event's id and time, so this row IS
-     * the fact's one `events` row and its delivery appends nothing more
-     * (`events` is keyed on (id, timestamp)). Default: a fresh id, now.
-     */
-    id?: string;
-    timestamp?: Date;
+  type: `${string}.requested`,
+  data: Record<string, unknown>,
+  about: {
+    subjectType: string;
+    subjectId: string;
+    source?: string | null;
+    metadata?: Record<string, unknown>;
   },
-  /**
-   * Optional executor — pass a Drizzle transaction handle to append the event
-   * inside an open transaction (so the `.requested` append and the proposal
-   * INSERT commit atomically). Defaults to the module-level `db`.
-   */
-  executor: Pick<typeof db, "insert"> = db
+  tx: Parameters<typeof recordLogOnly>[0]
 ): Promise<string> {
-  const eventId = options?.id ?? randomUUID();
-  await executor.insert(events).values({
-    id: eventId,
-    userId,
+  const { id } = await recordLogOnly(tx, {
     type,
+    subjectType: about.subjectType,
+    subjectId: about.subjectId,
+    userId,
     data,
-    subjectId: options?.subjectId || "unknown",
-    subjectType: options?.subjectType || "unknown",
-    metadata: options?.metadata || {},
-    source: normalizeEventSource(options?.source),
-    timestamp: options?.timestamp ?? new Date(),
+    source: normalizeEventSource(about.source),
+    metadata: about.metadata,
   });
-
-  console.log(`[Event] ${type}`, { userId, subjectId: options?.subjectId });
-
-  return eventId;
+  return id;
 }

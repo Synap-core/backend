@@ -723,17 +723,31 @@ describe("a newer version", () => {
       slug: SLUG,
       paused: false,
     });
-    // Owed with the write (`event_outbox`); its delivery appends the log row.
-    const owed = await q<{ type: string; subject_key: string }>(
-      `select type, subject_key from event_outbox where type like 'package.updates_%' order by created_at`
+    const logged = await q<{ type: string; subject_id: string }>(
+      `select type, subject_id from events where type like 'package.updates_%' order by timestamp`
     );
-    expect(owed.rows).toEqual([
-      { type: "package.updates_paused", subject_key: `package:${SLUG}` },
-      { type: "package.updates_resumed", subject_key: `package:${SLUG}` },
+    expect(logged.rows).toEqual([
+      { type: "package.updates_paused", subject_id: SLUG },
+      { type: "package.updates_resumed", subject_id: SLUG },
     ]);
     expect(
       (await syncRendererBundleUpdates({ settings: auto, now: NOW })).kind
     ).toBe("updated");
+  });
+
+  it("a pause whose log row cannot be written does not pause", async () => {
+    await installedV1ThenV2(72 * HOUR);
+    await q(
+      `alter table events add constraint refuse_pause check (type <> 'package.updates_paused')`
+    );
+    try {
+      await expect(
+        setRendererBundleUpdatesPaused(person(), { slug: SLUG, paused: true })
+      ).rejects.toThrow();
+    } finally {
+      await q(`alter table events drop constraint refuse_pause`);
+    }
+    expect((await readRendererBundleUpdateState(SLUG))?.pausedAt).toBeNull();
   });
 
   // Synap retired the version this pod runs.

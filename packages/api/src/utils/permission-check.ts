@@ -167,7 +167,7 @@ import { isDoNotContactSetWrite } from "../services/channels/do-not-contact-fiel
 import { stampWritingRunner } from "../services/focus-sessions/session-runners.js";
 import { assertRunNotFenced } from "../services/focus-sessions/run-fence.js";
 import { normalizeExpectedLabel } from "../services/focus-sessions/expected-label.js";
-import { logEvent } from "../lib/event-helpers.js";
+import { logRequested } from "../lib/event-helpers.js";
 import { AGENT_WRITE_EVENT_KIND } from "../lib/run-event-kinds.js";
 import { openLink, openPath } from "./deep-links.js";
 // TYPE-ONLY: the value import is deferred inside the cap refusal (that module
@@ -654,7 +654,7 @@ export async function resolveActingChannelId(
 export function requestedEventTypeFor(
   targetType: string,
   proposalType: string
-): string {
+): `${string}.requested` {
   const subject = targetType.endsWith("s")
     ? targetType.slice(0, -1)
     : targetType;
@@ -5321,7 +5321,7 @@ async function createProposal(args: {
     async (tx) => {
       let reqEventId = requestedEventId;
       if (!reqEventId) {
-        reqEventId = await logEvent(
+        reqEventId = await logRequested(
           userId,
           requestedEventTypeFor(singularType, action),
           { targetId, ...(targetName ? { targetName } : {}), summary },
