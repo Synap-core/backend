@@ -100,6 +100,8 @@ const EFFECT_TARGET: Record<
   count_goal: null,
   // Files a proposal in a session; it moves no status.
   bind_session: null,
+  // People told; no status.
+  tell_pod_admins: null,
   // The room's cards; no status.
   converge_asks: null,
 };

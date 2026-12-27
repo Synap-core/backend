@@ -3,18 +3,22 @@
  *
  * Two invariants are load-bearing and invisible to `tsc`:
  *
- * 1. SCOPE — the reactor must fan out ONLY for `workspaceId === null` rows. A
+ * 1. SCOPE — the rule must fan out ONLY for `workspaceId === null` rows. A
  *    workspace proposal already notifies through `NotificationService.fromProposal`
- *    (`notifyProposalCreated`), so a reactor that fired for it would double every
+ *    (`notifyProposalCreated`), so a rule that fired for it would double every
  *    workspace bell item in the pod.
  *
  * 2. IDEMPOTENCY — pod-wide proposals reach `notifyPodWideProposal` TWICE (the
- *    direct caller AND this reactor, off the same `proposal.created` emit). The
+ *    direct caller AND this rule, off the same `proposal.created` fact). The
  *    guard is a per-recipient existence check on the durable notification row,
  *    so it holds in EITHER order and at ANY delay — these tests assert exactly
  *    that, never an ordering.
  */
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import type {
+  ReactionDeclaration,
+  ReactionFact,
+} from "@synap/jobs/utils/reactions.js";
 
 const {
   mockProposalFindFirst,
@@ -51,21 +55,22 @@ vi.mock("../NotificationService.js", () => ({
   NotificationService: { fromPodWideProposal: mockFromPodWideProposal },
 }));
 
-const { podWideProposalNotifyReactor } =
-  await import("../pod-wide-proposal-reactor.js");
+const { tellPodAdminsReactionEffect } =
+  await import("../../services/reactions/tell-pod-admins-effect.js");
+const { BUILT_IN_REACTIONS, factReactionMatches } =
+  await import("@synap/jobs/utils/reactions.js");
 const { notifyPodWideProposal } =
   await import("../notify-pod-wide-proposal.js");
 
 const PROPOSAL_ID = "11111111-1111-1111-1111-111111111111";
 
-function payload(overrides: Record<string, unknown> = {}) {
-  return {
-    subjectType: "proposal",
-    action: "created",
-    subjectId: PROPOSAL_ID,
-    userId: "user-1",
-    ...overrides,
-  } as Parameters<typeof podWideProposalNotifyReactor.handler>[0];
+/** The rule's effect on the proposal's fact, as the reactions job runs it. */
+async function hear(): Promise<void> {
+  const fact = { subjectId: PROPOSAL_ID, userId: "user-1" } as ReactionFact;
+  const rule = {} as ReactionDeclaration;
+  for (const w of await tellPodAdminsReactionEffect.planFact!(fact, rule)) {
+    await tellPodAdminsReactionEffect.apply(w, {} as never);
+  }
 }
 
 function podWideRow(overrides: Record<string, unknown> = {}) {
@@ -81,31 +86,33 @@ function podWideRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-const deps = { boss: {} as never };
-
 beforeEach(() => {
   vi.clearAllMocks();
   mockResolvePodAdmins.mockResolvedValue(["owner-1", "admin-2"]);
   mockNotificationFindMany.mockResolvedValue([]);
+  mockFromPodWideProposal.mockResolvedValue(2);
 });
 
-describe("podWideProposalNotifyReactor.match", () => {
-  it("matches proposal.created only", () => {
-    expect(podWideProposalNotifyReactor.match?.(payload())).toBe(true);
-    expect(
-      podWideProposalNotifyReactor.match?.(payload({ action: "approved" }))
-    ).toBe(false);
-    expect(
-      podWideProposalNotifyReactor.match?.(payload({ subjectType: "entity" }))
-    ).toBe(false);
+describe("the rule", () => {
+  it("hears proposal.created only", () => {
+    const heardBy = (type: string) =>
+      BUILT_IN_REACTIONS.filter(
+        (r) =>
+          r.do.effect === "tell_pod_admins" && factReactionMatches(r, { type })
+      ).map((r) => r.id);
+    expect(heardBy("proposal.created.completed")).toEqual([
+      "builtin:pod-wide-proposal-told",
+    ]);
+    expect(heardBy("proposal.approved.completed")).toEqual([]);
+    expect(heardBy("entity.create.completed")).toEqual([]);
   });
 });
 
-describe("podWideProposalNotifyReactor.handler", () => {
+describe("its effect", () => {
   it("fans out to pod admins for a pending pod-wide proposal", async () => {
     mockProposalFindFirst.mockResolvedValue(podWideRow());
 
-    await podWideProposalNotifyReactor.handler(payload(), deps);
+    await hear();
 
     expect(mockFromPodWideProposal).toHaveBeenCalledTimes(1);
     const arg = mockFromPodWideProposal.mock.calls[0][0];
@@ -123,7 +130,7 @@ describe("podWideProposalNotifyReactor.handler", () => {
       podWideRow({ targetType: "entity", proposalType: "create", data: {} })
     );
 
-    await podWideProposalNotifyReactor.handler(payload(), deps);
+    await hear();
 
     expect(mockFromPodWideProposal.mock.calls[0][0].proposalType).toBe(
       "entity.create"
@@ -135,7 +142,7 @@ describe("podWideProposalNotifyReactor.handler", () => {
       podWideRow({ workspaceId: "ws-1" })
     );
 
-    await podWideProposalNotifyReactor.handler(payload(), deps);
+    await hear();
 
     expect(mockFromPodWideProposal).not.toHaveBeenCalled();
   });
@@ -143,7 +150,7 @@ describe("podWideProposalNotifyReactor.handler", () => {
   it("does NOT fan out for an already-decided proposal", async () => {
     mockProposalFindFirst.mockResolvedValue(podWideRow({ status: "approved" }));
 
-    await podWideProposalNotifyReactor.handler(payload(), deps);
+    await hear();
 
     expect(mockFromPodWideProposal).not.toHaveBeenCalled();
   });
@@ -151,9 +158,7 @@ describe("podWideProposalNotifyReactor.handler", () => {
   it("does NOT throw when the proposal row is gone", async () => {
     mockProposalFindFirst.mockResolvedValue(undefined);
 
-    await expect(
-      podWideProposalNotifyReactor.handler(payload(), deps)
-    ).resolves.toBeUndefined();
+    await expect(hear()).resolves.toBeUndefined();
     expect(mockFromPodWideProposal).not.toHaveBeenCalled();
   });
 });
@@ -187,7 +192,7 @@ describe("notifyPodWideProposal idempotency", () => {
     ]);
   });
 
-  it("is order-independent: the reactor after a direct caller is a no-op", async () => {
+  it("is order-independent: the rule after a direct caller is a no-op", async () => {
     mockProposalFindFirst.mockResolvedValue(podWideRow());
 
     // Direct caller (e.g. recommend-tighten / notifyProposalCreated) lands first.
@@ -197,17 +202,25 @@ describe("notifyPodWideProposal idempotency", () => {
     });
     expect(mockFromPodWideProposal).toHaveBeenCalledTimes(1);
 
-    // Its rows are now durable — the reactor's later pass finds them.
+    // Its rows are now durable — the rule's later pass finds them.
     mockNotificationFindMany.mockResolvedValue([
       { userId: "owner-1" },
       { userId: "admin-2" },
     ]);
-    await podWideProposalNotifyReactor.handler(payload(), deps);
+    await hear();
 
     expect(mockFromPodWideProposal).toHaveBeenCalledTimes(1);
   });
 
-  it("never throws when the recipient lookup fails (non-fatal)", async () => {
+  it("throws for the rule when someone could not be told, so its job retries", async () => {
+    mockProposalFindFirst.mockResolvedValue(podWideRow());
+    mockFromPodWideProposal.mockRejectedValue(new Error("db down"));
+
+    await expect(hear()).rejects.toThrow(/db down/);
+    expect(mockFromPodWideProposal.mock.calls[0][0].rethrowFailure).toBe(true);
+  });
+
+  it("never throws for a writer when the recipient lookup fails", async () => {
     mockResolvePodAdmins.mockRejectedValue(new Error("db down"));
 
     await expect(
@@ -215,6 +228,6 @@ describe("notifyPodWideProposal idempotency", () => {
         proposalId: PROPOSAL_ID,
         proposalType: "governance.widen_lane",
       })
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(0);
   });
 });

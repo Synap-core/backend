@@ -375,6 +375,13 @@ export type ReactionDo =
    */
   | { effect: "bind_session" }
   /**
+   * A proposal that belongs to no space, still undecided: the pod's owner and
+   * admins are told, each once (api `notify-pod-wide-proposal.ts`). An act.
+   * Plans nothing on a proposal of a space, whose members are told as it is
+   * filed.
+   */
+  | { effect: "tell_pod_admins" }
+  /**
    * The session that moved (or whose slot moved, or that the fact is about):
    * its room's question cards are converged on its asks (api
    * `focus-sessions/room-projector.ts`). An act: it moves no status.

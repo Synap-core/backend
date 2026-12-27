@@ -198,6 +198,11 @@ describe("the built-in rules", () => {
         97,
       ],
       [
+        "builtin:pod-wide-proposal-told",
+        "A proposal outside every space reaches the pod's owner and admins",
+        98,
+      ],
+      [
         PROPOSAL_SETTLE_REACTION_ID,
         "A decided proposal leaves your bell and tells its room",
         100,
@@ -512,6 +517,7 @@ describe("the one list", () => {
       "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      "builtin:pod-wide-proposal-told",
       PROPOSAL_SETTLE_REACTION_ID,
       "builtin:ended-run-is-graded",
       "builtin:ended-session-gets-its-report",
@@ -578,6 +584,7 @@ describe("the one list", () => {
       "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      "builtin:pod-wide-proposal-told",
       PROPOSAL_SETTLE_REACTION_ID,
       "builtin:ended-run-is-graded",
       "builtin:ended-session-gets-its-report",
@@ -827,6 +834,7 @@ describe("the guards", () => {
     "builtin:handed-to-you-is-pushed",
     "builtin:answer-rechecks-what-it-named",
     "builtin:ended-goal-tells-waiting",
+    "builtin:pod-wide-proposal-told",
   ])("%s still applies at and past the cap", (id) => {
     const rule = BUILT_IN_REACTIONS.find((r) => r.id === id)!;
     const act: PlannedWrite = { ...write("e1", "x"), kind: "act" };
@@ -876,6 +884,7 @@ describe("the guards", () => {
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      "builtin:pod-wide-proposal-told",
       PROPOSAL_SETTLE_REACTION_ID,
       "builtin:ended-run-is-graded",
       "builtin:ended-session-gets-its-report",

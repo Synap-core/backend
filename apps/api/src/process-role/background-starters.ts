@@ -430,15 +430,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // `registerReactor` call of packages/*/src and refuses one this
       // starter does not reach; `__tests__/split-reactors-*.test.ts` boot
       // each role and read the registry.
-      // IoC: fill the pod-wide proposal notification seam, so a proposal
-      // filed by a @synap/jobs writer reaches the pod owner + admins without
-      // jobs importing @synap/api. Registered before the boss branch: the
-      // registry is process-global, and `emitSideEffects` already no-ops
-      // when pg-boss is unavailable (LOCAL_MODE).
-      api.registerPodWideProposalReactor();
-      // (A proposal's decision settling its bell rows and telling its room,
+      // (A proposal of no space reaching the pod's owner and admins, a
+      // proposal's decision settling its bell rows and telling its room,
       // the proposals a move made moot retired, and an import run with no
       // proposal left to decide closed are built-in rules now,
+      // `builtin:pod-wide-proposal-told`,
       // `builtin:decided-proposal-settles`, `builtin:moot-proposals-retire`
       // (and its slot sibling),
       // `builtin:declined-import-run-closes`, their effects registered with

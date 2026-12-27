@@ -194,7 +194,6 @@
     "src/__tripwires__/no-kratos-admin-session-mint.test.ts",
     "src/__tripwires__/no-session-advisory-lock.test.ts",
     "src/__tripwires__/no-user-facing-widget.test.ts",
-    "src/__tripwires__/notification-reactors-registered-at-boot.test.ts",
     "src/__tripwires__/notifications-one-write-door.test.ts",
     "src/__tripwires__/object-room-one-door.test.ts",
     "src/__tripwires__/observations-not-a-governance-input.test.ts",

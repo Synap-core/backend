@@ -10,6 +10,8 @@
  *    `reaction.applied`; nothing lifts it before the job (no hand-wired twin);
  *  - unblock: a close's job tells the one session that waited on it, once;
  *    so does a goal's end, read or not, and again when the goal ends again.
+ *  - pod-wide proposal: the pod's admin is told once, a space's proposal and a
+ *    decided one tell nobody.
  *
  * pg-boss is faked (the sends are collected and run here). NOT covered here:
  * pg-boss's own singleton and retry, and which waits a goal's end frees
@@ -480,5 +482,54 @@ describe("converted reactors: one outcome, however often delivered", () => {
     // Taken up again and dropped again: news again.
     await handleReactions(await end("archived"));
     expect(await notices(type, waiting)).toBe(2);
+  });
+
+  it("pod-wide proposal: the pod's admin is told once; a space's or a decided one tells nobody", async () => {
+    const podAdmin = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, system_slug) values ($1, 'Pod admin', $2, 'pod-admin')`,
+      [podAdmin, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), podAdmin, OWNER]
+    );
+    /** A filed proposal, its fact owed as the insert door owes it; its job. */
+    const file = async (space: string | null, status = "pending") => {
+      const id = randomUUID();
+      await q(
+        `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, session_id)
+         values ($1, $2, 'governance', $3, 'governance.tighten', '{}'::jsonb, $4, $5, $6)`,
+        [id, space, randomUUID(), status, OWNER, randomUUID()]
+      );
+      const owed = await db.transaction((tx) =>
+        oweEvent(tx, {
+          subjectType: "proposal",
+          action: "created",
+          subjectId: id,
+          userId: OWNER,
+          data: { proposalStatus: "created" },
+          delivery: "full",
+        })
+      );
+      await dispatchOwed(owed);
+      return { id, job: jobs.find((j) => j.eventId === owed.id)! };
+    };
+
+    const { id, job } = await file(null);
+    expect(await notices("proposal.created", id)).toBe(0);
+    await atTheCap(job);
+    expect((await handleReactions(job)).applied).toBe(1);
+    await q(`update notifications set status = 'read' where source_id = $1`, [
+      id,
+    ]);
+    expect((await handleReactions(job)).applied).toBe(0);
+    expect(await notices("proposal.created", id)).toBe(1);
+    expect(await appliedBy("builtin:pod-wide-proposal-told")).toBe(1);
+
+    for (const quiet of [await file(podAdmin), await file(null, "approved")]) {
+      await handleReactions(quiet.job);
+      expect(await notices("proposal.created", quiet.id)).toBe(0);
+    }
   });
 });

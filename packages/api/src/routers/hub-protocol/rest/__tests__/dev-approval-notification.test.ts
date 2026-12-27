@@ -9,7 +9,7 @@
  *         subject — was the AGENT principal. The gate waited on a human who was
  *         never told.
  *   D2b — a POD-scoped one notified TWICE, 5 ms apart: `notifyProposalCreated`
- *         fired `emitSideEffects` (which runs the pod-wide reactor in-process)
+ *         fired `proposal.created` (which ran the pod-wide fan-out in-process)
  *         BEFORE its own un-awaited `notifyPodWideProposal`, so both arms read
  *         the idempotency SELECT before either INSERT landed.
  *
@@ -19,12 +19,10 @@
  * written and the push that would be sent — recipient and deep link — not that a
  * function was called.
  *
- * `emitSideEffects` is replaced by a stub that RUNS the pod-wide reactor's own
- * handler for a matching payload. That is what `@synap/events`'s real
- * `emitSideEffects` does (it awaits each registered reactor in-process); it is
- * stubbed only because the real one bails out when pg-boss is unavailable, which
- * would hide the second arm entirely and make this file green for the wrong
- * reason.
+ * `dispatchOwed` is stubbed, for the proposal's owed `proposal.created`, to RUN
+ * the pod-wide rule's own effect at once, sooner than the real delivery's job
+ * does; the real one bails when pg-boss is unavailable, which would hide the
+ * second arm entirely and make this file green for the wrong reason.
  */
 
 import { OpenAPIHono } from "@hono/zod-openapi";
@@ -47,7 +45,7 @@ interface NotificationRow {
 
 const state = {
   notifications: [] as NotificationRow[],
-  /** The proposal row the reactor re-reads. */
+  /** The proposal row the rule re-reads. */
   proposal: null as Record<string, unknown> | null,
   pushes: [] as Record<string, unknown>[],
 };
@@ -110,6 +108,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: fakeDb,
     eventRepository: { append: async () => undefined },
+    listUndeliveredOwedOf: async () => ["owed-proposal-created"],
     insertPendingProposal: async (input: Record<string, unknown>) => {
       state.proposal = {
         ...input,
@@ -131,8 +130,8 @@ vi.mock("@synap/jobs", () => ({
   broadcastNotification: vi.fn(async () => {}),
 }));
 
-const { podWideProposalNotifyReactor } =
-  await import("../../../../notifications/pod-wide-proposal-reactor.js");
+const { tellPodAdminsReactionEffect } =
+  await import("../../../../services/reactions/tell-pod-admins-effect.js");
 
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -144,12 +143,18 @@ vi.mock("@synap/events", async (importOriginal) => ({
     type: "notification.created.completed",
     duplicate: false,
   }),
-  dispatchOwed: async () => 0,
-  emitSideEffects: async (payload: any) => {
-    const { podWideProposalNotifyReactor: reactor } =
-      await import("../../../../notifications/pod-wide-proposal-reactor.js");
-    if (reactor.match?.(payload)) await reactor.handler(payload, {} as never);
+  dispatchOwed: async (owed: unknown) => {
+    // The notification's own fact: nothing to run.
+    if (!Array.isArray(owed)) return 0;
+    const { tellPodAdminsReactionEffect: effect } =
+      await import("../../../../services/reactions/tell-pod-admins-effect.js");
+    const fact = { subjectId: PROPOSAL, userId: HUMAN };
+    for (const w of await effect.planFact!(fact as never, {} as never)) {
+      await effect.apply(w, {} as never);
+    }
+    return 1;
   },
+  emitSideEffects: async () => undefined,
   registerReactor: () => {},
 }));
 
@@ -251,14 +256,20 @@ beforeEach(() => {
 });
 
 describe("dev approval notifies exactly one human, exactly once", () => {
-  it("has a reactor to race against (non-vacuity)", () => {
+  it("has a second arm to race against (non-vacuity)", async () => {
+    state.proposal = {
+      id: PROPOSAL,
+      workspaceId: null,
+      status: "pending",
+      targetType: "dev",
+      proposalType: "dev.plan_approval",
+    };
     expect(
-      podWideProposalNotifyReactor.match?.({
-        subjectType: "proposal",
-        action: "created",
-        subjectId: PROPOSAL,
-      } as never)
-    ).toBe(true);
+      await tellPodAdminsReactionEffect.planFact!(
+        { subjectId: PROPOSAL, userId: HUMAN } as never,
+        {} as never
+      )
+    ).toHaveLength(1);
   });
 
   it("WORKSPACE-scoped: one notification, to the HUMAN, with the proposal deep link", async () => {
@@ -287,7 +298,7 @@ describe("dev approval notifies exactly one human, exactly once", () => {
     await flush();
 
     const rows = proposalCreatedRows();
-    // D2b: two rows, 5 ms apart — the direct arm and the reactor arm both read
+    // D2b: two rows, 5 ms apart — the direct arm and the event arm both read
     // the idempotency SELECT before either INSERT landed.
     expect(rows).toHaveLength(1);
     expect(rows[0]!.userId).toBe(HUMAN);

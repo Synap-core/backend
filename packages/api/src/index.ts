@@ -573,11 +573,6 @@ export {
   notifyPodHealEvents,
   type PodHealEvent,
 } from "./notifications/pod-heal-notice.js";
-// Boot-time IoC: api registers the pod-wide proposal notification reactor onto
-// the @synap/events reactor registry, so a proposal filed from @synap/jobs (the
-// widen-lane scanner) still reaches the pod owner + admins without jobs ever
-// importing api. Called from apps/api/src/index.ts.
-export { registerPodWideProposalReactor } from "./notifications/pod-wide-proposal-reactor.js";
 // A child run that works a step of another run (a stage that `uses` a
 // playbook) hands its outputs back and moves that run on.
 export { settleStageChildWaitEffect } from "./services/playbooks/stage-child.js";

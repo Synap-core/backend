@@ -1277,28 +1277,40 @@ export const NotificationService = {
     agentUserId?: string;
     /** The session the proposal was filed in (its cause's). */
     sessionId?: string | null;
-  }): Promise<void> {
+    /** Throw, once everyone else was told, when a row cannot be written. */
+    rethrowFailure?: boolean;
+  }): Promise<number> {
+    let told = 0;
+    let failure: unknown = null;
     for (const userId of opts.recipientUserIds) {
-      await NotificationService.create({
-        type: "proposal.created",
-        workspaceId: null,
-        userId,
-        sourceType: "proposal",
-        sourceId: opts.proposalId,
-        data: {
-          proposalType: opts.proposalType,
-          description: opts.description ?? opts.proposalType,
-          agentUserId: opts.agentUserId ?? "",
-        },
-        // Collapse an agent's pod-wide proposals in the bell, mirroring the
-        // workspace path's `${workspaceId}:proposal.created:${agentUserId}` key
-        // (workspaceId is null here, so the pod is the collapse scope).
-        groupKey: opts.agentUserId
-          ? `pod:proposal.created:${opts.agentUserId}`
-          : undefined,
-        cause: { agentUserId: opts.agentUserId, sessionId: opts.sessionId },
-      });
+      try {
+        const id = await NotificationService.create({
+          type: "proposal.created",
+          workspaceId: null,
+          userId,
+          sourceType: "proposal",
+          sourceId: opts.proposalId,
+          data: {
+            proposalType: opts.proposalType,
+            description: opts.description ?? opts.proposalType,
+            agentUserId: opts.agentUserId ?? "",
+          },
+          // Collapse an agent's pod-wide proposals in the bell, mirroring the
+          // workspace path's `${workspaceId}:proposal.created:${agentUserId}` key
+          // (workspaceId is null here, so the pod is the collapse scope).
+          groupKey: opts.agentUserId
+            ? `pod:proposal.created:${opts.agentUserId}`
+            : undefined,
+          cause: { agentUserId: opts.agentUserId, sessionId: opts.sessionId },
+          rethrowFailure: opts.rethrowFailure,
+        });
+        if (id) told++;
+      } catch (err) {
+        failure ??= err;
+      }
     }
+    if (failure) throw failure;
+    return told;
   },
 
   /**

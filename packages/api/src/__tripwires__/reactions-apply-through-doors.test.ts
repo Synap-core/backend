@@ -131,6 +131,8 @@ const DOORS = [
   // A proposal's late session: the insert door's own second step, which
   // writes only a row still marked and unbound.
   "bindPendingProposalSession",
+  // A proposal of no space: THE pod-wide fan-out, then THE notification door.
+  "notifyPodWideProposal",
   // The room's question cards: THE room projector, their one writer.
   "projectRoomAsks",
 ];
