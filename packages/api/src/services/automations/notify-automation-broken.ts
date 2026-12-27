@@ -6,8 +6,10 @@
  *
  * Called by the rule `builtin:turned-off-automation-told` on the fact owed with
  * the move (`turnAutomationOff`, jobs). ONCE PER BREAKAGE (founder D3, 21 Dec
- * 2026): a notice written at or after the move already told it, so a second
- * delivery tells nobody. A rule that recovers and breaks again is told again.
+ * 2026) AND PERSON: a notice written to them at or after the move already told
+ * them, so a second delivery tells only those a failed one missed. A rule that
+ * recovers and breaks again is told again. A notice that cannot be written
+ * throws, once everybody else was told, so the job is retried.
  */
 
 import {
@@ -45,9 +47,8 @@ export async function notifyAutomationBroken(
     .limit(1);
   if (!a) return false;
 
-  // Keyed on the automation alone, so it holds for both audiences.
-  const [told] = await db
-    .select({ id: notifications.id })
+  const rows = await db
+    .select({ userId: notifications.userId })
     .from(notifications)
     .where(
       and(
@@ -55,9 +56,8 @@ export async function notifyAutomationBroken(
         eq(notifications.sourceId, a.id),
         gte(notifications.createdAt, brokeAt)
       )
-    )
-    .limit(1);
-  if (told) return false;
+    );
+  const told = new Set(rows.map((r) => r.userId));
 
   const alert = {
     type: "automation.broken",
@@ -73,6 +73,8 @@ export async function notifyAutomationBroken(
     const ids = await NotificationService.createForWorkspace({
       ...alert,
       workspaceId: a.workspaceId,
+      skipUserIds: told,
+      rethrowFailure: true,
     });
     return ids.length > 0;
   }
@@ -87,10 +89,12 @@ export async function notifyAutomationBroken(
     );
     return false;
   }
+  if (told.has(owner)) return false;
   const id = await NotificationService.create({
     ...alert,
     workspaceId: null,
     userId: owner,
+    rethrowFailure: true,
   });
   return Boolean(id);
 }

@@ -5,8 +5,9 @@
  * never announced to anyone), once per breakage.
  *
  * On PGlite through the rule's real effect, the real read of the row and of
- * what was already told, and the real `personOfOwner`; the notification door is
- * a recorder that leaves its row (it has its own suites). Rows that rule out a
+ * what was already told, the real `personOfOwner` and the real fan-out to a
+ * space's members; `NotificationService.create` is a recorder that leaves its
+ * row (it has its own suites). Rows that rule out a
  * wrong rule: a space's is not told to its owner; an agent-owned pod-wide one
  * tells the agent's PERSON; a failed person read throws (the job retries), it
  * is not "no person". That the move owes the fact: jobs
@@ -20,18 +21,18 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
-  toUser: [] as Array<Record<string, unknown>>,
-  toSpace: [] as Array<Record<string, unknown>>,
+  told: [] as Array<Record<string, unknown>>,
+  /** A person whose notice cannot be written. */
+  failNotice: null as string | null,
   /** An owner whose person read FAILS (a dropped connection, say). */
   failOwner: null as string | null,
-  /** The row the notification door leaves, which the next delivery reads. */
-  leaveRow: async (_sourceId: unknown): Promise<void> => undefined,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
+  const schema = await import("@synap/database/schema");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const personOfOwner = actual.personOfOwner as (
@@ -40,35 +41,27 @@ vi.mock("@synap/database", async (importOriginal) => {
   ) => Promise<string | null>;
   return {
     ...actual,
-    db: drizzle(client),
+    db: drizzle(client, { schema }),
     personOfOwner: async (db: unknown, id: string) => {
       if (id === h.failOwner) throw new Error("connection dropped");
       return personOfOwner(db, id);
     },
   };
 });
-vi.mock("../../notifications/NotificationService.js", () => ({
-  NotificationService: {
-    create: async (input: Record<string, unknown>) => {
-      h.toUser.push(input);
-      await h.leaveRow(input.sourceId);
-      return "n1";
-    },
-    createForWorkspace: async (input: Record<string, unknown>) => {
-      h.toSpace.push(input);
-      await h.leaveRow(input.sourceId);
-      return ["n1"];
-    },
-  },
-}));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { automations, notifications, users } from "@synap/database/schema";
+import {
+  automations,
+  notifications,
+  users,
+  workspaceMembers,
+} from "@synap/database/schema";
 import {
   BUILT_IN_REACTIONS,
   factReactionMatches,
   type ReactionFact,
 } from "@synap/jobs/utils/reactions.js";
+import { NotificationService } from "../../notifications/NotificationService.js";
 import { tellAutomationBrokenReactionEffect } from "../reactions/tell-automation-broken-effect.js";
 
 const BASIC =
@@ -89,6 +82,7 @@ const q = <T>(sql: string, params?: unknown[]) =>
 
 const WS = "22222222-2222-4222-8222-222222222222";
 const PERSON = "33333333-3333-4333-8333-333333333333";
+const COLLEAGUE = "66666666-6666-4666-8666-666666666666";
 const AGENT = "55555555-5555-4555-8555-555555555555";
 
 async function brokenRule(opts: {
@@ -105,24 +99,38 @@ async function brokenRule(opts: {
 }
 
 beforeAll(async () => {
-  for (const t of [automations, notifications, users]) {
+  for (const t of [automations, notifications, users, workspaceMembers]) {
     await h.client!.exec(ddlFor(t as PgTable));
   }
 }, 60_000);
 
 beforeEach(async () => {
-  h.leaveRow = async (sourceId) => {
+  // The notice's door leaves its row, which the next delivery reads.
+  vi.spyOn(NotificationService, "create").mockImplementation(async (input) => {
+    if (input.userId === h.failNotice) {
+      if (input.rethrowFailure) throw new Error("row not written");
+      return undefined;
+    }
+    h.told.push({ ...input });
+    const id = randomUUID();
     await q(
-      `insert into notifications (id, type, source_id, created_at) values ($1, 'automation.broken', $2, now())`,
-      [randomUUID(), sourceId]
+      `insert into notifications (id, type, source_id, user_id, created_at) values ($1, $2, $3, $4, now())`,
+      [id, input.type, input.sourceId, input.userId]
     );
-  };
+    return id;
+  });
+  h.failNotice = null;
   h.failOwner = null;
-  h.toUser.length = 0;
-  h.toSpace.length = 0;
+  h.told.length = 0;
   await h.client!.exec(
-    "delete from automations; delete from notifications; delete from users;"
+    "delete from automations; delete from notifications; delete from users; delete from workspace_members;"
   );
+  for (const member of [COLLEAGUE, PERSON]) {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'member')`,
+      [randomUUID(), WS, member]
+    );
+  }
   await q(
     `insert into users (id, email, user_type) values ($1, 'p@x.test', 'human')`,
     [PERSON]
@@ -164,9 +172,8 @@ describe("an automation the pod turned off is announced", () => {
   it("one that applies to all spaces is told to its owner", async () => {
     const a = await brokenRule({ workspaceId: null, owner: PERSON });
     expect(await deliver(a)).toBe(true);
-    expect(h.toSpace).toEqual([]);
-    expect(h.toUser).toHaveLength(1);
-    expect(h.toUser[0]).toMatchObject({
+    expect(h.told).toHaveLength(1);
+    expect(h.told[0]).toMatchObject({
       type: "automation.broken",
       sourceId: a,
       userId: PERSON,
@@ -176,26 +183,52 @@ describe("an automation the pod turned off is announced", () => {
   });
 
   it("a space's is told to its space, not its owner", async () => {
-    const a = await brokenRule({ workspaceId: WS, owner: PERSON });
+    const a = await brokenRule({ workspaceId: WS, owner: AGENT });
     expect(await deliver(a)).toBe(true);
-    expect(h.toUser).toEqual([]);
-    expect(h.toSpace).toHaveLength(1);
-    expect(h.toSpace[0]).toMatchObject({ sourceId: a, workspaceId: WS });
+    expect(h.told.map((n) => n.userId).sort()).toEqual([PERSON, COLLEAGUE]);
+    expect(h.told[0]).toMatchObject({ sourceId: a, workspaceId: WS });
+  });
+
+  /**
+   * RED without `rethrowFailure` (the first delivery resolves), and with
+   * "already told" read off the automation alone (the second tells nobody).
+   */
+  it("a member whose notice fails fails the job, the others are told, and the retry tells only them", async () => {
+    const a = await brokenRule({ workspaceId: WS, owner: PERSON });
+    h.failNotice = COLLEAGUE;
+    await expect(deliver(a)).rejects.toThrow(/row not written/);
+    expect(h.told.map((n) => n.userId)).toEqual([PERSON]);
+
+    h.failNotice = null;
+    expect(await deliver(a)).toBe(true);
+    expect(h.told.map((n) => n.userId)).toEqual([PERSON, COLLEAGUE]);
+    expect(await deliver(a)).toBe(false);
+  });
+
+  it("an owner whose notice fails fails the job, and the retry tells them", async () => {
+    const a = await brokenRule({ workspaceId: null, owner: PERSON });
+    h.failNotice = PERSON;
+    await expect(deliver(a)).rejects.toThrow(/row not written/);
+    h.failNotice = null;
+    expect(await deliver(a)).toBe(true);
   });
 
   it("an agent-owned one tells the agent's person, not the agent", async () => {
     await deliver(await brokenRule({ workspaceId: null, owner: AGENT }));
-    expect(h.toUser.map((n) => n.userId)).toEqual([PERSON]);
+    expect(h.told.map((n) => n.userId)).toEqual([PERSON]);
   });
 
   it("a redelivered fact tells nobody again", async () => {
-    for (const workspaceId of [null, WS]) {
+    for (const [workspaceId, people] of [
+      [null, 1],
+      [WS, 2],
+    ] as const) {
+      h.told.length = 0;
       const a = await brokenRule({ workspaceId, owner: PERSON });
       expect(await deliver(a)).toBe(true);
       expect(await deliver(a)).toBe(false);
+      expect(h.told).toHaveLength(people);
     }
-    expect(h.toUser).toHaveLength(1);
-    expect(h.toSpace).toHaveLength(1);
   });
 
   it("is told again when it recovered and broke again (a newer breakage)", async () => {
@@ -211,7 +244,7 @@ describe("an automation the pod turned off is announced", () => {
     const a = await brokenRule({ workspaceId: null, owner: PERSON });
     await q("update automations set status = 'active' where id = $1", [a]);
     expect(await deliver(a)).toBe(false);
-    expect(h.toUser).toEqual([]);
+    expect(h.told).toEqual([]);
   });
 
   it("no person behind it tells nobody; a person read that FAILS throws, so the job retries", async () => {
@@ -220,6 +253,6 @@ describe("an automation the pod turned off is announced", () => {
     h.failOwner = randomUUID();
     const unread = await brokenRule({ workspaceId: null, owner: h.failOwner });
     await expect(deliver(unread)).rejects.toThrow(/connection dropped/);
-    expect(h.toUser).toEqual([]);
+    expect(h.told).toEqual([]);
   });
 });
