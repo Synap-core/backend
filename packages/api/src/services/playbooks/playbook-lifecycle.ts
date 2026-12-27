@@ -48,6 +48,7 @@
  * (team/platform/playbooks-capability-substrate.mdx).
  */
 
+import { TRPCError } from "@trpc/server";
 import { START_STANDING_META_KEY } from "../focus-sessions/session-metadata.js";
 import { dispatchOwed, type OweExecutor, type OwedEvent } from "@synap/events";
 import {
@@ -568,7 +569,8 @@ export interface InstantiateInput {
  * version behind.
  *
  * Throws (never returns null) — a scheduled node naming a playbook that is gone
- * or invisible is a config error the run must fail on, not silently skip.
+ * or invisible is a config error the run must fail on, not silently skip. The
+ * error carries a refusal code (`refusalCodeInCause`): trying again cannot help.
  *
  * A RETIRED playbook (archived or paused) is refused here too, at the one run
  * door every scheduled, automated and manual run shares: an archive that missed
@@ -602,15 +604,17 @@ export async function resolveRunnablePlaybook(input: {
     })) as Playbook | undefined;
   }
   if (!playbook) {
-    throw new Error(
-      `Playbook not found (${
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Playbook not found (${
         input.playbookId ?? input.playbookName ?? "no id/name given"
-      })`
-    );
+      })`,
+    });
   }
 
   const refusal = await playbookRunRefusal(playbook, input.workspaceId, db);
-  if (refusal) throw new Error(refusal);
+  if (refusal)
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: refusal });
 
   return playbook;
 }
