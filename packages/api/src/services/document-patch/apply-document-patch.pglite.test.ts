@@ -581,6 +581,21 @@ describe("applyDocumentPatch — an agent's patch is a proposal", () => {
         },
       ],
     ],
+    [
+      // The heading form replaces only a `## ` block: under a `# ` title it
+      // appends a new block and the person's text stays, so nothing is rewritten.
+      "a heading block added beside a `# ` title",
+      `# Status\n\n${HUNDRED}\n`,
+      [
+        {
+          op: "upsert_section" as const,
+          form: "heading" as const,
+          id: "status",
+          title: "Status",
+          body: words("b", 0, 100),
+        },
+      ],
+    ],
   ])("an agent's edit applies at once: %s", async (_name, body, ops) => {
     const { res } = await agentPatch(body, ops);
     expect(res.status).toBe("applied");
@@ -599,7 +614,7 @@ describe("applyDocumentPatch — an agent's patch is a proposal", () => {
     ["all but the last word", HUNDRED, [swap(0, 99)]],
     [
       "the body under a one-heading document",
-      `# Status\n\n${HUNDRED}\n`,
+      `## Status\n\n${HUNDRED}\n`,
       [
         {
           op: "upsert_section" as const,
