@@ -129,6 +129,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { db } from "@synap/database";
 import { proposalsRouter } from "../proposals.js";
+import { completeProposalApproval } from "./apply-approval.js";
 import { suggestDocumentPatch } from "../../services/document-patch/apply-document-patch.js";
 import { redactUnreadableSessionTargets } from "../../services/proposals/session-content-redaction.js";
 
@@ -410,6 +411,28 @@ describe("a person without a seat in the document's space", () => {
     await expect(caller(ADMIN).approve({ proposalId: id })).rejects.toThrow();
     expect(h.blobs.get(key)).toContain(TEAM_BEFORE);
     expect(h.blobs.get(key)).not.toContain(TEAM_AFTER);
+  });
+
+  it("applies an edit the document's owner approved, run without a request as the apply job does", async () => {
+    const filed = await suggestDocumentPatch({
+      userId: OWNER,
+      documentId: TEAM_DOC,
+      ops: [{ op: "replace_text", old: "the 28th", new: "the 27th" }] as never,
+    });
+    const proposal = await db.query.proposals.findFirst({
+      where: (p, { eq: is }) => is(p.id, filed.proposalId),
+    });
+    const result = await completeProposalApproval(
+      {
+        proposal: proposal as never,
+        userId: OWNER,
+        input: { proposalId: filed.proposalId },
+        ctx: { db, authenticated: true, userId: OWNER } as never,
+      },
+      null
+    );
+    expect(result.success).toBe(true);
+    expect(h.blobs.get(key)).toContain("the 27th");
   });
 });
 
