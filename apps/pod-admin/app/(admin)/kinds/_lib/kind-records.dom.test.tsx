@@ -31,6 +31,17 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 vi.mock("@heroui/react", () => ({
+  Button: ({
+    children,
+    onPress,
+  }: {
+    children: ReactNode;
+    onPress?: () => void;
+  }) => (
+    <button type="button" onClick={onPress}>
+      {children}
+    </button>
+  ),
   Input: ({
     value,
     onValueChange,
@@ -295,6 +306,24 @@ describe("what the Records tab does when a read fails", () => {
       },
     },
   } as unknown as KindCtx;
+
+  it("opening Records with no saved view writes nothing: it invites the person to save one", () => {
+    h.views = [
+      { id: "v-other", type: "table", config: { profileSlug: "deal" } },
+    ];
+    mount();
+    expect(h.created).toEqual([]);
+    expect(host!.querySelector('[data-testid="frame"]')).toBeNull();
+    const save = Array.from(host!.querySelectorAll("button")).find(
+      (b) => b.textContent === "Save this view"
+    );
+    expect(save).toBeDefined();
+    act(() =>
+      save!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    );
+    expect(h.created).toHaveLength(1);
+    expect(h.created[0]).toMatchObject({ type: "table" });
+  });
 
   it("a failed lifecycle read says so with Try again, draws no view and makes none", () => {
     h.views = [];

@@ -132,6 +132,9 @@ export const en = {
   "records.grid": "Grid",
   "records.name": "{name} {view}",
   "records.making": "Setting up this view…",
+  "records.unsaved":
+    "This view isn’t saved yet. Save it to show these records here for everyone on the pod.",
+  "records.save": "Save this view",
   "records.proposed":
     "This view was proposed. It shows here once it is approved.",
   "records.groupBy": "Group by",
@@ -315,6 +318,9 @@ export const fr: Catalog<typeof en> = {
   "records.grid": "Grille",
   "records.name": "{name} {view}",
   "records.making": "Préparation de cette vue…",
+  "records.unsaved":
+    "Cette vue n’est pas encore enregistrée. Enregistrez-la pour afficher ces fiches ici pour tout le pod.",
+  "records.save": "Enregistrer cette vue",
   "records.proposed":
     "Cette vue a été proposée. Elle s’affichera ici une fois approuvée.",
   "records.groupBy": "Regrouper par",

@@ -5,9 +5,10 @@
  * not a capped list"): a Table / Board / Grid switch, and under it the kind's
  * own SAVED view of that type, drawn exactly as a saved view's page draws it
  * (`RenderedObject`, the renderer bundle in a frame); pod admin never redraws
- * a view (founder, 22 Dec 2026). The kind's view is found with `views.list`
- * and, when it has none, made ONCE when the person opens it (`views.create`,
- * pod-wide). A kind that cannot board has no Board option; a kind without a
+ * a view (founder, 22 Dec 2026). The kind's view is found with `views.list`;
+ * when it has none the tab invites the person to save one (`views.create`,
+ * pod-wide): opening a page never writes (decision 28158a74, a kind starts
+ * with an invitation to create its look). A kind that cannot board has no Board option; a kind without a
  * declared lifecycle boards on one of its choice fields (a "Group by" chip).
  * The choice lives in the address (`?view=`). A failed read or create says so
  * and keeps Try again; a proposed create says it is proposed: never a blank.
@@ -20,10 +21,10 @@
  * part of the frame's key.
  */
 
-import { Input } from "@heroui/react";
+import { Button, Input } from "@heroui/react";
 import { Search } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CELL_FRAME_NARROW_SEARCH_MAX,
   type CellFrameViewNarrow,
@@ -198,7 +199,7 @@ export function KindRecordsTab({ ctx }: { ctx: KindCtx }) {
   );
 }
 
-/** The kind's saved view of `spec.type`: found, else made once, then drawn. */
+/** The kind's saved view of `spec.type`: found and drawn, else an invitation to save it. */
 function KindSavedView({
   ctx,
   spec,
@@ -225,25 +226,19 @@ function KindSavedView({
     ? pickKindView(list.data.items, ctx.slug, spec.type)
     : null;
   const [proposed, setProposed] = useState(false);
-  // One create in flight per type: the effect can run again before it lands.
-  const creating = useRef(false);
   const create = trpc.views.create.useMutation({
     onSuccess: (res) => {
       if (res.status === "proposed") setProposed(true);
       void utils.views.list.invalidate();
     },
   });
-  const listed = list.isSuccess && !list.isFetching;
-  useEffect(() => {
-    if (!listed || found || creating.current || create.isError) return;
-    creating.current = true;
+  const save = () =>
     create.mutate({
       name,
       type: spec.type,
       scopeProfileIds: [ctx.profileId],
       config: spec.config,
     });
-  }, [listed, found, create, name, spec, ctx.profileId]);
 
   const failure = list.isError
     ? loadFailure(list.error, "View")
@@ -259,7 +254,7 @@ function KindSavedView({
         }
         retrying={list.isFetching || create.isPending}
         onRetry={() => {
-          creating.current = false;
+          // A failed save is tried again by the person, never by itself.
           create.reset();
           void list.refetch();
         }}
@@ -267,7 +262,19 @@ function KindSavedView({
     );
   if (proposed && !found)
     return <ResourceRowEmpty message={t("records.proposed")} />;
-  if (!found) return <ResourceRowEmpty message={t("records.making")} />;
+  if (!found && (!list.isSuccess || create.isPending))
+    return <ResourceRowEmpty message={t("records.making")} />;
+  if (!found)
+    return (
+      <div className="flex flex-col items-center gap-3 px-3 py-8 text-center">
+        <p className="text-[12.5px] text-foreground/65">
+          {t("records.unsaved")}
+        </p>
+        <Button size="sm" variant="flat" radius="md" onPress={save}>
+          {t("records.save")}
+        </Button>
+      </div>
+    );
   return (
     <RenderedObject
       // A new grouping is a new drawing: the frame is read afresh. The
