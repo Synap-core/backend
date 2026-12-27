@@ -75,8 +75,21 @@ vi.mock("../../components/filter-chip", () => ({
       {tabs}
     </div>
   ),
-  FilterChip: ({ label }: { label: string }) => (
-    <div data-testid="chip">{label}</div>
+  FilterChip: ({
+    label,
+    options = [],
+  }: {
+    label: string;
+    options?: { id: string; label: string; count?: unknown }[];
+  }) => (
+    <div data-testid="chip">
+      {label}
+      {options.map((o) => (
+        <span key={o.id} data-testid="option">
+          {`${o.label}=${String(o.count)}`}
+        </span>
+      ))}
+    </div>
   ),
 }));
 vi.mock("../../components/resource-row", () => ({
@@ -158,8 +171,8 @@ const ctx = {
     none: false,
     lifecycle: { isLoading: false, data: { options: [] } },
     stages: [
-      { key: "open", label: "Open", count: 2 },
-      { key: "won", label: "Won", count: 1 },
+      { key: "open", label: "Open", count: 2, windowDays: null },
+      { key: "won", label: "Won", count: 1, windowDays: 30 },
     ],
   },
 } as unknown as KindCtx;
@@ -279,6 +292,15 @@ describe("the Records tab", () => {
     mount();
     expect(narrowOf()).toBe("");
   });
+  it("a done/lost stage says its count covers the last N days; an open one shows its count", () => {
+    const options = Array.from(
+      new DOMParser()
+        .parseFromString(draw(), "text/html")
+        .querySelectorAll('[data-testid="option"]')
+    ).map((o) => o.textContent);
+    expect(options).toEqual(["Open=2", "Won=1 · last 30 days"]);
+  });
+
   it("has a stage chip on Table, none on a pipeline Board", () => {
     mount();
     expect(host!.querySelector('[data-testid="chip"]')?.textContent).toBe(

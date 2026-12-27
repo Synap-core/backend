@@ -46,7 +46,11 @@ export function useKindReads(slug: string, enabled: boolean): KindReads {
   const stages = useMemo(
     () =>
       lifecycle.data
-        ? stageRows(lifecycle.data.options, board.data?.columns ?? null)
+        ? stageRows(
+            lifecycle.data.options,
+            board.data?.columns ?? null,
+            board.data?.window.days ?? null
+          )
         : null,
     [lifecycle.data, board.data]
   );

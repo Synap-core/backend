@@ -146,6 +146,9 @@ export function KindPage() {
     // The space its views are listed in: the kind's own, else the first that
     // uses it (a pod-wide kind has no home space of its own).
     workspaceId: profile?.workspaceId ?? mine?.spaceIds[0] ?? null,
+    // Drawn, it counts the kind across the whole pod, as Records does
+    // (founder, 27 Dec 2026): never the one space its views are listed in.
+    readsIn: null,
   };
   const homeControl = useKindHomeControl(homeScope);
 

@@ -45,6 +45,20 @@ import {
   type RenderersStatus,
 } from "../object/content/use-object-renderer";
 
+
+/**
+ * The space a drawn Home reads in. A scope that names `readsIn` reads there
+ * (`null` = the whole pod: a kind's Home counts the kind pod-wide, like its
+ * Records tab; founder, 27 Dec 2026), even when the view it draws was saved
+ * in a space. Otherwise the view's own space, else the scope's.
+ */
+export function homeReadSpace(
+  scope: { workspaceId: string | null; readsIn?: string | null },
+  stored?: string | null
+): string | null {
+  if (scope.readsIn !== undefined) return scope.readsIn;
+  return stored ?? scope.workspaceId;
+}
 /** The Home subject of a space, a project, a goal or a kind. */
 export function homeSubject(of: HomeOwnerKind, id: string): RendererSubject {
   return { kind: "home", of, id };

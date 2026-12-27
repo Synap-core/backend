@@ -164,7 +164,13 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
         leading={<StageDot s={s} />}
         primary={stageWord(s, t)}
         secondary={
-          finish && s.key === finish.key ? t("stand.finishLine") : undefined
+          finish && s.key === finish.key
+            ? s.windowDays !== null
+              ? t("stand.finishLine.windowed", { days: s.windowDays })
+              : t("stand.finishLine")
+            : s.windowDays !== null
+              ? t("stand.windowed", { days: s.windowDays })
+              : undefined
         }
         actions={
           <span className="text-[13px] tabular-nums text-foreground/70">
@@ -228,7 +234,13 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
   return (
     <SectionCard
       title={t("stand.title")}
-      count={groups && groups.unmeasured === 0 ? groups.total : undefined}
+      // The board's own total counts every record; the stage rows' sum would
+      // add windowed done/lost counts to whole ones.
+      count={
+        groups && groups.unmeasured === 0 && board.data
+          ? board.data.total
+          : undefined
+      }
       hint={finish ? t("stand.finish", { stage: finish.label }) : undefined}
     >
       {body}

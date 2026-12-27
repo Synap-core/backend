@@ -164,7 +164,15 @@ export function KindRecordsTab({ ctx }: { ctx: KindCtx }) {
               options={stages.map((s) => ({
                 id: s.key,
                 label: s.label,
-                count: s.count,
+                // A done/lost stage counts only its last N days: said, so
+                // "Done 4" never reads as every Done record.
+                count:
+                  s.count !== null && s.windowDays !== null
+                    ? t("records.stage.windowed", {
+                        n: s.count,
+                        days: s.windowDays,
+                      })
+                    : s.count,
               }))}
             />
           ) : undefined

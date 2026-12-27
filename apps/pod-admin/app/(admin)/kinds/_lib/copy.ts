@@ -109,6 +109,8 @@ export const en = {
   "stand.title": "Where they stand",
   "stand.finish": "Done when {stage}",
   "stand.finishLine": "The finish line",
+  "stand.finishLine.windowed": "The finish line · last {days} days",
+  "stand.windowed": "Last {days} days",
   "stand.ended": "Ended",
   "stand.none": "None yet: {stages}.",
   "stand.unmeasured":
@@ -132,6 +134,7 @@ export const en = {
   // Records
   "records.search": "Search {name}",
   "records.stage": "Stage",
+  "records.stage.windowed": "{n} · last {days} days",
   "records.view": "Show records as",
   "records.table": "Table",
   "records.board": "Board",
@@ -303,6 +306,8 @@ export const fr: Catalog<typeof en> = {
   "stand.title": "Où elles en sont",
   "stand.finish": "Terminé quand {stage}",
   "stand.finishLine": "La ligne d’arrivée",
+  "stand.finishLine.windowed": "La ligne d’arrivée · {days} derniers jours",
+  "stand.windowed": "{days} derniers jours",
   "stand.ended": "Terminées",
   "stand.none": "Aucune pour l’instant : {stages}.",
   "stand.unmeasured":
@@ -325,6 +330,7 @@ export const fr: Catalog<typeof en> = {
   "records.untitled": "Sans titre",
   "records.search": "Chercher dans {name}",
   "records.stage": "Étape",
+  "records.stage.windowed": "{n} · {days} derniers jours",
   "records.view": "Afficher les fiches en",
   "records.table": "Tableau",
   "records.board": "Colonnes",
