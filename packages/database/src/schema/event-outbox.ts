@@ -127,6 +127,13 @@ export interface OwedEventPayload {
    * the row's `workspace_id`.
    */
   routeWorkspaceId?: string | null;
+  /** The subject is pod-wide; the space is only the lens it was written from. */
+  podWideSubject?: true;
+  /**
+   * A REFRESH: the reactors hear it and the log gets no row (a fact owed beside
+   * it is the record), so whoever reads it again reads this row.
+   */
+  refresh?: true;
 }
 
 /** An agent run's telemetry columns on its `events` row (0131). */

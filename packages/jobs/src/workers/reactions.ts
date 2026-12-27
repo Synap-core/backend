@@ -193,12 +193,54 @@ async function readBornReceipt(
   return t ? { t, at: t.recordedAt } : null;
 }
 
+/** The `events` row a delivery appended under the fact's id and time. */
+async function loggedRow(eventId: string, at: Date) {
+  const [row] = await db
+    .select({
+      type: events.type,
+      subjectType: events.subjectType,
+      subjectId: events.subjectId,
+      userId: events.userId,
+      workspaceId: events.workspaceId,
+      sessionId: events.sessionId,
+      agentUserId: events.agentUserId,
+      timestamp: events.timestamp,
+      data: events.data,
+    })
+    // read-guard: equality on the row's own timestamp prunes to one chunk
+    .from(events)
+    .where(and(eq(events.id, eventId), eq(events.timestamp, at)))
+    .limit(1);
+  return row;
+}
+
+/** What a refresh's outbox row says, in the shape of an `events` row. */
+const refreshRow = (
+  owed: Pick<
+    typeof eventOutbox.$inferSelect,
+    "type" | "payload" | "userId" | "workspaceId" | "createdAt"
+  >
+) => ({
+  type: owed.type,
+  subjectType: owed.payload.subjectType,
+  subjectId: owed.payload.subjectId,
+  userId: owed.userId,
+  workspaceId: owed.workspaceId,
+  sessionId: owed.payload.sessionId ?? null,
+  agentUserId: owed.payload.agentUserId ?? null,
+  timestamp: owed.createdAt,
+  data: owed.payload.data,
+});
+
 /**
  * A durable fact (R4), read off the log, never off the delivery's payload:
  * its outbox row (when it was owed, the chain it recorded), then THE
- * `events` row the delivery appended under the same id and time. Null when
- * either is gone, when it was never delivered, or when its type is not one
- * a rule may listen to (`isReactableFactType`).
+ * `events` row the delivery appended under the same id and time. A REFRESH has
+ * no `events` row, so its outbox row is all of it. Null when a row is gone,
+ * when the fact was never delivered, or when its type is not one a rule may
+ * listen to (`isReactableFactType`). The outbox row outlives every retry of
+ * the job (`REACTIONS_RETRY`, 85 minutes): only a delivered one is pruned, 7
+ * days later (`EVENT_OUTBOX_RETENTION_DAYS`).
  */
 async function readFact(eventId: string): Promise<HeardTrigger | null> {
   const [owed] = await db
@@ -207,6 +249,8 @@ async function readFact(eventId: string): Promise<HeardTrigger | null> {
       cause: eventOutbox.cause,
       type: eventOutbox.type,
       payload: eventOutbox.payload,
+      userId: eventOutbox.userId,
+      workspaceId: eventOutbox.workspaceId,
     })
     .from(eventOutbox)
     .where(eq(eventOutbox.id, eventId))
@@ -223,22 +267,9 @@ async function readFact(eventId: string): Promise<HeardTrigger | null> {
   // reactors through the door's older emit, which a crash can lose.
   if (owed.payload?.delivery !== "full") return null;
   if (!isReactableFactType(owed.type)) return null;
-  const [row] = await db
-    .select({
-      type: events.type,
-      subjectType: events.subjectType,
-      subjectId: events.subjectId,
-      userId: events.userId,
-      workspaceId: events.workspaceId,
-      sessionId: events.sessionId,
-      agentUserId: events.agentUserId,
-      timestamp: events.timestamp,
-      data: events.data,
-    })
-    // read-guard: equality on the row's own timestamp prunes to one chunk
-    .from(events)
-    .where(and(eq(events.id, eventId), eq(events.timestamp, owed.createdAt)))
-    .limit(1);
+  const row = owed.payload.refresh
+    ? refreshRow(owed)
+    : await loggedRow(eventId, owed.createdAt);
   if (!row || row.type !== owed.type) return null;
   const occurredAt = new Date(row.timestamp).toISOString();
   const t: ReactionFact = {

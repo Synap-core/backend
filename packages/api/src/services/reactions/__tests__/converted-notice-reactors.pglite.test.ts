@@ -19,7 +19,9 @@
  *  - import: a reviewed import is summed up in the person's chat, once, a few
  *    seconds after;
  *  - rooms: an edit is noted once in each OTHER room that names the thing or
- *    the document; one no room names, or a sync's, queues no job;
+ *    the document; one no room names, or a sync's, queues no job; a refresh,
+ *    which has no log row, is heard too (revert that turns it red: `readFact`
+ *    reads the log for every fact);
  *  - decision: one an agent proposes asks its person once, and stops asking
  *    once decided; another kind's write queues no job.
  *
@@ -138,7 +140,7 @@ import { blockExpectedOutput } from "../../focus-sessions/block-output.js";
 import { completeFocusSession } from "../../focus-sessions/complete-session.js";
 import { DELIVERED_REASON } from "../../links/blocked-by-waits.js";
 import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
-import { db, runWithNamedSession } from "@synap/database";
+import { db, pruneOwedEvents, runWithNamedSession } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { MAX_REACTION_DEPTH } from "@synap/jobs/utils/reactions.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
@@ -738,7 +740,7 @@ describe("converted reactors: one outcome, however often delivered", () => {
     const edit = async (
       subjectType: "entity" | "document",
       subjectId: string,
-      over: { origin?: "sync"; sessionId?: string } = {}
+      over: { origin?: "sync"; sessionId?: string; refresh?: boolean } = {}
     ) => {
       const owed = await db.transaction((tx) =>
         oweEvent(tx, {
@@ -825,6 +827,24 @@ describe("converted reactors: one outcome, however often delivered", () => {
     await handleReactions({ transitionId });
     expect(await noted(rooms.a)).toHaveLength(2);
     expect(await noted(rooms.here)).toEqual([]);
+
+    // A role change refreshes its thing: no log row, read off the outbox, which
+    // still holds it when the job's last retry comes.
+    const refreshed = (await edit("entity", thing, {
+      sessionId: work,
+      refresh: true,
+    }))!;
+    expect(
+      (await q(`select 1 from events where id = $1`, [refreshed.eventId])).rows
+    ).toEqual([]);
+    await q(
+      `update event_outbox set emitted_at = now() - interval '2 hours' where id = $1`,
+      [refreshed.eventId]
+    );
+    await pruneOwedEvents(db);
+    expect((await handleReactions(refreshed)).applied).toBe(1);
+    expect((await handleReactions(refreshed)).applied).toBe(0);
+    expect(await noted(rooms.a)).toHaveLength(3);
   });
 
   it("decision: one an agent proposes asks its person once, and stops asking once decided", async () => {

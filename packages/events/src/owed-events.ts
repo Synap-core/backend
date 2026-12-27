@@ -214,12 +214,6 @@ export interface OwedFact {
   delivery: OwedEventPayload["delivery"];
 }
 
-/** The stored payload: these ride the same jsonb as the rest. */
-type StoredFactPayload = OwedEventPayload & {
-  podWideSubject?: true;
-  refresh?: true;
-};
-
 /** What owing a fact gave. */
 export interface OwedEvent {
   /** The fact's id: the `events` row's id, and the fan-out's `eventId`. */
@@ -386,7 +380,7 @@ export async function oweEvents(
           : {}),
         ...(fact.podWideSubject ? { podWideSubject: true as const } : {}),
         ...(fact.refresh ? { refresh: true as const } : {}),
-      } satisfies StoredFactPayload,
+      } satisfies OwedEventPayload,
       userId: fact.userId,
       workspaceId: fact.workspaceId ?? null,
       cause: fact.cause ?? null,
@@ -446,7 +440,7 @@ function eventSource(source: string | null | undefined) {
 
 /** The fan-out an owed row is: what the door's older emit sends, plus its id. */
 function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
-  const p: StoredFactPayload = row.payload;
+  const p = row.payload;
   return {
     subjectType: p.subjectType,
     action: p.action,
@@ -576,7 +570,7 @@ function skippedReactors(row: EventOutboxRow): Set<string> {
 export async function emitOwedEvent(
   row: EventOutboxRow
 ): Promise<OwedEmitResult> {
-  const p: StoredFactPayload = row.payload;
+  const p = row.payload;
   let eventId = row.eventId;
   // A projection signal (plan E2) or a refresh: no `events` row, the fan-out
   // only.
