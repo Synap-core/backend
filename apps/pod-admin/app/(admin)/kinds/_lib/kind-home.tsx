@@ -134,7 +134,7 @@ export function KindHomeTab({ ctx }: { ctx: KindCtx }) {
 
 function StandCard({ ctx }: { ctx: KindCtx }) {
   const t = kindsT();
-  const { lifecycle, board, none, stages } = ctx.reads;
+  const { lifecycle, board, none, stages, total } = ctx.reads;
   const groups = stages ? stageGroups(stages) : null;
   const finish = groups?.finish ?? null;
   const bar = groups ? stageBar(groups) : [];
@@ -237,9 +237,7 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
       // The board's own total counts every record; the stage rows' sum would
       // add windowed done/lost counts to whole ones.
       count={
-        groups && groups.unmeasured === 0 && board.data
-          ? board.data.total
-          : undefined
+        groups && groups.unmeasured === 0 && total !== null ? total : undefined
       }
       hint={finish ? t("stand.finish", { stage: finish.label }) : undefined}
     >

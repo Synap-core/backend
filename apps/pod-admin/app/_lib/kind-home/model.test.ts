@@ -207,7 +207,7 @@ const row = (
   category: string,
   count: number | null,
   tone = "neutral"
-) => ({ key, label: key, tone, category, count });
+) => ({ key, label: key, tone, category, count, windowDays: null });
 
 describe("the page's state and its tabs (concept §3, §4)", () => {
   it("a role, an empty kind and a kind at work are told apart by facts", () => {

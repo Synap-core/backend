@@ -60,6 +60,7 @@ function ctx(over: Partial<KindCtx> = {}, reads: Partial<KindReads> = {}) {
     moving: query({ data: { items: [] } }),
     none: false,
     stages,
+    total: 31,
     running: {
       records: [
         {

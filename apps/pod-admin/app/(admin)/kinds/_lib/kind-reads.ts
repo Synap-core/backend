@@ -26,6 +26,11 @@ export interface KindReads {
   none: boolean;
   /** The declared stages with their counts; null until the lifecycle read. */
   stages: StageRow[] | null;
+  /**
+   * Every record of the kind on the board (unwindowed); null until it is read.
+   * Read here, where the query is typed: `board` above is typed loosely.
+   */
+  total: number | null;
   running: RunningOn | null;
 }
 
@@ -58,5 +63,6 @@ export function useKindReads(slug: string, enabled: boolean): KindReads {
     () => (moving.data ? runningOnKind(moving.data.items, slug) : null),
     [moving.data, slug]
   );
-  return { lifecycle, board, moving, none, stages, running };
+  const total = board.data?.total ?? null;
+  return { lifecycle, board, moving, none, stages, total, running };
 }

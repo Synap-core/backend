@@ -82,14 +82,14 @@ vi.mock("../../components/filter-chip", () => ({
     label: string;
     options?: { id: string; label: string; count?: unknown }[];
   }) => (
-    <div data-testid="chip">
-      {label}
+    <>
+      <div data-testid="chip">{label}</div>
       {options.map((o) => (
         <span key={o.id} data-testid="option">
           {`${o.label}=${String(o.count)}`}
         </span>
       ))}
-    </div>
+    </>
   ),
 }));
 vi.mock("../../components/resource-row", () => ({
