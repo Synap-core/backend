@@ -58,9 +58,33 @@ vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
 vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  // A send's delivered `events` row is what the limits count: written for real.
+  const append = async (e: Record<string, any>) => {
+    await h.client!.query(
+      `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp)
+       values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)`,
+      [
+        e.id ?? globalThis.crypto.randomUUID(),
+        e.type,
+        String(e.subjectId),
+        e.subjectType,
+        JSON.stringify(e.data ?? {}),
+        e.userId,
+        e.workspaceId ?? null,
+        e.source ?? null,
+        e.timestamp ?? new Date(),
+      ]
+    );
+    return { id: e.id };
+  };
   const eventRepository = new Proxy(
     {},
-    { get: () => async () => ({ id: globalThis.crypto.randomUUID() }) }
+    {
+      get: (_target, key) =>
+        key === "append"
+          ? append
+          : async () => ({ id: globalThis.crypto.randomUUID() }),
+    }
   );
   const db = await h.init();
   return { ...actual, db, getDb: async () => db, eventRepository };

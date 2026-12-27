@@ -39,7 +39,6 @@ const ROOTS = [
 const KNOWN_MISSING = new Set([
   "packages/api/src/routers/proposals.ts",
   "packages/api/src/routers/hub-protocol/rest/projects.ts",
-  "packages/jobs/src/workers/steps/output.ts",
 ]);
 
 function walk(dir: string, out: string[] = []): string[] {

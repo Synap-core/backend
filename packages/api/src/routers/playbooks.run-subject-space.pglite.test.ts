@@ -120,7 +120,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
   getBoss: () => ({
     send: async (queue: string, data: unknown) => {
       h.sent.push({ queue, data });
-      return null;
+      // The job's id: null means pg-boss wrote none, which fails the run.
+      return randomUUID();
     },
   }),
 }));

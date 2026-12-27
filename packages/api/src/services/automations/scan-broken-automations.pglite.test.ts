@@ -265,10 +265,13 @@ describe("at boot, the ones an older version turned off and never announced", ()
     const recent = await brokeAgo("2 hours");
     await brokeAgo("8 days");
     const told = await brokeAgo("1 day");
-    await h.leaveRow(told);
+    await q(
+      `insert into notifications (id, type, source_id, user_id, created_at) values ($1, 'automation.broken', $2, $3, now())`,
+      [randomUUID(), told, PERSON]
+    );
     expect(await announceUntoldBrokenAutomations()).toBe(1);
     expect(await announceUntoldBrokenAutomations()).toBe(0);
-    expect(h.toUser.map((n) => n.sourceId)).toEqual([recent]);
+    expect(h.told.map((n) => n.sourceId)).toEqual([recent]);
   });
 
   it("one that cannot be told does not stop the next, and is told at the next boot", async () => {
@@ -279,6 +282,6 @@ describe("at boot, the ones an older version turned off and never announced", ()
     ]);
     const fine = await brokeAgo("1 hour");
     expect(await announceUntoldBrokenAutomations()).toBe(1);
-    expect(h.toUser.map((n) => n.sourceId)).toEqual([fine]);
+    expect(h.told.map((n) => n.sourceId)).toEqual([fine]);
   });
 });
