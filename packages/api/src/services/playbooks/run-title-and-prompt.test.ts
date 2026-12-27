@@ -91,9 +91,12 @@ function makeDb() {
         },
       };
     },
-    // The run birth's owner read: no users row, so the writer owns it.
+    // The run birth's owner read: no users row, so the writer owns it. The
+    // start also locks its session's row (`for("update")`): no room yet.
     select: () => ({
-      from: () => ({ where: () => ({ limit: async () => [] }) }),
+      from: () => ({
+        where: () => ({ limit: async () => [], for: async () => [] }),
+      }),
     }),
     update() {
       // `.set().where()` is awaited on its own in one place and chained into
@@ -320,6 +323,7 @@ describe("runPlaybook seam: the row gets a title, the agent gets the prompt", ()
         where: () => ({
           limit: async () =>
             table === playbooks ? [{ name: "Consolidate findings" }] : [],
+          for: async () => [],
         }),
       }),
     });
