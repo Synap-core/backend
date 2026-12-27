@@ -22,7 +22,15 @@
  */
 
 import { z } from "zod";
-import { db, and, eq, inArray, ne, liveLinkWhere } from "@synap/database";
+import {
+  db,
+  and,
+  eq,
+  inArray,
+  ne,
+  liveLinkWhere,
+  drizzleSql,
+} from "@synap/database";
 import {
   automations,
   capabilities,
@@ -134,7 +142,11 @@ async function resolveTool(
     const containers = await db
       .select({ key: capabilities.metadata })
       .from(links)
-      .innerJoin(capabilities, eq(capabilities.id, links.toId))
+      // `links.to_id` is text, `capabilities.id` a uuid: compare as text.
+      .innerJoin(
+        capabilities,
+        eq(drizzleSql`${capabilities.id}::text`, links.toId)
+      )
       .where(
         and(
           eq(links.fromType, "tool"),
