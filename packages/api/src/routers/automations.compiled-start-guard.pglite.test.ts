@@ -158,6 +158,14 @@ describe("a schedule's Wait follows the router's doors", () => {
     await me.update({ id: AUTOMATION, status: "active" });
     expect(await waiting()).toEqual([edited]);
 
+    // Paused past its slot: an update restarts it as activate does.
+    await me.pause({ id: AUTOMATION });
+    await h.client!.exec(
+      `update automations set next_run_at = '2026-01-05T17:30:00Z'`
+    );
+    await me.update({ id: AUTOMATION, status: "active" });
+    expect(await waiting()).toEqual([edited]);
+
     await me.archive({ id: AUTOMATION });
     expect(await waiting()).toEqual([]);
   });
