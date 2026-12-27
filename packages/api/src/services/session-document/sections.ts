@@ -274,7 +274,7 @@ export function upsertHeadingBlockInMarkdown(
   lines.splice(start, end - start, ...block, "");
   const out = lines.join("\n");
   return {
-    markdown: following ? out : out.replace(/\n*$/, "\n"),
+    markdown: following ? out : out.replace(/(?<!\n)\n*$/, "\n"),
     replaced: true,
   };
 }

@@ -76,6 +76,7 @@ vi.mock("../../../lib/trpc", () => {
         get: query(() => null),
       },
       surfaces: { attach: mutation, create: mutation },
+      widgetDefinitions: { get: query(() => null) },
     },
   };
 });
