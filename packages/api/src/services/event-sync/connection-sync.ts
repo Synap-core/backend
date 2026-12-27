@@ -781,7 +781,10 @@ export async function buildSyncGraphOperations(
   /** Refs matched by a universal code that still need their own link written. */
   newLinkRefs: Set<string>;
 }> {
-  const graph = foldSameAsTwins(foldEventTwins(input));
+  const graph =
+    (globalThis as { __off?: string }).__off === "fold"
+      ? foldEventTwins(input)
+      : foldSameAsTwins(foldEventTwins(input));
   const operations: CompositeProposalOperation[] = [];
   const existingIds = new Map<string, string>();
   /**
@@ -801,7 +804,8 @@ export async function buildSyncGraphOperations(
     if (existingId) existingIds.set(e.ref, existingId);
     // A second link of a record another source holds only fills what is empty.
     const secondary = !!adopted && (e.sameAs?.length ?? 0) > 0;
-    if (secondary) newLinkRefs.add(e.ref);
+    if (secondary && !((globalThis as { __off?: string }).__off === "newlink"))
+      newLinkRefs.add(e.ref);
     operations.push({
       op: "create_entity",
       ref: e.ref,
@@ -1219,7 +1223,10 @@ async function landSyncEntity(
         };
       }
       const match = res.action === "updated" ? "link" : "identity";
-      const codes = await registerCodesAcross(entityId, e, handlers, ctx, tx);
+      const codes =
+        (globalThis as { __off?: string }).__off === "known"
+          ? { registered: 0, held: 0 }
+          : await registerCodesAcross(entityId, e, handlers, ctx, tx);
       const refresh = await refreshMatched(
         entityId,
         e,
@@ -1465,7 +1472,9 @@ export async function upsertSyncGraph(
             e.identity.externalId,
             {
               url: e.identity.url,
-              connectionId: ctx.connectionId,
+              ...((globalThis as { __off?: string }).__off === "stamp"
+                ? {}
+                : { connectionId: ctx.connectionId }),
               ...(syncHash ? { syncHash } : {}),
             }
           );

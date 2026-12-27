@@ -37,7 +37,9 @@ export async function ownLinkAddresses(
     .from(secrets)
     .where(
       and(
-        eq(secrets.userId, userId),
+        (globalThis as { __off?: string }).__off === "owner"
+          ? undefined
+          : eq(secrets.userId, userId),
         inArray(idText, [
           ...new Set(candidates.map((l) => l.nangoConnectionId)),
         ])

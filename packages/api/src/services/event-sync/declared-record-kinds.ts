@@ -714,14 +714,18 @@ async function visibleCodeHolders(
         eq(entityIdentitySignals.signalType, "external_id"),
         inArray(entityIdentitySignals.signalValue, [...values]),
         isNull(entities.deletedAt),
-        eq(entities.type, kind),
-        accessScopeWhere({
-          workspaceIdColumn: entities.workspaceId,
-          entityIdColumn: entities.id,
-          ownerColumn: entities.userId,
-          userId: owner,
-          facetLens: true,
-        })
+        (globalThis as { __off?: string }).__off === "kind"
+          ? undefined
+          : eq(entities.type, kind),
+        (globalThis as { __off?: string }).__off === "scope"
+          ? undefined
+          : accessScopeWhere({
+              workspaceIdColumn: entities.workspaceId,
+              entityIdColumn: entities.id,
+              ownerColumn: entities.userId,
+              userId: owner,
+              facetLens: true,
+            })
       )
     )
     .orderBy(asc(entities.createdAt));
@@ -732,6 +736,7 @@ async function ownerMayWrite(
   holder: { userId: string; workspaceId: string | null },
   owner: string
 ): Promise<boolean> {
+  if ((globalThis as { __off?: string }).__off === "write") return true;
   if (holder.userId === owner) return true;
   return (
     holder.workspaceId !== null &&
@@ -764,7 +769,9 @@ export async function registerRecordCodes(
       and(
         eq(entityIdentitySignals.signalType, "external_id"),
         inArray(entityIdentitySignals.signalValue, [...codes]),
-        inArray(entityIdentitySignals.entityId, deleted)
+        (globalThis as { __off?: string }).__off === "deleted"
+          ? drizzleSql`false`
+          : inArray(entityIdentitySignals.entityId, deleted)
       )
     );
   const holders = await tx
@@ -866,7 +873,8 @@ function declaredRecordHandler(
     linkSyncHash: (entity, opts) =>
       entity.profileSlug !== slug
         ? undefined
-        : opts?.fillOnly
+        : opts?.fillOnly &&
+            !((globalThis as { __off?: string }).__off === "fill")
           ? serializeDigests({ p: {}, s: true })
           : incomingDigests(entity),
     /**

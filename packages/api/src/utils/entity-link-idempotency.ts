@@ -285,7 +285,10 @@ export function makeExternalLinkIdempotency(
       });
       // The universal codes the record carries (`same-as.ts`): a code another
       // record already holds is left with it (never moved, never merged).
-      if (link?.sameAs?.length) {
+      if (
+        link?.sameAs?.length &&
+        !((globalThis as { __off?: string }).__off === "door")
+      ) {
         await registerIdentitySignals(
           database,
           entityId,

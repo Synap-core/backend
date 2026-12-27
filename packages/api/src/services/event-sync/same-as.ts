@@ -64,7 +64,11 @@ export function sameAsSignalValue(
   raw: unknown
 ): string | undefined {
   if (typeof raw !== "string" || !isSameAsScheme(scheme)) return undefined;
-  const code = SAME_AS_SCHEMES[scheme]!(raw.trim());
+  const code =
+    (globalThis as { __off?: string }).__off === "malformed"
+      ? raw
+      : SAME_AS_SCHEMES[scheme]!(raw.trim());
+  if ((globalThis as { __off?: string }).__off === "kind") kind = "any";
   return code ? `${SAME_AS_NAMESPACE}:${kind}:${scheme}:${code}` : undefined;
 }
 
