@@ -62,6 +62,11 @@ import {
   type PersonSubject,
 } from "./person-section";
 import {
+  PagePeopleSection,
+  usePagePeople,
+  type PagePeople,
+} from "./page-people-section";
+import {
   PublicSection,
   usePublicCopy,
   type PublicCopy,
@@ -96,6 +101,8 @@ export interface ShareState {
   publicCopy: PublicCopy | null;
   /** Share with a person (a view only). */
   person: PersonShare | null;
+  /** A made page shared with people by name (a made page only). */
+  people: PagePeople | null;
   /** What Share last did, for its live region. */
   said: string;
   /** The clipboard refused the link: the popover says so. */
@@ -106,7 +113,7 @@ export interface ShareState {
 /** What Copy link did: said once, and a refusal kept as a line. */
 function useLinkShare(): Omit<
   ShareState,
-  "download" | "publicCopy" | "person"
+  "download" | "publicCopy" | "person" | "people"
 > & {
   /** Say something in Share's live region (the Public copy section's acts). */
   say: (words: string) => void;
@@ -152,7 +159,14 @@ function DocumentShare({
   const download = useDocumentDownload(documentId, { madePage });
   const link = useLinkShare();
   const publicCopy = usePublicCopy(documentId, link.say, { madePage });
-  return children({ ...link, download, publicCopy, person: null });
+  const people = usePagePeople(documentId, link.say, { enabled: madePage });
+  return children({
+    ...link,
+    download,
+    publicCopy,
+    person: null,
+    people: madePage ? people : null,
+  });
 }
 
 function LinkShare({
@@ -163,7 +177,7 @@ function LinkShare({
   children: ShareChildren;
 }) {
   const link = useLinkShare();
-  const base = { ...link, download: null, publicCopy: null };
+  const base = { ...link, download: null, publicCopy: null, people: null };
   return subject ? (
     <WithPerson subject={subject} say={link.say}>
       {(person) => children({ ...base, person })}
@@ -223,6 +237,7 @@ export function openShare(share: ShareState) {
   share.download?.onOpen();
   share.publicCopy?.onOpen();
   share.person?.onOpen();
+  share.people?.onOpen();
 }
 
 /** Share's sections, one under the other: the popover's body, and the Page panel's. */
@@ -283,6 +298,11 @@ export function ShareSections({
       {person && (
         <div className="border-t border-foreground/[0.06] pt-4">
           <PersonSection person={person} />
+        </div>
+      )}
+      {share.people && (
+        <div className="border-t border-foreground/[0.06] pt-4">
+          <PagePeopleSection people={share.people} />
         </div>
       )}
       {share.publicCopy && (

@@ -127,7 +127,7 @@ describe("who can see it now", () => {
   const see = (
     publicCopy: Parameters<typeof whoSees>[0]["publicCopy"],
     over: Partial<Parameters<typeof whoSees>[0]> = {}
-  ) => whoSees({ exists: true, inSpace: true, publicCopy, ...over });
+  ) => whoSees({ exists: true, inSpace: true, publicCopy, people: 0, ...over });
 
   it("nobody only once the pod said there is no page; before that, not checked", () => {
     expect(see(null, { exists: false }).audience).toBe("nobody");
@@ -140,15 +140,25 @@ describe("who can see it now", () => {
   });
 
   it("the space, or the person alone; sure only once the pod said so", () => {
-    expect(see("off")).toEqual({ audience: "space", sure: true });
+    expect(see("off")).toEqual({
+      audience: "space",
+      sure: true,
+      people: 0,
+    });
     expect(see("policyOff", { inSpace: false })).toEqual({
       audience: "owner",
       sure: true,
+      people: 0,
     });
     for (const unknown of ["checking", "unread", "notAllowed"] as const) {
       expect(see(unknown).sure, unknown).toBe(false);
     }
     expect(see(null).sure).toBe(false);
+  });
+
+  it("counts the people it was shared with by name; not known is never none", () => {
+    expect(see("off", { people: 2 })).toMatchObject({ sure: true, people: 2 });
+    expect(see("off", { people: null }).sure).toBe(false);
   });
 });
 

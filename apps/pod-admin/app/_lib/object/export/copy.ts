@@ -149,6 +149,44 @@ export const en = {
   "print.failed": "This document couldn’t be read for printing.",
   "print.retry": "Try again",
   "print.untitled": "Untitled document",
+  "share.page.explain":
+    "They open this version of the page and nothing else: not the document it was made from. Make it again and they keep this one until you send the new one.",
+  "share.page.checking": "Checking who this page is shared with…",
+  "share.page.unread": "Couldn’t check who this page is shared with.",
+  "share.page.notAllowed":
+    "Only the page’s owner or an admin of its space can share it with a person, or see who has it.",
+  "share.page.noSpace":
+    "This page isn’t in a space, so it can’t be shared with a person. Move it into a space first.",
+  "share.page.emailed": "Invitation sent to {email}.",
+  "share.page.copyLink":
+    "Invitation made for {email}. No email was sent: copy this link and send it yourself. It is shown only once and works for 7 days.",
+  "share.page.alreadyInvited":
+    "{email} already has an open invitation, now to this version. Its link was shown when you made it; for a new link, stop sharing and invite them again.",
+  "share.page.joined": "{email} can open this version now.",
+  "share.page.sentVersion": "{email} can open the new version now.",
+  "share.page.until": "Ends after (optional)",
+  "share.page.until.none": "With no date, they keep it until you stop.",
+  "share.page.until.past": "Choose today or a later day.",
+  "share.page.status.until": "until {date}",
+  "share.page.status.joined": "Can open it",
+  "share.page.status.inviteExpired": "Invitation expired",
+  "share.page.status.expired": "Access ended",
+  "share.page.status.behind": "Has an older version",
+  "share.page.more": "Sharing with {name}",
+  "share.page.sendVersion": "Send the new version",
+  "share.page.showAll": "Show all {n}",
+  "share.page.truncated": "Only the latest {n} are listed.",
+  "share.page.stop.question": "Stop sharing with {name}?",
+  "share.page.stop.consequence":
+    "They can’t open the page any more, and an unused invitation stops working. A copy already open in their browser can’t be taken back.",
+  "share.page.stopped":
+    "Stopped sharing. A copy already open in their browser can’t be taken back.",
+  "share.page.failed.changed":
+    "This just changed, so nothing was done. The list is up to date now: try again.",
+  "share.page.failed.noVersion":
+    "The page has no saved version to send. Make it again, then invite them.",
+  "share.page.failed.invite": "The invitation wasn’t made. Try again.",
+  "share.page.failed.act": "That didn’t work, and nothing changed. Try again.",
   "share.person.title": "Share with a person",
   "share.person.explain":
     "They get read-only access to what is shared in this project, this view included. They can’t change anything.",
@@ -326,6 +364,49 @@ export const fr: Catalog<typeof en> = {
   "print.failed": "Ce document n’a pas pu être lu pour l’impression.",
   "print.retry": "Réessayer",
   "print.untitled": "Document sans titre",
+  "share.page.explain":
+    "Elle ouvre cette version de la page et rien d’autre : pas le document dont elle est tirée. Si vous la créez à nouveau, elle garde celle-ci jusqu’à ce que vous lui envoyiez la nouvelle.",
+  "share.page.checking":
+    "Vérification des personnes avec qui cette page est partagée…",
+  "share.page.unread":
+    "Impossible de vérifier avec qui cette page est partagée.",
+  "share.page.notAllowed":
+    "Seul le propriétaire de la page ou un administrateur de son espace peut la partager avec une personne, ou voir qui y a accès.",
+  "share.page.noSpace":
+    "Cette page n’est dans aucun espace : elle ne peut pas être partagée avec une personne. Placez-la d’abord dans un espace.",
+  "share.page.emailed": "Invitation envoyée à {email}.",
+  "share.page.copyLink":
+    "Invitation créée pour {email}. Aucun e-mail n’a été envoyé : copiez ce lien et envoyez-le vous-même. Il n’est affiché qu’une seule fois et fonctionne pendant 7 jours.",
+  "share.page.alreadyInvited":
+    "{email} a déjà une invitation ouverte, désormais pour cette version. Son lien a été affiché à sa création ; pour un nouveau lien, arrêtez le partage puis invitez à nouveau.",
+  "share.page.joined": "{email} peut maintenant ouvrir cette version.",
+  "share.page.sentVersion":
+    "{email} peut maintenant ouvrir la nouvelle version.",
+  "share.page.until": "Prend fin après le (facultatif)",
+  "share.page.until.none":
+    "Sans date, l’accès dure jusqu’à ce que vous l’arrêtiez.",
+  "share.page.until.past": "Choisissez aujourd’hui ou un jour suivant.",
+  "share.page.status.until": "jusqu’au {date}",
+  "share.page.status.joined": "Peut l’ouvrir",
+  "share.page.status.inviteExpired": "Invitation expirée",
+  "share.page.status.expired": "Accès terminé",
+  "share.page.status.behind": "A une version plus ancienne",
+  "share.page.more": "Partage avec {name}",
+  "share.page.sendVersion": "Envoyer la nouvelle version",
+  "share.page.showAll": "Tout afficher ({n})",
+  "share.page.truncated": "Seules les {n} dernières sont affichées.",
+  "share.page.stop.question": "Arrêter le partage avec {name} ?",
+  "share.page.stop.consequence":
+    "Cette personne ne pourra plus ouvrir la page, et une invitation non utilisée ne fonctionnera plus. Une copie déjà ouverte dans son navigateur ne peut pas être reprise.",
+  "share.page.stopped":
+    "Partage arrêté. Une copie déjà ouverte dans son navigateur ne peut pas être reprise.",
+  "share.page.failed.changed":
+    "Cela vient de changer : rien n’a été fait. La liste est à jour, réessayez.",
+  "share.page.failed.noVersion":
+    "La page n’a aucune version enregistrée à envoyer. Créez-la à nouveau, puis invitez.",
+  "share.page.failed.invite": "L’invitation n’a pas été créée. Réessayez.",
+  "share.page.failed.act":
+    "Cela n’a pas fonctionné et rien n’a changé. Réessayez.",
   "share.person.title": "Partager avec une personne",
   "share.person.explain":
     "Elle obtient un accès en lecture seule à ce qui est partagé dans ce projet, cette vue comprise. Elle ne peut rien modifier.",

@@ -14,10 +14,8 @@
  * A page not made yet is made from here first: opening Share alone never makes
  * one.
  *
- * SEAM: sharing a made page with ONE person by email is the exposure lane's
- * (pod document e586ce36, a `person` audience whose invited reader sees the
- * page only, never its source). Its section goes where
- * `share.person.later` is said.
+ * A made page can also go to ONE person by email (`PagePeopleSection`): they
+ * see the page only, never its source.
  */
 
 import { useEffect, useRef } from "react";
@@ -26,6 +24,7 @@ import { Radio, RadioGroup } from "@heroui/react";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import type { PageRecipe } from "../object/content/made-page";
+import { peopleWhoCanOpen } from "../object/share/page-people-model";
 import {
   ShareLiveRegion,
   ShareSections,
@@ -92,15 +91,18 @@ export function ShareStep({
     if (exists) openShare(latest.current);
   }, [exists, sharing, pageId]);
 
-  const { audience, sure } = whoSees({
+  const { audience, sure, people } = whoSees({
     exists,
     inSpace: workspaceId !== null,
     publicCopy: share.publicCopy?.view.kind ?? null,
+    people: share.people ? peopleWhoCanOpen(share.people.read) : 0,
   });
-  const who =
+  const base =
     audience === "space" && spaceName
       ? t("share.who.spaceNamed", { space: spaceName })
       : t(`share.who.${audience}`);
+  const who =
+    people > 0 ? t("share.who.andPeople", { who: base, n: people }) : base;
   const named =
     page?.recipe.settings.byline === true ||
     page?.recipe.settings.cover === "byline";
@@ -159,9 +161,6 @@ export function ShareStep({
               </p>
             }
           />
-          <p className="type-meta text-foreground/65">
-            {t("share.person.later")}
-          </p>
         </>
       ) : (
         <p className="type-caption text-foreground/70">{t("share.notMade")}</p>

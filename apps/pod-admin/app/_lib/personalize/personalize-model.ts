@@ -162,23 +162,28 @@ export type Audience = "unread" | "nobody" | "space" | "owner" | "anyone";
 /**
  * Who can see it now. "Nobody" only once the pod said no such page exists: a
  * read that is not back, or failed, is `unread`. `sure: false` = whether a
- * public copy exists is not known (still read, the read failed, or this person
- * may not ask): the line then says so, never "only" the people it names.
+ * public copy exists, or who it was shared with by name, is not known (still
+ * read, the read failed, or this person may not ask): the line then says so, never "only" the people it names.
  */
 export function whoSees(input: {
   /** What is shared exists; `null` = not known yet. */
   exists: boolean | null;
   inSpace: boolean;
   publicCopy: PublicSectionView["kind"] | null;
-}): { audience: Audience; sure: boolean } {
-  if (input.exists === null) return { audience: "unread", sure: true };
-  if (!input.exists) return { audience: "nobody", sure: true };
+  /** People it was shared with by name who can open it; null = not known. */
+  people: number | null;
+}): { audience: Audience; sure: boolean; people: number } {
+  if (input.exists === null)
+    return { audience: "unread", sure: true, people: 0 };
+  if (!input.exists) return { audience: "nobody", sure: true, people: 0 };
   const live =
     input.publicCopy === "live" || input.publicCopy === "confirmStop";
-  if (live) return { audience: "anyone", sure: true };
+  if (live) return { audience: "anyone", sure: true, people: 0 };
   return {
     audience: input.inSpace ? "space" : "owner",
+    people: input.people ?? 0,
     sure:
+      input.people !== null &&
       input.publicCopy !== null &&
       !["checking", "unread", "notAllowed"].includes(input.publicCopy),
   };

@@ -40,6 +40,8 @@ const h = vi.hoisted(() => ({
   /** `documents.madePages`: the pages the pod holds. */
   pages: { isError: false, list: [] as unknown[] },
   engine: "ok",
+  /** `shares.listPageShares`: who the made page is shared with by name. */
+  people: [] as unknown[],
   /** A PDF is being made (`exportPdf`). */
   pdfRunning: false,
   body: "",
@@ -82,7 +84,7 @@ vi.mock("../../../lib/trpc", async () => {
           madePages: nothing,
           list: nothing,
         },
-        shares: { publicCopy: nothing },
+        shares: { publicCopy: nothing, listPageShares: nothing },
         preferences: { pageTemplates: { setData: () => {} } },
       }),
       shares: {
@@ -95,6 +97,19 @@ vi.mock("../../../lib/trpc", async () => {
             if (enabled) h.asked.push(resourceId);
             return query(enabled ? h.publicCopy : undefined);
           },
+        },
+        listPageShares: {
+          useQuery: (_: unknown, { enabled }: { enabled: boolean }) =>
+            query(
+              enabled
+                ? {
+                    latestVersion: { id: "v1", number: 1 },
+                    allowed: true,
+                    people: h.people,
+                    truncated: false,
+                  }
+                : undefined
+            ),
         },
         publish: {
           useMutation: () => ({
@@ -497,6 +512,7 @@ beforeEach(() => {
   h.text = { isError: false };
   h.pages = { isError: false, list: [] };
   h.engine = "ok";
+  h.people = [];
   h.pdfRunning = false;
   h.body = "Lead words.\n\n## Goals\n\nShip it.\n";
   h.keepRefused = null;
@@ -902,12 +918,74 @@ describe("share, in the same panel", () => {
     expect(named("Copy public link")).toBeTruthy();
   });
 
-  it("says one person by email is not possible yet, and offers no field for it", async () => {
+  it("a made page can go to one person, and the line counts who has it", async () => {
+    h.people = [
+      { shareId: "s1", email: "a@x.io", name: "Ana", status: "joined" },
+      { shareId: "s2", email: "b@x.io", name: null, status: "invited" },
+      { shareId: "s3", email: "c@x.io", name: null, status: "expired" },
+    ];
     await open();
     await click(named("Share…"));
     await click(named("Make it"));
-    expect(panel().textContent).toContain("one person by email isn’t possible");
-    expect(panel().querySelector("input[type=email]")).toBeNull();
+    expect(who().textContent).toContain(
+      "People in Menteo, and 2 people you shared it with"
+    );
+    expect(panel().querySelector("[aria-label='Email address']")).toBeTruthy();
+    // One control a row, and still one filled act.
+    expect(controls().length).toBeLessThanOrEqual(15);
+    expect(filled()).toEqual(["Copy link"]);
+    // The document as it is goes to nobody by name here.
+    await click(named("The document as it is", panel()));
+    expect(panel().querySelector("[aria-label='Email address']")).toBeNull();
+    expect(who().textContent).not.toContain("you shared it with");
+  });
+
+  it.each([
+    ["not published", null, 0, 9],
+    ["not published, shared with two people", null, 2, 11],
+    ["public, shared with two people", "live", 2, 12],
+  ])("%s: %i controls at rest, ONE filled", async (_, live, people, count) => {
+    h.pages.list = [
+      {
+        pageId: PAGE,
+        recipe: defaultRecipe("page"),
+        mine: true,
+        public: live ? "live" : "off",
+      },
+    ];
+    h.source = {
+      isError: false,
+      data: {
+        madeFrom: {
+          documentId: DOC,
+          revision: 2,
+          recipe: defaultRecipe("page"),
+          lang: "en",
+        },
+        source: { id: DOC, title: "Launch plan", revision: 2 },
+        changed: false,
+      },
+    };
+    h.people = Array.from({ length: people }, (_, i) => ({
+      shareId: `s${i}`,
+      email: `p${i}@x.io`,
+      name: null,
+      status: "joined",
+    }));
+    if (live) {
+      h.publicCopy = {
+        ...h.publicCopy,
+        publication: {
+          live: true,
+          publishedAt: "2026-12-20T10:00:00Z",
+          hasToken: true,
+        },
+      };
+    }
+    await open();
+    await click(named("Share…"));
+    expect(controls()).toHaveLength(count);
+    expect(filled()).toEqual(["Copy link"]);
   });
 
   it("the document as it is: Share's own sections, no page made", async () => {

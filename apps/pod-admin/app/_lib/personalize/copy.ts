@@ -108,7 +108,9 @@ export const en = {
   "share.who.spaceNamed": "People in {space}",
   "share.who.owner": "You, and anyone you shared it with",
   "share.who.anyone": "Anyone with the link",
-  "share.who.unsure": "{who}. Not checked: a public copy.",
+  "share.who.unsure": "{who}. Not checked: whether anyone else can.",
+  "share.who.andPeople":
+    "{who}, and {n, plural, one {1 person} other {{n} people}} you shared it with",
   "share.notMade": "Make it with these settings to share it.",
   "share.make": "Make it",
   "share.makeAgain": "Make it again",
@@ -122,8 +124,6 @@ export const en = {
   "share.others.more": "and {n} more",
   "share.others.unknown":
     "Pages other people made from this document couldn’t be checked.",
-  "share.person.later":
-    "Sharing this with one person by email isn’t possible yet.",
   "share.back": "Back",
   "source.madeFrom": "Made from",
   "source.unreadable": "Made from a document you can’t open",
@@ -235,7 +235,9 @@ export const fr: Catalog<typeof en> = {
   "share.who.spaceNamed": "Les personnes de {space}",
   "share.who.owner": "Vous, et les personnes avec qui vous l’avez partagé",
   "share.who.anyone": "Toute personne qui a le lien",
-  "share.who.unsure": "{who}. Non vérifié : une copie publique.",
+  "share.who.unsure": "{who}. Non vérifié : si d’autres le peuvent.",
+  "share.who.andPeople":
+    "{who}, et {n, plural, one {1 personne} other {{n} personnes}} avec qui vous l’avez partagé",
   "share.notMade": "Créez-le avec ces réglages pour le partager.",
   "share.make": "Créer",
   "share.makeAgain": "Créer à nouveau",
@@ -250,8 +252,6 @@ export const fr: Catalog<typeof en> = {
   "share.others.more": "et {n} de plus",
   "share.others.unknown":
     "Les pages créées par d’autres à partir de ce document n’ont pas pu être vérifiées.",
-  "share.person.later":
-    "Le partage avec une personne par e-mail n’est pas encore possible.",
   "share.back": "Retour",
   "source.madeFrom": "Créée à partir de",
   "source.unreadable":
