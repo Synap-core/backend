@@ -127,6 +127,9 @@
  *      (`typingEvidence`); otherwise it is `knowledge`: an open list of
  *      possible solutions is not a decision, a talk's "Needs" list is not the
  *      author's to-do, notes from someone else's talk are not research.
+ *      A decision whose passage only weighs options (a topic line over
+ *      "+ PROS" and "+ CONS", `weighsOptions`) is a `question` when the pod
+ *      has that kind (round 30). A strategy of doing something is a choice.
  *      A decision's passage is its whole sentence (`wholeSentence`): the
  *      reason said in it stays with it, as its body and, when the model's
  *      own wording of it was dropped (rule 8), as its rationale.
@@ -489,6 +492,7 @@ export function restatesSourceNote(input: {
 export const EXCERPT_INSTRUCTION = [
   "For EVERY entity, set `excerpt` (else `properties.excerpt`) to the passage of the note it was drawn from, copied VERBATIM: no summary, rewording or ellipsis; the lines that say what it is about.",
   'Never state what the note does not: leave a status, confidence or verdict empty unless the note says it, and never pick "Other" or "Unknown" to fill a list.',
+  'A choice the note states ("we opted for", "nous avons opté pour", "Solution:") is a `decision`.',
 ].join(" ");
 
 /** An excerpt shorter than this is a word or two, found in any note. */
@@ -2013,9 +2017,13 @@ export function structureFields(kind: KindShape): string[] {
     : [];
 }
 
-/** An option taken, said in words (EN, FR; accents kept, lower case). */
+/**
+ * An option taken, said in words (EN, FR; accents kept, lower case). A
+ * strategy of doing something is one (round 30: "Strategy of maintaining a
+ * public paper" was made knowledge); a strategy named by a noun is not.
+ */
 const CHOSEN_OPTION =
-  /(?<!\p{L})(?:decided|chose|chosen|opted|we will|we'll|we use|going with|we go with|we thought of|that(?: is|'s) why we|(?:a|ont|avons) opté|opté pour|(?:a|ont|avons) choisi|choisie?s? de|(?:a|ont|avons) décidé|décidé de|on part sur|retenue?s?|c'est pourquoi nous|nous allons utiliser|on va utiliser)(?!\p{L})|→ *(?:chosen|retenu|choisi)/u;
+  /(?<!\p{L})(?:decided|chose|chosen|opted|we will|we'll|we use|going with|we go with|we thought of|that(?: is|'s) why we|(?:a|ont|avons) opté|opté pour|(?:a|ont|avons) choisi|choisie?s? de|(?:a|ont|avons) décidé|décidé de|on part sur|retenue?s?|c'est pourquoi nous|nous allons utiliser|on va utiliser|strategy (?:of \p{L}+ing|to (?!be )\p{L}+)|stratégie (?:de |d['’])\p{L}+(?:er|ir|re))(?!\p{L})|→ *(?:chosen|retenu|choisi)/u;
 
 /** A line that states the option taken ("Solution: ...", "Status: accepted"). */
 const CHOSEN_LINE =
@@ -2041,6 +2049,24 @@ const OWN_OBLIGATION =
  */
 const IMPERATIVE_START =
   /^(?:add|ask|book|build|buy|call|check|clean|contact|create|draft|email|finish|fix|implement|make|pay|plan|prepare|publish|read|register|reply|review|schedule|send|set up|test|try|update|write|acheter|ajouter|appeler|contacter|corriger|créer|envoyer|écrire|faire|finir|lire|payer|préparer|publier|relancer|réserver|tester|vérifier)(?!\p{L})/u;
+
+/** A label of one side of options weighed against each other. */
+const PROS_CONS_LINE = /^(?:pros|cons|avantages|inconvénients)(?!\p{L})/u;
+
+/**
+ * Does a decision's passage only open a comparison (round 30: "Creating
+ * SFTs:" over its "+ PROS" and "+ CONS")? It holds a pros or cons label, or
+ * the note's next line is one. Pure.
+ */
+export function weighsOptions(passage: string, source: SourceText): boolean {
+  const span = passageSpan(passage, source);
+  const next = span
+    ? source.body.slice(span.end).split("\n").map(normLine).find(Boolean)
+    : undefined;
+  return [...passage.split("\n"), next ?? ""].some((l) =>
+    PROS_CONS_LINE.test(normLine(l).toLowerCase())
+  );
+}
 
 /** A heading that lists the author's own actions. */
 const ACTION_HEADING =
@@ -2312,9 +2338,20 @@ export function reviewExtractedRecord(
     }
   }
   // 9. A decision without a chosen option, a task without an action of the
-  // author, a research without their own investigation, is knowledge.
-  if (!typingEvidence(slug, excerpt ?? content, source, context.sourceTitle))
-    retype(validSlugs.has("knowledge") ? "knowledge" : "note");
+  // author, a research without their own investigation, is knowledge. A
+  // decision whose passage only weighs options is still open: a question.
+  const typed = excerpt ?? content;
+  if (!typingEvidence(slug, typed, source, context.sourceTitle))
+    retype(
+      slug === "decision" &&
+        typed &&
+        validSlugs.has("question") &&
+        weighsOptions(typed, source)
+        ? "question"
+        : validSlugs.has("knowledge")
+          ? "knowledge"
+          : "note"
+    );
   // Rule 8 reads the whole note, what it says outside its body included.
   const noteText = `${context.noteHeader ?? ""}\n${source.collapsed}`;
   // A retyped record keeps what its new kind declares.
