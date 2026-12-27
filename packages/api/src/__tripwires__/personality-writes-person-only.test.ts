@@ -53,6 +53,16 @@
  *      (`resolveKratosPodUserId`). It only links a personality the person
  *      can already wear; it writes no text.
  *
+ * A MARKETPLACE TEMPLATE'S personalities (founder, 26 Dec 2026, option A:
+ * "The install approval covers it. One card showing each personality's full
+ * words. Marketplace templates only, pod-wide. An API key install never
+ * writes one."):
+ *   7. `installPackagePersonalities` (in the one writer file) is called only
+ *      by the template install of `services/capabilities/marketplace-install.ts`,
+ *      once, under a person's presence (their click, or their approval of the
+ *      request whose card showed the words); a key's install writes none
+ *      (`marketplace-install.template-personalities.test.ts` proves it).
+ *
  * If this fails because another AI write door is being added: route it
  * through `propose-personality.ts` (the gate, the floor, the executor), never
  * around it.
@@ -74,6 +84,8 @@ const APPROVAL = "routers/proposals/executors/personality.ts";
 const AGENT_ASK = "services/personalities/propose-personality.ts";
 const AGENT_WRITER = "services/personalities/agent-personalities.ts";
 const IDENTITY_DOOR = "services/agent-identity-service.ts";
+/** A marketplace template's install (founder, 26 Dec 2026, option A). */
+const TEMPLATE_INSTALL = "services/capabilities/marketplace-install.ts";
 
 function sourceFiles(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -155,6 +167,25 @@ describe("tripwire: personalities are written by a person only", () => {
       "routers/hub-protocol/rest/personalities.ts",
       "routers/mcp/handlers/personality.ts",
     ]);
+  });
+
+  it("a template's personalities reach the table only through the marketplace template install (founder, 26 Dec 2026, option A)", () => {
+    // Defined in the one writer file, nowhere else.
+    expect(fileText(WRITER)).toMatch(
+      /export async function installPackagePersonalities\(/
+    );
+    const callers = files
+      .filter((f) => f.rel !== WRITER)
+      .filter((f) => /\binstallPackagePersonalities\b/.test(f.text))
+      .map((f) => f.rel)
+      .sort();
+    expect(callers).toEqual([TEMPLATE_INSTALL]);
+    // One call, in the template install, under the person's presence.
+    const install = fileText(TEMPLATE_INSTALL);
+    expect(calls(install, "installPackagePersonalities")).toBe(1);
+    expect(install).toMatch(
+      /const personalityPresence: EnableOnInstall = input\.agentUserId\s*\?\s*"none"\s*:\s*\(input\.enableOnInstall \?\? "none"\);/
+    );
   });
 
   it("a duty reaches the table only through the duty door (0506)", () => {
