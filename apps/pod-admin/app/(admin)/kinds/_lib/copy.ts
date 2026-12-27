@@ -180,6 +180,7 @@ export const en = {
   "rail.look.change": "Change",
   "rail.look.title": "How {name} looks",
   "rail.links": "Points to",
+  "rail.linksIn": "Pointed to from",
   // New record / mark someone
   "new.title": "New {name}",
   "new.field": "Title",
@@ -365,6 +366,7 @@ export const fr: Catalog<typeof en> = {
   "rail.look.change": "Changer",
   "rail.look.title": "Apparence de {name}",
   "rail.links": "Pointe vers",
+  "rail.linksIn": "Pointé depuis",
   "new.title": "Nouvelle fiche {name}",
   "new.field": "Titre",
   "new.create": "Créer",

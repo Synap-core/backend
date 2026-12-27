@@ -72,10 +72,25 @@ export function nextStepOf(
   }
   return {
     pill,
-    line: next.label?.trim() || null,
+    line: lineOf(next.label, where),
     act: actOf(object, next, where),
     measured: true,
   };
+}
+
+/**
+ * The status read's own sentence ("Next: In progress"). On the object's own
+ * page the block is already titled "Next step", so its "Next: " lead is
+ * dropped there (never "Next step: Next: In progress"); a list row has no
+ * title and keeps it.
+ */
+function lineOf(
+  label: string | undefined,
+  where: "row" | "itsPage"
+): string | null {
+  const text = label?.trim() ?? "";
+  const line = where === "itsPage" ? text.replace(/^Next:\s+/, "") : text;
+  return line || null;
 }
 
 /**

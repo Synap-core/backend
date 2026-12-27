@@ -36,6 +36,7 @@ import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { navHref } from "../../../../lib/console-nav";
 import { openPath } from "../../../open/open-shell";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
+import { BESIDE_PARAM } from "../../../_lib/beside/beside-model";
 import { objectMark } from "../../../_lib/object/kind-icon";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import {
@@ -439,6 +440,9 @@ export function KindPage() {
     workspaceId: profile.workspaceId ?? null,
     profileKind: profile.profileKind ?? null,
   };
+  // One side at a time: a record open beside the page (`?beside=`, the admin
+  // shell's panel, whose state is the address) takes the kind panel's place.
+  const recordBeside = Boolean(search.get(BESIDE_PARAM));
   const rail: ReactNode =
     side.type === "stage" && shownTab === "work" ? (
       <StageInspector
@@ -489,7 +493,7 @@ export function KindPage() {
           overflow,
           breadcrumb: crumbs,
         }}
-        rail={rail}
+        rail={recordBeside ? undefined : rail}
         railLabel={t("rail.label", { name })}
       >
         {overview.isError && (

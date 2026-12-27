@@ -137,7 +137,10 @@ export function KindRail({
             <ul className="mt-1 flex flex-col gap-0.5 text-[12.5px] text-foreground/65">
               {links.slice(0, 4).map((l) => (
                 <li key={l.key}>
-                  {t("rail.links")}:{" "}
+                  {l.shared
+                    ? l.relation
+                    : t(l.direction === "out" ? "rail.links" : "rail.linksIn")}
+                  :{" "}
                   <Link
                     href={kindHref(l.other.slug)}
                     className="text-primary hover:underline"
