@@ -76,7 +76,10 @@ import {
   calBookingIdempotencyKey,
 } from "../services/calcom/booking-graph.js";
 import { mapMailgunInboundToMessage } from "../services/mailgun/map-inbound-to-message.js";
-import { collectMailgunAttachments } from "../services/mailgun/collect-mailgun-attachments.js";
+import {
+  collectMailgunAttachments,
+  type MailgunFilePart,
+} from "../services/mailgun/collect-mailgun-attachments.js";
 import { holdMailgunAttachments } from "../services/mailgun/hold-mailgun-attachments.js";
 import {
   discardStagedMailgunAttachments,
@@ -1101,16 +1104,19 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
     return c.json({ received: true, ignored: true }, 200);
   }
 
-  // The files first: a row may only name files that are kept.
-  let files: StagedMailgunFile[];
+  // The files first: a row may only name files that are kept. With the storage
+  // down or absent the email's text still counts: it is stored, and each file
+  // is said to have failed on its message.
+  let files: StagedMailgunFile[] = [];
+  let notKept: MailgunFilePart[] = [];
   try {
     files = await stageMailgunAttachments(attachments.files);
   } catch (err) {
+    notKept = attachments.files;
     logger.error(
-      { err, toolId: mgTool.id },
-      "mailgun webhook: the email's files could not be kept — answered 500 so it is sent again"
+      { err, toolId: mgTool.id, files: notKept.length },
+      "mailgun webhook: the email's files could not be kept — stored without them"
     );
-    return c.json({ error: "Delivery not stored" }, 500);
   }
   // Postgres keeps no NUL in jsonb or text.
   const clean = (text: string) => text.replaceAll("\u0000", "");
@@ -1133,6 +1139,10 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
           name: clean(f.name),
           type: clean(f.type),
         })),
+        notKept: notKept.map((f) => ({
+          name: clean(f.name),
+          type: clean(f.type),
+        })),
         overCap: attachments.overCap,
       } satisfies StoredMailgunEmail,
     },
@@ -1146,6 +1156,8 @@ const storedMailgunEmail = z.object({
   senderEmail: z.string(),
   text: z.string(),
   files: z.array(stagedMailgunFile),
+  /** Files the storage could not take: said on the message as failed. */
+  notKept: z.array(stagedMailgunFile.omit({ key: true })).optional(),
   /** Files past the cap: refused, counted on the message. */
   overCap: z.number(),
 });
@@ -1203,7 +1215,8 @@ async function actOnMailgunEmail(row: StoredInboundDelivery): Promise<void> {
   // The email's own files (no fetch): held through the one door, bound to the
   // message, whose metadata then says each file's fate. That fate is also what
   // tells a retry that the files are done.
-  if (email.files.length + email.overCap > 0) {
+  const notKept = email.notKept ?? [];
+  if (email.files.length + notKept.length + email.overCap > 0) {
     const message = await db.query.messages.findFirst({
       // The owner's own message only: the hash comes from the writer's text.
       where: and(
@@ -1224,6 +1237,7 @@ async function actOnMailgunEmail(row: StoredInboundDelivery): Promise<void> {
           files: await readStagedMailgunAttachments(email.files),
           overCap: email.overCap,
         },
+        notKept,
       });
     }
     await discardStagedMailgunAttachments(email.files);

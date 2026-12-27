@@ -192,6 +192,28 @@ describe("holdMailgunAttachments", () => {
     expect(patched()[0]).toHaveProperty("heldFailure");
   });
 
+  it("a file the storage could not take is said on the message, with its name", async () => {
+    const r = await holdMailgunAttachments(
+      {
+        channelId: "channel-1",
+        messageId: "message-1",
+        userId: "user-1",
+        workspaceId: "workspace-1",
+        collected: { files: [], overCap: 0 },
+        notKept: [{ name: "report.pdf", type: "application/pdf" }],
+      },
+      deps()
+    );
+    expect(r).toEqual({ held: 0, failed: 1 });
+    expect(patched()).toEqual([
+      {
+        type: "application/pdf",
+        name: "report.pdf",
+        heldFailure: "store_failed",
+      },
+    ]);
+  });
+
   it("files past the cap are a visible too_many entry", async () => {
     const out = await run([file("a.pdf", "application/pdf")], 2);
     expect(out).toEqual({ held: 1, failed: 2 });
