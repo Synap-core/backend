@@ -20,8 +20,8 @@
  * TO DELETE once the release that carries this has reached every pod (the test
  * beside this file fails when `since` is older than `maxDays`): this file and
  * its tests, its lines in `workers/index.ts`, with the five names moved to
- * `RETIRED_QUEUES`; and the reading of facts that release owed with no
- * `podActs` stamp (`actedOnByPod`, `utils/outside-facts.ts`).
+ * `RETIRED_QUEUES`; and what else reads the older version's leavings:
+ *   - `announceUntoldBrokenAutomations` (api `notify-automation-broken.ts`).
  */
 import type PgBoss from "pg-boss";
 import { factJobId, getBoss } from "@synap/events";

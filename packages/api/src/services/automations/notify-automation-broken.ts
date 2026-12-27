@@ -20,6 +20,7 @@ import {
   personOfOwner,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { DAY_MS } from "@synap-core/types/time";
 import { NotificationService } from "../../notifications/NotificationService.js";
 
 const logger = createLogger({ module: "notify-automation-broken" });
@@ -93,4 +94,43 @@ export async function notifyAutomationBroken(
     userId: owner,
   });
   return Boolean(id);
+}
+
+/** How old a breakage may be and still be news at boot. */
+const NEWS_FOR_DAYS = 7;
+
+/**
+ * Once at boot: the automations already turned off that nobody was told of. An
+ * older version found them by a scan every six hours and owed no fact, so one
+ * it turned off since its last scan has no rule to tell it. Each is told once
+ * (`notifyAutomationBroken`), and an old one never: a boot is not the time to
+ * bring up months of them.
+ */
+export async function announceUntoldBrokenAutomations(
+  now: Date = new Date()
+): Promise<number> {
+  const broken = await db
+    .select({ id: automations.id, brokeAt: automations.updatedAt })
+    .from(automations)
+    .where(
+      and(
+        eq(automations.status, "error"),
+        gte(
+          automations.updatedAt,
+          new Date(now.getTime() - NEWS_FOR_DAYS * DAY_MS)
+        )
+      )
+    );
+  let told = 0;
+  for (const a of broken) {
+    try {
+      if (await notifyAutomationBroken(a.id, a.brokeAt)) told++;
+    } catch (err) {
+      logger.warn(
+        { err, automationId: a.id },
+        "automation.broken: not told at boot; the next boot tries again"
+      );
+    }
+  }
+  return told;
 }

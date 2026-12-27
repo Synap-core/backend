@@ -1240,6 +1240,15 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           "messaging-webhook-ensure boot check not queued (non-fatal)"
         );
       }
+      // An automation the previous version turned off and had not announced.
+      void api
+        .announceUntoldBrokenAutomations()
+        .then((told) => {
+          if (told > 0) log.info({ told }, "Broken automations announced");
+        })
+        .catch((err) =>
+          log.warn({ err }, "Broken automations not announced at boot")
+        );
       // U4: a rollback recreates the backend, so this boot is when the
       // owner learns an update did not land. Once per update id per
       // admin (idempotent on the notification rows); a failed or absent
