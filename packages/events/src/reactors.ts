@@ -3,8 +3,8 @@
  *
  * A reactor is a single named side-effect that fires after a successful CRUD
  * operation. `emitSideEffects` (side-effects.ts) iterates the registered
- * reactors in registration order — adding a new reaction means registering a
- * new reactor, never editing the emit loop.
+ * reactors in registration order. For plumbing only (an index, an engine): a
+ * product reaction is a built-in rule (`@synap/jobs` `utils/reactions/`).
  *
  * BEHAVIOR CONTRACT (must be preserved by the emit loop):
  *   - Reactors run sequentially in registration order.

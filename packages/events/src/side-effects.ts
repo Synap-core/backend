@@ -6,8 +6,9 @@
  *
  * The individual reactions live in the reactor registry (reactors.ts). Each is
  * registered once at module load; `emitSideEffects` iterates them in
- * registration order. Adding a new reaction = `registerReactor(...)`, never an
- * edit to the emit loop below.
+ * registration order. They are plumbing (an index, an engine), named in the
+ * tripwire `hand-wired-reactors-ratchet`: a new product reaction is a built-in
+ * rule (`@synap/jobs` `utils/reactions/built-ins/`), never a reactor.
  */
 
 import type PgBoss from "pg-boss";
