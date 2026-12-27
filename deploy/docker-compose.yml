@@ -1359,7 +1359,7 @@ services:
   # ============================================================================
   transcription:
     logging: *default-logging
-    image: ghcr.io/synap-core/transcription-engine:1.0.0-small@sha256:c8736c030c628ec7c925e51d4f261a4526c5a6c0f9499b08a5beccd7546f135b
+    image: ghcr.io/synap-core/transcription-engine:1.1.0-small@sha256:d934e16886064911a5ac85980a5f3249e00328915fadcc41985b787d3238dded
     container_name: ${COMPOSE_PROJECT_NAME:-synap}-transcription
     restart: unless-stopped
     read_only: true

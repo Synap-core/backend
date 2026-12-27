@@ -2,26 +2,29 @@
 
 /**
  * `/knowhow/personalities/[slug]` — one personality, its home (founder, 10
- * Dec 2026): its words (the instructions an agent wears), the skills it loads
- * and the rules it follows (doors to their pages), what it reads first, the
- * tools it prefers (a preference, never a grant) and how deep it thinks (a
- * hint, never a model). One lock line says what it cannot do: it never
- * changes access; an agent's role decides that (Permissions).
+ * Dec 2026): the skills it loads and the rules it brings (a row each, a door
+ * to its page, how it is delivered; "Add" opens the form on that picker), its
+ * words (the instructions an agent wears), what it reads first, the tools it
+ * prefers (a preference, never a grant) and how deep it thinks (a hint, never
+ * a model). In the rail, its agents (a filled dot for the default, a ring for
+ * "can also be", as on the grid) and one lock line: it never changes access;
+ * an agent's role decides that (Permissions).
  *
  * Read: `personalities.get({ slug })` (the pod-wide one or the reader's own,
  * theirs first); the skills it names resolve against every skill the reader
- * can see (`useAllSkills`); space names from `workspaces.list`. Who holds it
+ * can see (`useAllSkills`), their delivery from `knowhow.overview`; space names from `workspaces.list`. Who holds it
  * and which playbook steps name it: `personalities.usedBy` (lane W5a,
  * backend#1848), in the rail. Edit and Archive for whoever may write it
  * (`mine`: their own, or a pod admin on everyone's).
  */
 
 import { Button } from "@heroui/react";
-import { Lock, ChevronRight, Pencil, Workflow } from "lucide-react";
+import { Lock, ChevronRight, Pencil, Plus, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
+  resolveActionLabel,
   resolveObjectNoun,
   resolveToolLabel,
 } from "@synap-core/types/vocabulary";
@@ -38,6 +41,7 @@ import { loadFailure } from "../../../../_lib/object/load-failure";
 import { AgentMark } from "../../../../_lib/object/provenance-chips";
 import { consoleFrame } from "../../../../_lib/object/views/object-frame";
 import { ConfirmModal } from "../../../components/confirm-modal";
+import { ListCard } from "../../../components/list-page";
 import {
   ResourceRow,
   ResourceRowError,
@@ -49,9 +53,23 @@ import {
   knowhowHref,
   personalityParts,
   tierKeyOf,
+  whereKeyOf,
   type KnowhowSkillSource,
-  type PersonalityPart,
 } from "../../../../_lib/knowhow/knowhow-model";
+import { HoldMark } from "../../../../_lib/knowhow/hold-mark";
+import {
+  RuleLine,
+  SkillLine,
+  useWhereLabel,
+} from "../../../../_lib/knowhow/knowhow-parts";
+import {
+  approvedByIdOf,
+  ruleSkillIsOff,
+  rulesOf,
+} from "../../../../_lib/knowhow/rules-model";
+import { useKnowhowOverview } from "../../../../_lib/knowhow/use-knowhow-overview";
+import { objectViewsT } from "../../../../_lib/object/views/copy";
+import { useConsoleRole } from "../../../components/side-nav-role";
 
 const FRAME = consoleFrame({
   get label() {
@@ -86,6 +104,10 @@ export default function PersonalityPage() {
     staleTime: 60_000,
     retry: false,
   });
+  const overview = useKnowhowOverview();
+  const role = useConsoleRole();
+  const whereOf = useWhereLabel(spaces.data);
+  const [adding, setAdding] = useState<"skills" | "rules" | null>(null);
   // A document or a record it reads first, named by the pod's one resolver
   // (user-floored): its door says where it goes.
   const refs = (query.data?.contextRefs ?? []).filter(
@@ -123,16 +145,72 @@ export default function PersonalityPage() {
 
   const known = skills.skills as readonly KnowhowSkillSource[] | null;
   const parts = known ? personalityParts(p, known) : null;
-  const doors = (list: readonly PersonalityPart[], kind: "skill" | "rule") =>
-    list.map((part) => (
-      <Link
-        key={part.id}
-        href={knowhowHref("admin", kind, part.id)}
-        className={DOOR}
+  const rules = rulesOf(known ?? []);
+  const approvedById = approvedByIdOf(known ?? []);
+  const delivery = new Map(
+    (overview.data?.items ?? []).map((item) => [item.id, item.delivery])
+  );
+  const skillRows = (parts?.skills ?? []).map((part) => (
+    <SkillLine
+      key={part.id}
+      row={{ ...part, delivery: delivery.get(part.id) ?? null, when: null }}
+      href={knowhowHref("admin", "skill", part.id)}
+    />
+  ));
+  const ruleRows = (parts?.rules ?? []).flatMap((part) => {
+    const rule = rules.find((r) => r.id === part.id);
+    return rule
+      ? [
+          <RuleLine
+            key={rule.id}
+            rule={rule}
+            where={whereOf(whereKeyOf(rule))}
+            href={knowhowHref("admin", "rule", rule.id)}
+            delivery={delivery.get(rule.id) ?? null}
+            skillOff={ruleSkillIsOff(rule, approvedById)}
+            renewable={role === "admin"}
+          />,
+        ]
+      : [];
+  });
+  // One section per kind. With nothing in it, it is drawn only for who can
+  // fill it (`rules/ui-composition` §2).
+  const carried = (
+    key: "skills" | "rules",
+    title: string,
+    empty: string,
+    rows: ReactNode[]
+  ) =>
+    p.mine || rows.length > 0 || skills.isLoading || skills.isError ? (
+      <ListCard
+        title={title}
+        count={known ? rows.length : null}
+        loading={skills.isLoading}
+        isError={skills.isError}
+        onRetry={skills.refetch}
+        errorMessage={t(key === "skills" ? "skills.failed" : "rules.failed")}
+        rowCount={rows.length}
+        emptyMessage={empty}
+        skeletonRows={2}
+        actions={
+          p.mine ? (
+            <Button
+              size="sm"
+              radius="md"
+              variant="light"
+              className="text-primary"
+              startContent={<Plus className="h-3.5 w-3.5" aria-hidden />}
+              aria-label={t("personality.addTo", { list: title })}
+              onPress={() => setAdding(key)}
+            >
+              {resolveActionLabel("add")}
+            </Button>
+          ) : undefined
+        }
       >
-        {part.name}
-      </Link>
-    ));
+        <div className="-mx-2 divide-y divide-foreground/[0.05]">{rows}</div>
+      </ListCard>
+    ) : null;
   const spaceName = (id: string) =>
     (spaces.data ?? []).find((s) => s.id === id)?.name;
   const refName = new Map(
@@ -176,22 +254,6 @@ export default function PersonalityPage() {
     <span className="flex flex-wrap gap-1.5">{nodes}</span>
   );
   const facts: Fact[] = [
-    ...(parts && parts.skills.length > 0
-      ? [
-          {
-            label: t("personality.skills"),
-            value: chips(doors(parts.skills, "skill")),
-          },
-        ]
-      : []),
-    ...(parts && parts.rules.length > 0
-      ? [
-          {
-            label: t("personality.rules"),
-            value: chips(doors(parts.rules, "rule")),
-          },
-        ]
-      : []),
     ...(context.length > 0
       ? [{ label: t("personality.readsFirst"), value: chips(context) }]
       : []),
@@ -255,21 +317,21 @@ export default function PersonalityPage() {
           }
         : {}),
     },
-    // Its words lead, then what it carries (the approved order): the facts
-    // are drawn in the body, after the words, not above them.
+    // The approved order: what it carries, then its words.
     children: (
       <div className="flex flex-col gap-5">
-        <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/80">
-          <Lock className="h-3.5 w-3.5 text-foreground/55" aria-hidden />
-          {t("personality.lock")}
-          <Link
-            href={navHref("whoCan")}
-            className="inline-flex items-center gap-0.5 rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          >
-            {t("personality.roles")}
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-          </Link>
-        </p>
+        {carried(
+          "skills",
+          t("personality.pickSkills"),
+          t("personality.noSkills"),
+          skillRows
+        )}
+        {carried(
+          "rules",
+          t("personality.pickRules"),
+          t("personality.noRules"),
+          ruleRows
+        )}
         <section className="flex flex-col gap-2">
           <h2 className="text-[13px] font-medium text-foreground">
             {t("personality.words")}
@@ -284,13 +346,6 @@ export default function PersonalityPage() {
             </p>
           )}
         </section>
-        {skills.isError && (
-          // A failed read is never "carries nothing".
-          <ResourceRowError
-            message={t("skills.failed")}
-            onRetry={skills.refetch}
-          />
-        )}
         <FactsGrid facts={facts} columns={2} />
         {parts && parts.unknown.length > 0 && (
           <p className="text-[12px] text-foreground/65">
@@ -300,12 +355,25 @@ export default function PersonalityPage() {
       </div>
     ),
     rail: (
-      <UsedBy
-        agents={usage.data?.agents ?? []}
-        steps={usage.data?.playbookSteps ?? []}
-        failed={usage.isError}
-        onRetry={() => void usage.refetch()}
-      />
+      <div className="flex flex-col gap-5">
+        <UsedBy
+          agents={usage.data?.agents ?? []}
+          steps={usage.data?.playbookSteps ?? []}
+          failed={usage.isError}
+          onRetry={() => void usage.refetch()}
+        />
+        <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/80">
+          <Lock className="h-3.5 w-3.5 text-foreground/55" aria-hidden />
+          {t("personality.lock")}
+          <Link
+            href={navHref("whoCan")}
+            className="inline-flex items-center gap-0.5 rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            {t("personality.roles")}
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+          </Link>
+        </p>
+      </div>
     ),
     advanced: { ids: [{ label: t("id.loadsBy"), value: p.slug }], raw: p },
   });
@@ -314,6 +382,13 @@ export default function PersonalityPage() {
       {page}
       {dialog === "edit" && (
         <PersonalityForm personality={p} onClose={() => setDialog(null)} />
+      )}
+      {adding && (
+        <PersonalityForm
+          personality={p}
+          only={adding}
+          onClose={() => setAdding(null)}
+        />
       )}
       <ConfirmModal
         isOpen={dialog === "archive"}
@@ -332,7 +407,7 @@ export default function PersonalityPage() {
 }
 
 /**
- * The rail: the agents that hold it (its default ones marked) and the
+ * The rail: the agents that hold it (● default, ○ can also be) and the
  * playbook steps that name it, each a door to its own page. A section with
  * nothing is omitted; a failed read says so with Retry, never "nobody".
  */
@@ -364,6 +439,7 @@ function UsedBy({
   onRetry: () => void;
 }) {
   const t = useT(KNOWHOW_CATALOGS);
+  const tv = objectViewsT();
   const router = useRouter();
   if (failed)
     return (
@@ -390,13 +466,25 @@ function UsedBy({
                     <AgentMark name={name} size="sm" ai={Boolean(a.synapAi)} />
                   }
                   primary={name}
-                  // Only the default is marked: taking it on is the usual case.
+                  // An agent that connects is sent its default at start.
                   secondary={
-                    !a.isDefault
-                      ? undefined
-                      : a.delivery === "connects"
-                        ? `${t("personality.default")} · ${t(a.personalityTooLong ? "mark.tooLong" : "reaches.sentAtStart")}`
-                        : t("personality.default")
+                    a.isDefault && a.delivery === "connects"
+                      ? t(
+                          a.personalityTooLong
+                            ? "mark.tooLong"
+                            : "reaches.sentAtStart"
+                        )
+                      : undefined
+                  }
+                  marks={
+                    <HoldMark
+                      hold={a.isDefault ? "default" : "also"}
+                      word={
+                        a.isDefault
+                          ? t("personality.default")
+                          : tv("agent.pers.canAlso")
+                      }
+                    />
                   }
                   onSelect={() => router.push(agentHref(a.agentUserId))}
                 />

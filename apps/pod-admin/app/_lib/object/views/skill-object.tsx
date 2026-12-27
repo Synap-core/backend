@@ -400,7 +400,7 @@ export function SkillObject({
         ...(knowhow === "skill"
           ? { rail: <SkillRail skill={skill} /> }
           : knowhow === "rule"
-            ? { rail: <RuleRail skillId={skill.id} /> }
+            ? { rail: <RuleRail skill={skill} /> }
             : {}),
         advanced: {
           ids: [

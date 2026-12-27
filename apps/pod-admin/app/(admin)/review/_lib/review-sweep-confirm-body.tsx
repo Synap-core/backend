@@ -40,8 +40,6 @@ export function SweepConfirmBody({
       t("sweep.confirm.publishes", { n: confirm.publishes }),
     confirm.deploys > 0 && t("sweep.confirm.deploys", { n: confirm.deploys }),
     confirm.ships > 0 && t("sweep.confirm.ships", { n: confirm.ships }),
-    confirm.irreversible > 0 &&
-      t("sweep.confirm.irreversible", { n: confirm.irreversible }),
     confirm.highRisk > 0 &&
       t("sweep.confirm.highRisk", { n: confirm.highRisk }),
   ].filter((line): line is string => typeof line === "string");
@@ -72,11 +70,30 @@ export function SweepConfirmBody({
           ))}
         </ul>
       )}
+      {confirm.irreversible > 0 && (
+        <div data-sweep-irreversible="">
+          <p className="font-medium text-foreground">
+            {t("sweep.confirm.irreversible", { n: confirm.irreversible })}
+          </p>
+          <ul className="mt-1 flex max-h-40 list-disc flex-col gap-0.5 overflow-y-auto pl-4">
+            {confirm.irreversibleTitles.map((title, i) => (
+              <li key={`${i}-${title}`} className="break-words">
+                {title}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {hasRelease && <p>{t("sweep.confirm.recordsOnly")}</p>}
       <p>{t("sweep.confirm.each")}</p>
       {confirm.stays > 0 && (
         <p data-sweep-stays="">
           {t("sweep.confirm.stays", { n: confirm.stays })}
+        </p>
+      )}
+      {confirm.unread > 0 && (
+        <p data-sweep-unread="">
+          {t("sweep.confirm.unread", { n: confirm.unread })}
         </p>
       )}
     </div>
