@@ -2,12 +2,17 @@
  * Preferences Router - User preferences management
  */
 
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { safeCodeHostReturnTo } from "@synap-core/types/service-marks";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { userPreferences } from "@synap/database/schema";
+import {
+  parseRecipe,
+  type PageRecipe,
+} from "@synap-core/markdown-core/made-page";
 import {
   ReviewPreferencesSchema,
   UpdatePreferencesInputSchema,
@@ -144,6 +149,56 @@ const includeDocuments = z.boolean().optional();
 const DocumentPagePreferencesSchema = z.object({
   width: z.number().int().min(480).max(4096).nullable(),
 });
+
+/** A recipe the person kept from the Page panel ("Save as my template"). */
+interface SavedPageTemplate {
+  id: string;
+  name: string;
+  recipe: PageRecipe;
+}
+
+const PAGE_TEMPLATES_MAX = 24;
+
+/** The kept templates; one whose recipe no longer reads is left out. */
+function pageTemplatesOf(uiPreferences: unknown): SavedPageTemplate[] {
+  const raw = (uiPreferences as { pageTemplates?: unknown } | null | undefined)
+    ?.pageTemplates;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((row: Partial<SavedPageTemplate> | null) => {
+    const parsed = parseRecipe(row?.recipe);
+    return parsed.ok &&
+      typeof row?.id === "string" &&
+      typeof row.name === "string"
+      ? [{ id: row.id, name: row.name, recipe: parsed.recipe }]
+      : [];
+  });
+}
+
+/** Read the person's kept templates, edit them, save them: one row lock. */
+async function editPageTemplates(
+  db: Context["db"],
+  userId: string,
+  edit: (templates: SavedPageTemplate[]) => SavedPageTemplate[]
+): Promise<{ templates: SavedPageTemplate[] }> {
+  return db.transaction(async (tx) => {
+    await tx.insert(userPreferences).values({ userId }).onConflictDoNothing();
+    const [row] = await tx
+      .select({ ui: userPreferences.uiPreferences })
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, userId))
+      .for("update");
+    const templates = edit(pageTemplatesOf(row?.ui));
+    const nextUi = {
+      ...((row?.ui as Record<string, unknown> | undefined) ?? {}),
+      pageTemplates: templates,
+    };
+    await tx
+      .update(userPreferences)
+      .set({ uiPreferences: nextUi, updatedAt: new Date() })
+      .where(eq(userPreferences.userId, userId));
+    return { templates };
+  });
+}
 
 /**
  * A code-host refusal as a TRPCError that keeps its code: `reasonCode` is the
@@ -832,6 +887,59 @@ export const preferencesRouter = router({
         });
       return { documentPage: input };
     }),
+
+  /**
+   * The person's own page templates (`uiPreferences.pageTemplates`): a name
+   * on a recipe, offered in the Page panel beside the built-in ones. Theirs
+   * only, never shared.
+   */
+  pageTemplates: protectedProcedure.query(async ({ ctx }) => {
+    const row = await ctx.db.query.userPreferences.findFirst({
+      where: eq(userPreferences.userId, ctx.userId),
+      columns: { uiPreferences: true },
+    });
+    return { templates: pageTemplatesOf(row?.uiPreferences) };
+  }),
+
+  /** Keep a recipe under a name; the same name in the same type replaces it. */
+  savePageTemplate: protectedProcedure
+    .input(
+      z.object({
+        name: z.string().trim().min(1).max(60),
+        type: z.string(),
+        template: z.string(),
+        settings: z
+          .record(z.string(), z.union([z.string(), z.boolean()]))
+          .optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const parsed = parseRecipe(input);
+      if (!parsed.ok) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
+      }
+      const { recipe } = parsed;
+      return editPageTemplates(ctx.db, ctx.userId, (templates) => {
+        const others = templates.filter(
+          (t) => t.name !== input.name || t.recipe.type !== recipe.type
+        );
+        if (others.length >= PAGE_TEMPLATES_MAX) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: `You can keep up to ${PAGE_TEMPLATES_MAX} templates. Remove one first.`,
+          });
+        }
+        return [...others, { id: randomUUID(), name: input.name, recipe }];
+      });
+    }),
+
+  removePageTemplate: protectedProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .mutation(({ ctx, input }) =>
+      editPageTemplates(ctx.db, ctx.userId, (templates) =>
+        templates.filter((t) => t.id !== input.id)
+      )
+    ),
 
   /**
    * Which console the caller is shown (founder, 15 Dec 2026, managed pods

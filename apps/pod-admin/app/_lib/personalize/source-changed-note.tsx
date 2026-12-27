@@ -15,11 +15,11 @@ import { Button, addToast } from "@heroui/react";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
-import { MAKE_PAGE_CATALOGS } from "./copy";
+import { PERSONALIZE_CATALOGS } from "./copy";
 import { useMakePage } from "./use-make-page";
 
 export function SourceChangedNote({ pageId }: { pageId: string }) {
-  const t = useT(MAKE_PAGE_CATALOGS);
+  const t = useT(PERSONALIZE_CATALOGS);
   const locale = useConsoleLocale();
   const read = trpc.documents.pageSource.useQuery(
     { documentId: pageId },
@@ -71,7 +71,7 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
               make.mutate(
                 {
                   documentId: info.madeFrom!.documentId,
-                  look: info.madeFrom!.look,
+                  ...info.madeFrom!.recipe,
                 },
                 {
                   onSuccess: () =>
@@ -87,7 +87,7 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
           </Button>
           {make.isError && (
             <span role="alert" className="text-danger">
-              {t("sheet.failed")}
+              {t("failed.line")}
             </span>
           )}
         </>

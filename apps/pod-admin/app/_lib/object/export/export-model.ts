@@ -109,14 +109,48 @@ const ENGINE_REASON: Readonly<
   unread: "download.pdf.unchecked",
 };
 
+/** What only a text document offers beside the PDF. */
+const TEXT_ITEMS: DownloadItem[] = [
+  {
+    key: "markdown",
+    label: "download.markdown",
+    description: "download.markdown.desc",
+    disabled: false,
+  },
+  {
+    key: "print",
+    label: "download.print",
+    description: "download.print.desc",
+    disabled: false,
+  },
+];
+
+/** Why a made page has no PDF here: a frame cannot print it instead. */
+function madePageReason(
+  engine: PdfEngineRead,
+  keep: PdfKeepRead
+): ExportCopyKey | null {
+  if (keep === "read_only") return "download.page.readOnly";
+  if (engine === "off") return "download.page.off";
+  return engine === "down" || engine === "unread" || keep === "unread"
+    ? "download.page.down"
+    : null;
+}
+
 export function downloadState(input: {
   document: ExportDocumentRead;
+  /** A page made from a document: the pod's PDF is the one copy it offers. */
+  madePage?: boolean;
   engine: PdfEngineRead;
   running: boolean;
   /** Absent until read (the engine's own state says "checking" meanwhile). */
   keep?: PdfKeepRead;
 }): DownloadState {
-  const body = bodyReason(input.document);
+  const page =
+    input.madePage === true && exportableBody(input.document) === "page";
+  const body = page
+    ? madePageReason(input.engine, input.keep)
+    : bodyReason(input.document);
   // The browser instead of the pod, and why: a reader who may not add to the
   // space first (true whatever the engine says), then the engine, then a
   // keep check that failed.
@@ -147,21 +181,13 @@ export function downloadState(input: {
       {
         key: "pdf",
         label: "download.pdf",
-        description: pdfOff ?? pdfPrint ?? "download.pdf.pod",
+        description:
+          pdfOff ??
+          pdfPrint ??
+          (page ? "download.page.pod" : "download.pdf.pod"),
         disabled: pdfOff !== null,
       },
-      {
-        key: "markdown",
-        label: "download.markdown",
-        description: "download.markdown.desc",
-        disabled: false,
-      },
-      {
-        key: "print",
-        label: "download.print",
-        description: "download.print.desc",
-        disabled: false,
-      },
+      ...(page ? [] : TEXT_ITEMS),
     ],
   };
 }

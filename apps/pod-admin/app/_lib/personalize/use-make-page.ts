@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The ONE mutation behind every "Make a page" door (the sheet, the page's
+ * The ONE mutation behind every "Make a page" door (the Page panel, the page's
  * "Regenerate"): `documents.makePage`, then the reads it moves again.
  */
 

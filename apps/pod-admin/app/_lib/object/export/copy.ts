@@ -104,6 +104,13 @@ export const en = {
   "download.pdf.keepUnchecked":
     "Couldn’t check whether a PDF can be kept with this document, so this opens a print view, where your browser can save it as a PDF.",
   "download.pdf.running": "Making the PDF. It can take up to 3 minutes.",
+  "download.page.pod":
+    "Makes a PDF and keeps it with this page, for anyone who can read it.",
+  "download.page.off": "PDFs aren’t made here, so this page has no PDF.",
+  "download.page.down":
+    "A PDF of this page can’t be made right now. Try again in a few minutes.",
+  "download.page.readOnly":
+    "You can read this page but can’t add to the space it’s kept in, so no PDF can be made.",
   "download.markdown": "Markdown (.md)",
   "download.markdown.desc": "The document’s text, as a file on this computer.",
   "download.markdown.failed": "The Markdown copy couldn’t be made.",
@@ -269,6 +276,14 @@ export const fr: Catalog<typeof en> = {
     "Impossible de vérifier si un PDF peut être gardé avec ce document : une vue d’impression s’ouvre, où votre navigateur peut l’enregistrer en PDF.",
   "download.pdf.running":
     "Création du PDF en cours. Cela peut prendre jusqu’à 3 minutes.",
+  "download.page.pod":
+    "Crée un PDF et le conserve avec cette page, pour toute personne qui peut la lire.",
+  "download.page.off":
+    "Les PDF ne sont pas créés ici : cette page n’a donc pas de PDF.",
+  "download.page.down":
+    "Impossible de créer un PDF de cette page pour le moment. Réessayez dans quelques minutes.",
+  "download.page.readOnly":
+    "Vous pouvez lire cette page mais pas ajouter à l’espace où elle est conservée : aucun PDF ne peut être créé.",
   "download.markdown": "Markdown (.md)",
   "download.markdown.desc":
     "Le texte du document, en fichier sur cet ordinateur.",

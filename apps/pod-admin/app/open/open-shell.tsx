@@ -20,6 +20,7 @@ import type { ObjectFrame } from "../_lib/object/views/object-frame";
 import { labelForOpenType } from "./open-params";
 import { openT } from "./copy";
 import type { PersonSubject } from "../_lib/object/share/person-section";
+import type { ShareState } from "../_lib/object/share/share-menu";
 import { OpenReader, type ReaderModes } from "./open-reader";
 import { PageReader } from "./open-page";
 import type { ReaderLayout } from "./reader-model";
@@ -58,6 +59,7 @@ export function OpenObject({
   modes,
   shareDocumentId,
   shareSubject,
+  shareDoor,
   ...props
 }: ObjectPageProps & {
   width?: ReceiverWidth;
@@ -68,6 +70,8 @@ export function OpenObject({
   shareDocumentId?: string | null;
   /** The view Share can invite a person to read; reader only. */
   shareSubject?: PersonSubject | null;
+  /** What takes Share's place in the bar (`OpenReader`); reader only. */
+  shareDoor?: (share: ShareState) => ReactNode;
 }) {
   if (reader) {
     return (
@@ -79,6 +83,7 @@ export function OpenObject({
         modes={modes}
         shareDocumentId={shareDocumentId}
         shareSubject={shareSubject}
+        shareDoor={shareDoor}
       >
         {props.children}
       </OpenReader>

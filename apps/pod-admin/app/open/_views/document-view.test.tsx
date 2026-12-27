@@ -221,34 +221,49 @@ describe("/open/document: the header", () => {
     }
   });
 
-  it("the bar holds ONE Share button, where Copy link and Export were (founder, 11 Dec 2026)", () => {
+  it("a text document's bar holds ONE Page button, where Share and Make a page were (founder, 26 Dec 2026)", () => {
     answer = doc("Just a note.", false);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
     const bar = out.slice(0, out.indexOf("</header>"));
-    expect(bar.match(/>Share<\/button>/g)).toHaveLength(1);
-    expect(bar).not.toContain("Copy link");
-    expect(bar).not.toMatch(/>Export</);
-    // The body carries no second Share or Export either.
-    expect(out.match(/>Share<\/button>/g)).toHaveLength(1);
-    expect(out).not.toMatch(/>Export</);
+    expect(bar.match(/>Page<\/button>/g)).toHaveLength(1);
+    // Nor anywhere else on the page.
+    expect(out.match(/>Page<\/button>/g)).toHaveLength(1);
+    expect(out).not.toMatch(/>(Share|Make a page|Copy link|Export)</);
   });
 
-  it("a living document's bar keeps ONE status chip: Share adds none", () => {
+  it("an empty text document keeps its card, with the same one Page button", () => {
+    answer = doc("", false);
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(out.match(/>Page<\/button>/g)).toHaveLength(1);
+    expect(out).not.toContain(">Share</button>");
+  });
+
+  it("a stored page has nothing to make: Share, and no Page button", () => {
+    answer = {
+      ...doc("<p>x</p>", false),
+      document: { ...doc("<p>x</p>", false).document, type: "html" },
+    } as never;
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(out.match(/>Share<\/button>/g)).toHaveLength(1);
+    expect(out).not.toContain(">Page</button>");
+  });
+
+  it("a living document's bar keeps ONE status chip: Page adds none", () => {
     answer = doc(LIVING, false);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
     const bar = out.slice(0, out.indexOf("</header>"));
     expect(bar.match(/font-medium tabular/g)).toHaveLength(1);
     expect(bar).toContain(">Live<");
-    expect(bar).toContain(">Share</button>");
+    expect(bar).toContain(">Page</button>");
   });
 
-  it("the bar speaks French: Partager", () => {
+  it("the bar speaks French: Page", () => {
     setAmbientCatalogLocale("fr");
     try {
       answer = doc("Just a note.", false);
       const out = renderToStaticMarkup(<DocumentView id="d1" />);
       const bar = out.slice(0, out.indexOf("</header>"));
-      expect(bar).toContain(">Partager</button>");
+      expect(bar).toContain(">Page</button>");
     } finally {
       setAmbientCatalogLocale("en");
     }

@@ -95,8 +95,8 @@ import {
   useDrawsCell,
 } from "../../_lib/object/content/rendered-object";
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
-import { MakePageDoor } from "../../_lib/make-page/make-page-door";
-import { SourceChangedNote } from "../../_lib/make-page/source-changed-note";
+import { PageDoor, PageMenu } from "../../_lib/personalize/page-door";
+import { SourceChangedNote } from "../../_lib/personalize/source-changed-note";
 import { TimeDoor } from "../../_lib/object/time/time-panel";
 import { ReleaseBadge } from "../../_lib/object/time/release-badge";
 import { useCanRelease } from "../../_lib/object/time/use-document-versions";
@@ -269,6 +269,18 @@ export function DocumentView({
           setMode(key === "source" ? "source" : "read"),
       }
     : null;
+  // A text document as it is now is made into a page and shared through ONE
+  // button, Page; anything else (a stored page, a file, a past version) has
+  // nothing to make and keeps Share.
+  const pageDoor =
+    !media && !past && (doc.type === "markdown" || doc.type === "text")
+      ? {
+          documentId: id,
+          title,
+          workspaceId: workspaceId ?? null,
+          spaceName: spaceName ?? null,
+        }
+      : null;
   // The body bare: no section, no "Content" row, no Full size or Page /
   // Source inside it (they are the page's: its fill and its bar's switch).
   const readBody = (
@@ -285,8 +297,14 @@ export function DocumentView({
       width={openWidth({ header: { kind: "document" } })}
       reader={reader}
       modes={modes}
-      // Share: the reader's bar draws it (Copy link, Download a copy).
+      // Share: the reader's bar draws it (Copy link, Download a copy), or
+      // the Page button in its place.
       shareDocumentId={id}
+      shareDoor={
+        pageDoor
+          ? (share) => <PageDoor {...pageDoor} share={share} />
+          : undefined
+      }
       header={{
         kind: "document",
         title,
@@ -299,8 +317,8 @@ export function DocumentView({
         // The renderer drawing a text document, and the door to pick
         // another or the reader (absent when nothing can draw it here),
         // with "Change look…" (the Look picker: the look saved for
-        // everyone), then Share (in the card; the reader's bar draws its own: one
-        // Share either way), then the Time door: its requests, versions and
+        // everyone), then Page or Share (in the card; the reader's bar draws its own: one
+        // either way), then the Time door: its requests, versions and
         // comments beside.
         secondaryActions: (
           <>
@@ -312,12 +330,12 @@ export function DocumentView({
                 readBody={readBody}
               />
             )}
-            {!media &&
-              !past &&
-              (doc.type === "markdown" || doc.type === "text") && (
-                <MakePageDoor documentId={id} title={title} />
-              )}
-            {!reader && <ShareMenu documentId={id} />}
+            {!reader &&
+              (pageDoor ? (
+                <PageMenu {...pageDoor} />
+              ) : (
+                <ShareMenu documentId={id} />
+              ))}
             <ReleaseBadge documentId={id} />
             <TimeDoor documentId={id} />
           </>
@@ -357,7 +375,7 @@ export function DocumentView({
       ) : (
         <InlineDocumentEditProvider value={inlineEdit}>
           {/* A page made from a document says where it came from, and when
-              the document moved on (slice 1 of "Make a page"). */}
+              the document moved on (`_lib/personalize`). */}
           {doc.type === "html" && (
             <div className="px-3 py-1.5">
               <SourceChangedNote pageId={id} />

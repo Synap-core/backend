@@ -30891,6 +30891,27 @@ export interface DocumentExportStatus {
 	 */
 	keep: "ok" | "read_only" | "unread";
 }
+/** A recipe the person kept from the Page panel ("Save as my template"). */
+export interface SavedPageTemplate {
+	id: string;
+	name: string;
+	recipe: PageRecipe;
+}
+export type PageTemplate = "blank" | "report" | "update" | "onepager" | "pitch" | "status" | "recap" | "memo" | "brief";
+export type PageSettings = Readonly<Record<string, string | boolean>>;
+export interface PageRecipe {
+	type: "page" | "slides" | "pdf";
+	template: PageTemplate;
+	/** Every setting of the type, in its declared order. */
+	settings: PageSettings;
+}
+/** What the document says about itself, that a template may show. */
+export interface PageVariables {
+	/** Who wrote the document; null when nobody can be named. */
+	owner: string | null;
+	/** When the document last changed (ISO); null when unknown. */
+	date: string | null;
+}
 export interface MakePageResult {
 	pageId: string;
 	/** "created" = a new page; "regenerated" = a new version of the page made before. */
@@ -57300,7 +57321,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		makePage: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId: string;
-				look: "page" | "report" | "slides";
+				settings?: Record<string, string | boolean> | undefined;
+				template: string;
+				type: string;
 			};
 			meta: object;
 			output: MakePageResult;
@@ -57318,7 +57341,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changed: boolean;
 				madeFrom: {
 					documentId: string;
-					look: "page" | "report" | "slides";
+					recipe: PageRecipe;
 					revision: number;
 				};
 				source: {
@@ -57327,6 +57350,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					title: string;
 				} | null;
 			};
+		}>;
+		pageVariables: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: PageVariables;
 		}>;
 		restoreVersion: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -73570,6 +73600,34 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					[x: string]: string;
 				};
 				success: boolean;
+			};
+		}>;
+		pageTemplates: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				templates: SavedPageTemplate[];
+			};
+		}>;
+		savePageTemplate: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				name: string;
+				settings?: Record<string, string | boolean> | undefined;
+				template: string;
+				type: string;
+			};
+			meta: object;
+			output: {
+				templates: SavedPageTemplate[];
+			};
+		}>;
+		removePageTemplate: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+			};
+			meta: object;
+			output: {
+				templates: SavedPageTemplate[];
 			};
 		}>;
 		updateDocumentPage: import("@trpc/server").TRPCMutationProcedure<{

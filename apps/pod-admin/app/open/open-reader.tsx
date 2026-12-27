@@ -16,7 +16,8 @@
  *         Right: Share (founder, 11 Dec 2026: ONE button, its popover says
  *         who the link reaches and copies it, and for a document holds
  *         Download a copy: `ShareMenuView` over one `WithShare`), the page's own doors ("Open in
- *         app"), and ⋯. The title is never a door: the mark is.
+ *         app"), and ⋯. A text document has the Page button in Share's
+ *         place (`shareDoor`), at every width: it is the page's next move. The title is never a door: the mark is.
  *   ⋯     what the card showed around the content: its sentence, its facts,
  *         who is signed in and on which pod, and Advanced. Below `sm` it also
  *         holds Share and the doors, which leave the bar to the title.
@@ -31,6 +32,7 @@
  * (React Aria).
  */
 
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
 import { MoreHorizontal } from "lucide-react";
@@ -86,6 +88,8 @@ type OpenReaderProps = Pick<
   shareDocumentId?: string | null;
   /** The view a person can be invited to read (Share with a person). */
   shareSubject?: PersonSubject | null;
+  /** The bar's one door to sharing, in Share's place (a document's Page button). */
+  shareDoor?: (share: ShareState) => ReactNode;
 };
 
 export function OpenReader(props: OpenReaderProps) {
@@ -109,6 +113,7 @@ function ReaderFrame({
   advanced,
   modes,
   shareDocumentId,
+  shareDoor,
   share: shareState,
   children,
 }: OpenReaderProps & { share: ShareState }) {
@@ -132,7 +137,7 @@ function ReaderFrame({
       className="shrink-0"
     />
   ) : null;
-  const share = (
+  const share = shareDoor ? null : (
     <ShareMenuView
       link={currentShareLink(null)}
       audience={shareDocumentId ? "document" : "page"}
@@ -212,6 +217,7 @@ function ReaderFrame({
           {share}
           {doors}
         </div>
+        {shareDoor?.(shareState)}
         <Popover placement="bottom-end">
           <PopoverTrigger>
             <Button

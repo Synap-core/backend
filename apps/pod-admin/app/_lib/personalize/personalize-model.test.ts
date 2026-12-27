@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import { catalogProblems } from "@synap-core/types/i18n";
+import {
+  PAGE_TYPES,
+  defaultRecipe,
+  settingsOf,
+  templatesOf,
+} from "../object/content/made-page";
+import { PERSONALIZE_CATALOGS, en } from "./copy";
+import {
+  PANEL_START,
+  currentRecipe,
+  madeAsShown,
+  myTemplateShown,
+  panelMove,
+  whoSees,
+  type PanelMove,
+  type PanelState,
+} from "./personalize-model";
+import { optionKey, settingKey } from "./words";
+
+const run = (moves: PanelMove[], from: PanelState = PANEL_START) =>
+  moves.reduce(panelMove, from);
+
+describe("the recipe on screen", () => {
+  it("each type keeps its own while another is looked at", () => {
+    const s = run([
+      { do: "template", template: "update" },
+      { do: "setting", key: "width", value: "wide" },
+      { do: "type", type: "slides" },
+      { do: "template", template: "recap" },
+      { do: "type", type: "page" },
+    ]);
+    expect(currentRecipe(s)).toMatchObject({
+      type: "page",
+      template: "update",
+      settings: { width: "wide" },
+    });
+    expect(s.recipes.slides.template).toBe("recap");
+    expect(s.recipes.pdf).toEqual(defaultRecipe("pdf"));
+  });
+
+  it("one of the person's own templates brings its whole recipe, type included", () => {
+    const recipe = {
+      ...defaultRecipe("pdf"),
+      template: "memo" as const,
+    };
+    expect(currentRecipe(run([{ do: "recipe", recipe }]))).toEqual(recipe);
+  });
+});
+
+describe("making", () => {
+  const recipe = currentRecipe(PANEL_START);
+
+  it("leads where it was asked to: saved, or on to Share", () => {
+    for (const then of ["made", "share"] as const) {
+      const s = run([
+        { do: "make", then },
+        { do: "madeIt", pageId: "p1", recipe },
+      ]);
+      expect(s.step).toBe(then);
+      expect(madeAsShown(s)?.pageId).toBe("p1");
+    }
+  });
+
+  it("a failure keeps the page made before, and where the retry leads", () => {
+    const s = run([
+      { do: "make", then: "made" },
+      { do: "madeIt", pageId: "p1", recipe },
+      { do: "make", then: "share" },
+      { do: "failed" },
+    ]);
+    expect(s).toMatchObject({ step: "failed", then: "share" });
+    expect(s.made?.pageId).toBe("p1");
+  });
+
+  it("a setting moved after it was made: what is on screen is not made", () => {
+    const made = run([
+      { do: "make", then: "made" },
+      { do: "madeIt", pageId: "p1", recipe },
+    ]);
+    const moved = run([{ do: "setting", key: "cover", value: false }], made);
+    expect(madeAsShown(moved)).toBeNull();
+    // Moved back: it is the page made before again.
+    expect(
+      madeAsShown(run([{ do: "setting", key: "cover", value: true }], moved))
+        ?.pageId
+    ).toBe("p1");
+    expect(madeAsShown(run([{ do: "type", type: "pdf" }], made))).toBeNull();
+  });
+});
+
+describe("the person's own templates", () => {
+  it("one is chosen only while the screen shows exactly its recipe", () => {
+    const mine = [{ id: "a", name: "A", recipe: defaultRecipe("slides") }];
+    expect(myTemplateShown(mine, defaultRecipe("slides"))?.id).toBe("a");
+    expect(myTemplateShown(mine, defaultRecipe("page"))).toBeNull();
+  });
+});
+
+describe("who can see it now", () => {
+  const see = (
+    publicCopy: Parameters<typeof whoSees>[0]["publicCopy"],
+    over: Partial<Parameters<typeof whoSees>[0]> = {}
+  ) => whoSees({ exists: true, inSpace: true, publicCopy, ...over });
+
+  it("nobody, before it is made", () => {
+    expect(see(null, { exists: false }).audience).toBe("nobody");
+  });
+
+  it("anyone, while a public copy is live, even while Stop is asked", () => {
+    expect(see("live").audience).toBe("anyone");
+    expect(see("confirmStop").audience).toBe("anyone");
+  });
+
+  it("the space, or the person alone; sure only once the pod said so", () => {
+    expect(see("off")).toEqual({ audience: "space", sure: true });
+    expect(see("policyOff", { inSpace: false })).toEqual({
+      audience: "owner",
+      sure: true,
+    });
+    for (const unknown of ["checking", "unread", "notAllowed"] as const) {
+      expect(see(unknown).sure, unknown).toBe(false);
+    }
+    expect(see(null).sure).toBe(false);
+  });
+});
+
+describe("words", () => {
+  it("the French catalog holds every English key and parses", () => {
+    expect(catalogProblems(PERSONALIZE_CATALOGS)).toEqual([]);
+  });
+
+  it("every template, setting and option has words", () => {
+    const missing = PAGE_TYPES.flatMap((type) => [
+      ...templatesOf(type).map((template) => `template.${template}`),
+      ...settingsOf(type).flatMap((field) => [
+        settingKey(field),
+        ...(field.type === "enum"
+          ? field.options.map((option) => optionKey(field, option))
+          : []),
+      ]),
+    ]).filter((key) => !(key in en));
+    expect(missing).toEqual([]);
+  });
+});

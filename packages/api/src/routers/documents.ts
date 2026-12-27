@@ -53,9 +53,10 @@ import { isAgentCaller } from "../services/library/agent-door.js";
 import {
   isSourceChanged,
   makePageFromDocument,
+  pageVariables,
   readMadeFrom,
 } from "../services/make-page/make-page.js";
-import { PAGE_LOOKS } from "@synap-core/types/documents";
+import { parseRecipe } from "@synap-core/markdown-core/made-page";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { requireUserId } from "../utils/user-scoped.js";
@@ -437,11 +438,11 @@ export const documentsRouter = router({
     }),
 
   /**
-   * MAKE A PAGE FROM A DOCUMENT (slice 1): a plain template fill of the
-   * document's text into one of three looks, written through the ONE html
-   * page door as a page that remembers its source (`metadata.madeFrom`).
-   * Again for the same document and look = a NEW VERSION of that page, the
-   * old one kept in its history. A person's write: it applies. An agent is
+   * MAKE A PAGE FROM A DOCUMENT: a plain template fill of the document's text
+   * by a recipe (a type, a template, its settings), written through the ONE
+   * html page door as a page that remembers its source (`metadata.madeFrom`).
+   * Again for the same document, type and template = a NEW VERSION of that
+   * page, the old one kept in its history. A person's write: it applies. An agent is
    * refused here (`isAgentCaller`): it writes pages through the Hub door,
    * where a write is a proposal.
    */
@@ -449,7 +450,12 @@ export const documentsRouter = router({
     .input(
       z.object({
         documentId: z.string().uuid(),
-        look: z.enum(PAGE_LOOKS),
+        type: z.string(),
+        template: z.string(),
+        /** A setting left out takes its default; an unknown one is refused. */
+        settings: z
+          .record(z.string(), z.union([z.string(), z.boolean()]))
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -466,6 +472,10 @@ export const documentsRouter = router({
         });
       }
       const userId = requireUserId(ctx.userId);
+      const parsed = parseRecipe(input);
+      if (!parsed.ok) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
+      }
       const source = await loadReadableDocument(userId, input.documentId);
       // The page lands where its document lives; writing there is checked on
       // that space, never on a request-supplied id.
@@ -488,12 +498,25 @@ export const documentsRouter = router({
           title: source.title,
           workspaceId: source.workspaceId,
           contentRevision: source.contentRevision,
+          variables: await pageVariables(source),
         },
         markdown: readableMarkdown(body.content),
-        look: input.look,
+        recipe: parsed.recipe,
       });
       return result;
     }),
+
+  /**
+   * The document's own facts a made page may show (`{{owner}}`, `{{date}}`),
+   * as `makePage` reads them: the panel's preview draws with the same ones.
+   */
+  pageVariables: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .query(async ({ ctx, input }) =>
+      pageVariables(
+        await loadReadableDocument(requireUserId(ctx.userId), input.documentId)
+      )
+    ),
 
   /**
    * Where a made page came from: its source document (when the caller may
@@ -526,7 +549,7 @@ export const documentsRouter = router({
         madeFrom: {
           documentId: madeFrom.documentId,
           revision: madeFrom.revision,
-          look: madeFrom.look,
+          recipe: madeFrom.recipe,
         },
         source,
         changed: source
