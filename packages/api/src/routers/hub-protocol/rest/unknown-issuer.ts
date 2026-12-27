@@ -200,12 +200,12 @@ export async function requestTrustForUnknownIssuer(input: {
   }
 
   const derivedDisplayName = new URL(issuerUrl).hostname;
-  const audience = await pendingIssuerAudience(issuerUrl);
+  const told = await pendingIssuerAudience(issuerUrl);
   // The row and its typed fact, beside the per-admin notices (see
   // notification-event-map.ts), commit together. Attributed to the first admin:
   // no single person acts when an issuer asks to be trusted. Once per issuer:
   // the next request for the same URL finds the row and never reaches this.
-  const firstAdmin = audience?.admins[0];
+  const firstAdmin = told?.admins[0];
   const { issuer, owed } = await db.transaction(async (tx) => {
     const row = await new TrustedIssuerService(
       tx as unknown as typeof db
@@ -226,12 +226,12 @@ export async function requestTrustForUnknownIssuer(input: {
     return { issuer: row, owed: fact };
   });
   if (owed) await dispatchOwed(owed);
-  if (audience) {
+  if (told) {
     await notifyAdminsOfPendingIssuer(
       issuer,
       issuerUrl,
       derivedDisplayName,
-      audience
+      told
     );
   }
   logger.warn(
