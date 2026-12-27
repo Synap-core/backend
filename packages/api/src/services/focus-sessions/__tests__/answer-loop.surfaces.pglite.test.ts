@@ -211,7 +211,7 @@ describe("an answer is visible to agents that read", () => {
       join(__dirname, "../../../routers/channels/send-message.ts"),
       "utf8"
     );
-    const guard = src.indexOf("if (!input.ephemeral && !ctx.agentUserId) {");
+    const guard = src.indexOf("if (!input.ephemeral && !ctx.agentUserId");
     const call = src.indexOf("await recordOwnerRoomReply({", guard);
     expect(guard).toBeGreaterThan(-1);
     expect(call).toBeGreaterThan(guard);

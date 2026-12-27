@@ -1,0 +1,463 @@
+"use client";
+
+/**
+ * The success step of "Add a source" (pod document 3cf15254): ONE connected
+ * source, so the reader sees what it now gives them and can go on. The same
+ * step for every account a person connects.
+ *
+ * States, one at a time, each from what the pod PROVED (`successViewOf`):
+ *   arriving   the account read is not back yet: a waiting ring, no check;
+ *   success    the account reads connected: the ring closes, the check draws,
+ *              the account's name, what it switched on, GitHub's repositories;
+ *   needsYes   connected, its install waits on a yes: review it;
+ *   failed     the read failed, or no such account: say so, with a way on.
+ *
+ * Reads that exist today: `connectors.providers` (through the connect hook),
+ * `connectors.sources` (the account's own name), `capabilities.registry.sections`
+ * (the verbs the tool brings, and which ask first), `preferences.codeHostConnections`
+ * (GitHub's installations and repositories). A read that fails is an error row
+ * with a retry, never an empty list.
+ *
+ * Motion is the named tokens (`globals.css`, `.cs-*`); reduced motion shows
+ * the final frame.
+ */
+
+import { Button } from "@heroui/react";
+import { Check, Lock } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import { trpc } from "../../../../../lib/trpc";
+import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
+import { useT } from "../../../../../lib/i18n/locale-provider";
+import { ResourceRowError } from "../../../components/resource-row";
+import { useProviderConnect } from "../../../../_lib/connect/provider-connect";
+import { isCodeHostProvider } from "../../../../_lib/connect/provider-connect-model";
+import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
+import { capRows, flowHref } from "./add-source-model";
+import {
+  accountLineOf,
+  ARRIVING_SLOW_MS,
+  githubFacts,
+  successViewOf,
+  verbsOf,
+  type SuccessView,
+} from "./connect-success-model";
+
+/** Verbs drawn before "Show all N". */
+export const VERB_CAP = 4;
+
+type MarkState = "arriving" | "success" | "needsYes" | "failed";
+
+/** The ring and its glyph. Colour is the host's status tokens, via currentColor. */
+function SuccessMark({ state }: { state: MarkState }) {
+  const tone =
+    state === "success"
+      ? "text-status-healthy"
+      : state === "needsYes"
+        ? "text-status-stale"
+        : state === "failed"
+          ? "text-status-down"
+          : "text-foreground/45";
+  return (
+    <span
+      className={`cs-mark shrink-0 ${tone}`}
+      data-success-mark={state}
+      aria-hidden
+    >
+      <svg viewBox="0 0 48 48" width="56" height="56" fill="none">
+        {state === "success" && (
+          <circle className="cs-halo" cx="24" cy="24" r="22" />
+        )}
+        <circle
+          className="cs-ring"
+          cx="24"
+          cy="24"
+          r="21"
+          pathLength="1"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+        {state === "success" && (
+          <path
+            className="cs-glyph"
+            d="M15 25l6.5 6.5L33 17.5"
+            pathLength="1"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+        {state === "needsYes" && (
+          <path
+            className="cs-glyph"
+            d="M24 14v13M24 33.5v.5"
+            pathLength="1"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+          />
+        )}
+        {state === "failed" && (
+          <path
+            className="cs-glyph"
+            d="M17.5 17.5l13 13M30.5 17.5l-13 13"
+            pathLength="1"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+          />
+        )}
+      </svg>
+    </span>
+  );
+}
+
+/** The mark of a verb that files a review first: readable, host tokens only. */
+function AsksFirst() {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  return (
+    <span
+      data-asks-first=""
+      className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.08] px-1.5 py-0.5 type-meta font-medium text-foreground"
+    >
+      <Lock className="h-3 w-3" aria-hidden />
+      {t("success.asksFirst")}
+    </span>
+  );
+}
+
+/**
+ * Where the setup offers go (a later lane draws `connectors.setupOffers`
+ * here: up to three rows, each a switch, the primary button becoming
+ * "Turn on N"). Nothing is drawn until that read exists: a section with
+ * nothing to offer is omitted, never an empty shell.
+ */
+function SetupOffersSlot(_props: { service: string }): ReactNode {
+  return null;
+}
+
+function SwitchedOn({ service }: { service: string }) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const [all, setAll] = useState(false);
+  const read = trpc.capabilities.registry.sections.useQuery(undefined, {
+    retry: false,
+    staleTime: 60_000,
+  });
+  useEffect(() => {
+    if (read.error) redirectToLoginIfUnauthorized(read.error);
+  }, [read.error]);
+  if (read.isError) {
+    return (
+      <ResourceRowError
+        message={t("success.verbsFailed")}
+        retrying={read.isFetching}
+        onRetry={() => void read.refetch()}
+      />
+    );
+  }
+  if (read.isLoading || !read.data) return null;
+  const verbs = verbsOf(read.data.integrations, service);
+  // Nothing the tool declares: the section is omitted (a fact, not a failure).
+  if (verbs.length === 0) return null;
+  const { shown, hidden } = capRows(verbs, all, VERB_CAP);
+  return (
+    <section
+      data-switched-on={verbs.length}
+      aria-labelledby="cs-can"
+      className="cs-rise flex flex-col gap-2"
+    >
+      <h2 id="cs-can" className="type-caption font-medium text-foreground">
+        {t("success.can")}
+      </h2>
+      <ul className="flex flex-col gap-1.5">
+        {shown.map((v) => (
+          <li
+            key={v.id}
+            className="flex flex-wrap items-center gap-2 type-body text-foreground"
+          >
+            <Check
+              className="h-3.5 w-3.5 shrink-0 text-status-healthy"
+              aria-hidden
+            />
+            <span>{v.label}</span>
+            {v.asksFirst && <AsksFirst />}
+          </li>
+        ))}
+      </ul>
+      {(hidden > 0 || all) && verbs.length > VERB_CAP && (
+        <div>
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            onPress={() => setAll((a) => !a)}
+          >
+            {all ? t("grid.showFewer") : t("grid.showAll", { n: verbs.length })}
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** GitHub's own facts: the account it was verified as, and what it covers. */
+function GithubLine() {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const read = trpc.preferences.codeHostConnections.useQuery(undefined, {
+    retry: false,
+    staleTime: 0,
+  });
+  useEffect(() => {
+    if (read.error) redirectToLoginIfUnauthorized(read.error);
+  }, [read.error]);
+  if (read.isError) {
+    return (
+      <ResourceRowError
+        compact
+        message={t("success.githubFailed")}
+        retrying={read.isFetching}
+        onRetry={() => void read.refetch()}
+      />
+    );
+  }
+  if (!read.data) return null;
+  const facts = githubFacts(read.data.connections);
+  const repos =
+    facts.repositories.kind === "counted"
+      ? facts.repositories.plus
+        ? t("success.github.repos.plus", { n: facts.repositories.count })
+        : facts.repositories.count === 1
+          ? t("success.github.repos.one")
+          : t("success.github.repos.many", { n: facts.repositories.count })
+      : facts.repositories.kind === "unreadable"
+        ? t("success.github.repos.unreadable")
+        : null;
+  const parts = [facts.logins.join(", ") || null, repos].filter(
+    (p): p is string => Boolean(p)
+  );
+  if (parts.length === 0) return null;
+  return (
+    <p className="type-caption text-foreground/75" data-github-facts="">
+      {parts.join(" · ")}
+    </p>
+  );
+}
+
+/** The account's own name, from the Sources list. */
+function AccountLine({ service }: { service: string }) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const read = trpc.connectors.sources.useQuery(
+    { whose: "mine" },
+    { retry: false, staleTime: 0 }
+  );
+  useEffect(() => {
+    if (read.error) redirectToLoginIfUnauthorized(read.error);
+  }, [read.error]);
+  if (read.isError) {
+    return (
+      <ResourceRowError
+        compact
+        message={t("success.accountFailed")}
+        retrying={read.isFetching}
+        onRetry={() => void read.refetch()}
+      />
+    );
+  }
+  if (!read.data) return null;
+  const line = accountLineOf(read.data.services, service);
+  if (!line) return null;
+  return (
+    <p className="type-caption text-foreground/75" data-account-line="">
+      {line.kind === "one" ? line.label : t("success.accounts", { n: line.n })}
+    </p>
+  );
+}
+
+export function ConnectSuccess({
+  service,
+  name,
+  add,
+  href,
+  head,
+  comesIn,
+}: {
+  service: string;
+  name: string;
+  add?: boolean;
+  /** The source's own page: where Done and Skip land. */
+  href: string;
+  /** The step's header, drawn with the title this state gives it. */
+  head: (title: string) => ReactNode;
+  /** What comes in (the service's declared intakes), when it declares any. */
+  comesIn?: ReactNode;
+}) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const router = useRouter();
+  const connect = useProviderConnect(service);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const id = setTimeout(() => setSlow(true), ARRIVING_SLOW_MS);
+    return () => clearTimeout(id);
+  }, []);
+  const view: SuccessView = successViewOf(connect?.view ?? null, slow);
+  const codeHost = isCodeHostProvider(service);
+  const title =
+    view.state === "arriving"
+      ? t("success.checking", { service: name })
+      : view.state === "success"
+        ? t(add ? "done.titleAnother" : "done.title", { service: name })
+        : view.state === "needsYes"
+          ? t("success.needsYes", { service: name })
+          : t("success.failed", { service: name });
+  return (
+    <>
+      <div className="flex items-start gap-4" data-success={view.state}>
+        <SuccessMark state={view.state} />
+        <div className="flex min-w-0 flex-col gap-1">
+          {head(title)}
+          {view.state === "success" && (
+            <>
+              <AccountLine service={service} />
+              {codeHost && <GithubLine />}
+            </>
+          )}
+        </div>
+      </div>
+      {/* Announced once, when the proof arrives (a screen reader hears it). */}
+      <p role="status" aria-live="polite" className="sr-only">
+        {view.state === "success"
+          ? t("success.announce", { service: name })
+          : ""}
+      </p>
+
+      {view.state === "arriving" && (
+        <>
+          {view.slow && (
+            <p
+              className="type-caption text-foreground/75"
+              data-arriving-slow=""
+            >
+              {t("success.slow")}
+            </p>
+          )}
+          <div>
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              onPress={() => router.push(href)}
+            >
+              {t("success.skip")}
+            </Button>
+          </div>
+        </>
+      )}
+
+      {view.state === "success" && (
+        <>
+          {comesIn}
+          <SwitchedOn service={service} />
+          <SetupOffersSlot service={service} />
+          <div className="flex items-center gap-2">
+            <Button
+              color="primary"
+              radius="md"
+              className="min-h-11"
+              onPress={() => router.push(href)}
+            >
+              {t("done.button")}
+            </Button>
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              onPress={() => router.push(flowHref({ step: "grid" }))}
+            >
+              {t("success.another")}
+            </Button>
+          </div>
+        </>
+      )}
+
+      {view.state === "needsYes" && (
+        <>
+          <p className="type-body text-foreground">
+            {t("success.needsYesWhy", { service: name })}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              color="primary"
+              radius="md"
+              className="min-h-11"
+              onPress={() =>
+                router.push(`/proposal/${encodeURIComponent(view.proposalId)}`)
+              }
+            >
+              {t("success.review")}
+            </Button>
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              onPress={() => router.push(href)}
+            >
+              {t("success.skip")}
+            </Button>
+          </div>
+        </>
+      )}
+
+      {view.state === "failed" && view.why === "readFailed" && connect && (
+        <>
+          <ResourceRowError
+            message={t("success.failed.readFailed", { service: name })}
+            onRetry={connect.retry}
+          />
+          <div>
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              onPress={() => router.push(href)}
+            >
+              {t("success.skip")}
+            </Button>
+          </div>
+        </>
+      )}
+
+      {view.state === "failed" && view.why === "notConnected" && (
+        <>
+          <p className="type-body text-foreground" role="alert">
+            {t("success.failed.notConnected", { service: name })}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              color="primary"
+              radius="md"
+              className="min-h-11"
+              onPress={() =>
+                router.push(flowHref({ step: "service", service, add }))
+              }
+            >
+              {t("success.tryAgain")}
+            </Button>
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              onPress={() => router.push(flowHref({ step: "grid" }))}
+            >
+              {t("back")}
+            </Button>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+/** The mark alone, for a step that has its own body (a feed's first read). */
+export { SuccessMark };
