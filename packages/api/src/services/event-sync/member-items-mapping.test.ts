@@ -78,7 +78,7 @@ describe("read.items on a kept record", () => {
     [
       "a member with no kind",
       members({ record: { id: "id", title: "name" } }),
-      "record.kind",
+      '"record","kind"',
     ],
     [
       "a link type that is not a slug",

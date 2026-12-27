@@ -93,6 +93,13 @@ vi.mock("./sync-state-store.js", async (importOriginal) => {
       return { state: { ...h.state[key.kind] } };
     }),
     readToolKindStates: vi.fn(async () => new Map()),
+    // The run state of each kind, from the stand-in store (a stand-in tool id is not a uuid).
+    readConnectionSync: vi.fn(
+      async () =>
+        new Map(
+          Object.entries(h.state).map(([kind, state]) => [kind, { state }])
+        )
+    ),
     patchKindState: vi.fn(
       async (key: { kind: string }, patch: Record<string, unknown>) => {
         h.state[key.kind] = {

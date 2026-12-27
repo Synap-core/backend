@@ -17,7 +17,7 @@
  */
 
 import { drizzleSql, getDb } from "@synap/database";
-import { entities, relations } from "@synap/database/schema";
+import { relations } from "@synap/database/schema";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import { entityLensWhere } from "../../access/entity-read-floor.js";
 import { rowsOf } from "../../utils/execute-rows.js";

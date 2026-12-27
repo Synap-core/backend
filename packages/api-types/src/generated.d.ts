@@ -77851,6 +77851,27 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 			};
 		}>;
+		members: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				entityId: string;
+				limit?: number | undefined;
+				offset?: number | undefined;
+				type?: string | undefined;
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				members: {
+					entityId: string;
+					kind: string;
+					position: number | null;
+					relationId: string;
+					title: string;
+				}[];
+				total: number;
+				types: string[];
+			};
+		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				id?: string | undefined;
