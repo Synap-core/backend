@@ -254,6 +254,8 @@ export {
 
 // Export utilities for webhook handling
 export { syncUserFromKratos } from "./utils/kratos-sync.js";
+export { recordServerFault } from "./services/server-faults/record.js";
+export { describeFault } from "./services/server-faults/describe-fault.js";
 
 // Proof of presence (W3 slice 3): Kratos' settings guard asks these before a
 // passkey change by a person who already holds a proof factor.

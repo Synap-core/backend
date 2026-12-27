@@ -31,7 +31,8 @@ import {
  *   - `logEvent(` (an events row written beside the write) and its wrappers
  *     in `lib/event-helpers.ts` (`EntityEvents.created(`, `ViewEvents.…(`);
  *   - an events row appended or inserted with no fan-out guarantee:
- *     `<event…>.append(` (`eventRepository`, `eventRepo`, …),
+ *     `<…event…>.append(` (`eventRepository`, `sharedEventRepository`,
+ *     `new EventRepository(sql)`, …),
  *     `.insert(events)`, `createSynapEvent(`.
  * New features must not add one. This test counts them per file in non-test
  * source (every `.ts` under `apps/` and `packages/`, tests, fixtures and
@@ -72,8 +73,12 @@ const FORMS: ReadonlyArray<[string, RegExp]> = [
     "eventHelpers",
     /\b(?:Workspace|WorkspaceMember|View|UserPreferences|Entity|Relation)Events\s*\.\s*\w+\s*\(/g,
   ],
-  // `emitted-types-catalogued`'s `[eE]vent\w*.append(` door: any repository.
-  ["event.append", /\b[eE]vent\w*\s*\.\s*append\s*\(/g],
+  // Any repository, whatever its variable is called, or built on the spot
+  // (`new EventRepository(sql).append(`).
+  [
+    "event.append",
+    /(?:\b\w*[eE]vent\w*|\bnew\s+EventRepository\s*\([^()]*\))\s*\.\s*append\s*\(/g,
+  ],
   ["insert(events)", /\.insert\(\s*events\s*\)/g],
   ["createSynapEvent", /\bcreateSynapEvent\s*\(/g],
 ];
@@ -174,6 +179,9 @@ describe("old-style emits only go down (owe the fact instead)", () => {
         "await this.eventRepository.append(event);",
         "await eventRepository .append(event);",
         "await ctx.eventRepo.append(event);",
+        "await sharedEventRepository.append(event);",
+        "await new EventRepository(sql).append({ id });",
+        "formData.append('x', y);",
         "await recordDomainMutation({ subjectType: 'entity' });",
         "export async function recordDomainMutation(p) {}",
         "await fanOutSideEffects(payload, skip);",
@@ -193,7 +201,7 @@ describe("old-style emits only go down (owe the fact instead)", () => {
       fanOutSideEffects: 1,
       logEvent: 1,
       eventHelpers: 2,
-      "event.append": 3,
+      "event.append": 5,
       "insert(events)": 1,
       createSynapEvent: 1,
     });
