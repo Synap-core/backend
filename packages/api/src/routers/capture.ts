@@ -5748,14 +5748,9 @@ const captureBaseRouter = router({
       );
 
       if (created.length > 0) {
-        // Hydration welcome — Gap 3 of onboarding: Orchestrator posts a short
-        // proactive summary in the user's personal channel after they finish
-        // the import review. Handled async by the hydration-summary-post worker
-        // (delayed ~6s so /home renders first).
-        //
-        // Aggregate per-profile + per-source counts and new-property counts
-        // from the input + created arrays so the worker can render a
-        // specific, human-tuned message without hitting the DB.
+        // The counts the import's summary is written from: `hydration.imported`
+        // (owed below) carries them, and the built-in rule that hears it posts
+        // the summary in the person's chat (`welcome-import-effect.ts`).
         const entitiesByProfile: Record<string, number> = {};
         for (const c of created) {
           entitiesByProfile[c.profileSlug] =

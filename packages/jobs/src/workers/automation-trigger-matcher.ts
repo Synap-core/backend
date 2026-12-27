@@ -764,10 +764,10 @@ export function matchTriggerSpecificFilters(
 
   // ── entity_facet trigger (Kind + Facets, Wave 1B/1C) ────────────────────
   // Mirrors the relation_change branch above. TWO verb vocabularies reach
-  // this branch: the facet API doors emit semantic actions
-  // ("entity_facet.attach" / ".update" / ".detach" — routers/entities.ts
-  // emitFacetSideEffects) while FacetRepository's BaseRepository events use
-  // generic verbs ("entity_facet.create.completed" etc.). Both map below.
+  // this branch: the facet API doors name semantic actions
+  // ("entity_facet.attach" / ".update" / ".detach" — api
+  // routers/entities/helpers.ts) while FacetRepository's BaseRepository events
+  // use generic verbs ("entity_facet.create.completed" etc.). Both map below.
   if (eventType.startsWith("entity_facet.")) {
     // Filter by the attached role-profile.
     if (
