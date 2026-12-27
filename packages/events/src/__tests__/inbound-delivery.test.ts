@@ -277,6 +277,22 @@ describe("dispatchInboundDelivery", () => {
       ]);
     });
 
+    // Revert `inboundFailureText` to `err.message` and the body is on the row.
+    it("a failed query leaves its database code on the row, never its parameters", async () => {
+      registerInboundSourceHandler(CODE_HOST_EVENTS_SOURCE, async () => {
+        throw new Error(
+          'Failed query: insert into "messages" values ($1)\nparams: a private message',
+          { cause: { code: "23505" } }
+        );
+      });
+      h.rows.set("row-c", codeHostRow());
+      expect(await dispatchInboundDelivery("row-c")).toBe(false);
+      expect(h.settled[0]).toMatchObject({
+        complete: false,
+        error: "database query failed (23505)",
+      });
+    });
+
     it("a source with no handler in this process stays owed", async () => {
       h.rows.set(
         "row-x",

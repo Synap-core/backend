@@ -81,7 +81,27 @@ const recordInboundDelivery = vi.fn((..._args: unknown[]) =>
     ? Promise.reject(storeResult)
     : Promise.resolve(storeResult)
 );
-const dispatchInboundDelivery = vi.fn().mockResolvedValue(true);
+/** The acts the router registered, by door. */
+const doorActs = new Map<
+  string,
+  (row: Record<string, unknown>) => Promise<string | void>
+>();
+/** How the last act run from a stored row ended: its note, or its throw. */
+let lastAct: { note?: string; error?: unknown } | null = null;
+// As the real dispatcher: a provider door's act runs on what was STORED.
+const dispatchInboundDelivery = vi.fn(async (id: unknown) => {
+  const stored = recordInboundDelivery.mock.calls.at(-1)?.[1] as
+    Record<string, unknown> | undefined;
+  const act = doorActs.get(String(stored?.source));
+  if (!act) return true;
+  try {
+    lastAct = { note: (await act({ ...stored, id })) ?? undefined };
+    return true;
+  } catch (error) {
+    lastAct = { error };
+    return false;
+  }
+});
 
 // Mailgun: resolveIdentity + recordInboundMessage are driven per-test.
 let identityResolution: {
@@ -103,6 +123,15 @@ const recordInboundMessageMock = vi.fn((..._args: unknown[]) =>
     messageRowId: "msg-row-1",
   })
 );
+/** The email's stored message, as the files' step reads it. */
+let landedMessage: {
+  id: string;
+  channelId: string;
+  metadata: Record<string, unknown> | null;
+} | null = null;
+/** The object storage an email's files wait in, by key. */
+const objects = new Map<string, Buffer>();
+let uploadFails = false;
 const holdMailgunAttachmentsMock = vi.fn((..._args: unknown[]) =>
   Promise.resolve({ held: 1, failed: 0 })
 );
@@ -146,6 +175,7 @@ vi.mock("@synap/database", async (importOriginal) => ({
       entities: { findMany: () => Promise.resolve([]) },
       messagingAccounts: { findFirst: () => Promise.resolve(null) },
       workspaces: { findFirst: () => Promise.resolve(null) },
+      messages: { findFirst: () => Promise.resolve(landedMessage) },
     },
     update: () => chainable(undefined),
   },
@@ -165,10 +195,31 @@ vi.mock("@synap/database", async (importOriginal) => ({
 }));
 
 vi.mock("@synap/events", () => ({
-  dispatchInboundDelivery: (...args: unknown[]) =>
-    dispatchInboundDelivery(...args),
+  dispatchInboundDelivery: (id: unknown) => dispatchInboundDelivery(id),
+  registerInboundSourceHandler: (
+    source: string,
+    act: (row: Record<string, unknown>) => Promise<string | void>
+  ) => doorActs.set(source, act),
+  inboundFailureText: (err: unknown) => String(err),
 }));
 
+vi.mock("@synap/storage", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  storage: {
+    upload: async (key: string, bytes: Buffer) => {
+      if (uploadFails) throw new Error("storage down");
+      objects.set(key, bytes);
+    },
+    downloadBuffer: async (key: string) => {
+      const bytes = objects.get(key);
+      if (!bytes) throw new Error(`no object ${key}`);
+      return bytes;
+    },
+    delete: async (key: string) => {
+      objects.delete(key);
+    },
+  },
+}));
 vi.mock("@synap/jobs", () => ({
   getBoss: () => ({ send: (...args: unknown[]) => sendJob(...args) }),
 }));
@@ -186,6 +237,9 @@ vi.mock("@synap/jobs/workers/webhook-worker.js", () => ({
 
 vi.mock("../connectors/index.js", () => ({
   getMessagingConnector: () => Promise.resolve(messagingConnector),
+}));
+vi.mock("../services/capabilities/pod-owner.js", () => ({
+  resolvePodOwnerUserId: async () => "pod-owner",
 }));
 vi.mock("../services/messaging-account-service.js", () => ({
   MessagingAccountService: {},
@@ -243,7 +297,9 @@ vi.mock("../services/calcom/booking-graph.js", async (importOriginal) => ({
   bookingGraphFor: (...args: unknown[]) => bookingGraphForMock(...args),
 }));
 
-const { webhooksInboundRouter } = await import("./webhooks-inbound.js");
+const { webhooksInboundRouter, registerInboundWebhookHandlers } =
+  await import("./webhooks-inbound.js");
+registerInboundWebhookHandlers();
 const { calBookingIdempotencyKey } =
   await import("../services/calcom/booking-graph.js");
 
@@ -592,6 +648,10 @@ async function postFireflies(
 describe("fireflies inbound webhook", () => {
   beforeEach(() => {
     sendJob.mockClear();
+    recordInboundDelivery.mockClear();
+    dispatchInboundDelivery.mockClear();
+    storeResult = { id: "row-1", duplicate: false };
+    lastAct = null;
     vaultSecret = null;
     // Token-only config (no signing secret) by default — the :token authorizes.
     toolRow = {
@@ -611,17 +671,25 @@ describe("fireflies inbound webhook", () => {
     };
   });
 
-  it("answers 503, not 200 queued, when the job could not be enqueued", async () => {
+  it("a queue that is down leaves the stored delivery owed; one that could not be stored is a 500", async () => {
     sendJob.mockRejectedValueOnce(new Error("pg-boss down"));
-    const res = await postFireflies(FF_TOKEN, firefliesBody());
-    expect(res.status).toBe(503);
-    expect(await res.json()).not.toMatchObject({ queued: true });
+    expect((await postFireflies(FF_TOKEN, firefliesBody())).status).toBe(200);
+    expect(storedDelivery()).toMatchObject({
+      source: "fireflies",
+      deliveryId: `tool-ff:${MEETING_ID}`,
+    });
+    expect(String(lastAct?.error)).toContain("pg-boss down");
+
+    sendJob.mockClear();
+    storeResult = new Error("db down");
+    expect((await postFireflies(FF_TOKEN, firefliesBody())).status).toBe(500);
+    expect(sendJob).not.toHaveBeenCalled();
   });
 
   it("enqueues a fetch-then-ingest job on Transcription complete", async () => {
     const res = await postFireflies(FF_TOKEN, firefliesBody());
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ received: true, queued: true });
+    expect(await res.json()).toEqual({ received: true });
     expect(sendJob).toHaveBeenCalledTimes(1);
     const [queue, data] = sendJob.mock.calls[0] as [
       string,
@@ -711,6 +779,7 @@ describe("fireflies inbound webhook", () => {
       "x-hub-signature": "sha256=deadbeef",
     });
     expect(badRes.status).toBe(401);
+    expect(recordInboundDelivery).toHaveBeenCalledTimes(1);
     expect(sendJob).not.toHaveBeenCalled();
   });
 });
@@ -768,6 +837,13 @@ describe("mailgun inbound webhook", () => {
   beforeEach(() => {
     recordInboundMessageMock.mockClear();
     holdMailgunAttachmentsMock.mockClear();
+    recordInboundDelivery.mockClear();
+    dispatchInboundDelivery.mockClear();
+    storeResult = { id: "row-1", duplicate: false };
+    lastAct = null;
+    landedMessage = { id: "msg-row-1", channelId: "chan-1", metadata: null };
+    objects.clear();
+    uploadFails = false;
     vaultSecret = MG_SIGNING_KEY;
     identityResolution = { match: null, entity: null };
     toolRow = {
@@ -791,7 +867,15 @@ describe("mailgun inbound webhook", () => {
   it("accepts a valid signature and lands the message via recordInboundMessage", async () => {
     const res = await postMailgun(MG_TOKEN, mailgunForm());
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ received: true, deduped: false });
+    expect(await res.json()).toEqual({ received: true });
+    expect(storedDelivery()).toMatchObject({
+      source: "mailgun",
+      userId: OWNER_ID,
+      workspaceId: WS_ID,
+      payload: { toolId: "tool-mg", messageId: "<abc123@mail.gmail.com>" },
+    });
+    // The provider's nonce and signature are not kept.
+    expect(JSON.stringify(storedDelivery())).not.toContain("nonce-abc");
     expect(recordInboundMessageMock).toHaveBeenCalledTimes(1);
     const arg = recordInboundMessageMock.mock.calls[0][0] as {
       provider: string;
@@ -978,18 +1062,74 @@ describe("mailgun inbound webhook", () => {
     expect(holdMailgunAttachmentsMock).not.toHaveBeenCalled();
   });
 
-  it("a duplicate delivery (not recorded) holds nothing twice", async () => {
-    recordInboundMessageMock.mockResolvedValueOnce({
+  const withFile = () => {
+    const form = mailgunForm();
+    form.set("attachment-1", new File(["x"], "a.txt", { type: "text/plain" }));
+    return form;
+  };
+
+  it("a retry whose message already landed still holds the files, and holds them once", async () => {
+    recordInboundMessageMock.mockResolvedValue({
       channelId: "chan-1",
       contextObjectId: null,
       inboundHash: "hash-1",
       recorded: false,
     } as never);
-    const form = mailgunForm();
-    form.set("attachment-1", new File(["x"], "a.txt", { type: "text/plain" }));
-    const res = await postMailgun(MG_TOKEN, form);
-    expect(res.status).toBe(200);
-    expect(holdMailgunAttachmentsMock).not.toHaveBeenCalled();
+    try {
+      // The earlier try recorded the message and ended before its files.
+      expect((await postMailgun(MG_TOKEN, withFile())).status).toBe(200);
+      expect(holdMailgunAttachmentsMock).toHaveBeenCalledTimes(1);
+      expect(objects.size).toBe(0);
+
+      // Their fate is on the message: nothing is held again.
+      landedMessage!.metadata = { attachments: [{ name: "a.txt" }] };
+      await postMailgun(MG_TOKEN, withFile());
+      expect(holdMailgunAttachmentsMock).toHaveBeenCalledTimes(1);
+      expect(objects.size).toBe(0);
+    } finally {
+      recordInboundMessageMock.mockReset();
+      recordInboundMessageMock.mockImplementation(() =>
+        Promise.resolve({
+          channelId: "chan-1",
+          contextObjectId: null,
+          inboundHash: "hash-1",
+          recorded: true,
+          messageRowId: "msg-row-1",
+        })
+      );
+    }
+  });
+
+  it("an act that fails keeps the files for its retry", async () => {
+    recordInboundMessageMock.mockRejectedValueOnce(new Error("db down"));
+    expect((await postMailgun(MG_TOKEN, withFile())).status).toBe(200);
+    expect(String(lastAct?.error)).toContain("db down");
+    expect([...objects.values()].map(String)).toEqual(["x"]);
+    // Read back from the stored row, as the sweeper does.
+    await dispatchInboundDelivery("row-1");
+    expect(holdMailgunAttachmentsMock).toHaveBeenCalledTimes(1);
+    expect(objects.size).toBe(0);
+  });
+
+  it("an email that could not be stored is a 500, records nothing and leaves no file behind", async () => {
+    storeResult = new Error("db down");
+    expect((await postMailgun(MG_TOKEN, withFile())).status).toBe(500);
+    expect(objects.size).toBe(0);
+
+    storeResult = { id: "row-1", duplicate: false };
+    uploadFails = true;
+    recordInboundDelivery.mockClear();
+    expect((await postMailgun(MG_TOKEN, withFile())).status).toBe(500);
+    expect(recordInboundDelivery).not.toHaveBeenCalled();
+    expect(recordInboundMessageMock).not.toHaveBeenCalled();
+  });
+
+  it("a duplicate delivery acts once and keeps no second copy of the files", async () => {
+    storeResult = { id: "row-1", duplicate: true };
+    const res = await postMailgun(MG_TOKEN, withFile());
+    expect(await res.json()).toEqual({ received: true, deduped: true });
+    expect(recordInboundMessageMock).not.toHaveBeenCalled();
+    expect(objects.size).toBe(0);
   });
 
   it("accepts a body past the 1 MB webhook cap (files ride it) and refuses one past the Mailgun bound", async () => {
@@ -1021,11 +1161,9 @@ describe("mailgun inbound webhook", () => {
 
 // ── cal.com ────────────────────────────────────────────────────────────────
 // Cal.com is the ONE inbound path with no sensor-landing step: unlike the
-// bridges, nothing writes a `messages` row before interpretation, so the
-// proposal is the only record the booking ever arrived. Because the handler
-// sets `markSeen` (telling Cal.com not to retry) as soon as the proposal is
-// FILED — not approved — the raw body must ride along on the proposal, or
-// rejecting it discards the only copy.
+// bridges, nothing writes a `messages` row before interpretation. The stored
+// delivery is dropped after its retention, so the raw body must ride along on
+// the proposal, or rejecting it discards the only copy.
 const CAL_TOKEN = "cal-token-abc";
 const CAL_SIGNING_KEY = "cal-signing-key";
 
@@ -1048,6 +1186,10 @@ describe("cal.com inbound webhook", () => {
   beforeEach(() => {
     bookingGraphForMock.mockClear();
     resolveVaultSecretMock.mockClear();
+    recordInboundDelivery.mockClear();
+    dispatchInboundDelivery.mockClear();
+    storeResult = { id: "row-1", duplicate: false };
+    lastAct = null;
     submitCaptureGraphMock.mockClear();
     submitCaptureGraphMock.mockResolvedValue({ proposalId: "p-1" });
     stageCaptureSourcesMock.mockReset();
@@ -1136,9 +1278,30 @@ describe("cal.com inbound webhook", () => {
     });
   });
 
-  it("a body whose raw could NOT be kept files nothing and is deferred, never marked handled", async () => {
-    // `markSeen` stops Cal.com retrying — so a booking whose raw was lost must
-    // not be acked as handled; the backfill retries it.
+  it("stores the booking before it files anything; one it could not store is a 500 and files nothing", async () => {
+    const body = JSON.stringify({
+      triggerEvent: "BOOKING_CREATED",
+      payload: { uid: "bk-store" },
+    });
+    expect((await postCalcom(CAL_TOKEN, body)).status).toBe(200);
+    expect(storedDelivery()).toMatchObject({
+      source: "calcom",
+      userId: OWNER_ID,
+      workspaceId: WS_ID,
+      event: "BOOKING_CREATED",
+      payload: { toolId: "tool-cal", body },
+    });
+    expect(recordInboundDelivery.mock.invocationCallOrder[0]).toBeLessThan(
+      submitCaptureGraphMock.mock.invocationCallOrder[0]!
+    );
+
+    submitCaptureGraphMock.mockClear();
+    storeResult = new Error("db down");
+    expect((await postCalcom(CAL_TOKEN, body)).status).toBe(500);
+    expect(submitCaptureGraphMock).not.toHaveBeenCalled();
+  });
+
+  it("a body whose raw could NOT be kept files nothing, and its delivery stays owed", async () => {
     stageCaptureSourcesMock.mockResolvedValueOnce({
       sourceDocumentIds: [],
       attempted: 1,
@@ -1152,7 +1315,7 @@ describe("cal.com inbound webhook", () => {
     const res = await postCalcom(CAL_TOKEN, body);
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ received: true, deferred: true });
+    expect(lastAct?.error).toBeInstanceOf(Error);
     expect(submitCaptureGraphMock).not.toHaveBeenCalled();
   });
 
@@ -1165,6 +1328,7 @@ describe("cal.com inbound webhook", () => {
     const res = await postCalcom(CAL_TOKEN, body, calSign("wrong-key", body));
 
     expect(res.status).toBe(401);
+    expectNothingFired();
     expect(submitCaptureGraphMock).not.toHaveBeenCalled();
   });
 
@@ -1203,31 +1367,6 @@ describe("cal.com inbound webhook", () => {
     );
   });
 
-  it("answers how the booking landed: applied when the policy applied it, proposed when it filed it", async () => {
-    submitCaptureGraphMock.mockResolvedValueOnce({
-      proposalId: "p-applied",
-      applied: true,
-    });
-    const applied = await postCalcom(
-      CAL_TOKEN,
-      JSON.stringify({ triggerEvent: "BOOKING_CREATED", payload: { uid: "a" } })
-    );
-    expect(await applied.json()).toEqual({ received: true, landed: "applied" });
-
-    submitCaptureGraphMock.mockResolvedValueOnce({
-      proposalId: "p-pending",
-      applied: false,
-    });
-    const proposed = await postCalcom(
-      CAL_TOKEN,
-      JSON.stringify({ triggerEvent: "BOOKING_CREATED", payload: { uid: "b" } })
-    );
-    expect(await proposed.json()).toEqual({
-      received: true,
-      landed: "proposed",
-    });
-  });
-
   it("a replay of a handled booking files nothing: no second booking, no second attribution-event", async () => {
     (
       toolRow!.metadata as { calcom: { webhook: { seen: object } } }
@@ -1260,13 +1399,20 @@ describe("cal.com inbound webhook", () => {
   });
 });
 
-describe("messaging inbound webhook: an unhandled event is not a 200", () => {
+describe("messaging inbound webhook: stored once verified, acted on from the row", () => {
+  beforeEach(() => {
+    recordInboundDelivery.mockClear();
+    dispatchInboundDelivery.mockClear();
+    storeResult = { id: "row-1", duplicate: false };
+    lastAct = null;
+  });
   afterEach(() => {
     messagingConnector = null;
   });
 
-  it("answers 500 when the handler fails (Unipile retries), not 200 ok", async () => {
+  it("an event that could not be handled stays owed on its stored row", async () => {
     messagingConnector = {
+      verifyWebhook: async () => true,
       parseWebhook: async () => ({
         type: "account.created",
         accountExternalId: "acc-1",
@@ -1282,13 +1428,20 @@ describe("messaging inbound webhook: an unhandled event is not a 200", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ type: "account.add" }),
     });
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(200);
+    expect(storedDelivery()).toMatchObject({
+      source: "unipile",
+      userId: OWNER_ID,
+      event: "account.add",
+    });
+    expect(String(lastAct?.error)).toContain("unipile unreachable");
   });
 
   it("relation.created (Unipile relation.new) marks the person connected through the reach door", async () => {
     recordAcceptedRelationMock.mockReset();
     recordAcceptedRelationMock.mockResolvedValue("person-1");
     messagingConnector = {
+      verifyWebhook: async () => true,
       parseWebhook: async () => ({
         type: "relation.created",
         accountExternalId: "acc-1",
@@ -1314,10 +1467,11 @@ describe("messaging inbound webhook: an unhandled event is not a 200", () => {
     });
   });
 
-  it("relation.created that cannot be recorded is a 500 (Unipile retries)", async () => {
+  it("relation.created that cannot be recorded stays owed; one that cannot be stored is a 500", async () => {
     recordAcceptedRelationMock.mockReset();
     recordAcceptedRelationMock.mockRejectedValue(new Error("db down"));
     messagingConnector = {
+      verifyWebhook: async () => true,
       parseWebhook: async () => ({
         type: "relation.created",
         accountExternalId: "acc-1",
@@ -1328,21 +1482,65 @@ describe("messaging inbound webhook: an unhandled event is not a 200", () => {
         at: "2026-11-04T07:00:00.000Z",
       }),
     };
-    const res = await app.request("/api/webhooks/messaging", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-    });
-    expect(res.status).toBe(500);
+    const send = () =>
+      app.request("/api/webhooks/messaging", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+    expect((await send()).status).toBe(200);
+    expect(String(lastAct?.error)).toContain("db down");
+
+    recordAcceptedRelationMock.mockClear();
+    storeResult = new Error("db down");
+    expect((await send()).status).toBe(500);
+    expect(recordAcceptedRelationMock).not.toHaveBeenCalled();
   });
 
-  it("still answers 200 to a request that is not a signed event (parseWebhook null)", async () => {
-    messagingConnector = { parseWebhook: async () => null };
+  it("a request Unipile did not sign is a 401 and stores nothing", async () => {
+    messagingConnector = { verifyWebhook: async () => false };
     const res = await app.request("/api/webhooks/messaging", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: "{}",
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
+    expectNothingFired();
+  });
+
+  it("a signed delivery the pod cannot read, or of an account it does not know, is kept and not processed", async () => {
+    messagingConnector = {
+      verifyWebhook: async () => true,
+      parseWebhook: async () => null,
+    };
+    const send = (body: string) =>
+      app.request("/api/webhooks/messaging", { method: "POST", body });
+    expect((await send("not json")).status).toBe(200);
+    expect(storedDelivery()).toMatchObject({
+      userId: "pod-owner",
+      event: null,
+      payload: { body: "not json" },
+    });
+    expect(lastAct?.note).toMatch(/unreadable payload/);
+
+    recordInboundDelivery.mockClear();
+    recordInboundMessageMock.mockClear();
+    messagingConnector = {
+      verifyWebhook: async () => true,
+      parseWebhook: async () => ({
+        type: "message.created",
+        accountExternalId: "acc-gone",
+        provider: "linkedin",
+        threadId: "chat-1",
+        message: {},
+      }),
+    };
+    expect((await send('{"type":"message.new"}')).status).toBe(200);
+    expect(storedDelivery()).toMatchObject({
+      userId: "pod-owner",
+      event: "message.new",
+    });
+    expect(lastAct?.note).toMatch(/no connected account acc-gone/);
+    expect(recordInboundMessageMock).not.toHaveBeenCalled();
   });
 });

@@ -99,6 +99,18 @@ export function registerInboundSubscriptionAct(
 /** The `delivered` key of a typed act that is done (never repeated on a retry). */
 export const INBOUND_TYPED_ACT_KEY = "typed-act";
 
+/**
+ * What a failure says on a row or in a log. A failed query's own message lists
+ * its parameters (the delivery's body among them), so only the database's
+ * reason is kept.
+ */
+export function inboundFailureText(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  if (!err.message.startsWith("Failed query")) return err.message;
+  const cause = err.cause as { code?: string } | undefined;
+  return `database query failed${cause?.code ? ` (${cause.code})` : ""}`;
+}
+
 /** Why a row of a door with its own act was left owed in this process. */
 export function inboundSourceHandlerMissing(source: string): string {
   return `no handler for the ${source} door is registered in this process`;
@@ -115,6 +127,8 @@ export interface StoredInboundDelivery {
   deliveryId: string | null;
   event: string | null;
   payload: unknown;
+  /** Claims so far, this one included: above 1, an earlier try did not end. */
+  attempts?: number;
 }
 
 /**
@@ -196,7 +210,7 @@ export async function dispatchInboundDelivery(id: string): Promise<boolean> {
         try {
           note = (await handler(row)) || null;
         } catch (err) {
-          error = err instanceof Error ? err.message : String(err);
+          error = inboundFailureText(err);
         }
       }
       await settleInboundDelivery(db, id, {
@@ -272,7 +286,10 @@ export async function dispatchInboundDelivery(id: string): Promise<boolean> {
     }
     return complete;
   } catch (err) {
-    logger.warn({ err, inboundDeliveryId: id }, "inbound dispatch failed");
+    logger.warn(
+      { error: inboundFailureText(err), inboundDeliveryId: id },
+      "inbound dispatch failed"
+    );
     return false;
   }
 }

@@ -106,6 +106,7 @@ export {
   registerInboundSourceHandler,
   registerInboundSubscriptionAct,
   inboundSourceHandlerMissing,
+  inboundFailureText,
   type InboundSourceHandler,
   type InboundSubscriptionAct,
   dispatchInboundDelivery,

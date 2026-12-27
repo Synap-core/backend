@@ -11,10 +11,26 @@
 
 import { Hono } from "hono";
 import { z } from "zod";
-import { randomUUID, createHash } from "crypto";
+import { randomUUID } from "crypto";
 import { createLogger } from "@synap-core/core";
 import { safeTokenEqual } from "@synap/auth";
-import { db, eq, and, drizzleSql } from "@synap/database";
+import {
+  db,
+  eq,
+  and,
+  drizzleSql,
+  computeMessageHash,
+  dispatchMessageEvent,
+  oweMessageEvent,
+  persistAssistantReply,
+  recordInboundDelivery,
+} from "@synap/database";
+import {
+  dispatchInboundDelivery,
+  inboundFailureText,
+  registerInboundSourceHandler,
+  type StoredInboundDelivery,
+} from "@synap/events";
 import {
   channelConnections,
   channelLinkTokens,
@@ -56,16 +72,6 @@ setInterval(() => {
     if (entry.resetAt < now) verifyAttempts.delete(ip);
   }
 }, 300_000).unref();
-
-// In-memory dedup cache for inbound messages (keyed by idempotencyKey)
-// TTL: 10 minutes. Prevents double-processing on webhook retries.
-const processedKeys = new Map<string, { reply: string; cachedUntil: number }>();
-setInterval(() => {
-  const now = Date.now();
-  for (const [k, v] of processedKeys) {
-    if (v.cachedUntil < now) processedKeys.delete(k);
-  }
-}, 600_000).unref();
 
 // ---------------------------------------------------------------------------
 // Auth middleware
@@ -199,18 +205,118 @@ const inboundSchema = z.object({
   idempotencyKey: z.string().max(64).optional(),
 });
 
+const storedGatewayMessage = z.object({
+  channel: z.string(),
+  channelUserId: z.string(),
+  message: z.string(),
+  /** The link's own channel; null = the person's thread with the orchestrator. */
+  defaultChannelId: z.string().nullable(),
+});
+type StoredGatewayMessage = z.infer<typeof storedGatewayMessage>;
+
+/** The channel's active session (session-scoped memory), made when it has none. */
+async function activeSessionOf(channelId: string): Promise<string | undefined> {
+  try {
+    const existingSession = await db.query.sessions.findFirst({
+      where: and(
+        eq(sessions.channelId, channelId),
+        eq(sessions.status, SessionStatus.ACTIVE)
+      ),
+      columns: { id: true },
+    });
+
+    if (existingSession) {
+      return existingSession.id;
+    } else {
+      const newSessionId = randomUUID();
+      await db
+        .insert(sessions)
+        .values({
+          id: newSessionId,
+          channelId,
+          status: SessionStatus.ACTIVE,
+        })
+        .onConflictDoNothing();
+      // Re-query to handle race
+      const canonical = await db.query.sessions.findFirst({
+        where: and(
+          eq(sessions.channelId, channelId),
+          eq(sessions.status, SessionStatus.ACTIVE)
+        ),
+        columns: { id: true },
+      });
+      return canonical?.id ?? newSessionId;
+    }
+  } catch (err) {
+    logger.warn(
+      { err, threadId: channelId },
+      "Session creation failed (non-blocking)"
+    );
+  }
+  return undefined;
+}
+
+/**
+ * The act of one stored gateway message: put it in its channel and owe its
+ * `message.received` in the same transaction. The message takes the row's id,
+ * so a second try inserts nothing and owes nothing.
+ */
+async function recordGatewayMessage(row: StoredInboundDelivery): Promise<void> {
+  const sent = storedGatewayMessage.parse(row.payload);
+  let channelId = sent.defaultChannelId;
+  if (!channelId) {
+    const orchestratorId = await getAgentIdBySlug("orchestrator");
+    if (!orchestratorId) throw new Error("Orchestrator agent not found");
+    channelId = (await ensureAgentThread(row.userId, orchestratorId)).id;
+  }
+  const threadId = channelId;
+  const sessionId = await activeSessionOf(threadId);
+  const owed = await db.transaction(async (tx) => {
+    const [inserted] = await tx
+      .insert(messages)
+      .values({
+        id: row.id,
+        channelId: threadId,
+        role: MessageRole.USER,
+        authorType: MessageAuthorType.EXTERNAL,
+        externalSource: sent.channel,
+        content: sent.message,
+        userId: row.userId,
+        previousHash: "",
+        hash: computeMessageHash(row.id, sent.message),
+        ...(sessionId ? { sessionId } : {}),
+        metadata: {
+          externalChannel: sent.channel,
+          externalUserId: sent.channelUserId,
+        } as any,
+      })
+      .onConflictDoNothing()
+      .returning({ id: messages.id });
+    if (!inserted) return null;
+    return oweMessageEvent(tx, {
+      type: "message.received",
+      userId: row.userId,
+      channelId: threadId,
+      messageId: inserted.id,
+      workspaceId: row.workspaceId,
+      data: {
+        authorType: MessageAuthorType.EXTERNAL,
+        externalSource: sent.channel,
+      },
+    });
+  });
+  await dispatchMessageEvent(owed);
+}
+
+/** Registered at boot in every process role: the sweeper retries it too. */
+export function registerChannelGatewayHandler(): void {
+  registerInboundSourceHandler("channel-gateway", recordGatewayMessage);
+}
+
 channelGatewayApp.post("/inbound", async (c) => {
   const parsed = inboundSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "Invalid request body" }, 400);
   const { channel, channelUserId, message, idempotencyKey } = parsed.data;
-
-  // Deduplication: return cached reply on retry
-  if (idempotencyKey) {
-    const cached = processedKeys.get(`${channel}:${idempotencyKey}`);
-    if (cached && cached.cachedUntil > Date.now()) {
-      return c.json({ ok: true, reply: cached.reply, deduplicated: true });
-    }
-  }
 
   // 1. Look up the connection
   const connection = await db.query.channelConnections.findFirst({
@@ -226,14 +332,57 @@ channelGatewayApp.post("/inbound", async (c) => {
 
   const { userId, workspaceId, defaultChannelId } = connection;
 
-  // 2. Resolve channel: use configured default or get/create the user's personal channel
-  let threadId: string = defaultChannelId ?? "";
+  // 2. Store the message before anything acts on it. A gateway that sends the
+  // same key again is recognised by the stored row, across restarts.
+  let stored: { id: string; duplicate: boolean };
+  try {
+    stored = await recordInboundDelivery(db, {
+      source: "channel-gateway",
+      userId,
+      workspaceId,
+      deliveryId: idempotencyKey ? `${channel}:${idempotencyKey}` : null,
+      event: channel,
+      payload: {
+        channel,
+        channelUserId,
+        // Postgres keeps no NUL in jsonb or text.
+        message: message.replaceAll("\u0000", ""),
+        defaultChannelId,
+      } satisfies StoredGatewayMessage,
+    });
+  } catch (err) {
+    logger.error(
+      { error: inboundFailureText(err), channel },
+      "Inbound message could not be stored"
+    );
+    return c.json({ error: "not_saved", message: "Message not saved" }, 500);
+  }
+  await dispatchInboundDelivery(stored.id);
+  const saved = await db.query.messages.findFirst({
+    where: eq(messages.id, stored.id),
+    columns: { channelId: true, sessionId: true, content: true },
+  });
+  if (!saved) {
+    // Stored, not in its channel yet: the retry records it. The same key sent
+    // again then gets its answer.
+    return c.json({ error: "not_saved", message: "Try again shortly" }, 503);
+  }
+  const threadId = saved.channelId;
+  const activeSessionId = saved.sessionId;
 
-  if (!threadId) {
-    const orchestratorId = await getAgentIdBySlug("orchestrator");
-    if (!orchestratorId) throw new Error("Orchestrator agent not found");
-    const defaultAgentChannel = await ensureAgentThread(userId, orchestratorId);
-    threadId = defaultAgentChannel.id;
+  // A message already answered: the same answer, no second AI turn.
+  if (stored.duplicate) {
+    const answered = await db.query.messages.findFirst({
+      where: and(
+        eq(messages.channelId, threadId),
+        eq(messages.role, MessageRole.ASSISTANT),
+        eq(messages.previousHash, computeMessageHash(stored.id, saved.content))
+      ),
+      columns: { content: true },
+    });
+    if (answered) {
+      return c.json({ ok: true, reply: answered.content, deduplicated: true });
+    }
   }
 
   // 3. Resolve intelligence service
@@ -255,72 +404,7 @@ channelGatewayApp.post("/inbound", async (c) => {
     );
   }
 
-  // 4. Get or create active session for this channel (session-scoped memory)
-  let activeSessionId: string | undefined;
-  try {
-    const existingSession = await db.query.sessions.findFirst({
-      where: and(
-        eq(sessions.channelId, threadId),
-        eq(sessions.status, SessionStatus.ACTIVE)
-      ),
-      columns: { id: true },
-    });
-
-    if (existingSession) {
-      activeSessionId = existingSession.id;
-    } else {
-      const newSessionId = randomUUID();
-      await db
-        .insert(sessions)
-        .values({
-          id: newSessionId,
-          channelId: threadId,
-          status: SessionStatus.ACTIVE,
-        })
-        .onConflictDoNothing();
-      // Re-query to handle race
-      const canonical = await db.query.sessions.findFirst({
-        where: and(
-          eq(sessions.channelId, threadId),
-          eq(sessions.status, SessionStatus.ACTIVE)
-        ),
-        columns: { id: true },
-      });
-      activeSessionId = canonical?.id ?? newSessionId;
-    }
-  } catch (err) {
-    logger.warn({ err, threadId }, "Session creation failed (non-blocking)");
-  }
-
-  // 5. Save the user's inbound message to the DB
-  const userMessageId = randomUUID();
-  const userMessageHash = createHash("sha256")
-    .update(`${userMessageId}:${message}`)
-    .digest("hex");
-
-  try {
-    await db.insert(messages).values({
-      id: userMessageId,
-      channelId: threadId,
-      role: MessageRole.USER,
-      authorType: MessageAuthorType.EXTERNAL,
-      externalSource: channel,
-      content: message,
-      userId,
-      previousHash: "",
-      hash: userMessageHash,
-      ...(activeSessionId ? { sessionId: activeSessionId } : {}),
-      metadata: {
-        externalChannel: channel,
-        externalUserId: channelUserId,
-      } as any,
-    });
-  } catch (err) {
-    logger.error({ err, threadId }, "Failed to save inbound message");
-    // Don't fail the request — still try to get AI response
-  }
-
-  // 6. Call IS (non-streaming)
+  // 4. Call IS (non-streaming)
   let aiReply: string;
   try {
     const hubResponse = await resolvedService.client.sendMessage({
@@ -343,29 +427,24 @@ channelGatewayApp.post("/inbound", async (c) => {
     );
   }
 
-  // 7. Save the AI response to the DB
+  // 5. Save the answer, chained to the message it answers.
   try {
-    const assistantMessageId = randomUUID();
-    const assistantHash = createHash("sha256")
-      .update(`${assistantMessageId}:${aiReply}`)
-      .digest("hex");
-
-    await db.insert(messages).values({
-      id: assistantMessageId,
+    await persistAssistantReply({
       channelId: threadId,
-      role: MessageRole.ASSISTANT,
-      authorType: MessageAuthorType.AI_AGENT,
       content: aiReply,
       userId,
-      previousHash: userMessageHash,
-      hash: assistantHash,
-      ...(activeSessionId ? { sessionId: activeSessionId } : {}),
+      userMessageId: stored.id,
+      triggerContent: saved.content,
+      sessionId: activeSessionId,
     });
   } catch (err) {
-    logger.error({ err, threadId }, "Failed to save AI response message");
+    logger.error(
+      { error: inboundFailureText(err), threadId },
+      "Failed to save AI response message"
+    );
   }
 
-  // 8. Update session activity (fire-and-forget)
+  // 6. Update session activity (fire-and-forget)
   if (activeSessionId) {
     db.update(sessions)
       .set({
@@ -374,14 +453,6 @@ channelGatewayApp.post("/inbound", async (c) => {
       })
       .where(eq(sessions.id, activeSessionId))
       .catch(() => {});
-  }
-
-  // Cache for deduplication
-  if (idempotencyKey) {
-    processedKeys.set(`${channel}:${idempotencyKey}`, {
-      reply: aiReply,
-      cachedUntil: Date.now() + 10 * 60_000,
-    });
   }
 
   return c.json({ ok: true, reply: aiReply });
