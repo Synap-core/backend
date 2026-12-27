@@ -376,8 +376,8 @@ describe("setup offers", () => {
     h.reads[OFFERS] = read(
       level([offer({ id: ID1 }), offer({ id: ID2 })]),
       level([
-        offer({ kind: "package", id: undefined, slug: "p1", readOnly: false }),
-        offer({ kind: "package", id: undefined, slug: "p2", readOnly: false }),
+        offer({ kind: "package", id: undefined, slug: "p1", readOnly: false, level: "installable" }),
+        offer({ kind: "package", id: undefined, slug: "p2", readOnly: false, level: "installable" }),
       ])
     );
     open("gmail");
@@ -409,6 +409,7 @@ describe("setup offers", () => {
           slug: "pkg-a",
           name: "Package A",
           readOnly: false,
+          level: "installable",
         }),
       ])
     );
@@ -431,6 +432,32 @@ describe("setup offers", () => {
         },
       },
     ]);
+  });
+
+  it("a catalog offer is asked for as a package by slug (even a catalog automation) and has no writes choice", async () => {
+    h.reads[OFFERS] = read(
+      level([]),
+      level([
+        offer({
+          kind: "automation",
+          id: undefined,
+          slug: "cat-auto",
+          name: "Catalog automation",
+          readOnly: false,
+          level: "installable",
+        }),
+      ])
+    );
+    h.mutations[APPLY] = { results: [{ status: "applied" }] };
+    open("gmail");
+    const row = host.querySelector("[data-offer]")!;
+    expect(row.querySelector("[data-asks-first]")).not.toBeNull();
+    expect(row.querySelector("button[data-asks-first]")).toBeNull();
+    await act(async () => button("Turn on 1")!.click());
+    expect(h.applied[0]!.input).toEqual({
+      provider: "gmail",
+      offers: [{ kind: "package", slug: "cat-auto", writes: "ask_first" }],
+    });
   });
 
   it("a switched-off offer is not sent", async () => {
@@ -460,6 +487,7 @@ describe("setup offers", () => {
           slug: "pkg-a",
           name: "Package A",
           readOnly: false,
+          level: "installable",
         }),
       ])
     );
@@ -512,7 +540,13 @@ describe("setup offers", () => {
     h.reads[OFFERS] = read(
       { ok: false, reason: "boom" },
       level([
-        offer({ kind: "package", id: undefined, slug: "pkg-a", readOnly: false }),
+        offer({
+          kind: "package",
+          id: undefined,
+          slug: "pkg-a",
+          readOnly: false,
+          level: "installable",
+        }),
       ])
     );
     open("gmail");

@@ -48,6 +48,7 @@ import {
 } from "./connect-success-model";
 import {
   applyOffersOf,
+  canChooseWrites,
   isOn,
   OFFER_CAP,
   offersViewOf,
@@ -360,7 +361,7 @@ function OfferItem({ row, offers }: { row: OfferRow; offers: SetupOffers }) {
   const result = offers.results[row.key];
   const noun = resolveObjectNoun(row.kind, locale);
   const caption = row.description ? `${noun} · ${row.description}` : noun;
-  const runsAuto = !row.readOnly && offers.auto.has(row.key);
+  const runsAuto = canChooseWrites(row) && offers.auto.has(row.key);
   return (
     <li
       data-offer={row.key}
@@ -397,11 +398,13 @@ function OfferItem({ row, offers }: { row: OfferRow; offers: SetupOffers }) {
                 label={t("success.offers.makeAsk", { name: row.name })}
                 onPress={() => offers.toggleAuto(row.key)}
               />
-            ) : (
+            ) : canChooseWrites(row) ? (
               <AsksFirst
                 label={t("success.offers.makeAuto", { name: row.name })}
                 onPress={() => offers.toggleAuto(row.key)}
               />
+            ) : (
+              <AsksFirst />
             )}
           </div>
         </>

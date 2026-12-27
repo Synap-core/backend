@@ -26,6 +26,8 @@ export interface OfferLike {
   name: string;
   description?: string | null;
   readOnly: boolean;
+  /** `installable`: a catalog package, not on the pod yet (any catalog kind). */
+  level: "in_pod_off" | "installable";
 }
 
 type Level =
@@ -46,6 +48,8 @@ export interface OfferRow {
   name: string;
   description: string | null;
   readOnly: boolean;
+  /** A catalog package installs; it has no row to stamp a writes choice on. */
+  installable: boolean;
 }
 
 export function offerKey(o: Pick<OfferLike, "kind" | "id" | "slug">): string {
@@ -76,6 +80,7 @@ export function offersViewOf(read: OffersRead): OffersView {
         name: o.name,
         description: o.description?.trim() ? o.description.trim() : null,
         readOnly: o.readOnly,
+        installable: o.level === "installable",
       });
     }
   }
@@ -104,17 +109,28 @@ export interface ApplyOffer {
 }
 
 /**
- * The request for these rows. `writes` goes ONLY with an offer that writes
- * (a read-only one runs by itself, there is nothing to choose); ask first
- * unless the person chose "Runs by itself" for that offer.
+ * Whether the person can choose how an offer's writes run. Not for a catalog
+ * package: its install returns no row to stamp the choice on
+ * (`writesApplied: false`), so the screen never offers a choice it cannot keep.
+ */
+export function canChooseWrites(row: OfferRow): boolean {
+  return !row.readOnly && !row.installable;
+}
+
+/**
+ * The request for these rows. An installable (catalog) offer is asked for as
+ * `package` by its slug, whatever its catalog kind (the door's contract).
+ * `writes` goes ONLY with an offer that writes (a read-only one runs by
+ * itself, there is nothing to choose); ask first unless the person chose
+ * "Runs by itself" for that offer.
  */
 export function applyOffersOf(
   rows: readonly OfferRow[],
   auto: ReadonlySet<string>
 ): ApplyOffer[] {
   return rows.map((r) => ({
-    kind: r.kind,
-    ...(r.kind === "package" ? { slug: r.slug } : { id: r.id }),
+    kind: r.installable ? ("package" as const) : r.kind,
+    ...(r.installable ? { slug: r.slug } : { id: r.id }),
     ...(r.readOnly
       ? {}
       : { writes: auto.has(r.key) ? ("auto" as const) : ("ask_first" as const) }),
