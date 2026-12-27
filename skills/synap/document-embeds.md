@@ -256,7 +256,7 @@ Never rewrite a whole document to change part of it. Read it, then patch it:
      count;
    - `append {body}`;
    - `replace_all {content}` — the whole body; needs `baseRevision`. A whole
-     rewrite (this, or a `replace_text` taking the whole body) is always
+     rewrite (this, or ops changing more than half of the text) is always
      reviewed;
    - `set_title {title}` — renames the document (its one title). A human name,
      never an id or a slug; the content is left as it is;

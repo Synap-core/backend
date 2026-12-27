@@ -2162,7 +2162,7 @@ Never rewrite a whole document to change part of it. Read it, then patch it:
      count;
    - `append {body}`;
    - `replace_all {content}` — the whole body; needs `baseRevision`. A whole
-     rewrite (this, or a `replace_text` taking the whole body) is always
+     rewrite (this, or ops changing more than half of the text) is always
      reviewed;
    - `set_title {title}` — renames the document (its one title). A human name,
      never an id or a slug; the content is left as it is;
@@ -2191,7 +2191,7 @@ editors are told (`document:content-replaced`) and reload rather than overwrite 
 A targeted edit (`upsert_section`, `replace_text` on a passage, `replace_block`,
 `append`) answers `applied`, with Undo, when the person's rules allow, else
 `proposed`: the person reviews a before/after per section. A whole rewrite
-(`replace_all`, or a `replace_text` taking the whole body) is always `proposed`.
+(`replace_all`, or ops changing more than half of the text) is always `proposed`.
 To keep a report current, give it sections and edit only what changed. It also carries `diagnostics` for the result — advisory, never a
 refusal; fix what they name (the `fix` says which tool finds the right key or
 id). `synap_update_entity.content` is the same door with one `replace_all`.
