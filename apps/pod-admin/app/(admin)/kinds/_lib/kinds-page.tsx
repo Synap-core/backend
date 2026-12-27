@@ -412,7 +412,7 @@ function KindCardView({
                     className="h-3 w-3 text-foreground/40"
                   />
                 )}
-                <span className="rounded bg-foreground/[0.06] px-1.5 py-px text-[11px] text-foreground/75">
+                <span className="rounded bg-foreground/[0.06] px-1.5 py-px type-label text-foreground/75">
                   {lifecycleStepLabel(step)}
                 </span>
               </span>
@@ -500,7 +500,7 @@ function TidySection({
               className="flex flex-col gap-2 border-b border-foreground/[0.05] px-2 py-3 last:border-b-0"
             >
               <div className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-[13px] font-medium text-foreground">
+                <span className="type-caption font-medium text-foreground">
                   {item.focusId ? (
                     <Link
                       href={navHref("kinds", { focus: item.focusId })}
@@ -512,11 +512,11 @@ function TidySection({
                     item.title
                   )}
                 </span>
-                <span className="text-[12.5px] leading-relaxed text-foreground/65">
+                <span className="type-meta leading-relaxed text-foreground/65">
                   {item.sentence}
                 </span>
                 {outcome && (
-                  <span className="text-[12.5px] text-foreground" role="status">
+                  <span className="type-meta text-foreground" role="status">
                     {outcome.message}{" "}
                     {outcome.proposalId && (
                       <Link

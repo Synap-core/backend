@@ -130,7 +130,7 @@ function LimitsInner() {
           </Button>
         }
       />
-      <p className="mb-4 max-w-2xl text-[13px] text-foreground/65">
+      <p className="mb-4 max-w-2xl type-caption text-foreground/65">
         {t("description")}
       </p>
 
@@ -210,9 +210,7 @@ function LimitsInner() {
         confirmColor="warning"
         isPending={revoke.isPending}
       >
-        {actError && (
-          <p className="text-[12.5px] text-status-down">{actError}</p>
-        )}
+        {actError && <p className="type-meta text-status-down">{actError}</p>}
       </ConfirmModal>
     </PageShell>
   );

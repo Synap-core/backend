@@ -79,7 +79,7 @@ function WriteRow({ row }: { row: DeferredWriteRow }) {
   return (
     <li
       data-deferred-write={row.ref}
-      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-[13px] text-foreground/85"
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 type-caption text-foreground/85"
     >
       <Icon
         aria-label={kindLabel(row.kind)}
@@ -88,7 +88,7 @@ function WriteRow({ row }: { row: DeferredWriteRow }) {
       <RowTitle title={row.title} exit={deferredWriteExit(row)} />
       {pill && <StatusPill kind={pill.kind} label={pill.label} />}
       {row.outcome?.outcome === "refused" && row.outcome.reason && (
-        <span className="basis-full pl-5 text-[12px] text-foreground/60">
+        <span className="basis-full pl-5 type-meta text-foreground/60">
           {row.outcome.reason}
         </span>
       )}
@@ -110,7 +110,7 @@ export function DeferredWritesList({
       data-deferred-writes=""
       className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] px-4 py-3.5 ring-1 ring-inset ring-foreground/10"
     >
-      <h2 className="font-heading text-[15px] font-medium text-foreground">
+      <h2 className="font-heading type-body font-medium text-foreground">
         {t("deferredWrites.count", { n: review.total })}
       </h2>
       {shown.length > 0 && (
@@ -124,17 +124,14 @@ export function DeferredWritesList({
         <Button
           size="sm"
           variant="light"
-          className="self-start px-1 text-[12.5px] text-foreground/65"
+          className="self-start px-1 type-meta text-foreground/65"
           onPress={() => setAll(true)}
         >
           {t("deferredWrites.showAll", { n: review.rows.length })}
         </Button>
       )}
       {review.unreadable > 0 && (
-        <p
-          data-deferred-unreadable=""
-          className="text-[12px] text-status-stale"
-        >
+        <p data-deferred-unreadable="" className="type-meta text-status-stale">
           {t("deferredWrites.unreadable", { n: review.unreadable })}
         </p>
       )}

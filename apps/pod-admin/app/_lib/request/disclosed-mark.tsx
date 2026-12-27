@@ -34,21 +34,21 @@ export function DisclosedMark({
           type="button"
           data-review-mark={mark.label}
           aria-label={`${mark.label}: why`}
-          className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium ring-1 ring-inset transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${toneMarkClass(mark.tone)}`}
+          className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 type-meta font-medium ring-1 ring-inset transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${toneMarkClass(mark.tone)}`}
         >
           <Icon aria-hidden className="h-3.5 w-3.5" strokeWidth={2} />
           {mark.label}
         </button>
       </PopoverTrigger>
       <PopoverContent className="max-w-[300px] items-start px-3 py-2">
-        <p className="text-[12.5px] leading-relaxed text-foreground/80">
+        <p className="type-meta leading-relaxed text-foreground/80">
           {mark.sentence}
         </p>
         {door ? (
           <Link
             data-reason-door={door.href}
             href={door.href}
-            className="mt-1 self-start text-[12.5px] font-medium rq-ink underline underline-offset-2"
+            className="mt-1 self-start type-meta font-medium rq-ink underline underline-offset-2"
           >
             {door.label}
           </Link>

@@ -524,7 +524,7 @@ export function DecisionBar({
         </div>
       </div>
       {menusInDetails && (mayAlways || mayNever) ? (
-        <details data-tool-run-policy="" className="text-[12.5px]">
+        <details data-tool-run-policy="" className="type-meta">
           <summary className="min-h-11 cursor-pointer select-none py-2.5 font-medium text-foreground/70">
             {t("toolRun.details")}
           </summary>
@@ -548,14 +548,14 @@ export function DecisionBar({
           aria-describedby="review-allow-without-review"
         >
           <span className="flex flex-col gap-0.5">
-            <span className="text-[13px]">
+            <span className="type-caption">
               {t("decide.allowWithoutReview", {
                 action: verbDisplayName({ verbId: verbOffer.verb }),
               })}
             </span>
             <span
               id="review-allow-without-review"
-              className="text-[12px] text-foreground/70"
+              className="type-meta text-foreground/70"
             >
               {t("decide.allowWithoutReviewHint")}
             </span>
@@ -565,7 +565,7 @@ export function DecisionBar({
       {refused?.sentence ? (
         <span
           data-always-refused={refused.code}
-          className="text-[12px] text-foreground/70"
+          className="type-meta text-foreground/70"
         >
           {alwaysApproveT()("sheet.refused", { sentence: refused.sentence })}
         </span>
@@ -574,13 +574,13 @@ export function DecisionBar({
         <span
           id="review-verbs-blocked"
           data-verbs-blocked=""
-          className="text-[12.5px] text-foreground/80"
+          className="type-meta text-foreground/80"
         >
           {verbs.blocked}
         </span>
       )}
       {waiting && (
-        <span className="text-[12px] text-foreground/70">
+        <span className="type-meta text-foreground/70">
           {t("decide.pickFirst")}
         </span>
       )}
@@ -588,7 +588,7 @@ export function DecisionBar({
         <span
           role="status"
           data-hunk-counts=""
-          className="text-[12px] tabular-nums text-foreground/70"
+          className="type-meta tabular-nums text-foreground/70"
         >
           {t("hunks.counts", {
             accepted: perChange.counts.accepted,
@@ -601,7 +601,7 @@ export function DecisionBar({
         <span
           id="review-hunks-hint"
           data-hunk-hint=""
-          className="text-[12px] text-foreground/70"
+          className="type-meta text-foreground/70"
         >
           {partHint}
         </span>
@@ -610,7 +610,7 @@ export function DecisionBar({
         <span
           id="review-setup-block"
           data-setup-block={setupBlock.kind}
-          className="text-[12.5px] text-foreground/80"
+          className="type-meta text-foreground/80"
         >
           {setupBlock.kind === "fill"
             ? rt("setup.fillFirst", { name: setupBlock.name })

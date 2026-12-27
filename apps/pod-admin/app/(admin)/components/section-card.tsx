@@ -75,7 +75,7 @@ export function SectionCard({
             <div className="flex min-w-0 flex-col gap-0.5">
               {heading && <SectionTitle title={title} count={count} />}
               {hint && (
-                <p className="max-w-2xl text-[12.5px] leading-5 text-foreground/65">
+                <p className="max-w-2xl type-meta leading-5 text-foreground/65">
                   {hint}
                 </p>
               )}
@@ -117,9 +117,7 @@ export function SectionCard({
               truncate
             />
             {hint && (
-              <p className="text-[11.5px] text-foreground/65 truncate">
-                {hint}
-              </p>
+              <p className="type-meta text-foreground/65 truncate">{hint}</p>
             )}
           </div>
           {actions && (

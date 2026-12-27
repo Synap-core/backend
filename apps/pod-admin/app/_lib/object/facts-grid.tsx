@@ -42,14 +42,14 @@ export function FactsGrid({
     <dl className={`grid gap-x-6 gap-y-4 ${factsGridClass(columns)}`}>
       {facts.map((fact, i) => (
         <div key={`${fact.label}-${i}`} className="flex min-w-0 flex-col gap-1">
-          <dt className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
+          <dt className="type-label font-medium uppercase tracking-[0.04em] text-foreground/65">
             {fact.label}
           </dt>
           <dd
             className={
               fact.mono
-                ? "min-w-0 break-all font-mono text-[12px] text-foreground/85"
-                : "min-w-0 break-words text-[13px] text-foreground/85"
+                ? "min-w-0 break-all font-mono type-meta text-foreground/85"
+                : "min-w-0 break-words type-caption text-foreground/85"
             }
           >
             {fact.value}

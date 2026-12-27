@@ -361,7 +361,7 @@ function AgentsInner() {
           // and sets it up to start its agents (the computers' empty list
           // says the same).
           <div className="flex flex-col items-center gap-2 px-3 py-8 text-center">
-            <p className="text-[12.5px] text-foreground/65">{t("list.none")}</p>
+            <p className="type-meta text-foreground/65">{t("list.none")}</p>
             <CommandLine command={SETUP_COMMAND} />
           </div>
         ) : found.length === 0 && filtered ? (
@@ -382,7 +382,7 @@ function AgentsInner() {
                   door ? (
                     <Link
                       href={door.href}
-                      className="text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+                      className="type-meta font-medium text-primary underline-offset-2 hover:underline"
                     >
                       {t(door.key)}
                     </Link>

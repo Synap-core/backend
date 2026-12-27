@@ -132,7 +132,7 @@ export function SecurityView({
     <div className="mx-auto max-w-[760px] px-6 py-10">
       <header className="mb-6 flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
+          <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
             Security
           </h1>
           {s?.session.cloudOnly ? (
@@ -146,7 +146,7 @@ export function SecurityView({
             </Chip>
           ) : null}
         </div>
-        <p className="text-[13px] text-foreground/60">
+        <p className="type-caption text-foreground/60">
           How {email ?? "you"} sign{email ? "s" : ""} in to this pod, and how to
           get back in.
         </p>
@@ -156,7 +156,7 @@ export function SecurityView({
 
       {recovered ? (
         <div
-          className="mb-5 flex items-start gap-2 rounded-medium bg-success/10 p-3 text-[13px] text-foreground/85 ring-1 ring-inset ring-success/30"
+          className="mb-5 flex items-start gap-2 rounded-medium bg-success/10 p-3 type-caption text-foreground/85 ring-1 ring-inset ring-success/30"
           role="status"
         >
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
@@ -169,7 +169,7 @@ export function SecurityView({
         {securitySectionOrder(recovered).map((section) =>
           section === "sign-in" ? (
             <section key="sign-in" className="flex flex-col gap-5">
-              <h2 className="text-[15px] font-semibold text-foreground">
+              <h2 className="type-body font-semibold text-foreground">
                 Signing in
               </h2>
               <div id="password" className="scroll-mt-6">
@@ -348,7 +348,7 @@ function Refusal({
     error === "reauth_required" || error === "cloud_session_not_allowed";
   return (
     <div
-      className="flex flex-col items-start gap-2 rounded-medium bg-warning/10 p-3 text-[13px] text-foreground/80 ring-1 ring-inset ring-warning/30"
+      className="flex flex-col items-start gap-2 rounded-medium bg-warning/10 p-3 type-caption text-foreground/80 ring-1 ring-inset ring-warning/30"
       role="status"
     >
       <span className="flex items-start gap-2">
@@ -551,12 +551,12 @@ function CodesReveal({
   };
   return (
     <div className="flex flex-col gap-3">
-      <p className="flex items-start gap-2 text-[12.5px] text-foreground/70">
+      <p className="flex items-start gap-2 type-meta text-foreground/70">
         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
         Shown once. Keep them somewhere other than this device — each works one
         time.
       </p>
-      <ol className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-medium bg-foreground/[0.04] p-4 font-mono text-[13px] text-foreground sm:grid-cols-2">
+      <ol className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-medium bg-foreground/[0.04] p-4 font-mono type-caption text-foreground sm:grid-cols-2">
         {codes.codes.map((c) => (
           <li key={c} className="select-all tracking-wide">
             {c}
@@ -693,7 +693,7 @@ function PasswordCard({
           onRetry={() => void start()}
         />
       ) : !hasPasswordNode ? (
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           Passwords aren&apos;t enabled on this pod.
         </p>
       ) : (
@@ -807,7 +807,7 @@ function SignInsCard() {
       ) : (
         <div className="flex flex-wrap items-center gap-3">
           <Laptop className="h-4 w-4 text-foreground/50" />
-          <span className="flex-1 text-[13px] text-foreground/80">
+          <span className="flex-1 type-caption text-foreground/80">
             {load.data === 0
               ? "Only here"
               : `Here and ${load.data} other sign-in${load.data === 1 ? "" : "s"}`}
@@ -889,7 +889,7 @@ function CloudTrustCard({
           </RadioGroup>
         </div>
       ) : (
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {currentOption.detail} Only the pod owner can change this.
         </p>
       )}

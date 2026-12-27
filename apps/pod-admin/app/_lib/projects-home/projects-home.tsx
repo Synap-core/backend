@@ -89,7 +89,7 @@ const NO_FACTS: ReadonlyMap<string, ProposalFacts> = new Map();
 const BOX =
   "rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10";
 const DOOR =
-  "rounded-md text-[12.5px] text-foreground/80 underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "rounded-md type-meta text-foreground/80 underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 export function ProjectsHome() {
   return (
@@ -117,10 +117,10 @@ function SectionHead({
 }) {
   return (
     <div className="flex items-baseline justify-between gap-3">
-      <h2 className="flex min-w-0 items-baseline gap-2 text-[14px] font-medium tracking-tight text-foreground">
+      <h2 className="flex min-w-0 items-baseline gap-2 type-row-title font-medium tracking-tight text-foreground">
         <span className="truncate">{title}</span>
         {fact !== undefined && fact !== null && (
-          <span className="shrink-0 text-[13px] font-normal tabular-nums text-foreground/55">
+          <span className="shrink-0 type-caption font-normal tabular-nums text-foreground/55">
             {fact}
           </span>
         )}
@@ -322,10 +322,10 @@ function NoProjectYet() {
       <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-foreground/[0.06] text-foreground/70">
         <FolderKanban size={18} aria-hidden />
       </span>
-      <h3 className="text-[15px] font-medium tracking-tight text-foreground">
+      <h3 className="type-body font-medium tracking-tight text-foreground">
         {t("projects.none.title")}
       </h3>
-      <p className="max-w-md text-[12.5px] leading-relaxed text-foreground/65">
+      <p className="max-w-md type-meta leading-relaxed text-foreground/65">
         {t("projects.none.body")}
       </p>
       <Link href={navHref("projects")} prefetch={false} className={DOOR}>
@@ -361,11 +361,11 @@ export function NeedsYouRow({ row }: { row: ReviewRow }) {
           <Icon aria-hidden className="h-3.5 w-3.5" />
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-[13px] font-medium text-foreground">
+          <span className="truncate type-caption font-medium text-foreground">
             {row.title}
           </span>
           {(row.where || row.who) && (
-            <span className="truncate text-[12px] text-foreground/65">
+            <span className="truncate type-meta text-foreground/65">
               {row.where && row.who
                 ? t("needs.where", {
                     where: whereOf(row, locale)!,
@@ -376,7 +376,7 @@ export function NeedsYouRow({ row }: { row: ReviewRow }) {
           )}
         </span>
         {row.occurredAt && (
-          <span className="shrink-0 text-[12px] tabular-nums text-foreground/65">
+          <span className="shrink-0 type-meta tabular-nums text-foreground/65">
             {formatRelative(row.occurredAt, Date.now(), { locale })}
           </span>
         )}
@@ -418,7 +418,7 @@ function NeedsYouSection() {
             onRetry={() => void signals.refetch()}
           />
         ) : rows.length === 0 ? (
-          <p className="px-4 py-6 text-[12.5px] text-foreground/65">
+          <p className="px-4 py-6 type-meta text-foreground/65">
             {t("needs.none")}
           </p>
         ) : (
@@ -476,7 +476,7 @@ function AgentsSection() {
             onRetry={() => void roster.refetch()}
           />
         ) : agents.rows.length === 0 ? (
-          <p className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 text-[12.5px] text-foreground/65">
+          <p className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 type-meta text-foreground/65">
             {t("agents.none")}
             <Link href={navHref("agents")} prefetch={false} className={DOOR}>
               {t("agents.none.door")}
@@ -526,7 +526,7 @@ function AgentRowView({ row }: { row: AgentRow }) {
         <Bot size={14} aria-hidden />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-baseline gap-1.5 text-[13px]">
+        <span className="flex min-w-0 items-baseline gap-1.5 type-caption">
           <span className="truncate font-medium text-foreground">
             {row.name}
           </span>
@@ -537,12 +537,12 @@ function AgentRowView({ row }: { row: AgentRow }) {
           </span>
         </span>
         {second && (
-          <span className="truncate text-[12px] text-foreground/65">
+          <span className="truncate type-meta text-foreground/65">
             {second}
           </span>
         )}
       </span>
-      <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-foreground/65">
+      <span className="flex shrink-0 items-center gap-1.5 type-meta text-foreground/65">
         {row.state === "live" && (
           <StatusDot kind="healthy" label={stateLabel} />
         )}
@@ -581,7 +581,7 @@ function StuckWorkLine() {
     <Link
       href={`${navSection("status").href}#${POD_HEALTH_ANCHOR}`}
       prefetch={false}
-      className={`flex min-h-11 items-center gap-3 px-4 py-2.5 text-[12.5px] transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${BOX}`}
+      className={`flex min-h-11 items-center gap-3 px-4 py-2.5 type-meta transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${BOX}`}
     >
       <TriangleAlert
         className={`h-4 w-4 shrink-0 ${

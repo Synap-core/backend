@@ -678,7 +678,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         actions={
           filter !== "history" && (
             <>
-              <span className="text-[12px] font-medium text-foreground/65">
+              <span className="type-meta font-medium text-foreground/65">
                 {t("groupBy")}
               </span>
               <SegmentedChoice
@@ -750,7 +750,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                   tab: "h-9 px-1",
                   cursor: "bg-primary",
                   tabContent:
-                    "text-[12.5px] font-medium text-foreground/65 group-data-[selected=true]:text-foreground",
+                    "type-meta font-medium text-foreground/65 group-data-[selected=true]:text-foreground",
                 }}
               >
                 {VIEWS.map((v) => (
@@ -760,7 +760,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                       <span className="inline-flex items-center gap-1.5">
                         {t(v.label)}
                         {v.key === "all" && signals.data && (
-                          <span className="tabular text-[11px] text-foreground/65">
+                          <span className="tabular type-label text-foreground/65">
                             {counts.all}
                           </span>
                         )}
@@ -773,7 +773,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           />
 
           {offerLayout && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 px-1 text-[12.5px] text-foreground/65">
+            <div className="mb-3 flex flex-wrap items-center gap-2 px-1 type-meta text-foreground/65">
               <span className="flex-1">{t("layout.note")}</span>
               <Button
                 size="sm"
@@ -844,7 +844,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
               aria-label="Batch actions"
               className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10"
             >
-              <span className="text-[12.5px] text-foreground/85">
+              <span className="type-meta text-foreground/85">
                 {batch.rows.length} changes selected
                 <span className="text-foreground/65">
                   {" "}
@@ -852,7 +852,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                 </span>
               </span>
               {batch.tooMany && (
-                <span className="text-[12px] text-status-down">
+                <span className="type-meta text-status-down">
                   At most 50 proposals in one batch.
                 </span>
               )}
@@ -899,7 +899,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
             >
               <ul className="flex flex-col gap-0.5">
                 {failures.map((f) => (
-                  <li key={f.title} className="text-[12.5px]">
+                  <li key={f.title} className="type-meta">
                     <span className="font-medium">{f.title}</span> — {f.error}
                   </li>
                 ))}
@@ -991,7 +991,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           )}
 
           {filter !== "history" && shownOfTotal && (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-foreground/65">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 type-meta text-foreground/65">
               <span>{shownOfTotal}</span>
             </div>
           )}
