@@ -776,6 +776,7 @@ export {
   reactionLogEventType,
   recordReactionOutcomes,
   withoutLoggedSkips,
+  reactionsLeftBy,
   type ReactionLogEntry,
   type ReactionLogRow,
   type ReactionOutcome,

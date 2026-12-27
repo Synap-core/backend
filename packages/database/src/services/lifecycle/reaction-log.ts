@@ -152,6 +152,81 @@ export async function withoutLoggedSkips(
   );
 }
 
+/** What a job sent again long after its fact still has to run. */
+export interface ReactionsLeft {
+  /** Does this rule run at all? */
+  rule(reactionId: string): boolean;
+  /** Is this write of a rule that runs still to be done? */
+  write(reactionId: string, target: string): boolean;
+}
+
+/** The codes that end a rule's act on a target, whoever moved it. */
+const ENDED_CODES: ReadonlySet<unknown> = new Set([
+  "applied",
+  "proposed",
+  "moved_meanwhile",
+]);
+
+/**
+ * What the last failed try of `sourceTransitionId`'s job left to do, read off
+ * the log (`since`: when the fact happened). One try appends its rows in one
+ * INSERT, so its `failed` rows share the newest time: those writes, and every
+ * write not yet done of a rule whose plan failed (a row with no target).
+ * No `failed` row at all (each try died before its append): everything the
+ * log does not show as ended.
+ */
+export async function reactionsLeftBy(
+  db: Pick<Db, "select">,
+  sourceTransitionId: string,
+  since: Date
+): Promise<ReactionsLeft> {
+  const rows = await readEvents(
+    { since, types: REACTION_OUTCOMES.map(reactionLogEventType) },
+    (ev) =>
+      db
+        .select({ data: ev.c.data, at: ev.c.timestamp })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.subjectType, REACTION_LOG_SUBJECT_TYPE),
+            sql`${ev.c.data}->>'sourceTransitionId' = ${sourceTransitionId}`
+          )
+        )
+  );
+  const keyOf = (reactionId: unknown, target: unknown) =>
+    JSON.stringify([reactionId, target ?? null]);
+  const outcomes = rows.map(({ data, at }) => {
+    const d = (data ?? {}) as Record<string, unknown>;
+    return {
+      reactionId: d.reactionId,
+      code: d.code,
+      key: keyOf(d.reactionId, d.target),
+      at: new Date(at).getTime(),
+    };
+  });
+  const ended = new Set(
+    outcomes.filter((o) => ENDED_CODES.has(o.code)).map((o) => o.key)
+  );
+  const failures = outcomes.filter((o) => o.code === "failed");
+  if (failures.length === 0) {
+    return {
+      rule: () => true,
+      write: (id, target) => !ended.has(keyOf(id, target)),
+    };
+  }
+  const lastTry = Math.max(...failures.map((o) => o.at));
+  const left = failures.filter((o) => o.at === lastTry);
+  const rules = new Set(left.map((o) => o.reactionId));
+  const writes = new Set(left.map((o) => o.key));
+  return {
+    rule: (id) => rules.has(id),
+    write: (id, target) =>
+      writes.has(keyOf(id, target)) ||
+      (writes.has(keyOf(id, null)) && !ended.has(keyOf(id, target))),
+  };
+}
+
 /** One logged outcome, as a reader sees it (newest first). */
 export interface ReactionLogRow extends Omit<ReactionLogEntry, "userId"> {
   at: string;
