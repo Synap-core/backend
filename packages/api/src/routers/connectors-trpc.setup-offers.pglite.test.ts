@@ -603,14 +603,15 @@ describe("applySetupOffers, what its writes do (founder, 27 Dec 2026)", () => {
 
   it("a read-only offer ignores the mode: nothing is stamped", async () => {
     const id = await automation("Reads only", "draft", "gh_get");
-    const out = (await applySetupOffers(
+    const out = await applySetupOffers(
       ctx,
       {
         toolId: TOOL,
         offers: [{ kind: "automation", id, writes: "ask_first" }],
       },
       doors()
-    )) as { results: Array<Record<string, unknown>> };
+    );
+    if (out === "not_found") throw new Error("the tool should be found");
     expect(seen).toEqual([{ id, mode: null }]);
     expect(out.results[0]).toMatchObject({
       readOnly: true,
