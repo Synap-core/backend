@@ -44,6 +44,8 @@ import {
   type LensRow,
 } from "@synap-core/types/lens";
 import { needsYouRows } from "@synap-core/types/needs-you";
+import type { Locale } from "@synap-core/types/i18n";
+import { nameWithKind } from "@synap-core/types/vocabulary";
 import { askTextRestates, type Ask } from "@synap-core/types/ask";
 import {
   REVIEW_PACKAGE_ORDER,
@@ -194,6 +196,8 @@ export interface ProposalFacts {
   viewerCanReviewReason?: string | null;
   workspaceId?: string | null;
   sessionId?: string | null;
+  /** The project the request itself is filed in (`proposals.project_id`). */
+  projectId?: string | null;
   appName?: string | null;
   agentName?: string | null;
   authorName?: string | null;
@@ -278,9 +282,9 @@ export interface ReviewRow {
   /** That session's name. */
   sessionTitle: string | null;
   /**
-   * The project the row's work belongs to: the session's project, or a
-   * project source the pod named. Null when it has none (or the pod did not
-   * say): "No project".
+   * The project the row's work belongs to: the session's project, a project
+   * source the pod named, or the project the request itself is filed in.
+   * Null when it has none (or the pod did not say): "No project".
    */
   projectId: string | null;
   /**
@@ -303,6 +307,8 @@ export interface ReviewRow {
   who: string | null;
   /** Where — a space, project or session name, or an access request's origin. */
   where: string | null;
+  /** What `where` names, as a kind token (`workspace`, `project`, `track`…). */
+  whereKind: string | null;
   /** A short state chip ("Needs your answer"), when the ask has one. */
   reason: string | null;
   /** How many identical things the row stands for (a cluster's N). */
@@ -455,6 +461,38 @@ function wholeCluster(s: ReviewSignal): string[] | null {
   return ids.length > 0 && ids.length === Math.max(1, s.count) ? ids : null;
 }
 
+/**
+ * The project the requests of a row are filed in themselves, when their
+ * session has none: every member must say the same one, else the row belongs
+ * to no single project and stays under "No project".
+ */
+function ownProjectOf(
+  s: ReviewSignal,
+  facts: ReadonlyMap<string, ProposalFacts>
+): string | null {
+  const members = wholeCluster(s);
+  if (!members) return null;
+  const own = new Set(members.map((id) => facts.get(id)?.projectId ?? null));
+  return own.size === 1 ? ([...own][0] ?? null) : null;
+}
+
+/**
+ * The requests these signals show that the newest-first list read did not
+ * carry (it stops at its page). Without their facts a row on screen has no
+ * verdict, so "Approve all" would leave it out without a word: the page reads
+ * them by id. Sorted, so the same set is the same read; at most `max`.
+ */
+export function unreadProposalIds(
+  signals: readonly ReviewSignal[],
+  read: ReadonlySet<string>,
+  max: number
+): string[] {
+  const missing = new Set<string>();
+  for (const s of signals)
+    for (const id of wholeCluster(s) ?? []) if (!read.has(id)) missing.add(id);
+  return [...missing].sort().slice(0, max);
+}
+
 /** A row's kind-specific half; `title` only when it is not the signal's. */
 type RowShape = Omit<
   ReviewRow,
@@ -541,6 +579,7 @@ function proposalRow(
       sample?.agentName ||
       null,
     where: sample?.workspaceName || s.source?.label || null,
+    whereKind: sample?.workspaceName ? "workspace" : (s.source?.kind ?? null),
     reason: null,
     expiresAt: null,
     // The pod's ONE end time (the fate's `endsAt`): the first member to end.
@@ -582,6 +621,7 @@ function accessRow(s: ReviewSignal): RowShape {
     // The asker is named in the title; the row says where it asks from.
     who: null,
     where: s.access?.from ?? null,
+    whereKind: null,
     reason: null,
     expiresAt: null,
     endsAt: null,
@@ -625,6 +665,7 @@ function askRow(s: ReviewSignal, lens: LensRow): RowShape {
     who: asker ? (asker.kind === "agent" ? asker.name : asker.label) : null,
     // A session named after the question ("Decide: X") says it twice.
     where: where && !askTextRestates(where, lens.title) ? where : null,
+    whereKind: s.source?.label ? s.source.kind : "session",
     reason: lens.reason,
     expiresAt: null,
     endsAt: null,
@@ -690,7 +731,8 @@ export function reviewRows(
       proposalExpiresAt(occurredAt, s.lifetimeHours) ?? shape.expiresAt;
     const expired = proposalLapsed(expiresAt, now);
     const projectSource = s.source?.kind === "project" ? s.source : null;
-    const projectId = s.sessionProjectId || projectSource?.id || null;
+    const projectId =
+      s.sessionProjectId || projectSource?.id || ownProjectOf(s, facts);
     return {
       ...shape,
       ...(expired
@@ -733,6 +775,27 @@ export function reviewRows(
       },
     };
   });
+}
+
+/** The places and goals a name alone does not tell apart. */
+const NAMED_WITH_ITS_KIND: ReadonlySet<string> = new Set([
+  "workspace",
+  "project",
+  "track",
+]);
+
+/**
+ * A row's `where`, saying what the name is: "Space: Garden",
+ * "Project: Gardening". A session or an app needs no word: its row says it.
+ */
+export function whereOf(
+  row: Pick<ReviewRow, "where" | "whereKind">,
+  locale?: Locale
+): string | null {
+  if (!row.where) return null;
+  return row.whereKind && NAMED_WITH_ITS_KIND.has(row.whereKind)
+    ? nameWithKind(row.whereKind, row.where, locale)
+    : row.where;
 }
 
 /** The signals the shared needs-you fold puts in Review later. */
@@ -905,6 +968,12 @@ export function sweepAllOf(rows: readonly ReviewRow[]): {
     proposalIds: picked.flatMap((r) => r.batchIds ?? []),
     left: rows.length - picked.length,
   };
+}
+
+/** The rows "Approve all" takes first, each half in the server's order. */
+export function approvableFirst(rows: readonly ReviewRow[]): ReviewRow[] {
+  const takes = (r: ReviewRow) => r.sweep && r.batchIds !== null;
+  return [...rows.filter(takes), ...rows.filter((r) => !takes(r))];
 }
 
 /**

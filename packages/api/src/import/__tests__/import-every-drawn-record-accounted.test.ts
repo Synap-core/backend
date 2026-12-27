@@ -126,7 +126,7 @@ const context = (sourceTitle: string) => ({
 });
 
 describe("a person or an organisation the model drew is never a restatement", () => {
-  it("a company of a short contact note, retyped to a note, is made", async () => {
+  it("a company of a short contact note is made", async () => {
     expect(CONTACTS.length).toBeLessThan(600);
     const verdict = reviewExtractedRecord(
       { slug: "company", title: "Birchfield", excerpt: BIRCHFIELD },
@@ -134,7 +134,9 @@ describe("a person or an organisation the model drew is never a restatement", ()
       SLUGS,
       context("Contacts from the fair")
     );
-    expect(verdict.retypedFrom).toBe("company");
+    // Listed in a contact note, it stays a company (round 31).
+    expect(verdict.slug).toBe("company");
+    expect(verdict.retypedFrom).toBeUndefined();
     expect(verdict.keep).toBe(true);
     expect(verdict.dropReason).toBeUndefined();
 

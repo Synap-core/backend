@@ -1260,6 +1260,130 @@ describe("cal.com inbound webhook", () => {
   });
 });
 
+// ── The body is read only after the caller is known ──────────────────────────
+// The token (or the subscription) is looked up first; a caller that fails it
+// is answered without one byte of its body being pulled. Mailgun's door has its
+// own copy of this above.
+describe("a body is read only once its token or source is known", () => {
+  /** A chunked body (no Content-Length) that counts the bytes pulled from it. */
+  function countedBody(text: string) {
+    const bytes = new TextEncoder().encode(text);
+    const seen = { pulled: 0 };
+    let sent = false;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (sent) return controller.close();
+          sent = true;
+          seen.pulled += bytes.byteLength;
+          controller.enqueue(bytes);
+        },
+      },
+      { highWaterMark: 0 }
+    );
+    return { stream, seen };
+  }
+  const postStream = (
+    path: string,
+    stream: ReadableStream<Uint8Array>,
+    headers: Record<string, string> = {}
+  ) =>
+    app.request(`/api/webhooks/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+
+  beforeEach(() => {
+    recordInboundDelivery.mockClear();
+    dispatchInboundDelivery.mockClear();
+    sendJob.mockClear();
+    vaultSecret = null;
+    storeResult = { id: "row-1", duplicate: false };
+    subscriptionRow = {
+      id: SUB_ID,
+      userId: OWNER_ID,
+      workspaceId: WS_ID,
+      secret: SECRET,
+      active: true,
+      direction: "inbound",
+    };
+    toolRow = {
+      id: "tool-x",
+      createdBy: OWNER_ID,
+      workspaceId: WS_ID,
+      metadata: {
+        fireflies: {
+          webhook: {
+            token: FF_TOKEN,
+            workspaceId: WS_ID,
+            ownerUserId: OWNER_ID,
+            seen: {},
+          },
+        },
+        calcom: {
+          webhook: {
+            token: CAL_TOKEN,
+            secretVaultRef: "vault://cal-sig",
+            workspaceId: WS_ID,
+            ownerUserId: OWNER_ID,
+            seen: {},
+          },
+        },
+      },
+    };
+  });
+
+  it("an unknown subscription is the uniform 401 before one byte is read", async () => {
+    const { stream, seen } = countedBody(JSON.stringify({ order: 1 }));
+    const res = await postStream(
+      "inbound/22222222-2222-4222-8222-222222222222",
+      stream,
+      { "x-synap-signature": "sha256=whatever" }
+    );
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "Unauthorized" });
+    expect(seen.pulled).toBe(0);
+    expectNothingFired();
+  });
+
+  it("a known subscription and a chunked body is read and acted on", async () => {
+    const text = JSON.stringify({ order: 1 });
+    const { stream, seen } = countedBody(text);
+    const res = await postStream(`inbound/${SUB_ID}`, stream, {
+      "x-synap-signature": sign(SECRET, text),
+    });
+    expect(res.status).toBe(200);
+    expect(seen.pulled).toBeGreaterThan(0);
+    expect(recordInboundDelivery).toHaveBeenCalledTimes(1);
+  });
+
+  it("cal.com: a wrong token is 404 before one byte is read", async () => {
+    const { stream, seen } = countedBody("{}");
+    const res = await postStream("calcom/not-the-token", stream);
+    expect(res.status).toBe(404);
+    expect(seen.pulled).toBe(0);
+    expect(submitCaptureGraphMock).not.toHaveBeenCalled();
+  });
+
+  it("fireflies: a wrong token is 404 before one byte is read", async () => {
+    const { stream, seen } = countedBody(firefliesBody());
+    const res = await postStream("fireflies/not-the-token", stream);
+    expect(res.status).toBe(404);
+    expect(seen.pulled).toBe(0);
+    expect(sendJob).not.toHaveBeenCalled();
+  });
+
+  it("fireflies: the right token and a chunked body is read and acted on", async () => {
+    const { stream, seen } = countedBody(firefliesBody());
+    const res = await postStream(`fireflies/${FF_TOKEN}`, stream);
+    expect(res.status).toBe(200);
+    expect(seen.pulled).toBeGreaterThan(0);
+    expect(sendJob).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("messaging inbound webhook: an unhandled event is not a 200", () => {
   afterEach(() => {
     messagingConnector = null;
