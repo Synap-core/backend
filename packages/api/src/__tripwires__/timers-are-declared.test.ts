@@ -14,7 +14,7 @@
  *
  * `debt` = it re-checks product state the chain should carry. It is listed so
  * it is seen, not because it is right. The others: `sweeper` (a net under a
- * delivery or a death that records nothing), `retention`, `external poll`
+ * delivery, or a death or a silence that records nothing), `retention`, `external poll`
  * (the other side sends nothing), `heartbeat`, `cache`, `calendar` (the
  * promise is the time), `batch` (mines history; no single change triggers it).
  *
@@ -284,32 +284,32 @@ const SCHEDULES: Record<string, Declared> = {
     retiring: true,
   },
   '"api-key-rotation-check"': {
-    kind: "debt",
-    why: "re-reads keys for a date reached: a date Wait",
+    kind: "calendar",
+    why: "a daily log line, repeated until an overdue key is re-issued; it moves nothing",
   },
   SESSION_TITLER_QUEUE: {
-    kind: "debt",
-    why: "re-reads sessions for a missing or closing title: the session facts",
+    kind: "batch",
+    why: "names a session from what built up in it, and asks again once the AI is back",
   },
   NEEDS_YOU_PROJECTION_QUEUE: {
-    kind: "debt",
-    why: "sweeps sessions that moved without a fact: owe the fact",
+    kind: "sweeper",
+    why: "a runner gone quiet records no fact; also compares the table with the live read",
   },
   STATUS_WATCHER_QUEUE: {
-    kind: "debt",
-    why: "re-reads for late, close to date, stuck: date Waits",
+    kind: "sweeper",
+    why: "stuck, left green and overdue for review are the absence of a move; late is read over every dated thing, which nothing waits on",
   },
   INTERACTION_SWEEP_QUEUE: {
-    kind: "debt",
-    why: "re-reads for a meeting date passed: a date Wait",
+    kind: "batch",
+    why: "re-reads a week of meeting dates, most of them set and moved by an outside calendar",
   },
   REPEAT_PAST_DUE_SCAN_QUEUE: {
     kind: "debt",
-    why: "re-reads for a due date passed: a date Wait",
+    why: "re-reads for a due date passed, and for room in a full series: a date Wait once every door that writes a date owes entity.update",
   },
   '"stale-proposal-cron"': {
-    kind: "debt",
-    why: "re-reads pending proposals for lost access: the membership fact",
+    kind: "sweeper",
+    why: "ends requests nobody decided: silence records no fact; also tells an owner who lost the space",
   },
 };
 
