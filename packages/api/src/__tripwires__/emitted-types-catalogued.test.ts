@@ -15,10 +15,12 @@
  *
  * WHAT IT SCANS (derived: every `.ts` under `apps/` and `packages/`, tests and
  * fixtures excluded, comments stripped), each door's own argument:
- *   - `emitSideEffects`, `recordDomainMutation`, `fanOutSideEffects` (the FAN-OUT doors):
+ *   - `emitSideEffects`, `fanOutSideEffects` (the FAN-OUT doors):
  *     `${subjectType}.${action}.completed`;
  *   - `auditLog`, `createUnifiedEvent`: `${subjectType}.${action}.${phase}`;
- *   - `logEvent(userId, <type>, …)`: its second argument;
+ *   - `recordLogOnly(on, { type })` (events `log-only.ts`), the door of a record
+ *     nobody reacts to: a type the catalog does not bind to `reach: "log"` is
+ *     refused here, by the compiler and at run time;
  *   - `createSynapEvent`, `<event…>.append({ type })`,
  *     `.insert(events).values({ type })`: their `type`;
  *   - the DURABLE door, `oweEvent(tx, fact)` / `oweEvents(tx, [fact, …])`
@@ -34,7 +36,9 @@
  * A value is resolved when it is a string literal, a ternary of literals, an
  * `UPPER_CASE` constant declared anywhere scanned (`const X = "…"`, or a
  * template of such constants: `focus_session.closed.completed` is built that
- * way), or `OperationalEventTypes.KEY.type`.
+ * way), or `OperationalEventTypes.KEY.type`. A template whose only hole is its
+ * first word (`${channel}.send.completed`) is that catalogued FAMILY
+ * (`*.send.completed`).
  *
  * WHAT IS REQUIRED. Every resolved type is catalogued, except the governance
  * phases of the naming grammar (`EVENT_PHASES` minus `completed`: requested,
@@ -101,7 +105,6 @@ const SKIP_DIRS = new Set([
 /** The doors that hand an event to `emitSideEffects` (reactions, automations). */
 const FAN_OUT_DOORS = new Set([
   "emitSideEffects",
-  "recordDomainMutation",
   // A payload BUILDER fanned out by `fanOutSideEffects(build(…))` (an outbox
   // fans out from a stored row: `events/inbound-delivery.ts`).
   "fanOutSideEffects",
@@ -126,18 +129,19 @@ const MATCHER_WITHOUT_WORKSPACE = (type: string) =>
  */
 const UNRESOLVED_CEILING: Record<string, number> = {
   emitSideEffects: 7,
-  // The external send (`{channel}.{action}`) and an undo's config rows.
-  recordDomainMutation: 2,
   // `fanOutSideEffects(payload, skip)` in lifecycle-transition.ts and
   // side-effects.ts: a variable payload. A call with a payload BUILDER
   // (`inbound-delivery.ts`) is read by the builder pass, not counted here.
   fanOutSideEffects: 2,
   auditLog: 14,
   createUnifiedEvent: 3,
-  logEvent: 1,
   createSynapEvent: 4,
   "event.append": 15,
   "insert(events)": 3,
+  // `logRequested` (a proposal's `.requested` line, typed so) and a hub
+  // insight's line (a request, or refused by the door): both write a type
+  // their caller names. No third.
+  recordLogOnly: 2,
   // Every owe site names its subject and verb (a literal or a constant): the
   // door's own delegation (`oweEvent` → `oweEvents`) is in `EXEMPT_SITES`.
   oweEvent: 0,
@@ -353,6 +357,8 @@ function resolver(consts: Map<string, Set<string>>) {
     const v = raw.replace(/\s+as\s+const$/, "").trim();
     const literal = /^["'`]([A-Za-z_.]+)["'`]$/.exec(v);
     if (literal) return [literal[1]!];
+    const family = /^`\$\{[\w.]+\}(\.[a-z_.]+)`$/.exec(v);
+    if (family) return [`*${family[1]}`];
     if (/^[A-Z][A-Z0-9_]*(?:\.[A-Za-z_]\w*)?$/.test(v)) {
       const known = consts.get(v);
       return known ? [...known] : null;
@@ -412,7 +418,7 @@ function scan(): Scan {
   const workspaced = new Map<string, { with: number; without: number }>();
   /**
    * Subjects of fan-out sites whose ACTION the scan cannot resolve
-   * (`emitFacetSideEffects` passes `action: opts.action`): such a site may emit
+   * (`action: opts.action`): such a site may emit
    * any verb of its subject, with or without a workspace, so no verb of that
    * subject is ever judged "emitted with no workspace anywhere".
    */
@@ -487,7 +493,6 @@ function scan(): Scan {
 
     for (const door of [
       "emitSideEffects",
-      "recordDomainMutation",
       "fanOutSideEffects",
       "auditLog",
       "createUnifiedEvent",
@@ -581,11 +586,16 @@ function scan(): Scan {
       );
     }
 
-    for (const m of src.matchAll(/\blogEvent\(/g)) {
+    for (const m of src.matchAll(/\brecordLogOnly\(/g)) {
       if (isDefinition(m.index!)) continue;
-      const open = m.index! + "logEvent".length;
-      const args = topLevelParts(src, open, matchingClose(src, open));
-      found("logEvent", resolve(args[1]), at(m.index!));
+      const open = m.index! + "recordLogOnly".length;
+      const record = topLevelParts(src, open, matchingClose(src, open))[1];
+      const keys = record?.startsWith("{") ? objectKeys(record, 0) : null;
+      found(
+        "recordLogOnly",
+        keys ? resolve(keys.get("type")) : null,
+        at(m.index!)
+      );
     }
 
     // The DURABLE door: `oweEvent(tx, { subjectType, action, … })` and
@@ -677,7 +687,10 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     // A pair of constants (`close-event.ts`), at the durable door: since the
     // switch to FULL delivery the close is owed, never logged beside it.
     expect(at("focus_session.closed.completed")).toContain("oweEvent");
-    expect(at("focus_session.closed.completed")).not.toContain("logEvent");
+    expect(at("focus_session.closed.completed")).not.toContain("recordLogOnly");
+    // A literal, a constant and a family at the log-only door.
+    for (const t of ["accessLogs.create", "file.sent", "*.send.completed"])
+      expect(at(t)).toEqual(["recordLogOnly"]);
     // A projection signal is owed `signal` (`connection-sync.ts`, W-b): the
     // delivery check below reads it.
     expect(
@@ -752,8 +765,19 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
   )("%s reaches the fan-out, and the catalog says so", (type) => {
     expect(
       CATALOG_BY_TYPE.get(type)?.reach,
-      `"${type}" is passed to emitSideEffects / recordDomainMutation, so reactions and automations receive it: its entry must say reach: "fan-out".`
+      `"${type}" is passed to emitSideEffects, so reactions and automations receive it: its entry must say reach: "fan-out".`
     ).toBe("fan-out");
+  });
+
+  // The log-only door is for records nobody reacts to: a heard type written
+  // there would reach no rule and no webhook.
+  it.each(
+    required.filter(([, doors]) => doors.has("recordLogOnly")).map(([t]) => [t])
+  )("%s is written log-only, and the catalog says so", (type) => {
+    expect(
+      CATALOG_BY_TYPE.get(type)?.reach,
+      `"${type}" is written by recordLogOnly but somebody hears it: owe it (oweEvent) in its write's transaction.`
+    ).toBe("log");
   });
 
   // THE CATALOG DECIDES THE DELIVERY (W-b, lead decision 15 Dec 2026): a
@@ -860,10 +884,11 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     expect(sites?.with).toBeGreaterThanOrEqual(2);
   });
 
-  it("never flags a type whose subject has a fan-out site with an unresolved action (entity_facet)", () => {
-    // `emitFacetSideEffects` passes `action: opts.action` with a workspace: it
-    // may emit `detach`, so `entity_facet.detach` reaches the matcher.
-    expect(result.unresolvedActionSubjects.has("entity_facet")).toBe(true);
+  it("a role taken off names its space, so a rule on it can fire (entity_facet)", () => {
+    // `oweFacetFacts` spells its verbs and passes the space.
+    expect(
+      result.workspaced.get("entity_facet.detach.completed")?.with
+    ).toBeGreaterThan(0);
     expect(neverMatched).not.toContain("entity_facet.detach.completed");
     expect(
       (

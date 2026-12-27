@@ -37,7 +37,7 @@ import { join } from "path";
  * MISSING wire between three files, which no single unit under test can observe.
  *
  * REACTOR STAYS OFF. The fix touches only the FACT spine (`events` via
- * `recordDomainMutation`'s log half, which the create door already called). It
+ * the create fact's log row, which the create door already called). It
  * adds no `emitSideEffects` call anywhere on the capture path — activating the
  * automation trigger matcher on captures is a founder decision, not a side
  * effect of this fix. The last case asserts that.

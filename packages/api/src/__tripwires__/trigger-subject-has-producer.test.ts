@@ -20,7 +20,7 @@ import { validateEventPattern } from "@synap-core/types/events/unified";
  * So this guard re-derives the three conditions from SOURCE, never from a list
  * anyone maintains by hand:
  *
- *   1. A PRODUCER exists — an `emitSideEffects()` / `recordDomainMutation()`
+ *   1. A PRODUCER exists — an `emitSideEffects()` / `oweEvent()`
  *      call, or an owed fact (`oweEvent(tx, …)` / `oweEvents` /
  *      `oweAndDispatch`), carrying that `subjectType`.
  *   2. That producer passes a WORKSPACE. `side-effects.ts`'s
@@ -133,14 +133,14 @@ function scanProducers(): Producer[] {
   for (const file of files) {
     const src = fs.readFileSync(file, "utf8");
     // Where a producer's payload object OPENS: the argument of
-    // `emitSideEffects({` / `recordDomainMutation({`, or the object a PAYLOAD
+    // `emitSideEffects({`, or the object a PAYLOAD
     // BUILDER returns (`function f(…): SideEffectPayload { return {`) when
     // this file fans out its result (`fanOutSideEffects(f(` or
     // `emitSideEffects(f(`). An outbox fans out from a stored row:
     // `events/inbound-delivery.ts` is the only producer of `external_webhook`.
     // A builder nothing fans out licenses nothing.
     const opens: number[] = [];
-    const call = /\b(?:emitSideEffects|recordDomainMutation)\s*\(\s*\{/g;
+    const call = /\bemitSideEffects\s*\(\s*\{/g;
     for (const c of src.matchAll(call)) opens.push(c.index! + c[0].length - 1);
     // The DURABLE door: an owed fact is fanned out from its outbox row to
     // every reactor, the matcher included (`events/owed-events.ts`
@@ -298,7 +298,7 @@ describe("every offered rule subject can actually fire", () => {
       const mine = producers.filter((p) => p.subject === subject);
       expect(
         mine.length,
-        `No \`emitSideEffects\`/\`recordDomainMutation\` call site emits ` +
+        `No \`emitSideEffects\`/\`oweEvent\` call site emits ` +
           `subjectType "${subject}". A subject with no producer is a trigger ` +
           `that installs active and never fires. Remove it from ` +
           `TRIGGER_SUBJECT_CATEGORIES, or add the producer first.`
