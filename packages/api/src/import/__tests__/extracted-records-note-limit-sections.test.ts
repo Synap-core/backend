@@ -14,8 +14,11 @@ import {
   drawnRecordCap,
   noteSections,
   recordsOverCap,
-  wordsOf,
 } from "../extracted-records.js";
+
+/** Words as the limit counts them: runs of letters or digits. */
+const wordsOf = (text: string): string[] =>
+  text.match(/[\p{L}\p{N}]+/gu) ?? [];
 
 const bulletWords = (n: number): string =>
   Array.from({ length: n }, (_, i) => `word${i % 7}`).join(" ");
