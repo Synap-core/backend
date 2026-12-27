@@ -182,9 +182,9 @@ describe("MembersSection", () => {
 
   it("names a row's kind only when the rows hold more than one kind", () => {
     pages = { 0: answer([member(1, 0), member(2, 1)]) };
-    expect(draw()).not.toMatch(/shrink-0 text-\[12px\] text-foreground\/50/);
+    expect(draw()).not.toMatch(/shrink-0 type-meta text-foreground\/50/);
     const other = { ...member(3, 2), kind: "person" };
     pages = { 0: answer([member(1, 0), other]) };
-    expect(draw()).toMatch(/shrink-0 text-\[12px\] text-foreground\/50/);
+    expect(draw()).toMatch(/shrink-0 type-meta text-foreground\/50/);
   });
 });
