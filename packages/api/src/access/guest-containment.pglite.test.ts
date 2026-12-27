@@ -356,6 +356,9 @@ describe("a person who was sent one page (0588) is contained as a guest", () => 
     expect((await idsWhere(entityFloorWhere(person))).has(record)).toBe(false);
     expect((await idsWhere(entityFloorWhere(M))).has(record)).toBe(true);
     expect(await canUserSeeChannel(h.db as never, CH_POD, person)).toBe(false);
+    // Later cases count what A may write.
+    await q(`delete from entities where id = $1`, [record]);
+    await q(`delete from workspaces where id = $1`, [open]);
   });
 
   it("takes nothing from a member or from a person with a project seat", async () => {

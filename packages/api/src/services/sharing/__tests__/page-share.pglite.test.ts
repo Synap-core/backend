@@ -430,7 +430,6 @@ describe("one person, one page, from the invite to the page", () => {
     // Its mailer refuses this type: it is sent no address and no live link.
     expect(cpCalls).toEqual([]);
   });
-  });
 
   it("the audit line members read carries neither the address nor the token", () => {
     const lines = JSON.stringify(h.audits);
@@ -989,9 +988,9 @@ describe("an agent", () => {
         `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by, subject_user_id, agent_user_id, created_at, updated_at) values ($1,$2,'share',$3,'create','pending',$4::jsonb,$5,$6,$5,now(),now())`,
         [id, workspaceId, PAGE, JSON.stringify(filed.data), AG, A]
       );
-      const rows = await scopedDb(
-        AccessContext.operator({ userId })
-      ).findMany<{ id: string }>(proposals);
+      const rows = await scopedDb(AccessContext.operator({ userId })).findMany<{
+        id: string;
+      }>(proposals);
       return rows.some((r) => r.id === id);
     };
     const place =

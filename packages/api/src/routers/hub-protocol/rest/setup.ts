@@ -2519,25 +2519,26 @@ export function registerSetupRoutes(app: HubHono): void {
       }
     }
 
-    await ensureUserRow(identityId, email, name);
+    // A page share can end between the check above and here. Its accept is one
+    // transaction and needs no user row, so it goes FIRST: when it fails, the
+    // identity is all there is to take back and no account is left.
+    const isPage = invite.type === "page";
+    if (!isPage) await ensureUserRow(identityId, email, name);
 
     // The one accept door, shared with `workspaces.acceptInvite`: member
     // events, pod membership, team person, audit line, the CP's invite row.
     try {
       await acceptInviteFor(invite, { id: identityId, email });
     } catch (err) {
-      // A page share that ended after the check above gives nothing (its accept
-      // is one transaction): the account made for it goes too, as the Kratos
-      // registration hook does.
-      if (invite.type !== "page") throw err;
-      await db.delete(users).where(eq(users.id, identityId));
+      if (!isPage) throw err;
       await kratosAdmin.deleteIdentity({ id: identityId });
       logger.warn(
         { err, identityId, inviteId: invite.id },
-        "accept-invite: the page share ended meanwhile; the new account was removed"
+        "accept-invite: the page share ended meanwhile; the new identity was removed"
       );
       return c.json({ error: "Invite not found or already used" }, 404);
     }
+    if (isPage) await ensureUserRow(identityId, email, name);
     logger.info(
       { identityId, email, inviteId: invite.id },
       "accept-invite: account created and invite accepted"
