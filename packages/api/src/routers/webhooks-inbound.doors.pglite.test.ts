@@ -337,7 +337,7 @@ describe("cal.com", () => {
   it("not stored = not a 2xx and nothing moved; a bad signature stores nothing", async () => {
     const id = await insertBooking("bk-down");
     const payload = { uid: "bk-down", startTime: "T1" };
-    const res = await whileStoreIsDown(() =>
+    const res = await whileStoreIsDown(async () =>
       deliver("BOOKING_RESCHEDULED", payload)
     );
     expect(res.status).toBe(500);
@@ -498,7 +498,7 @@ describe("unipile", () => {
   it("a forged delivery stores nothing; one that could not be stored is not a 2xx", async () => {
     expect((await send(message("u2"), "forged")).status).toBe(401);
     expect(await deliveries("unipile")).toEqual([]);
-    const res = await whileStoreIsDown(() => send(message("u2")));
+    const res = await whileStoreIsDown(async () => send(message("u2")));
     expect(res.status).toBe(500);
     expect(
       await q(`select id from messages where external_message_id = 'u2'`)
