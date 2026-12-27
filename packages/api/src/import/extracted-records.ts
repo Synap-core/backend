@@ -520,17 +520,55 @@ const isHeadingOnly = (passage: string): boolean =>
     .every((l) => HEADING.test(l));
 
 /**
- * Does a passage of the note carry the record? Not headings alone, not a
- * single word, and a short one shares a word with what the record says
- * (`said`: its title and claim), itself or through the heading or table
- * header its first line is read under. Pure.
+ * Is a passage of headings alone a whole section of the note with no text
+ * (`noteSections`): an idea named by its heading alone? Pure.
+ */
+const isWholeBareSection = (passage: string, source: SourceText): boolean => {
+  const flat = collapse(passage);
+  return noteSections(source.body).some(
+    (s) => s.sentences === 0 && s.collapsed === flat
+  );
+};
+
+/**
+ * A passage of headings alone read with the text they open: through the end
+ * of the section it ends in (`noteSections`), as written. A heading names the
+ * text under it, and that text is what carries a record drawn from it (round
+ * 31: "## Ambitions" and "## Fermions: matiere/matter => 12" were refused as
+ * headings alone, so their sections folded as "no passage carries it"). Any
+ * other passage, or one already at its section's end, as it is. Pure.
+ */
+function withSectionText(passage: string, source: SourceText): string {
+  if (!isHeadingOnly(passage)) return passage;
+  const flat = collapse(passage);
+  const at = source.collapsed.indexOf(flat);
+  if (at < 0) return passage;
+  // The sections joined by one space are the collapsed note.
+  let end = -1;
+  for (const s of noteSections(source.body)) {
+    if (!s.collapsed) continue;
+    end += 1 + s.collapsed.length;
+    if (end >= at + flat.length) break;
+  }
+  if (end <= at + flat.length) return passage;
+  const span = passageSpan(source.collapsed.slice(at, end), source);
+  return span ? source.body.slice(span.start, span.end) : passage;
+}
+
+/**
+ * Does a passage of the note carry the record? Not headings alone (unless
+ * they are a whole section with no text, `isWholeBareSection`), not a single
+ * word, and a short one shares a word with what the record says (`said`: its
+ * title and claim), itself or through the heading or table header its first
+ * line is read under. Pure.
  */
 function carriesRecord(
   passage: string,
   said: string,
   source: SourceText
 ): boolean {
-  if (isHeadingOnly(passage)) return false;
+  if (isHeadingOnly(passage) && !isWholeBareSection(passage, source))
+    return false;
   const words = contentWords(passage);
   if (words.length < EXCERPT_MIN_WORDS) return false;
   if (words.length >= UNRELATED_EXCERPT_MIN_WORDS) return true;
@@ -818,13 +856,21 @@ function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
   return false;
 }
 
+/** A heading line's level: the number of its "#". */
+const HEADING_LEVEL = /^\s*(#{1,6})\s/;
+
 /**
  * A note's sections: each heading line, or outline line
  * (`opensOutlineSection`), with the text under it, up to the next one; the
  * whole note when it has none. A heading with no text of its own opens the
- * section below it. `collapsed` includes the headings; `sentences` counts
- * the text only; `titled` is true when a heading or outline title comes
- * before the section's text (an idea the author named). Pure.
+ * section below it when that one is deeper ("## Ambitions" over "### Create
+ * a platform"): sections are counted at the deepest heading. A heading of the
+ * same level or higher after it starts a section of its own: a heading with
+ * nothing under it is an idea named by its heading alone (round 31: four
+ * "###" ideas with no text were one section). `collapsed` includes the
+ * headings; `sentences` counts the text only; `titled` is true when a heading
+ * or outline title comes before the section's text (an idea the author
+ * named). Pure.
  */
 export function noteSections(
   body: string
@@ -833,16 +879,24 @@ export function noteSections(
     lines: string[];
     sentences: number;
     titled: boolean;
-  }> = [{ lines: [], sentences: 0, titled: false }];
+    /** Level of its last "#" heading while it has no text yet, else 0. */
+    depth: number;
+  }> = [{ lines: [], sentences: 0, titled: false, depth: 0 }];
   const lines = body.split("\n");
   for (const [i, line] of lines.entries()) {
     const heading = HEADING.test(line) || opensOutlineSection(lines, i);
+    const level = HEADING_LEVEL.exec(line)?.[1]!.length ?? 0;
     let section = sections[sections.length - 1]!;
-    if (heading && section.sentences > 0) {
-      section = { lines: [], sentences: 0, titled: false };
+    if (
+      heading &&
+      (section.sentences > 0 ||
+        (level > 0 && section.depth > 0 && level <= section.depth))
+    ) {
+      section = { lines: [], sentences: 0, titled: false, depth: 0 };
       sections.push(section);
     }
     if (heading && section.sentences === 0) section.titled = true;
+    if (level > 0 && section.sentences === 0) section.depth = level;
     section.lines.push(line);
     if (!heading) section.sentences += sentencesOfLine(line);
   }
@@ -2298,8 +2352,10 @@ export function reviewExtractedRecord(
   const carries = (passage: string) => carriesRecord(passage, said, source);
   // A decision whose quote is not verbatim gets the note's sentence it
   // quotes: without it, its body and its stated reason are both lost.
+  // A passage of headings alone is read with the text they open.
+  const verified = verifiedExcerpt(claimedExcerpt, source);
   const found =
-    verifiedExcerpt(claimedExcerpt, source) ??
+    (verified && withSectionText(verified, source)) ??
     (record.slug === "decision"
       ? quotedSentence(claimedExcerpt, source)
       : undefined);
