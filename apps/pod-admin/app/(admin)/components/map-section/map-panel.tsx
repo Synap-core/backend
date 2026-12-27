@@ -90,7 +90,7 @@ const HUB_CATALOGS = { en: hubEn, fr: hubFr };
 type Dashboard = ReturnType<typeof useSectionDashboard>;
 
 const ROW =
-  "flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] text-foreground " +
+  "flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left type-meta text-foreground " +
   "hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 function Section({
@@ -104,7 +104,7 @@ function Section({
 }) {
   return (
     <section className="flex flex-col gap-1.5">
-      <h2 className="text-[12px] font-medium text-foreground/65">
+      <h2 className="type-meta font-medium text-foreground/65">
         {title}
         {count !== undefined && (
           <span className="ml-1.5 font-normal tabular-nums text-foreground/45">
@@ -278,11 +278,11 @@ export function PanelRest({
         <h1
           tabIndex={-1}
           data-panel-heading
-          className="font-heading text-[20px] font-medium tracking-tight text-foreground focus-visible:outline-none"
+          className="font-heading type-title font-medium tracking-tight text-foreground focus-visible:outline-none"
         >
           {dash.title}
         </h1>
-        <p className="text-[12.5px] leading-relaxed text-foreground/65">
+        <p className="type-meta leading-relaxed text-foreground/65">
           {pod
             ? dash.about
             : t(
@@ -299,7 +299,7 @@ export function PanelRest({
                   : `/projects/${encodeURIComponent(scope.id)}`
               }
               prefetch={false}
-              className="inline-flex min-h-7 max-w-full items-center truncate rounded-md bg-foreground/[0.06] px-2 text-[12px] text-foreground hover:bg-foreground/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="inline-flex min-h-7 max-w-full items-center truncate rounded-md bg-foreground/[0.06] px-2 type-meta text-foreground hover:bg-foreground/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {t(
                 scope.kind === "workspace"
@@ -311,7 +311,7 @@ export function PanelRest({
             <Link
               href={navSection(section).href}
               prefetch={false}
-              className="inline-flex min-h-7 items-center gap-1 rounded-md text-[12px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="inline-flex min-h-7 items-center gap-1 rounded-md type-meta text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {t("scope.whole")}
               <ChevronRight className="h-3 w-3" aria-hidden />
@@ -425,11 +425,11 @@ function DetailHead({
         <h1
           tabIndex={-1}
           data-panel-heading
-          className="break-words font-heading text-[20px] font-medium tracking-tight text-foreground focus-visible:outline-none"
+          className="break-words font-heading type-title font-medium tracking-tight text-foreground focus-visible:outline-none"
         >
           {title}
         </h1>
-        <div className="flex flex-wrap items-center gap-2 text-[12px] text-foreground/65">
+        <div className="flex flex-wrap items-center gap-2 type-meta text-foreground/65">
           {meta}
         </div>
       </div>
@@ -500,7 +500,7 @@ function KindPanel({
           </SelectRow>
         ))}
         {more > 0 && (
-          <p className="px-2 py-1 text-[12px] text-foreground/55">
+          <p className="px-2 py-1 type-meta text-foreground/55">
             {t("group.more", { n: more })}
           </p>
         )}
@@ -537,7 +537,7 @@ function KindPanel({
         {detail.out.length > 0 ? (
           linkRows(detail.out)
         ) : (
-          <p className="text-[12px] text-foreground/55">
+          <p className="type-meta text-foreground/55">
             {t("kind.linksTo.none")}
           </p>
         )}
@@ -546,7 +546,7 @@ function KindPanel({
         {detail.in.length > 0 ? (
           linkRows(detail.in)
         ) : (
-          <p className="text-[12px] text-foreground/55">
+          <p className="type-meta text-foreground/55">
             {t("kind.linkedFrom.none")}
           </p>
         )}
@@ -563,7 +563,7 @@ function KindPanel({
           ) : (
             <div className="-mx-2 flex flex-col">
               {(latest.data?.items ?? []).length === 0 && (
-                <p className="px-2 text-[12px] text-foreground/55">
+                <p className="px-2 type-meta text-foreground/55">
                   {t("kind.latest.none")}
                 </p>
               )}
@@ -592,7 +592,7 @@ function KindPanel({
             <Link
               href={records}
               prefetch={false}
-              className="inline-flex min-h-8 items-center gap-1 self-start rounded-md text-[12.5px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="inline-flex min-h-8 items-center gap-1 self-start rounded-md type-meta text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {t("kind.showAll", { n: detail.count })}
               <ChevronRight className="h-3 w-3" aria-hidden />
@@ -656,10 +656,10 @@ function FlowItem({
         <Icon size={14} />
       </span>
       <div className="min-w-0">
-        <p className="text-[11.5px] text-foreground/55">{label}</p>
+        <p className="type-meta text-foreground/55">{label}</p>
         {value !== undefined && (
           <p
-            className={`text-[13px] font-medium leading-snug ${bad ? "text-status-down" : "text-foreground"}`}
+            className={`type-caption font-medium leading-snug ${bad ? "text-status-down" : "text-foreground"}`}
           >
             {value}
           </p>
@@ -689,7 +689,7 @@ function FlowRow({
   aside?: ReactNode;
 }) {
   return (
-    <li className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-[12px]">
+    <li className="flex min-w-0 items-center gap-2 px-2 py-1.5 type-meta">
       <span className="flex h-[1.1rem] w-[1.1rem] shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-[10px] tabular-nums">
         {n}
       </span>
@@ -774,7 +774,7 @@ function FlowStrip({
                 n={i + 1}
                 text={st.label}
                 aside={
-                  <span className="shrink-0 text-[11px] text-foreground/55">
+                  <span className="shrink-0 type-label text-foreground/55">
                     {t(`flow.who.${st.who}`)}
                   </span>
                 }
@@ -807,7 +807,7 @@ function FlowStrip({
                       onClick={() =>
                         onSelect({ type: "tool", id: st.tool!.id })
                       }
-                      className="inline-flex max-w-[45%] shrink-0 items-center truncate rounded-full px-1.5 text-[11px] text-foreground/70 ring-1 ring-inset ring-foreground/15 hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                      className="inline-flex max-w-[45%] shrink-0 items-center truncate rounded-full px-1.5 type-label text-foreground/70 ring-1 ring-inset ring-foreground/15 hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                     >
                       {st.tool.name.trim() || t("unnamed")}
                     </button>
@@ -903,7 +903,7 @@ function EnginePanel({
         onClose={onClose}
       />
       {node.type === "automation" && node.health === "error" && (
-        <div className="flex flex-col gap-0.5 rounded-2xl bg-status-down/10 p-3 text-[12.5px] ring-1 ring-inset ring-status-down/40">
+        <div className="flex flex-col gap-0.5 rounded-2xl bg-status-down/10 p-3 type-meta ring-1 ring-inset ring-status-down/40">
           <p className="text-foreground">
             {node.runs && node.runs.failed > 0
               ? t("detail.error", {
@@ -931,7 +931,7 @@ function EnginePanel({
             count={group.rows.length}
           >
             {group.rows.length === 0 ? (
-              <p className="text-[12px] text-foreground/55">
+              <p className="type-meta text-foreground/55">
                 {t(`group.${group.key}.none`)}
               </p>
             ) : (
@@ -955,7 +955,7 @@ function EnginePanel({
                   </SelectRow>
                 ))}
                 {more > 0 && (
-                  <p className="px-2 py-1 text-[12px] text-foreground/55">
+                  <p className="px-2 py-1 type-meta text-foreground/55">
                     {t("group.more", { n: more })}
                   </p>
                 )}
@@ -973,7 +973,7 @@ function EnginePanel({
                 n={i + 1}
                 text={st.label}
                 aside={
-                  <span className="shrink-0 text-[11px] text-foreground/55">
+                  <span className="shrink-0 type-label text-foreground/55">
                     {t(`flow.who.${st.who}`)}
                   </span>
                 }
@@ -1126,7 +1126,7 @@ function RecentRuns({ node, href }: { node: EngineMapNode; href: string }) {
           onRetry={() => void runs.refetch()}
         />
       ) : rows.length === 0 ? (
-        <p className="text-[12px] text-foreground/55">{t("runs.none")}</p>
+        <p className="type-meta text-foreground/55">{t("runs.none")}</p>
       ) : (
         <div className="-mx-2 flex flex-col">
           {rows.map((run) => {
@@ -1158,7 +1158,7 @@ function RecentRuns({ node, href }: { node: EngineMapNode; href: string }) {
         <Link
           href={href}
           prefetch={false}
-          className="inline-flex min-h-8 items-center gap-1 self-start rounded-md text-[12.5px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="inline-flex min-h-8 items-center gap-1 self-start rounded-md type-meta text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           {t("runs.showAll")}
           <ChevronRight className="h-3 w-3" aria-hidden />
@@ -1211,9 +1211,7 @@ export function PanelSelected({
         ) : detail.state === "failed" ? (
           <ResourceRowError message={t("detail.failed")} onRetry={onRetry} />
         ) : (
-          <p className="text-[12.5px] text-foreground/65">
-            {t("detail.missing")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("detail.missing")}</p>
         )}
       </div>
     );

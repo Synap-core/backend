@@ -20,11 +20,11 @@ export function PodPurposeQuestion() {
     >
       <h2
         id="start-pod-purpose"
-        className="text-[14px] font-medium text-foreground"
+        className="type-row-title font-medium text-foreground"
       >
         {t("title")}
       </h2>
-      <p className="text-[12.5px] text-foreground/70">{t("hint")}</p>
+      <p className="type-meta text-foreground/70">{t("hint")}</p>
       <PodPurposeForm source="onboarding" />
     </section>
   );

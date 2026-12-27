@@ -24,19 +24,17 @@ export function RequestUnreadable({
     return (
       <ResourceRowError
         message={failure.title}
-        hint={
-          <p className="text-[12.5px] text-foreground/70">{failure.message}</p>
-        }
+        hint={<p className="type-meta text-foreground/70">{failure.message}</p>}
         retrying={retrying}
         onRetry={onRetry}
       />
     );
   return (
     <div className="flex flex-col gap-1">
-      <h2 className="font-heading text-[17px] font-medium text-foreground">
+      <h2 className="font-heading type-heading font-medium text-foreground">
         {failure.title}
       </h2>
-      <p className="text-[13px] leading-relaxed text-foreground/70">
+      <p className="type-caption leading-relaxed text-foreground/70">
         {failure.message}
       </p>
     </div>

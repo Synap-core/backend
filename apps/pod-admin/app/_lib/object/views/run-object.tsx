@@ -262,7 +262,7 @@ export function RunActConfirm({ state }: { state: RunDetailState }) {
       isPending={state.isActing}
     >
       {state.actError && (
-        <p className="text-[12.5px] text-status-down">{state.actError}</p>
+        <p className="type-meta text-status-down">{state.actError}</p>
       )}
     </ConfirmModal>
   );
@@ -286,10 +286,10 @@ export function RunDetailBody({
 
       {run.error?.trim() && (
         <section className="flex flex-col gap-1 rounded-lg bg-status-down/[0.06] px-3 py-2.5 ring-1 ring-inset ring-status-down/30">
-          <h3 className="text-[12px] font-medium text-status-down">
+          <h3 className="type-meta font-medium text-status-down">
             Why it failed
           </h3>
-          <p className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-foreground/85">
+          <p className="whitespace-pre-wrap break-words type-meta leading-relaxed text-foreground/85">
             {run.error.trim()}
           </p>
         </section>
@@ -324,11 +324,11 @@ export function RunDetailBody({
 
       {!boxRun && (
         <section className="flex flex-col gap-2">
-          <h3 className="text-[13px] font-medium text-foreground">
+          <h3 className="type-caption font-medium text-foreground">
             What happened
           </h3>
           {activity.length === 0 ? (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               This run left no step-by-step record.
             </p>
           ) : (
@@ -341,10 +341,10 @@ export function RunDetailBody({
                     className="flex items-start gap-3 border-b border-foreground/[0.05] py-2 last:border-b-0"
                   >
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="break-words text-[12.5px] text-foreground">
+                      <span className="break-words type-meta text-foreground">
                         {item.label}
                       </span>
-                      <span className="text-[11.5px] text-foreground/65">
+                      <span className="type-meta text-foreground/65">
                         {formatRelative(item.at, { empty: "—" })}
                         {item.hint ? ` · ${item.hint}` : ""}
                       </span>
@@ -358,7 +358,7 @@ export function RunDetailBody({
             </ol>
           )}
           {state.activityTotal > TIMELINE_MAX && (
-            <p className="text-[12px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               The first {TIMELINE_MAX} of {state.activityTotal} entries.
             </p>
           )}

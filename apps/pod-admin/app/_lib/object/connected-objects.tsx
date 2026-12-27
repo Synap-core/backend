@@ -47,7 +47,7 @@ const MEDIA_READS = 4;
 const THUMB = "h-40 w-full max-w-[16rem]";
 
 const DOOR =
-  "inline-flex min-w-0 items-center gap-1.5 rounded-sm text-[13px] [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "inline-flex min-w-0 items-center gap-1.5 rounded-sm type-caption [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 type Preview =
   | { state: "pending" }
@@ -101,12 +101,12 @@ function Door({
           {name}
         </ObjectPageLink>
       ) : (
-        <span className="text-[13px] text-foreground/60 [overflow-wrap:anywhere]">
+        <span className="type-caption text-foreground/60 [overflow-wrap:anywhere]">
           {name}
         </span>
       )}
       {showKind && !hidden && (
-        <span className="shrink-0 text-[12px] text-foreground/50">
+        <span className="shrink-0 type-meta text-foreground/50">
           {kindLabel(item.kind)}
         </span>
       )}
@@ -137,7 +137,7 @@ function Group({
   const rows = items.filter((i) => !isFigure(i));
   return (
     <div data-group={group.key}>
-      <h4 className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-foreground/65">
+      <h4 className="mb-1.5 flex items-center gap-1.5 type-meta font-medium text-foreground/65">
         {group.reversed && (
           <ArrowLeft
             role="img"
@@ -375,7 +375,7 @@ export function ConnectedObjects({
     if (suggestions.length === 0) return null;
     return (
       <SectionCard variant="flat" title={t("connected.title")}>
-        <div className="flex flex-wrap items-center gap-1.5 text-[13px] text-foreground/65">
+        <div className="flex flex-wrap items-center gap-1.5 type-caption text-foreground/65">
           <span>{t("connected.empty")}</span>
           {suggestions.map((s) => (
             <Chip

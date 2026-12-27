@@ -69,6 +69,7 @@ import {
   documents,
   entities,
   relations,
+  liveRelationWhere,
   projectMembers,
   podMembers,
   livePodMemberWhere,
@@ -451,7 +452,8 @@ export async function isReleasedOnlyReader(
       relations,
       and(
         eq(relations.sourceEntityId, entities.id),
-        inArray(relations.type, [...EXPOSURE_RELATION_TYPES])
+        inArray(relations.type, [...EXPOSURE_RELATION_TYPES]),
+        liveRelationWhere()
       )
     )
     .innerJoin(
@@ -516,7 +518,8 @@ async function isProjectMemberOf(
         eq(relations.sourceEntityId, entities.id),
         roles
           ? eq(relations.type, BELONGS_TO_PROJECT)
-          : inArray(relations.type, [...EXPOSURE_RELATION_TYPES])
+          : inArray(relations.type, [...EXPOSURE_RELATION_TYPES]),
+        liveRelationWhere()
       )
     )
     .innerJoin(

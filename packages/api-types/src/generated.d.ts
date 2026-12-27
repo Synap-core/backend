@@ -40023,6 +40023,11 @@ export type ImportQualityReport = {
 		 * when the caller measured it (`measureImportIntegrity`).
 		 */
 		lostBodies?: number;
+		/**
+		 * Links made by rule: a record's passage names another record of the run,
+		 * so it `mentions` it (`namedRecordLinks`). Never made by the AI.
+		 */
+		mentionsByRule?: number;
 		pathTwins?: number;
 		/** Files whose text is proposed as an update of a name-matched record. */
 		proposedUpdates?: number;
@@ -40411,6 +40416,52 @@ export interface IntakeOffersResult {
 	offers: IntakeOffer[];
 	/** Sources whose read failed or was partial: offers may be MISSING. */
 	unavailable: IntakeOfferSource[];
+}
+/** What linked a user to the tool: a verb it calls, or a capability key it requires. */
+export interface ProcessUserVia {
+	type: "requires" | "verb";
+	value: string;
+}
+export type SetupOfferState = "draft" | "off" | "paused";
+export interface SetupOffer {
+	kind: "automation" | "package" | "playbook";
+	/** The row id of an in-pod offer. */
+	id?: string;
+	/** The catalog slug of an installable offer. */
+	slug?: string;
+	name: string;
+	description: string | null;
+	level: "in_pod_off" | "installable";
+	/** In-pod offers only: why it is not running. */
+	state?: SetupOfferState;
+	/** What links it to the tool: a verb it calls, a key it requires, a dependency it declares. */
+	why: {
+		type: ProcessUserVia["type"] | "dependency";
+		value: string;
+	};
+}
+export type SetupOffersLevel<T> = {
+	offers: T[];
+	ok: true;
+} | {
+	ok: false;
+	reason: string;
+};
+export interface SetupOffersResult {
+	tool: {
+		capabilityKeys: string[];
+		verbs: string[];
+	};
+	inPod: SetupOffersLevel<SetupOffer> & {
+		alreadyOn?: Array<{
+			id: string;
+			kind: "automation" | "playbook";
+			name: string;
+		}>;
+	};
+	catalog: SetupOffersLevel<SetupOffer> & {
+		unmatchable?: number;
+	};
 }
 /** Where a declared kind lands, as the person sees it (`connectors.intakeRules`). */
 export interface LandingView {
@@ -56498,6 +56549,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				paused: boolean;
 			};
+		}>;
+		setupOffers: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				provider?: string | undefined;
+				toolId?: string | undefined;
+			};
+			meta: object;
+			output: SetupOffersResult;
 		}>;
 		sourceFeed: import("@trpc/server").TRPCQueryProcedure<{
 			input: {

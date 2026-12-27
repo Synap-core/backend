@@ -17,10 +17,10 @@ export function PodUrlMissing() {
   return (
     <main className="flex min-h-screen items-center justify-center px-6 py-16">
       <div className="flex w-full max-w-md flex-col gap-4">
-        <h1 className="font-heading text-[20px] font-medium tracking-tight text-foreground">
+        <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
           {t("title")}
         </h1>
-        <p className="text-[13.5px] leading-relaxed text-foreground/65">
+        <p className="type-caption leading-relaxed text-foreground/65">
           {t("body")}
         </p>
         <div className="flex justify-end">

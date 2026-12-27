@@ -98,6 +98,13 @@ export const CELL_BRIDGE_READ_OPS = {
   // label, as a `:::synap-ask` directive names it. A session or a slot the
   // viewer cannot read is an error, never an empty answer.
   "sessions.ask": ["id", "slot"],
+  // The questions waiting on the viewer (frame contract 63,
+  // `session-open-asks.ts`): the owed slots of the sessions they own that
+  // carry an ask (`focusSessions.owed`, drafts left out), oldest first, LEAN
+  // (`sessionOpenAsksAnswer`): each row names its session and slot, and a
+  // list cell draws it with `sessions.ask`. `limit`: at most
+  // `SESSION_OPEN_ASKS_MAX_LIMIT` rows. On a project, read once over it.
+  "sessions.openAsks": ["limit"],
   // One REQUEST (frame contract 36, `proposals/card.ts`): the read a
   // proposal card draws from, the viewer's own `proposals.get` (its
   // visibility floor and review verdict) projected lean by the pod to a
@@ -544,6 +551,9 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // that could ask as another page would read past its own declaration.
     "cellInstances.get",
     "page.read",
+    // Frame contract 63: the questions waiting on the person are their work,
+    // listed only by Synap's own cells (each drawn by the ask card).
+    "sessions.openAsks",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -653,6 +663,9 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     "search.records",
     "palette.search",
     "ask.answer",
+    // The questions waiting on the viewer in the project's sessions (frame
+    // contract 63): read once by the sessions' own project, never per space.
+    "sessions.openAsks",
   ]);
 
 /**
@@ -767,6 +780,10 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "sessions.get": "unaffected",
   // One question of one session by its id (frame contract 23).
   "sessions.ask": "unaffected",
+  // The questions waiting on the viewer (frame contract 63): the owed read
+  // ANDs the space and the session's own project (`sessionScopeConditions`),
+  // so it answers their intersection, never the whole space.
+  "sessions.openAsks": "filters",
   // One request by its id (frame contract 36).
   "proposals.get": "unaffected",
   "playbook.process": "unaffected",

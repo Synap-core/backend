@@ -120,6 +120,11 @@ export interface TurnPersonalityBody {
 export interface IntelligenceHubRequest {
   query: string;
   threadId: string;
+  /**
+   * The pod made this conversation for this very question: the IS does not
+   * read back a history that is empty. An older IS ignores it and reads.
+   */
+  newThread?: boolean;
   userId: string;
   agentId?: string;
   agentType?: string;
@@ -219,6 +224,11 @@ export interface IntelligenceHubRequest {
   focusSessionId?: string;
   /** Abort the in-flight Pod → Intelligence Service request (never serialized). */
   signal?: AbortSignal;
+  /**
+   * Timing only (never serialized): called with `"sent"` right before the streaming request leaves and with
+   * `"headers"` when the service's response headers are back, answered or refused. An error it throws is ignored.
+   */
+  onPhase?: (phase: "sent" | "headers") => void;
 }
 
 // ── Bulk CSV-mapping analysis types ─────────────────────────────────────────
@@ -301,6 +311,7 @@ export function buildChatRequestBody(
   return {
     query: request.query,
     threadId: request.threadId,
+    ...(request.newThread ? { newThread: true } : {}),
     userId: request.userId,
     agentId: request.agentId || "orchestrator",
     agentType: request.agentType,
@@ -525,6 +536,18 @@ async function fetchWithTimeout(
   } finally {
     clearTimeout(timer);
     externalSignal?.removeEventListener("abort", abortFromCaller);
+  }
+}
+
+/** Tells a request's timing hook where the call is; the hook never affects the call. */
+function notifyPhase(
+  request: IntelligenceHubRequest,
+  phase: "sent" | "headers"
+): void {
+  try {
+    request.onPhase?.(phase);
+  } catch {
+    // timing only
   }
 }
 
@@ -847,6 +870,7 @@ export class IntelligenceHubClient {
     const delegation = this.turnDelegationHeaders(request);
     let response: Response;
     try {
+      notifyPhase(request, "sent");
       response = await fetchWithTimeout(
         `${this.baseUrl}/api/chat/stream`,
         {
@@ -876,6 +900,7 @@ export class IntelligenceHubClient {
       );
       throw error;
     }
+    notifyPhase(request, "headers");
 
     if (!response.ok) {
       const responseBody = await response.text().catch(() => "<unreadable>");

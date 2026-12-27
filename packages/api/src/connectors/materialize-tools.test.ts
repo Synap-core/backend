@@ -295,20 +295,36 @@ describe("materializeConnectorTools — bare provider tool gets a container", ()
     expect(result.applied).toEqual(["google"]);
   });
 
-  it("a GitHub connection applies the one `github` capability, never a stray container", async () => {
-    // The catalog holds `github`, no `nango-github` (design 26e884d9, B1):
-    // its tool connects through nango://github as one of its ways (methods).
+  it("a GitHub connection makes no tool and applies nothing: GitHub is never brokered (code-host record serves it)", async () => {
     h.templateByKey["github"] = nangoTemplate("github", "github", true);
-    const result = await materializeConnectorTools(
-      ctx,
-      connectorFor([{ uniqueKey: "github", displayName: "GitHub" }])
-    );
-    expect(h.createCapabilityFromDefinitionCalls).toHaveLength(1);
-    const [def] = h.createCapabilityFromDefinitionCalls[0] as [unknown];
-    expect(def).toMatchObject({ key: "github" });
+    for (const key of ["github", "github-app"]) {
+      const result = await materializeConnectorTools(
+        ctx,
+        connectorFor([{ uniqueKey: key, displayName: "GitHub" }])
+      );
+      expect(result.synced).toBe(0);
+      expect(result.toolIds).toEqual([]);
+      expect(result.applied).toEqual([]);
+    }
+    expect(h.insertedTools).toHaveLength(0);
+    expect(h.createCapabilityFromDefinitionCalls).toHaveLength(0);
     expect(h.createCalls).toHaveLength(0);
     expect(h.addPartCalls).toHaveLength(0);
-    expect(result.applied).toEqual(["github"]);
+  });
+
+  it("a GitHub connection next to another provider materializes only the other one", async () => {
+    const result = await materializeConnectorTools(
+      ctx,
+      connectorFor([
+        { uniqueKey: "github", displayName: "GitHub" },
+        { uniqueKey: "notion", displayName: "Notion" },
+      ])
+    );
+    expect(result.synced).toBe(1);
+    expect(h.insertedTools).toHaveLength(1);
+    expect(h.insertedTools[0]).toMatchObject({
+      credentialRef: "nango://notion",
+    });
   });
 
   it("a GOVERNED apply that files proposals is pendingInstall, never 'applied'", async () => {

@@ -56,7 +56,7 @@ export function PreviewState({
           message={title}
           hint={
             body ? (
-              <p className="max-w-sm text-center text-[12px] text-foreground/65">
+              <p className="max-w-sm text-center type-meta text-foreground/65">
                 {body}
               </p>
             ) : undefined
@@ -74,10 +74,8 @@ export function PreviewState({
       <div className="h-10">
         <IdentityMark Icon={Icon} color={color} />
       </div>
-      <p className="text-[13px] font-medium text-foreground">{title}</p>
-      {body && (
-        <p className="max-w-sm text-[12px] text-foreground/65">{body}</p>
-      )}
+      <p className="type-caption font-medium text-foreground">{title}</p>
+      {body && <p className="max-w-sm type-meta text-foreground/65">{body}</p>}
       {(action || door) && (
         <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
           {action && (
@@ -118,7 +116,7 @@ export function IdentityMark({
       >
         <Icon size={18} aria-hidden />
       </span>
-      {label && <span className="text-[11px]">{label}</span>}
+      {label && <span className="type-label">{label}</span>}
     </div>
   );
 }

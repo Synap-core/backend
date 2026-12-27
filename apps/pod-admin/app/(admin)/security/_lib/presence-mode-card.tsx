@@ -122,8 +122,8 @@ export function PresenceModeCard() {
         <div className="flex flex-col gap-3">
           <div className="flex items-start gap-3">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <p className="text-[13px] text-foreground/85">{t(view.line)}</p>
-              <p className="text-[12px] text-foreground/55">
+              <p className="type-caption text-foreground/85">{t(view.line)}</p>
+              <p className="type-meta text-foreground/55">
                 {view.source.word === "presence.source.changed"
                   ? t(view.source.word, {
                       when: formatRelative(view.source.at),
@@ -142,12 +142,12 @@ export function PresenceModeCard() {
 
           {view.on && warnsTwoWays(view.on, factors) && (
             <div className="flex flex-col items-start gap-1 rounded-lg bg-warning/[0.06] px-3 py-2 ring-1 ring-inset ring-warning/25">
-              <p className="text-[12.5px] text-foreground/85">
+              <p className="type-meta text-foreground/85">
                 {t("presence.twoWays")}
               </p>
               <Link
                 href={WAYS_IN_HREF}
-                className="inline-flex min-h-8 items-center text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+                className="inline-flex min-h-8 items-center type-meta font-medium text-primary underline-offset-2 hover:underline"
               >
                 {t("presence.addSecond")}
               </Link>
@@ -156,7 +156,7 @@ export function PresenceModeCard() {
 
           {refused?.twoWays && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <p role="alert" className="text-[12.5px] text-status-down">
+              <p role="alert" className="type-meta text-status-down">
                 {t("presence.twoWays.refused")}
               </p>
               <Button
@@ -177,7 +177,7 @@ export function PresenceModeCard() {
                 refused.presence ? "presence.refused" : "presence.notChanged"
               )}
               hint={
-                <p className="text-[12px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t("presence.notChangedHint")}
                 </p>
               }
@@ -186,13 +186,13 @@ export function PresenceModeCard() {
           )}
 
           <div className="flex flex-col gap-1.5 border-t border-foreground/[0.05] pt-3">
-            <p className="text-[12px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {view.missing.word === "presence.missing.none"
                 ? t(view.missing.word)
                 : t(view.missing.word, { n: view.missing.total })}
             </p>
             {view.missing.rows.length > 0 && (
-              <ul className="flex flex-col gap-0.5 text-[12px] text-foreground/65">
+              <ul className="flex flex-col gap-0.5 type-meta text-foreground/65">
                 {view.missing.rows.map((r) => (
                   <li key={r.kind}>
                     {r.href ? (

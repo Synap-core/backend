@@ -40,7 +40,7 @@ export function GoalProgress({
   const m = useT(WORK_MAP_CATALOGS);
   if (pillars === "loading") return null;
   const heading = (
-    <h2 className="text-[13px] font-medium text-foreground">
+    <h2 className="type-caption font-medium text-foreground">
       {t("goal.progress.title")}
     </h2>
   );
@@ -68,7 +68,7 @@ export function GoalProgress({
         ).map((row) => (
           <li
             key={row.workspaceId}
-            className="flex flex-col gap-0.5 text-[13px]"
+            className="flex flex-col gap-0.5 type-caption"
           >
             <Link
               href={
@@ -83,7 +83,7 @@ export function GoalProgress({
               {row.name}
             </Link>
             {row.open !== null && (
-              <span className="text-[12.5px] text-foreground/70">
+              <span className="type-meta text-foreground/70">
                 {t("goal.progress.open", { n: row.open })}
                 {row.asking > 0 && (
                   <> · {t("goal.progress.asking", { n: row.asking })}</>
@@ -94,7 +94,7 @@ export function GoalProgress({
         ))}
       </ul>
       {progress && progress.elsewhere > 0 && (
-        <p className="text-[12px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("goal.progress.elsewhere", { n: progress.elsewhere })}
         </p>
       )}

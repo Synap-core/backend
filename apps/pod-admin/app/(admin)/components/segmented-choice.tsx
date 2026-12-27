@@ -99,7 +99,7 @@ export function SegmentedChoice<K extends string>({
             onClick={() => onSelect(o.key)}
             className={[
               "inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1",
-              "text-[12.5px] font-medium tracking-tight transition-colors motion-reduce:transition-none",
+              "type-meta font-medium tracking-tight transition-colors motion-reduce:transition-none",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
               pressed
                 ? "bg-foreground/[0.08] text-foreground ring-1 ring-inset ring-foreground/15"

@@ -258,13 +258,13 @@ function RequestHeader({
         <h2
           ref={heading}
           tabIndex={focusOnOpen ? -1 : undefined}
-          className="line-clamp-3 min-w-0 break-words rounded-sm font-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 text-[24px] font-medium leading-tight text-foreground"
+          className="line-clamp-3 min-w-0 break-words rounded-sm font-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 type-display font-medium leading-tight text-foreground"
         >
           {title}
         </h2>
       </div>
       {sentence && (
-        <p className="text-[15px] leading-relaxed text-foreground/80">
+        <p className="type-body leading-relaxed text-foreground/80">
           {sentence}
         </p>
       )}
@@ -418,10 +418,8 @@ function TrustSignals({
     <dl className="flex flex-col gap-3">
       {rows.map(([label, value]) => (
         <div key={label} className="flex flex-col gap-0.5">
-          <dt className="text-[12px] font-medium text-foreground/70">
-            {label}
-          </dt>
-          <dd className="text-[13px] leading-relaxed text-foreground/85">
+          <dt className="type-meta font-medium text-foreground/70">{label}</dt>
+          <dd className="type-caption leading-relaxed text-foreground/85">
             {value}
           </dd>
         </div>
@@ -458,7 +456,7 @@ function PodWhere({
   return viewer.podHost
     ? withMark(
         t("where.podHost", { mark: NAME_MARK, scope }),
-        <span className="font-mono text-[12px]">{viewer.podHost}</span>
+        <span className="font-mono type-meta">{viewer.podHost}</span>
       )
     : t("where.pod", { scope });
 }
@@ -466,7 +464,7 @@ function PodWhere({
 function WhyApproval({ children }: { children: ReactNode }) {
   const t = useT(DRAWER_CATALOGS);
   return (
-    <p className="flex items-start gap-2 rounded-lg bg-foreground/[0.03] px-3 py-2.5 text-[12.5px] leading-relaxed text-foreground/75 ring-1 ring-inset ring-foreground/10">
+    <p className="flex items-start gap-2 rounded-lg bg-foreground/[0.03] px-3 py-2.5 type-meta leading-relaxed text-foreground/75 ring-1 ring-inset ring-foreground/10">
       <Info aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
       <span>
         <span className="font-medium text-foreground/85">
@@ -878,7 +876,7 @@ function IssuerBody({
             <strong className="font-medium text-foreground">
               {issuer.displayName}
             </strong>{" "}
-            (<span className="font-mono text-[12px]">{issuer.issuerUrl}</span>)
+            (<span className="font-mono type-meta">{issuer.issuerUrl}</span>)
           </>
         )}
         what={t("issuer.what")}
@@ -909,7 +907,7 @@ function IssuerBody({
       ) : (
         <>
           <div className="flex flex-col gap-2">
-            <p className="text-[12.5px] font-medium text-foreground">
+            <p className="type-meta font-medium text-foreground">
               {t("issuer.scopes")}
             </p>
             <IssuerScopePicker
@@ -1006,7 +1004,7 @@ function AppRequestBody({
         {review.actionError && (
           <ResourceRowError
             message={t("decide.failed")}
-            hint={<p className="text-[12.5px]">{review.actionError}</p>}
+            hint={<p className="type-meta">{review.actionError}</p>}
           />
         )}
         {isPending && data.canReview ? (
@@ -1047,7 +1045,7 @@ function AppRequestBody({
         )}
         what={withMark(
           t("app.what", { mark: NAME_MARK }),
-          <span className="font-mono text-[12px]">{data.requestedOrigin}</span>
+          <span className="font-mono type-meta">{data.requestedOrigin}</span>
         )}
         where={<PodWhere viewer={viewer} space={null} />}
         viewer={viewer}
@@ -1063,7 +1061,7 @@ function AppRequestBody({
       {review.actionError && (
         <ResourceRowError
           message={t("decide.failed")}
-          hint={<p className="text-[12.5px]">{review.actionError}</p>}
+          hint={<p className="type-meta">{review.actionError}</p>}
         />
       )}
       {isPending && data.canReview ? (

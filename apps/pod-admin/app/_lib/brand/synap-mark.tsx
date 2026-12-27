@@ -106,7 +106,7 @@ export function SynapMark({
 export function SynapLockup({
   href,
   size = 18,
-  wordmarkClassName = "text-[13px] font-medium",
+  wordmarkClassName = "type-caption font-medium",
   compactWordmark = false,
 }: {
   href?: string;

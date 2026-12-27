@@ -89,7 +89,7 @@ export function PodKeyLifetimeAction({
   const v = read.value;
   return (
     <>
-      <span className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/65">
+      <span className="flex flex-wrap items-center gap-2 type-meta text-foreground/65">
         <span>
           Key lifetime:{" "}
           <span className="font-medium text-foreground">
@@ -167,7 +167,7 @@ function PodKeyLifetimeModal({
       onClose={onClose}
       onSubmit={() => void save()}
     >
-      <p className="text-[12.5px] leading-relaxed text-foreground/65">
+      <p className="type-meta leading-relaxed text-foreground/65">
         How long a connected computer&apos;s key — and its agents&apos; — lasts.
         The terminal renews it before then. Applies to keys made from now on; a
         computer with its own lifetime keeps it.

@@ -166,17 +166,17 @@ export function WebhookSourcePage({
   const rail = (
     <div className="flex flex-col gap-4">
       {address && <LabeledSnippet label={t("rail.url")} value={address} />}
-      <details className="text-[11.5px] text-foreground/65">
-        <summary className="cursor-pointer text-[12px] font-medium text-foreground/80">
+      <details className="type-meta text-foreground/65">
+        <summary className="cursor-pointer type-meta font-medium text-foreground/80">
           {t("rail.howToTitle")}
         </summary>
         <p className="mt-1.5">{t("rail.howTo")}</p>
       </details>
       {service === "github" && (
-        <p className="text-[12px] text-foreground/65">{t("rail.githubNote")}</p>
+        <p className="type-meta text-foreground/65">{t("rail.githubNote")}</p>
       )}
       {!canAct && (
-        <p className="text-[12px] text-foreground/65">{t("rail.adminOnly")}</p>
+        <p className="type-meta text-foreground/65">{t("rail.adminOnly")}</p>
       )}
       <FactsGrid
         columns={2}
@@ -281,7 +281,7 @@ export function WebhookSourcePage({
         hideCloseButton
       >
         <ModalContent>
-          <ModalHeader className="text-[15px] font-medium">
+          <ModalHeader className="type-body font-medium">
             {t("reveal.title", { name: row.name })}
           </ModalHeader>
           <ModalBody className="gap-3">

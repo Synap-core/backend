@@ -233,7 +233,7 @@ function SourceRow({
       <div className="flex flex-wrap items-center gap-2 px-3 pb-2.5 pl-10">
         <TrustChip trust={source.trust} />
         <span
-          className={`min-w-0 break-all text-[11.5px] text-foreground/65 ${signing.mono ? "font-mono" : ""}`}
+          className={`min-w-0 break-all type-meta text-foreground/65 ${signing.mono ? "font-mono" : ""}`}
         >
           {signing.text}
         </span>
@@ -260,7 +260,7 @@ export function TrustChip({ trust }: { trust: MarketSource["trust"] }) {
       size="sm"
       radius="sm"
       variant="flat"
-      className="bg-foreground/[0.05] text-[11px] text-foreground/75 ring-1 ring-inset ring-foreground/10"
+      className="bg-foreground/[0.05] type-label text-foreground/75 ring-1 ring-inset ring-foreground/10"
       startContent={<Icon className="ml-1 h-3 w-3" aria-hidden />}
     >
       {trustLabel(trust)}
@@ -325,7 +325,7 @@ function SourceDrawer({
           )
         }
       >
-        <div className="flex flex-col gap-5 text-[12.5px]">
+        <div className="flex flex-col gap-5 type-meta">
           <p className="leading-relaxed text-foreground/70">
             {trustConsequenceLine(source)}
           </p>
@@ -358,7 +358,7 @@ function SourceDrawer({
             <dd>{packageCountLabel(source)}</dd>
             <dt className="text-foreground/65">Signed by</dt>
             <dd
-              className={`break-all ${signing.mono ? "font-mono text-[11.5px]" : ""}`}
+              className={`break-all ${signing.mono ? "font-mono type-meta" : ""}`}
             >
               {signing.text}
             </dd>
@@ -388,9 +388,9 @@ function SourceDrawer({
                   toggle.mutate({ id: source.id, enabled })
                 }
               >
-                <span className="text-[12.5px]">Use Synap&apos;s catalog</span>
+                <span className="type-meta">Use Synap&apos;s catalog</span>
               </Switch>
-              <p className="text-[11.5px] leading-relaxed text-foreground/65">
+              <p className="type-meta leading-relaxed text-foreground/65">
                 {source.lockedOff
                   ? "Turned off by whoever runs this server, so it can't be turned on here."
                   : "Built in — it can be turned off, never removed. What you installed from it stays."}
@@ -406,7 +406,7 @@ function SourceDrawer({
                   toggle.mutate({ id: source.id, enabled })
                 }
               >
-                <span className="text-[12.5px]">Use this source</span>
+                <span className="type-meta">Use this source</span>
               </Switch>
               <RadioGroup
                 size="sm"
@@ -437,7 +437,7 @@ function SourceDrawer({
                     update.mutate({ id: source.id, agentsMayPropose })
                   }
                 >
-                  <span className="text-[12.5px]">
+                  <span className="type-meta">
                     Agents may propose installs (you approve each in Review)
                   </span>
                 </Switch>
@@ -561,14 +561,14 @@ function KeyReviewModal({
             announce a change, do not approve it.
           </p>
           <div>
-            <p className="text-[11.5px]">Trusted until now</p>
-            <p className="break-all font-mono text-[12px] text-foreground/80">
+            <p className="type-meta">Trusted until now</p>
+            <p className="break-all font-mono type-meta text-foreground/80">
               {previous ? `ed25519 · ${previous}` : "—"}
             </p>
           </div>
           <div>
-            <p className="text-[11.5px]">Signed with now</p>
-            <p className="break-all font-mono text-[12px] text-foreground">
+            <p className="type-meta">Signed with now</p>
+            <p className="break-all font-mono type-meta text-foreground">
               {next ? `ed25519 · ${next}` : "—"}
             </p>
           </div>
