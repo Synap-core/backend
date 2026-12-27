@@ -16,8 +16,8 @@ import { join } from "path";
  *     proposal carries `data.connectionSync` (`resolveFanOutOrigin`). The
  *     approval path sets `ctx.governanceProposalId`, so for approved imports THIS
  *     is the input that works.
- * `recordDomainMutation` doors (entity create/update/delete, relation
- * create/update/delete) and the facet emitter (`emitFacetSideEffects`, which
+ * The owing doors (entity create/update/delete, relation create/update/delete:
+ * the origin is resolved, then rides the owed fact) and the facet emitter (`emitFacetSideEffects`, which
  * fans out directly) are both covered. The value reaching `emitSideEffects` is
  * proven at runtime by `utils/domain-mutation.origin.test.ts` and
  * `routers/entities/helpers.facet-origin.test.ts`; the matcher skip by jobs
@@ -34,7 +34,7 @@ import { join } from "path";
  * WHAT IT CANNOT SEE (measured by construction, not implied coverage):
  *   - Any OTHER door: a write path that builds its own ctx without origin /
  *     proposalId, calls a watched callee from a file not listed in DOORS, or
- *     writes WITHOUT `recordDomainMutation` / `emitFacetSideEffects` (a
+ *     writes WITHOUT `resolveFanOutOrigin` / `emitFacetSideEffects` (a
  *     repository insert, `EntityUpsertService`, a direct `emitSideEffects`) is
  *     invisible here. The sync door's own writes must pass `origin: "sync"`
  *     explicitly.
@@ -82,7 +82,8 @@ const DOORS = [
     callee: "resolveFanOutOrigin",
     minCalls: 3,
   },
-  { file: "routers/relations.ts", callee: "recordDomainMutation", minCalls: 3 },
+  // update + delete. The create is the single link writer's, pinned below.
+  { file: "routers/relations.ts", callee: "resolveFanOutOrigin", minCalls: 2 },
   // update + detach. ATTACH moved to the facet door (R1): its fan-out is the
   // boot-wired emitter, fed by the `emitContext` the router hands the door —
   // pinned by the block below.
@@ -115,8 +116,8 @@ function keyedLiterals(src: string, key: string): string[] {
 describe("entity + relation + facet doors pass origin and the authorizing proposal", () => {
   it("self-check: the literal extractor sees a known sample", () => {
     const sample =
-      "void recordDomainMutation({ a: 1, data: { b: { c: 2 } }, origin: ctx.origin, proposalId: ctx.governanceProposalId });";
-    const [lit] = callLiterals(sample, "recordDomainMutation");
+      "await resolveFanOutOrigin({ a: 1, data: { b: { c: 2 } }, origin: ctx.origin, proposalId: ctx.governanceProposalId });";
+    const [lit] = callLiterals(sample, "resolveFanOutOrigin");
     expect(lit).toContain("origin: ctx.origin");
     expect(lit).toContain("proposalId: ctx.governanceProposalId");
     expect(lit?.endsWith("}")).toBe(true);
@@ -157,10 +158,22 @@ describe("entity + relation + facet doors pass origin and the authorizing propos
     });
   }
 
-  it("every entity fact the entity doors owe carries the resolved origin", () => {
+  it("the single link writer resolves the origin from its caller's", () => {
+    const [lit] = callLiterals(
+      read("services/links/relation-writer.ts"),
+      "resolveFanOutOrigin"
+    );
+    expect(lit).toBeDefined();
+    expect(lit).toMatch(/\borigin:\s*caller\.origin\b/);
+    expect(lit).toMatch(/\bproposalId:\s*caller\.governanceProposalId\b/);
+  });
+
+  it("every fact the entity and relation doors owe carries the resolved origin", () => {
     for (const [file, min] of [
       ["routers/entities/create.ts", 1],
       ["routers/entities/mutate.ts", 3],
+      ["routers/relations.ts", 2],
+      ["services/links/relation-writer.ts", 1],
     ] as const) {
       const src = read(file);
       const owes = [...src.matchAll(/\boweEvent\(tx, \{/g)].map((m) => {

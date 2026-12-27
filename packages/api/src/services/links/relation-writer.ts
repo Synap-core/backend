@@ -19,18 +19,18 @@
  * | row write            | `RelationRepository.create` (event + provenance) | a silent insert, no event (as before)               |
  * | undo receipt         | stamped on the auto-approve receipt              | none                                                |
  * | relation → property  | reverse sync, fire-and-forget                    | none (it IS the property → relation direction)      |
- * | domain mutation      | the caller's `afterCreate` (see its doc)         | none                                                |
+ * | fact                 | owed in the row's transaction, one per edge      | none                                                |
  *
  * Wave 1 moves code, it changes no result: the "property" column is exactly
  * what `syncPropertyToRelations` did with its own insert. Its differences from
  * the door column are the debt the next waves pay (one placement rule, one
  * event, the property write and its edge in one transaction).
  *
- * NOT one database transaction yet, on purpose. Governance files its proposal
- * on its own connection, the reverse sync and the domain mutation run after
- * the write without being awaited, and the undo-receipt stamp swallows its
- * failure: wrapping the row and the stamp in one transaction would turn that
- * swallowed failure into a refused edge, a change a caller sees. The property
+ * The row and its fact share ONE transaction; the other steps do not, on
+ * purpose. Governance files its proposal on its own connection, the reverse
+ * sync runs after the write without being awaited, and the undo-receipt stamp
+ * swallows its failure: wrapping the row and the stamp in one transaction would
+ * turn that swallowed failure into a refused edge, a change a caller sees. The property
  * projection still runs after its entity's commit, not inside it.
  *
  * Guard: `__tripwires__/relations-insert-writers.test.ts` lists every source
@@ -43,7 +43,6 @@ import {
   and,
   eq,
   getDb,
-  eventRepository,
   inArray,
   isNull,
   isUniqueViolation,
@@ -57,6 +56,10 @@ import {
 import { entities, proposals, relations } from "@synap/database/schema";
 import { normaliseDependencyRelation } from "@synap-core/types/connections";
 import type { Context } from "../../types/context.js";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { auditLog } from "../../utils/audit-log.js";
+import { resolveFanOutOrigin } from "../../utils/domain-mutation.js";
+import { commitEntityWrite } from "../entities/entity-fact.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { syncRelationToPropertyOnCreate } from "../../utils/property-relation-sync.js";
 import {
@@ -299,15 +302,6 @@ export interface RelationDoorWrite {
   via: "relations.create";
   input: RelationDoorInput;
   caller: RelationDoorCaller;
-  /**
-   * Called once, with the edge just created, after the undo receipt and the
-   * reverse sync. The door's caller emits the domain mutation here: the
-   * old-style-emit ratchet (`old-emit-ratchet.test.ts`) pins each emit to the
-   * file that has it today until it is owed in its write's transaction
-   * (`oweEvent`), so this file holds none. NOT called when the edge already
-   * existed.
-   */
-  afterCreate?: (created: { id: string; workspaceId: string | null }) => void;
 }
 
 /**
@@ -349,11 +343,7 @@ export function writeRelation(
 ) {
   return request.via === "property"
     ? writePropertyProjection(request)
-    : writeRelationThroughDoor(
-        request.input,
-        request.caller,
-        request.afterCreate
-      );
+    : writeRelationThroughDoor(request.input, request.caller);
 }
 
 /**
@@ -363,8 +353,7 @@ export function writeRelation(
  */
 export async function writeRelationThroughDoor(
   input: RelationDoorInput,
-  caller: RelationDoorCaller,
-  afterCreate?: RelationDoorWrite["afterCreate"]
+  caller: RelationDoorCaller
 ) {
   // Framed-view trust, resolved SERVER-SIDE (never from the request body),
   // before either branch below so neither can skip it.
@@ -563,41 +552,67 @@ export async function writeRelationThroughDoor(
 
   // 2. Direct DB operation
   const database = await getDb();
-  // Shared singleton — a fresh EventRepository has no registered hooks, so
-  // its emitCompleted() append would silently never reach the
-  // realtime/materialization/sync hooks.
-  const eventRepo = eventRepository;
-  const relationRepo = new RelationRepository(database, eventRepo);
+  // The proposal that authorized this edge (composite approval) makes an
+  // approved connection-sync import's fact origin "sync".
+  const factOrigin = await resolveFanOutOrigin({
+    origin: caller.origin,
+    proposalId: caller.governanceProposalId,
+    subjectType: "relation",
+  });
 
   let relation: { id: string };
+  let owed: OwedEvent;
   try {
-    relation = await relationRepo.create(
-      {
-        id,
-        sourceEntityId: input.sourceEntityId,
-        targetEntityId: input.targetEntityId,
-        type: input.type,
-        workspaceId: relationWorkspaceId,
+    const committed = await commitEntityWrite(database, async (tx, events) => {
+      const relationRepo = new RelationRepository(tx, events);
+      const row = await relationRepo.create(
+        {
+          id,
+          sourceEntityId: input.sourceEntityId,
+          targetEntityId: input.targetEntityId,
+          type: input.type,
+          workspaceId: relationWorkspaceId,
+          userId: caller.userId,
+          metadata: input.metadata,
+          // Provenance (Wave B3) — the ACTOR survives into the edge, exactly
+          // as it does for the entity rows this edge connects. The repository
+          // has stamped all five columns since B3
+          // (repositories/relation-repository.ts:81-87) and this door
+          // has held `agentUserId` since the governance-gate fix above, but
+          // never forwarded it: EVERY agent-authored relation was written
+          // `created_by_kind = 'human'`, `agent_user_id = NULL`. An approved
+          // capture graph therefore landed with the approver's name on the
+          // edges even once the nodes named the agent.
+          // `governanceProposalId` is the internal composite-caller channel
+          // `applyProposalApproval` sets (same narrow typed read as
+          // entities/create.ts) — it recovers the approver via
+          // `proposals.reviewedBy`.
+          agentUserId: caller.agentUserId ?? undefined,
+          sourceProposalId: caller.governanceProposalId,
+        },
+        caller.userId
+      );
+      const owedFact = await oweEvent(tx, {
+        subjectType: "relation",
+        action: "create",
+        subjectId: row.id,
         userId: caller.userId,
-        metadata: input.metadata,
-        // Provenance (Wave B3) — the ACTOR survives into the edge, exactly
-        // as it does for the entity rows this edge connects. The repository
-        // has stamped all five columns since B3
-        // (repositories/relation-repository.ts:81-87) and this door
-        // has held `agentUserId` since the governance-gate fix above, but
-        // never forwarded it: EVERY agent-authored relation was written
-        // `created_by_kind = 'human'`, `agent_user_id = NULL`. An approved
-        // capture graph therefore landed with the approver's name on the
-        // edges even once the nodes named the agent.
-        // `governanceProposalId` is the internal composite-caller channel
-        // `applyProposalApproval` sets (same narrow typed read as
-        // entities/create.ts) — it recovers the approver via
-        // `proposals.reviewedBy`.
-        agentUserId: caller.agentUserId ?? undefined,
-        sourceProposalId: caller.governanceProposalId,
-      },
-      caller.userId
-    );
+        agentUserId: caller.agentUserId ?? null,
+        workspaceId: effectiveWorkspaceId,
+        sessionId: caller.sessionId ?? null,
+        ...(factOrigin ? { origin: factOrigin } : {}),
+        data: {
+          relationType: input.type,
+          fromEntityId: input.sourceEntityId,
+          toEntityId: input.targetEntityId,
+        },
+        delivery: "full",
+      });
+      return { row, owedFact };
+    });
+    relation = committed.result.row;
+    owed = committed.result.owedFact;
+    await committed.afterCommit();
   } catch (err) {
     // Idempotency: uniquely-indexed edges (e.g. belongs_to_project) must not
     // 500 on a re-link. On a unique violation, return the existing edge
@@ -664,8 +679,27 @@ export async function writeRelationThroughDoor(
     );
   });
 
-  // 3. Log + side-effects: the caller's (`afterCreate`), see its doc.
-  afterCreate?.({ id: relation.id, workspaceId: effectiveWorkspaceId });
+  // 3. The log row takes the owed id, so the delivery adopts it. It names the
+  // edge's ends by the row's own columns, the fact by the filter keys.
+  await auditLog({
+    subjectType: "relation",
+    action: "create",
+    phase: "completed",
+    subjectId: relation.id,
+    userId: caller.userId,
+    agentUserId: caller.agentUserId ?? undefined,
+    workspaceId: effectiveWorkspaceId,
+    sessionId: caller.sessionId ?? undefined,
+    proposalId: caller.governanceProposalId,
+    data: {
+      sourceEntityId: input.sourceEntityId,
+      targetEntityId: input.targetEntityId,
+      type: input.type,
+    },
+    id: owed.id,
+    timestamp: owed.at,
+  });
+  await dispatchOwed(owed);
 
   return {
     id: relation.id,
