@@ -10642,6 +10642,13 @@ export interface SessionStageHistoryEntry {
 	userId: string;
 	/** Which writer recorded it: the stage door, or a re-applied approval. */
 	via: "advance" | "approval";
+	/**
+	 * The step advanced by itself (W6), nobody moved it: `transitionId` is the
+	 * fact that did, null for a grade. Absent on every other move.
+	 */
+	bySystem?: {
+		transitionId: string | null;
+	};
 }
 declare const focusSessions: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	columns: {
@@ -14927,8 +14934,7 @@ declare const TRIGGER_SUBJECT_CATEGORIES: readonly [
 	"channel_message",
 	"external_message",
 	"external_webhook",
-	"messaging_account",
-	"inbox_item"
+	"messaging_account"
 ];
 export type TriggerSubjectCategory = (typeof TRIGGER_SUBJECT_CATEGORIES)[number];
 export type ActionVerb = "approved" | "closed" | "completed" | "created" | "deleted" | "received" | "rejected" | "transitioned" | "updated";
@@ -21293,7 +21299,8 @@ export interface EventDefinition {
 	 * `false` = a `fan-out` type that NEVER reaches the automation matcher:
 	 * every door emits it with no `workspaceId`, and `automation-trigger-match`
 	 * (`side-effects.ts`) takes only workspace-scoped events (plus
-	 * `external_message` and a pod-wide `entity_facet.attach`). Reactions and
+	 * `external_message` and a pod-wide `entity_facet.attach`), or it is an act
+	 * outside the pod, which no trigger may name. Reactions and
 	 * webhooks still receive it; a trigger on it would never fire, so no
 	 * picker offers it. Absent = reaches the matcher. The tripwire
 	 * `emitted-types-catalogued` derives the set from the emit sites.
@@ -21690,6 +21697,38 @@ declare const OperationalEventTypes: {
 		readonly type: "automation_run.subject_refused.completed";
 		readonly waitable: true;
 	};
+	readonly AUTOMATION_TURNED_OFF: {
+		readonly class: "fact";
+		readonly description: "The pod turned an automation off: it kept failing, or its schedule cannot be read.";
+		readonly domain: "Automations";
+		readonly label: "Automation turned off by the pod";
+		readonly payload: import("zod").ZodObject<{
+			errorMessage: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the automation";
+			readonly type: "automation";
+		};
+		readonly type: "automation.turned_off.completed";
+		readonly waitable: true;
+	};
+	readonly AUTOMATION_UPDATED: {
+		readonly class: "fact";
+		readonly description: "An undo restored an automation's settings, or archived one it had made.";
+		readonly domain: "Automations";
+		readonly label: "Automation put back";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the automation";
+			readonly type: "automation";
+		};
+		readonly type: "automation.update.completed";
+		readonly waitable: false;
+	};
 	readonly CAPABILITY_GRANT_REVOKED: {
 		readonly class: "fact";
 		readonly description: "A grant on a capability was revoked.";
@@ -21728,6 +21767,21 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "capture.complete.completed";
 		readonly waitable: true;
+	};
+	readonly CELL_CREATED: {
+		readonly class: "fact";
+		readonly description: "A cell was placed on a page or a board.";
+		readonly domain: "Cells";
+		readonly label: "Cell created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the cell";
+			readonly type: "cell";
+		};
+		readonly type: "cell.create.completed";
+		readonly waitable: false;
 	};
 	readonly CHANNEL_MESSAGE_CREATED: {
 		readonly class: "fact";
@@ -21843,6 +21897,21 @@ declare const OperationalEventTypes: {
 		readonly type: "connection_sync.progress.completed";
 		readonly waitable: false;
 	};
+	readonly CONNECTOR_AUTH_EXPIRED: {
+		readonly class: "fact";
+		readonly description: "A health probe found a connection that needs its person to sign in again.";
+		readonly domain: "Connectors";
+		readonly label: "Connection expired";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the tool row that holds the connection";
+			readonly type: "connector";
+		};
+		readonly type: "connector.auth_expire.completed";
+		readonly waitable: false;
+	};
 	readonly CONNECTOR_SYNC_COMPLETE: {
 		readonly class: "fact";
 		readonly description: "A connection finished a sync run \u2014 once per connection per run. Data: provider, connectionId, syncStatus ('success' | 'error'), kinds (phase per kind), counts {fetched, created, merged, skipped}, proposalIds when the run filed an import for review.";
@@ -21877,6 +21946,21 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "connector_sync.complete.completed";
 		readonly waitable: true;
+	};
+	readonly DEPRECATED_INTAKE_PATH_USED: {
+		readonly class: "fact";
+		readonly description: "A person's app still sent a link, a file or a page to Capture (the count that says when the path can go).";
+		readonly domain: "Capture";
+		readonly label: "Old intake path used";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the path, as its registry row names it";
+			readonly type: "intake";
+		};
+		readonly type: "deprecated_intake_path";
+		readonly waitable: false;
 	};
 	readonly DOCUMENT_CREATED: {
 		readonly class: "fact";
@@ -22327,6 +22411,30 @@ declare const OperationalEventTypes: {
 		readonly type: "entity.update.completed";
 		readonly waitable: true;
 	};
+	readonly EXTERNAL_CALL_RECORDED: {
+		readonly class: "fact";
+		readonly description: "A provider call reached an outside service: one type per way of calling (nango, vault, mcp).";
+		readonly domain: "Connectors";
+		readonly label: "Outside call made";
+		readonly payload: import("zod").ZodObject<{
+			status: import("zod").ZodEnum<{
+				failed: "failed";
+				sent: "sent";
+			}>;
+			target: import("zod").ZodString;
+			userId: import("zod").ZodString;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly reachesMatcher: false;
+		readonly source: "connector:*";
+		readonly subject: {
+			readonly id: "the call's correlation id";
+			readonly type: "connector";
+		};
+		readonly type: "*.action.completed";
+		readonly waitable: false;
+	};
 	readonly EXTERNAL_MESSAGE_RECEIVED: {
 		readonly class: "fact";
 		readonly description: "An inbound message arrived on a connected external channel.";
@@ -22362,6 +22470,30 @@ declare const OperationalEventTypes: {
 		readonly type: "external_message.received.completed";
 		readonly waitable: true;
 		readonly webhookOptIn: true;
+	};
+	readonly EXTERNAL_MESSAGE_SEND_RECORDED: {
+		readonly class: "fact";
+		readonly description: "A message left the pod through a connected account: one type per provider, the row's subject type names it.";
+		readonly domain: "Messaging";
+		readonly label: "Message sent outside";
+		readonly payload: import("zod").ZodObject<{
+			status: import("zod").ZodEnum<{
+				failed: "failed";
+				sent: "sent";
+			}>;
+			target: import("zod").ZodString;
+			userId: import("zod").ZodString;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly reachesMatcher: false;
+		readonly source: "connector:*";
+		readonly subject: {
+			readonly id: "the send's correlation id";
+			readonly type: "external_message";
+		};
+		readonly type: "*.send.completed";
+		readonly waitable: false;
 	};
 	readonly EXTERNAL_MESSAGE_SENT: {
 		readonly class: "fact";
@@ -23056,14 +23188,17 @@ declare const OperationalEventTypes: {
 	};
 	readonly FOCUS_SESSION_UPDATED: {
 		readonly class: "fact";
-		readonly description: "A session's fields changed (title, goal, outputs\u2026).";
+		readonly description: "A session's fields changed (title, goal, outputs\u2026). Only an undo of an edit is heard; an ordinary edit is logged.";
 		readonly domain: "Focus sessions";
 		readonly label: "Session updated";
 		readonly payload: import("zod").ZodObject<{
 			autoApproved: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
-			fields: import("zod").ZodArray<import("zod").ZodString>;
+			changedKeys: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			fields: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			proposalId: import("zod").ZodOptional<import("zod").ZodString>;
+			reason: import("zod").ZodOptional<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
+		readonly reach: "fan-out";
 		readonly source: "pod";
 		readonly subject: {
 			readonly id: "the session";
@@ -23149,35 +23284,20 @@ declare const OperationalEventTypes: {
 		readonly type: "inbox_item.analyzed.completed";
 		readonly waitable: true;
 	};
-	readonly INBOX_ITEM_RECEIVED: {
+	readonly INTELLIGENCE_DEGRADED: {
 		readonly class: "fact";
-		readonly description: "A new item arrived from an external integration.";
-		readonly domain: "Inbox";
-		readonly filterKeys: [
-			"provider",
-			"type"
-		];
-		readonly label: "Inbox item received";
-		readonly payload: import("zod").ZodObject<{
-			account: import("zod").ZodOptional<import("zod").ZodString>;
-			deepLink: import("zod").ZodOptional<import("zod").ZodString>;
-			externalId: import("zod").ZodString;
-			inboundDeliveryId: import("zod").ZodOptional<import("zod").ZodString>;
-			preview: import("zod").ZodOptional<import("zod").ZodString>;
-			provider: import("zod").ZodString;
-			rawData: import("zod").ZodOptional<import("zod").ZodUnknown>;
-			timestamp: import("zod").ZodOptional<import("zod").ZodString>;
-			title: import("zod").ZodOptional<import("zod").ZodString>;
-			type: import("zod").ZodString;
-		}, import("zod/v4/core").$strip>;
-		readonly reach: "fan-out";
-		readonly source: "connector:n8n";
+		readonly description: "A health probe found an intelligence service degraded or down.";
+		readonly domain: "Intelligence";
+		readonly label: "Intelligence degraded";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
 		readonly subject: {
-			readonly id: "the stored delivery (`inbound_deliveries.id`, also `inboundDeliveryId`), stable across retries";
-			readonly type: "inbox_item";
+			readonly id: "the intelligence service";
+			readonly type: "intelligence_service";
 		};
-		readonly type: "inbox_item.received.completed";
-		readonly waitable: true;
+		readonly type: "intelligence.degrade.completed";
+		readonly waitable: false;
 	};
 	readonly INVITE_CREATED: {
 		readonly class: "fact";
@@ -23222,6 +23342,21 @@ declare const OperationalEventTypes: {
 			readonly type: "invite";
 		};
 		readonly type: "invite.update.completed";
+		readonly waitable: false;
+	};
+	readonly ISSUER_APPROVAL_REQUESTED: {
+		readonly class: "fact";
+		readonly description: "An unknown issuer registered itself; a pod admin must approve it.";
+		readonly domain: "Access";
+		readonly label: "Issuer asks for trust";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the trusted-issuer row";
+			readonly type: "issuer";
+		};
+		readonly type: "issuer.approval.requested";
 		readonly waitable: false;
 	};
 	readonly LINK_CREATED: {
@@ -23785,6 +23920,21 @@ declare const OperationalEventTypes: {
 		readonly type: "playbook_run.transition.completed";
 		readonly waitable: true;
 	};
+	readonly PLAYBOOK_UPDATED: {
+		readonly class: "fact";
+		readonly description: "An undo restored a playbook as it was before a change.";
+		readonly domain: "Playbooks";
+		readonly label: "Playbook put back";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the playbook";
+			readonly type: "playbook";
+		};
+		readonly type: "playbook.update.completed";
+		readonly waitable: false;
+	};
 	readonly PRESENCE_DEVICE_KEY_ENROLLED: {
 		readonly class: "fact";
 		readonly description: "A device key was enrolled for presence checks.";
@@ -23903,13 +24053,28 @@ declare const OperationalEventTypes: {
 		readonly domain: "Profiles";
 		readonly label: "Kind created";
 		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
+		readonly reach: "fan-out";
 		readonly source: "pod";
 		readonly subject: {
 			readonly id: "the profile";
 			readonly type: "profile";
 		};
 		readonly type: "profile.create.completed";
+		readonly waitable: false;
+	};
+	readonly PROFILE_DELETED: {
+		readonly class: "fact";
+		readonly description: "A kind (entity profile) was deleted.";
+		readonly domain: "Profiles";
+		readonly label: "Kind deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the profile";
+			readonly type: "profile";
+		};
+		readonly type: "profile.delete.completed";
 		readonly waitable: false;
 	};
 	readonly PROFILE_LIFECYCLE_DECLARED: {
@@ -23970,6 +24135,21 @@ declare const OperationalEventTypes: {
 			readonly type: "profile";
 		};
 		readonly type: "profile.retire.completed";
+		readonly waitable: false;
+	};
+	readonly PROFILE_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A kind (entity profile) was changed.";
+		readonly domain: "Profiles";
+		readonly label: "Kind updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the profile";
+			readonly type: "profile";
+		};
+		readonly type: "profile.update.completed";
 		readonly waitable: false;
 	};
 	readonly PROJECT_CREATED: {
@@ -24053,7 +24233,7 @@ declare const OperationalEventTypes: {
 		readonly domain: "Members";
 		readonly label: "Project member added";
 		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
+		readonly reach: "fan-out";
 		readonly source: "pod";
 		readonly subject: {
 			readonly id: "the membership";
@@ -24376,7 +24556,7 @@ declare const OperationalEventTypes: {
 		readonly domain: "Profiles";
 		readonly label: "Relation type created";
 		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
+		readonly reach: "fan-out";
 		readonly source: "pod";
 		readonly subject: {
 			readonly id: "the relation type";
@@ -25097,6 +25277,11 @@ declare const OperationalEventTypes: {
 			fromStatus: import("zod").ZodOptional<import("zod").ZodString>;
 			loop: import("zod").ZodOptional<import("zod").ZodString>;
 			projectId: import("zod").ZodNullable<import("zod").ZodString>;
+			recounted: import("zod").ZodOptional<import("zod").ZodEnum<{
+				open: "open";
+				reached: "reached";
+				turned: "turned";
+			}>>;
 			toStatus: import("zod").ZodOptional<import("zod").ZodString>;
 			trackId: import("zod").ZodString;
 			verdict: import("zod").ZodOptional<import("zod").ZodUnknown>;
@@ -26098,11 +26283,17 @@ export interface Context {
 	/**
 	 * `"sync"` when this request materializes a bulk mirror of an external source
 	 * (a connection sync, or the approval of its grouped import). Forwarded by the
-	 * entity/relation doors to `recordDomainMutation`, so event automations skip
+	 * entity/relation doors onto the fact they owe, so event automations skip
 	 * the fan-out unless they opted in (`triggerConfig.includeSyncOrigin`).
 	 * INTERNAL composite-caller channel — createContext never sets it from HTTP.
 	 */
 	origin?: "sync";
+	/**
+	 * INTERNAL CHANNEL, never from a request (`createContext` never sets it): the
+	 * `source` key of the `entity.create` fact this door owes. `capture.execute`
+	 * sets it, so a rule can fire on captured records only.
+	 */
+	factSource?: "capture";
 	/**
 	 * The enclosing session revert pass (`revertSession`), so each per-proposal
 	 * `proposals.revert` in that pass tolerates the pass's OWN `updated_at` bumps.
@@ -35545,16 +35736,43 @@ export interface ReactionMoveWhen {
  */
 export interface ReactionFactWhen {
 	on: "fact";
-	/** The catalog types it listens to (`proposal.created.completed`). */
+	/**
+	 * The catalog types it listens to (`proposal.created.completed`). A family of
+	 * outside facts (`dev.*`) hears every type under it.
+	 */
 	type: readonly string[];
 	/**
 	 * Equality on the fact's TOP-LEVEL `data` keys: every key named must hold
 	 * one of its listed strings (`{ toStage: ["post"] }`). A key the fact does
 	 * not carry, or carries as anything but a string, does not match. Read by
-	 * the job ({@link factReactionMatches}); the reactor's queue gate reads
-	 * only the type, so a fact that misses it costs one job and plans nothing.
+	 * the reactor's queue gate and again by the job
+	 * ({@link factReactionMatches}), so a fact that misses it queues nothing.
 	 */
 	where?: Readonly<Record<string, readonly string[]>>;
+	/**
+	 * The rule runs this many seconds after the fact, not at once. The fact's
+	 * ONE job waits, so every rule that hears it waits as long: only for a type
+	 * no other built-in hears (the shape test checks it).
+	 */
+	afterSeconds?: number;
+	/**
+	 * Not a sync's bulk mirror (`origin: "sync"`, `SideEffectPayload.origin`): a
+	 * first sync of 200 contacts is no news about any of them.
+	 */
+	skipsSync?: true;
+	/**
+	 * A condition the fact does not carry, read by the reactor BEFORE it queues
+	 * the job: one indexed probe, for a type too frequent to queue a job each
+	 * time (every edit). The effect reads it again, since another rule may have
+	 * queued the job.
+	 */
+	onlyIf?: "named_in_a_room";
+	/**
+	 * Outside facts only: the ones their writer marked as something the pod acts
+	 * on (`OwedEventPayload.podActs`). A family holds many more, which only the
+	 * person's automations hear.
+	 */
+	podActs?: true;
 }
 /** WHEN: a move (the default) or a durable fact (R4). */
 export type ReactionWhen = ReactionMoveWhen | ReactionFactWhen;
@@ -35688,6 +35906,21 @@ export type ReactionDo =
 	effect: "create_next_occurrence";
 }
 /**
+ * When you last spoke to the people it names moves forward (api
+ * `note-interaction-effect.ts`): a link an interaction is read from was
+ * made, or an outreach was sent or answered. An act: no status moves.
+ */
+ | {
+	effect: "note_interaction";
+}
+/**
+ * The other rooms that name the edited thing or document are told it changed,
+ * each once (api `tell-other-rooms-effect.ts`). An act: a line in each room.
+ */
+ | {
+	effect: "tell_other_rooms";
+}
+/**
  * Ask the target's owner the question of this kind about the target
  * (`askQuestion`): the kind decides, from the target's rows, whether
  * there is anything to ask now, and asks through its own ask door.
@@ -35695,6 +35928,13 @@ export type ReactionDo =
  | {
 	effect: "ask";
 	question: string;
+}
+/**
+ * A decision an agent proposed asks its person once, over its alternatives; a
+ * decided one stops asking (api `ask-decision-effect.ts`). An act.
+ */
+ | {
+	effect: "ask_decision";
 }
 /**
  * The person answered a question (a `slot_answered` fact): the answer
@@ -35742,6 +35982,22 @@ export type ReactionDo =
  | {
 	effect: "close_declined_import_run";
 }
+/**
+ * An approved import of a connection whose owner chose to keep it syncing:
+ * its next syncs apply by themselves (api
+ * `keep-connection-syncing-effect.ts`). An act: it earns one standing rule.
+ */
+ | {
+	effect: "keep_connection_syncing";
+}
+/**
+ * The assistant sums up, in the person's own chat, what an import they
+ * reviewed brought in (api `welcome-import-effect.ts`). An act: one message,
+ * its id derived from the fact.
+ */
+ | {
+	effect: "welcome_import";
+}
 /** Push the hand-over an agent owed the person (`needs_you_raised` fact). */
  | {
 	effect: "push_needs_you";
@@ -35751,8 +36007,9 @@ export type ReactionDo =
 	effect: "lift_access_block";
 }
 /**
- * The subject (a session closed, a thing delivered) no longer holds what
- * waited on it: whoever has nothing else open is woken and told (api
+ * The subject (a session closed, a thing delivered, a goal ended) no longer
+ * holds what waited on it: whoever has nothing else open is woken and told;
+ * whoever waited on a dropped goal is told to plan again (api
  * `notifications/session-unblock-reactor.ts`).
  */
  | {
@@ -35770,11 +36027,28 @@ export type ReactionDo =
  | {
 	effect: "write_closing_report";
 }
+/** Queue the ONE recap of a session whose event is over (queue `session-recap`). */
+ | {
+	effect: "recap_session";
+}
+/**
+ * Something happened outside (a build ended, a change landed): the work it is
+ * about is met, withdrawn or checked again; a fact from a source the pod does
+ * not trust asks its person instead (api `record-observation.ts`). An act:
+ * what it moves goes through that thing's own door, inside the grant of the
+ * key that posted the fact.
+ */
+ | {
+	effect: "follow_outside_fact";
+}
 /** Bind the wake Waits a run's end or a close owes (`createWait`). */
  | {
 	effect: "wake_session_news";
 }
-/** The goal the session was filed into looks again (propose, never start). */
+/**
+ * The goal that changed, or the one the ended session was filed into, looks
+ * again (propose, never start).
+ */
  | {
 	effect: "run_goal_loop";
 }
@@ -35794,6 +36068,23 @@ export type ReactionDo =
  */
  | {
 	effect: "bind_session";
+}
+/**
+ * A proposal that belongs to no space, still undecided: the pod's owner and
+ * admins are told, each once (api `notify-pod-wide-proposal.ts`). An act.
+ * Plans nothing on a proposal of a space, whose members are told as it is
+ * filed.
+ */
+ | {
+	effect: "tell_pod_admins";
+}
+/**
+ * The pod turned an automation off: its space's members (its owner, when it
+ * applies to all spaces) are told once per breakage (api
+ * `scan-broken-automations.ts`). An act.
+ */
+ | {
+	effect: "tell_automation_broken";
 }
 /**
  * The session that moved (or whose slot moved, or that the fact is about):
@@ -41110,6 +41401,24 @@ export interface StorageUsage {
 	hostSampledAt: string | null;
 	disks: StorageDisk[];
 }
+export type DeliveryState = "late" | "on_time" | "stuck" | "unknown";
+export type DeliveryLaneId = "events" | "follow_ups" | "incoming" | "status_changes";
+export type DeliveryLane = {
+	lane: DeliveryLaneId;
+	read: false;
+} | {
+	lane: DeliveryLaneId;
+	newestParked: {
+		at: string;
+		type: string | null;
+	} | null;
+	oldestRetryingSeconds: number | null;
+	oldestWaitingSeconds: number | null;
+	parked: number;
+	read: true;
+	retrying: number;
+	waiting: number;
+};
 export type HoldResumeEvaluationChoice = "off" | "on";
 export interface HoldResumeEvaluationChange {
 	by: string;
@@ -56726,69 +57035,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 		}>;
 	}>>;
-	content: import("@trpc/server").TRPCBuiltRouter<{
-		ctx: Context;
-		errorShape: {
-			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
-			data: {
-				candidates?: {
-					id: string;
-					title: string | null;
-					type: string;
-				}[] | undefined;
-				captureQuestionStatus?: string | undefined;
-				causeUrl?: string | undefined;
-				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
-				currentStatus?: string | null;
-				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
-				expectedStatus?: string | null;
-				fieldErrors?: FieldErrors;
-				httpStatus: number;
-				opRef?: string | undefined;
-				path?: string;
-				pendingProposalId?: string | undefined;
-				proposalId?: string | undefined;
-				reasonCode?: string;
-				stack?: string;
-			};
-			message: string;
-		};
-		meta: object;
-		transformer: true;
-	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-		createFromFile: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				contentType: string;
-				file: string;
-				filename: string;
-				metadata?: {
-					description?: string | undefined;
-					tags?: string[] | undefined;
-					title?: string | undefined;
-				} | undefined;
-				targetType: "document" | "note";
-			};
-			meta: object;
-			output: any;
-		}>;
-		createFromText: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				content: string;
-				metadata?: {
-					tags?: string[] | undefined;
-					title?: string | undefined;
-				} | undefined;
-				targetType: "note" | "task";
-			};
-			meta: object;
-			output: {
-				entityId: `${string}-${string}-${string}-${string}-${string}`;
-				requestId: `${string}-${string}-${string}-${string}-${string}`;
-				status: "pending";
-				success: boolean;
-			};
-		}>;
-	}>>;
 	devices: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
@@ -59016,21 +59262,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				type: string;
 				userId: string;
 			}[];
-		}>;
-		log: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				causationId?: string | undefined;
-				correlationId?: string | undefined;
-				data: Record<string, unknown>;
-				eventType: string;
-				metadata?: Record<string, unknown> | undefined;
-				source?: "api" | "automation" | "migration" | "sync" | "system" | undefined;
-				subjectId: string;
-				subjectType: "apiKey" | "chat" | "document" | "entity" | "member" | "message" | "project" | "relation" | "system" | "task" | "user" | "workspace";
-				version: number;
-			};
-			meta: object;
-			output: EventRecord;
 		}>;
 		read: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -73194,6 +73425,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: PodHealthAnalysis;
 		}>;
+		delivery: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				countCap: number;
+				gaveUpRecently: boolean;
+				lanes: DeliveryLane[];
+				state: DeliveryState;
+			};
+		}>;
 		forecasts: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -73255,6 +73496,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				request: CleanRequest;
+			};
+		}>;
+		retryDelivery: import("@trpc/server").TRPCMutationProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				failed: DeliveryLaneId[];
+				putBack: Record<"events" | "follow_ups" | "incoming", number>;
 			};
 		}>;
 		setHoldResumeEvaluation: import("@trpc/server").TRPCMutationProcedure<{
@@ -81820,24 +82069,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userType: string;
 					workspaceMembershipCount: number;
 				}[];
-			};
-		}>;
-		publishEvent: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				causationId?: string | undefined;
-				correlationId?: string | undefined;
-				data: Record<string, unknown>;
-				source?: "api" | "automation" | "migration" | "sync" | "system" | undefined;
-				subjectId?: string | undefined;
-				type: string;
-				userId?: string | undefined;
-			};
-			meta: object;
-			output: {
-				eventId: string;
-				message: string;
-				success: boolean;
-				timestamp: string;
 			};
 		}>;
 		resetUserPassword: import("@trpc/server").TRPCMutationProcedure<{
