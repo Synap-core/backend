@@ -7,6 +7,7 @@
  * turn's gate follows what they say.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const spies = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
@@ -17,7 +18,9 @@ const spies = vi.hoisted(() => {
   };
 });
 
-vi.mock("@synap/database", () => ({ db: {} }));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, { db: {} })
+);
 vi.mock("@synap/database/grant-read-hook", () => ({
   getTurnCallerAgentUserId: () => spies.caller(),
 }));
