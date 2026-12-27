@@ -65,13 +65,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   emitSideEffects: async () => {},
   dispatchOwed: async () => 0,
 }));
-vi.mock("../lib/event-helpers.js", () => ({
-  ViewEvents: new Proxy(
-    {},
-    { get: (_t, k) => (k === "then" ? undefined : async () => undefined) }
-  ),
-}));
-
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { viewsRouter } from "./views.js";
