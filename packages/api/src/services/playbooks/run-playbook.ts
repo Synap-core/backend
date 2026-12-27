@@ -68,7 +68,6 @@ import {
   ONE_LIVE_RUN_INDEX,
 } from "@synap/database/schema";
 import { enrollRoomMember } from "../messaging/enroll-room-member.js";
-import { reviveStaleSession } from "../focus-sessions/revive-stale-session.js";
 import {
   dispatchNeedsYou,
   oweSessionNeedsYou,
@@ -2051,6 +2050,13 @@ const NOT_THIS_START_KEYS = [
 const RUN_ROOM_ORIGIN = "playbook-run";
 
 /**
+ * How long a start may be finished by the next one: a little over what a
+ * rule's job keeps trying (`REACTIONS_RETRY`, at most 85 minutes). An older
+ * one was abandoned, and running it now would surprise its owner.
+ */
+const FINISH_START_WITHIN_MS = 2 * 60 * 60 * 1000;
+
+/**
  * Did the start of this live session die before its run existed? A run in
  * progress has its ledger row, and only {@link executeSingleRun} opens a
  * session before that row: it has no room yet, or the run's own room. A
@@ -2058,8 +2064,10 @@ const RUN_ROOM_ORIGIN = "playbook-run";
  * appointment) is worked as it is, never started here.
  */
 async function startNeverFinished(session: FocusSession): Promise<boolean> {
-  if (session.status !== "active" && session.status !== "stale") return false;
-  if (session.origin !== "playbook") return false;
+  if (session.status !== "active" || session.origin !== "playbook")
+    return false;
+  const age = Date.now() - new Date(session.createdAt).getTime();
+  if (age > FINISH_START_WITHIN_MS) return false;
   const metadata = (session.metadata ?? {}) as Record<string, unknown>;
   if (NOT_THIS_START_KEYS.some((key) => metadata[key] != null)) return false;
   const db = await getDb();
@@ -2194,8 +2202,8 @@ async function executeSingleRun(
   // run never comes here — its reuse is `oneLivePerSubject` (one live run per
   // object, per person, no cooldown), answered in `runPlaybook` before any
   // item resolves and floored by the 0427 index at the insert below.
-  // A session whose start died before its run existed is not a run in flight:
-  // this start finishes it, on that same session.
+  // A session whose start just died before its run existed is not a run in
+  // flight: this start finishes it, on that same session.
   let unfinished: FocusSession | null = null;
   if (input.idempotentBySubject && input.subjectId) {
     const existing = (await db.query.focusSessions.findFirst({
@@ -2328,10 +2336,6 @@ async function executeSingleRun(
       { sessionId: unfinished.id, playbookId: playbook.id },
       "a start died before its run existed: finished on the same session"
     );
-    if (unfinished.status === "stale") {
-      await reviveStaleSession(unfinished.id, actorId);
-      unfinished = { ...unfinished, status: "active" };
-    }
     await finishSessionBirth(unfinished, {
       userId: actorId,
       agentUserId: input.agentUserId ?? null,

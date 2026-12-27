@@ -346,17 +346,26 @@ describe("start_playbook, delivered twice", () => {
     }
   );
 
-  it("a start gone stale before anyone finished it comes back active", async () => {
+  /** RED on either side of `FINISH_START_WITHIN_MS`. */
+  it.each([
+    ["an hour and 50 minutes", "110 minutes", undefined, 1],
+    ["two hours and 10 minutes", "130 minutes", true, 0],
+  ])("a start that died %s ago", async (_ago, interval, reused, runs) => {
     const id = await lease();
     await whileWritesFail(h.client, "channels", () =>
       expect(automationRuns(id)).rejects.toThrow()
     );
-    await q(`update focus_sessions set status = 'stale'`);
-    await automationRuns(id);
-    expect(await startOn(id)).toEqual(STARTED_ONCE);
-    expect(
-      (await q<{ status: string }>(`select status from focus_sessions`)).rows
-    ).toEqual([{ status: "active" }]);
+    await q(
+      `update focus_sessions set created_at = now() - $1::interval, started_at = now() - $1::interval`,
+      [interval]
+    );
+    expect((await automationRuns(id)).reused).toBe(reused);
+    expect(await startOn(id)).toMatchObject({
+      sessions: 1,
+      rooms: runs,
+      runs,
+      dispatched: runs,
+    });
   });
 
   it("two starts finishing the same session at once run it once", async () => {
