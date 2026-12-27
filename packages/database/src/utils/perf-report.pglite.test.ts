@@ -377,41 +377,49 @@ describe("0589 intervals that hold lifetime totals", () => {
         [rows[0]!.id, execMs]
       );
     };
-    await interval(1, 9_000_000, 99); // lifetime totals
-    await interval(2, 100, 6); // the most a good one restarted
-    // After the bug's days, a real reset restarts everything: it stays.
-    const later = 6 * 24 * 4; // four days after T0, in intervals
-    await interval(later, 50, 100);
+    // A faulty run: two touching intervals, the second exactly at the mark.
+    await interval(1, 9_000_000, 99);
+    await interval(2, 8_000_000, 80);
+    await interval(3, 100, 6); // the most a good one restarted
+    // A lone reset (a real one): everything restarts, once. It stays.
+    await interval(5, 50, 100);
+    // Just under the mark, touching each other: they stay.
+    await interval(7, 30, 79);
+    await interval(8, 20, 79);
 
     await pg.exec(M0589);
     await pg.exec(M0589);
 
-    const window = { since: at(0), until: at(2) };
-    const report = await readPerfReport(db, window, async () => new Map());
+    const report = await readPerfReport(
+      db,
+      { since: at(0), until: at(3) },
+      async () => new Map()
+    );
     expect(report.statements.totalExecMs).toBe(100);
     expect(report.statements.top.map((s) => s.execMs)).toEqual([100]);
     expect(report.statements.measuredIntervals).toBe(1);
-    expect(report.statements.unavailableIntervals).toBe(1);
+    expect(report.statements.unavailableIntervals).toBe(2);
     expect(report.statements.reason).toMatch(/lifetime totals/);
 
     const next = await readPerfReport(
       db,
-      { since: at(2), until: at(4) },
+      { since: at(3), until: at(6) },
       async () => new Map()
     );
+    expect(next.statements.totalExecMs).toBe(50);
     expect(next.statements.previous.measuredIntervals).toBe(1);
-    expect(next.statements.previous.unavailableIntervals).toBe(1);
+    expect(next.statements.previous.unavailableIntervals).toBe(2);
 
-    const after = await readPerfReport(
+    const under = await readPerfReport(
       db,
-      { since: at(later - 1), until: at(later) },
+      { since: at(6), until: at(8) },
       async () => new Map()
     );
-    expect(after.statements.totalExecMs).toBe(50);
+    expect(under.statements.totalExecMs).toBe(50);
     const { rows } = await pg.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM perf_interval_statements`
     );
-    expect(rows[0]!.n).toBe(3);
+    expect(rows[0]!.n).toBe(6);
   });
 });
 
