@@ -167,6 +167,7 @@ import {
  * 61 adds the relation types (`relations.types`).
  * 62 adds a live source (`source.live`, `source.image`) and from 62 also the
  * reads a person alone makes and the target "connect a source" (`liveSource`).
+ * 63 adds the open questions for the viewer (`sessions.openAsks`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -236,6 +237,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 62: the test's own shape code run with tsx on the Mac (the same script
   // reproduces the recorded 61 hash); CI checks it.
   62: "2b2d9fdd9135fa3d8846f85134963e5003657cfe025031356b2773423aef3a74",
+  // 63: printed by this test on the devbox at 3fe6a665 (the Mac runs no tests).
+  63: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
 };
 
 describe("the frame contract's version", () => {
@@ -547,6 +550,9 @@ describe("the frame contract's version", () => {
     // `entities.window` (frame contract 33): space x project is their
     // intersection (entities/window.pglite.test.ts, "a space scope is that
     // space; space × project is their intersection").
+    // `sessions.openAsks` (frame contract 63): the owed read ANDs the space
+    // and the session's project (`sessionScopeConditions`); the door hands it
+    // both (frame-read-ops.open-asks.test.ts, "under a project filter").
     expect(narrowed.sort()).toEqual([
       "entities.count",
       "entities.list",
@@ -554,6 +560,7 @@ describe("the frame contract's version", () => {
       "entities.window",
       "graph.skeleton",
       "lifecycle.board",
+      "sessions.openAsks",
     ]);
     // An op that answers a set of records for the whole space never passes
     // as the project's: attention, flow, sessions and the homes are refused.
@@ -646,5 +653,13 @@ describe("the frame contract at 62", () => {
       "source.live",
       "source.image",
     ]);
+  });
+});
+
+describe("the frame contract at 63", () => {
+  it("is at least 63 from the open questions on (sessions.openAsks: a limit, Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(63);
+    expect(CELL_BRIDGE_READ_OPS["sessions.openAsks"]).toEqual(["limit"]);
+    expect(isCellBridgeSynapOnlyReadOp("sessions.openAsks")).toBe(true);
   });
 });

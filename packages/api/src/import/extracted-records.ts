@@ -149,6 +149,7 @@
  * Pure. No I/O.
  */
 
+import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { isGlueWord, STOPWORDS } from "../utils/glue-words.js";
 import { noteTags } from "./import-adapters.js";
 
@@ -882,16 +883,50 @@ const HEADING_LEVEL = /^\s*(#{1,6})\s/;
 export function noteSections(
   body: string
 ): Array<{ collapsed: string; sentences: number; titled: boolean }> {
-  const sections: Array<{
-    lines: string[];
-    sentences: number;
-    titled: boolean;
-    /** Level of its last "#" heading while it has no text yet, else 0. */
-    depth: number;
-  }> = [{ lines: [], sentences: 0, titled: false, depth: 0 }];
+  return walkNoteSections(body).map((s) => ({
+    collapsed: collapse(s.lines.join("\n")),
+    sentences: s.sentences,
+    titled: s.titled,
+  }));
+}
+
+/** One section of a note as `walkNoteSections` cuts it. */
+export interface WalkedSection {
+  /** Index of its first line in the note's lines (split at "\n"). */
+  first: number;
+  lines: string[];
+  /**
+   * Per line: "heading" for a "#" heading, "outline" for an outline title
+   * (`opensOutlineSection`), "text" for any other line.
+   */
+  roles: Array<"heading" | "outline" | "text">;
+  sentences: number;
+  titled: boolean;
+}
+
+/**
+ * The one walk over a note's lines behind its sections: `noteSections`
+ * (rule 6) and the import's units (`note-units.ts`) both cut here, so a
+ * section is the same thing for both. Every line of the note is in exactly
+ * one section, in order. Pure.
+ */
+export function walkNoteSections(body: string): WalkedSection[] {
+  const sections: Array<
+    WalkedSection & {
+      /** Level of its last "#" heading while it has no text yet, else 0. */
+      depth: number;
+    }
+  > = [
+    { first: 0, lines: [], roles: [], sentences: 0, titled: false, depth: 0 },
+  ];
   const lines = body.split("\n");
   for (const [i, line] of lines.entries()) {
-    const heading = HEADING.test(line) || opensOutlineSection(lines, i);
+    const role = HEADING.test(line)
+      ? "heading"
+      : opensOutlineSection(lines, i)
+        ? "outline"
+        : "text";
+    const heading = role !== "text";
     const level = HEADING_LEVEL.exec(line)?.[1]!.length ?? 0;
     let section = sections[sections.length - 1]!;
     if (
@@ -899,16 +934,26 @@ export function noteSections(
       (section.sentences > 0 ||
         (level > 0 && section.depth > 0 && level <= section.depth))
     ) {
-      section = { lines: [], sentences: 0, titled: false, depth: 0 };
+      section = {
+        first: i,
+        lines: [],
+        roles: [],
+        sentences: 0,
+        titled: false,
+        depth: 0,
+      };
       sections.push(section);
     }
     if (heading && section.sentences === 0) section.titled = true;
     if (level > 0 && section.sentences === 0) section.depth = level;
     section.lines.push(line);
+    section.roles.push(role);
     if (!heading) section.sentences += sentencesOfLine(line);
   }
   return sections.map((s) => ({
-    collapsed: collapse(s.lines.join("\n")),
+    first: s.first,
+    lines: s.lines,
+    roles: s.roles,
     sentences: s.sentences,
     titled: s.titled,
   }));
@@ -3210,4 +3255,111 @@ export function drawnBeforeMatch<T extends DrawnBeforeRecord>(
       return found / passage.length >= DRAWN_BEFORE_PASSAGE_SHARE;
     });
   });
+}
+
+/** Most `mentions` links one record gets by rule (`namedRecordLinks`). */
+export const NAMED_RECORD_LINKS_MAX = 5;
+
+/** The relation a record gets to another record its passage names. */
+export const NAMED_RECORD_RELATION = "mentions";
+
+/**
+ * NAMED RECORDS (round 32; founder, 27 Dec 2026). A record drawn out of a
+ * note whose passage names another record of the same run `mentions` it: the
+ * link follows the note's own text, made by rule. The links the AI proposes
+ * stay dropped (decision 7bb56f4d). The passage is the record's body, and
+ * only when it is the words of a note it is drawn from (`derived_from`).
+ * "Names": the other record's title as whole words, folded (`namesAsWords`),
+ * and that title is specific: a person or an organisation, a file's own note
+ * (`fileNotes`: the person named the file, like a wikilink target; founder,
+ * 27 Dec 2026), or two content words or more. A title two records of the run
+ * share names neither. Never
+ * to itself, never to a note it is drawn from, never a second link between
+ * the same two records whichever way it points (one of the run's, or one the
+ * pod holds: `edges`, by pod id), at most NAMED_RECORD_LINKS_MAX per record,
+ * in the run's order. A record linked to a pod record may be named. Run once
+ * the records are settled (folds, identities). Returns only the new links.
+ * Pure.
+ */
+export function namedRecordLinks(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  edges: ReadonlyArray<{ sourceEntityId: string; targetEntityId: string }> = [],
+  fileNotes: ReadonlySet<string> = new Set()
+): Array<Extract<CompositeProposalOperation, { op: "create_relation" }>> {
+  type CreateEntity = Extract<
+    CompositeProposalOperation,
+    { op: "create_entity" }
+  >;
+  const records = operations.filter(
+    (op): op is CreateEntity & { ref: string } =>
+      op.op === "create_entity" && !!op.ref
+  );
+  const byRef = new Map(records.map((op) => [op.ref, op]));
+  /** A row's record: the pod's when it is linked to one. */
+  const idOf = (ref: string): string => byRef.get(ref)?.existingEntityId ?? ref;
+  const pairOf = (a: string, b: string): string => [a, b].sort().join("|");
+  const linked = new Set(
+    edges.map((e) => pairOf(e.sourceEntityId, e.targetEntityId))
+  );
+  const notesOf = new Map<string, string[]>();
+  for (const op of operations) {
+    if (op.op !== "create_relation") continue;
+    linked.add(pairOf(idOf(op.sourceRef), idOf(op.targetRef)));
+    if (op.type === DRAWN_FROM_NOTE_RELATION)
+      notesOf.set(op.sourceRef, [
+        ...(notesOf.get(op.sourceRef) ?? []),
+        op.targetRef,
+      ]);
+  }
+  // The records a title can name: specific, and held by one record only.
+  const holders = new Map<string, Set<string>>();
+  for (const op of records) {
+    const title = op.title?.trim() ?? "";
+    const specific =
+      IDENTITY_KINDS.has(op.profileSlug) ||
+      fileNotes.has(op.ref) ||
+      contentWords(title).length >= 2;
+    if (!specific || !namesAsWords(title)) continue;
+    const key = fold(collapse(title));
+    holders.set(key, (holders.get(key) ?? new Set<string>()).add(idOf(op.ref)));
+  }
+  const targets = records.flatMap((op) => {
+    const named = namesAsWords(op.title?.trim() ?? "");
+    const key = fold(collapse(op.title?.trim() ?? ""));
+    return named && holders.get(key)?.size === 1 ? [{ op, named }] : [];
+  });
+  const out: Array<
+    Extract<CompositeProposalOperation, { op: "create_relation" }>
+  > = [];
+  for (const record of records) {
+    const passage = record.content;
+    const notes = notesOf.get(record.ref) ?? [];
+    if (!passage || notes.length === 0) continue;
+    const flat = collapse(passage);
+    const ownWords = notes.some((ref) => {
+      const text = byRef.get(ref)?.content;
+      return !!text && collapse(text).includes(flat);
+    });
+    if (!ownWords) continue;
+    const folded = fold(flat);
+    const self = idOf(record.ref);
+    const ownNotes = new Set(notes.map(idOf));
+    let made = 0;
+    for (const { op, named } of targets) {
+      if (made >= NAMED_RECORD_LINKS_MAX) break;
+      const other = idOf(op.ref);
+      if (other === self || ownNotes.has(other)) continue;
+      const pair = pairOf(self, other);
+      if (linked.has(pair) || !named(folded)) continue;
+      linked.add(pair);
+      made++;
+      out.push({
+        op: "create_relation",
+        type: NAMED_RECORD_RELATION,
+        sourceRef: record.ref,
+        targetRef: op.ref,
+      });
+    }
+  }
+  return out;
 }

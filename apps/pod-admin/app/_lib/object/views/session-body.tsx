@@ -670,17 +670,17 @@ export function SessionBody({
           project={project}
         />
         {goal && goal !== title && (
-          <p className="text-[13px] leading-relaxed text-foreground/80">
+          <p className="type-caption leading-relaxed text-foreground/80">
             {goal}
           </p>
         )}
         {!owner && (
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             You can read this session. Only its owner can change it.
           </p>
         )}
         {revert.data && (
-          <p className="text-[12.5px] text-foreground/65" role="status">
+          <p className="type-meta text-foreground/65" role="status">
             Reverted {revert.data.counts.reverted}
             {revert.data.counts.partial > 0
               ? ` · ${revert.data.counts.partial} partly (edited since)`
@@ -700,8 +700,8 @@ export function SessionBody({
             role="status"
             className={
               moves.notice.warning
-                ? "text-[12.5px] text-warning"
-                : "text-[12.5px] text-foreground/65"
+                ? "type-meta text-warning"
+                : "type-meta text-foreground/65"
             }
           >
             {moves.notice.text}
@@ -1149,7 +1149,7 @@ function StarterChip({ starter }: { starter: SessionStarter }) {
 const ROW =
   "flex items-start gap-3 rounded-lg bg-foreground/[0.02] px-3 py-2.5 ring-1 ring-inset ring-foreground/10";
 const DOOR =
-  "rounded-sm text-[12.5px] text-foreground/70 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "rounded-sm type-meta text-foreground/70 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 /**
  * The session's room: its name, when the newest message landed and what it
@@ -1215,16 +1215,16 @@ export function RoomSection({
                   kind="channel"
                   id={channelId}
                   href={href}
-                  className="break-words rounded-sm text-[13px] font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="break-words rounded-sm type-caption font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   {label}
                 </BesideFirstLink>
               ) : (
-                <span className="text-[13px] font-medium text-foreground">
+                <span className="type-caption font-medium text-foreground">
                   {label}
                 </span>
               )}
-              <span className="text-[12px] text-foreground/65">
+              <span className="type-meta text-foreground/65">
                 {room.lastAt ? (
                   <>
                     last message <When at={room.lastAt} />
@@ -1235,7 +1235,7 @@ export function RoomSection({
               </span>
             </p>
             {room.latest && (
-              <p className="line-clamp-2 break-words text-[12.5px] text-foreground/75">
+              <p className="line-clamp-2 break-words type-meta text-foreground/75">
                 <span className="font-medium text-foreground/85">
                   {room.latest.author}:
                 </span>{" "}
@@ -1381,7 +1381,7 @@ function DeliverablesSection({
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <DeliverableLabel row={r} />
               {(lanes.get(r.key)?.length ?? 0) > 0 && (
-                <p className="flex flex-wrap items-baseline gap-x-2 text-[12px] text-foreground/65">
+                <p className="flex flex-wrap items-baseline gap-x-2 type-meta text-foreground/65">
                   <span>{t("session.deliverables.lanes")}</span>
                   {lanes.get(r.key)!.map((lane) => {
                     const href = hrefFor(lane.id);
@@ -1402,7 +1402,7 @@ function DeliverablesSection({
                 </p>
               )}
             </div>
-            <span className="shrink-0 text-[12px] text-foreground/65">
+            <span className="shrink-0 type-meta text-foreground/65">
               {resolveStatusLabel(r.done ? "done" : "pending")}
             </span>
           </>
@@ -1429,7 +1429,7 @@ function DeliverableLabel({ row }: { row: DeliverableRow }) {
       return (
         <ObjectPageLink
           href={href}
-          className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="break-words rounded-sm type-caption text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           {row.label}
         </ObjectPageLink>
@@ -1437,7 +1437,7 @@ function DeliverableLabel({ row }: { row: DeliverableRow }) {
     }
   }
   return (
-    <span className="break-words text-[13px] text-foreground/85">
+    <span className="break-words type-caption text-foreground/85">
       {row.label}
     </span>
   );
@@ -1518,21 +1518,21 @@ export function CriteriaSection({
               <RowMark icon={mark.icon} tone={mark.tone} />
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <p className="flex items-start gap-2">
-                  <span className="min-w-0 flex-1 break-words text-[13px] text-foreground/85">
+                  <span className="min-w-0 flex-1 break-words type-caption text-foreground/85">
                     {r.statement}
                     {!r.required && (
                       <span className="text-foreground/55"> · optional</span>
                     )}
                   </span>
                   {!r.held && (
-                    <span className="shrink-0 text-[12px] text-foreground/65">
+                    <span className="shrink-0 type-meta text-foreground/65">
                       {word}
                     </span>
                   )}
                 </p>
                 {/* A reason, not one word: its own line, or it squeezes the statement. */}
                 {r.held && (
-                  <p className="text-[12px] text-foreground/65">{word}</p>
+                  <p className="type-meta text-foreground/65">{word}</p>
                 )}
                 {gradeIn &&
                   (graded.has(r.key) || spent.has(r.key)) &&

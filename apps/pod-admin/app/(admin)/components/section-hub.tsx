@@ -214,14 +214,14 @@ export function SectionHub({
       {pages.length === 0 ? (
         // Only reachable in an admin's member preview: the proxy refuses a
         // member this page. Say so rather than draw an empty dashboard.
-        <p className="text-[13px] text-foreground/65">
+        <p className="type-caption text-foreground/65">
           {t("empty.member", { section: title })}
         </p>
       ) : (
         <div className="flex flex-col gap-8">
           {before}
           <section className="flex flex-col gap-2">
-            <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+            <h2 className="type-row-title font-medium tracking-tight text-foreground">
               {t("needs.title")}
             </h2>
             <NeedsRows
@@ -233,7 +233,7 @@ export function SectionHub({
           </section>
 
           <section className="flex flex-col gap-2">
-            <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+            <h2 className="type-row-title font-medium tracking-tight text-foreground">
               {t("now.title")}
             </h2>
             <ul className={GALLERY_GRID}>
@@ -251,7 +251,7 @@ export function SectionHub({
 
           {dashboard.next.length > 0 && (
             <section className="flex flex-col gap-2">
-              <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+              <h2 className="type-row-title font-medium tracking-tight text-foreground">
                 {t("next.title")}
               </h2>
               <ul className="flex flex-col gap-1">
@@ -260,7 +260,7 @@ export function SectionHub({
                     <Link
                       href={item.page.href}
                       prefetch={false}
-                      className="inline-flex min-h-8 items-center gap-1.5 rounded-md text-[12.5px] text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-md type-meta text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                     >
                       {t(item.key, { channel: item.channel })}
                     </Link>
@@ -307,7 +307,7 @@ export function NeedsRows({
           ))}
         </div>
       ) : dashboard.needsRead === "failed" ? null : (
-        <p className="flex items-center gap-2 text-[12.5px] text-foreground/65">
+        <p className="flex items-center gap-2 type-meta text-foreground/65">
           <CircleCheck
             className="h-4 w-4 text-status-healthy"
             strokeWidth={2}
@@ -333,7 +333,7 @@ export function EarlierLink({ href }: { href: string }) {
     <Link
       href={href}
       prefetch={false}
-      className="inline-flex min-h-8 items-center gap-1 self-start rounded-md text-[12.5px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="inline-flex min-h-8 items-center gap-1 self-start rounded-md type-meta text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       {t("earlier.link")}
       <ChevronRight className="h-3 w-3" aria-hidden />
@@ -418,11 +418,11 @@ export function SummaryCard({
           />
         </span>
       ) : value !== null ? (
-        <p className="self-end text-[20px] font-semibold leading-tight tabular-nums text-foreground sm:text-[22px]">
+        <p className="self-end type-title font-semibold leading-tight tabular-nums text-foreground sm:type-title">
           {value}
         </p>
       ) : (
-        <p className="line-clamp-2 self-end text-[12px] leading-snug text-foreground/65">
+        <p className="line-clamp-2 self-end type-meta leading-snug text-foreground/65">
           {line}
         </p>
       )}
@@ -430,12 +430,12 @@ export function SummaryCard({
         <Link
           href={href}
           prefetch={false}
-          className="truncate pt-0.5 text-[12px] text-foreground/70 after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none"
+          className="truncate pt-0.5 type-meta text-foreground/70 after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none"
         >
           {name}
         </Link>
       ) : (
-        <span className="truncate pt-0.5 text-[12px] text-foreground/70">
+        <span className="truncate pt-0.5 type-meta text-foreground/70">
           {name}
         </span>
       )}
@@ -463,7 +463,7 @@ const MARK_TEXT: Record<CardState["mark"], string> = {
 export function StateMark({ state }: { state: CardState }) {
   return (
     <span
-      className={`inline-flex min-w-0 items-center gap-1 text-[11.5px] leading-snug ${MARK_TEXT[state.mark]}`}
+      className={`inline-flex min-w-0 items-center gap-1 type-meta leading-snug ${MARK_TEXT[state.mark]}`}
     >
       {state.mark === "error" ? (
         <span

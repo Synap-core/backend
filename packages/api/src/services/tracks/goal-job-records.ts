@@ -37,6 +37,7 @@ import {
   links,
   listableEntityWhere,
   liveLinkWhere,
+  liveRelationWhere,
   or,
   playbooks,
   profileSlugScopeCondition,
@@ -195,6 +196,7 @@ const namesJob = (job: string) => drizzleSql`(
     SELECT 1 FROM relations names_job
     WHERE names_job.source_entity_id = ${entities.id}
       AND names_job.target_entity_id = ${job}::uuid
+      AND names_job.state = 'active' AND names_job.replaced_by_link_id IS NULL
   )
   OR EXISTS (
     SELECT 1 FROM jsonb_each(
@@ -327,7 +329,8 @@ export async function jobRecords(p: {
     .where(
       and(
         eq(relations.type, BELONGS_TO_PROJECT),
-        inArray(relations.sourceEntityId, ids)
+        inArray(relations.sourceEntityId, ids),
+        liveRelationWhere()
       )
     );
   const above = await projectsAbove(db, projectId);

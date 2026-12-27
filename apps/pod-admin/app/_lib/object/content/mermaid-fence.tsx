@@ -85,7 +85,7 @@ function useThemeRevision(): number {
 
 function DiagramSource({ source }: { source: string }) {
   return (
-    <pre className="overflow-x-auto rounded-lg bg-foreground/[0.05] px-3 py-2.5 font-mono text-[12.5px] leading-relaxed text-foreground/90">
+    <pre className="overflow-x-auto rounded-lg bg-foreground/[0.05] px-3 py-2.5 font-mono type-meta leading-relaxed text-foreground/90">
       <code>{source}</code>
     </pre>
   );
@@ -136,7 +136,7 @@ export function MermaidFence({ source }: { source: string }) {
   if (state.status === "failed") {
     return (
       <div className="flex flex-col gap-1.5">
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           This diagram can’t be drawn
           {state.message ? (
             <>

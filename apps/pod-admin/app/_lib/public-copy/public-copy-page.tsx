@@ -127,10 +127,12 @@ function Notice({
 }) {
   return (
     <section role={alert ? "alert" : undefined} className="flex flex-col gap-2">
-      <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
+      <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
         {title}
       </h1>
-      <p className="text-[14px] leading-relaxed text-foreground/70">{body}</p>
+      <p className="type-row-title leading-relaxed text-foreground/70">
+        {body}
+      </p>
       {children}
     </section>
   );
@@ -161,7 +163,7 @@ function CopyBody({ copy, title }: { copy: PublicCopy; title: string }) {
       ? "page.notText"
       : "page.empty";
   return (
-    <p className="text-[14px] text-foreground/65" data-public-copy-empty="">
+    <p className="type-row-title text-foreground/65" data-public-copy-empty="">
       {publicCopyT(ambientCatalogLocale())(words)}
     </p>
   );
@@ -177,20 +179,20 @@ function CopyArticle({ copy }: { copy: PublicCopy }) {
   return (
     <article className="flex flex-col gap-4">
       <header className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[26px] font-medium leading-tight tracking-tight text-foreground">
+        <h1 className="font-heading type-display font-medium leading-tight tracking-tight text-foreground">
           {title}
         </h1>
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           <time dateTime={copy.publishedOn}>
             {t("page.publishedOn", { date: day })}
           </time>
         </p>
-        <p className="text-[12.5px] leading-relaxed text-foreground/65">
+        <p className="type-meta leading-relaxed text-foreground/65">
           {t("page.readOnly")}
         </p>
       </header>
       {copy.properties.length > 0 && (
-        <dl className="grid grid-cols-[minmax(0,10rem)_1fr] gap-x-4 gap-y-1.5 border-y border-foreground/[0.06] py-3 text-[13px]">
+        <dl className="grid grid-cols-[minmax(0,10rem)_1fr] gap-x-4 gap-y-1.5 border-y border-foreground/[0.06] py-3 type-caption">
           {copy.properties.map(([key, value]) => (
             <div key={key} className="contents">
               <dt className="text-foreground/65">{humanizeToken(key)}</dt>

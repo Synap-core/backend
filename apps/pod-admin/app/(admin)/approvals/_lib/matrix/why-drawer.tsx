@@ -77,7 +77,7 @@ export function WhyDrawer({
       subtitle={target ? columnTitle(target.column) : undefined}
       headerRight={
         mark ? (
-          <span className="flex items-center gap-1.5 text-[12px] text-foreground/70">
+          <span className="flex items-center gap-1.5 type-meta text-foreground/70">
             <VerdictMark mode={mark.mode} />
             {mark.splitWords}
           </span>
@@ -170,13 +170,13 @@ function AgentWhy({
   return (
     <div className="flex flex-col gap-4">
       {agent.paused && (
-        <p className="flex items-center gap-2 text-[12.5px] text-status-stale">
+        <p className="flex items-center gap-2 type-meta text-status-stale">
           <Pause className="h-3.5 w-3.5 shrink-0" aria-hidden />
           {t("why.paused")}
         </p>
       )}
       {column.kind === "floors" && (
-        <p className="flex items-center gap-2 text-[12.5px] text-foreground/70">
+        <p className="flex items-center gap-2 type-meta text-foreground/70">
           <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />
           {t("why.floors")}
         </p>
@@ -187,17 +187,17 @@ function AgentWhy({
           return (
             <li key={p.probe.key} className="flex flex-col gap-1 py-3">
               <div className="flex items-center gap-2">
-                <span className="flex-1 text-[13px] font-medium text-foreground">
+                <span className="flex-1 type-caption font-medium text-foreground">
                   {p.title}
                 </span>
                 <VerdictMark mode={matrixMarkMode(p.answer.verdict)} />
               </div>
-              <p className="pl-6 text-[12px] text-foreground/70">
+              <p className="pl-6 type-meta text-foreground/70">
                 {t("why.decidedBy", {
                   rung: resolveGovernanceRungLabel(p.answer.rung),
                 })}
               </p>
-              <p className="pl-6 text-[11.5px] text-foreground/65">
+              <p className="pl-6 type-meta text-foreground/65">
                 {p.answer.reason}
               </p>
               {/* The tie: the agent's own pass decided, its computer asks
@@ -205,7 +205,7 @@ function AgentWhy({
               {p.answer.verdict === "ask" &&
                 p.answer.computerAsks &&
                 p.answer.rung !== "host-asks-first" && (
-                  <p className="pl-6 text-[11.5px] text-foreground/65">
+                  <p className="pl-6 type-meta text-foreground/65">
                     {t("why.computerAsks")}
                   </p>
                 )}
@@ -238,7 +238,7 @@ function AgentWhy({
 
       {heldBy && (
         <div className="flex flex-wrap items-center gap-3 border-t border-foreground/[0.06] pt-4">
-          <p className="min-w-0 flex-1 text-[12.5px] text-foreground/70">
+          <p className="min-w-0 flex-1 type-meta text-foreground/70">
             {t("why.heldBy")}
           </p>
           <Button
@@ -270,7 +270,7 @@ function AgentWhy({
             <span
               role="status"
               className={[
-                "flex items-center gap-1.5 text-[12.5px]",
+                "flex items-center gap-1.5 type-meta",
                 toneTextClass(outcome.tone),
               ].join(" ")}
             >
@@ -319,11 +319,11 @@ function GroupWhy({
                 onClick={() => onOpenAgent(a)}
                 className="flex w-full items-center gap-2 py-2.5 text-left outline-none hover:bg-foreground/[0.03] focus-visible:ring-2 focus-visible:ring-primary"
               >
-                <span className="flex-1 truncate text-[13px] text-foreground">
+                <span className="flex-1 truncate type-caption text-foreground">
                   {a.name}
                 </span>
                 {m && (
-                  <span className="flex items-center gap-1.5 text-[12px] text-foreground/70">
+                  <span className="flex items-center gap-1.5 type-meta text-foreground/70">
                     <VerdictMark mode={m.mode} />
                     {m.splitWords}
                   </span>

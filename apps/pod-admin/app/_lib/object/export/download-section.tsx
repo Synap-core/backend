@@ -82,7 +82,7 @@ export function DownloadSection({
       className="flex flex-col gap-2"
       data-download-section=""
     >
-      <h2 id={headingId} className="text-[13px] font-medium text-foreground">
+      <h2 id={headingId} className="type-caption font-medium text-foreground">
         {t("share.download.title")}
       </h2>
       {receipt?.kind === "ready" && (
@@ -108,7 +108,7 @@ export function DownloadSection({
       )}
       {state.unavailable ? (
         <p
-          className="text-[12.5px] leading-relaxed text-foreground/65"
+          className="type-meta leading-relaxed text-foreground/65"
           data-download-unavailable=""
         >
           {t(state.unavailable)}

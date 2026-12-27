@@ -160,7 +160,7 @@ export function NewSecretForm({
         description={t("new.valueHint")}
       />
       {error && (
-        <p role="alert" className="text-[12.5px] text-status-down">
+        <p role="alert" className="type-meta text-status-down">
           {error}
         </p>
       )}

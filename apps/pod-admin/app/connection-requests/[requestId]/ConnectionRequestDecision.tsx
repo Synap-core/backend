@@ -378,7 +378,7 @@ function Detail({
     <div className={className}>
       <dt className="text-xs font-medium text-foreground/65">{label}</dt>
       <dd
-        className={`mt-1 break-all text-sm text-foreground ${mono ? "font-mono text-[12px] leading-5" : ""}`}
+        className={`mt-1 break-all text-sm text-foreground ${mono ? "font-mono type-meta leading-5" : ""}`}
       >
         {value}
       </dd>

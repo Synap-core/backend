@@ -291,7 +291,7 @@ export function BesidePanel({
               id={headingId}
               ref={heading}
               tabIndex={-1}
-              className="min-w-0 flex-1 truncate rounded-sm text-[13px] font-medium text-foreground/65 focus:outline-none"
+              className="min-w-0 flex-1 truncate rounded-sm type-caption font-medium text-foreground/65 focus:outline-none"
             >
               {noun}
             </h2>

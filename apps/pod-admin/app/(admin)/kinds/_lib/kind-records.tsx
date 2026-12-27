@@ -260,9 +260,7 @@ function KindSavedView({
     return (
       <ResourceRowError
         message={failure.title}
-        hint={
-          <p className="text-[12.5px] text-foreground/70">{failure.message}</p>
-        }
+        hint={<p className="type-meta text-foreground/70">{failure.message}</p>}
         retrying={list.isFetching || create.isPending}
         onRetry={() => {
           // A failed save is tried again by the person, never by itself.
@@ -278,7 +276,7 @@ function KindSavedView({
   if (!found)
     return (
       <div className="flex flex-col items-center gap-3 px-3 py-8 text-center">
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("records.unsaved")}
         </p>
         <Button size="sm" variant="flat" radius="md" onPress={save}>

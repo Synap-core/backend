@@ -406,7 +406,7 @@ export function RouteGroupHeading({
   return (
     <div
       id={id}
-      className="px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65"
+      className="px-2 py-1 type-label font-medium uppercase tracking-wider text-foreground/65"
     >
       {group === "open"
         ? t("group.open")
@@ -437,7 +437,7 @@ export function FindLine({
     <p
       role="status"
       data-find-line={settling ? "searching" : "none"}
-      className="px-4 py-2.5 text-[12.5px] text-foreground/65"
+      className="px-4 py-2.5 type-meta text-foreground/65"
     >
       {settling ? t("find.searching") : t("find.none", { words })}
     </p>
@@ -539,8 +539,8 @@ export function RouteRowView({
         aria-hidden
       />
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[12.5px] font-medium">{primary}</span>
-        <span className="truncate text-[11px] text-foreground/65">
+        <span className="truncate type-meta font-medium">{primary}</span>
+        <span className="truncate type-label text-foreground/65">
           {secondary}
         </span>
       </div>
@@ -556,14 +556,14 @@ export function RouteFileLine({ attached }: { attached: boolean }) {
   const t = useT(COMMAND_BAR_CATALOGS);
   if (!attached || SESSION_FROM_WORDS_HOLDS_FILE) return null;
   return (
-    <p data-file-line className="px-4 pb-2.5 text-[11.5px] text-foreground/65">
+    <p data-file-line className="px-4 pb-2.5 type-meta text-foreground/65">
       {t("attach.noSession")}
     </p>
   );
 }
 
 const DOOR =
-  "shrink-0 rounded-md text-[12.5px] text-foreground/80 underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "shrink-0 rounded-md type-meta text-foreground/80 underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 /** What a taken route answered: one line, with the door to what it made. */
 export function RouteSaid({
@@ -609,12 +609,12 @@ export function SaidLine({
     >
       {say(said.message.key, said.message.vars)}
       {said.detailWords ? (
-        <span className="block text-[11.5px] text-foreground/65">
+        <span className="block type-meta text-foreground/65">
           {say(said.detailWords.key, said.detailWords.vars)}
         </span>
       ) : null}
       {said.detail ? (
-        <span className="block text-[11.5px] text-foreground/65">
+        <span className="block type-meta text-foreground/65">
           {said.detail}
         </span>
       ) : null}
@@ -635,7 +635,7 @@ function Line({
     <div
       role="status"
       className={[
-        "flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2.5 text-[12.5px]",
+        "flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2.5 type-meta",
         tone === "fail" ? "text-status-down" : "text-foreground/85",
       ].join(" ")}
     >
@@ -765,7 +765,7 @@ export function ProcessAskForm({
         back();
       }}
     >
-      <p className="text-[12.5px] font-medium text-foreground">
+      <p className="type-meta font-medium text-foreground">
         {t("ask.title", { name: name })}
       </p>
       {inputs.map((i, idx) =>

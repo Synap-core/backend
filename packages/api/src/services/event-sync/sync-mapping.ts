@@ -29,6 +29,7 @@
 
 import { z } from "zod";
 import { intakeTypeKeys } from "@synap-core/types/capability-intents";
+import { SAME_AS_SCHEMES, isSameAsScheme } from "./same-as.js";
 
 // ── Path language ───────────────────────────────────────────────────────────────
 //
@@ -686,6 +687,30 @@ const declaredRecord = z
     url: recordPath.optional(),
     /** A live read only: the path of the record's picture (an https url). */
     image: recordPath.optional(),
+    /**
+     * Universal codes the record carries (an ISRC for a recording), each read
+     * by a path: a record with no known link whose code matches an existing
+     * record OF THE SAME KIND lands on it (its link is added, nothing is
+     * created). `scheme` names how the code is read (`same-as.ts`); one entry
+     * per scheme.
+     */
+    sameAs: z
+      .array(
+        z
+          .object({
+            scheme: z.string().refine(isSameAsScheme, {
+              message: `a scheme is one of: ${Object.keys(SAME_AS_SCHEMES).join(", ")}`,
+            }),
+            path: recordPath,
+          })
+          .strict()
+      )
+      .max(4)
+      .refine(
+        (list) => new Set(list.map((c) => c.scheme)).size === list.length,
+        { message: "a scheme is named once" }
+      )
+      .optional(),
     /** property slug → where its value is read from (`propertySource`). */
     properties: z
       .record(recordPropertySlug, propertySource)
@@ -708,7 +733,11 @@ const declaredRecord = z
 const liveItems = z
   .object({
     read: readDecl,
-    record: declaredRecord.omit({ kind: true, skipWhen: true }),
+    record: declaredRecord.omit({
+      kind: true,
+      skipWhen: true,
+      sameAs: true,
+    }),
   })
   .strict();
 
