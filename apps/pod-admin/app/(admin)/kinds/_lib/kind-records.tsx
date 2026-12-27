@@ -37,7 +37,7 @@ import {
   ResourceRowError,
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
-import { SegmentedChoice } from "../../components/segmented-choice";
+import { ViewSwitch } from "../../components/view-switch";
 import { RenderedObject } from "../../../_lib/object/content/rendered-object";
 import { loadFailure } from "../../../_lib/object/load-failure";
 import { personError } from "../../../_lib/person-error";
@@ -170,16 +170,19 @@ export function KindRecordsTab({ ctx }: { ctx: KindCtx }) {
           ) : undefined
         }
         tabs={
-          <SegmentedChoice<RecordViewKey>
-            ariaLabel={t("records.view")}
-            active={view}
-            onSelect={(next) =>
+          // The page's own tabs are a pill strip; this is a control (icon
+          // buttons in a box, as every list page's view switch), so the two
+          // never read as one stacked tab row.
+          <ViewSwitch<RecordViewKey>
+            view={view}
+            onChange={(next) =>
               replaceParams((p) => {
                 if (next === "table") p.delete("view");
                 else p.set("view", next);
               })
             }
-            options={options.map((key) => ({ key, label: labels[key] }))}
+            layouts={options}
+            labels={{ aria: t("records.view"), ...labels }}
           />
         }
       />

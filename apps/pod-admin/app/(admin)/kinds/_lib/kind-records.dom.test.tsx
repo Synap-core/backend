@@ -231,6 +231,16 @@ describe("the Records tab", () => {
     expect(draw()).toContain('"viewId":"v-grid"');
     expect(draw()).toContain('"viewType":"gallery"');
   });
+  it("the view switch is a control (icon buttons, one pressed), not a second tab row", () => {
+    h.view = "grid";
+    const html = draw();
+    expect(html).toContain('aria-label="Show records as"');
+    expect(html).not.toContain('role="radiogroup"');
+    const pressed = (label: string, on: boolean) =>
+      new RegExp(`aria-pressed="${on}"[^>]*aria-label="${label}"`).test(html);
+    expect(pressed("Grid", true)).toBe(true);
+    expect(pressed("Table", false)).toBe(true);
+  });
   it("offers no Board to a kind that has neither a lifecycle nor a choice field", () => {
     const none = {
       ...ctx,

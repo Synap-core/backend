@@ -493,16 +493,20 @@ export function KindPage() {
           overflow,
           breadcrumb: crumbs,
         }}
+        strip={
+          <>
+            {overview.isError && (
+              <ResourceRowError
+                message={t("section.failed")}
+                onRetry={() => void overview.refetch()}
+              />
+            )}
+            {tabStrip}
+          </>
+        }
         rail={recordBeside ? undefined : rail}
         railLabel={t("rail.label", { name })}
       >
-        {overview.isError && (
-          <ResourceRowError
-            message={t("section.failed")}
-            onRetry={() => void overview.refetch()}
-          />
-        )}
-        {tabStrip}
         {body}
       </ObjectPage>
       <HomePicker scope={homeScope} control={homeControl} />

@@ -19,6 +19,12 @@ export const en = {
   "tidy.showAll": "Show all {n}",
   "action.openReview": "Open in Review",
   "action.retire": "Retire",
+  "retire.failed": "That kind wasn’t sent to Review",
+  "retire.title": "Retire {name}?",
+  "retire.consequence":
+    "This sends a proposal to Review. Once approved, the kind is hidden in every space and from agents. Nothing is deleted, and it can be brought back.",
+  "retire.confirm": "Send to Review",
+  "grid.aria": "Every kind",
   // The grid
   "search.aria": "Search kinds",
   "search.placeholder": "Search kinds",
@@ -211,6 +217,12 @@ export const fr: Catalog<typeof en> = {
   "tidy.showAll": "Tout afficher ({n})",
   "action.openReview": "Ouvrir dans Demandes",
   "action.retire": "Retirer",
+  "retire.failed": "Ce type n’a pas été envoyé dans Demandes",
+  "retire.title": "Retirer {name} ?",
+  "retire.consequence":
+    "Cela envoie une proposition dans Demandes. Une fois approuvée, le type est masqué dans tous les espaces et pour les agents. Rien n’est supprimé et vous pourrez le rétablir.",
+  "retire.confirm": "Envoyer dans Demandes",
+  "grid.aria": "Tous les types",
   "search.aria": "Rechercher un type",
   "search.placeholder": "Rechercher un type",
   "filter.scope": "Où",
