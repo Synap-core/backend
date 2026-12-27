@@ -59,7 +59,7 @@ export const inboundDeliveries = pgTable(
       () => webhookSubscriptions.id,
       { onDelete: "cascade" }
     ),
-    /** The door, when there is no inbound source: `n8n` (0500). */
+    /** The door, when there is no inbound source (`INBOUND_DELIVERY_SOURCES`, 0500). */
     source: text("source"),
     /** The subscription's owner: the event's actor, and the read floor. */
     userId: text("user_id").notNull(),

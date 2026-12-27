@@ -1,13 +1,17 @@
-import { createHmac, timingSafeEqual } from "crypto";
-import { Hono } from "hono";
+import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { Hono, type Context } from "hono";
+import { z } from "zod";
 import { createLogger } from "@synap-core/core";
 import { WEBHOOK_EVENT_HEADERS } from "@synap-core/types/automations";
 import {
   db,
   eq,
   and,
+  isNull,
   drizzleSql,
+  documents,
   entities,
+  inboundDeliveries,
   channels,
   ChannelType,
   messagingAccounts,
@@ -17,8 +21,20 @@ import {
   resolveIdentity,
   ProfileResolutionService,
   recordInboundDelivery,
+  type RecordInboundDeliveryInput,
 } from "@synap/database";
-import { dispatchInboundDelivery } from "@synap/events";
+import {
+  dispatchInboundDelivery,
+  dispatchOwed,
+  inboundFailureText,
+  oweEvent,
+  registerInboundSourceHandler,
+  type StoredInboundDelivery,
+} from "@synap/events";
+import {
+  changedKeysOf,
+  changedPropertiesData,
+} from "../services/entities/entity-fact.js";
 import { moveStatus } from "../services/lifecycle/move-status.js";
 import { getBoss } from "@synap/jobs";
 import {
@@ -279,7 +295,7 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
     });
   } catch (err) {
     logger.error(
-      { err, subscriptionId },
+      { error: inboundFailureText(err), subscriptionId },
       "Inbound webhook could not be stored — answered 500 so the sender retries"
     );
     return c.json({ error: "Delivery not stored" }, 500);
@@ -310,6 +326,39 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
   return c.json({ received: true }, 200);
 });
 
+// ── A provider's delivery: stored, then acted on FROM the row ─────────────────
+//
+// Every provider route below verifies its sender first (an unverified one can
+// store nothing), then stores the delivery and answers 200: what the provider
+// is told is "we hold it". Its act is the handler registered for the door
+// (`registerInboundWebhookHandlers`), run from the row by the inline attempt
+// and by the sweeper's retries. A throw leaves the row owed; after
+// INBOUND_DELIVERY_MAX_ATTEMPTS it stays undelivered with its `last_error`.
+
+/** Store one verified delivery and act on it. 500 = not stored: resend. */
+async function storeThenAct(c: Context, input: RecordInboundDeliveryInput) {
+  let stored: { id: string; duplicate: boolean };
+  try {
+    stored = await recordInboundDelivery(db, input);
+  } catch (err) {
+    logger.error(
+      { error: inboundFailureText(err), source: input.source },
+      "Provider webhook could not be stored — answered 500 so it is sent again"
+    );
+    return c.json({ error: "Delivery not stored" }, 500);
+  }
+  if (stored.duplicate) return c.json({ received: true, deduped: true }, 200);
+  await dispatchInboundDelivery(stored.id);
+  return c.json({ received: true }, 200);
+}
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/** A stored delivery of a tool's webhook: the body exactly as it was sent. */
+const storedToolBody = z.object({ toolId: z.string(), body: z.string() });
+
 // ── Cal.com inbound webhook — bookings → CRM graph ────────────────────────────
 //
 // Cal.com POSTs booking events here. We verify the signature (header
@@ -336,7 +385,8 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
 // Config lives on the `cal_com` tool: metadata.calcom.webhook =
 //   { token, secretVaultRef, workspaceId?, ownerUserId?, seen: { "<uid>:<trigger>": iso } }
 // The `:token` path segment selects + authorizes the config (unknown → 404, no leak).
-// Missed webhooks (pod down) are self-healed by the Cal backfill poller.
+// `seen` is shared with the backfill poller (bookings it already filed); the
+// poller also heals the webhooks a pod that was down never received.
 interface CalcomWebhookConfig {
   token?: string;
   secretVaultRef?: string;
@@ -345,21 +395,33 @@ interface CalcomWebhookConfig {
   seen?: Record<string, string>;
 }
 
-// Best-effort maintenance update of the event a prior BOOKING_CREATED materialized,
-// matched by calBookingUid. Reschedule → new times/link; cancel → status flag.
-// Returns the number of event rows patched — 0 means the event doesn't exist yet
-// (its capture proposal is still pending approval) or the uid changed. The caller
-// uses that to avoid falsely marking an unapplied reschedule/cancel as "seen".
+/** The payload's envelope, as Cal.com signs it. */
+interface CalEnvelope {
+  triggerEvent?: string;
+  createdAt?: string;
+  payload?: CalBookingPayload;
+}
+
+const CAL_TRIGGERS = new Set([
+  "BOOKING_CREATED",
+  "BOOKING_RESCHEDULED",
+  "BOOKING_CANCELLED",
+]);
+
+// Update the event a prior BOOKING_CREATED materialized, matched by
+// calBookingUid. Reschedule → new times; cancel → status. Safe to run twice:
+// only values that differ are written, and each write owes its fact with it.
+// `matched` 0 = the event does not exist yet (its proposal is pending) or the
+// uid changed; `refused` = why the status door will never take the move.
 //
-// v1 LIMITATION (NEEDS-DOGFOOD against a real Cal.com reschedule): Cal may assign a
-// NEW uid on reschedule (reschedule = cancel-old + new-booking), in which case this
-// won't match the stored event. Verify the real payload before hardening; today a
-// reschedule pre-approval, or with a changed uid, is left for manual reconciliation.
+// LIMITATION (NEEDS-DOGFOOD against a real Cal.com reschedule): Cal may assign a
+// NEW uid on reschedule (reschedule = cancel-old + new-booking), in which case
+// this won't match the stored event and the delivery stays undelivered, visible.
 async function updateBookingEvent(
   uid: string,
   workspaceId: string | null,
   patch: Record<string, unknown>
-): Promise<number> {
+): Promise<{ matched: number; refused: string[] }> {
   const rows = await db.query.entities.findMany({
     where: and(
       eq(entities.type, "event"),
@@ -368,6 +430,7 @@ async function updateBookingEvent(
     ),
     columns: { id: true, profileId: true, userId: true },
   });
+  const refused: string[] = [];
   for (const r of rows) {
     // The event kind's LIFECYCLE key (a cancel) is a status move: it goes
     // through the one door (`moveStatus`, system actor — the booking system
@@ -391,24 +454,192 @@ async function updateBookingEvent(
           reason: "Cal.com booking update",
           workspaceId,
         });
-        if (moved.status === "refused" || moved.status === "conflict") {
-          logger.warn(
-            { entityId: r.id, to, moved },
-            "cal.com webhook: status move not applied"
-          );
+        if (moved.status === "conflict") {
+          throw new Error("the event's status moved meanwhile");
+        }
+        if (moved.status === "refused" || moved.status === "denied") {
+          refused.push(moved.reason);
         }
       }
     }
     if (Object.keys(rest).length === 0) continue;
-    await db
-      .update(entities)
-      .set({
-        properties: drizzleSql`COALESCE(${entities.properties}, '{}'::jsonb) || ${JSON.stringify(rest)}::jsonb`,
-        updatedAt: new Date(),
-      })
-      .where(eq(entities.id, r.id));
+    const owed = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({
+          type: entities.type,
+          workspaceId: entities.workspaceId,
+          properties: entities.properties,
+        })
+        .from(entities)
+        .where(eq(entities.id, r.id))
+        .for("update");
+      const before = (current?.properties ?? {}) as Record<string, unknown>;
+      const changed = changedKeysOf(before, rest);
+      if (!current || Object.keys(changed).length === 0) return null;
+      await tx
+        .update(entities)
+        .set({
+          properties: drizzleSql`COALESCE(${entities.properties}, '{}'::jsonb) || ${JSON.stringify(changed)}::jsonb`,
+          updatedAt: new Date(),
+        })
+        .where(eq(entities.id, r.id));
+      return oweEvent(tx, {
+        subjectType: "entity",
+        action: "update",
+        subjectId: r.id,
+        userId: r.userId,
+        workspaceId: current.workspaceId,
+        source: "system",
+        data: {
+          ...changedPropertiesData(before, changed),
+          profileSlug: current.type,
+        },
+        delivery: "full",
+      });
+    });
+    if (owed) await dispatchOwed(owed);
   }
-  return rows.length;
+  return { matched: rows.length, refused };
+}
+
+/** Did a later reschedule of this booking reach us? Then this one is history. */
+async function laterReschedule(
+  row: StoredInboundDelivery,
+  keyPrefix: string
+): Promise<boolean> {
+  const later = await db.query.inboundDeliveries.findFirst({
+    where: and(
+      eq(inboundDeliveries.source, "calcom"),
+      eq(inboundDeliveries.userId, row.userId),
+      drizzleSql`starts_with(${inboundDeliveries.deliveryId}, ${keyPrefix})`,
+      drizzleSql`${inboundDeliveries.receivedAt} > (SELECT d.received_at FROM inbound_deliveries d WHERE d.id = ${row.id})`
+    ),
+    columns: { id: true },
+  });
+  return later != null;
+}
+
+/** The raw body an earlier try of this delivery already staged, if any. */
+async function stagedCalBody(
+  row: StoredInboundDelivery,
+  uid: string
+): Promise<string | undefined> {
+  if ((row.attempts ?? 1) <= 1) return undefined;
+  const staged = await db.query.documents.findFirst({
+    where: and(
+      eq(documents.userId, row.userId),
+      isNull(documents.deletedAt),
+      drizzleSql`${documents.metadata} #>> '{intakeSource,door}' = 'calcom.webhook'`,
+      drizzleSql`${documents.metadata} #>> '{intakeSource,externalRef}' = ${uid}`
+    ),
+    columns: { id: true },
+  });
+  return staged?.id;
+}
+
+/** The act of one stored Cal.com delivery. */
+async function actOnCalBooking(
+  row: StoredInboundDelivery
+): Promise<string | void> {
+  const { toolId, body: rawBody } = storedToolBody.parse(row.payload);
+  const envelope = JSON.parse(rawBody) as CalEnvelope;
+  const trigger = envelope.triggerEvent ?? "";
+  const payload = envelope.payload ?? {};
+  const uid = payload.uid?.trim() ?? "";
+  const ownerUserId = row.userId;
+  const workspaceId = row.workspaceId;
+
+  if (trigger === "BOOKING_CREATED") {
+    // Capture acts, through the membership of the tool's person.
+    const captureAgentId = await getCaptureAgentUserId();
+    // The booking's attribution-event is timed at the booking's creation:
+    // the payload's own `createdAt` when it has one, else the envelope's
+    // (Cal.com stamps it when the booking fires), else now.
+    const { entities: graphEntities, relations } = await bookingGraphFor(
+      payload,
+      {
+        userId: ownerUserId,
+        workspaceId,
+        receivedAt: envelope.createdAt?.trim() || new Date().toISOString(),
+      }
+    );
+    // The RAW door: the verified body is staged as a capture source owned by
+    // the tool's HUMAN owner BEFORE anything is filed. A body we could not
+    // stage is not filed: the throw leaves the delivery owed.
+    const rawStaged = await stageCaptureSources({
+      database: db,
+      userId: ownerUserId,
+      workspaceId,
+      sessionId: null,
+      door: "calcom.webhook",
+      ...(uid ? { externalRef: uid } : {}),
+      source: { text: rawBody },
+      reuseSourceDocumentId: await stagedCalBody(row, uid),
+    });
+    if (rawStaged.sourceDocumentIds.length === 0) {
+      // Why is in the staging door's own log: its text may quote the body.
+      throw new Error("the raw booking could not be staged");
+    }
+    await submitCaptureGraph({
+      sourceDocumentIds: rawStaged.sourceDocumentIds,
+      userId: ownerUserId,
+      ...(captureAgentId ? { agentUserId: captureAgentId } : {}),
+      workspaceId,
+      entities: graphEntities,
+      relations,
+      summary: `Cal.com booking — ${payload.title ?? uid}`,
+      // Retain the ORIGINAL webhook body on the proposal: a rejected proposal
+      // is never deleted and `mapBookingToGraph` is lossy, while the delivery
+      // row is dropped after its retention.
+      rawSource: {
+        // Bound enforced by `submitCaptureGraph` (RAW_SOURCE_MAX_CHARS) —
+        // this literal was one of three different caller-side caps.
+        rawText: rawBody,
+        mimeType: "application/json",
+        label: `Cal.com ${trigger} — ${payload.title ?? uid}`,
+        // Namespaced by tool: submitCaptureGraph looks idempotency keys up by
+        // (userId, key) and userId here is the SHARED capture-agent, so a bare
+        // `<uid>:<trigger>` would be a pod-GLOBAL key across every cal.com
+        // tool. It also OVERRIDES the content hash, so a re-delivery with an
+        // edited payload returns the prior proposal rather than filing a new
+        // one — acceptable for a booking (uid+trigger identifies the event),
+        // but only once the key cannot collide across tools. The backfill
+        // files under the SAME key, so neither lane can land a booking (or
+        // its attribution-event) twice.
+        idempotencyKey: calBookingIdempotencyKey(toolId, uid, trigger),
+      },
+    });
+    // The backfill reads it: a booking filed here is not filed again there.
+    await markWebhookSeen(toolId, "calcom", `${uid}:${trigger}`);
+    return;
+  }
+
+  let patch: Record<string, unknown>;
+  if (trigger === "BOOKING_RESCHEDULED") {
+    if (await laterReschedule(row, calDeliveryPrefix(toolId, uid, trigger))) {
+      return "a later reschedule of this booking replaced it";
+    }
+    const startDate = (payload.startTime ?? payload.start)?.trim();
+    const endDate = (payload.endTime ?? payload.end)?.trim();
+    patch = {
+      ...(startDate ? { startDate } : {}),
+      ...(endDate ? { endDate } : {}),
+    };
+  } else {
+    patch = { status: "cancelled" };
+  }
+  const { matched, refused } = await updateBookingEvent(
+    uid,
+    workspaceId,
+    patch
+  );
+  // Thrown, so it is tried again: the booking may still await its approval.
+  if (matched === 0) throw new Error("no event holds this booking yet");
+  if (refused.length > 0) return `status not moved: ${refused.join("; ")}`;
+}
+
+function calDeliveryPrefix(toolId: string, uid: string, trigger: string) {
+  return `${toolId}:${uid}:${trigger}:`;
 }
 
 webhooksInboundRouter.post("/calcom/:token", async (c) => {
@@ -453,11 +684,7 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
     return c.json({ error: "Invalid signature" }, 401);
   }
 
-  let envelope: {
-    triggerEvent?: string;
-    createdAt?: string;
-    payload?: CalBookingPayload;
-  } | null;
+  let envelope: CalEnvelope | null;
   try {
     envelope = JSON.parse(rawBody);
   } catch {
@@ -471,133 +698,25 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
     return c.json({ received: true, ignored: true }, 200);
   }
 
-  // Idempotency: dedup on uid + trigger. Already handled → ack no-op.
-  const seenKey = `${uid}:${trigger}`;
-  if (cfg.seen && cfg.seen[seenKey]) {
+  if (!CAL_TRIGGERS.has(trigger)) {
+    return c.json({ received: true, ignored: true }, 200);
+  }
+
+  // The backfill (or an earlier delivery) already filed this booking.
+  if (trigger === "BOOKING_CREATED" && cfg.seen?.[`${uid}:${trigger}`]) {
     return c.json({ received: true, deduped: true }, 200);
   }
 
-  // Do the work best-effort. On failure we STILL 200 (Cal retries on non-2xx,
-  // which would storm) — the backfill poller is the safety net for a lost event.
-  // `markSeen` is only set once the work actually landed, so an unapplied
-  // reschedule/cancel (event not materialized yet) is NOT recorded as handled.
-  let markSeen = false;
-  // What became of a BOOKING_CREATED: applied at once, or filed for review.
-  let landed: "applied" | "proposed" | undefined;
-  try {
-    if (trigger === "BOOKING_CREATED") {
-      // Capture acts, through the membership of the tool's person.
-      const captureAgentId = await getCaptureAgentUserId();
-      // The booking's attribution-event is timed at the booking's creation:
-      // the payload's own `createdAt` when it has one, else the envelope's
-      // (Cal.com stamps it when the booking fires), else now.
-      const { entities: graphEntities, relations } = await bookingGraphFor(
-        payload,
-        {
-          userId: ownerUserId,
-          workspaceId,
-          receivedAt: envelope?.createdAt?.trim() || new Date().toISOString(),
-        }
-      );
-      // The RAW door: the verified body is staged as a capture source owned by
-      // the tool's HUMAN owner BEFORE anything is filed. `markSeen` stops Cal.com
-      // retrying, so a body we could not store must NOT be marked handled — the
-      // throw lands in the catch below (deferred, backfill retries).
-      const rawStaged = await stageCaptureSources({
-        database: db,
-        userId: ownerUserId,
-        workspaceId,
-        sessionId: null,
-        door: "calcom.webhook",
-        ...(uid ? { externalRef: uid } : {}),
-        source: { text: rawBody },
-      });
-      if (rawStaged.sourceDocumentIds.length === 0) {
-        throw new Error(
-          `cal.com webhook: raw body NOT stored (${rawStaged.errors.join("; ")})`
-        );
-      }
-      const filed = await submitCaptureGraph({
-        sourceDocumentIds: rawStaged.sourceDocumentIds,
-        userId: ownerUserId,
-        ...(captureAgentId ? { agentUserId: captureAgentId } : {}),
-        workspaceId,
-        entities: graphEntities,
-        relations,
-        summary: `Cal.com booking — ${payload.title ?? uid}`,
-        // Retain the ORIGINAL webhook body on the proposal.
-        //
-        // Unlike every bridge path (Discord/mail/LinkedIn/Fireflies), a Cal.com
-        // booking has no sensor-landing step — nothing writes a `messages` row
-        // first — so the proposal was the only record that this booking ever
-        // arrived. Rejected proposals are never deleted, so carrying rawSource
-        // here makes the raw body survive a rejection; without it, `markSeen`
-        // below tells Cal.com not to retry and the original payload is gone for
-        // good. `mapBookingToGraph` is lossy by design, so the derived graph is
-        // not a substitute for the body it came from.
-        rawSource: {
-          // Bound enforced by `submitCaptureGraph` (RAW_SOURCE_MAX_CHARS) —
-          // this literal was one of three different caller-side caps.
-          rawText: rawBody,
-          mimeType: "application/json",
-          label: `Cal.com ${trigger} — ${payload.title ?? uid}`,
-          // Namespaced by tool: submitCaptureGraph looks idempotency keys up by
-          // (userId, key) and userId here is the SHARED capture-agent, so a bare
-          // `<uid>:<trigger>` would be a pod-GLOBAL key across every cal.com
-          // tool. It also OVERRIDES the content hash, so a re-delivery with an
-          // edited payload returns the prior proposal rather than filing a new
-          // one — acceptable for a booking (uid+trigger identifies the event),
-          // but only once the key cannot collide across tools. The backfill
-          // files under the SAME key, so neither lane can land a booking (or
-          // its attribution-event) twice.
-          idempotencyKey: calBookingIdempotencyKey(calTool.id, uid, trigger),
-        },
-      });
-      landed = filed?.applied === true ? "applied" : "proposed";
-      markSeen = true;
-    } else if (trigger === "BOOKING_RESCHEDULED") {
-      const startDate = (payload.startTime ?? payload.start)?.trim();
-      const endDate = (payload.endTime ?? payload.end)?.trim();
-      const matched = await updateBookingEvent(uid, workspaceId, {
-        ...(startDate ? { startDate } : {}),
-        ...(endDate ? { endDate } : {}),
-      });
-      markSeen = matched > 0;
-      if (!matched)
-        logger.info(
-          { toolId: calTool.id, uid },
-          "cal.com webhook: reschedule not applied — event not yet materialized or uid changed (left unmarked, not reconciled in v1)"
-        );
-    } else if (trigger === "BOOKING_CANCELLED") {
-      const matched = await updateBookingEvent(uid, workspaceId, {
-        status: "cancelled",
-      });
-      markSeen = matched > 0;
-      if (!matched)
-        logger.info(
-          { toolId: calTool.id, uid },
-          "cal.com webhook: cancel not applied — event not yet materialized or uid changed (left unmarked)"
-        );
-    } else {
-      return c.json({ received: true, ignored: true }, 200);
-    }
-  } catch (err) {
-    logger.error(
-      { err, toolId: calTool.id, trigger, uid },
-      "cal.com webhook: handler failed (backfill will retry)"
-    );
-    return c.json({ received: true, deferred: true }, 200);
-  }
-
-  // Nothing landed (e.g. a pre-approval reschedule) → don't mark seen, just ack.
-  if (!markSeen) {
-    return c.json({ received: true, unapplied: true }, 200);
-  }
-
-  // Mark seen via the shared race-safe single-leaf writer (see markWebhookSeen).
-  await markWebhookSeen(calTool.id, "calcom", seenKey);
-
-  return c.json({ received: true, ...(landed ? { landed } : {}) }, 200);
+  // Cal.com sends no delivery id: the same body is the same delivery, and a
+  // second reschedule of one booking (another body) is another.
+  return storeThenAct(c, {
+    source: "calcom",
+    userId: ownerUserId,
+    workspaceId,
+    deliveryId: `${calDeliveryPrefix(calTool.id, uid, trigger)}${sha256(rawBody)}`,
+    event: trigger,
+    payload: { toolId: calTool.id, body: rawBody },
+  });
 });
 
 // ── Fireflies inbound webhook — meeting transcripts → channel/message ─────────
@@ -1301,3 +1420,11 @@ webhooksInboundRouter.post("/messaging", async (c) => {
 
   return c.json({ ok: true });
 });
+
+/**
+ * Registered at boot in every process role, so the sweeper's process holds the
+ * acts of the provider deliveries this router stores.
+ */
+export function registerInboundWebhookHandlers(): void {
+  registerInboundSourceHandler("calcom", actOnCalBooking);
+}

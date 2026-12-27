@@ -81,7 +81,27 @@ const recordInboundDelivery = vi.fn((..._args: unknown[]) =>
     ? Promise.reject(storeResult)
     : Promise.resolve(storeResult)
 );
-const dispatchInboundDelivery = vi.fn().mockResolvedValue(true);
+/** The acts the router registered, by door. */
+const doorActs = new Map<
+  string,
+  (row: Record<string, unknown>) => Promise<string | void>
+>();
+/** How the last act run from a stored row ended: its note, or its throw. */
+let lastAct: { note?: string; error?: unknown } | null = null;
+// As the real dispatcher: a provider door's act runs on what was STORED.
+const dispatchInboundDelivery = vi.fn(async (id: unknown) => {
+  const stored = recordInboundDelivery.mock.calls.at(-1)?.[1] as
+    Record<string, unknown> | undefined;
+  const act = doorActs.get(String(stored?.source));
+  if (!act) return true;
+  try {
+    lastAct = { note: (await act({ ...stored, id })) ?? undefined };
+    return true;
+  } catch (error) {
+    lastAct = { error };
+    return false;
+  }
+});
 
 // Mailgun: resolveIdentity + recordInboundMessage are driven per-test.
 let identityResolution: {
@@ -165,8 +185,12 @@ vi.mock("@synap/database", async (importOriginal) => ({
 }));
 
 vi.mock("@synap/events", () => ({
-  dispatchInboundDelivery: (...args: unknown[]) =>
-    dispatchInboundDelivery(...args),
+  dispatchInboundDelivery: (id: unknown) => dispatchInboundDelivery(id),
+  registerInboundSourceHandler: (
+    source: string,
+    act: (row: Record<string, unknown>) => Promise<string | void>
+  ) => doorActs.set(source, act),
+  inboundFailureText: (err: unknown) => String(err),
 }));
 
 vi.mock("@synap/jobs", () => ({
@@ -243,7 +267,9 @@ vi.mock("../services/calcom/booking-graph.js", async (importOriginal) => ({
   bookingGraphFor: (...args: unknown[]) => bookingGraphForMock(...args),
 }));
 
-const { webhooksInboundRouter } = await import("./webhooks-inbound.js");
+const { webhooksInboundRouter, registerInboundWebhookHandlers } =
+  await import("./webhooks-inbound.js");
+registerInboundWebhookHandlers();
 const { calBookingIdempotencyKey } =
   await import("../services/calcom/booking-graph.js");
 
@@ -1021,11 +1047,9 @@ describe("mailgun inbound webhook", () => {
 
 // ── cal.com ────────────────────────────────────────────────────────────────
 // Cal.com is the ONE inbound path with no sensor-landing step: unlike the
-// bridges, nothing writes a `messages` row before interpretation, so the
-// proposal is the only record the booking ever arrived. Because the handler
-// sets `markSeen` (telling Cal.com not to retry) as soon as the proposal is
-// FILED — not approved — the raw body must ride along on the proposal, or
-// rejecting it discards the only copy.
+// bridges, nothing writes a `messages` row before interpretation. The stored
+// delivery is dropped after its retention, so the raw body must ride along on
+// the proposal, or rejecting it discards the only copy.
 const CAL_TOKEN = "cal-token-abc";
 const CAL_SIGNING_KEY = "cal-signing-key";
 
@@ -1048,6 +1072,10 @@ describe("cal.com inbound webhook", () => {
   beforeEach(() => {
     bookingGraphForMock.mockClear();
     resolveVaultSecretMock.mockClear();
+    recordInboundDelivery.mockClear();
+    dispatchInboundDelivery.mockClear();
+    storeResult = { id: "row-1", duplicate: false };
+    lastAct = null;
     submitCaptureGraphMock.mockClear();
     submitCaptureGraphMock.mockResolvedValue({ proposalId: "p-1" });
     stageCaptureSourcesMock.mockReset();
@@ -1136,9 +1164,30 @@ describe("cal.com inbound webhook", () => {
     });
   });
 
-  it("a body whose raw could NOT be kept files nothing and is deferred, never marked handled", async () => {
-    // `markSeen` stops Cal.com retrying — so a booking whose raw was lost must
-    // not be acked as handled; the backfill retries it.
+  it("stores the booking before it files anything; one it could not store is a 500 and files nothing", async () => {
+    const body = JSON.stringify({
+      triggerEvent: "BOOKING_CREATED",
+      payload: { uid: "bk-store" },
+    });
+    expect((await postCalcom(CAL_TOKEN, body)).status).toBe(200);
+    expect(storedDelivery()).toMatchObject({
+      source: "calcom",
+      userId: OWNER_ID,
+      workspaceId: WS_ID,
+      event: "BOOKING_CREATED",
+      payload: { toolId: "tool-cal", body },
+    });
+    expect(recordInboundDelivery.mock.invocationCallOrder[0]).toBeLessThan(
+      submitCaptureGraphMock.mock.invocationCallOrder[0]!
+    );
+
+    submitCaptureGraphMock.mockClear();
+    storeResult = new Error("db down");
+    expect((await postCalcom(CAL_TOKEN, body)).status).toBe(500);
+    expect(submitCaptureGraphMock).not.toHaveBeenCalled();
+  });
+
+  it("a body whose raw could NOT be kept files nothing, and its delivery stays owed", async () => {
     stageCaptureSourcesMock.mockResolvedValueOnce({
       sourceDocumentIds: [],
       attempted: 1,
@@ -1152,7 +1201,7 @@ describe("cal.com inbound webhook", () => {
     const res = await postCalcom(CAL_TOKEN, body);
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ received: true, deferred: true });
+    expect(lastAct?.error).toBeInstanceOf(Error);
     expect(submitCaptureGraphMock).not.toHaveBeenCalled();
   });
 
@@ -1165,6 +1214,7 @@ describe("cal.com inbound webhook", () => {
     const res = await postCalcom(CAL_TOKEN, body, calSign("wrong-key", body));
 
     expect(res.status).toBe(401);
+    expectNothingFired();
     expect(submitCaptureGraphMock).not.toHaveBeenCalled();
   });
 
@@ -1201,31 +1251,6 @@ describe("cal.com inbound webhook", () => {
     expect(filed.rawSource.idempotencyKey).toBe(
       calBookingIdempotencyKey("tool-cal", "bk-1")
     );
-  });
-
-  it("answers how the booking landed: applied when the policy applied it, proposed when it filed it", async () => {
-    submitCaptureGraphMock.mockResolvedValueOnce({
-      proposalId: "p-applied",
-      applied: true,
-    });
-    const applied = await postCalcom(
-      CAL_TOKEN,
-      JSON.stringify({ triggerEvent: "BOOKING_CREATED", payload: { uid: "a" } })
-    );
-    expect(await applied.json()).toEqual({ received: true, landed: "applied" });
-
-    submitCaptureGraphMock.mockResolvedValueOnce({
-      proposalId: "p-pending",
-      applied: false,
-    });
-    const proposed = await postCalcom(
-      CAL_TOKEN,
-      JSON.stringify({ triggerEvent: "BOOKING_CREATED", payload: { uid: "b" } })
-    );
-    expect(await proposed.json()).toEqual({
-      received: true,
-      landed: "proposed",
-    });
   });
 
   it("a replay of a handled booking files nothing: no second booking, no second attribution-event", async () => {

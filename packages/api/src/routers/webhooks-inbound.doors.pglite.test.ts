@@ -1,0 +1,292 @@
+/**
+ * The provider webhook doors on ONE PGlite with the REAL routes, the REAL
+ * store (`recordInboundDelivery`), the REAL dispatcher (claim, act, settle)
+ * and the REAL owe door. Only what each act reaches outside the pod is faked.
+ *
+ *  - a delivery is stored before anything acts on it; one that could not be
+ *    stored is not a 2xx, and nothing acts on it;
+ *  - an unverified sender stores nothing;
+ *  - a duplicate acts once, and the fact it owes exists once;
+ *  - an act that did not end leaves the row owed, and the retry finishes it.
+ *
+ * NEGATIVE CONTROLS (each turns its test red):
+ *  - webhooks-inbound.ts `storeThenAct`: answer 200 in its catch (not stored);
+ *  - `actOnCalBooking`: `matched === 0` returns instead of throwing (the
+ *    reschedule that came before its event);
+ *  - `actOnCalBooking`: `laterReschedule` returns false (the late retry);
+ *  - `updateBookingEvent`: the `oweEvent` dropped (the fact exists once).
+ */
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { createHmac, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+vi.setConfig({ testTimeout: 120_000 });
+
+const h = vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        state.db = drizzle(client, { schema });
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+
+vi.mock("../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const db = await h.init();
+  const EventRepository = actual.EventRepository as new (
+    sql: unknown
+  ) => unknown;
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    resolveVaultSecret: async () => "signing-secret",
+    eventRepository: new EventRepository({
+      unsafe: async (text: string, params: unknown[]) =>
+        (await h.client!.query(text, params)).rows,
+    }),
+  };
+});
+
+import { dispatchInboundDelivery } from "@synap/events";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+
+const { webhooksInboundRouter, registerInboundWebhookHandlers } =
+  await import("./webhooks-inbound.js");
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const migration = (name: string) =>
+  readFileSync(resolve(HERE, `../../../database/migrations/${name}`), "utf8");
+
+const OWNER = "user-doors-owner";
+const WS = randomUUID();
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params).then((r) => r.rows);
+
+interface DeliveryRow {
+  id: string;
+  source: string;
+  user_id: string;
+  event: string | null;
+  payload: Record<string, unknown>;
+  dispatched: boolean;
+  last_error: string | null;
+}
+const deliveries = (source: string) =>
+  q<DeliveryRow>(
+    `select id, source, user_id, event, payload, dispatched_at is not null as dispatched, last_error
+       from inbound_deliveries where source = $1 order by received_at`,
+    [source]
+  );
+const factsOf = async (type: string, subjectId: string) =>
+  (
+    await q<{ n: number }>(
+      `select count(*)::int as n from event_outbox where type = $1 and subject_key like '%' || $2`,
+      [type, subjectId]
+    )
+  )[0]!.n;
+
+/** The sweeper's try: its backoff has lapsed. */
+async function retry(id: string): Promise<boolean> {
+  await q(`update inbound_deliveries set claimed_until = null where id = $1`, [
+    id,
+  ]);
+  return dispatchInboundDelivery(id);
+}
+
+/** Run `fn` while the deliveries table cannot be written. */
+async function whileStoreIsDown<T>(fn: () => Promise<T>): Promise<T> {
+  await q(`alter table inbound_deliveries rename to inbound_deliveries_down`);
+  try {
+    return await fn();
+  } finally {
+    await q(`alter table inbound_deliveries_down rename to inbound_deliveries`);
+  }
+}
+
+async function insertTool(name: string, webhook: Record<string, unknown>) {
+  const id = randomUUID();
+  await q(
+    `insert into tools (id, created_by, workspace_id, name, metadata) values ($1, $2, $3, $4, $5::jsonb)`,
+    [
+      id,
+      OWNER,
+      WS,
+      name,
+      JSON.stringify({
+        [name === "cal_com" ? "calcom" : name]: { webhook },
+      }),
+    ]
+  );
+  return id;
+}
+
+beforeAll(async () => {
+  await h.init();
+  await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
+  await h.client!.exec(migration("0502_event_outbox.sql"));
+  const index = migration("0500_inbound_deliveries_source.sql").match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "inbound_deliveries_source_delivery_uq"[\s\S]*?;/
+  );
+  if (!index) throw new Error("0500 no longer has its unique index");
+  await h.client!.exec(index[0]);
+  (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
+    send: async () => "job",
+  };
+  registerInboundWebhookHandlers();
+}, 180_000);
+
+afterAll(() => {
+  delete (globalThis as Record<string, unknown>).__synap_pg_boss__;
+});
+
+beforeEach(async () => {
+  await q(`delete from inbound_deliveries`);
+});
+
+describe("cal.com", () => {
+  const TOKEN = "cal-token-doors";
+  beforeAll(async () => {
+    await insertTool("cal_com", {
+      token: TOKEN,
+      secretVaultRef: "vault://sig",
+    });
+  });
+
+  const deliver = (
+    triggerEvent: string,
+    payload: Record<string, unknown>,
+    secret = "signing-secret"
+  ) => {
+    const body = JSON.stringify({ triggerEvent, payload });
+    return webhooksInboundRouter.request(`/calcom/${TOKEN}`, {
+      method: "POST",
+      headers: {
+        "x-cal-signature-256": createHmac("sha256", secret)
+          .update(body)
+          .digest("hex"),
+      },
+      body,
+    });
+  };
+  async function insertBooking(uid: string) {
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1, $2, $3, 'event', 'Call', $4::jsonb)`,
+      [id, OWNER, WS, JSON.stringify({ calBookingUid: uid, startDate: "T0" })]
+    );
+    return id;
+  }
+  const propsOf = async (id: string) =>
+    (
+      await q<{ properties: Record<string, unknown> }>(
+        `select properties from entities where id = $1`,
+        [id]
+      )
+    )[0]!.properties;
+
+  it("a reschedule moves the booking and owes ONE entity.update; the same delivery again does nothing", async () => {
+    const id = await insertBooking("bk-move");
+    const send = () =>
+      deliver("BOOKING_RESCHEDULED", { uid: "bk-move", startTime: "T1" });
+    expect((await send()).status).toBe(200);
+    expect(await propsOf(id)).toMatchObject({ startDate: "T1" });
+    expect(await factsOf("entity.update.completed", id)).toBe(1);
+
+    const again = await send();
+    expect(await again.json()).toMatchObject({ deduped: true });
+    expect(await deliveries("calcom")).toHaveLength(1);
+    expect(await factsOf("entity.update.completed", id)).toBe(1);
+  });
+
+  it("a second reschedule of the same booking is not taken for the first", async () => {
+    const id = await insertBooking("bk-twice");
+    await deliver("BOOKING_RESCHEDULED", { uid: "bk-twice", startTime: "T1" });
+    await deliver("BOOKING_RESCHEDULED", { uid: "bk-twice", startTime: "T2" });
+    expect(await propsOf(id)).toMatchObject({ startDate: "T2" });
+  });
+
+  it("a cancel that comes before its event waits on the row, and the retry applies it once", async () => {
+    const res = await deliver("BOOKING_CANCELLED", { uid: "bk-early" });
+    expect(res.status).toBe(200);
+    const [row] = await deliveries("calcom");
+    expect(row).toMatchObject({
+      dispatched: false,
+      last_error: "no event holds this booking yet",
+    });
+
+    const id = await insertBooking("bk-early");
+    expect(await retry(row!.id)).toBe(true);
+    expect(await propsOf(id)).toMatchObject({ status: "cancelled" });
+    expect(await retry(row!.id)).toBe(false);
+    expect(await factsOf("entity.update.completed", id)).toBe(1);
+  });
+
+  it("a reschedule retried late never undoes a later one", async () => {
+    await deliver("BOOKING_RESCHEDULED", { uid: "bk-late", startTime: "T1" });
+    const [first] = await deliveries("calcom");
+    expect(first!.dispatched).toBe(false);
+    await q(
+      `update inbound_deliveries set received_at = received_at - interval '1 minute' where id = $1`,
+      [first!.id]
+    );
+    const id = await insertBooking("bk-late");
+    await deliver("BOOKING_RESCHEDULED", { uid: "bk-late", startTime: "T2" });
+    expect(await retry(first!.id)).toBe(true);
+    expect(await propsOf(id)).toMatchObject({ startDate: "T2" });
+  });
+
+  it("not stored = not a 2xx and nothing moved; a bad signature stores nothing", async () => {
+    const id = await insertBooking("bk-down");
+    const payload = { uid: "bk-down", startTime: "T1" };
+    const res = await whileStoreIsDown(() =>
+      deliver("BOOKING_RESCHEDULED", payload)
+    );
+    expect(res.status).toBe(500);
+    expect(await propsOf(id)).toMatchObject({ startDate: "T0" });
+
+    const forged = await deliver("BOOKING_RESCHEDULED", payload, "other");
+    expect(forged.status).toBe(401);
+    expect(await deliveries("calcom")).toEqual([]);
+  });
+});

@@ -99,6 +99,37 @@ export function owedOfReceipt(receipt: EchoReceipt): {
 }
 
 /**
+ * The change an `entity.update` fact carries, flat, under the catalog's filter
+ * keys: `changedKeys`, `changed.<key>`, `previous.<key>` and the new values.
+ */
+export function changedPropertiesData(
+  before: Record<string, unknown>,
+  changed: Record<string, unknown>
+): Record<string, unknown> {
+  const keys = Object.keys(changed);
+  return {
+    changedKeys: keys,
+    ...Object.fromEntries(keys.map((k) => [`changed.${k}`, true])),
+    ...Object.fromEntries(
+      keys.map((k) => [`previous.${k}`, before[k] ?? null])
+    ),
+    ...changed,
+  };
+}
+
+/** The keys of `patch` whose value differs from what the record holds. */
+export function changedKeysOf(
+  before: Record<string, unknown>,
+  patch: Record<string, unknown>
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(patch).filter(
+      ([k, v]) => (before[k] ?? null) !== (v ?? null)
+    )
+  );
+}
+
+/**
  * Run an entity write in ONE transaction whose repository echoes and
  * notices wait for its commit. `write` gets the transaction and the event
  * repository to build every repository on. Call `afterCommit()` once the

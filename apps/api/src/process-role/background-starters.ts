@@ -493,6 +493,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // `github-app`) is acted on from its row by this handler, in the door's
       // inline attempt and in the sweeper's retries, whichever process runs it.
       api.registerCodeHostDeliveryHandler();
+      // The same for the provider webhooks (Cal.com and its siblings).
+      api.registerInboundWebhookHandlers();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its

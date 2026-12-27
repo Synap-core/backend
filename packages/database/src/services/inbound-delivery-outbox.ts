@@ -62,9 +62,14 @@ export const INBOUND_DELIVERY_OUTBOX = defineOutboxStore({
 /**
  * The doors that store into `inbound_deliveries` with no inbound source (0500):
  * `n8n` (the n8n inbox), `github-app` (the code-host events the Control Plane
- * forwards from the Synap GitHub App, `POST /api/code-host/events`).
+ * forwards from the Synap GitHub App, `POST /api/code-host/events`), and the
+ * provider webhooks of `routers/webhooks-inbound.ts`: `calcom`.
  */
-export const INBOUND_DELIVERY_SOURCES = ["n8n", "github-app"] as const;
+export const INBOUND_DELIVERY_SOURCES = [
+  "n8n",
+  "github-app",
+  "calcom",
+] as const;
 export type InboundDeliverySource = (typeof INBOUND_DELIVERY_SOURCES)[number];
 
 /**
