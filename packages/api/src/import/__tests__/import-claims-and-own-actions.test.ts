@@ -136,6 +136,16 @@ describe("round 31: claims, tasks, one language", () => {
     );
   });
 
+  it("a feature written as an order is a task only on a checkbox", () => {
+    const spec = "## Features\n- Créer un compte\n- Send the key to the vault";
+    for (const line of ["- Créer un compte", "- Send the key to the vault"])
+      expect(statesOwnAction(line.slice(2), line, sourceText(spec))).toBe(
+        false
+      );
+    const box = "- [ ] Créer un compte";
+    expect(statesOwnAction("Compte", box, sourceText(box))).toBe(true);
+  });
+
   it("asks for title and summary in the passage's language", () => {
     expect(EXCERPT_INSTRUCTION).toContain("in the language of that passage");
   });

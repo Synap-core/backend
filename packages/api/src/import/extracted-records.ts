@@ -2246,9 +2246,10 @@ export const ACTION_POINT_MAX_LINES = 3;
  * Does the note state an action of the author's own here (round 31: no task
  * came out of a note of plan points)? One point of at most
  * ACTION_POINT_MAX_LINES lines that is a checkbox or under an action heading,
- * opens with an order to oneself or the author's plan, or calls unfinished
- * what the title orders. Never under a needs or problems heading; what
- * someone else was asked to do carries none of these. Pure.
+ * opens with the author's plan, or calls unfinished what the title orders. A
+ * bare order is not enough: feature specs are written that way ("- Créer un
+ * compte"). Never under a needs or problems heading; what someone else was
+ * asked to do carries none of these. Pure.
  */
 export function statesOwnAction(
   title: string,
@@ -2274,7 +2275,6 @@ export function statesOwnAction(
   return lines.some(
     (l) =>
       TODO_MARK.test(l) ||
-      orders(l) ||
       OWN_PLAN_START.test(l) ||
       (ordered && UNFINISHED.test(l))
   );
