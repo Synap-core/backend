@@ -88,6 +88,7 @@ import {
   type ReactionEffectOutcome,
   type ReactionJobAttempt,
 } from "../utils/reaction-effects.js";
+import { podActsOn } from "../utils/outside-facts.js";
 import { isNamedInARoom, namedItemOf } from "../utils/rooms-naming.js";
 
 const logger = createLogger({ module: "reactions" });
@@ -262,7 +263,9 @@ async function readFact(eventId: string): Promise<HeardTrigger | null> {
     ...(observationTrustClass(owed.payload.trust) === "asserted"
       ? { unverified: true as const }
       : {}),
-    ...(owed.payload.podActs ? { podActs: true as const } : {}),
+    ...(actedOnByPod(owed.type, owed.payload)
+      ? { podActs: true as const }
+      : {}),
     ...(isObservationFactType(owed.type)
       ? {
           outside: {
@@ -280,6 +283,23 @@ async function readFact(eventId: string): Promise<HeardTrigger | null> {
   };
   return { t, at: occurredAt };
 }
+
+/**
+ * The stamp the writer put on an outside fact, else the judgement it would have
+ * made: a fact owed by the previous release carries none. A fact of this one
+ * with no stamp was judged by the same function, so asking again changes
+ * nothing. Goes with `PREVIOUS_RELEASE_QUEUES` (previous-release.ts).
+ */
+const actedOnByPod = (
+  type: string,
+  fact: {
+    podActs?: true;
+    trust?: string | null;
+    data?: Record<string, unknown>;
+  }
+): boolean =>
+  isObservationFactType(type) &&
+  (fact.podActs === true || podActsOn(type, fact.data, fact.trust));
 
 const subjectOf = (t: ReactionTrigger) => `${t.subjectType}:${t.subjectId}`;
 /** What happened, for the log: a move's status, a fact's type. */
@@ -648,7 +668,7 @@ const factOf = (payload: {
   action: string;
   origin?: "sync" | "merge";
   observationType?: string;
-  observationContext?: { podActs?: true };
+  observationContext?: { podActs?: true; trust?: string | null };
   data?: Record<string, unknown>;
 }) => ({
   // An outside fact names its own type (`SideEffectPayload.observationType`).
@@ -656,7 +676,14 @@ const factOf = (payload: {
     payload.observationType ??
     `${payload.subjectType}.${payload.action}.completed`,
   origin: payload.origin,
-  podActs: payload.observationContext?.podActs,
+  podActs:
+    payload.observationType !== undefined &&
+    actedOnByPod(payload.observationType, {
+      ...payload.observationContext,
+      data: payload.data,
+    })
+      ? (true as const)
+      : undefined,
   data: payload.data,
 });
 

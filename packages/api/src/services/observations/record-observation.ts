@@ -70,6 +70,7 @@ import {
   isReactionFact,
   type ReactionTrigger,
 } from "@synap/jobs/utils/reactions.js";
+import { podActsOn } from "@synap/jobs/utils/outside-facts.js";
 
 import { apiKeyService } from "../api-keys.js";
 import {
@@ -79,46 +80,6 @@ import {
 import { observationFactKey, observationLegacyFactKey } from "./fact-key.js";
 
 const logger = createLogger({ module: "observations/record" });
-
-/**
- * The dev-loop types the pod itself ACTS on (beyond firing automations):
- * `dev.pr_merged` / `dev.pr_closed` → the PR sweeper
- * (`services/dev-loop/merge-sweeper.ts`).
- */
-const DEV_LOOP_ACTED_ON: ReadonlySet<string> = new Set([
-  DEV_LOOP_EVENT_TYPES.prMerged,
-  DEV_LOOP_EVENT_TYPES.prClosed,
-]);
-
-/**
- * The facts that may meet a session's fact check (`session.facts`) without
- * moving anything else: a finished run, a deploy. Only when the pod recorded
- * them (`isPodRecordedFact`): no other copy can grade one.
- */
-const DEV_LOOP_GRADED: ReadonlySet<string> = new Set([
-  DEV_LOOP_EVENT_TYPES.ciFinished,
-  DEV_LOOP_EVENT_TYPES.deployed,
-]);
-
-/**
- * Does the pod itself act on this fact (beyond automations)? Judged once, as it
- * is recorded, and stamped on the owed row (`OwedEventPayload.podActs`): the
- * built-in rule that follows outside facts queues a job for these alone. The
- * facts it acts on, the ones that may meet a fact check, and the ones something
- * WOULD act on were they not unverified: a person is asked about those.
- */
-function podActsOn(
-  type: string,
-  data: Record<string, unknown>,
-  trust: ObservationTrust,
-  waitRef: string | null
-): boolean {
-  return (
-    DEV_LOOP_ACTED_ON.has(type) ||
-    (DEV_LOOP_GRADED.has(type) && isPodRecordedFact(data)) ||
-    (!actsOnTrust(trust) && waitRef !== null)
-  );
-}
 
 /**
  * The session a dev-loop fact is about, stamped on its data when the producer
@@ -633,7 +594,7 @@ export async function recordObservation(
         waitRef,
         // How far the pod trusts it: reactors may require a level.
         trust,
-        ...(podActsOn(input.type, data, trust, waitRef)
+        ...(podActsOn(input.type, data, trust)
           ? { podActs: true as const }
           : {}),
         // The fact's key: the trigger hop fingerprints on it, so a supersede

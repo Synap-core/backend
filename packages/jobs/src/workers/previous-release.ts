@@ -21,6 +21,7 @@
  * beside this file fails when `since` is older than `maxDays`): this file and
  * its tests, its lines in `workers/index.ts`, with the five names moved to
  * `RETIRED_QUEUES`; and what else reads the older version's leavings:
+ *   - `actedOnByPod` (`reactions.ts`): read `podActs` alone again;
  *   - `announceUntoldBrokenAutomations` (api `notify-automation-broken.ts`).
  */
 import type PgBoss from "pg-boss";

@@ -667,10 +667,21 @@ describe("(g) the rule that follows an outside fact acts only on a trusted one",
     });
     expect(await run(unknown.id)).toMatchObject({ applied: 0, proposed: 1 });
 
+    // Owed by the previous release: no stamp, the same act.
+    const older = await observe("dev.pr_closed", merged(83), {
+      agentUserId: randomUUID(),
+    });
+    await q(
+      `update event_outbox set payload = payload - 'podActs' where id = $1`,
+      [older.id]
+    );
+    expect(await run(older.id)).toMatchObject({ applied: 1, proposed: 0 });
+
     expect(did).toEqual([
       `acted:${keyed.id}`,
       `asked:${forged.id}`,
       `asked:${unknown.id}`,
+      `acted:${older.id}`,
     ]);
   });
 });

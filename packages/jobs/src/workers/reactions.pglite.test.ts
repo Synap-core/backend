@@ -287,6 +287,34 @@ describe("the reactor", () => {
     ]);
   });
 
+  // The revert that turns it red: read `podActs` alone in `actedOnByPod`.
+  it("an outside fact the previous release owed, with no `podActs` stamp, is heard when the pod would act on it", () => {
+    const heard = (
+      observationType: string,
+      trust: string,
+      data: Record<string, unknown> = {}
+    ) =>
+      reactionsReactor.match!({
+        subjectType: "observation",
+        action: "observed",
+        subjectId: "o1",
+        userId: "u1",
+        eventId: "f-1",
+        durable: true,
+        owedDelivery: "full",
+        observationType,
+        observationContext: { trust },
+        data: { trust, ...data },
+      } as never);
+    expect(heard("dev.pr_merged", "keyed")).toBe(true);
+    expect(heard("dev.pr_closed", "keyed")).toBe(true);
+    // A finished run counts when the pod, or a producer's key, reported it.
+    expect(heard("ci.finished", "keyed", { producerKey: true })).toBe(true);
+    expect(heard("ci.finished", "keyed")).toBe(false);
+    // Automations alone hear the rest.
+    expect(heard("dev.commit", "keyed")).toBe(false);
+  });
+
   it("a thing's own close queues a job (recurring items); a role's close or a move between closed options does not", () => {
     const close = {
       subjectType: "entity",
