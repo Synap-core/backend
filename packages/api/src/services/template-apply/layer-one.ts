@@ -33,6 +33,7 @@ import {
   type WorkspaceDefinitionInput,
   type WorkspaceSettings,
 } from "@synap/database";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { getBoss } from "@synap/jobs";
 import { createLogger } from "@synap-core/core";
 import {
@@ -76,6 +77,8 @@ export interface LayerOneInput {
   definition: WorkspaceDefinitionInput;
   /** Owning user — the space becomes member-owned by this user. */
   userId: string;
+  /** The agent that applies it, when one does (the creation fact names it). */
+  agentUserId?: string | null;
   /** Stable idempotency key (`provisioning_proposal_id`). */
   proposalId?: string;
   /** Name override (defaults to `definition.workspaceName`). */
@@ -223,6 +226,66 @@ async function stampKey(workspaceId: string, key: string): Promise<void> {
       { err, workspaceId, key },
       "template apply: failed to stamp the idempotency key (non-fatal)"
     );
+  }
+}
+
+/**
+ * A space was just built from a template: the row takes the key the next apply
+ * finds it by, and `workspace.create` is owed with it, once per space, whatever
+ * door applied it. The core inserts the row on its own connection
+ * (`createWorkspaceFromDefinition`), so this is the first write the apply owns:
+ * a crash before it leaves a space still "building", and the apply that resumes
+ * it owes the fact then.
+ */
+async function claimBuiltSpace(
+  workspaceId: string,
+  by: {
+    key: string | undefined;
+    userId: string;
+    agentUserId: string | null | undefined;
+    packageSlug: string | undefined;
+    createdBy: string;
+  }
+): Promise<void> {
+  try {
+    const owed = await db.transaction(async (tx) => {
+      await tx
+        .update(workspaces)
+        .set({
+          updatedAt: new Date(),
+          ...(by.key
+            ? {
+                provisioningProposalId: by.key,
+                settings: withProposalId(by.key),
+              }
+            : {}),
+        })
+        .where(eq(workspaces.id, workspaceId));
+      return oweEvent(tx, {
+        subjectType: "workspace",
+        action: "create",
+        subjectId: workspaceId,
+        userId: by.userId,
+        agentUserId: by.agentUserId ?? null,
+        workspaceId,
+        data: {
+          id: workspaceId,
+          packageSlug: by.packageSlug,
+          createdBy: by.createdBy,
+        },
+        dedupeKey: `workspace.create:${workspaceId}`,
+        delivery: "full",
+      });
+    });
+    if (!owed.duplicate) await dispatchOwed(owed);
+  } catch (err) {
+    // The space is built and usable: losing its announcement never fails the
+    // install, and the next apply still finds it by its key.
+    logger.error(
+      { err, type: "workspace.create.completed", workspaceId },
+      "template apply: a new space was not announced"
+    );
+    if (by.key) await stampKey(workspaceId, by.key);
   }
 }
 
@@ -460,7 +523,13 @@ export async function applyLayerOne(
         }
         throw err;
       });
-      if (proposalId) await stampKey(result.workspaceId, proposalId);
+      await claimBuiltSpace(result.workspaceId, {
+        key: proposalId,
+        userId,
+        agentUserId: input.agentUserId,
+        packageSlug,
+        createdBy,
+      });
       await keepGiven(result.workspaceId, ownVersion);
       // `deferHome`: the caller applies it after layer two (`template-home.ts`).
       if (!input.deferHome)
@@ -627,6 +696,13 @@ export async function applyLayerOne(
         createdBy,
         onProgress,
         resumeFrom: { workspaceId, completedSteps: action.completedSteps },
+      });
+      await claimBuiltSpace(result.workspaceId, {
+        key: undefined,
+        userId,
+        agentUserId: input.agentUserId,
+        packageSlug,
+        createdBy,
       });
       await keepGiven(workspaceId, ownVersion, fresh?.version);
       await recordBirth(result.workspaceId, result.leftOut);
