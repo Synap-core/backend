@@ -69641,6 +69641,132 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: PersonalityUsage;
 		}>;
 	}>>;
+	placeAnswers: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		change: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				answer: string | null;
+				locked?: boolean | undefined;
+				question: string;
+				workspaceId: string | null;
+			};
+			meta: object;
+			output: {
+				answer: string | null;
+				lockedBy: "admin" | "owner" | null;
+			};
+		}>;
+		forRole: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				role: "space:admin" | "space:editor" | "space:viewer";
+			};
+			meta: object;
+			output: {
+				acts: {
+					act: "record.delete";
+					answers: readonly [
+						string,
+						...string[]
+					];
+					default: string | null;
+					pod: {
+						answer: string;
+						changedAt: Date;
+						changedBy: string | null;
+						lockedBy: "admin" | "owner" | null;
+					} | null;
+					question: "pod:admin/record.change" | "pod:admin/record.create" | "pod:admin/record.delete" | "pod:admin/record.look" | "pod:admin/record.merge" | "pod:admin/record.move" | "pod:admin/record.restore" | "pod:admin/record.status" | "pod:admin/role.add" | "pod:admin/role.change" | "pod:admin/role.remove" | "pod:teammate/record.change" | "pod:teammate/record.create" | "pod:teammate/record.delete" | "pod:teammate/record.look" | "pod:teammate/record.merge" | "pod:teammate/record.move" | "pod:teammate/record.restore" | "pod:teammate/record.status" | "pod:teammate/role.add" | "pod:teammate/role.change" | "pod:teammate/role.remove" | "space:admin/record.change" | "space:admin/record.create" | "space:admin/record.delete" | "space:admin/record.look" | "space:admin/record.merge" | "space:admin/record.move" | "space:admin/record.restore" | "space:admin/record.status" | "space:admin/role.add" | "space:admin/role.change" | "space:admin/role.remove" | "space:editor/record.change" | "space:editor/record.create" | "space:editor/record.delete" | "space:editor/record.look" | "space:editor/record.merge" | "space:editor/record.move" | "space:editor/record.restore" | "space:editor/record.status" | "space:editor/role.add" | "space:editor/role.change" | "space:editor/role.remove" | "space:viewer/record.change" | "space:viewer/record.create" | "space:viewer/record.delete" | "space:viewer/record.look" | "space:viewer/record.merge" | "space:viewer/record.move" | "space:viewer/record.restore" | "space:viewer/record.status" | "space:viewer/role.add" | "space:viewer/role.change" | "space:viewer/role.remove";
+					spaces: {
+						id: string;
+						own: {
+							answer: string;
+							changedAt: Date;
+							changedBy: string | null;
+							lockedBy: "admin" | "owner" | null;
+						} | null;
+					}[];
+				}[];
+				pod: {
+					isOwner: boolean;
+					mayChange: boolean;
+					mayLock: boolean;
+				};
+				spaces: {
+					id: string;
+					mayChange: boolean;
+					mayLock: boolean;
+					name: string;
+				}[];
+			};
+		}>;
+		history: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				act: "record.delete";
+				role: "space:admin" | "space:editor" | "space:viewer";
+			};
+			meta: object;
+			output: {
+				answerAfter: string | null;
+				answerBefore: string | null;
+				changedAt: Date;
+				changedBy: string | null;
+				id: string;
+				lockedAfter: string | null;
+				lockedBefore: string | null;
+				place: "pod" | "space";
+				space: {
+					id: string;
+					name: string | null;
+				} | null;
+			}[];
+		}>;
+		preview: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				question: string;
+			};
+			meta: object;
+			output: {
+				holdsIn: {
+					id: string;
+					name: string;
+				}[];
+				keepsOwn: {
+					answer: string;
+					id: string;
+					name: string;
+				}[];
+				notOpened: number;
+			};
+		}>;
+	}>>;
 	places: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
