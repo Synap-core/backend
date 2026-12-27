@@ -46,7 +46,6 @@ import {
 } from "../../../services/proposals/stamp-materialized.js";
 import {
   applyEntityMerge,
-  emitEntityMergeEffects,
   type AppliedEntityMerge,
   type EntityMergeStamp,
 } from "../../../services/entities/entity-merge.js";
@@ -1238,6 +1237,7 @@ export function registerEntityExecutors(): void {
           winnerId: raw.winnerId,
           loserId: raw.loserId,
           ownerUserId,
+          factWorkspaceId: proposal.workspaceId ?? null,
         });
       } catch (err) {
         logger.warn(
@@ -1295,15 +1295,6 @@ export function registerEntityExecutors(): void {
           data: nextData as unknown as Record<string, unknown>,
         },
         where: eq(proposals.id, input.proposalId),
-      });
-
-      // Search/embeddings/realtime — mergeEntities is data-plane only.
-      emitEntityMergeEffects({
-        winnerId: applied.winnerId,
-        loserId: applied.loserId,
-        profileSlug: applied.profileSlug,
-        ownerUserId,
-        workspaceId: proposal.workspaceId ?? null,
       });
 
       // Report to IS telemetry (fire-and-forget — never blocks)

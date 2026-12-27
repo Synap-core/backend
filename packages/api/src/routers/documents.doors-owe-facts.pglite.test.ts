@@ -91,6 +91,10 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { documentsRouter } from "./documents.js";
+import {
+  writePatch,
+  type PatchDocumentRow,
+} from "../services/document-patch/apply-document-patch.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0502 = readFileSync(
@@ -209,6 +213,49 @@ describe("documents.update owes its fact in the update's transaction", () => {
     expect(h.blobs.get(doc.key)).toBe(body);
     expect(await owedOf(doc.id)).toEqual([]);
     expect(completedAudits("update")).toEqual([]);
+  });
+});
+
+describe("a rename-only patch owes its fact in the rename's transaction", () => {
+  const rename = (id: string, key: string) =>
+    writePatch({
+      doc: {
+        id,
+        title: "Seeded",
+        type: "markdown",
+        mimeType: "text/markdown",
+        workspaceId: WS,
+        userId: USER,
+        storageKey: key,
+        metadata: {},
+      } as unknown as PatchDocumentRow,
+      base: { revision: 1 },
+      baseContent: "# Seeded",
+      newContent: "# Seeded",
+      author: { kind: "user", id: USER },
+      message: "Rename",
+      diagnostics: { items: [] },
+      rename: { before: "Seeded", after: "Renamed" },
+    });
+
+  it("one owed row", async () => {
+    const doc = await seedDocument();
+    await rename(doc.id, doc.key);
+    expect((await owedOf(doc.id)).map((o) => o.type)).toEqual([
+      "document.update.completed",
+    ]);
+  });
+
+  it("a failed owe rolls the rename back, nothing owed", async () => {
+    const doc = await seedDocument();
+    h.failOwe = "document.update.completed";
+    await expect(rename(doc.id, doc.key)).rejects.toThrow();
+    const [row] = await q<{ title: string }>(
+      `select title from documents where id = $1`,
+      [doc.id]
+    );
+    expect(row!.title).toBe("Seeded");
+    expect(await owedOf(doc.id)).toEqual([]);
   });
 });
 
