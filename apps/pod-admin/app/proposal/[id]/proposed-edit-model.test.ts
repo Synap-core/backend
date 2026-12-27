@@ -82,20 +82,10 @@ describe("proposedEditOf", () => {
     expect(e.after).toBe("# Guide\n\nA uno.\n\nB two.\n\nC three.");
   });
 
-  it("keeps the diff page (null) when not waiting, not only text, or nothing changes", () => {
+  it("keeps the diff page (null) when not waiting, or not only text", () => {
     expect(edit(payload(), { status: "approved" })).toBeNull();
     expect(
       edit(payload({ ops: [{ op: "set_title", title: "X" }] }))
-    ).toBeNull();
-    // Every region places, and the text already reads as asked.
-    expect(
-      edit(
-        payload({
-          preview: [
-            { sectionId: null, title: null, before: "A one.", after: "A one." },
-          ],
-        })
-      )
     ).toBeNull();
   });
 
@@ -148,6 +138,15 @@ describe("editorDrawsChange (what the page asks before it opens a change)", () =
     expect(editorDrawsChange(change, { kind: "loading" })).toBe(false);
     expect(editorDrawsChange(change, { ...live, content: "gone" })).toBe(false);
     expect(editorDrawsChange({ targetType: "document" }, live)).toBe(false);
+    // Nothing changes: there is no mark to draw.
+    const same = payload({
+      preview: [
+        { sectionId: null, title: null, before: "A one.", after: "A one." },
+      ],
+    });
+    expect(
+      editorDrawsChange({ ...change, request: { data: same } }, live)
+    ).toBe(false);
   });
 });
 
