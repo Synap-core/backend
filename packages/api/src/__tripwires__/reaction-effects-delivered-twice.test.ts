@@ -46,7 +46,6 @@ const DELIVERY_CALLS = [
   "react(",
   "deliver(",
   "runSessionRule(",
-  "planFact!(",
 ];
 
 interface Proof {
