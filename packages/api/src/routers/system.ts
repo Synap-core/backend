@@ -267,7 +267,8 @@ export const systemRouter = router({
    * Publish an event to the system
    *
    * This procedure allows manual event publishing for testing and debugging.
-   * The event is validated, stored in the event store, and dispatched to pg-boss workers.
+   * The event is validated and stored in the event store, whose hooks broadcast it. A
+   * hand-written row describes no write of the pod, so no reactor hears it.
    */
   publishEvent: podAdminProcedure
     .input(
@@ -299,14 +300,6 @@ export const systemRouter = router({
 
       // Store in event repository (this will also broadcast via SSE hook)
       const storedEvent = await eventRepository.append(event);
-
-      // Dispatch to pg-boss side-effects queue for async processing
-      const { getBoss } = await import("@synap/jobs");
-      await getBoss().send("side-effects", {
-        eventType: input.type,
-        ...input.data,
-        userId: input.userId,
-      });
 
       return {
         success: true,

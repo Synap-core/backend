@@ -79,6 +79,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap-core/core/control-plane-url", () => ({
   controlPlaneBaseUrl: () => "https://cp.test",
 }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("../../utils/domain-event-bridge.js", () => ({
   emitHubRealtimeEvent: () => undefined,
 }));
@@ -410,7 +414,7 @@ beforeEach(async () => {
   await h.client!.exec(
     `delete from renderer_pack_choices; delete from renderer_host_modules; delete from renderer_bundles;
      delete from renderer_bundle_versions; delete from renderer_bundle_updates;
-     delete from widget_definitions; delete from events;`
+     delete from widget_definitions; delete from events; delete from event_outbox;`
   );
   cp.rows = [];
   cp.publicRows = [];
@@ -719,12 +723,13 @@ describe("a newer version", () => {
       slug: SLUG,
       paused: false,
     });
-    const logged = await q<{ type: string; subject_id: string }>(
-      `select type, subject_id from events where type like 'package.updates_%' order by timestamp`
+    // Owed with the write (`event_outbox`); its delivery appends the log row.
+    const owed = await q<{ type: string; subject_key: string }>(
+      `select type, subject_key from event_outbox where type like 'package.updates_%' order by created_at`
     );
-    expect(logged.rows).toEqual([
-      { type: "package.updates_paused", subject_id: SLUG },
-      { type: "package.updates_resumed", subject_id: SLUG },
+    expect(owed.rows).toEqual([
+      { type: "package.updates_paused", subject_key: `package:${SLUG}` },
+      { type: "package.updates_resumed", subject_key: `package:${SLUG}` },
     ]);
     expect(
       (await syncRendererBundleUpdates({ settings: auto, now: NOW })).kind

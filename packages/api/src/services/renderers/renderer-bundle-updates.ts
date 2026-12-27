@@ -77,7 +77,7 @@ import {
 } from "@synap-core/types/package-updates";
 
 import type { Context } from "../../types/context.js";
-import { logEvent } from "../../lib/event-helpers.js";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { officialCatalogStandingNow } from "../capabilities/official-catalog-trust.js";
 import { resolvePodOwnerUserId } from "../capabilities/pod-owner.js";
 import { recordPackageUpdateUndone } from "../package-updates/receipts.js";
@@ -573,8 +573,8 @@ export async function readRendererBundleLatest(): Promise<
 }
 
 /**
- * Pause one bundle's updates, or resume them: a person's act, written to
- * the pod's log. Paused, a newer version is listed and applies only when a
+ * Pause one bundle's updates, or resume them: a person's act, owed to the
+ * pod's log in the same transaction. Paused, a newer version is listed and applies only when a
  * person applies it.
  */
 export async function setRendererBundleUpdatesPaused(
@@ -588,21 +588,32 @@ export async function setRendererBundleUpdatesPaused(
   const userId = ctx.userId as string;
   const state = await readRow(input.slug);
   const waiting = !!state?.waitReason && state.waitReason !== "refused";
-  await patchState(input.slug, {
-    pausedAt: input.paused ? new Date() : null,
-    // What the card says until the next pass decides again.
-    ...(waiting
-      ? { waitReason: input.paused ? "paused" : null, applyAfter: null }
-      : {}),
+  const db = await getDb();
+  const owed = await db.transaction(async (tx) => {
+    await patchState(
+      input.slug,
+      {
+        pausedAt: input.paused ? new Date() : null,
+        // What the card says until the next pass decides again.
+        ...(waiting
+          ? { waitReason: input.paused ? "paused" : null, applyAfter: null }
+          : {}),
+      },
+      tx
+    );
+    return oweEvent(tx, {
+      type: input.paused
+        ? PACKAGE_UPDATES_PAUSED_EVENT_TYPE
+        : PACKAGE_UPDATES_RESUMED_EVENT_TYPE,
+      subjectType: "package",
+      action: input.paused ? "updates_paused" : "updates_resumed",
+      subjectId: input.slug,
+      userId,
+      data: { slug: input.slug, kind: RENDERER_BUNDLE_KIND },
+      delivery: "log",
+    });
   });
-  await logEvent(
-    userId,
-    input.paused
-      ? PACKAGE_UPDATES_PAUSED_EVENT_TYPE
-      : PACKAGE_UPDATES_RESUMED_EVENT_TYPE,
-    { slug: input.slug, kind: RENDERER_BUNDLE_KIND },
-    { subjectType: "package", subjectId: input.slug }
-  );
+  await dispatchOwed(owed);
   return readRendererBundleUpdateState(input.slug);
 }
 

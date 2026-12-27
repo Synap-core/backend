@@ -31,9 +31,11 @@ export type RendererBundleUpdatePatch = Partial<
 /** Write part of a bundle's update row (created on its first write). */
 export async function patchRendererBundleUpdateRow(
   slug: string,
-  patch: RendererBundleUpdatePatch
+  patch: RendererBundleUpdatePatch,
+  /** The caller's transaction, when the write owes a fact with it. */
+  tx?: Pick<Awaited<ReturnType<typeof getDb>>, "insert">
 ): Promise<void> {
-  const db = await getDb();
+  const db = tx ?? (await getDb());
   const set = { ...patch, updatedAt: new Date() };
   await db
     .insert(rendererBundleUpdates)

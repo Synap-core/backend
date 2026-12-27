@@ -80,6 +80,7 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn(async () => undefined),
+  dispatchOwed: vi.fn(async () => 0),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
@@ -207,8 +208,11 @@ const eventsOf = async (id: string) =>
       session_id: string | null;
       data: any;
     }>(
-      `select type, source, session_id, data from events where subject_id = $1`,
-      [id]
+      // Owed with the stamp (`event_outbox`); its delivery appends the log row.
+      `select type, payload->>'source' as source, payload->>'sessionId' as session_id,
+              payload->'data' as data
+       from event_outbox where type = $2 and subject_key = $1`,
+      [`proposal:${id}`, FAILURE_HANDLED_EVENT_TYPE]
     )
   ).rows;
 

@@ -104,13 +104,13 @@ export function owedOfReceipt(receipt: EchoReceipt): {
  * the fact's one `events` row.
  */
 export function echoAs(
-  events: EventRepository,
+  target: EventRepository,
   type: string,
   fact: { id: string; at: Date }
 ): EventRepository {
   return {
     append: (event: Parameters<EventRepository["append"]>[0]) =>
-      events.append(
+      target.append(
         event.type === type
           ? { ...event, id: fact.id, timestamp: fact.at }
           : event

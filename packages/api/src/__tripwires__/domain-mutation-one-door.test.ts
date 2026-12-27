@@ -115,8 +115,9 @@ describe("guard: recordDomainMutation fires BOTH pipes (real code path)", () => 
  * NOTE entities/facets.ts stays here for its FACET trio (attach/update/detach
  * via emitFacetSideEffects) + document re-index emits — its plain entity
  * create/update/delete ARE migrated. relations.ts and roles.ts are absent
- * because they are fully unified (relations' remaining `.completed` sites —
- * grant-anchor, projectMember — are audit-only, not a hand-wired pair).
+ * because they owe their fact in the write's transaction, the log row taking
+ * the owed id (relations' other `.completed` sites, grant-anchor and
+ * projectMember, are audit-only).
  *
  * Wave 3 router-decomposition (2026-08-12) split entities.ts by domain — the
  * facet trio (the only entities.ts code that tripped this guard) now lives in
@@ -125,15 +126,9 @@ describe("guard: recordDomainMutation fires BOTH pipes (real code path)", () => 
  */
 const UN_UNIFIED_ALLOWLIST = new Set<string>([
   "entities/facets.ts", // TODO: facet trio (entity_facet attach/update/detach)
-  "projects.ts", // TODO
-  "workspaces.ts", // TODO
-  // Wave 6 router-decomposition split workspaces.ts by domain; only the
-  // definition-engine cluster (createFromDefinition/applyDefinition) still
-  // hand-wires the raw completed-audit + emitSideEffects pair post-split.
-  "workspaces/definition-engine.ts", // TODO
-  "api-keys.ts", // TODO
   // views.ts, templates.ts, skills.ts, tools.ts, proposals.ts and
-  // proposals/executors/project.ts left this list in durable events W-d: their
+  // proposals/executors/project.ts left this list in durable events W-d, as did
+  // projects.ts, workspaces.ts, its definition engine and api-keys.ts: their
   // doors owe their fact in the write's transaction (`oweEvent`), the audit
   // row adopting the owed id. documents.ts left it in durable events E-gamma
   // (its update and delete doors), the same way.

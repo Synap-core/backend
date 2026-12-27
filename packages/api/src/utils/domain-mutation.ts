@@ -1,5 +1,9 @@
 /**
- * recordDomainMutation — the ONE door for a completed domain mutation.
+ * recordDomainMutation: a log row and a fan-out that share no transaction with
+ * a write. A pod write OWES its fact instead (`oweEvent` in its transaction,
+ * `skills/synap/backbone.md`); what is left here has no such door yet: an
+ * external send (dynamic types), a sync run's completion, an undo's config rows
+ * and a template install's new space. Never add a caller.
  *
  * A mutation to a first-class subject (entity / relation / role / facet …) has
  * to reach TWO pipes, and until now each door wired them by hand:
@@ -153,14 +157,6 @@ export interface DomainMutationOpts {
    * governance-critical appends whose success gates downstream state.
    */
   throwOnError?: boolean;
-  /**
-   * The fact was also OWED in the write's transaction (`oweEvent`,
-   * durable-events plan E2, shadow): its id and time. The log row takes them,
-   * so the owed delivery adopts it and appends nothing more (`events` is keyed
-   * on (id, timestamp)), and the fan-out names the fact as durable so the
-   * matcher fires once whichever emit arrives first.
-   */
-  owed?: { id: string; at: Date };
 }
 
 /**
@@ -186,7 +182,6 @@ export async function recordDomainMutation(
     source: opts.source,
     data: opts.logData ?? opts.data,
     throwOnError: opts.throwOnError,
-    ...(opts.owed ? { id: opts.owed.id, timestamp: opts.owed.at } : {}),
   });
 
   // The chain leaves as THE cause record (reactions plan R2); the caller's
@@ -219,8 +214,7 @@ export async function recordDomainMutation(
         // `resolveAutomationEventFingerprintId` reads, so a unique id there would
         // give every event a unique fingerprint and silently disable the
         // exactly-once claim. See `SideEffectPayload.eventId`.
-        eventId: opts.owed?.id ?? record?.id ?? null,
-        ...(opts.owed ? { durable: true } : {}),
+        eventId: record?.id ?? null,
         sessionId: opts.sessionId ?? null,
         ...(cause ? { cause } : {}),
         ...(origin ? { origin } : {}),

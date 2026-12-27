@@ -126,7 +126,8 @@ const MATCHER_WITHOUT_WORKSPACE = (type: string) =>
  */
 const UNRESOLVED_CEILING: Record<string, number> = {
   emitSideEffects: 7,
-  recordDomainMutation: 5,
+  // The external send (`{channel}.{action}`) and an undo's config rows.
+  recordDomainMutation: 2,
   // `fanOutSideEffects(payload, skip)` in lifecycle-transition.ts and
   // side-effects.ts: a variable payload. A call with a payload BUILDER
   // (`inbound-delivery.ts`) is read by the builder pass, not counted here.
@@ -657,26 +658,19 @@ const required = [...result.types.entries()]
 
 describe("emitted-types-catalogued: every type a door writes is in the fact catalog", () => {
   it("scanned the doors (non-vacuous)", () => {
-    // Floors well under today's counts (emitSideEffects 54, auditLog 172,
-    // logEvent 48, append 26): a moved door or a broken walk fails here.
-    // Doors keep moving from `emitSideEffects` to the durable `oweEvent`
-    // (W-d1/W-d2), so the fan-out floor falls and the owe floor rises.
-    // `proposal.created` is owed by the insert door now: 9 emits went.
-    expect(result.sites.get("emitSideEffects") ?? 0).toBeGreaterThan(20);
-    expect(result.sites.get("recordDomainMutation") ?? 0).toBeGreaterThan(15);
+    // Floors well under today's counts (auditLog 200, oweEvent 125): a moved
+    // door or a broken walk fails here. The older emits have no floor: they
+    // only go down, to zero (`old-emit-ratchet`), and each form is proved on
+    // a synthetic source there.
     expect(result.sites.get("auditLog") ?? 0).toBeGreaterThan(120);
-    expect(result.sites.get("logEvent") ?? 0).toBeGreaterThan(30);
-    expect(result.sites.get("event.append") ?? 0).toBeGreaterThan(15);
-    // The durable door: the configuration, project, proposal and session
-    // doors owe their facts (60+ sites by grep), plus its own delegation.
-    expect(result.sites.get("oweEvent") ?? 0).toBeGreaterThanOrEqual(30);
+    expect(result.sites.get("oweEvent") ?? 0).toBeGreaterThanOrEqual(90);
     expect(required.length).toBeGreaterThan(100);
   });
 
   it("can still see one sample of each resolution path", () => {
     const at = (t: string) => [...(result.types.get(t) ?? [])].sort();
-    // A literal pair at the fan-out door.
-    expect(at("entity.create.completed")).toContain("emitSideEffects");
+    // A literal pair at the durable door.
+    expect(at("entity.create.completed")).toContain("oweEvent");
     // A pair of constants (`lifecycle-events.ts`), at the durable door: the
     // session facts are owed since the emit waves (no log door spells one).
     expect(at("focus_session.triage_accepted.completed")).toContain("oweEvent");
