@@ -170,6 +170,8 @@ describe("0570 statement snapshots", () => {
       totalExecMs: 420,
       totalPlanMs: 10,
       totalCalls: 23,
+      measuredIntervals: 1,
+      unavailableIntervals: 0,
     });
     expect(report.statements.top).toEqual([
       {
