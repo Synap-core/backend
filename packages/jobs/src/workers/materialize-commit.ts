@@ -161,7 +161,7 @@ function oweApproved(
             : action === "update"
               ? "update"
               : "delete",
-        delivery: "log",
+        delivery: "full",
       });
     case "relation_def":
       return oweEvent(tx, {
@@ -169,7 +169,7 @@ function oweApproved(
         workspaceId,
         subjectType: "relation_def",
         action: "create",
-        delivery: "log",
+        delivery: "full",
       });
     case "projectMember":
       return oweEvent(tx, {
@@ -177,7 +177,7 @@ function oweApproved(
         workspaceId,
         subjectType: "projectMember",
         action: "create",
-        delivery: "log",
+        delivery: "full",
       });
     case "cell":
       return oweEvent(tx, {
@@ -185,7 +185,7 @@ function oweApproved(
         workspaceId,
         subjectType: "cell",
         action: "create",
-        delivery: "log",
+        delivery: "full",
       });
     default:
       throw new Error(`No fact for an approved '${r.subjectType}/${action}'`);

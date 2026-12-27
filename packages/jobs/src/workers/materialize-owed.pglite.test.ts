@@ -72,7 +72,7 @@ const owed = () =>
     id: string;
     type: string;
     workspace_id: string;
-    payload: { subjectId: string };
+    payload: { subjectId: string; delivery: string };
   }>(`select id, type, workspace_id, payload from event_outbox`);
 const viewName = async () =>
   (await q<{ name: string }>(`select name from views where id = $1`, [VIEW]))[0]
@@ -117,7 +117,7 @@ beforeEach(async () => {
   h.logged = [];
   h.refuseOwe = false;
   await h.client!.exec(
-    `delete from event_outbox; delete from views; delete from relations;`
+    `delete from event_outbox; delete from views; delete from relations; delete from project_members;`
   );
   await q(
     `insert into views (id, user_id, workspace_id, type, name) values ($1, $2, $3, 'list', 'Before')`,
@@ -159,6 +159,18 @@ describe("an approved write and its fact", () => {
     expect(await viewName()).toBe("By hand");
     expect(await owed()).toHaveLength(1);
     expect(h.logged).toHaveLength(1);
+  });
+
+  it("a project member is owed for every reactor, never logged only", async () => {
+    await run("projectMember/create", randomUUID(), {
+      projectId: randomUUID(),
+      userId: PERSON,
+    });
+    const [fact] = await owed();
+    expect(fact).toMatchObject({
+      type: "projectMember.create.completed",
+      payload: { delivery: "full" },
+    });
   });
 
   it("a relation names its row; one that is already there owes nothing", async () => {

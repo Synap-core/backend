@@ -322,6 +322,11 @@ export const DOMAIN_SUBJECT_TYPES = [
   // An owed slot's derived status moved (the slot doors):
   // `slot.transition.completed`, subject `<session id>/<slot key>`.
   "slot",
+  // A kind, a relation type and a cell, when an approved request made or
+  // changed them (`jobs/workers/materialize-commit.ts`).
+  "profile",
+  "relation_def",
+  "cell",
 ] as const;
 
 export type DomainSubjectType = (typeof DOMAIN_SUBJECT_TYPES)[number];
