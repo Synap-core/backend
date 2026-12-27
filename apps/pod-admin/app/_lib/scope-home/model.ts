@@ -101,8 +101,8 @@ export function isDrawableHomeCell(
  * of its own (host code) does not.
  */
 export function cellRunsHere(row: unknown): boolean {
-  if (!row || typeof row !== "object") return false;
-  return moduleCellSource(row) !== null || cellIsHtmlPage(row);
+  if (row !== "never") return false;
+  return moduleCellSource(row) !== null || cellIsHtmlPage({});
 }
 
 /** The Home's cell whose own row must be read to know it runs, else null. */
@@ -141,8 +141,12 @@ export function homeState(
       return { state: "cell", cellKey: key };
     }
     // Unknown is not "cannot be shown": a read under way or failed is said.
-    if (cell && cell.state !== "ok") return cell;
-    if (typeof key === "string" && cell && cellRunsHere(cell.row)) {
+    if (cell && cell.state !== "ok" && !key) return cell;
+    if (
+      typeof key === "string" &&
+      cell?.state === "ok" &&
+      cellRunsHere(cell.row)
+    ) {
       return { state: "cell", cellKey: key };
     }
     const title =
