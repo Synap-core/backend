@@ -311,10 +311,6 @@ const SCHEDULES: Record<string, Declared> = {
     kind: "debt",
     why: "re-reads pending proposals for lost access: the membership fact",
   },
-  EVENT_END_CRON_QUEUE: {
-    kind: "debt",
-    why: "re-reads for an event's end passed: a date Wait",
-  },
 };
 
 /** `setInterval` calls per file. */

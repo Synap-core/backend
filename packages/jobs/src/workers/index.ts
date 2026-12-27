@@ -246,7 +246,6 @@ import {
   handleStatusWatcherCron,
   STATUS_WATCHER_QUEUE,
 } from "./status-watcher-cron.js";
-import { handleEventEndCron, EVENT_END_CRON_QUEUE } from "./event-end-cron.js";
 import {
   handleExternalAgentPoll,
   EXTERNAL_AGENT_POLL_QUEUE,
@@ -489,7 +488,6 @@ const ALL_QUEUES = [
   EVENT_SYNC_CRON_QUEUE,
   STALE_PROPOSAL_CRON_QUEUE,
   STATUS_WATCHER_QUEUE,
-  EVENT_END_CRON_QUEUE,
   EXTERNAL_AGENT_POLL_QUEUE,
   // Compute leases: release each machine at its time to live (every 5 min).
   COMPUTE_LEASE_SWEEPER_QUEUE,
@@ -589,6 +587,9 @@ const RETIRED_QUEUES: string[] = [
   // Removed 2026-12-27: polled for automations in error every 6 hours. The move
   // to error owes a fact and `builtin:turned-off-automation-told` tells.
   "broken-automation-cron",
+  // Removed 2026-12-27: polled for an event's end every 5 minutes. The end is
+  // a Wait while a session is bound to it (`event-end-waits.ts`, database).
+  "event-end-cron",
 ];
 
 /**
@@ -1330,14 +1331,6 @@ export async function registerAllWorkers(): Promise<void> {
   // status-flow W6).
   await boss.work(STATUS_WATCHER_QUEUE, async () => handleStatusWatcherCron());
   logger.info("Registered worker: status-watcher");
-
-  // Event end (cron: every 5min) — invokes the api-side event-end runner
-  // in-process (IoC slot) to flip focus sessions bound to just-ended events into
-  // their `post` stage, which triggers the session recap.
-  await boss.work(EVENT_END_CRON_QUEUE, async ([job]: any[]) =>
-    handleEventEndCron(job)
-  );
-  logger.info("Registered worker: event-end-cron");
 
   // External agent status poll (cron: every 2min) — invokes the api-side
   // poller in-process (IoC slot): each live run handed to an external agent

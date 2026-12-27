@@ -32,7 +32,6 @@
   "packages/api/src/services/discover/pending-review.ts": 1,
   "packages/api/src/services/discover/usage-aggregate.ts": 2,
   "packages/api/src/services/duplicates/event-identity.ts": 2,
-  "packages/api/src/services/event-end/run-event-end.ts": 1,
   "packages/api/src/services/event-outbox/parked-events-signal.ts": 1,
   "packages/api/src/services/event-sync/connection-sync.ts": 2,
   "packages/api/src/services/event-sync/map-gcal-to-graph.ts": 1,

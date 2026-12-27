@@ -115,7 +115,6 @@ import {
   STATUS_WATCHER_QUEUE,
   STATUS_WATCHER_CRON,
 } from "./workers/status-watcher-cron.js";
-import { EVENT_END_CRON_QUEUE } from "./workers/event-end-cron.js";
 import {
   INTERACTION_SWEEP_QUEUE,
   INTERACTION_SWEEP_CRON,
@@ -729,13 +728,6 @@ export async function registerCronSchedules(): Promise<void> {
   // the registerStaleProposalRunner IoC slot.
   await scheduleSafe(boss, "stale-proposal-cron", "0 */6 * * *", {});
   logger.info("Registered cron: stale-proposal-cron (every 6h)");
-
-  // Event end (every 5 min — the cron worker invokes the api-side event-end
-  // runner in-process (IoC slot) which flips focus sessions bound to an event
-  // whose endDate just crossed into their `post` stage, triggering the recap).
-  // Idempotent via a systemData.eventEndFired stamp on the event entity.
-  await scheduleSafe(boss, EVENT_END_CRON_QUEUE, "*/5 * * * *", {});
-  logger.info("Registered cron: event-end-cron (every 5min)");
 
   // External agent status poll (every 2 min) — the api-side poller reads each
   // live dispatched run's binding `status` verb; one post per state change.

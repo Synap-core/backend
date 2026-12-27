@@ -11,7 +11,7 @@
  * follow-ups, posts the summary to the session's channel, and surfaces the
  * follow-ups as ONE governed proposal. All of that is api-side (getLinksFor, IS
  * transport, insertChannelMessage, checkPermissionOrPropose), so — like the
- * event-sync / event-end runners — @synap/api fills the `sessionRecapRunner`
+ * event-sync runner — @synap/api fills the `sessionRecapRunner`
  * slot at boot via `registerSessionRecapRunner()` (jobs can't import api).
  */
 

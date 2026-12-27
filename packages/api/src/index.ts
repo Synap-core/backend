@@ -710,8 +710,8 @@ export { registerNeedsYouProjectionReactor } from "./services/signals/attention-
 export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
 export { runNeedsYouShadowTick } from "./services/signals/attention-projection/shadow.js";
 export {
-  runEventEnd,
-  type RunEventEndResult,
+  coverEventEndWaits,
+  eventEndWaitEffect,
 } from "./services/event-end/run-event-end.js";
 // The external-agent status poll (services/agent-dispatch) — apps/api fills
 // the @synap/jobs `registerExternalAgentPoller` slot with it at boot.

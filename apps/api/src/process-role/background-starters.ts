@@ -852,8 +852,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/utils/notification-creator.js");
         const { registerParkedEventsSignal } =
           await import("@synap/jobs/workers/lifecycle-transition-sweeper.js");
-        const { registerEventEndRunner } =
-          await import("@synap/jobs/workers/event-end-cron.js");
         const { registerKeyGrantAudience } =
           await import("@synap/jobs/workers/webhook-worker.js");
         const { registerExternalAgentPoller } =
@@ -992,6 +990,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/automation-schedule-waits.js");
         registerWaitEffect("run_flow", scheduleRunFlowWaitEffect);
         registerWaitCoveragePass("schedule", coverScheduleWaits);
+        // An event's end moves the session bound to it to its `post` step;
+        // the `event_end` pass arms an end that moved.
+        registerWaitEffect("advance_stage", api.eventEndWaitEffect);
+        registerWaitCoveragePass("event_end", (now) =>
+          api.coverEventEndWaits(now)
+        );
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the
@@ -1128,7 +1132,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
               })
             : api.runScheduledConnectionSyncs(data.reason ?? "cron")
         );
-        registerEventEndRunner(() => api.runEventEnd());
         // D7: a key-bound webhook's domain events are delivered only when
         // the key's grant reads the subject — the API's access layer.
         // Unfilled, the fan-out sends key-bound subscriptions nothing.
@@ -1192,7 +1195,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await api.raiseParkedEventSignals(types);
         });
         log.info(
-          "Registered capability / mail-feed / event-sync / event-end / session-recap / signal handlers (IoC)"
+          "Registered capability / mail-feed / event-sync / session-recap / signal handlers (IoC)"
         );
       }
     },
