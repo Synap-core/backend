@@ -130,6 +130,12 @@
  *      A decision whose passage only weighs options (a topic line over
  *      "+ PROS" and "+ CONS", `weighsOptions`) is a `question` when the pod
  *      has that kind (round 30). A strategy of doing something is a choice.
+ *      The kind holds whatever the model first typed (round 31,
+ *      `steadyKind`): a note or knowledge whose passage states the option
+ *      taken (a cue above, or "runtime: bun" lines, `statesChoice`) is a
+ *      decision, one whose passage weighs options a question, and a drawn
+ *      note with a passage of its note is knowledge. An organisation listed
+ *      among contacts or partners is one (`listedAsContact`, rule 4).
  *      A decision's passage is its whole sentence (`wholeSentence`): the
  *      reason said in it stays with it, as its body and, when the model's
  *      own wording of it was dropped (rule 8), as its rationale.
@@ -2103,8 +2109,13 @@ export function weighsOptions(passage: string, source: SourceText): boolean {
   const next = span
     ? source.body.slice(span.end).split("\n").map(normLine).find(Boolean)
     : undefined;
+  // Any bullet layout: "+ PROS", "• Pros", "✅ Cons" (round 31).
   return [...passage.split("\n"), next ?? ""].some((l) =>
-    PROS_CONS_LINE.test(normLine(l).toLowerCase())
+    PROS_CONS_LINE.test(
+      normLine(l)
+        .toLowerCase()
+        .replace(/^[^\p{L}]+/u, "")
+    )
   );
 }
 
@@ -2225,6 +2236,143 @@ export function typingEvidence(
 }
 
 /**
+ * The keys of a stack line that name the role a tool fills ("runtime: bun",
+ * "framework: NextJS"; lower case). Short on purpose: "date: Monday" or
+ * "owner: Sam" fills a slot but picks no tool.
+ */
+const STACK_SLOT_KEYS = new Set([
+  "runtime",
+  "framework",
+  "language",
+  "langage",
+  "database",
+  "db",
+  "orm",
+  "frontend",
+  "front",
+  "backend",
+  "back",
+  "api",
+  "library",
+  "lib",
+  "bundler",
+  "hosting",
+  "host",
+  "hébergement",
+  "cloud",
+  "server",
+  "serveur",
+  "auth",
+  "cms",
+  "css",
+  "styling",
+  "testing",
+  "tests",
+  "deployment",
+  "déploiement",
+  "infra",
+  "infrastructure",
+  "package manager",
+  "stack",
+]);
+
+/**
+ * Does a passage state the option taken (rule 9, round 31)? A chosen option
+ * said in words or on a "Solution:" line (the cues a `decision` is held to),
+ * or each of its lines, headings aside, a filled stack slot ("runtime: bun").
+ * Pure.
+ */
+export function statesChoice(passage: string): boolean {
+  const lines = passage
+    .split("\n")
+    .filter((l) => !HEADING.test(l))
+    .map((l) => normLine(l).toLowerCase())
+    .filter(Boolean);
+  if (lines.some((l) => CHOSEN_OPTION.test(l) || CHOSEN_LINE.test(l)))
+    return true;
+  return (
+    lines.length > 0 &&
+    lines.every(
+      (l) => FILLED_SLOT.test(l) && STACK_SLOT_KEYS.has(l.split(":")[0]!.trim())
+    )
+  );
+}
+
+/** A word that makes a list one of contacts or partners (EN, FR; folded). */
+const CONTACT_LIST =
+  /(?<!\p{L})(?:contacts?|partners?|partnerships?|partenaires?|partenariats?)(?!\p{L})/u;
+
+/**
+ * Is an organisation named in a list of contacts or partners (rule 4, round
+ * 31: "Contacts from vivaTech" lists the organisations met)? The note's
+ * title, a line naming it or the heading that line is read under says so,
+ * and the note says something of it besides its name (on the line naming it,
+ * or under its own heading): a plain list of words is not one of
+ * organisations. Pure.
+ */
+export function listedAsContact(
+  title: string,
+  source: SourceText,
+  noteTitle?: string
+): boolean {
+  const named = namesAsWords(title);
+  if (!named) return false;
+  const nameWords = new Set(foldedWords(title));
+  const saysMore = (line: string) =>
+    foldedWords(line).some((w) => !nameWords.has(w));
+  let listed = CONTACT_LIST.test(fold(noteTitle ?? ""));
+  let said = false;
+  for (const line of source.lines) {
+    const context = source.context?.get(line) ?? [];
+    if (named(fold(line))) {
+      if (saysMore(line)) said = true;
+      if ([line, ...context].some((l) => CONTACT_LIST.test(fold(l))))
+        listed = true;
+    } else if (context.some((c) => named(fold(c))) && saysMore(line))
+      said = true;
+  }
+  return listed && said;
+}
+
+/** The kinds a drawn idea may land in when nothing says more (round 31). */
+const IDEA_KINDS = new Set(["note", "knowledge"]);
+
+/**
+ * The kind of a drawn idea, whatever the model first typed it as (rule 9,
+ * round 31: two imports of one vault typed one passage a note, then a
+ * decision). A `note` or `knowledge` whose passage states the option taken
+ * (`statesChoice`, and no question left open) is a `decision`; one whose
+ * passage weighs options (`weighsOptions`) a `question`. A drawn note is an
+ * organisation when the identity rules say so (`isOrganisation`); one with a
+ * passage verified in its note (`quoted`) is an idea, never a plain `note`:
+ * `knowledge`. A note with nothing of its own stays one (rule 4 retypes such a
+ * record and rule 5 drops it). Each only when the pod has the kind. Pure.
+ */
+export function steadyKind(input: {
+  slug: string;
+  passage?: string;
+  source: SourceText;
+  validSlugs: ReadonlySet<string>;
+  quoted?: boolean;
+  isOrganisation?: () => boolean;
+}): string {
+  const { slug, passage, source, validSlugs } = input;
+  if (!IDEA_KINDS.has(slug)) return slug;
+  if (
+    passage &&
+    validSlugs.has("decision") &&
+    !asksOpenQuestion(passage) &&
+    statesChoice(passage)
+  )
+    return "decision";
+  if (passage && validSlugs.has("question") && weighsOptions(passage, source))
+    return "question";
+  if (slug !== "note") return slug;
+  if (validSlugs.has("company") && input.isOrganisation?.()) return "company";
+  return input.quoted && validSlugs.has("knowledge") ? "knowledge" : slug;
+}
+
+/**
  * The fields a record keeps when it is retyped to `kind`: those the kind
  * declares, and bookkeeping. A `description` the kind does not declare is
  * handed back as the record's description. A choice of the old kind (`from`,
@@ -2336,16 +2484,17 @@ export function reviewExtractedRecord(
 
   // 1 and 4. Kind.
   const text = () => ownText(record.title, content, description, properties);
+  // Round 31: an organisation listed among contacts or partners is one.
+  const evidence = () =>
+    hasOrganisationEvidence(
+      record.title,
+      text(),
+      properties,
+      source,
+      context.linkedToPerson
+    ) || listedAsContact(record.title, source, context.sourceTitle);
   if (slug === "person" && !isPersonalName(record.title)) retype("note");
   else if (ORGANISATION_KINDS.has(slug)) {
-    const evidence = () =>
-      hasOrganisationEvidence(
-        record.title,
-        text(),
-        properties,
-        source,
-        context.linkedToPerson
-      );
     if (!isOrganisationName(record.title)) {
       // A loosely written name is still one when its text says it is an
       // organisation (finding 4007fd28).
@@ -2392,6 +2541,26 @@ export function reviewExtractedRecord(
           ? "knowledge"
           : "note"
     );
+  // 9, round 31: the same passage gets the same kind whatever the model
+  // first typed. A drawn note the model typed as one may be an organisation
+  // by the identity rules (rule 4); one rule 4 retyped was already asked.
+  const fromNote = slug === "note";
+  const steady = steadyKind({
+    slug,
+    ...(typed ? { passage: typed } : {}),
+    source,
+    validSlugs,
+    quoted: Boolean(excerpt),
+    isOrganisation: () =>
+      record.slug === "note" &&
+      (isOrganisationName(record.title) || isLooseName(record.title)) &&
+      evidence(),
+  });
+  if (steady !== slug) {
+    retype(steady);
+    // Back to the model's own kind: nothing was corrected.
+    if (slug === record.slug) retypedFrom = undefined;
+  }
   // Rule 8 reads the whole note, what it says outside its body included.
   const noteText = `${context.noteHeader ?? ""}\n${source.collapsed}`;
   // A retyped record keeps what its new kind declares.
@@ -2528,7 +2697,8 @@ export function reviewExtractedRecord(
         source,
       })) ||
       restatesSourceNote({
-        slug,
+        // A note made knowledge by round 31 is still the model's stand-in.
+        slug: fromNote && slug === "knowledge" ? "note" : slug,
         title: record.title,
         // The quoted passage is not a body of its own: a stand-in has one too.
         hasOwnBody: Boolean(content) && content !== excerpt,
@@ -2559,6 +2729,7 @@ export function reviewExtractedRecord(
   // Not the product rule 4 made of a company: the note names it.
   const namedProduct =
     slug !== "note" &&
+    !fromNote &&
     retypedFrom !== undefined &&
     ORGANISATION_KINDS.has(retypedFrom);
   const describedOnly =
