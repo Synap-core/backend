@@ -72,6 +72,7 @@ import {
   proposedMessageFor,
 } from "../utils/permission-check.js";
 import { auditLog } from "../utils/audit-log.js";
+import { assertAccountNotAbove } from "../utils/workspace-role.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { apiKeyService } from "../services/api-keys.js";
 import { randomUUID, randomBytes, createHash } from "crypto";
@@ -1118,6 +1119,7 @@ export const apiKeysRouter = router({
             "You cannot revoke your own API keys via this admin endpoint.",
         });
       }
+      await assertAccountNotAbove(ctx.userId, input.userId);
 
       const revokedRows = await revokeApiKeys(db, {
         where: and(

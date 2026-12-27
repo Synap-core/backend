@@ -91,6 +91,11 @@ export type ImportQualityReport = {
     /** Links the pod already holds: not filed again. */
     existingEdgesSkipped?: number;
     /**
+     * Links made by rule: a record's passage names another record of the run,
+     * so it `mentions` it (`namedRecordLinks`). Never made by the AI.
+     */
+    mentionsByRule?: number;
+    /**
      * Records the AI drew out of notes (`accountDrawnRecords`): each is made,
      * merged into another record of the run, or folded into its note and
      * listed. Present when the caller passed `drawn`.
@@ -839,8 +844,18 @@ export function buildImportQualityReport(
     findings.push({
       id: "ai-links-dropped",
       severity: "info",
-      message: `${aiLinks} link(s) the AI proposed between records were left out: the import links a record to its note, and notes as you linked or filed them.`,
+      message: `${aiLinks} link(s) the AI proposed between records were left out: the import links a record to its note, to the records its passage names, and notes as you linked or filed them.`,
       metric: aiLinks,
+    });
+  }
+  // Made by rule from the note's own words, not by the AI (round 32).
+  const mentionsByRule = num(stats.mentionsByRule);
+  if (mentionsByRule && mentionsByRule > 0) {
+    findings.push({
+      id: "mentions-by-rule",
+      severity: "info",
+      message: `${mentionsByRule} link(s) between records were made by rule: a record's passage of its note names another record of this import, so it mentions it. None of them was proposed by the AI.`,
+      metric: mentionsByRule,
     });
   }
 
@@ -980,6 +995,7 @@ export function buildImportQualityReport(
         ? { drawnBeforeFolded: foldedTitles.length }
         : {}),
       ...(existingEdgesSkipped !== undefined ? { existingEdgesSkipped } : {}),
+      ...(mentionsByRule !== undefined ? { mentionsByRule } : {}),
       ...(account
         ? {
             drawn: account.drawn,
