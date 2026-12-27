@@ -70,7 +70,11 @@ import {
   isBlockEmbedDirective,
   type BlockEmbedDirective,
 } from "@synap-core/types/blocks";
-import { HtmlBlockError, replaceHtmlBlock } from "./html-blocks.js";
+import {
+  HtmlBlockError,
+  htmlReadableText,
+  replaceHtmlBlock,
+} from "./html-blocks.js";
 
 export const SECTION_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -533,10 +537,29 @@ function insertEmbed(content: string, op: InsertEmbedOp): string {
  */
 export const WHOLE_REWRITE_SHARE = 0.5;
 
-/** The words of a body; `:::` fence lines carry stamps, not text. */
-function bodyWords(markdown: string): string[] {
-  return markdown.replace(/^[ \t]*:{3,}.*$/gm, "").match(/\S+/g) ?? [];
+/**
+ * The text a reader sees, one measured line per block. A page is its visible
+ * text only (no style, script, attribute or data URI: `htmlReadableText`).
+ * Markdown loses its `:::` fence lines (they carry stamps and attributes) and
+ * the props block of an embed (a data blob, not prose).
+ */
+function measuredLines(body: string, html: boolean): string[] {
+  const text = html
+    ? htmlReadableText(body)
+    : body
+        .replace(
+          /^([ \t]*:{3,}synap-[^\n]*\n)[ ]{0,3}(`{3,}|~{3,})[ \t]*json\b[^\n]*\n[\s\S]*?\n[ ]{0,3}\2[ \t]*$/gm,
+          "$1"
+        )
+        .replace(/^[ \t]*:{3,}.*$/gm, "");
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
+
+const wordsOf = (lines: readonly string[]): string[] =>
+  lines.flatMap((line) => line.match(/\S+/g) ?? []);
 
 const charCount = (words: readonly string[]): number =>
   words.reduce((n, word) => n + word.length, 0);
@@ -544,17 +567,43 @@ const charCount = (words: readonly string[]): number =>
 /**
  * Does `after` change or remove more than {@link WHOLE_REWRITE_SHARE} of the
  * characters `before` had? Judged on the two texts, so every op of a patch
- * counts together, whatever it is. Text only added changes none. Edits too far
- * apart for the shared matcher count as a rewrite.
+ * counts together, whatever it is. Text only added changes none.
+ *
+ * The cost follows the change, not the document: lines are matched first, and
+ * words only inside a run of changed lines (a run the word matcher cannot
+ * bridge counts as wholly changed). A change the line matcher cannot measure
+ * at all counts as a rewrite. `html` measures a page by its visible text.
  */
-export function isWholeRewrite(before: string, after: string): boolean {
-  const was = bodyWords(before);
-  const total = charCount(was);
+export function isWholeRewrite(
+  before: string,
+  after: string,
+  options: { html?: boolean } = {}
+): boolean {
+  const html = options.html === true;
+  const was = measuredLines(before, html);
+  const now = measuredLines(after, html);
+  const total = charCount(wordsOf(was));
   if (total === 0) return false;
-  const kept = matchSequences(was, bodyWords(after));
-  if (!kept) return true;
-  const unchanged = charCount(kept.map(([i]) => was[i]!));
-  return total - unchanged > total * WHOLE_REWRITE_SHARE;
+  const lines = matchSequences(was, now);
+  if (!lines) return true;
+  let changed = 0;
+  let i = 0;
+  let j = 0;
+  const ends: Array<[number, number]> = [
+    ...lines,
+    [was.length, now.length],
+  ];
+  for (const [pi, pj] of ends) {
+    const gone = wordsOf(was.slice(i, pi));
+    if (gone.length > 0) {
+      const kept = matchSequences(gone, wordsOf(now.slice(j, pj)));
+      changed +=
+        charCount(gone) - (kept ? charCount(kept.map(([k]) => gone[k]!)) : 0);
+    }
+    i = pi + 1;
+    j = pj + 1;
+  }
+  return changed > total * WHOLE_REWRITE_SHARE;
 }
 
 // ─── Previews ────────────────────────────────────────────────────────────────

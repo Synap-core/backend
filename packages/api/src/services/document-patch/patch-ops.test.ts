@@ -12,6 +12,7 @@ import {
   previewPatch,
   removedEmbeds,
   isSectionOnlyPatch,
+  isWholeRewrite,
   renderDocumentPatch,
   resolvePatchFields,
   resolvePatchTitle,
@@ -668,5 +669,65 @@ describe("upsert_section form heading: the person's own plain block", () => {
     expect(DocumentPatchOpsSchema.parse([op("x")])[0]).toMatchObject({
       form: "heading",
     });
+  });
+});
+
+describe("isWholeRewrite: what the measure counts", () => {
+  // Ten-character words, so a share of the body is a count of them.
+  const word = (tag: string, i: number) =>
+    `${tag}${String(i).padStart(9, "0")}`;
+  const words = (tag: string, from: number, to: number) =>
+    Array.from({ length: to - from }, (_, i) => word(tag, from + i)).join(" ");
+
+  it("a page is measured by its visible text, not its stylesheet or script", () => {
+    const page = (text: string) =>
+      `<!doctype html><html><head><style>${"x{color:red}".repeat(2000)}</style>` +
+      `<script>${"var a=1;".repeat(2000)}</script></head>` +
+      `<body><main data-block-id="page"><p>${text}</p></main></body></html>`;
+    expect(
+      isWholeRewrite(page(words("a", 0, 800)), page(words("b", 0, 800)), {
+        html: true,
+      })
+    ).toBe(true);
+    // The same page with 40% of its words swapped is not a rewrite.
+    expect(
+      isWholeRewrite(
+        page(words("a", 0, 800)),
+        page(words("b", 0, 320) + " " + words("a", 320, 800)),
+        { html: true }
+      )
+    ).toBe(false);
+  });
+
+  it("an embed's props are data, not words", () => {
+    const embed = [
+      ':::synap-view{id="v1"}',
+      "```json",
+      JSON.stringify({ rows: words("d", 0, 500) }),
+      "```",
+      ":::",
+    ].join("\n");
+    const body = (tag: string) => `${words(tag, 0, 300)}\n\n${embed}\n`;
+    expect(isWholeRewrite(body("a"), body("b"))).toBe(true);
+  });
+
+  it("an upkeep of a long report is measured on what changed, not on the report", () => {
+    // 20 sections of 1,100 words: 22,000 words, a paragraph per line.
+    const section = (tag: string, n: number) =>
+      `## S${n}\n\n${words(tag + n, 0, 1100)}`;
+    const report = (tag: (n: number) => string) =>
+      Array.from({ length: 20 }, (_, n) => section(tag(n), n)).join("\n\n");
+    const base = report(() => "a");
+    // One section replaced.
+    expect(isWholeRewrite(base, report((n) => (n === 7 ? "b" : "a")))).toBe(
+      false
+    );
+    // Text only added, at both ends.
+    const grown = `${words("n", 0, 1100)}\n\n${base}\n\n${words("m", 0, 1100)}\n`;
+    expect(isWholeRewrite(base, grown)).toBe(false);
+    // The share still counts: 11 of 20 sections replaced.
+    expect(isWholeRewrite(base, report((n) => (n < 11 ? "b" : "a")))).toBe(
+      true
+    );
   });
 });
