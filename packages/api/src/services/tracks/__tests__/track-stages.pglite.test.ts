@@ -16,7 +16,7 @@
  *
  * Stubbed, only at infrastructure seams: `checkPermissionOrPropose` (proposes
  * for an agent, grants a human), the stage-gate proposal insert, `createLinks`,
- * `emitSideEffects`, the EventRepository append, `ensureSessionChannel`,
+ * the fan-out, the EventRepository append, `ensureSessionChannel`,
  * realtime, `resolveSessionProjectPlacement` (echoes the pin), the blocked-slot
  * guidance read.
  *

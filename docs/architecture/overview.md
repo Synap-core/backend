@@ -64,7 +64,7 @@ already depends on database at dev time); the grant grammar is mirrored into
 request (tRPC, Hub REST, MCP)
   → authentication (session, API key + grant, IS delegation)
   → checkPermissionOrPropose()          packages/api/src/utils/permission-check.ts
-       granted  → repository write → auditLog / emitCompleted → emitSideEffects()
+       granted  → repository write + oweEvent(), one transaction → dispatchOwed()
        proposed → pending proposal (see event-chain.md)
        denied   → error
 ```

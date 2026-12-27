@@ -273,7 +273,7 @@ export type EventPattern =
  *
  * Guarded by `packages/types/src/events/catalog-parity.tripwire.test.ts`, which
  * runs BOTH the declared catalog AND every literal `(subjectType, action)` pair
- * at an `emitSideEffects(...)` call site through this validator — so a new event
+ * at an `oweEvent(...)` call site through this validator — so a new event
  * turns that test red instead of silently becoming unauthorable.
  *
  * ⚠️ The CATALOG and the RUNTIME are two different things, and only the second

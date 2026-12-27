@@ -243,7 +243,7 @@ export interface RecordObservationInput {
   /**
    * The actor the trigger hop names as the causal-chain producer, when it is
    * not `agentUserId`: an automation step names its OWNER, as
-   * `emitSideEffects` names the actor of every governed event (the executor
+   * the fan-out names the actor of every governed event (the executor
    * confirms agent-ness, so a human is a no-op).
    */
   triggerProducerUserId?: string;

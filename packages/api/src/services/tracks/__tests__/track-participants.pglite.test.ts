@@ -27,7 +27,7 @@
  * agent's FORCED write and its hand-off propose; any other agent write is
  * granted, as the pod's default `@reversible` rule does; a person is
  * granted — the call is what is asserted), THE route (`route()` answers from
- * a fixed agent → person table), `createLinks`, `emitSideEffects`, the
+ * a fixed agent → person table), `createLinks`, the fan-out, the
  * EventRepository append.
  */
 

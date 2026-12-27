@@ -10,7 +10,7 @@
  *     PROPOSES for an agent and GRANTS for a human (the ladder itself is
  *     covered by its own suites); the call's payload is what is asserted.
  *   · `createEventBackedProposal` — the stage-gate proposal insert (captured).
- *   · `createLinks`, `emitSideEffects`, the EventRepository append — captured.
+ *   · `createLinks`, the fan-out, the EventRepository append — captured.
  *
  * NOT covered here: a workspace-scoped project's MEMBERSHIP floor (the
  * registry predicate is the projects predicate, shared by construction — see

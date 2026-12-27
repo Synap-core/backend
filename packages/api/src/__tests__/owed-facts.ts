@@ -2,8 +2,8 @@
  * What a door OWES, for a test that reads its event.
  *
  * Since the switch to FULL delivery (durable-events plan E2), a session fact
- * (`focus_session.closed`, `slot_answered`, `stage_changed`) is neither
- * emitted (`emitSideEffects`) nor logged by its door: the door
+ * (`focus_session.closed`, `slot_answered`, `stage_changed`) is not logged by
+ * its door: the door
  * OWES it (`oweEvent`, in its transaction) and the outbox delivers it, the
  * one `events` row first, then every reactor. A test that captured the older
  * emit or log row wraps the REAL door with this instead: every owed fact is

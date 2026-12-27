@@ -152,9 +152,9 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
     //   4. Real-time sync push    → syncRealtimeHook (cross-pod peer sync)
     //
     // This is the FACT bus, and it is deliberately SEPARATE from the automation
-    // fan-out. `recordDomainMutation()` / `auditLog()` (packages/api/src/utils/)
-    // construct a FRESH, hookless `new EventRepository(sql)` for every non-
-    // `validated` phase precisely so they do NOT double-fire these hooks — see
+    // fan-out. `auditLog()` (packages/api/src/utils/)
+    // constructs a FRESH, hookless `new EventRepository(sql)` for every non-
+    // `validated` phase precisely so it does NOT double-fire these hooks — see
     // the comment at audit-log.ts, which names "the repositories" as the half
     // that drives broadcast/sync. Removing this append therefore does not move
     // the work elsewhere; it silently deletes realtime, SSE and peer sync.
@@ -163,7 +163,7 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
     // live door writes singular `workspace.*`) is the SOLE producer of the
     // `workspace:updated` Socket.IO event mapped at domain-event-bridge.ts.
     // `view.*`, `document.*` and `entity_facet.*` are likewise mapped there and
-    // have NO `recordDomainMutation` door at all — this append is their only
+    // reach open pages through nothing else: this append is their only
     // producer.
     //
     // A previous version of this comment claimed Inngest workers consumed these

@@ -5,8 +5,7 @@
  * the person whose thing moved.
  *
  * WHY `events`, written raw: it is the pod's history spine, and the history
- * rows the slot doors write (`focus_session.slot_asked`, `…slot_attested`, the
- * api `logEvent`) take the same path: an append with no fan-out. A reaction's
+ * rows the slot doors write (`focus_session.slot_asked`, `…slot_attested`) take the same path: an append with no fan-out. A reaction's
  * outcome is history, not a change: it must not reach webhooks, rules or Hub
  * SSE (a new external event type), and the moves it applied already carry
  * their own transition with a `cause`. `automation_runs` (the matcher's log)

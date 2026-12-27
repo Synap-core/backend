@@ -2,7 +2,7 @@
  * Event Types — the FACT CATALOG: every event type the pod emits or logs.
  *
  * OperationalEventTypes defines every event string that:
- *   1. emitSideEffects() can produce (via the "automation-trigger-match" pg-boss queue)
+ *   1. an owed fact's delivery fans out (to webhooks, rules and the "automation-trigger-match" queue)
  *   2. Automation trigger configs can reference in their eventPattern field
  *   3. IS agents can query via GET /api/hub/events?types[]=...
  *   4. the doors only LOG (`auditLog`, `recordLogOnly`, a repository append): those
@@ -20,7 +20,7 @@
  * door for the type it writes and fails on one missing here.
  *
  * Pattern: {singular-domain}.{action}.{modifier}
- *   entity.create.completed   ← entity created (emitSideEffects: subjectType="entity", action="create")
+ *   entity.create.completed   ← entity created (`oweEvent`: subjectType "entity", action "create")
  *   capture.complete.completed ← quick capture pipeline finished
  *
  * Note: GeneratedEventTypes (in generator.ts) uses a different pattern
@@ -846,7 +846,7 @@ const EmittedEventTypes = {
     waitable: true,
   },
   // REMOVED 2026-09-08 — `external_channel.created.completed` had ZERO
-  // producers: no `emitSideEffects({ subjectType: "external_channel" })` exists
+  // producers: nothing owes `subjectType: "external_channel"`
   // anywhere in any repo (the channel auto-create in inbound-recorder.ts emits
   // `external_message.received.completed` only). This catalog is what the
   // trigger pickers render, so the entry offered users a trigger that could
@@ -928,7 +928,7 @@ const EmittedEventTypes = {
   // ── User / identity ──────────────────────────────────────────────────────
   // KEPT — this one DOES have a producer, contrary to a `packages/`-only grep:
   // it lives in `apps/api/src/webhooks/kratos.ts` (the Kratos `identity.updated`
-  // webhook calls `emitSideEffects({ subjectType: "user", action: "updated" })`).
+  // webhook owes `subjectType: "user", action: "updated"`).
   USER_UPDATED: {
     type: "user.updated.completed",
     label: "User updated",

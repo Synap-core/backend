@@ -9,7 +9,7 @@
  * stand-in that PROPOSES for an agent or a forced proposal (inserting the
  * pending row the real door would, so the loop's own counts read it) and
  * GRANTS a person; the notification write (it inserts the row, so the once-
- * per-stop check reads it); `emitSideEffects`; realtime; the session channel.
+ * per-stop check reads it); the fan-out; realtime; the session channel.
  *
  * Each case names the WRONG rule it rules out.
  */

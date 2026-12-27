@@ -17,7 +17,7 @@
  * Stubbed, only at infrastructure seams: `NotificationService.create` (the
  * call is what is asserted — the door's own dedupe is its suite's),
  * `checkPermissionOrPropose` (a person is granted), `createLinks`,
- * `emitSideEffects`, the EventRepository append.
+ * the fan-out, the EventRepository append.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";

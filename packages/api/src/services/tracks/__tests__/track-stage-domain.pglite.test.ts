@@ -18,7 +18,7 @@
  *
  * Stubbed, only at infrastructure seams (same as track-stages.pglite.test.ts):
  * `checkPermissionOrPropose` (proposes for an agent, grants a human),
- * `createLinks` (the provenance edge), `emitSideEffects`, the EventRepository
+ * `createLinks` (the provenance edge), the fan-out, the EventRepository
  * append, `ensureSessionChannel`, realtime, `resolveSessionProjectPlacement`,
  * the blocked-slot guidance. `createLink` (singular — the `uses` door's
  * insert) writes a REAL `links` row.

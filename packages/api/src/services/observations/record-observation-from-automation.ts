@@ -13,7 +13,7 @@
  * workspace (no workspace is read from the config). The run's chain rides the
  * trigger hop, so an automation recording the type it listens to never fires
  * itself again, and the owner is named as the hop's producer, as
- * `emitSideEffects` names the actor of every governed event.
+ * the fan-out names the actor of every governed event.
  *
  * An agent-authored automation (`actorAgentUserId`) names that agent on the
  * event and as the hop's producer, so the sweep runs governed as it; a

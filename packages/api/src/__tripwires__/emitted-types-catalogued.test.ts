@@ -7,15 +7,13 @@
  * budget in `scripts/ci-changes.tripwire.test.ts` has 1 s of margin.)
  *
  * WHY. The durable-events plan (lane E3, decision 04c6d6df) makes the outbox
- * door REFUSE an uncatalogued type (step P2b). Before this test, 37 of the 58
- * literal types passed to `emitSideEffects` had no entry, and the logged ones
- * were never counted. A type added tomorrow without an entry would be refused
+ * door REFUSE an uncatalogued type (step P2b). A type added tomorrow without an entry would be refused
  * at runtime on the day the door starts refusing; this test makes it fail the
  * build instead.
  *
  * WHAT IT SCANS (derived: every `.ts` under `apps/` and `packages/`, tests and
  * fixtures excluded, comments stripped), each door's own argument:
- *   - `emitSideEffects`, `fanOutSideEffects` (the FAN-OUT doors):
+ *   - `fanOutSideEffects` (the delivery of a stored row):
  *     `${subjectType}.${action}.completed`;
  *   - `auditLog`, `createUnifiedEvent`: `${subjectType}.${action}.${phase}`;
  *   - `recordLogOnly(on, { type })` (events `log-only.ts`), the door of a record
@@ -102,9 +100,8 @@ const SKIP_DIRS = new Set([
   "test-e2e",
 ]);
 
-/** The doors that hand an event to `emitSideEffects` (reactions, automations). */
+/** The doors that hand an event to the reactors (rules, automations, webhooks). */
 const FAN_OUT_DOORS = new Set([
-  "emitSideEffects",
   // A payload BUILDER fanned out by `fanOutSideEffects(build(…))` (an outbox
   // fans out from a stored row: `events/inbound-delivery.ts`).
   "fanOutSideEffects",
@@ -138,7 +135,6 @@ function nameableAsTrigger(type: string): boolean {
  * test was written. May only go DOWN: lower it when a site takes a constant.
  */
 const UNRESOLVED_CEILING: Record<string, number> = {
-  emitSideEffects: 7,
   // `fanOutSideEffects(payload, skip)` in lifecycle-transition.ts and
   // side-effects.ts: a variable payload. A call with a payload BUILDER
   // (`inbound-delivery.ts`) is read by the builder pass, not counted here.
@@ -494,7 +490,6 @@ function scan(): Scan {
     ].map((b) => b[1]!);
 
     for (const door of [
-      "emitSideEffects",
       "fanOutSideEffects",
       "auditLog",
       "createUnifiedEvent",
@@ -535,13 +530,12 @@ function scan(): Scan {
     }
 
     // A payload BUILDER: `function f(…): SideEffectPayload { return { … } }`
-    // whose result this file fans out (`fanOutSideEffects(f(…))` or
-    // `emitSideEffects(f(…))`). A builder nothing fans out is not a producer.
+    // whose result this file fans out (`fanOutSideEffects(f(…))`). A builder nothing fans out is not a producer.
     for (const b of src.matchAll(
       /\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*:\s*SideEffectPayload\s*\{\s*return\s*(?=\{)/g
     )) {
       const fannedOut = new RegExp(
-        `\\b(?:fanOutSideEffects|emitSideEffects)\\s*\\(\\s*${b[1]}\\s*\\(`
+        `\\bfanOutSideEffects\\s*\\(\\s*${b[1]}\\s*\\(`
       ).test(src);
       if (!fannedOut) continue;
       const open = b.index! + b[0].length;
@@ -668,9 +662,7 @@ const required = [...result.types.entries()]
 describe("emitted-types-catalogued: every type a door writes is in the fact catalog", () => {
   it("scanned the doors (non-vacuous)", () => {
     // Floors well under today's counts (auditLog 200, oweEvent 125): a moved
-    // door or a broken walk fails here. The older emits have no floor: they
-    // only go down, to zero (`old-emit-ratchet`), and each form is proved on
-    // a synthetic source there.
+    // door or a broken walk fails here.
     expect(result.sites.get("auditLog") ?? 0).toBeGreaterThan(120);
     expect(result.sites.get("oweEvent") ?? 0).toBeGreaterThanOrEqual(90);
     expect(required.length).toBeGreaterThan(100);
@@ -754,7 +746,7 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     (type) => {
       expect(
         CATALOG_BY_TYPE.has(type),
-        `"${type}" is written by an emit or log door but has no entry in OperationalEventTypes. Add one to packages/events/src/event-types.ts (it reaches emitSideEffects) or logged-event-types.ts (logged only), with its subject, payload schema (@synap-core/types/fact-catalog), source, class, reach and waitable.`
+        `"${type}" is written by an emit or log door but has no entry in OperationalEventTypes. Add one to packages/events/src/event-types.ts (it reaches the fan-out) or logged-event-types.ts (logged only), with its subject, payload schema (@synap-core/types/fact-catalog), source, class, reach and waitable.`
       ).toBe(true);
     }
   );
@@ -766,7 +758,7 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
   )("%s reaches the fan-out, and the catalog says so", (type) => {
     expect(
       CATALOG_BY_TYPE.get(type)?.reach,
-      `"${type}" is passed to emitSideEffects, so reactions and automations receive it: its entry must say reach: "fan-out".`
+      `"${type}" is fanned out, so reactions and automations receive it: its entry must say reach: "fan-out".`
     ).toBe("fan-out");
   });
 

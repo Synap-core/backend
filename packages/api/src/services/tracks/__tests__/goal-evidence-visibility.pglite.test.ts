@@ -20,7 +20,7 @@
  *
  * Stubbed, only at infrastructure seams: `NotificationService.create`,
  * `checkPermissionOrPropose` (a person is granted), `createLinks`,
- * `emitSideEffects`, the EventRepository append.
+ * the fan-out, the EventRepository append.
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";

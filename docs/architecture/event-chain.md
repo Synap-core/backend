@@ -13,9 +13,10 @@ to a surface.
 ## The two halves
 
 ```
-mutation
-  ├─ auditLog(...)            → events table: {subjectType}.{action}.{phase}
-  └─ emitSideEffects(...)     → registered reactors, each a pg-boss job:
+mutation + oweEvent(tx, fact)   one transaction: the write and its event_outbox row
+  └─ dispatchOwed(owed)         after the commit; the sweeper delivers what it misses
+        1. the events row       {subjectType}.{action}.completed
+        2. registered reactors, each a pg-boss job:
         search-index            Typesense
         entity embedding        vector index (skipped where vector search is off)
         webhook-delivery        outbound webhooks
@@ -26,13 +27,13 @@ mutation
 - `auditLog()` (`packages/api/src/utils/audit-log.ts`) writes an event row;
   repositories that extend `BaseRepository` write the `.completed` event
   themselves (`emitCompleted`, `packages/database/src/repositories/base-repository.ts`).
-- `emitSideEffects()` (`packages/events/src/side-effects.ts`) runs the reactors
-  registered in `packages/events/src/reactors.ts` in registration order. They
+- `oweEvent()` (`packages/events/src/owed-events.ts`) is the one door of a fact.
+  Its delivery runs the reactors registered in `packages/events/src/reactors.ts` in registration order. They
   are plumbing, each named with its reason in the tripwire
   `hand-wired-reactors-ratchet.test.ts`. A new product reaction ("when X
   happens, do Y") is a row of `BUILT_IN_REACTIONS`
   (`packages/jobs/src/utils/reactions/built-ins/`), never a new reactor. If
-  pg-boss is unavailable the call logs and returns; it never fails the
+  pg-boss is unavailable the fact stays owed and is retried; it never fails the
   mutation.
 - **Sync-origin writes** (`origin: "sync"`, a connector mirroring data in) do
   not trigger outbound webhooks, nor a built-in rule that skips them
@@ -75,7 +76,7 @@ rebuilding the trace.
 ## Automation-triggerable events
 
 `OperationalEventTypes` in `packages/events/src/event-types.ts` is the single
-list of event types that `emitSideEffects` can produce, that an automation's
+list of event types a door can owe, that an automation's
 `eventPattern` can name, and that `GET /api/hub/events?types[]=...` can filter.
 Each entry has a `type`, a label, a domain, a description and the `filterKeys`
 a trigger may filter on. The pattern is `{singular-domain}.{action}.{modifier}`,

@@ -93,7 +93,7 @@ deliveryId? }`, so an automation can trigger on it
   non-empty to verify anything. A signed event whose handling FAILED answers
   500, so Unipile retries it (`recordInboundMessage` is idempotent on its
   seed).
-- Writes go through service functions that call `emitSideEffects()`
+- Writes go through service functions that owe their fact (`oweEvent`)
   (`MessagingAccountService` for messaging accounts, `syncUserFromKratos` for
   Kratos), never through a bare insert. The resulting events
   (`external_message.received`, `messaging_account.*`, `inbox_item.received`,
@@ -118,7 +118,7 @@ dev-loop facts by one table (`services/github/code-host-event-map.ts`).
    ones.
 2. Verify authentication first, timing-safe.
 3. Parse the payload with a Zod schema.
-4. Write through a service that calls `emitSideEffects()` with the workspace.
+4. Write through a service that owes its fact (`oweEvent`) with the workspace.
 5. Add any new event type to `OperationalEventTypes`
    (`packages/events/src/event-types.ts`).
 
@@ -135,7 +135,7 @@ sees only its own subscriptions).
 Every outbound POST is sent by one worker, the `webhook-delivery` queue
 (`packages/jobs/src/workers/webhook-worker.ts`). Two producers feed it:
 
-1. the domain-event reactor in `emitSideEffects` (every event except
+1. the domain-event reactor of the fan-out (every owed fact except
    sync-origin writes), wire format `event.v1`: body
    `{ type, subjectId, userId, data, timestamp }`, headers
    `X-Synap-Event-Type`, `X-Synap-Event-Id`, `X-Synap-Signature: <hex>`;

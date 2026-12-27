@@ -183,7 +183,7 @@ export function registerToolExecutors(): void {
   // `proposal.targetId` holds the same id. All three shapes are read.
   //
   // SECOND EFFECT: the direct path is `assertWorkspaceWrite` → `db.delete(tools)`
-  // → `auditLog` → `emitSideEffects`. Deleting the row here would skip the
+  // → `auditLog` → the owed fact. Deleting the row here would skip the
   // reactor bus AND the write floor. Replayed through `toolsRouter.delete`.
   //
   // IDENTITY: acts as the APPROVER — unlike `project/delete` / `skill/delete`,

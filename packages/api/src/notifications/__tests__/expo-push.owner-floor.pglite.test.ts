@@ -14,7 +14,7 @@
  *
  * Real: the `setStatusForUser` door, the (user_id, provider, external_id)
  * unique index, and side-effect emission. Tables are created from Drizzle
- * definitions. `emitSideEffects` is stubbed (fire-and-forget audit).
+ * definitions. the fan-out is stubbed (fire-and-forget audit).
  */
 
 import {

@@ -12,7 +12,7 @@
  * Tables are GENERATED from the Drizzle definitions (defaults included, enum
  * columns as text), so every column the doors write exists.
  *
- * Stubbed, and why: `emitSideEffects` — realtime/notification fan-out with its
+ * Stubbed, and why: the fan-out — realtime/notification fan-out with its
  * own suites (importOriginal + spread, never a total mock).
  *
  * NOT covered: the scan's cron/queue registration (queues-are-created tripwire)

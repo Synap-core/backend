@@ -13,7 +13,7 @@
  *    asserted.
  *  - `sendExpoPush` — a third-party HTTP hop; captured so "pushed / never
  *    pushed" is asserted.
- *  - `emitSideEffects` / `eventRepository.append` — fire-and-forget fan-out.
+ *  - the fan-out / `eventRepository.append` — fire-and-forget fan-out.
  *  - `isPodReadOnly` — every tRPC mutation's split-brain guard.
  */
 
