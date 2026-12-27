@@ -7,19 +7,17 @@
  *   1. Load subscription + source_config from DB.
  *   2. Resolve vault:// references in `config` with the owner's userId.
  *   3. Dispatch to the provider registered under `source_config.provider_type`.
- *   4. Persist the returned `nextToken` as the new cursor and update
+ *   4. Queue the returned items on `feed-source-items` (entity-extract-worker).
+ *   5. Then persist the returned `nextToken` as the new cursor and update
  *      `last_fetched_at` / `last_item_at`.
- *   5. Return the SourceItems to the caller (the feed-level classifier and
- *      publisher remain Agent 3's responsibility — this worker is a
- *      transport layer only).
  *
  * Failure handling:
  *   - Vault resolution errors → subscription.status = 'error', errorMessage
  *   - Provider fetch errors   → subscription.status = 'error', errorMessage
  *   - Success                 → status stays 'active', errorMessage cleared
- *
- * Side-effects queue (`feed-source-items`) is fire-and-forget: whichever
- * classifier/publisher Agent 3 wires up will subscribe to it.
+ *   - Items not queued, or the cursor not saved → the job throws and pg-boss
+ *     retries it. The cursor has not moved, so the fetch returns the same
+ *     items, and the consumer skips the URLs it has already handled.
  */
 
 import {
@@ -39,10 +37,7 @@ const logger = createLogger({ module: "feed-source-executor" });
 /** Queue name — register in workers/index.ts. */
 export const FEED_SOURCE_EXECUTE_QUEUE = "feed-source-execute";
 
-/**
- * Downstream queue receiving items for classification / publishing. Payload
- * shape is minimal; Agent 3 owns the consumer.
- */
+/** Downstream queue: items for classification and publishing (entity-extract-worker). */
 export const FEED_SOURCE_ITEMS_QUEUE = "feed-source-items";
 
 // ── Job payload ──────────────────────────────────────────────────────────────
@@ -126,6 +121,21 @@ function setByPath(
   }
 }
 
+/**
+ * The items as Postgres can store them: a NUL or half a surrogate pair is
+ * valid JSON that `jsonb` refuses, and one such character in one item would
+ * keep the whole batch from ever being queued. Escapes are read one at a time,
+ * so a literal backslash before "u0000" is left alone.
+ */
+function storableItems(items: SourceItem[]): unknown[] {
+  return JSON.parse(
+    JSON.stringify(items).replace(
+      /\\(u0000|ud[89a-f][0-9a-f]{2}|.)/g,
+      (escape, code: string) => (code.length === 5 ? "" : escape)
+    )
+  );
+}
+
 // ── Handler ──────────────────────────────────────────────────────────────────
 
 export async function handleFeedSourceExecute(job: {
@@ -188,6 +198,11 @@ export async function handleFeedSourceExecute(job: {
   // delivering a new row, so the key always comes from the ONE current reader.
   const isCpRelay = sourceConfig.providerType === "cp-relay";
   if (isCpRelay) delete merged.relayKey;
+  // The items worker's own progress: titles and URLs from outside, never
+  // source configuration, so never read for vault references.
+  delete merged.seenUrls;
+  delete merged.pendingHighlights;
+  delete merged.failedAttempts;
 
   let resolved: Record<string, unknown>;
   try {
@@ -352,6 +367,21 @@ export async function handleFeedSourceExecute(job: {
     return acc == null || it.publishedAt > acc ? it.publishedAt : acc;
   }, null);
 
+  // The items are queued BEFORE the cursor moves past them: a crash between
+  // the two fetches them again, never skips them.
+  if (items.length > 0) {
+    const jobId = await getBoss().send(FEED_SOURCE_ITEMS_QUEUE, {
+      subscriptionId,
+      feedId: subscription.feedId,
+      userId: subscription.userId,
+      workspaceId: subscription.workspaceId,
+      runId,
+      items: storableItems(items),
+    });
+    // pg-boss answers null, without throwing, when it inserted no job.
+    if (!jobId) throw new Error("feed items were not queued");
+  }
+
   await db
     .update(sourceSubscriptions)
     .set({
@@ -363,28 +393,6 @@ export async function handleFeedSourceExecute(job: {
       updatedAt: new Date(),
     })
     .where(eq(sourceSubscriptions.id, subscriptionId));
-
-  // Publish items to the downstream queue. Classification + message posting
-  // is Agent 3's surface — this worker only guarantees the items made it
-  // off the wire and into the pipeline.
-  if (items.length > 0) {
-    try {
-      const boss = getBoss();
-      await boss.send(FEED_SOURCE_ITEMS_QUEUE, {
-        subscriptionId,
-        feedId: subscription.feedId,
-        userId: subscription.userId,
-        workspaceId: subscription.workspaceId,
-        runId,
-        items,
-      });
-    } catch (err) {
-      logger.warn(
-        { err, subscriptionId },
-        "Failed to enqueue items (non-fatal — subscription cursor already advanced)"
-      );
-    }
-  }
 
   logger.info(
     {

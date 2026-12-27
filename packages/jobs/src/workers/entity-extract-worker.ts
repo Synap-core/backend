@@ -5,15 +5,20 @@
  * after fetching via any provider — CPRelay/web-scraper, RSS, etc.).
  *
  * Pipeline:
- *   1. Deduplicate by URL (track seen URLs in subscription.params.seenUrls).
+ *   1. Skip the URLs already handled (subscription.params.seenUrls).
  *   2. Call IS `/v1/tools/classify_feed_items` for relevance scoring + topic extraction.
  *   3. Filter items below the relevance threshold from the feed config.
  *   4. Create first-class Synap entities (bookmark) via EntityRepository.
  *   5. Post highlights to the user's proactive feed channel.
  *   6. Emit side-effects and events.
  *
+ * A crash at any point is safe to repeat: a URL is marked handled in the
+ * transaction that creates its entity, and its highlight waits in the same
+ * row until the digest that shows it commits. What did not finish fails the
+ * job, so pg-boss redelivers it (3 retries, events/boss.ts).
+ *
  * Queue name: "feed-source-items"
- * Registered by: feed-source-executor (send, fire-and-forget)
+ * Sent by: feed-source-executor, before it moves the subscription's cursor.
  */
 
 import { randomUUID } from "crypto";
@@ -83,68 +88,135 @@ interface ClassificationResult {
   summary?: string;
 }
 
-// ── Deduplication ────────────────────────────────────────────────────────────
+// ── Progress ─────────────────────────────────────────────────────────────────
+
+type Tx = Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
+
+interface Highlight {
+  title: string;
+  url: string;
+  summary?: string;
+  topics: string[];
+}
+
+/** What a subscription remembers between jobs, in its `params`. */
+interface FeedProgress {
+  /** URLs done with: created, filtered out, or given up on. */
+  seenUrls: string[];
+  /** Highlights whose entity is committed and that no digest has shown yet. */
+  pendingHighlights: Highlight[];
+  /** How many times each URL's entity could not be written. */
+  failedAttempts: Record<string, number>;
+}
 
 /**
- * Track seen URLs in the subscription's `params.seenUrls` JSONB field.
- * Returns items that haven't been seen, and stores their URLs.
+ * Tries before an item is given up on: one job's deliveries (pg-boss: the
+ * first, then 3 retries). A source lists the same item on every fetch, so an
+ * item that can never be written would otherwise come back for ever.
  */
-async function deduplicateItems(
+const MAX_ITEM_ATTEMPTS = 4;
+
+/** Another delivery handled this URL since this job read the seen list. */
+class ItemAlreadyHandledError extends Error {}
+
+const urlKey = (item: SourceItem): string => item.url.trim().toLowerCase();
+
+function readProgress(params: unknown): FeedProgress {
+  const p = (params ?? {}) as Partial<FeedProgress>;
+  return {
+    seenUrls: p.seenUrls ?? [],
+    pendingHighlights: p.pendingHighlights ?? [],
+    failedAttempts: p.failedAttempts ?? {},
+  };
+}
+
+/**
+ * Change a subscription's progress in `tx`, under its row lock: two deliveries
+ * of one item cannot both find it new. Only these keys of `params` are
+ * written, so a concurrent change to another key is kept.
+ */
+async function changeProgress<T>(
+  tx: Tx,
   subscriptionId: string,
-  items: SourceItem[]
-): Promise<SourceItem[]> {
-  const subscription = await db.query.sourceSubscriptions.findFirst({
-    where: eq(sourceSubscriptions.id, subscriptionId),
+  change: (progress: FeedProgress) => T | Promise<T>
+): Promise<T> {
+  const [row] = await tx
+    .select({ params: sourceSubscriptions.params })
+    .from(sourceSubscriptions)
+    .where(eq(sourceSubscriptions.id, subscriptionId))
+    .for("update");
+  if (!row) throw new Error("subscription not found");
+  const progress = readProgress(row.params);
+  const out = await change(progress);
+  const next: FeedProgress = {
+    ...progress,
+    seenUrls: progress.seenUrls.slice(-5000),
+  };
+  await tx
+    .update(sourceSubscriptions)
+    .set({
+      params: drizzleSql`COALESCE(${sourceSubscriptions.params}, '{}'::jsonb) || ${JSON.stringify(next)}::jsonb`,
+      updatedAt: new Date(),
+    })
+    .where(eq(sourceSubscriptions.id, subscriptionId));
+  return out;
+}
+
+/** The items not handled yet, one per URL. Marks nothing. */
+function unseenItems(params: unknown, items: SourceItem[]): SourceItem[] {
+  const seen = new Set(readProgress(params).seenUrls);
+  return items.filter((item) => {
+    const url = urlKey(item);
+    if (seen.has(url)) return false;
+    seen.add(url);
+    return true;
   });
-  if (!subscription) return [];
+}
 
-  const seenUrls = new Set<string>(
-    ((subscription.params as Record<string, unknown>)?.seenUrls as string[]) ??
-      []
-  );
-
-  const newItems: SourceItem[] = [];
-  for (const item of items) {
-    const url = item.url.trim().toLowerCase();
-    if (seenUrls.has(url)) {
-      logger.debug({ url: url.slice(0, 80) }, "Skipping duplicate URL");
-      continue;
+/**
+ * Take an item in the transaction that creates its entity: both commit or
+ * neither does. Its highlight is owed to the next digest.
+ */
+async function claimItem(
+  tx: Tx,
+  subscriptionId: string,
+  item: SourceItem,
+  classification: ClassificationResult | undefined
+): Promise<void> {
+  const url = urlKey(item);
+  await changeProgress(tx, subscriptionId, (progress) => {
+    if (progress.seenUrls.includes(url)) throw new ItemAlreadyHandledError(url);
+    progress.seenUrls.push(url);
+    delete progress.failedAttempts[url];
+    if (classification) {
+      progress.pendingHighlights.push({
+        title: item.title,
+        url: item.url,
+        summary: classification.summary,
+        topics: classification.topics.map((t) => t.name),
+      });
     }
-    newItems.push(item);
-    seenUrls.add(url);
-  }
+  });
+}
 
-  // Persist seen URLs if we added new ones.
-  // Use jsonb_set to update only the seenUrls key — avoids racing with
-  // setupFeed's concurrent update to derivedQueries.
-  if (newItems.length > 0) {
-    const capped = Array.from(seenUrls).slice(-5000);
-    try {
-      await db
-        .update(sourceSubscriptions)
-        .set({
-          params: drizzleSql`jsonb_set(COALESCE(params, '{}'), '{seenUrls}', ${JSON.stringify(capped)}::jsonb, true)`,
-          updatedAt: new Date(),
-        })
-        .where(eq(sourceSubscriptions.id, subscriptionId));
-    } catch (err) {
-      logger.warn(
-        { err: err instanceof Error ? err.message : "unknown" },
-        "Failed to persist seen URLs (non-fatal)"
-      );
-    }
-  }
-
-  logger.info(
-    {
-      total: items.length,
-      new: newItems.length,
-      deduped: items.length - newItems.length,
-    },
-    "Deduplication complete"
+/** Count an item's failed try; true = that was the last one, it is given up. */
+async function countFailedAttempt(
+  subscriptionId: string,
+  item: SourceItem
+): Promise<boolean> {
+  const url = urlKey(item);
+  return db.transaction((tx) =>
+    changeProgress(tx, subscriptionId, (progress) => {
+      const attempts = (progress.failedAttempts[url] ?? 0) + 1;
+      if (attempts < MAX_ITEM_ATTEMPTS) {
+        progress.failedAttempts[url] = attempts;
+        return false;
+      }
+      delete progress.failedAttempts[url];
+      progress.seenUrls.push(url);
+      return true;
+    })
   );
-
-  return newItems;
 }
 
 // ── IS Classification ────────────────────────────────────────────────────────
@@ -484,7 +556,10 @@ async function createEntityFromItem(
   if (item.excerpt) props.excerpt = item.excerpt;
   if (item.imageUrl) props.imageUrl = item.imageUrl;
   if (item.author) props.author = item.author;
-  if (item.publishedAt) props.publishedAt = item.publishedAt.toISOString();
+  // A date is an ISO string here: the job's payload went through JSON.
+  if (item.publishedAt) {
+    props.publishedAt = new Date(item.publishedAt).toISOString();
+  }
   if (classification?.summary) props.summary = classification.summary;
 
   // Extra body text from raw (if web-scraper upstream)
@@ -520,8 +595,8 @@ async function createEntityFromItem(
       provenance: { createdByKind: "system" },
       // Identity-signal dedup: reuse an existing entity when this item carries a
       // strong signal (author email, canonical website, …) that already resolves
-      // to one, instead of silently creating a duplicate. The per-subscription
-      // seenUrls check above still handles same-URL repeats within a feed.
+      // to one, instead of silently creating a duplicate. Same-URL repeats
+      // within a feed never reach here (claimItem).
       dedup: "identity-signal",
     }
   );
@@ -531,18 +606,19 @@ async function createEntityFromItem(
 
 // ── Proactive Feed Posting ───────────────────────────────────────────────────
 
-async function postToProactiveFeed(
+/**
+ * Post the highlights no digest has shown yet, a crashed job's included. The
+ * message and the emptied list commit together, so each is posted once.
+ */
+async function postPendingHighlights(
+  subscriptionId: string,
   userId: string,
-  _workspaceId: string | undefined,
-  highlightedItems: Array<{
-    title: string;
-    url: string;
-    summary?: string;
-    topics: string[];
-  }>,
   runId: string
-): Promise<string | undefined> {
-  if (highlightedItems.length === 0) return undefined;
+): Promise<void> {
+  const subscription = await db.query.sourceSubscriptions.findFirst({
+    where: eq(sourceSubscriptions.id, subscriptionId),
+  });
+  if (readProgress(subscription?.params).pendingHighlights.length === 0) return;
 
   // Resolve the user's feed channel through the canonical race-safe door — active
   // + oldest-wins, so a post-0182 'merged' duplicate is never targeted (a raw
@@ -551,7 +627,30 @@ async function postToProactiveFeed(
     db
   ).ensureProactiveFeedChannel(userId);
 
-  // Build markdown summary
+  const itemCount = await db.transaction((tx) =>
+    changeProgress(tx, subscriptionId, async (progress) => {
+      const highlights = progress.pendingHighlights;
+      if (highlights.length === 0) return 0;
+      await tx
+        .insert(messages)
+        .values(digestMessage(feedChannel.id, userId, highlights, runId));
+      progress.pendingHighlights = [];
+      return highlights.length;
+    })
+  );
+
+  logger.info(
+    { channelId: feedChannel.id, itemCount },
+    "Posted proactive feed digest"
+  );
+}
+
+function digestMessage(
+  channelId: string,
+  userId: string,
+  highlightedItems: Highlight[],
+  runId: string
+): typeof messages.$inferInsert {
   const lines = [`## New Items Discovered (${highlightedItems.length})`];
   lines.push("");
   for (const item of highlightedItems.slice(0, 10)) {
@@ -595,8 +694,8 @@ async function postToProactiveFeed(
     };
   }
 
-  await db.insert(messages).values({
-    channelId: feedChannel.id,
+  return {
+    channelId,
     userId,
     role: MessageRole.SYSTEM,
     authorType: MessageAuthorType.BOT,
@@ -604,14 +703,7 @@ async function postToProactiveFeed(
     hash,
     previousHash: "",
     metadata: metadata as unknown as null,
-  });
-
-  logger.info(
-    { channelId: feedChannel.id, itemCount: highlightedItems.length },
-    "Posted proactive feed digest"
-  );
-
-  return feedChannel.id;
+  };
 }
 
 // ── Main Handler ─────────────────────────────────────────────────────────────
@@ -662,10 +754,12 @@ export async function handleEntityExtract(job: {
     const configId = subscription.sourceConfigId;
 
     // 3. Deduplicate
-    const deduped = await deduplicateItems(subscriptionId, items);
+    const deduped = unseenItems(subscription.params, items);
     result.itemsDeduped = items.length - deduped.length;
 
     if (deduped.length === 0) {
+      // An earlier delivery may have died after the entities, before the digest.
+      await postPendingHighlights(subscriptionId, userId, jobRunId);
       logger.info(
         { subscriptionId, runId: jobRunId },
         "All items deduplicated — nothing to process"
@@ -717,38 +811,38 @@ export async function handleEntityExtract(job: {
       }
     }
 
+    const kept = new Set(filteredItems.map(({ item }) => item));
+    const dropped = deduped.filter((item) => !kept.has(item)).map(urlKey);
+    if (dropped.length > 0) {
+      await db.transaction((tx) =>
+        changeProgress(tx, subscriptionId, (progress) => {
+          progress.seenUrls.push(...dropped);
+        })
+      );
+    }
+
     // 6. Create entities
-    const highlighted: Array<{
-      title: string;
-      url: string;
-      summary?: string;
-      topics: string[];
-    }> = [];
+    /** What this delivery could not finish: it fails the job, to be retried. */
+    const unfinished: unknown[] = [];
 
     for (const { item, classification } of filteredItems) {
       try {
-        const entityId = await createEntityFromItem(
-          item,
-          feedConfig.feedType,
-          userId,
-          workspaceId,
-          classification,
-          configId,
-          database,
-          eventRepo,
-          feedConfig.targetProfileSlug,
-          feedConfig.urlAsWebsite
-        );
+        const entityId = await database.transaction(async (tx) => {
+          await claimItem(tx, subscriptionId, item, classification);
+          return createEntityFromItem(
+            item,
+            feedConfig.feedType,
+            userId,
+            workspaceId,
+            classification,
+            configId,
+            tx as unknown as typeof database,
+            eventRepo,
+            feedConfig.targetProfileSlug,
+            feedConfig.urlAsWebsite
+          );
+        });
         result.itemsCreated++;
-
-        if (classification) {
-          highlighted.push({
-            title: item.title,
-            url: item.url,
-            summary: classification.summary,
-            topics: classification.topics.map((t) => t.name),
-          });
-        }
 
         // Emit per-entity automation trigger event (non-fatal)
         try {
@@ -785,21 +879,32 @@ export async function handleEntityExtract(job: {
           "Entity created from feed item"
         );
       } catch (err) {
-        const errorMsg = err instanceof Error ? err.message : String(err);
+        if (err instanceof ItemAlreadyHandledError) {
+          result.itemsDeduped++;
+          continue;
+        }
+        const gaveUp = await countFailedAttempt(subscriptionId, item);
+        if (!gaveUp) unfinished.push(err);
         logger.error(
-          { err: errorMsg, url: item.url.slice(0, 80) },
-          "Failed to create entity from item (non-fatal — continue)"
+          {
+            err: err instanceof Error ? err.message : String(err),
+            url: item.url.slice(0, 80),
+          },
+          gaveUp
+            ? "Feed item given up on: its entity could not be created"
+            : "Failed to create entity from item (the job retries it)"
         );
       }
     }
 
     // 7. Post to proactive feed (highlights only)
     try {
-      await postToProactiveFeed(userId, undefined, highlighted, jobRunId);
+      await postPendingHighlights(subscriptionId, userId, jobRunId);
     } catch (err) {
+      unfinished.push(err);
       logger.warn(
         { err: err instanceof Error ? err.message : "unknown" },
-        "Proactive feed post failed (non-fatal)"
+        "Proactive feed post failed (the job retries it)"
       );
     }
 
@@ -867,14 +972,22 @@ export async function handleEntityExtract(job: {
       },
       "Entity extract complete"
     );
+
+    if (unfinished.length > 0) {
+      throw new Error(`${unfinished.length} feed step(s) did not finish`, {
+        cause: unfinished[0],
+      });
+    }
   } catch (err) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
     logger.error(
-      { err: errorMsg, subscriptionId, feedId },
-      "Entity extract failed catastrophically"
+      {
+        err: err instanceof Error ? err.message : String(err),
+        subscriptionId,
+        feedId,
+      },
+      "Entity extract failed (pg-boss retries the job)"
     );
-    result.ok = false;
-    result.error = errorMsg;
+    throw err;
   }
 
   return result;

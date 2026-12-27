@@ -40,11 +40,16 @@ provider is a new `ISourceProvider` registered in `src/index.ts`.
    enqueues `feed-source-execute` for each active subscription whose last fetch
    is older than its poll cadence.
 2. `feed-source-executor` loads the subscription and its config, resolves
-   `vault://` references as the owner, calls the provider, saves the returned
-   cursor and timestamps, and marks the subscription `error` with a message on
-   failure (vault or provider).
-3. The items go to the `feed-source-items` queue, consumed by the
-   entity-extract worker.
+   `vault://` references as the owner, calls the provider, queues the items on
+   `feed-source-items`, then saves the returned cursor and timestamps. A crash
+   between the two fetches the same items again. It marks the subscription
+   `error` with a message on failure (vault or provider).
+3. `entity-extract-worker` consumes them. It marks a URL handled
+   (`params.seenUrls`) in the transaction that creates its entity, and keeps
+   its highlight (`params.pendingHighlights`) until the digest that shows it
+   commits. A job that could not finish fails and is retried; an item whose
+   entity cannot be created is given up on after 4 tries
+   (`params.failedAttempts`), without holding back the others.
 
 ## API
 
