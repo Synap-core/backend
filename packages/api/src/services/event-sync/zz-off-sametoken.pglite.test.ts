@@ -721,6 +721,7 @@ describe("a song that left the playlist is marked, never deleted, and only when 
   it("a change token that moves before the proof marks nothing", async () => {
     first();
     await run();
+    await run(); // s1 is read and proven: nothing of it is pending
     serve("s2", [song("A"), song("C")]);
     await run(); // read at s2, proof pending
     serve("s3", [song("A"), song("C")]); // the playlist changed again
@@ -803,21 +804,27 @@ describe("a song that left the playlist is marked, never deleted, and only when 
       { id: "P2", name: "Two", snapshot: "b" },
     ];
     h.members = {
-      P1: { items: [song("A"), song("B"), song("C"), song("D")] },
-      P2: { items: [song("E")] },
+      P1: { items: [song("E")] },
+      P2: { items: [song("A"), song("B"), song("C"), song("D")] },
     };
     let failures = 1;
     h.failMembers = (p) =>
-      p.id === "P1" && Number(p.offset) === PAGE && failures-- > 0
+      p.id === "P2" && Number(p.offset) === PAGE && failures-- > 0
         ? { message: "slow down", errorClass: "rate_limited" }
         : null;
-    await run(); // P1 stopped at its second page; P2 never reached
+    await run(); // P1 is finished, P2 stopped at its second page
+    // P1, first in the listing, changes; P3 is new and listed last.
+    h.playlists = [
+      { id: "P1", name: "One", snapshot: "a2" },
+      { id: "P2", name: "Two", snapshot: "b" },
+      { id: "P3", name: "Three", snapshot: "c" },
+    ];
+    h.members.P3 = { items: [song("F")] };
     h.calls = [];
     await run();
-    // The read in progress resumes first, then the never read parent.
     expect(
       memberCalls().map((c) => `${c.params.id}:${c.params.offset}`)
-    ).toEqual([`P1:${PAGE}`, "P2:0"]);
+    ).toEqual([`P2:${PAGE}`, "P3:0", "P1:0"]);
   });
 
   it("a song that comes back is shown again", async () => {
