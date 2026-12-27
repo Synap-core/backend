@@ -21,7 +21,7 @@
  */
 
 import { drizzleSql, getDb, listableEntityWhere } from "@synap/database";
-import { relations } from "@synap/database/schema";
+import { liveRelationWhere, relations } from "@synap/database/schema";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import { entityLensWhere } from "../../access/entity-read-floor.js";
 import { rowsOf } from "../../utils/execute-rows.js";
@@ -72,6 +72,7 @@ export async function readMembers(input: {
     await database.execute(drizzleSql`
       SELECT DISTINCT relations.type AS type FROM relations
        WHERE ${ofParent}
+         AND ${liveRelationWhere()}
          AND ${stampsOf} <> '{}'::jsonb
          AND ${relationFloor}
        ORDER BY relations.type`)
@@ -97,6 +98,7 @@ export async function readMembers(input: {
            ORDER BY s.key LIMIT 1
         ) AS live ON true
        WHERE ${ofParent}
+         AND ${liveRelationWhere()}
          AND relations.type IN (${typeList})
          AND entities.deleted_at IS NULL
          AND ${relationFloor}

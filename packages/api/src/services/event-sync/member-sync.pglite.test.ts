@@ -878,6 +878,32 @@ describe("links nobody here made, and links two connections share, survive", () 
     expect(await stampOf("Song B")).toBeUndefined();
   });
 
+  it("a link ended in the pod stays ended: not listed, not stamped, not made again, and the rest go on", async () => {
+    serve("s1", [song("A"), song("B")]);
+    await run();
+    const a = await songId("Song A");
+    await q(
+      `update relations set state = 'voided' where type = $1 and target_entity_id = $2`,
+      [LINK, a]
+    );
+    const before = await stampOf("Song A");
+    expect((await listing()).rows).toEqual(["Song B@1"]);
+
+    serve("s2", [song("A"), song("B"), song("C")]);
+    const { parent } = await run();
+    expect(parent.members?.error ?? null).toBeNull();
+    const read = await listing();
+    expect(read.rows).toEqual(["Song B@1", "Song C@2"]);
+    expect(read.total).toBe(2);
+    expect(await stampOf("Song A")).toEqual(before);
+    expect(
+      await q(
+        `select state from relations where type = $1 and target_entity_id = $2`,
+        [LINK, a]
+      )
+    ).toEqual([{ state: "voided" }]);
+  });
+
   it("a link two connections share is hidden only when both say gone, each with its own stamp", async () => {
     serve("s1", [song("A"), song("B")]);
     await run(CONN_A);

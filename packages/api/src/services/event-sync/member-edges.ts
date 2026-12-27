@@ -24,12 +24,16 @@
  * Rules this file keeps (each has a test that fails without it):
  *   - an edge is never deleted, and no edge a person made is touched: a stamp
  *     is added beside it, and its removal leaves the edge as it was;
+ *   - a link that was ENDED in the pod (released or voided) stays ended: it
+ *     still holds the pair's one row, so it is left as it is and never made
+ *     again;
  *   - a page written twice changes nothing (positions of one generation are a
  *     set);
  *   - two connections on one edge keep their own stamps and never read each
  *     other's;
- *   - a write costs one read and one update per PAGE (rows created apart: a
- *     new edge is a new row with its fact), never a query per member;
+ *   - a write costs one read and one update per PAGE, and one more read when
+ *     something looks new (rows created apart: a new edge is a new row with its
+ *     fact), never a query per member;
  *   - a new edge goes through `createEdge` (the runner's edge writer: its fact
  *     is owed, notices held), never a raw insert here.
  *
@@ -45,8 +49,10 @@ import {
   inArray,
   isNull,
   isUniqueViolation,
+  not,
+  type SQL,
 } from "@synap/database";
-import { relations } from "@synap/database/schema";
+import { liveRelationWhere, relations } from "@synap/database/schema";
 import { rowsOf } from "../../utils/execute-rows.js";
 
 /** The key under `relations.metadata` that holds the stamps. */
@@ -163,7 +169,7 @@ export interface MemberPageResult {
   created: number;
   /** Existing edges whose stamp this page wrote. */
   stamped: number;
-  /** Existing edges that already carried exactly this stamp. */
+  /** Existing edges left as they are: the stamp was already this one, or the link was ended in the pod. */
   unchanged: number;
   /** Members the rule did not let this connection write (nothing was written for them). */
   held: number;
@@ -182,7 +188,7 @@ function mergedMembers(members: readonly PageMember[]): PageMember[] {
 }
 
 /**
- * Write one page of a parent's members: ONE read of the edges that exist, ONE
+ * Write one page of a parent's members: ONE read of the live edges, ONE
  * update for the stamps of those, and a new edge for each that does not.
  */
 export async function writeMemberPage(
@@ -201,6 +207,16 @@ export async function writeMemberPage(
   const database = await getDb();
   const scope = edgeScope(input.workspaceId, input.owner);
 
+  const edgesTo = (ids: string[], state: SQL) =>
+    and(
+      eq(relations.sourceKind, "entity"),
+      eq(relations.targetKind, "entity"),
+      eq(relations.sourceEntityId, input.parentId),
+      eq(relations.type, input.type),
+      inArray(relations.targetEntityId, ids),
+      scope,
+      state
+    );
   const existing = async (ids: string[]) =>
     database
       .select({
@@ -209,16 +225,7 @@ export async function writeMemberPage(
         metadata: relations.metadata,
       })
       .from(relations)
-      .where(
-        and(
-          eq(relations.sourceKind, "entity"),
-          eq(relations.targetKind, "entity"),
-          eq(relations.sourceEntityId, input.parentId),
-          eq(relations.type, input.type),
-          inArray(relations.targetEntityId, ids),
-          scope
-        )
-      );
+      .where(edgesTo(ids, liveRelationWhere()));
 
   const byTarget = new Map<string, { id: string; metadata: unknown }>();
   for (const row of await existing(members.map((m) => m.entityId))) {
@@ -226,7 +233,7 @@ export async function writeMemberPage(
   }
 
   const toStamp: Array<{ id: string; stamp: MemberStamp }> = [];
-  const toCreate: PageMember[] = [];
+  const unlinked: PageMember[] = [];
   const stampOf = (m: PageMember, metadata: unknown, made: boolean) =>
     nextStamp(
       readStamp(metadata, input.connectionId),
@@ -237,7 +244,7 @@ export async function writeMemberPage(
   for (const m of members) {
     const edge = byTarget.get(m.entityId);
     if (!edge) {
-      toCreate.push(m);
+      unlinked.push(m);
       continue;
     }
     const next = stampOf(m, edge.metadata, false);
@@ -256,6 +263,25 @@ export async function writeMemberPage(
       result.held += toStamp.length;
     }
   }
+
+  // Only when something looks new: a pair whose link was ended keeps its row.
+  const ended = new Set(
+    unlinked.length === 0
+      ? []
+      : (
+          await database
+            .select({ target: relations.targetEntityId })
+            .from(relations)
+            .where(
+              edgesTo(
+                unlinked.map((m) => m.entityId),
+                not(liveRelationWhere())
+              )
+            )
+        ).map((row) => row.target)
+  );
+  const toCreate = unlinked.filter((m) => !ended.has(m.entityId));
+  result.unchanged += unlinked.length - toCreate.length;
 
   if (toCreate.length > 0) {
     if (!(await input.may.create())) {
@@ -348,6 +374,7 @@ export async function markMembersGone(input: {
          AND relations.source_entity_id = ${input.parentId}::uuid
          AND relations.type = ${input.type}
          AND ${scope}
+         AND ${liveRelationWhere()}
          AND ${stampPath} IS NOT NULL
          AND (${stampPath} ->> 'gen')::bigint <> ${input.gen}
          AND COALESCE(${stampPath} ->> 'gone', 'false') <> 'true'
