@@ -191,7 +191,7 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // reads `workspaces.overview`, floored on the caller (`userVisibleWhere`
   // spaces, entities they may read, projects they may see), never the pod
   // admin's `adminOverview`. A member's card opens `/open/workspace/<id>`
-  // (the space's map, user-floored), and create / archive / delete are not
+  // (the space's Home, its map a tab away, user-floored), and create / archive / delete are not
   // drawn for them (each is re-checked server-side anyway). No reach.
   "/workspaces",
   // Projects, as a member's grid: `projects.cards`, floored like

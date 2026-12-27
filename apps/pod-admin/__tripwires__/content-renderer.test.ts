@@ -694,6 +694,8 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "channel-view.tsx"),
         // (`entity-view.tsx` is a first-order site now: it places the page
         // cell itself, frame contract 37.)
+        // A member's space page: its Home and its map tab, as a project's
+        // (`map-view.test.tsx`).
         join("app", "open", "_views", "map-view.tsx"),
         // A project's hosted page (lane G2): its Home (`ScopeHome`) and its
         // map tab (`SpaceMap`), one frame each, only the open tab mounted

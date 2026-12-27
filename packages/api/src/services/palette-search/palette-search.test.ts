@@ -75,6 +75,7 @@ function deps(over: Partial<PaletteDeps> = {}) {
         result: { skills: { matches: [] }, sessions: { matches: [] } },
       } as never;
     },
+    spaces: async () => [],
     floor: async (_p, hits) => {
       calls.floor.push(hits);
       return hits;
@@ -888,5 +889,104 @@ describe("bigger objects first", () => {
       d
     );
     expect(a.rows.map((r) => r.id)).toEqual(["p1", "g1"]);
+  });
+});
+
+describe("spaces by name", () => {
+  const OTHER = "22222222-2222-4222-8222-222222222222";
+  const two: PaletteDeps["spaces"] = async () => [
+    { id: SPACE, name: "Acme desk", purpose: "Run the desk." },
+    { id: OTHER, name: "Acme studio", purpose: "Make zebras." },
+  ];
+  const everywhere = { ...space, everySpace: true } as const;
+  const projectAndGoal = async () =>
+    ({
+      ok: true,
+      result: Object.fromEntries(
+        (["projects", "goals"] as const).map((c) => [
+          c,
+          {
+            matches: [
+              {
+                id: c,
+                kind: c === "projects" ? "project" : "goal",
+                title: "Acme",
+                workspaceId: SPACE,
+                why: null,
+                confidence: 1,
+                termCoverage: { hit: 1, of: 1 },
+              },
+            ],
+          },
+        ])
+      ),
+    }) as never;
+
+  it("ranks project, space, goal, record, and says the space's purpose", async () => {
+    const { d } = deps({
+      spaces: two,
+      find: projectAndGoal,
+      index: async () => ({
+        results: [hit("rec", "entities", "Acme")],
+        found: 1,
+        searchTimeMs: 1,
+      }),
+    });
+    const a = await paletteSearch(P, { query: "acme", scope: everywhere }, d);
+    expect(a.rows.map((r) => r.kind)).toEqual([
+      "project",
+      "space",
+      "space",
+      "goal",
+      "entity",
+    ]);
+    expect(a.rows.find((r) => r.id === OTHER)).toMatchObject({
+      title: "Acme studio",
+      snippet: "Make zebras.",
+      workspaceId: OTHER,
+    });
+  });
+
+  it("matches the name only, never the purpose line", async () => {
+    const { d } = deps({ spaces: two });
+    const a = await paletteSearch(P, { query: "zebras", scope: everywhere }, d);
+    expect(a.rows).toEqual([]);
+  });
+
+  it("in a space names that space alone, unless every space is asked", async () => {
+    const own = await paletteSearch(
+      P,
+      { query: "acme", scope: space },
+      deps({ spaces: two }).d
+    );
+    expect(own.rows.map((r) => r.id)).toEqual([SPACE]);
+    const all = await paletteSearch(
+      P,
+      { query: "acme", scope: everywhere },
+      deps({ spaces: two }).d
+    );
+    expect(all.rows.map((r) => r.id).sort()).toEqual([SPACE, OTHER].sort());
+  });
+
+  it("a failed space read is partial, other rows kept, nothing claimed empty", async () => {
+    const failing: PaletteDeps["spaces"] = async () => {
+      throw new Error("spaces down");
+    };
+    const a = await paletteSearch(
+      P,
+      { query: "acme", scope: everywhere },
+      deps({ spaces: failing, find: projectAndGoal }).d
+    );
+    expect(a.sources.find((s) => s.source === "find")).toMatchObject({
+      state: "partial",
+      error: "spaces down",
+    });
+    expect(a.rows.map((r) => r.kind)).toEqual(["project", "goal"]);
+    const none = await paletteSearch(
+      P,
+      { query: "acme", scope: everywhere },
+      deps({ spaces: failing }).d
+    );
+    expect(none.nothingMatched).toBe(false);
   });
 });

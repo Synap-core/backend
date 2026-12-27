@@ -1730,6 +1730,14 @@ export async function frameRead(
       ...(op === "data.spaces" && !surface.workspaceId
         ? await callerSpacesOf(principal)
         : {}),
+      // In a space, ⌘K also names the other spaces: the command bar's alone,
+      // so no other block learns them.
+      ...(op === "palette.search" &&
+      input.surface.kind === "cell" &&
+      surface.workspaceId &&
+      (await isCommandBarCell(input.surface.typeKey, surface.cellRow ?? null))
+        ? { commandBar: true }
+        : {}),
     }
   );
 }
