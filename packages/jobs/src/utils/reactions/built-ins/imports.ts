@@ -40,4 +40,23 @@ export const IMPORTS_REACTIONS: readonly BuiltInReaction<"imports">[] = [
     area: "imports",
     enabled: true,
   },
+  {
+    // The approval is the consent, so nothing at the approving door needs to
+    // know about syncing. Only `approved`: an import that applied by itself
+    // was not a person's yes.
+    id: "builtin:approved-import-keeps-syncing",
+    title: "A connection you chose to keep in sync goes on without asking",
+    when: { subjectType: "proposal", to: ["approved"] },
+    via: { link: "subject" },
+    do: { effect: "keep_connection_syncing" },
+    order: 121,
+    // It earns one rule per connection, so it cannot loop.
+    ...HEARS_EVERY_FACT,
+    alwaysOn: {
+      why: "Without it a connection you chose to keep in sync asks again at every sync.",
+    },
+    source: "built_in",
+    area: "imports",
+    enabled: true,
+  },
 ];

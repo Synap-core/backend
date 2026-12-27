@@ -266,10 +266,6 @@ import {
   NEEDS_YOU_PROJECTION_QUEUE,
 } from "./needs-you-projection.js";
 import {
-  handleConnectionSyncApproval,
-  CONNECTION_SYNC_APPROVAL_QUEUE,
-} from "./connection-sync-approval.js";
-import {
   handleInteractionNote,
   handleInteractionSweep,
   INTERACTION_NOTE_QUEUE,
@@ -509,7 +505,6 @@ const ALL_QUEUES = [
   SESSION_RECAP_QUEUE,
   // Needs-you projection (on-demand, by its reactor; runner slot, IoC).
   NEEDS_YOU_PROJECTION_QUEUE,
-  CONNECTION_SYNC_APPROVAL_QUEUE,
   // When we last spoke to someone: on demand (reactor) + the daily sweep.
   INTERACTION_NOTE_QUEUE,
   INTERACTION_SWEEP_QUEUE,
@@ -591,6 +586,9 @@ const RETIRED_QUEUES: string[] = [
   // (`earnedStreak`, read by `governanceRules.nextRungs`), granted through
   // `fileRuleGrant`.
   "governance.lane-scan",
+  // Removed 2026-12-27: the built-in rule
+  // `builtin:approved-import-keeps-syncing` mints the rule in its own job.
+  "connection-sync-approval",
 ];
 
 /**
@@ -1384,14 +1382,6 @@ export async function registerAllWorkers(): Promise<void> {
     handleNeedsYouProjection(job)
   );
   logger.info("Registered worker: needs-you-projection");
-
-  // Connection sync approval (on-demand) — enqueued by the reactor for every
-  // proposal.approved; mints a connection's auto rule when its sync import is
-  // approved with "keep syncing" on. Idempotent.
-  await boss.work(CONNECTION_SYNC_APPROVAL_QUEUE, async ([job]: any[]) =>
-    handleConnectionSyncApproval(job)
-  );
-  logger.info("Registered worker: connection-sync-approval");
 
   // When we last spoke to someone (CRM recall C-W2): the reactor's on-demand
   // job (an interaction edge, a touch sent) + the daily past-meeting sweep.

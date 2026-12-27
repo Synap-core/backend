@@ -334,6 +334,12 @@ export type ReactionDo =
    * close door and the run's stage door.
    */
   | { effect: "close_declined_import_run" }
+  /**
+   * An approved import of a connection whose owner chose to keep it syncing:
+   * its next syncs apply by themselves (api
+   * `keep-connection-syncing-effect.ts`). An act: it earns one standing rule.
+   */
+  | { effect: "keep_connection_syncing" }
   // ── Notices and access: a push, a lift, a telling, a re-check. All ACTS.
   /** Push the hand-over an agent owed the person (`needs_you_raised` fact). */
   | { effect: "push_needs_you" }

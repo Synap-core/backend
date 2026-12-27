@@ -107,6 +107,8 @@ const DOORS = [
   // A declined import run: its close through the close door
   // (`completeFocusSession` → `setSessionStatus`).
   "closeDeclinedImportRun",
+  // A connection kept in sync: the mint of its one standing rule.
+  "applyConnectionSyncApprovalForProposal",
   // ── The notice and access acts ──
   // The needs-you push: the producer, then THE notification door.
   "pushNeedsYouRaised",

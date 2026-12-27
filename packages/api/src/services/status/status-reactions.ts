@@ -85,6 +85,8 @@ const EFFECT_TARGET: Record<
   settle_proposal: null,
   retire_moot: null,
   close_declined_import_run: null,
+  // A connection's standing rule; no status.
+  keep_connection_syncing: null,
   // A push, a lift, a telling, a re-check. None moves the
   // subject through its status door.
   push_needs_you: null,

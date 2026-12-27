@@ -252,6 +252,11 @@ describe("the built-in rules", () => {
         "An import with no proposal left to decide closes",
         120,
       ],
+      [
+        "builtin:approved-import-keeps-syncing",
+        "A connection you chose to keep in sync goes on without asking",
+        121,
+      ],
     ]);
   });
 
@@ -534,6 +539,7 @@ describe("the one list", () => {
       MOOT_PROPOSALS_REACTION_ID,
       MOOT_SLOT_PROPOSALS_REACTION_ID,
       DECLINED_IMPORT_RUN_REACTION_ID,
+      "builtin:approved-import-keeps-syncing",
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -602,6 +608,7 @@ describe("the one list", () => {
       MOOT_PROPOSALS_REACTION_ID,
       MOOT_SLOT_PROPOSALS_REACTION_ID,
       DECLINED_IMPORT_RUN_REACTION_ID,
+      "builtin:approved-import-keeps-syncing",
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
@@ -844,6 +851,7 @@ describe("the guards", () => {
     "builtin:ended-goal-tells-waiting",
     "builtin:pod-wide-proposal-told",
     "builtin:ended-event-gets-its-recap",
+    "builtin:approved-import-keeps-syncing",
   ])("%s still applies at and past the cap", (id) => {
     const rule = BUILT_IN_REACTIONS.find((r) => r.id === id)!;
     const act: PlannedWrite = { ...write("e1", "x"), kind: "act" };
@@ -904,6 +912,7 @@ describe("the guards", () => {
       MOOT_PROPOSALS_REACTION_ID,
       MOOT_SLOT_PROPOSALS_REACTION_ID,
       DECLINED_IMPORT_RUN_REACTION_ID,
+      "builtin:approved-import-keeps-syncing",
     ]);
     const other = rule("other", { chains: true });
     const atCap = decideReactionWrites({

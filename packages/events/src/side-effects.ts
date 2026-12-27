@@ -326,40 +326,6 @@ const hydrationSummaryReactor: Reactor = {
   },
 };
 
-// 8. Connection sync approval — approving a connection's
-// first `import.graph` with "keep syncing" on mints the connection's `auto`
-// governance rule. Hangs off the proposal's TRANSITION into `approved` (the
-// proposal door owes one per move, a pod-wide proposal's too), so no approval
-// door needs to know about sync, and a re-stamp owes nothing. The old
-// `proposal.approved` event the review door still sends is for rules and
-// webhooks; this reactor does not read it, so an approval reaches it once.
-// The payload carries no proposal type, so every approval enqueues; the
-// worker loads the row and no-ops for anything that is not a connection sync.
-// Idempotent (`ensureConnectionAutoRule`), so a redelivered job cannot mint a
-// second rule. One job per approval: the key names it, and on this
-// standard-policy queue only `singletonSeconds` makes a key unique (pg-boss
-// 10.4.2 `job_i4`); an hour, as the other fact-keyed sends.
-/** One `connection-sync-approval` job per approval per hour. */
-const CONNECTION_SYNC_APPROVAL_DEDUP_SECONDS = 3600;
-
-const connectionSyncApprovalReactor: Reactor = {
-  id: "connection-sync-approval",
-  match: (payload) =>
-    payload.subjectType === "proposal" &&
-    payload.action === "transition" &&
-    payload.data?.to === "approved",
-  async handler(payload, { boss }) {
-    await boss.send(
-      "connection-sync-approval",
-      { proposalId: payload.subjectId, userId: payload.userId },
-      {
-        singletonKey: `connection-sync-approval:${payload.subjectId}`,
-        singletonSeconds: CONNECTION_SYNC_APPROVAL_DEDUP_SECONDS,
-      }
-    );
-  },
-};
-
 // 9. Document passages (recall plan A-W2): a document's create or update
 // rebuilds its recall passages, once the burst of saves is over. Skipped
 // where vector search is off, like the entity embedding.
@@ -451,7 +417,6 @@ registerReactor(webhookDeliveryReactor);
 registerReactor(crossThreadNotifyReactor);
 registerReactor(automationTriggerMatchReactor);
 registerReactor(hydrationSummaryReactor);
-registerReactor(connectionSyncApprovalReactor);
 registerReactor(documentPassagesReactor);
 registerReactor(interactionNoteReactor);
 

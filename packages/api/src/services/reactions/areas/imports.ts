@@ -4,9 +4,12 @@
  */
 import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import { closeDeclinedImportRunEffect } from "../close-declined-import-run-effect.js";
+import { keepConnectionSyncingReactionEffect } from "../keep-connection-syncing-effect.js";
 
 export const IMPORTS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   // An import run whose every proposal was declined closes, or commits when
   // another was applied.
   closeDeclinedImportRunEffect,
+  // A connection's import approved with "keep syncing" on earns its rule.
+  keepConnectionSyncingReactionEffect,
 ];
