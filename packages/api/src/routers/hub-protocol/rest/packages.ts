@@ -514,6 +514,14 @@ export const PackageApplySchema = z.object({
   // each to the space's brief. Undeclared, zod STRIPS them and a Hub install
   // never links a skill — the same failure `rules` had. Untrusted on purpose.
   skills: z.array(z.unknown()).optional(),
+  // Personalities a template brings (package `personalities[]`). Carried so a
+  // marketplace install sees them (it parses its body through this schema);
+  // written ONLY by that install, under a person's click or approval
+  // (`services/personalities/personalities.ts`, founder 26 Dec 2026, option
+  // A; tripwire `personality-writes-person-only`). This
+  // door's layer 2 never writes one. Untrusted on purpose:
+  // `readPackagePersonalities` is the one parser.
+  personalities: z.array(z.unknown()).optional(),
   // Template-composition dependencies — resolved BEFORE the workspace step.
   // Mirrors TemplateDependency in @synap-core/workspace-templates verbatim.
   dependencies: z
