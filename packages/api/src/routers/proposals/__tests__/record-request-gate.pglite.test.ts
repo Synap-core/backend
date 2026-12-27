@@ -1083,19 +1083,9 @@ describe("the record's owner, with no seat in the request's space", () => {
       expect(row.viewerCanReview, kind).toBe(false);
       const seen = {
         list: row,
-        // The page asks for a seat in the request's space, which they do not
-        // hold: it is refused, and the refusal names nothing.
-        page: await as(KEEPER)
-          .get({ proposalId: id })
-          .then(
-            () => {
-              throw new Error(`${kind}: the page opened`);
-            },
-            (err: { code?: string; message?: string }) => {
-              expect(err.code, kind).toBe("FORBIDDEN");
-              return err.message;
-            }
-          ),
+        // Their own agent asked: its page opens to them as the list does,
+        // with what they may not read left out.
+        page: await as(KEEPER).get({ proposalId: id }),
         groups: await as(KEEPER).groups({ status: "pending" } as never),
         short: await leaveUnreadableRequestsUnnamed(
           [
