@@ -58,7 +58,13 @@ import {
 } from "../utils/cors-cache.js";
 import { getTrustedIssuerSeedHealth } from "../utils/startup-health.js";
 import { disconnectAllUserConnections } from "../services/capabilities/capability-nango-sync.js";
+import { revokePageSharesOf } from "../services/sharing/page-share-rows.js";
 import { kratosAdmin } from "@synap/auth";
+import {
+  accountsAbove,
+  assertAccountNotAbove,
+  podAdminRolesOf,
+} from "../utils/workspace-role.js";
 import {
   agentAddsOf,
   closeOpenAgentAdds,
@@ -1125,8 +1131,11 @@ export const systemRouter = router({
         userId: z.string().uuid().optional(),
       })
     )
-    .mutation(async ({ input }) => {
-      const targets =
+    .mutation(async ({ ctx, input }) => {
+      if (input.mode === "single" && input.userId) {
+        await assertAccountNotAbove(ctx.userId, input.userId);
+      }
+      const found =
         input.mode === "all_humans"
           ? await db.query.users.findMany({
               where: eq(users.userType, "human"),
@@ -1138,6 +1147,18 @@ export const systemRouter = router({
                 columns: { id: true, email: true, name: true },
               })
             : [];
+      // All humans: never the accounts of people who outrank the caller.
+      const above =
+        input.mode === "all_humans"
+          ? new Set(
+              accountsAbove(
+                await podAdminRolesOf(),
+                ctx.userId,
+                found.map((u) => u.id)
+              )
+            )
+          : new Set<string>();
+      const targets = found.filter((u) => !above.has(u.id));
 
       if (targets.length === 0) {
         throw new TRPCError({
@@ -1839,6 +1860,7 @@ export const systemRouter = router({
       if (!target) {
         throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
       }
+      await assertAccountNotAbove(ctx.userId, input.userId);
 
       // Last-pod-admin guard. We only run this check when the target is
       // currently a pod admin themselves — deleting a non-admin can never
@@ -1869,6 +1891,9 @@ export const systemRouter = router({
           cause: err,
         });
       }
+
+      // The pages sent to them by name, while their address is still known.
+      await revokePageSharesOf(input.userId, ctx.userId);
 
       // All cascades + the user delete in one transaction so a partial failure
       // doesn't leave orphaned rows pointing at a deleted user id.

@@ -69,6 +69,7 @@ describe("proxy matcher literal ↔ route-policy", () => {
 
 describe("isSelfService (moved verbatim from proxy.ts)", () => {
   it.each([
+    "/shared/6f1c2a3b-0000-4000-8000-000000000001",
     "/connect",
     "/my-connections",
     "/apps/app_123",

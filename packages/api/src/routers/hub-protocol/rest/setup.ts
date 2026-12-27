@@ -143,6 +143,7 @@ import {
 
 import { kratosAdmin, safeTokenEqual } from "@synap/auth";
 import { acceptInviteFor } from "../../workspaces/accept-invite-for.js";
+import { readPageInviteSubject } from "../../../services/sharing/page-share-rows.js";
 import {
   isKnownInviteType,
   UNKNOWN_INVITE_TYPE_MESSAGE,
@@ -2465,6 +2466,11 @@ export function registerSetupRoutes(app: HubHono): void {
       );
     }
 
+    // A page whose share is over gives nothing: no account is made for it.
+    if (invite.type === "page" && !(await readPageInviteSubject(invite))) {
+      return c.json({ error: "Invite not found or already used" }, 404);
+    }
+
     // Create Kratos identity. On 409, tell the user to sign in — do NOT reuse
     // an existing identity as that would let an attacker accept an invite on
     // behalf of a user who owns that email.
@@ -2513,11 +2519,26 @@ export function registerSetupRoutes(app: HubHono): void {
       }
     }
 
-    await ensureUserRow(identityId, email, name);
+    // A page share can end between the check above and here. Its accept is one
+    // transaction and needs no user row, so it goes FIRST: when it fails, the
+    // identity is all there is to take back and no account is left.
+    const isPage = invite.type === "page";
+    if (!isPage) await ensureUserRow(identityId, email, name);
 
     // The one accept door, shared with `workspaces.acceptInvite`: member
     // events, pod membership, team person, audit line, the CP's invite row.
-    await acceptInviteFor(invite, { id: identityId, email });
+    try {
+      await acceptInviteFor(invite, { id: identityId, email });
+    } catch (err) {
+      if (!isPage) throw err;
+      await kratosAdmin.deleteIdentity({ id: identityId });
+      logger.warn(
+        { err, identityId, inviteId: invite.id },
+        "accept-invite: the page share ended meanwhile; the new identity was removed"
+      );
+      return c.json({ error: "Invite not found or already used" }, 404);
+    }
+    if (isPage) await ensureUserRow(identityId, email, name);
     logger.info(
       { identityId, email, inviteId: invite.id },
       "accept-invite: account created and invite accepted"

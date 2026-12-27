@@ -381,6 +381,9 @@ describe("content is drawn, never injected", () => {
         join("app", "_lib", "personalize", "page-panel.tsx"),
         // The public copy page itself, ONE frame per page.
         join("app", "_lib", "public-copy", "public-copy-page.tsx"),
+        // A page shared with one person (`/shared/<id>`): the same published
+        // frame, nothing answering its reads; ONE frame per page.
+        join("app", "_lib", "shared-page", "shared-page.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
         // The work map (a project's goals page; the goal page no longer mounts
         // it, its sessions are listed in Moving): the bundle's
