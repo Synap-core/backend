@@ -458,6 +458,8 @@ export async function writeStageSubjectStatus(input: {
    * else checked here against where the subject stands.
    */
   personsWord?: true | PersonsWord;
+  /** Throw a fault (never a refusal), for a caller that is tried again. */
+  rethrowFault?: boolean;
 }): Promise<StageSubjectStatusOutcome> {
   const { session } = input;
   if (!session.subjectEntityId)
@@ -520,6 +522,7 @@ export async function writeStageSubjectStatus(input: {
         : {}),
     });
   } catch (err) {
+    if (input.rethrowFault) throw err;
     const reason = err instanceof Error ? err.message : String(err);
     logger.warn(
       { err, sessionId: session.id, toStage: input.toStage },
@@ -673,7 +676,8 @@ export async function writeStageReachedStatus(input: {
  * that order, both named with the session, so the subject's history reads
  * "Scripted, then In Draft". The entered write expects the reached value when
  * it was written (the door's compare-and-set). `reached` is absent when the
- * stage left declares no `onApproved` (or none was left). Never throws.
+ * stage left declares no `onApproved` (or none was left). Never throws, unless
+ * `rethrowFault`: a caller that is tried again.
  */
 export async function writeGatePassStatuses(input: {
   session: Parameters<typeof writeStageSubjectStatus>[0]["session"];
@@ -691,6 +695,7 @@ export async function writeGatePassStatuses(input: {
    * not covered: the record stays.
    */
   personsWord?: PersonsWord;
+  rethrowFault?: boolean;
 }): Promise<{
   reached?: StageSubjectStatusOutcome;
   entered: StageSubjectStatusOutcome;
@@ -700,11 +705,12 @@ export async function writeGatePassStatuses(input: {
   const left = await stageLeftForGate(
     input.session,
     input.gatedStage,
-    input.fromStage
+    input.fromStage,
+    input.rethrowFault
   );
   const reached = left
     ? reportedSubjectMove(
-        await reachAtGatePass({
+        await (input.rethrowFault ? writeStageReachedStatus : reachAtGatePass)({
           session: input.session,
           stageKey: left,
           signal: "gate_passed",
@@ -726,6 +732,7 @@ export async function writeGatePassStatuses(input: {
     userId: input.userId,
     agentUserId: input.agentUserId ?? null,
     ...(reached?.status === "written" ? { expectedFrom: reached.value } : {}),
+    ...(input.rethrowFault ? { rethrowFault: true } : {}),
     ...(personsWord ? { personsWord: true } : {}),
     ...(input.actor ? { actor: input.actor } : {}),
     ...(input.cause ? { cause: input.cause } : {}),
@@ -779,7 +786,8 @@ async function wordCoversEntry(input: {
 async function stageLeftForGate(
   session: { id: string; playbookId: string | null },
   gatedStage: string,
-  fromStage: string | null | undefined
+  fromStage: string | null | undefined,
+  rethrowFault = false
 ): Promise<string | null> {
   if (typeof fromStage === "string" && fromStage && fromStage !== gatedStage)
     return fromStage;
@@ -790,7 +798,8 @@ async function stageLeftForGate(
     });
     const at = proc?.stages.findIndex((s) => s?.key === gatedStage) ?? -1;
     return at > 0 ? (proc!.stages[at - 1]?.key ?? null) : null;
-  } catch {
+  } catch (err) {
+    if (rethrowFault) throw err;
     return null;
   }
 }

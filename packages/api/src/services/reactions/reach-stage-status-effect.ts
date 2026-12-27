@@ -102,7 +102,7 @@ async function approverOf(
   return { kind: "agent", userId: ownerUserId, agentUserId: t.agentUserId };
 }
 
-function toEffectOutcome(
+export function toEffectOutcome(
   out: StageSubjectStatusOutcome
 ): ReactionEffectOutcome {
   switch (out.status) {
