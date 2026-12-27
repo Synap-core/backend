@@ -93,8 +93,8 @@ function DeliveryReady({
     <div className="flex flex-col gap-3">
       <div aria-live="polite" className="flex flex-wrap items-center gap-3">
         {mark && <StatusPill kind={mark.kind} label={mark.label} />}
-        <p className="text-[15px] font-medium text-foreground">{sentence}</p>
-        {more && <p className="text-[13px] text-foreground/65">{more}</p>}
+        <p className="type-body font-medium text-foreground">{sentence}</p>
+        {more && <p className="type-caption text-foreground/65">{more}</p>}
         {gaveUpCount(delivery) > 0 && (
           <Button
             size="sm"
@@ -137,10 +137,10 @@ export function DeliveryLanes({
     <dl className="flex flex-col divide-y divide-foreground/[0.05]">
       {delivery.lanes.map((lane) => (
         <div key={lane.lane} className="flex flex-col gap-0.5 py-2">
-          <dt className="text-[13px] font-medium text-foreground">
+          <dt className="type-caption font-medium text-foreground">
             {t(`delivery.lane.${lane.lane}`)}
           </dt>
-          <dd className="text-[12px] text-foreground/65">
+          <dd className="type-meta text-foreground/65">
             {laneLines(t, lane, locale, now).map((line) => (
               <p key={line}>{line}</p>
             ))}

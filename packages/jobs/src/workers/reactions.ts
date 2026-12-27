@@ -336,11 +336,12 @@ const actedOnByPod = (
   fact: {
     podActs?: true;
     trust?: string | null;
+    waitRef?: string | null;
     data?: Record<string, unknown>;
   }
 ): boolean =>
   isObservationFactType(type) &&
-  (fact.podActs === true || podActsOn(type, fact.data, fact.trust));
+  (fact.podActs === true || podActsOn(type, fact));
 
 const subjectOf = (t: ReactionTrigger) => `${t.subjectType}:${t.subjectId}`;
 /** What happened, for the log: a move's status, a fact's type. */
@@ -721,7 +722,11 @@ const factOf = (payload: {
   action: string;
   origin?: "sync" | "merge";
   observationType?: string;
-  observationContext?: { podActs?: true; trust?: string | null };
+  observationContext?: {
+    podActs?: true;
+    trust?: string | null;
+    waitRef?: string | null;
+  };
   data?: Record<string, unknown>;
 }) => ({
   // An outside fact names its own type (`SideEffectPayload.observationType`).

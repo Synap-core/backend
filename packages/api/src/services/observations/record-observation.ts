@@ -594,7 +594,7 @@ export async function recordObservation(
         waitRef,
         // How far the pod trusts it: reactors may require a level.
         trust,
-        ...(podActsOn(input.type, data, trust)
+        ...(podActsOn(input.type, { data, trust, waitRef })
           ? { podActs: true as const }
           : {}),
         // The fact's key: the trigger hop fingerprints on it, so a supersede

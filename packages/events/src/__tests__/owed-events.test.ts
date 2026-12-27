@@ -600,7 +600,7 @@ describe("THE ACTING CONTEXT is the row's (inline and sweep act the same)", () =
 
 // ── W-b: the catalog decides the delivery; LOG and SIGNAL ────────────────────
 describe("the catalog decides the delivery (W-b)", () => {
-  const LOGGED = "focus_session.update.completed"; // reach "log"
+  const LOGGED = "workspaceMember.add.completed"; // reach "log"
   const SIGNAL = "connection_sync.progress.completed"; // a projection signal
   const FACT = "focus_session.closed.completed"; // fan-out
 
@@ -621,8 +621,8 @@ describe("the catalog decides the delivery (W-b)", () => {
   it("refuses a mismatched owe before anything is written", async () => {
     await expect(
       oweEvent({} as never, {
-        subjectType: "focus_session",
-        action: "update",
+        subjectType: "workspaceMember",
+        action: "add",
         subjectId: SESSION,
         userId: "person-1",
         data: {},
@@ -638,8 +638,8 @@ describe("LOG delivery: the ONE events row, no reactor (a message fact's indexin
     h.rows.set(
       "fact-1",
       stored({
-        type: "focus_session.update.completed",
-        payload: { action: "update", delivery: "log" },
+        type: "workspaceMember.add.completed",
+        payload: { action: "add", delivery: "log" },
       })
     );
     await dispatchOwed("fact-1");

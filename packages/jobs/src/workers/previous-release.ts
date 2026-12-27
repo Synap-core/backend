@@ -42,6 +42,7 @@ import {
   lte,
   noteInteractionsFrom,
 } from "@synap/database";
+import { PREVIOUS_FACT_QUEUE } from "@synap-core/types";
 import { DAY_MS, MINUTE_MS } from "@synap-core/types/time";
 import {
   BUILT_IN_REACTIONS,
@@ -185,7 +186,7 @@ export const PREVIOUS_RELEASE_QUEUES: {
         await noteInteractionsFrom(db, { touchIds });
     },
 
-    async "dev-loop-observation"(job) {
+    async [PREVIOUS_FACT_QUEUE](job) {
       const eventId = text(
         (job.data as Record<string, unknown> | null)?.eventId
       );

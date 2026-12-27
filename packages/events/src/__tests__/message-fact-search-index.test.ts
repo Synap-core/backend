@@ -149,9 +149,9 @@ describe("a message owed through the message fact door is indexed for search", (
 
   it("a logged fact that is not a message enqueues nothing", async () => {
     const owed = await oweEvent({} as never, {
-      subjectType: "focus_session",
+      subjectType: "workspaceMember",
       subjectId: USER,
-      action: "update",
+      action: "add",
       userId: USER,
       data: {},
       delivery: "log",

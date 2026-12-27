@@ -92,15 +92,12 @@ function ddlFor(table: PgTable): string {
   return `create table if not exists "${cfg.name}" (${columns.join(", ")});`;
 }
 
-const migration = (name: string) =>
-  readFileSync(
-    resolve(
-      dirname(fileURLToPath(import.meta.url)),
-      `../../../database/migrations/${name}`
-    ),
-    "utf8"
-  );
-const MIGRATION_0319 = migration("0319_lifecycle_columns.sql");
+/** Literal paths: CI reads them to know which change runs this file. */
+const migration = (path: string) =>
+  readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), path), "utf8");
+const MIGRATION_0319 = migration(
+  "../../../database/migrations/0319_lifecycle_columns.sql"
+);
 
 let pg: PGlite;
 let db: any;
@@ -213,8 +210,12 @@ beforeAll(async () => {
     await pg.exec(ddlFor(t as unknown as PgTable));
   }
   await pg.exec(MIGRATION_0319);
-  await pg.exec(migration("0502_event_outbox.sql"));
-  const index = migration("0500_inbound_deliveries_source.sql").match(
+  await pg.exec(
+    migration("../../../database/migrations/0502_event_outbox.sql")
+  );
+  const index = migration(
+    "../../../database/migrations/0500_inbound_deliveries_source.sql"
+  ).match(
     /CREATE UNIQUE INDEX IF NOT EXISTS "inbound_deliveries_source_delivery_uq"[\s\S]*?;/
   );
   await pg.exec(index![0]);
