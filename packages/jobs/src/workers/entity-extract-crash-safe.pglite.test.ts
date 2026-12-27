@@ -15,7 +15,8 @@
  * NEGATIVE CONTROL: mark the URLs before the loop (in the "dropped"
  * transaction) and "killed at" and "one bad item" fail; end the worker's
  * outer catch with `return result` and every `rejects` fails; call
- * `item.publishedAt.toISOString()` and every case fails.
+ * `item.publishedAt.toISOString()` and every case fails; let an unscored item
+ * into `dropped` and "a feed with a relevance threshold" fails.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -28,6 +29,7 @@ const h = vi.hoisted(() => ({
   /** Transactions the process lives through. */
   transactionsLeft: Infinity,
   refusedUrl: null as string | null,
+  classifierDown: false,
   createTries: [] as string[],
   channelId: "11111111-1111-4111-8111-111111111111",
 }));
@@ -148,6 +150,7 @@ const params = async () =>
 async function reset() {
   h.transactionsLeft = Infinity;
   h.refusedUrl = null;
+  h.classifierDown = false;
   h.createTries = [];
   await h.client!.exec(
     `delete from entities; delete from entity_identity_signals;
@@ -179,6 +182,7 @@ beforeAll(async () => {
     [SOURCE, OWNER]
   );
   vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+    if (h.classifierDown) return new Response("down", { status: 503 });
     const { items } = JSON.parse(init.body) as {
       items: Array<{ id: string; title: string; url: string }>;
     };
@@ -280,4 +284,51 @@ describe("one bad item", () => {
     expect(await digestUrls()).toEqual(URLS);
     expect((await params()).failedAttempts).toEqual({});
   });
+});
+
+describe("a feed with a relevance threshold, its classifier down", () => {
+  const withThreshold = () =>
+    q(
+      `update source_subscriptions set params = '{"agentConfig":{"minRelevanceScore":0.5}}'::jsonb`
+    );
+  const errorMessage = async () =>
+    (
+      await q<{ error_message: string | null }>(
+        `select error_message from source_subscriptions`
+      )
+    )[0]!.error_message;
+
+  it("drops nothing: the items are scored and saved by a later try", async () => {
+    await withThreshold();
+    h.classifierDown = true;
+    const delivery = job();
+    await expect(handleEntityExtract(delivery)).rejects.toThrow();
+    expect(await entityUrls()).toEqual([]);
+    expect((await params()).seenUrls).toEqual([]);
+
+    h.classifierDown = false;
+    await handleEntityExtract(delivery);
+    expect(await entityUrls()).toEqual(URLS);
+    expect(await digestUrls()).toEqual(URLS);
+    expect(await errorMessage()).toBeNull();
+  }, 60_000);
+
+  it("after four tries the subscription names what it gave up on, and why", async () => {
+    await withThreshold();
+    h.classifierDown = true;
+    const delivery = job();
+    for (let i = 0; i < 3; i++) {
+      await expect(handleEntityExtract(delivery)).rejects.toThrow();
+      expect(await errorMessage()).toBeNull();
+    }
+    expect(await handleEntityExtract(delivery)).toMatchObject({ ok: true });
+    expect(await entityUrls()).toEqual([]);
+    expect(await errorMessage()).toMatch(
+      /https:\/\/a\.test\/3.*could not be scored.*2 more/
+    );
+    const { givenUpItems } = await params();
+    expect((givenUpItems as Array<{ url: string }>).map((i) => i.url)).toEqual(
+      URLS
+    );
+  }, 60_000);
 });

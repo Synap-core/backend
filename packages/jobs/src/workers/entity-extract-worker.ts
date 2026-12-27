@@ -7,7 +7,8 @@
  * Pipeline:
  *   1. Skip the URLs already handled (subscription.params.seenUrls).
  *   2. Call IS `/v1/tools/classify_feed_items` for relevance scoring + topic extraction.
- *   3. Filter items below the relevance threshold from the feed config.
+ *   3. Filter items below the relevance threshold from the feed config. With a
+ *      threshold, an item that got no score is retried, never dropped.
  *   4. Create first-class Synap entities (bookmark) via EntityRepository.
  *   5. Post highlights to the user's proactive feed channel.
  *   6. Emit side-effects and events.
@@ -15,7 +16,7 @@
  * A crash at any point is safe to repeat: a URL is marked handled in the
  * transaction that creates its entity, and its highlight waits in the same
  * row until the digest that shows it commits. What did not finish fails the
- * job, so pg-boss redelivers it (3 retries, events/boss.ts).
+ * job, so pg-boss redelivers it (3 retries, spaced by the executor's send).
  *
  * Queue name: "feed-source-items"
  * Sent by: feed-source-executor, before it moves the subscription's cursor.
@@ -33,7 +34,6 @@ import {
   ChannelRepository,
 } from "@synap/database";
 import { OperationalEventTypes } from "@synap/events";
-import { sql as drizzleSql } from "drizzle-orm";
 import { sql as dbSql } from "@synap/database";
 import { computeMessageHash } from "@synap/database";
 import {
@@ -44,6 +44,13 @@ import {
 import { createLogger, ServiceUnavailableError } from "@synap-core/core";
 import { emitSideEffects } from "@synap/events";
 import { withRetry, FEED_RETRY_OPTIONS } from "@synap/shared-utils";
+import {
+  changeProgress,
+  givenUpNotice,
+  readProgress,
+  type FeedHighlight,
+  type ProgressTx,
+} from "../utils/feed-progress.js";
 import { getDefaultActiveService } from "@synap/intelligence-client";
 import type { SourceItem } from "@synap/feed-service";
 import { MessageRole, MessageAuthorType } from "@synap/database/schema";
@@ -90,29 +97,10 @@ interface ClassificationResult {
 
 // ── Progress ─────────────────────────────────────────────────────────────────
 
-type Tx = Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
-
-interface Highlight {
-  title: string;
-  url: string;
-  summary?: string;
-  topics: string[];
-}
-
-/** What a subscription remembers between jobs, in its `params`. */
-interface FeedProgress {
-  /** URLs done with: created, filtered out, or given up on. */
-  seenUrls: string[];
-  /** Highlights whose entity is committed and that no digest has shown yet. */
-  pendingHighlights: Highlight[];
-  /** How many times each URL's entity could not be written. */
-  failedAttempts: Record<string, number>;
-}
-
 /**
  * Tries before an item is given up on: one job's deliveries (pg-boss: the
  * first, then 3 retries). A source lists the same item on every fetch, so an
- * item that can never be written would otherwise come back for ever.
+ * item that can never be handled would otherwise come back for ever.
  */
 const MAX_ITEM_ATTEMPTS = 4;
 
@@ -120,47 +108,6 @@ const MAX_ITEM_ATTEMPTS = 4;
 class ItemAlreadyHandledError extends Error {}
 
 const urlKey = (item: SourceItem): string => item.url.trim().toLowerCase();
-
-function readProgress(params: unknown): FeedProgress {
-  const p = (params ?? {}) as Partial<FeedProgress>;
-  return {
-    seenUrls: p.seenUrls ?? [],
-    pendingHighlights: p.pendingHighlights ?? [],
-    failedAttempts: p.failedAttempts ?? {},
-  };
-}
-
-/**
- * Change a subscription's progress in `tx`, under its row lock: two deliveries
- * of one item cannot both find it new. Only these keys of `params` are
- * written, so a concurrent change to another key is kept.
- */
-async function changeProgress<T>(
-  tx: Tx,
-  subscriptionId: string,
-  change: (progress: FeedProgress) => T | Promise<T>
-): Promise<T> {
-  const [row] = await tx
-    .select({ params: sourceSubscriptions.params })
-    .from(sourceSubscriptions)
-    .where(eq(sourceSubscriptions.id, subscriptionId))
-    .for("update");
-  if (!row) throw new Error("subscription not found");
-  const progress = readProgress(row.params);
-  const out = await change(progress);
-  const next: FeedProgress = {
-    ...progress,
-    seenUrls: progress.seenUrls.slice(-5000),
-  };
-  await tx
-    .update(sourceSubscriptions)
-    .set({
-      params: drizzleSql`COALESCE(${sourceSubscriptions.params}, '{}'::jsonb) || ${JSON.stringify(next)}::jsonb`,
-      updatedAt: new Date(),
-    })
-    .where(eq(sourceSubscriptions.id, subscriptionId));
-  return out;
-}
 
 /** The items not handled yet, one per URL. Marks nothing. */
 function unseenItems(params: unknown, items: SourceItem[]): SourceItem[] {
@@ -178,7 +125,7 @@ function unseenItems(params: unknown, items: SourceItem[]): SourceItem[] {
  * neither does. Its highlight is owed to the next digest.
  */
 async function claimItem(
-  tx: Tx,
+  tx: ProgressTx,
   subscriptionId: string,
   item: SourceItem,
   classification: ClassificationResult | undefined
@@ -199,24 +146,45 @@ async function claimItem(
   });
 }
 
-/** Count an item's failed try; true = that was the last one, it is given up. */
-async function countFailedAttempt(
+/**
+ * Count a failed try of each item. An item on its last try is given up on: it
+ * is not tried again, and the subscription names it with the reason.
+ * Returns how many are still to be retried.
+ */
+async function countFailedAttempts(
   subscriptionId: string,
-  item: SourceItem
-): Promise<boolean> {
-  const url = urlKey(item);
-  return db.transaction((tx) =>
-    changeProgress(tx, subscriptionId, (progress) => {
-      const attempts = (progress.failedAttempts[url] ?? 0) + 1;
-      if (attempts < MAX_ITEM_ATTEMPTS) {
-        progress.failedAttempts[url] = attempts;
-        return false;
-      }
-      delete progress.failedAttempts[url];
-      progress.seenUrls.push(url);
-      return true;
+  items: SourceItem[],
+  reason: string
+): Promise<number> {
+  const givenUp = await db.transaction((tx) =>
+    changeProgress(tx, subscriptionId, (progress, columns) => {
+      const last = items.filter((item) => {
+        const url = urlKey(item);
+        const attempts = (progress.failedAttempts[url] ?? 0) + 1;
+        if (attempts < MAX_ITEM_ATTEMPTS) {
+          progress.failedAttempts[url] = attempts;
+          return false;
+        }
+        delete progress.failedAttempts[url];
+        progress.seenUrls.push(url);
+        progress.givenUpItems.push({
+          title: item.title,
+          url: item.url,
+          reason,
+        });
+        return true;
+      });
+      if (last.length > 0) columns.errorMessage = givenUpNotice(progress);
+      return last;
     })
   );
+  if (givenUp.length > 0) {
+    logger.error(
+      { subscriptionId, urls: givenUp.map((i) => i.url.slice(0, 80)), reason },
+      "Feed items given up on"
+    );
+  }
+  return items.length - givenUp.length;
 }
 
 // ── IS Classification ────────────────────────────────────────────────────────
@@ -380,7 +348,7 @@ async function classifyWithIS(
     } catch (error) {
       logger.warn(
         { error: error instanceof Error ? error.message : "unknown" },
-        "IS classify batch failed (items pass through unclassified)"
+        "IS classify batch failed (its items have no score)"
       );
     }
   }
@@ -648,7 +616,7 @@ async function postPendingHighlights(
 function digestMessage(
   channelId: string,
   userId: string,
-  highlightedItems: Highlight[],
+  highlightedItems: FeedHighlight[],
   runId: string
 ): typeof messages.$inferInsert {
   const lines = [`## New Items Discovered (${highlightedItems.length})`];
@@ -794,13 +762,13 @@ export async function handleEntityExtract(job: {
       item: SourceItem;
       classification?: ClassificationResult;
     }> = [];
+    const unscored: SourceItem[] = [];
 
     for (const item of deduped) {
       const cls = classificationMap[item.url.trim().toLowerCase()];
       if (!cls) {
-        if (threshold <= 0) {
-          filteredItems.push({ item });
-        }
+        if (threshold <= 0) filteredItems.push({ item });
+        else unscored.push(item);
         continue;
       }
 
@@ -812,7 +780,9 @@ export async function handleEntityExtract(job: {
     }
 
     const kept = new Set(filteredItems.map(({ item }) => item));
-    const dropped = deduped.filter((item) => !kept.has(item)).map(urlKey);
+    const dropped = deduped
+      .filter((item) => !kept.has(item) && !unscored.includes(item))
+      .map(urlKey);
     if (dropped.length > 0) {
       await db.transaction((tx) =>
         changeProgress(tx, subscriptionId, (progress) => {
@@ -821,10 +791,18 @@ export async function handleEntityExtract(job: {
       );
     }
 
-    // 6. Create entities
     /** What this delivery could not finish: it fails the job, to be retried. */
     const unfinished: unknown[] = [];
+    if (unscored.length > 0) {
+      const toRetry = await countFailedAttempts(
+        subscriptionId,
+        unscored,
+        "its relevance could not be scored"
+      );
+      if (toRetry > 0) unfinished.push(new Error(`${toRetry} items unscored`));
+    }
 
+    // 6. Create entities
     for (const { item, classification } of filteredItems) {
       try {
         const entityId = await database.transaction(async (tx) => {
@@ -883,17 +861,17 @@ export async function handleEntityExtract(job: {
           result.itemsDeduped++;
           continue;
         }
-        const gaveUp = await countFailedAttempt(subscriptionId, item);
-        if (!gaveUp) unfinished.push(err);
+        const reason = err instanceof Error ? err.message : String(err);
         logger.error(
-          {
-            err: err instanceof Error ? err.message : String(err),
-            url: item.url.slice(0, 80),
-          },
-          gaveUp
-            ? "Feed item given up on: its entity could not be created"
-            : "Failed to create entity from item (the job retries it)"
+          { err: reason, url: item.url.slice(0, 80) },
+          "Failed to create entity from item"
         );
+        const toRetry = await countFailedAttempts(
+          subscriptionId,
+          [item],
+          `its record could not be saved (${reason.slice(0, 200)})`
+        );
+        if (toRetry > 0) unfinished.push(err);
       }
     }
 

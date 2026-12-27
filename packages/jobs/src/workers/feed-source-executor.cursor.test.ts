@@ -60,7 +60,8 @@ vi.mock("@synap/database", (importOriginal) =>
     },
   })
 );
-vi.mock("@synap/feed-service", () => ({
+vi.mock("@synap/feed-service", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   sourceProviderRegistry: {
     get: () => ({
       fetch: async () => ({ items: h.items, nextToken: "cursor-2" }),
