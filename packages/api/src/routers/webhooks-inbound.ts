@@ -184,11 +184,6 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
     return c.json({ error: "Payload too large" }, 413);
   }
 
-  const rawBody = await c.req.text();
-  if (rawBody.length > MAX_INBOUND_WEBHOOK_BODY) {
-    return c.json({ error: "Payload too large" }, 413);
-  }
-
   // Only an INBOUND source receives here (0362). An outbound row's secret is
   // known to the endpoint the pod DELIVERS to, so accepting it here let that
   // third party forge signed events into the space's automations (pre-launch
@@ -216,31 +211,40 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
       "Inbound webhook source's signing secret cannot be read (secret_unresolvable)"
     );
   }
-  const expected =
-    signingSecret != null
-      ? `sha256=${createHmac("sha256", signingSecret).update(rawBody).digest("hex")}`
-      : "";
+  // No source or no readable secret: the same 401 as a bad signature, and the
+  // body is not read.
+  if (!subscription || signingSecret == null) {
+    logger.warn(
+      { subscriptionId, known: subscription != null, keyLive: false },
+      "Rejected inbound webhook (unknown source, invalid signature or revoked key)"
+    );
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+
+  // The body is read only now: the source is known and can verify it (the
+  // app's streamed cap bounds the read).
+  const rawBody = await c.req.text();
+  if (rawBody.length > MAX_INBOUND_WEBHOOK_BODY) {
+    return c.json({ error: "Payload too large" }, 413);
+  }
+  const expected = `sha256=${createHmac("sha256", signingSecret).update(rawBody).digest("hex")}`;
   const sigBuf = Buffer.from(signature);
   const expBuf = Buffer.from(expected);
   const sigValid =
-    subscription != null &&
-    signingSecret != null &&
-    sigBuf.length === expBuf.length &&
-    timingSafeEqual(sigBuf, expBuf);
+    sigBuf.length === expBuf.length && timingSafeEqual(sigBuf, expBuf);
 
   // A source created by an API key lives only while that key does: the same
   // rule the outbound worker applies (S2, `subscriptionKeyLive`).
   const keyLive =
     sigValid &&
-    subscription != null &&
     subscriptionKeyLive(
       subscription.apiKeyId,
       await liveApiKeyIds([subscription.apiKeyId])
     );
 
-  if (!sigValid || !subscription || !keyLive) {
+  if (!sigValid || !keyLive) {
     logger.warn(
-      { subscriptionId, known: subscription != null, keyLive },
+      { subscriptionId, known: true, keyLive },
       "Rejected inbound webhook (unknown source, invalid signature or revoked key)"
     );
     return c.json({ error: "Unauthorized" }, 401);
@@ -413,7 +417,6 @@ async function updateBookingEvent(
 
 webhooksInboundRouter.post("/calcom/:token", async (c) => {
   const token = c.req.param("token");
-  const rawBody = await c.req.text();
 
   // Resolve the cal_com tool ROW WHOSE TOKEN MATCHES — a pod can have more than
   // one cal_com tool (one per workspace); an unscoped findFirst-by-name would
@@ -432,6 +435,10 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
   ) {
     return c.json({ error: "Not found" }, 404);
   }
+
+  // The body is read only now: the token matched (the app's streamed cap
+  // bounds the read).
+  const rawBody = await c.req.text();
 
   const ownerUserId = cfg.ownerUserId ?? calTool.createdBy;
   const workspaceId = cfg.workspaceId ?? calTool.workspaceId ?? null;
@@ -642,10 +649,6 @@ webhooksInboundRouter.post("/fireflies/:token", async (c) => {
   ) {
     return c.json({ error: "Payload too large" }, 413);
   }
-  const rawBody = await c.req.text();
-  if (rawBody.length > MAX_INBOUND_WEBHOOK_BODY) {
-    return c.json({ error: "Payload too large" }, 413);
-  }
 
   // Resolve the fireflies tool ROW WHOSE TOKEN MATCHES — see resolveToolByWebhookToken
   // doc comment (unscoped findFirst-by-name 404s a legitimate webhook when the
@@ -661,6 +664,12 @@ webhooksInboundRouter.post("/fireflies/:token", async (c) => {
   const cfg = metadata.fireflies?.webhook;
   if (!ffTool || !cfg?.token || !tokensMatch(cfg.token, token)) {
     return c.json({ error: "Not found" }, 404);
+  }
+
+  // The body is read only now: the token matched.
+  const rawBody = await c.req.text();
+  if (rawBody.length > MAX_INBOUND_WEBHOOK_BODY) {
+    return c.json({ error: "Payload too large" }, 413);
   }
 
   const ownerUserId = cfg.ownerUserId ?? ffTool.createdBy;
