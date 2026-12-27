@@ -531,11 +531,11 @@ describe("one person, one page, from the invite to the page", () => {
           params: { profileSlug: "deal" },
           workspaceId: W,
         } as never),
-        publicCopy: shares(G).listPageShares({ documentId }),
+        shareList: shares(G).listPageShares({ documentId }),
       };
       for (const [door, call] of Object.entries(doors))
         expect(
-          ["NOT_FOUND", "FORBIDDEN", "BAD_REQUEST"],
+          ["NOT_FOUND", "FORBIDDEN", "FRAME_SURFACE_NOT_FOUND"],
           `${door} ${documentId === PAGE ? "page" : "source"}`
         ).toContain(await codeOf(call));
     }

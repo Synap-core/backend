@@ -267,6 +267,14 @@ beforeAll(async () => {
 
 describe("a person who was sent one page (0588) is contained as a guest", () => {
   const VERSION = randomUUID();
+  beforeAll(async () => {
+    // A person's account (the floors ask: an agent's needs no seat).
+    await q(`update users set user_type = 'human' where id = $1`, [R]);
+    await q(`insert into document_versions (id, document_id) values ($1,$2)`, [
+      VERSION,
+      D2,
+    ]);
+  });
   const sendPageTo = (userId: string) =>
     q(
       `insert into resource_shares (id, resource_type, resource_id, workspace_id, audience, state, published_at, published_properties, published_document_version_id, grantee_email, grantee_user_id, created_by) values ($1,'document',$2,$3,'person','published',now(),'{}'::jsonb,$4,$5,$6,$7)`,
@@ -276,10 +284,6 @@ describe("a person who was sent one page (0588) is contained as a guest", () => 
   it("changes nothing and reads no pod-wide channel, before and after a revoke", async () => {
     // Non-vacuity: without a page they are nobody here, not a guest.
     expect(await audienceOf(R)).toBe("unknown");
-    await q(`insert into document_versions (id, document_id) values ($1,$2)`, [
-      VERSION,
-      D2,
-    ]);
     await sendPageTo(R);
     for (const step of ["shared", "revoked"]) {
       expect(await audienceOf(R), step).toBe("guest");
