@@ -143,6 +143,7 @@ import {
 
 import { kratosAdmin, safeTokenEqual } from "@synap/auth";
 import { acceptInviteFor } from "../../workspaces/accept-invite-for.js";
+import { readPageInviteSubject } from "../../../services/sharing/page-share-rows.js";
 import {
   isKnownInviteType,
   UNKNOWN_INVITE_TYPE_MESSAGE,
@@ -2463,6 +2464,11 @@ export function registerSetupRoutes(app: HubHono): void {
         { error: UNKNOWN_INVITE_TYPE_MESSAGE, code: "INVITE_TYPE_UNKNOWN" },
         409
       );
+    }
+
+    // A page whose share is over gives nothing: no account is made for it.
+    if (invite.type === "page" && !(await readPageInviteSubject(invite))) {
+      return c.json({ error: "Invite not found or already used" }, 404);
     }
 
     // Create Kratos identity. On 409, tell the user to sign in — do NOT reuse

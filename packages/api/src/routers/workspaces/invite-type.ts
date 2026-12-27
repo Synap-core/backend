@@ -15,6 +15,7 @@ const KNOWN_INVITE_TYPES: Record<InviteType, true> = {
   workspace: true,
   pod: true,
   project: true,
+  page: true,
 };
 
 export function isKnownInviteType(type: string): type is InviteType {

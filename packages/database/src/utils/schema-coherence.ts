@@ -1261,6 +1261,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "published_collection",
     addedBy: "0336_site_collections.sql",
   },
+  // A page shared with one person (0588). The guest probe of every signed-in
+  // write reads `grantee_user_id`, so without it every write 500s.
+  {
+    table: "resource_shares",
+    column: "grantee_user_id",
+    addedBy: "0588_person_page_shares.sql",
+  },
+  {
+    table: "resource_shares",
+    column: "grantee_email",
+    addedBy: "0588_person_page_shares.sql",
+  },
 
   // A session's OWN phases (0270). Every session read selects `stages`, so a
   // missing column 500s every session door exactly as `criteria` would.

@@ -54,7 +54,7 @@ import {
   acceptInviteRefusal,
   acceptLabel,
   createAccountRefusal,
-  sharedRecordHref,
+  readerLanding,
   type SharedRecord,
   inviteLine,
   inviteSpacesLine,
@@ -70,7 +70,7 @@ import { personError } from "../../_lib/person-error";
 type InvitePreview =
   | {
       expired: false;
-      type: "workspace" | "pod" | "project";
+      type: "workspace" | "pod" | "project" | "page";
       inviterName: string;
       role: string;
       email: string;
@@ -79,6 +79,8 @@ type InvitePreview =
       /** A record shared by email (`project`). */
       resourceTitle?: string | null;
       resource?: SharedRecord | null;
+      /** One page shared by name (`page`). */
+      shareId?: string;
     }
   | { expired: true };
 
@@ -137,6 +139,7 @@ function rememberCloudJoin(token: string, subject: OpenInvite): void {
         workspaceName: subject.workspaceName,
         resourceTitle: subject.resourceTitle,
         resource: subject.resource,
+        shareId: subject.shareId,
         email: subject.email,
       })
     );
@@ -200,8 +203,9 @@ export function AcceptForm({
   const done = useCallback(
     (preview: OpenInvite, signedIn: boolean, way?: SignInWay) => {
       // A record shared by email: a signed-in guest lands on it, read-only.
-      if (preview.type === "project" && signedIn && preview.resource) {
-        window.location.assign(sharedRecordHref(preview.resource));
+      const landing = readerLanding(preview);
+      if (signedIn && landing) {
+        window.location.assign(landing);
         return;
       }
       setState({
@@ -279,8 +283,9 @@ export function AcceptForm({
         const session = joined ? await whoami() : null;
         const email = session?.identity.traits?.email;
         if (joined && email?.toLowerCase() === joined.email.toLowerCase()) {
-          if (joined.type === "project" && joined.resource) {
-            window.location.assign(sharedRecordHref(joined.resource));
+          const landing = readerLanding(joined);
+          if (landing) {
+            window.location.assign(landing);
             return;
           }
           setState({

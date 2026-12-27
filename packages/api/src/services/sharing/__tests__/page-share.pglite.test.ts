@@ -1,0 +1,934 @@
+/**
+ * ONE MADE PAGE SHARED WITH ONE PERSON (0588), end to end on PGlite.
+ *
+ * Driven through the REAL `shares` tRPC router, the REAL page share core, the
+ * REAL one mailer (with `fetch` as the Control Plane: no email is ever sent),
+ * the REAL invite procedures and accept door, the REAL console sign-up route,
+ * the REAL `share/create` approval executor, and migrations 0276, 0336 and 0588
+ * run after the Drizzle DDL.
+ *
+ * THE NEGATIVE CONTROL OF THE DESIGN is "the page and nothing else": the same
+ * person, for whom `shares.openPage` answers, asks every other document door
+ * for the page AND for the document it was made from. All refuse. Those doors
+ * are the real ones, on the real read floor.
+ *
+ * Stood in: the gate (a human is granted; an agent asks the REAL governance
+ * decision), the frame read of the PUBLISHER's one declared read (answered from
+ * this pod's rows; anybody else's frame read is the real door), the brand, the
+ * audit log, Kratos identity creation, the split-brain guard.
+ *
+ * What this CANNOT see: the Control Plane's answer to the `page` type, a
+ * browser drawing the page, HTTP caches, two accepts racing on production
+ * Postgres (PGlite has one connection).
+ */
+
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  db: null as unknown,
+  gateCalls: [] as Array<Record<string, unknown>>,
+  audits: [] as unknown[],
+  identities: 0,
+  nextIdentity: "",
+  owner: "",
+  frozenBy: [] as Array<{ userId: unknown; op: string }>,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  h.db = db;
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository: { append: async () => undefined },
+    podCpAuthHeaders: async () => ({
+      via: "pod-jwt",
+      headers: { Authorization: "Bearer pod-signed" },
+      bearer: "pod-signed",
+    }),
+    recordInviteAcceptance: (invite: unknown, userId: string, conn: unknown) =>
+      (actual.recordInviteAcceptance as (...a: unknown[]) => Promise<boolean>)(
+        invite,
+        userId,
+        conn ?? db
+      ),
+  };
+});
+vi.mock("../../../utils/permission-check.js", async () => {
+  const { resolveAgentGovernanceDecision } =
+    await import("@synap/database/agent-governance");
+  return {
+    checkPermissionOrPropose: vi.fn(async (opts: Record<string, unknown>) => {
+      h.gateCalls.push(opts);
+      const agentUserId = opts.agentUserId as string | undefined;
+      if (!agentUserId) return { granted: true };
+      const gov = await resolveAgentGovernanceDecision({
+        db: h.db as never,
+        agentUserId,
+        workspaceId: opts.workspaceId as string,
+        subjectType: opts.subjectType as string,
+        action: opts.action as string,
+        preferAgentMetadataAutoApproveFor: true,
+      } as never);
+      if (gov.decision === "execute") return { granted: true };
+      if (gov.decision === "deny") return { denied: true, reason: gov.reason };
+      return { granted: false, proposalId: randomUUID() };
+    }),
+    previewPermissionDecision: vi.fn(),
+    proposedMessageFor: vi.fn(() => "proposed"),
+  };
+});
+vi.mock("../../../utils/audit-log.js", () => ({
+  auditLog: vi.fn(async (line: unknown) => {
+    h.audits.push(line);
+  }),
+}));
+vi.mock("../../../utils/split-brain-service.js", () => ({
+  isPodReadOnly: vi.fn().mockResolvedValue(false),
+}));
+vi.mock("@synap/auth", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  kratosAdmin: {
+    createIdentity: vi.fn(async () => {
+      h.identities += 1;
+      return { data: { id: h.nextIdentity } };
+    }),
+    deleteIdentity: vi.fn(async () => ({})),
+  },
+}));
+vi.mock("../../surfaces/frame-read.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../surfaces/frame-read.js")>();
+  return {
+    ...actual,
+    frameRead: vi.fn(async (ctx: never, input: never) => {
+      const c = ctx as { userId: string; workspaceId: string | null };
+      const i = input as { op: string; params: Record<string, string> };
+      if (c.userId !== h.owner) return actual.frameRead(ctx, input);
+      h.frozenBy.push({ userId: c.userId, op: i.op });
+      const { rows } = await h.client!.query(
+        `select id, title from entities where workspace_id = $1 and properties->>'kind' = $2 order by title`,
+        [c.workspaceId, i.params.profileSlug ?? ""]
+      );
+      return rows;
+    }),
+  };
+});
+vi.mock("../../surfaces/surface-context.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveSurfaceContext: vi.fn(async () => ({
+    ok: true,
+    context: { brand: { id: "b", hash: "h", css: ":root{--x:1}" } },
+  })),
+}));
+
+import { config } from "@synap-core/core";
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { AccessContext } from "../../../access/index.js";
+import { sharesRouter } from "../../../routers/shares.js";
+import { documentsRouter } from "../../../routers/documents.js";
+import { workspacesRouter } from "../../../routers/workspaces.js";
+import { registerSetupRoutes } from "../../../routers/hub-protocol/rest/setup.js";
+import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
+import { loadReadableDocument } from "../../../utils/document-edit-access.js";
+import { documentDeleteRefusal } from "../../document-delete/delete-document.js";
+import { frameRead } from "../../surfaces/frame-read.js";
+import { readPublishedShare } from "../public-read.js";
+
+const A = randomUUID(); // owns W, the page and its source
+const AG = randomUUID(); // an agent acting for A
+const AD = randomUUID(); // an admin of W who does not own the page
+const ED = randomUUID(); // an editor of W: may write the page, not share it
+const G = randomUUID(); // the person invited: an account, no seat
+const X = randomUUID(); // another account with no seat
+const NOMAIL = randomUUID(); // an account with no email
+const W = randomUUID();
+const CLOSED = randomUUID(); // a space whose policy lets no guest read
+const G_EMAIL = "grace@example.test";
+
+const SRC = randomUUID();
+const SRC_TITLE = "Confidential source notes";
+const PAGE = randomUUID();
+const OTHER_PAGE = randomUUID();
+const LOOSE_PAGE = randomUUID(); // no space
+const CLOSED_PAGE = randomUUID();
+const V1 = randomUUID();
+const V_OTHER = randomUUID();
+const V_LOOSE = randomUUID();
+const V_CLOSED = randomUUID();
+const V_SRC = randomUUID();
+
+const html = (text: string) =>
+  `<!doctype html><html><body><p>${text}</p><a data-id="${SRC}">x</a></body></html>`;
+
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+const count = async (sql: string, params?: unknown[]) =>
+  (await q<{ n: number }>(`select count(*)::int as n from ${sql}`, params))
+    .rows[0]!.n;
+
+const ctxOf = (userId: string, extra: Record<string, unknown> = {}) =>
+  ({
+    db: h.db,
+    authenticated: true,
+    userId,
+    workspaceId: null,
+    ...extra,
+  }) as never;
+const shares = (userId: string, extra?: Record<string, unknown>) =>
+  sharesRouter.createCaller(ctxOf(userId, extra));
+const agent = () => shares(A, { agentUserId: AG, keyType: "agent" });
+const docs = (userId: string) => documentsRouter.createCaller(ctxOf(userId));
+const people = (userId: string | null) =>
+  workspacesRouter.createCaller(
+    userId ? ctxOf(userId) : ({ db: h.db, authenticated: false } as never)
+  );
+
+async function errOf(p: Promise<unknown>) {
+  try {
+    await p;
+    return null;
+  } catch (err) {
+    const e = err as { code?: string; message?: string };
+    return { code: e.code, message: e.message };
+  }
+}
+const codeOf = async (p: Promise<unknown>) => (await errOf(p))?.code ?? "OK";
+
+async function sharePage(
+  email: string,
+  over: Partial<{
+    documentId: string;
+    versionId: string;
+    expiresAt: Date;
+  }> = {},
+  by = A
+) {
+  const res = await shares(by).sharePage({
+    documentId: PAGE,
+    versionId: V1,
+    email,
+    ...over,
+  });
+  if (res.status === "proposed") throw new Error("unreachable");
+  return res;
+}
+
+async function addPerson(email: string | null): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into users (id, email, name, user_type) values ($1,$2,'Pat Person','human')`,
+    [id, email]
+  );
+  return id;
+}
+
+/** Share the page with a fresh account and accept: a joined share. */
+async function joined(expiresAt?: Date) {
+  const email = `p-${randomUUID()}@example.test`;
+  const id = await addPerson(email);
+  const res = await sharePage(email, expiresAt ? { expiresAt } : {});
+  await people(id).acceptInvite({ token: res.person.token! });
+  return { id, email, shareId: res.shareId };
+}
+
+async function addVersion(n: number, text: string): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into document_versions (id, document_id, version, content, author, author_id) values ($1,$2,$3,$4,'user',$5)`,
+    [id, PAGE, n, html(text), A]
+  );
+  return id;
+}
+
+const cpCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+
+beforeAll(async () => {
+  h.owner = A;
+  await h.client!.exec(pgliteAllTablesDdl());
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const file of [
+    "0276_exposure_substrate.sql",
+    "0336_site_collections.sql",
+    "0588_person_page_shares.sql",
+  ]) {
+    await h.client!.exec(
+      readFileSync(
+        path.resolve(here, "../../../../../database/migrations", file),
+        "utf8"
+      )
+    );
+  }
+  for (const [id, email, name] of [
+    [A, "ada@example.test", "Ada Owner"],
+    [AD, "adam@example.test", "Adam Admin"],
+    [ED, "ed@example.test", "Ed Itor"],
+    [G, G_EMAIL, "Grace"],
+    [X, "xavier@example.test", "Xavier"],
+    [NOMAIL, null, "Nobody"],
+  ]) {
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$2,$3,'human')`,
+      [id, email, name]
+    );
+  }
+  await q(
+    `insert into users (id, email, user_type, agent_metadata) values ($1,$2,'agent','{}'::jsonb)`,
+    [AG, `${AG}@agents.test`]
+  );
+  const closed = { read: "denied", create: "denied" };
+  const cell = {
+    guest: closed,
+    link: closed,
+    public: { ...closed, fields: [] },
+  };
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'W',$2,'{}'::jsonb),($3,'Closed',$2,$4::jsonb)`,
+    [
+      W,
+      A,
+      CLOSED,
+      JSON.stringify({
+        exposurePolicy: {
+          version: 1,
+          kinds: { entity: cell, view: cell, project: cell, document: cell },
+        },
+      }),
+    ]
+  );
+  for (const [ws, user, role] of [
+    [W, A, "owner"],
+    [CLOSED, A, "owner"],
+    [W, AD, "admin"],
+    [W, ED, "editor"],
+    [W, AG, "editor"],
+  ]) {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), ws, user, role]
+    );
+  }
+  for (const [id, ws, title, type, mime, metadata] of [
+    [SRC, W, SRC_TITLE, "markdown", "text/markdown", {}],
+    [
+      PAGE,
+      W,
+      "Quarterly update",
+      "html",
+      "text/html",
+      {
+        madeFrom: { documentId: SRC, revision: 1, look: "page" },
+        reads: [{ op: "entities.list", params: { profileSlug: "deal" } }],
+      },
+    ],
+    [OTHER_PAGE, W, "Another page", "html", "text/html", {}],
+    [LOOSE_PAGE, null, "Loose page", "html", "text/html", {}],
+    [CLOSED_PAGE, CLOSED, "Closed page", "html", "text/html", {}],
+  ] as const) {
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, mime_type, metadata, current_version, content_revision) values ($1,$2,$3,$4,$5,$6,$7::jsonb,1,1)`,
+      [id, A, ws, title, type, mime, JSON.stringify(metadata)]
+    );
+  }
+  for (const [id, doc, body] of [
+    [V1, PAGE, html("first version")],
+    [V_OTHER, OTHER_PAGE, html("other")],
+    [V_LOOSE, LOOSE_PAGE, html("loose")],
+    [V_CLOSED, CLOSED_PAGE, html("closed")],
+    [V_SRC, SRC, "# secret source body"],
+  ]) {
+    await q(
+      `insert into document_versions (id, document_id, version, content, author, author_id) values ($1,$2,1,$3,'user',$4)`,
+      [id, doc, body, A]
+    );
+  }
+  await q(
+    `insert into entities (id, user_id, workspace_id, title, properties) values ($1,$2,$3,'Alpha deal','{"kind":"deal"}'::jsonb)`,
+    [randomUUID(), A, W]
+  );
+}, 180_000);
+
+beforeEach(() => {
+  (config.server as { controlPlaneUrl?: string }).controlPlaneUrl =
+    "https://cp.test";
+  cpCalls.length = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: { body?: string }) => {
+      cpCalls.push({
+        path: new URL(url).pathname,
+        body: JSON.parse(init?.body ?? "{}"),
+      });
+      return new Response(JSON.stringify({ sent: true }), { status: 200 });
+    })
+  );
+});
+
+describe("one person, one page, from the invite to the page", () => {
+  let token = "";
+  let shareId = "";
+
+  it("writes ONE frozen row, ONE page invite and asks for ONE email", async () => {
+    const res = await sharePage(` ${G_EMAIL.toUpperCase()} `);
+    expect(res).toMatchObject({
+      status: "created",
+      email: G_EMAIL,
+      versionId: V1,
+      expiresAt: null,
+      frozen: { reads: 1, failed: 0 },
+      person: { status: "invited", emailSent: true, emailError: null },
+    });
+    token = res.person.token!;
+    shareId = res.shareId;
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+
+    const { rows } = await q(
+      `select audience, state, resource_id, published_document_version_id as pin, grantee_email, grantee_user_id, token_hash from resource_shares where id=$1`,
+      [shareId]
+    );
+    expect(rows).toEqual([
+      {
+        audience: "person",
+        state: "published",
+        resource_id: PAGE,
+        pin: V1,
+        grantee_email: G_EMAIL,
+        grantee_user_id: null,
+        token_hash: null,
+      },
+    ]);
+    // The data was read as the sharer, once.
+    expect(h.frozenBy).toEqual([{ userId: A, op: "entities.list" }]);
+    expect(cpCalls.map((c) => c.path)).toEqual(["/internal/invite-email"]);
+    expect(cpCalls[0]!.body).toMatchObject({
+      type: "page",
+      email: G_EMAIL,
+      role: "guest",
+      inviteToken: token,
+      resourceTitle: "Quarterly update",
+      orchestration: "pod_local",
+    });
+  });
+
+  it("the audit line members read carries neither the address nor the token", () => {
+    const lines = JSON.stringify(h.audits);
+    expect(lines).toContain(shareId); // non-vacuity: the line was written
+    expect(lines).not.toContain(G_EMAIL);
+    expect(lines).not.toContain(token);
+  });
+
+  it("sharing the same version again changes nothing and emails nobody", async () => {
+    const res = await sharePage(G_EMAIL);
+    expect(res).toMatchObject({
+      status: "exists",
+      shareId,
+      rowsWritten: 0,
+      person: { status: "already_invited", emailSent: false },
+    });
+    expect(res.person.token).toBeUndefined();
+    expect(cpCalls).toEqual([]);
+  });
+
+  it("before accepting, the share opens for nobody", async () => {
+    expect(await codeOf(shares(G).openPage({ shareId }))).toBe("NOT_FOUND");
+  });
+
+  it("the preview names the page and spends nothing", async () => {
+    expect(await people(null).previewInvite({ token })).toMatchObject({
+      type: "page",
+      email: G_EMAIL,
+      inviterName: "Ada Owner",
+      resourceTitle: "Quarterly update",
+      shareId,
+    });
+    expect(await count(`invites where email=$1`, [G_EMAIL])).toBe(1);
+    // Never drawn as "Join this pod" in the recipient's invite inbox.
+    expect(await people(G).listMyInvites()).toEqual([]);
+  });
+
+  it("a forwarded invite is refused to another account, and to one with no email", async () => {
+    expect(await codeOf(people(X).acceptInvite({ token }))).toBe("FORBIDDEN");
+    expect(await codeOf(people(NOMAIL).acceptInvite({ token }))).toBe(
+      "FORBIDDEN"
+    );
+    expect(
+      await count(
+        `resource_shares where id=$1 and grantee_user_id is not null`,
+        [shareId]
+      )
+    ).toBe(0);
+  });
+
+  it("accepting gives the page and NO seat of any kind", async () => {
+    expect(await people(G).acceptInvite({ token })).toEqual({
+      status: "accepted",
+      type: "page",
+      shareId,
+    });
+    for (const table of ["workspace_members", "pod_members", "project_members"])
+      expect(await count(`${table} where user_id=$1`, [G]), table).toBe(0);
+    expect(await codeOf(people(G).acceptInvite({ token }))).toBe("NOT_FOUND");
+    expect(await AccessContext.operator({ userId: G }).audience()).toBe(
+      "guest"
+    );
+  });
+
+  it("the person opens the frozen page: its text and its data, and no id", async () => {
+    const page = await shares(G).openPage({ shareId });
+    expect(page.title).toBe("Quarterly update");
+    expect(page.sharedBy).toBe("Ada Owner");
+    expect(page.page).toContain("first version");
+    expect(page.page).toContain("Alpha deal");
+    // The frame policy is in the page: it can reach no network.
+    expect(page.page).toContain("Content-Security-Policy");
+    const wire = JSON.stringify(page);
+    expect(wire).not.toMatch(
+      /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+    );
+    expect(wire).not.toContain(SRC_TITLE);
+    expect(wire).not.toContain("@example.test");
+    expect(Object.keys(page).sort()).toEqual([
+      "page",
+      "sharedAt",
+      "sharedBy",
+      "title",
+    ]);
+  });
+
+  it("THE PAGE AND NOTHING ELSE: every other document door refuses, for the page and its source", async () => {
+    expect(await codeOf(shares(G).openPage({ shareId }))).toBe("OK");
+    for (const documentId of [PAGE, SRC]) {
+      const doors: Record<string, Promise<unknown>> = {
+        floor: loadReadableDocument(G, documentId),
+        get: docs(G).get({ documentId } as never),
+        getAt: docs(G).getAt({ documentId }),
+        listVersions: docs(G).listVersions({ documentId }),
+        history: docs(G).versions.list({ documentId } as never),
+        pageSource: docs(G).pageSource({ documentId }),
+        preview: docs(G).getVersionPreview({
+          documentId,
+          versionId: documentId === PAGE ? V1 : V_SRC,
+        } as never),
+        frameRead: frameRead(ctxOf(G), {
+          surface: { kind: "document", id: documentId },
+          op: "entities.list",
+          params: { profileSlug: "deal" },
+          workspaceId: W,
+        } as never),
+        publicCopy: shares(G).listPageShares({ documentId }),
+      };
+      for (const [door, call] of Object.entries(doors))
+        expect(
+          ["NOT_FOUND", "FORBIDDEN", "BAD_REQUEST"],
+          `${door} ${documentId === PAGE ? "page" : "source"}`
+        ).toContain(await codeOf(call));
+    }
+    // non-vacuity: the owner reads both through the same floor.
+    for (const id of [PAGE, SRC])
+      expect(await codeOf(loadReadableDocument(A, id))).toBe("OK");
+  });
+
+  it("another person's id, an unknown id and an unanswered share are ONE answer", async () => {
+    const pending = await sharePage("pending@example.test");
+    const misses = await Promise.all([
+      errOf(shares(X).openPage({ shareId })),
+      errOf(shares(A).openPage({ shareId })), // the owner is not the person
+      errOf(shares(G).openPage({ shareId: randomUUID() })),
+      errOf(shares(G).openPage({ shareId: pending.shareId })),
+    ]);
+    expect(misses[0]).toMatchObject({ code: "NOT_FOUND" });
+    for (const m of misses) expect(m).toEqual(misses[0]);
+  });
+
+  it("no key opens it: an agent's, an app's and a plain key are refused", async () => {
+    for (const extra of [
+      { agentUserId: AG, keyType: "agent" },
+      { keyType: "app_person" },
+      { keyType: "user_pat" },
+    ])
+      expect(await codeOf(shares(G, extra).openPage({ shareId }))).toBe(
+        "FORBIDDEN"
+      );
+  });
+
+  it("the public door never serves the row, whatever token is tried", async () => {
+    expect(await readPublishedShare(shareId)).toBeNull();
+    // The table itself refuses a token on a person row.
+    expect(
+      await codeOf(
+        q(`update resource_shares set token_hash='h' where id=$1`, [shareId])
+      )
+    ).toBe("23514");
+  });
+
+  it("a page made again, and data that changed, move nothing until it is sent", async () => {
+    await q(
+      `insert into entities (id, user_id, workspace_id, title, properties) values ($1,$2,$3,'Zulu deal','{"kind":"deal"}'::jsonb)`,
+      [randomUUID(), A, W]
+    );
+    const v2 = await addVersion(2, "second version");
+    const before = await shares(G).openPage({ shareId });
+    expect(before.page).toContain("first version");
+    expect(before.page).not.toContain("Zulu deal");
+
+    const list = await shares(A).listPageShares({ documentId: PAGE });
+    expect(list.latestVersion).toMatchObject({ id: v2, number: 2 });
+    expect(list.people.find((p) => p.shareId === shareId)).toMatchObject({
+      status: "joined",
+      email: G_EMAIL,
+      name: "Grace",
+      versionNumber: 1,
+      behind: true,
+    });
+
+    expect(
+      await shares(A).updatePage({ shareId, versionId: v2 })
+    ).toMatchObject({
+      status: "updated",
+      shareId,
+      person: { status: "joined" },
+    });
+    expect(cpCalls).toEqual([]);
+    const after = await shares(G).openPage({ shareId });
+    expect(after.page).toContain("second version");
+    expect(after.page).toContain("Zulu deal");
+  });
+
+  it("a space that stops letting guests read closes the page at once", async () => {
+    const { rows } = await q<{ settings: unknown }>(
+      `select settings from workspaces where id=$1`,
+      [CLOSED]
+    );
+    await q(`update workspaces set settings=$2::jsonb where id=$1`, [
+      W,
+      JSON.stringify(rows[0]!.settings),
+    ]);
+    expect(await codeOf(shares(G).openPage({ shareId }))).toBe("NOT_FOUND");
+    await q(`update workspaces set settings='{}'::jsonb where id=$1`, [W]);
+    expect(await codeOf(shares(G).openPage({ shareId }))).toBe("OK");
+  });
+
+  it("stopping is permanent; sharing again is a NEW share the old id never opens", async () => {
+    expect(await codeOf(shares(G).unsharePage({ shareId }))).toBe("NOT_FOUND");
+    expect(await shares(AD).unsharePage({ shareId })).toEqual({
+      status: "revoked",
+      shareId,
+    });
+    expect(await codeOf(shares(G).openPage({ shareId }))).toBe("NOT_FOUND");
+    expect(await shares(A).unsharePage({ shareId })).toMatchObject({
+      status: "already_revoked",
+    });
+    expect(
+      await codeOf(
+        q(`update resource_shares set revoked_at=null where id=$1`, [shareId])
+      )
+    ).toBe("23514");
+    // Taken back, they are contained as before, never freed.
+    expect(await AccessContext.operator({ userId: G }).audience()).toBe(
+      "guest"
+    );
+    const again = await sharePage(G_EMAIL);
+    expect(again.shareId).not.toBe(shareId);
+    await people(G).acceptInvite({ token: again.person.token! });
+    expect(await codeOf(shares(G).openPage({ shareId }))).toBe("NOT_FOUND");
+    expect(await codeOf(shares(G).openPage({ shareId: again.shareId }))).toBe(
+      "OK"
+    );
+  });
+});
+
+describe("what ends a share", () => {
+  it("its date: open before, not found after", async () => {
+    const p = await joined(new Date(Date.now() + 60_000));
+    expect(await codeOf(shares(p.id).openPage({ shareId: p.shareId }))).toBe(
+      "OK"
+    );
+    await q(
+      `update resource_shares set expires_at = now() - interval '1 second' where id=$1`,
+      [p.shareId]
+    );
+    expect(await codeOf(shares(p.id).openPage({ shareId: p.shareId }))).toBe(
+      "NOT_FOUND"
+    );
+    // A new version never brings it back by itself.
+    expect(
+      await codeOf(shares(A).updatePage({ shareId: p.shareId, versionId: V1 }))
+    ).toBe("BAD_REQUEST");
+    expect(
+      await codeOf(
+        sharePage("late@example.test", { expiresAt: new Date(Date.now() - 1) })
+      )
+    ).toBe("BAD_REQUEST");
+  });
+
+  it("the page's deletion; and a live share holds the deletion back, in its own words", async () => {
+    const p = await joined();
+    const row = {
+      id: PAGE,
+      title: "Quarterly update",
+      workspaceId: W,
+      userId: A,
+      metadata: {},
+      deletedAt: null,
+    };
+    expect((await documentDeleteRefusal(row))?.message).toMatch(
+      /shared with a person by name: stop sharing it first/
+    );
+    await q(`update documents set deleted_at=now() where id=$1`, [PAGE]);
+    expect(await codeOf(shares(p.id).openPage({ shareId: p.shareId }))).toBe(
+      "NOT_FOUND"
+    );
+    await q(`update documents set deleted_at=null where id=$1`, [PAGE]);
+    expect(await codeOf(shares(p.id).openPage({ shareId: p.shareId }))).toBe(
+      "OK"
+    );
+  });
+
+  it("stopping kills an unused invite link, for a sign-up too: no account is made", async () => {
+    const email = "never.joined@example.test";
+    const res = await sharePage(email);
+    const token = res.person.token!;
+    // The share alone, as if the invite had outlived it.
+    await q(
+      `update resource_shares set revoked_at=now(), state='draft' where id=$1`,
+      [res.shareId]
+    );
+    expect(await people(null).previewInvite({ token })).toBeNull();
+    const id = await addPerson(email);
+    expect(await codeOf(people(id).acceptInvite({ token }))).toBe("NOT_FOUND");
+    const app = new OpenAPIHono();
+    registerSetupRoutes(app as never);
+    const before = h.identities;
+    const out = await app.request("/setup/accept-invite", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        password: "long-enough",
+        inviteToken: token,
+      }),
+    });
+    expect(out.status).toBe(404);
+    expect(h.identities).toBe(before);
+
+    const second = await sharePage("second@example.test");
+    await shares(A).unsharePage({ shareId: second.shareId });
+    expect(await count(`invites where email='second@example.test'`)).toBe(0);
+  });
+
+  it("cancelling or declining the invite ends the share it was for", async () => {
+    const one = await sharePage("cancelled@example.test");
+    await people(A).revokeInvite({ id: one.person.inviteId! });
+    const email = "declined@example.test";
+    const two = await sharePage(email);
+    const id = await addPerson(email);
+    await people(id).rejectInvite({ id: two.person.inviteId! });
+    expect(
+      await count(
+        `resource_shares where id in ($1,$2) and revoked_at is not null`,
+        [one.shareId, two.shareId]
+      )
+    ).toBe(2);
+    // Nobody but the people who may share the page cancels one.
+    const three = await sharePage("kept@example.test");
+    for (const who of [ED, X])
+      expect(
+        await codeOf(people(who).revokeInvite({ id: three.person.inviteId! }))
+      ).toBe("FORBIDDEN");
+  });
+});
+
+describe("a new account", () => {
+  it("made on the invite page reads the page and holds no seat", async () => {
+    const email = "brand.new@example.test";
+    const res = await sharePage(email);
+    h.nextIdentity = randomUUID();
+    const app = new OpenAPIHono();
+    registerSetupRoutes(app as never);
+    const out = await app.request("/setup/accept-invite", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        password: "long-enough",
+        inviteToken: res.person.token,
+      }),
+    });
+    expect(out.status).toBe(200);
+    expect(
+      await codeOf(shares(h.nextIdentity).openPage({ shareId: res.shareId }))
+    ).toBe("OK");
+    for (const table of ["workspace_members", "pod_members", "project_members"])
+      expect(
+        await count(`${table} where user_id=$1`, [h.nextIdentity]),
+        table
+      ).toBe(0);
+  });
+
+  it("the same account under a new address keeps ONE live share, the newest", async () => {
+    const p = await joined();
+    const email = `moved-${randomUUID()}@example.test`;
+    await q(`update users set email=$2 where id=$1`, [p.id, email]);
+    const next = await sharePage(email);
+    await people(p.id).acceptInvite({ token: next.person.token! });
+    expect(await codeOf(shares(p.id).openPage({ shareId: p.shareId }))).toBe(
+      "NOT_FOUND"
+    );
+    expect(await codeOf(shares(p.id).openPage({ shareId: next.shareId }))).toBe(
+      "OK"
+    );
+  });
+});
+
+describe("who may share, and what", () => {
+  it("an editor who may write the page cannot bring an outsider in; an admin can", async () => {
+    const before = await count(`resource_shares`);
+    for (const who of [ED, X])
+      expect(await codeOf(sharePage("o@example.test", {}, who))).toBe(
+        "FORBIDDEN"
+      );
+    expect(await count(`resource_shares`)).toBe(before);
+    expect((await sharePage("by.admin@example.test", {}, AD)).status).toBe(
+      "created"
+    );
+  });
+
+  it("the list with its addresses is theirs alone", async () => {
+    for (const who of [ED, X, G])
+      expect(
+        await codeOf(shares(who).listPageShares({ documentId: PAGE }))
+      ).toBe("FORBIDDEN");
+    expect(await codeOf(agent().listPageShares({ documentId: PAGE }))).toBe(
+      "FORBIDDEN"
+    );
+    expect(
+      (await shares(AD).listPageShares({ documentId: PAGE })).people.length
+    ).toBeGreaterThan(0);
+  });
+
+  it("refuses a text document, a page with no space, another page's version, a closed space", async () => {
+    const to = "x@example.test";
+    expect(
+      await errOf(sharePage(to, { documentId: SRC, versionId: V_SRC }))
+    ).toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/Only a page/) });
+    expect(
+      (
+        await errOf(
+          sharePage(to, { documentId: LOOSE_PAGE, versionId: V_LOOSE })
+        )
+      )?.message
+    ).toMatch(/File this page in a space first/);
+    for (const versionId of [V_OTHER, V_SRC, randomUUID()])
+      expect((await errOf(sharePage(to, { versionId })))?.message).toMatch(
+        /not one of this page's/
+      );
+    expect(
+      await codeOf(
+        sharePage(to, { documentId: CLOSED_PAGE, versionId: V_CLOSED })
+      )
+    ).toBe("FORBIDDEN");
+    expect(await count(`resource_shares where grantee_email=$1`, [to])).toBe(0);
+  });
+});
+
+describe("an agent", () => {
+  const approve = async (payload: unknown) => {
+    const proposalId = randomUUID();
+    return proposalExecRegistry.resolve("share/create", "create")!.execute({
+      proposal: {
+        id: proposalId,
+        targetType: "share",
+        proposalType: "create",
+        data: { data: payload },
+        subjectUserId: A,
+        agentUserId: AG,
+        workspaceId: W,
+      },
+      userId: A,
+      input: { proposalId },
+      deps: { emitProposalReviewed: vi.fn(), reportProposalOutcome: vi.fn() },
+    } as never);
+  };
+
+  it("only proposes: the review names the person, the version and the data; approval applies it with no token", async () => {
+    const email = "agent.pick@example.test";
+    const res = await agent().sharePage({
+      documentId: PAGE,
+      versionId: V1,
+      email,
+    });
+    expect(res.status).toBe("proposed");
+    expect(await count(`resource_shares where grantee_email=$1`, [email])).toBe(
+      0
+    );
+    expect(await count(`invites where email=$1`, [email])).toBe(0);
+    expect(cpCalls).toEqual([]);
+    const payload = h.gateCalls.at(-1)!.data as Record<string, unknown>;
+    expect(payload).toMatchObject({
+      op: "share_page",
+      audience: "person",
+      inviteEmail: email,
+      pageTitle: "Quarterly update",
+      versionId: V1,
+      versionNumber: 1,
+      pageReads: { undeclared: false },
+    });
+
+    const out = await approve(payload);
+    expect(out).toMatchObject({
+      success: true,
+      effect: { applied: "verified" },
+    });
+    expect(JSON.stringify(out)).not.toMatch(/[0-9a-f]{64}/);
+    expect(await count(`resource_shares where grantee_email=$1`, [email])).toBe(
+      1
+    );
+    expect(cpCalls).toHaveLength(1);
+  });
+
+  it("an update approved after the person stopped sharing shares nothing again", async () => {
+    const p = await joined();
+    const v = await addVersion(3, "third version");
+    expect(
+      (await agent().updatePage({ shareId: p.shareId, versionId: v })).status
+    ).toBe("proposed");
+    const payload = h.gateCalls.at(-1)!.data;
+    await shares(A).unsharePage({ shareId: p.shareId });
+    expect(await codeOf(approve(payload))).toBe("NOT_FOUND");
+    expect(
+      await count(
+        `resource_shares where grantee_email=$1 and revoked_at is null`,
+        [p.email]
+      )
+    ).toBe(0);
+  });
+
+  it("a stored request with an unknown shape is refused, never read as another share", async () => {
+    expect(
+      await codeOf(
+        approve({
+          audience: "person",
+          resourceType: "document",
+          resourceId: PAGE,
+          anchorProjectId: randomUUID(),
+        })
+      )
+    ).toBe("PRECONDITION_FAILED");
+  });
+});

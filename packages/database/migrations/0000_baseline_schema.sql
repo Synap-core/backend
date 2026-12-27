@@ -3876,6 +3876,10 @@ ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "site_config" jsonb;
 ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "public_id" text;
 ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "public_slug" text;
 ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "published_collection" text;
+-- 0588 person page shares. No CHECK / index / trigger here: 0588 adds them on
+-- fresh databases too, since it runs after this file.
+ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "grantee_user_id" text;
+ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "grantee_email" text;
 
 -- ─── 48. sync tables (sync_peers, sync_state, sync_conflicts) ────────────────
 

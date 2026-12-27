@@ -19,6 +19,7 @@ import {
   ensureUserRow,
   findInviteByToken,
   isKnownInviteType,
+  readPageInviteSubject,
   normalizeIssuerUrl,
   syncUserFromKratos,
 } from "@synap/api";
@@ -113,7 +114,10 @@ kratosWebhookRouter.route(
     async findInvite(token) {
       const invite = await findInviteByToken(token);
       // A type this version does not know opens no registration.
-      return invite && isKnownInviteType(invite.type)
+      // Nor does a page whose share is over: there is nothing left to join.
+      return invite &&
+        isKnownInviteType(invite.type) &&
+        (invite.type !== "page" || (await readPageInviteSubject(invite)))
         ? { email: invite.email, expiresAt: invite.expiresAt }
         : null;
     },

@@ -25,6 +25,11 @@
  * or promotes). A project invite is pod-local: the CP is told nothing of it
  * (it only emailed the link).
  *
+ * A PAGE invite (0588: one page shared with one person) gives the account that
+ * page and NOTHING else: no seat of any kind (`acceptPageInvite`). It needs the
+ * exact invited email, is spent in the same transaction, and like a project
+ * invite is pod-local.
+ *
  * An invite of any OTHER type (written by a newer version, read after a
  * rollback) is refused and stays unspent: it is never taken for a pod invite.
  *
@@ -74,6 +79,7 @@ import {
   type CpOwnershipChange,
 } from "./helpers.js";
 import { unknownInviteTypeError } from "./invite-type.js";
+import { acceptPageInvite } from "../../services/sharing/page-share-rows.js";
 
 type InviteRow = typeof invites.$inferSelect;
 type MemberRole = "owner" | "editor" | "viewer";
@@ -98,6 +104,12 @@ export type InviteAccepted =
       seated: boolean;
       /** The record the share named: where the person lands. */
       resource: { type: "entity" | "document" | "view"; id: string } | null;
+    }
+  | {
+      status: "accepted";
+      type: "page";
+      /** Where the person lands: `/shared/<shareId>`. */
+      shareId: string;
     };
 
 /**
@@ -119,6 +131,21 @@ export async function acceptInviteFor(
 ): Promise<InviteAccepted> {
   if (isOwnershipInvite(invite)) {
     return acceptOwnershipInvite(invite, user);
+  }
+  if (invite.type === "page") {
+    const { shareId } = await acceptPageInvite(invite, user, async (tx) => {
+      await recordInviteAcceptance(invite, user.id, tx);
+      await tx.delete(invites).where(eq(invites.id, invite.id));
+    });
+    await auditLog({
+      subjectType: "sharing",
+      action: "update",
+      phase: "completed",
+      subjectId: shareId,
+      userId: user.id,
+      data: { op: "page_share_joined", shareId, inviteId: invite.id },
+    });
+    return { status: "accepted", type: "page", shareId };
   }
   const dbConn = await getDb();
   // Shared singleton — a fresh EventRepository has no registered hooks, so

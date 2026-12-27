@@ -15,7 +15,8 @@
  *   N  — a signed-in person with no membership; becomes a guest by REDEEMING
  *        a link (the real door), then accepts an owner's invite;
  *   PV — a project-only VIEWER of P (the federated project shape): not a guest;
- *   Z  — owns W2, where A has no membership.
+ *   Z  — owns W2, where A has no membership;
+ *   R  — was sent ONE page by name (0588) and holds no seat of any kind.
  *
  * What this CANNOT see: realtime transport, production Postgres, Typesense.
  */
@@ -91,6 +92,7 @@ const G = randomUUID();
 const N = randomUUID();
 const PV = randomUUID();
 const Z = randomUUID();
+const R = randomUUID();
 const W = randomUUID();
 const W2 = randomUUID();
 let P = "";
@@ -176,17 +178,18 @@ beforeAll(async () => {
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
   const here = path.dirname(fileURLToPath(import.meta.url));
-  await h.client!.exec(
-    readFileSync(
-      path.resolve(
-        here,
-        "../../../database/migrations/0276_exposure_substrate.sql"
-      ),
-      "utf8"
-    )
-  );
+  for (const file of [
+    "0276_exposure_substrate.sql",
+    "0588_person_page_shares.sql",
+  ])
+    await h.client!.exec(
+      readFileSync(
+        path.resolve(here, "../../../database/migrations", file),
+        "utf8"
+      )
+    );
 
-  for (const u of [A, M, G, N, PV, Z]) {
+  for (const u of [A, M, G, N, PV, Z, R]) {
     await q(`insert into users (id, email) values ($1, $2)`, [
       u,
       `${u}@x.test`,
@@ -261,6 +264,55 @@ beforeAll(async () => {
   );
   expect(edges).toBe(2);
 }, 180_000);
+
+describe("a person who was sent one page (0588) is contained as a guest", () => {
+  const VERSION = randomUUID();
+  const sendPageTo = (userId: string) =>
+    q(
+      `insert into resource_shares (id, resource_type, resource_id, workspace_id, audience, state, published_at, published_properties, published_document_version_id, grantee_email, grantee_user_id, created_by) values ($1,'document',$2,$3,'person','published',now(),'{}'::jsonb,$4,$5,$6,$7)`,
+      [randomUUID(), D2, W, VERSION, `${userId}@x.test`, userId, A]
+    );
+
+  it("changes nothing and reads no pod-wide channel, before and after a revoke", async () => {
+    // Non-vacuity: without a page they are nobody here, not a guest.
+    expect(await audienceOf(R)).toBe("unknown");
+    await q(`insert into document_versions (id, document_id) values ($1,$2)`, [
+      VERSION,
+      D2,
+    ]);
+    await sendPageTo(R);
+    for (const step of ["shared", "revoked"]) {
+      expect(await audienceOf(R), step).toBe("guest");
+      const asR = await as(R);
+      expect(await outcome(asR.workspaces.create({ name: "mine" }))).toBe(
+        "GUEST_REFUSED"
+      );
+      expect(
+        await count(
+          `select count(*)::int as n from workspaces where owner_id = $1`,
+          [R]
+        )
+      ).toBe(0);
+      expect(await canUserSeeChannel(h.db as never, CH_POD, R)).toBe(false);
+      expect(
+        await listChannelAudienceUserIds(h.db as never, CH_POD)
+      ).not.toContain(R);
+      expect(await idsWhere(entityFloorWhere(R))).toEqual(new Set());
+      await q(
+        `update resource_shares set revoked_at = now(), state = 'draft' where grantee_user_id = $1 and revoked_at is null`,
+        [R]
+      );
+    }
+    expect(await canUserSeeChannel(h.db as never, CH_POD, M)).toBe(true);
+  });
+
+  it("takes nothing from a member or from a person with a project seat", async () => {
+    for (const u of [M, PV]) {
+      await sendPageTo(u);
+      expect(await audienceOf(u)).toBe("member");
+    }
+  });
+});
 
 describe("B1 — a guest cannot become a participant", () => {
   it("the principals resolve to the expected audiences", async () => {
