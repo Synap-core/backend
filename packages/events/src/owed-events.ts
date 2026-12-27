@@ -87,6 +87,7 @@
  */
 import {
   claimOwedEvent,
+  releaseOwedEvent,
   db,
   foldEventOutboxSignal,
   eventRepository,
@@ -210,6 +211,13 @@ export interface OwedFact {
    * own owed beside it is the record (a role change also re-indexes its entity).
    */
   refresh?: boolean;
+  /**
+   * The door finishes more after its commit before anyone may hear the fact (a
+   * goal's birth): nothing else delivers it for this long, and the door's own
+   * `dispatchOwed` ends the hold. A door that dies lets it run out, and the
+   * sweeper delivers. Never on a signal, whose hold is its minute's.
+   */
+  holdMs?: number;
   /** See SHADOW above. Named by every caller: no default either way. */
   delivery: OwedEventPayload["delivery"];
 }
@@ -228,6 +236,8 @@ export interface OwedEvent {
    * end, delivered by the sweeper, never inline (`dispatchOwed` skips it).
    */
   held?: true;
+  /** Owed with `holdMs`: `dispatchOwed` ends the hold, then delivers. */
+  doorHeld?: true;
 }
 
 /** What a fact is owed on: the caller's transaction. */
@@ -330,6 +340,9 @@ export async function oweEvents(
         "oweEvent refused: a signal's key is its subject and minute, never the caller's"
       );
     }
+    if (fact.delivery === "signal" && fact.holdMs) {
+      throw new Error("oweEvent refused: a signal is held by its minute only");
+    }
     if (fact.delivery !== "signal" && fact.signalPart) {
       throw new Error("oweEvent refused: only a signal names a signalPart");
     }
@@ -387,6 +400,9 @@ export async function oweEvents(
       dedupeKey: signal?.dedupeKey ?? fact.dedupeKey ?? null,
       createdAt,
       ...(signal ? { subjectKey: signal.subjectKey } : {}),
+      ...(fact.holdMs
+        ? { claimedUntil: new Date(Date.now() + fact.holdMs) }
+        : {}),
     };
   });
   const stored = await insertEventOutbox(tx, rows);
@@ -415,6 +431,7 @@ export async function oweEvents(
       at: s.createdAt,
       type: row.type,
       duplicate: s.duplicate,
+      ...(row.claimedUntil && !s.duplicate ? { doorHeld: true as const } : {}),
     });
   }
   return out;
@@ -739,17 +756,25 @@ async function dispatchOne(id: string): Promise<DispatchOutcome> {
 export async function dispatchOwed(
   owed: string | OwedEvent | ReadonlyArray<string | OwedEvent>
 ): Promise<number> {
-  const ids = ([] as Array<string | OwedEvent>)
-    .concat(owed as string | OwedEvent | Array<string | OwedEvent>)
+  const all = ([] as Array<string | OwedEvent>).concat(
+    owed as string | OwedEvent | Array<string | OwedEvent>
+  );
+  const ids = all
     // A signal held to its minute's end is the sweeper's, never inline.
     .filter((o) => typeof o === "string" || o.held !== true)
     .map((o) => (typeof o === "string" ? o : o.id));
   if (ids.length === 0) return 0;
   let ordered: string[];
   try {
+    for (const o of all) {
+      if (typeof o !== "string" && o.doorHeld) await releaseOwedEvent(db, o.id);
+    }
     ordered = ids.length > 1 ? await orderOwedEvents(db, ids) : ids;
   } catch (err) {
-    logger.warn({ err }, "owed events not ordered — left for the sweeper");
+    logger.warn(
+      { err },
+      "owed events not released or ordered — left for the sweeper"
+    );
     return 0;
   }
   let delivered = 0;

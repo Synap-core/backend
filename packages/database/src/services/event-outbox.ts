@@ -86,6 +86,8 @@ export interface EventOutboxInsert {
   cause: TransitionCause | null;
   dedupeKey: string | null;
   createdAt: Date;
+  /** Held: no dispatcher takes the row before this ({@link releaseOwedEvent}). */
+  claimedUntil?: Date;
 }
 
 /** What owing one fact gave: its id, and whether a producer key already held one. */
@@ -235,6 +237,24 @@ export async function foldEventOutboxSignal(
     );
   }
   return { ...held, duplicate: true };
+}
+
+/**
+ * End the hold a row was owed with, so its door can dispatch it. `attempts`
+ * is 0 only while it was never claimed: a hold that ran out and was taken by
+ * a dispatcher is that dispatcher's lease, and is left alone.
+ */
+export async function releaseOwedEvent(db: Db, id: string): Promise<void> {
+  await db
+    .update(eventOutbox)
+    .set({ claimedUntil: null })
+    .where(
+      and(
+        eq(eventOutbox.id, id),
+        isNull(eventOutbox.emittedAt),
+        eq(eventOutbox.attempts, 0)
+      )
+    );
 }
 
 /** Take the row for one dispatch, or `null` (done, parked, held, or not its turn). */

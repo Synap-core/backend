@@ -94,6 +94,7 @@ import {
   resolveTrackVerdictLabel,
 } from "@synap-core/types/vocabulary";
 import { formatKpiFraction } from "@synap-core/types/lens";
+import { windowMs } from "@synap-core/types/time";
 import {
   canTransitionTrack,
   checkTrackClose,
@@ -1492,7 +1493,8 @@ export async function startTrack(
     };
   }
   // The goal and its fact commit together (durable-events E2, FULL). It is
-  // delivered below, once the goal is born whole.
+  // delivered below, once the goal is born whole; held until then, or the push
+  // dispatcher would announce it after 2 s.
   const { track, created, owed } = await commitTrackWrite(async (w) => {
     const got = await trackRepositoryIn(w).createOrGet(
       { ...row, projectId: project.id },
@@ -1515,6 +1517,7 @@ export async function startTrack(
         methodVersion: got.track.methodVersion,
       },
       delivery: "full",
+      holdMs: windowMs("goalBirthHold"),
     });
     return { ...got, owed };
   });

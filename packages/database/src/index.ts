@@ -613,6 +613,7 @@ export {
   EVENT_OUTBOX_MAX_ATTEMPTS,
   insertEventOutbox,
   foldEventOutboxSignal,
+  releaseOwedEvent,
   claimOwedEvent,
   settleOwedEvent,
   listDueOwedEvents,
