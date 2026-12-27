@@ -1,0 +1,161 @@
+/**
+ * WHAT ON THIS POD USES a tool: ONE derivation, read by the capability update
+ * ("what breaks if this action goes", `package-updates/capability-actions`)
+ * and by the setup offers ("what could this tool I just connected switch on",
+ * `capabilities/setup-offers`), so the two can never disagree on who a user is.
+ *
+ * A user is, among the non-archived rows:
+ *   - an automation whose flow has a node with `data.verbId` = one of `verbs`;
+ *   - a playbook that lists one of `verbs` in its `tools` or a stage's `tools`;
+ *   - a playbook that `requires` one of `capabilityKeys` (its own `requires`,
+ *     or a stage's), the keys the runner's computer must have.
+ *
+ * One read per table, bounded by the verbs and keys. `floor` is the caller's
+ * visibility predicate per table (the capability update reads pod-wide and
+ * passes none; a person's read passes theirs): it is ANDed in, never replaces
+ * the match.
+ */
+
+import { and, db, drizzleSql, ne, or } from "@synap/database";
+import { automations, playbooks } from "@synap/database/schema";
+
+type Sql = ReturnType<typeof drizzleSql>;
+
+/** What linked a user to the tool: a verb it calls, or a capability key it requires. */
+export interface ProcessUserVia {
+  type: "verb" | "requires";
+  value: string;
+}
+
+export interface ProcessUser {
+  kind: "automation" | "playbook";
+  id: string;
+  name: string;
+  description: string | null;
+  /** The row's own lifecycle status (never `archived`: those are skipped). */
+  status: string;
+  /** Every link found, a user may be linked by several. */
+  via: ProcessUserVia[];
+}
+
+export interface ProcessUsersFloor {
+  automations?: Sql;
+  playbooks?: Sql;
+}
+
+const stringsOf = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+
+export async function findProcessUsers(input: {
+  verbs: string[];
+  capabilityKeys?: string[];
+  floor?: ProcessUsersFloor;
+}): Promise<ProcessUser[]> {
+  const verbs = [...new Set(input.verbs)];
+  const keys = [...new Set(input.capabilityKeys ?? [])];
+  if (verbs.length === 0 && keys.length === 0) return [];
+
+  const [autos, books] = await Promise.all([
+    verbs.length === 0
+      ? []
+      : db
+          .select({
+            id: automations.id,
+            name: automations.name,
+            description: automations.description,
+            status: automations.status,
+            flow: automations.flowDefinition,
+          })
+          .from(automations)
+          .where(
+            and(
+              ne(automations.status, "archived"),
+              input.floor?.automations,
+              or(
+                ...verbs.map(
+                  (n) =>
+                    drizzleSql`${automations.flowDefinition} @> ${JSON.stringify({ nodes: [{ data: { verbId: n } }] })}::jsonb`
+                )
+              )
+            )
+          ),
+    db
+      .select({
+        id: playbooks.id,
+        name: playbooks.name,
+        description: playbooks.description,
+        status: playbooks.status,
+        tools: playbooks.tools,
+        requires: playbooks.requires,
+        stages: playbooks.stages,
+      })
+      .from(playbooks)
+      .where(
+        and(
+          ne(playbooks.status, "archived"),
+          input.floor?.playbooks,
+          or(
+            ...verbs.flatMap((n) => [
+              drizzleSql`${playbooks.tools} @> ${JSON.stringify([n])}::jsonb`,
+              drizzleSql`${playbooks.stages} @> ${JSON.stringify([{ tools: [n] }])}::jsonb`,
+            ]),
+            ...keys.flatMap((k) => [
+              drizzleSql`${playbooks.requires} @> ${JSON.stringify([k])}::jsonb`,
+              drizzleSql`${playbooks.stages} @> ${JSON.stringify([{ requires: [k] }])}::jsonb`,
+            ])
+          )
+        )
+      ),
+  ]);
+
+  const out: ProcessUser[] = [];
+  for (const a of autos) {
+    const nodes = (a.flow as { nodes?: Array<{ data?: { verbId?: unknown } }> })
+      ?.nodes;
+    const via = verbs
+      .filter((n) => (nodes ?? []).some((node) => node?.data?.verbId === n))
+      .map((value): ProcessUserVia => ({ type: "verb", value }));
+    if (via.length > 0)
+      out.push({
+        kind: "automation",
+        id: a.id,
+        name: a.name,
+        description: a.description ?? null,
+        status: a.status,
+        via,
+      });
+  }
+  for (const p of books) {
+    const stages = Array.isArray(p.stages)
+      ? (p.stages as Array<{ tools?: unknown; requires?: unknown }>)
+      : [];
+    const tools = stringsOf(p.tools);
+    const requires = stringsOf(p.requires);
+    const via: ProcessUserVia[] = [
+      ...verbs
+        .filter(
+          (n) =>
+            tools.includes(n) ||
+            stages.some((s) => stringsOf(s?.tools).includes(n))
+        )
+        .map((value): ProcessUserVia => ({ type: "verb", value })),
+      ...keys
+        .filter(
+          (k) =>
+            requires.includes(k) ||
+            stages.some((s) => stringsOf(s?.requires).includes(k))
+        )
+        .map((value): ProcessUserVia => ({ type: "requires", value })),
+    ];
+    if (via.length > 0)
+      out.push({
+        kind: "playbook",
+        id: p.id,
+        name: p.name,
+        description: p.description ?? null,
+        status: p.status,
+        via,
+      });
+  }
+  return out;
+}
