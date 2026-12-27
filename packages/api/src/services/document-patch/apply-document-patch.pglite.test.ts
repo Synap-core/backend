@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
   gate: [] as Array<{
     action: string;
     forcePropose?: boolean;
+    reason?: string;
     data: Record<string, unknown>;
   }>,
   agentAutoApply: false,
@@ -139,11 +140,13 @@ vi.mock("../../utils/permission-check.js", () => ({
     agentUserId?: string;
     action: string;
     forcePropose?: boolean;
+    forcedForMemberReason?: string;
     data: Record<string, unknown>;
   }) => {
     h.gate.push({
       action: opts.action,
       forcePropose: opts.forcePropose,
+      reason: opts.forcedForMemberReason,
       data: opts.data,
     });
     if (h.deny || h.denyGateOnly)
@@ -528,6 +531,156 @@ describe("applyDocumentPatch — an agent's patch is a proposal", () => {
       [id]
     );
     expect(rows[0]).toEqual({ author: "ai", author_id: AGENT });
+  });
+
+  // Ten-character words, so a share of the body is a count of them.
+  const word = (tag: string, i: number) =>
+    `${tag}${String(i).padStart(9, "0")}`;
+  const words = (tag: string, from: number, to: number) =>
+    Array.from({ length: to - from }, (_, i) => word(tag, from + i)).join(" ");
+  const HUNDRED = words("a", 0, 100);
+  const swap = (from: number, to: number) => ({
+    op: "replace_text" as const,
+    old: words("a", from, to),
+    new: words("b", from, to),
+  });
+  const agentPatch = async (
+    body: string,
+    ops: Parameters<typeof applyDocumentPatch>[0]["ops"],
+    type: "markdown" | "html" = "markdown"
+  ) => {
+    const id = await newDocument(body, type);
+    h.agentAutoApply = true;
+    const res = await applyDocumentPatch({
+      userId: USER,
+      agentUserId: AGENT,
+      documentId: id,
+      ops,
+    });
+    return { res, after: (await row(id)).content };
+  };
+
+  it.each([
+    ["one op over 49% of the body", HUNDRED, [swap(0, 49)]],
+    ["two ops over 49% together", HUNDRED, [swap(0, 25), swap(60, 84)]],
+    [
+      "text only added, many times the body",
+      HUNDRED,
+      [{ op: "append" as const, body: words("c", 0, 3000) }],
+    ],
+    [
+      "a new section on a short document",
+      "Short.\n",
+      [
+        {
+          op: "upsert_section" as const,
+          id: "now",
+          title: "Now",
+          body: HUNDRED,
+        },
+      ],
+    ],
+    [
+      // The heading form replaces only a `## ` block: under a `# ` title it
+      // appends a new block and the person's text stays, so nothing is rewritten.
+      "a heading block added beside a `# ` title",
+      `# Status\n\n${HUNDRED}\n`,
+      [
+        {
+          op: "upsert_section" as const,
+          form: "heading" as const,
+          id: "status",
+          title: "Status",
+          body: words("b", 0, 100),
+        },
+      ],
+    ],
+  ])("an agent's edit applies at once: %s", async (_name, body, ops) => {
+    const { res } = await agentPatch(body, ops);
+    expect(res.status).toBe("applied");
+    expect(res).not.toHaveProperty("hint");
+  });
+
+  // Each of these is a rewrite under another op name.
+  it.each([
+    ["one op over 51% of the body", HUNDRED, [swap(0, 51)]],
+    ["two ops over 51% together", HUNDRED, [swap(0, 26), swap(60, 85)]],
+    [
+      "the only line of a one-line document",
+      "Status: green\n",
+      [{ op: "replace_text" as const, old: "Status: green", new: "All red." }],
+    ],
+    ["all but the last word", HUNDRED, [swap(0, 99)]],
+    [
+      "the body under a one-heading document",
+      `## Status\n\n${HUNDRED}\n`,
+      [
+        {
+          op: "upsert_section" as const,
+          form: "heading" as const,
+          id: "status",
+          title: "Status",
+          body: words("b", 0, 100),
+        },
+      ],
+    ],
+    [
+      "the only AI section of a report",
+      `::::synap-section{id="now" owner="ai"}\n## Now\n\n${HUNDRED}\n::::\n`,
+      [
+        {
+          op: "upsert_section" as const,
+          id: "now",
+          title: "Now",
+          body: words("b", 0, 100),
+        },
+      ],
+    ],
+  ])(
+    "an agent's edit is FORCED to a proposal: %s",
+    async (_name, body, ops) => {
+      const { res, after } = await agentPatch(body, ops);
+      expect(res.status).toBe("proposed");
+      expect(h.gate[0]).toMatchObject({
+        forcePropose: true,
+        reason: "WHOLE_REWRITE",
+      });
+      expect(res).toMatchObject({
+        hint: expect.stringContaining("upsert_section"),
+      });
+      expect(after).toBe(body);
+    }
+  );
+
+  it("an HTML block wrapping the whole page is reviewed, one block of two is not", async () => {
+    const block = (id: string, text: string) =>
+      `<section data-block-id="${id}"><p>${text}</p></section>`;
+    const page = (inner: string) =>
+      `<!doctype html><html><body>${inner}</body></html>`;
+    const wrapped = await agentPatch(
+      page(`<main data-block-id="page"><p>${HUNDRED}</p></main>`),
+      [
+        {
+          op: "replace_block",
+          blockId: "page",
+          html: `<main data-block-id="page"><p>${words("b", 0, 100)}</p></main>`,
+        },
+      ],
+      "html"
+    );
+    expect(wrapped.res.status).toBe("proposed");
+    const one = await agentPatch(
+      page(block("a", words("a", 0, 30)) + block("b", words("a", 30, 100))),
+      [
+        {
+          op: "replace_block",
+          blockId: "a",
+          html: block("a", words("b", 0, 30)),
+        },
+      ],
+      "html"
+    );
+    expect(one.res.status).toBe("applied");
   });
 
   it("the floors refuse BEFORE governance: a person's section is never proposed over", async () => {

@@ -69,6 +69,10 @@ import {
 } from "@synap/database/schema";
 import { scopedDb, AccessContext } from "../access/index.js";
 import { RELATIONS_LIST_MAX_SOURCE_IDS } from "./list-door-limits.js";
+import {
+  MEMBERS_PAGE_MAX,
+  readMembers,
+} from "../services/links/member-read.js";
 import { entityLensWhere } from "../access/entity-read-floor.js";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
@@ -391,6 +395,40 @@ export const relationsRouter = router({
           input.limit
         ),
       };
+    }),
+
+  /**
+   * The MEMBERS of one record, in the order a service lists them (a playlist's
+   * songs): one page, each member at each of its positions, a link nobody
+   * ordered after the ordered ones, a link whose members left the list on the
+   * service left out. `types` names the link types the record carries members
+   * under (the page keeps them out of its general connections). The same
+   * floors as `list`: an edge or a record the caller may not read is neither
+   * shown nor counted.
+   */
+  members: protectedProcedure
+    .input(
+      z.object({
+        entityId: z.string().uuid(),
+        /** One link type; omitted = every type the record carries members under. */
+        type: z.string().min(1).optional(),
+        /** Explicit read lens; omitted uses the active workspace header. */
+        workspaceId: z.string().uuid().nullable().optional(),
+        limit: z.number().int().min(1).max(MEMBERS_PAGE_MAX).default(50),
+        offset: z.number().int().min(0).default(0),
+      })
+    )
+    .query(async ({ input, ctx }) => {
+      const access = relationReadAccess(ctx, input.workspaceId);
+      return readMembers({
+        access,
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        entityId: input.entityId,
+        ...(input.type ? { type: input.type } : {}),
+        limit: input.limit,
+        offset: input.offset,
+      });
     }),
 
   /**

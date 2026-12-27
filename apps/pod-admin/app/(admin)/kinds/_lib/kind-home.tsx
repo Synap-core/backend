@@ -134,7 +134,7 @@ export function KindHomeTab({ ctx }: { ctx: KindCtx }) {
 
 function StandCard({ ctx }: { ctx: KindCtx }) {
   const t = kindsT();
-  const { lifecycle, board, none, stages } = ctx.reads;
+  const { lifecycle, board, none, stages, total } = ctx.reads;
   const groups = stages ? stageGroups(stages) : null;
   const finish = groups?.finish ?? null;
   const bar = groups ? stageBar(groups) : [];
@@ -164,7 +164,13 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
         leading={<StageDot s={s} />}
         primary={stageWord(s, t)}
         secondary={
-          finish && s.key === finish.key ? t("stand.finishLine") : undefined
+          finish && s.key === finish.key
+            ? s.windowDays !== null
+              ? t("stand.finishLine.windowed", { days: s.windowDays })
+              : t("stand.finishLine")
+            : s.windowDays !== null
+              ? t("stand.windowed", { days: s.windowDays })
+              : undefined
         }
         actions={
           <span className="type-caption tabular-nums text-foreground/70">
@@ -228,7 +234,11 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
   return (
     <SectionCard
       title={t("stand.title")}
-      count={groups && groups.unmeasured === 0 ? groups.total : undefined}
+      // The board's own total counts every record; the stage rows' sum would
+      // add windowed done/lost counts to whole ones.
+      count={
+        groups && groups.unmeasured === 0 && total !== null ? total : undefined
+      }
       hint={finish ? t("stand.finish", { stage: finish.label }) : undefined}
     >
       {body}

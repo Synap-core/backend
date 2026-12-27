@@ -3,18 +3,16 @@
 /**
  * The side panel of a kind's page (concept d5b0277c §3): at rest, quiet facts
  * about the kind (Works on it, Made by, Lives in, A record holds); on demand
- * ONE inspector replaces them (a record, or a stage and its starts), and
+ * ONE inspector replaces them (a stage and its starts), and
  * closing it brings the facts back. "How it looks" opens from the ⋯ menu, on
  * the choosers that already exist (the Home picker, the "Use it for…" sheet).
  */
 
 import { Button } from "@heroui/react";
-import { ChevronRight, X } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { navHref } from "../../../../lib/console-nav";
-import { openPath } from "../../../open/open-shell";
-import { formatRelative } from "../../../../lib/format";
 import {
   useHomeState,
   type HomeControl,
@@ -40,8 +38,6 @@ import {
   kindHref,
   type KindOverviewLike,
 } from "./kind-cards-model";
-import type { KindRecord } from "./kind-records";
-import { stageWord } from "./kind-home";
 import { ResourceRowError } from "../../components/resource-row";
 
 /** Fields the panel shows before "N more". */
@@ -143,7 +139,10 @@ export function KindRail({
             <ul className="mt-1 flex flex-col gap-0.5 type-meta text-foreground/65">
               {links.slice(0, 4).map((l) => (
                 <li key={l.key}>
-                  {t("rail.links")}:{" "}
+                  {l.shared
+                    ? l.relation
+                    : t(l.direction === "out" ? "rail.links" : "rail.linksIn")}
+                  :{" "}
                   <Link
                     href={kindHref(l.other.slug)}
                     className="text-primary hover:underline"
@@ -279,70 +278,5 @@ function LookSheet({
     <DetailDrawer isOpen onClose={onClose} title={title}>
       <UseItForSheet entry={entry} onClose={onClose} />
     </DetailDrawer>
-  );
-}
-
-/** The inspector of one record, in place of the facts. */
-export function RecordInspector({
-  ctx,
-  record,
-  onClose,
-}: {
-  ctx: KindCtx;
-  record: KindRecord;
-  onClose: () => void;
-}) {
-  const t = kindsT();
-  const stage = record.status
-    ? ctx.reads.stages?.find((s) => s.key === record.status)
-    : undefined;
-  return (
-    <section aria-label={t("inspector.record")} className="flex flex-col gap-3">
-      <div className="flex items-start gap-2">
-        <h3 className="min-w-0 flex-1 break-words type-row-title font-semibold text-foreground">
-          {record.title?.trim() || t("records.untitled")}
-        </h3>
-        <Button
-          isIconOnly
-          size="sm"
-          variant="light"
-          radius="full"
-          aria-label={t("rail.close")}
-          onPress={onClose}
-        >
-          <X className="h-4 w-4" aria-hidden />
-        </Button>
-      </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 type-caption">
-        <Fact label={t("inspector.stage")}>
-          {stage ? stageWord(stage, t) : "–"}
-        </Fact>
-        <Fact label={t("inspector.space")}>
-          {record.workspaceName ?? t("records.podWide")}
-        </Fact>
-        <Fact label={t("inspector.added")}>
-          {formatRelative(record.createdAt)}
-        </Fact>
-      </dl>
-      <Button
-        as={Link}
-        href={openPath("entity", record.id)}
-        size="sm"
-        variant="flat"
-        radius="md"
-        className="self-start"
-      >
-        {t("records.open")}
-      </Button>
-    </section>
-  );
-}
-
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-foreground/55">{label}</dt>
-      <dd className="m-0 text-foreground/80">{children}</dd>
-    </>
   );
 }

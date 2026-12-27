@@ -175,6 +175,7 @@ export {
 // invite-bound Synap Cloud sign-up (apps/api webhooks/kratos.ts).
 export { acceptInviteFor } from "./routers/workspaces/accept-invite-for.js";
 export { isKnownInviteType } from "./routers/workspaces/invite-type.js";
+export { readPageInviteSubject } from "./services/sharing/page-share-rows.js";
 export {
   findInviteByToken,
   inviteTokenColumns,

@@ -6,6 +6,7 @@ import { reportApproved } from "../../routers/proposals/executors/shared.js";
 import { applyShare, planShare, SHARE_AUDIENCES } from "./share-service.js";
 import { SHARE_KINDS } from "./exposure-policy.js";
 import { applyPublish, planPublish } from "./publish-service.js";
+import { applyPageShare, planPageShare } from "./page-share.js";
 import {
   applyConfigureSite,
   applySitePublish,
@@ -261,6 +262,70 @@ export function registerShareExecutors(): void {
             subject: "share",
           },
         };
+      }
+
+      // A PAGE FOR ONE PERSON (`page-share.ts`): the same `planPageShare` the
+      // direct door runs, on the proposal's SUBJECT, for the exact version the
+      // reviewer saw. The invite is made and emailed now; its token is never
+      // handed to the approver.
+      if (inner.op === "share_page") {
+        const { resourceId, versionId, inviteEmail, expiresAt, shareId } =
+          inner;
+        const valid =
+          audience === "person" &&
+          resourceType === "document" &&
+          typeof resourceId === "string" &&
+          typeof versionId === "string" &&
+          typeof inviteEmail === "string" &&
+          (shareId === undefined || typeof shareId === "string") &&
+          (expiresAt === undefined ||
+            expiresAt === null ||
+            (typeof expiresAt === "string" &&
+              !Number.isNaN(Date.parse(expiresAt))));
+        if (!valid) throw refuse("the stored page share request is malformed.");
+        if (!ownerUserId) {
+          throw refuse(
+            "the proposal records no owner (subject_user_id), so whose page this is cannot be established."
+          );
+        }
+        const database = await getDb();
+        const plan = await planPageShare(database, ownerUserId, {
+          documentId: resourceId,
+          versionId,
+          email: inviteEmail,
+          shareId,
+          expiresAt:
+            typeof expiresAt === "string" ? new Date(expiresAt) : expiresAt,
+        });
+        const shared = await applyPageShare(database, plan, {
+          userId: ownerUserId,
+          agentUserId: proposal.agentUserId ?? null,
+          agentApiKeyId:
+            (proposal as { apiKeyId?: string | null }).apiKeyId ?? null,
+          sourceProposalId: input.proposalId,
+          mintToken: false,
+        });
+        await markApproved();
+        return {
+          success: true,
+          primaryId: shared.shareId,
+          effect:
+            shared.rowsWritten > 0
+              ? {
+                  applied: "verified" as const,
+                  rows: shared.rowsWritten,
+                  subject: "share",
+                }
+              : {
+                  applied: "none" as const,
+                  reason:
+                    "This version was already shared with this person, so nothing changed.",
+                },
+        };
+      }
+      // Any other `person` payload is not one of the shares below.
+      if (audience === "person") {
+        throw refuse("the stored share request is malformed.");
       }
 
       // PUBLISH files the same floored door with `audience: "public"`.

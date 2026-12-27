@@ -319,9 +319,10 @@ describe("an invite of a type this version does not know gives nothing", () => {
       email,
       role: "viewer",
     });
-    await h.client!.query(`update invites set type = 'page' where id = $1`, [
-      created.id,
-    ]);
+    await h.client!.query(
+      `update invites set type = 'from_a_newer_pod' where id = $1`,
+      [created.id]
+    );
     h.audits = [];
     return created;
   }
@@ -354,7 +355,7 @@ describe("an invite of a type this version does not know gives nothing", () => {
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
 
     expect(await accessOf("eve-1")).toEqual({ spaces: [], pod: [] });
-    expect(await typeOf(invite.id)).toEqual([{ type: "page" }]);
+    expect(await typeOf(invite.id)).toEqual([{ type: "from_a_newer_pod" }]);
     expect(h.audits).toEqual([]);
     expect(lifecycleCalls()).toEqual([]);
   });
@@ -370,7 +371,7 @@ describe("an invite of a type this version does not know gives nothing", () => {
     expect(await res.json()).toMatchObject({ code: "INVITE_TYPE_UNKNOWN" });
     expect(kratosAdmin.createIdentity).not.toHaveBeenCalled();
     expect(await accessOf("frank-1")).toEqual({ spaces: [], pod: [] });
-    expect(await typeOf(invite.id)).toEqual([{ type: "page" }]);
+    expect(await typeOf(invite.id)).toEqual([{ type: "from_a_newer_pod" }]);
   });
 
   it("its preview is never drawn as a pod invite", async () => {
