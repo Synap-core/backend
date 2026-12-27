@@ -101,7 +101,6 @@ vi.mock("../../../lib/event-helpers.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   // The project write owes its fact for real (`event_outbox`); the
   // after-commit delivery is not run.
   dispatchOwed: async () => 0,

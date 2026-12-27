@@ -125,9 +125,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (f) => {
       h.emitted.push(f as unknown as Emitted);
     }),
-    emitSideEffects: async (p: Emitted) => {
-      h.emitted.push(p);
-    },
   };
 });
 vi.mock("@synap/jobs", async (importOriginal) => ({

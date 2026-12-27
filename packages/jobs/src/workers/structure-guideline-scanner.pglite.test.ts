@@ -46,10 +46,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     }),
   };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-}));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { proposals, configSettings, eventOutbox } from "@synap/database/schema";

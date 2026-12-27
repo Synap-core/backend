@@ -121,7 +121,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   // The owed delivery: not run (owed-events.test.ts is its suite).
   dispatchOwed: async () => 0,
-  emitSideEffects: async () => {},
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";

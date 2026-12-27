@@ -69,7 +69,6 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...(await import("../../../__tests__/owed-facts.js")).stubOwedFacts(),
-  emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
 }));
 

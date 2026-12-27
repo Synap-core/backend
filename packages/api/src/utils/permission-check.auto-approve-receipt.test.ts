@@ -119,7 +119,6 @@ vi.mock("@synap/jobs", () => ({
 }));
 vi.mock("@synap/events", () => ({
   recordLogOnly: async () => ({ id: "event-1", at: new Date() }),
-  emitSideEffects: vi.fn(),
 }));
 vi.mock("../notifications/NotificationService.js", () => ({
   NotificationService: { fromProposal: vi.fn().mockResolvedValue(undefined) },

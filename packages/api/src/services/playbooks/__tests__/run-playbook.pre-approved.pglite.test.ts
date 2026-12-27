@@ -119,10 +119,6 @@ vi.mock("../../focus-sessions/notify-needs-you.js", () => ({
 vi.mock("../../../lib/event-helpers.js", () => ({
   logRequested: async () => "evt",
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 
 import { SQL, is } from "drizzle-orm";
 import {

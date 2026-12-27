@@ -95,7 +95,6 @@ vi.mock("@synap/events", () => ({
     h.delivered.push(owed.id);
     return 1;
   },
-  emitSideEffects: async () => {},
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";

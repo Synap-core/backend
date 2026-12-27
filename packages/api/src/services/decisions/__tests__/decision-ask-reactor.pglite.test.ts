@@ -63,7 +63,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (f) => {
       if (f.type.includes("slot_asked")) h.asked.push(f.data);
     }),
-    emitSideEffects: async () => undefined,
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({

@@ -86,7 +86,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (fact) =>
       h.owed.push(fact as unknown as Record<string, unknown>)
     ),
-    emitSideEffects: async () => undefined,
     dispatchOwed: async () => 0,
   };
 });

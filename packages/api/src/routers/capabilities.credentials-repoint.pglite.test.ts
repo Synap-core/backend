@@ -72,7 +72,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchOwed: async () => 0,
   getBoss: () => ({ send: async () => null }),
 }));

@@ -88,7 +88,6 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
@@ -377,7 +376,6 @@ describe("an agent's move into a HUMAN-gated status goes through the gate", () =
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);

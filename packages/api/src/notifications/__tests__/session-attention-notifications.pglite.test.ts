@@ -80,9 +80,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (f) => {
       h.emitted.push(f);
     }),
-    emitSideEffects: async (e: Record<string, unknown>) => {
-      h.emitted.push(e);
-    },
   };
 });
 

@@ -59,10 +59,6 @@ vi.mock("../playbooks/stage-child.js", async (importOriginal) => ({
   },
 }));
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: async () => null }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (id: string) => h.admins.has(id),

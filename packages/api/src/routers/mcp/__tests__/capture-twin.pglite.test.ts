@@ -127,7 +127,6 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
   getBoss: () => ({ send: async () => null }),
 }));
 

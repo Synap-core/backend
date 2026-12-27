@@ -115,7 +115,6 @@ vi.mock("../../links/links-service.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => {},
   // What a write owed is delivered after its commit: not run here.
   dispatchOwed: async () => 0,
 }));

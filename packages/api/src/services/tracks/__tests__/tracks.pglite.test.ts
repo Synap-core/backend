@@ -188,9 +188,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       }
       return actual.oweEvent(...args);
     },
-    emitSideEffects: async (p: Record<string, unknown>) => {
-      h.emits.push(p);
-    },
   };
 });
 

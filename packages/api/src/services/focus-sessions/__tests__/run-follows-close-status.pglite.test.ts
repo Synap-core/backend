@@ -17,7 +17,6 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     close: () => Promise<void>;
   },
-  emitted: [] as Array<Record<string, unknown>>,
   pushes: [] as Array<Record<string, unknown>>,
   sockets: [] as Array<Record<string, unknown>>,
   settled: [] as Array<{ playbookRunId: string }>,
@@ -55,16 +54,6 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-  };
-});
-
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    emitSideEffects: async (e: Record<string, unknown>) => {
-      h.emitted.push(e);
-    },
   };
 });
 

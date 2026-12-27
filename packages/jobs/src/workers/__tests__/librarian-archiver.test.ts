@@ -36,7 +36,7 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
   }),
 }));
 
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 
 import {
   isArchiveEligible,

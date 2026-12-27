@@ -83,7 +83,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       },
       { failType: () => h.failOwe }
     ),
-    emitSideEffects: async () => undefined,
   };
 });
 vi.mock("../../../notifications/expo-push.js", () => ({

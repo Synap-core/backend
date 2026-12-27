@@ -7,22 +7,12 @@
  *
  * And THE CLOSE EVENT IS OWED (durable-events plan E2, FULL delivery): one
  * `event_outbox` row per close, in the close's transaction, dispatched after
- * commit. It is the ONLY form of the event: no separate history row, no
- * older fire-and-forget emit (its delivery writes the row and reaches every
- * reactor; `session-facts-delivered-once.pglite.test.ts` runs it for real).
+ * commit. It is the ONLY form of the event: no separate history row (its
+ * delivery writes the row and reaches every reactor; `session-facts-delivered-once.pglite.test.ts` runs it for real).
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
-const closeEmits = vi.hoisted(
-  () =>
-    [] as Array<{
-      subjectType: string;
-      action: string;
-      eventId?: string;
-      durable?: boolean;
-    }>
-);
 const e2 = vi.hoisted(() => ({
   dispatched: [] as unknown[],
   logged: [] as Array<{
@@ -73,9 +63,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async (p: { subjectType: string; action: string }) => {
-    closeEmits.push(p);
-  },
   // The owed delivery: recorded, not run (its events append and fan-out
   // have their own suite, events owed-events.test.ts).
   dispatchOwed: async (owed: unknown) => {
@@ -249,10 +236,9 @@ const owedFacts = async (id: string) =>
   ).rows;
 
 describe("the close event is owed (durable events E2, FULL)", () => {
-  it("one owed row per close, FULL, dispatched; no other log row or emit", async () => {
+  it("one owed row per close, FULL, dispatched; no other log row", async () => {
     const id = await session();
     const logged = e2.logged.length;
-    const emitted = closeEmits.length;
     await completeFocusSession({ sessionId: id, userId: USER });
 
     const facts = await owedFacts(id);
@@ -279,19 +265,12 @@ describe("the close event is owed (durable events E2, FULL)", () => {
       expect.objectContaining({ id: fact.id })
     );
     // ...and it is the only form of the event: its delivery appends the
-    // history row and reaches every reactor, so the door neither logs the
-    // close nor emits it beside it.
+    // history row and reaches every reactor, so the door never logs the close
+    // beside it.
     expect(
       e2.logged
         .slice(logged)
         .filter((l) => l.type === "focus_session.closed.completed")
-    ).toEqual([]);
-    expect(
-      closeEmits
-        .slice(emitted)
-        .filter(
-          (e) => e.subjectType === "focus_session" && e.action === "closed"
-        )
     ).toEqual([]);
   });
 });

@@ -51,7 +51,6 @@ vi.mock("../utils/split-brain-service.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => {},
   // Durable events: a door owes its fact in its write; not under test here.
   oweEvent: async () => ({
     id: "owed-1",

@@ -66,7 +66,6 @@ vi.mock("@synap/database/schema", async (importOriginal) => ({
 
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: vi.fn(),
   oweEvent: async () => ({
     id: "owed-1",
     at: new Date(),

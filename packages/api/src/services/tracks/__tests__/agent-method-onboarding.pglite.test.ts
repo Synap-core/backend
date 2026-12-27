@@ -107,7 +107,6 @@ vi.mock("../../links/links-service.js", async (orig) => ({
   getLinksFor: async () => [],
 }));
 vi.mock("@synap/events", () => ({
-  emitSideEffects: async () => {},
   // The goal's facts and a slot's ask are owed; this suite reads none.
   oweEvent: async () => ({ id: "owed" }),
   dispatchOwed: async () => 0,

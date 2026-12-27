@@ -41,7 +41,7 @@ vi.mock("../../../lib/event-helpers.js", () => ({
 }));
 vi.mock("@synap/events", async () => {
   const { stubOwedFacts } = await import("../../../__tests__/owed-facts.js");
-  return { emitSideEffects: async () => undefined, ...stubOwedFacts() };
+  return { ...stubOwedFacts() };
 });
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";

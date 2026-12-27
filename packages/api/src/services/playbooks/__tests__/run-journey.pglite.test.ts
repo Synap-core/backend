@@ -85,10 +85,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     dispatchMessageEvent: async () => undefined,
   };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   settleParentAutomationRunFromChild: async () => undefined,

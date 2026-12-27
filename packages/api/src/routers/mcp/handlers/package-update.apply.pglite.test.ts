@@ -203,7 +203,6 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
 }));
 vi.mock("@synap/events", () => ({
   recordLogOnly: async () => ({ id: "event-1", at: new Date() }),
-  emitSideEffects: async () => {},
 }));
 vi.mock("../../../services/playbooks/playbook-activators.js", () => ({
   convergePlaybookActivatorsSafely: async () => {},

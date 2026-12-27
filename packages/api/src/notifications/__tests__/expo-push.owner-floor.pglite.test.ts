@@ -55,7 +55,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    emitSideEffects: vi.fn(async () => undefined),
     // The status flip's fact is owed with it (W-b); its delivery is not
     // this suite's subject (message-facts-owed.pglite.test.ts is).
     dispatchOwed: vi.fn(async () => 0),

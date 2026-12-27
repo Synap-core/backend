@@ -95,7 +95,6 @@ vi.mock("@synap/events", () => ({
   // The goal's facts are owed in its transaction; this suite reads none.
   oweEvent: async () => ({ id: "owed" }),
   dispatchOwed: async () => 0,
-  emitSideEffects: async () => {},
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";

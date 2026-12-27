@@ -129,9 +129,6 @@ vi.mock("@synap/events", () => ({
     return { id: "owed" };
   },
   dispatchOwed: async () => 0,
-  emitSideEffects: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-  },
   registerReactor: () => {},
 }));
 vi.mock("../../focus-sessions/ensure-session-channel.js", async (orig) => ({

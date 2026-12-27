@@ -30,7 +30,6 @@ const {
   mockGov,
   mockVerifyPermission,
   mockBroadcast,
-  mockEmitSideEffects,
   mockNotifyFromProposal,
   mockCreateEventBackedProposal,
 } = vi.hoisted(() => ({
@@ -43,7 +42,6 @@ const {
   mockGov: vi.fn(),
   mockVerifyPermission: vi.fn(),
   mockBroadcast: vi.fn().mockResolvedValue(undefined),
-  mockEmitSideEffects: vi.fn(),
   mockNotifyFromProposal: vi.fn().mockResolvedValue(undefined),
   mockCreateEventBackedProposal: vi.fn(),
 }));
@@ -134,7 +132,7 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
 }));
 
 vi.mock("@synap/jobs", () => ({ broadcastNotification: mockBroadcast }));
-vi.mock("@synap/events", () => ({ emitSideEffects: mockEmitSideEffects }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../notifications/NotificationService.js", () => ({
   NotificationService: { fromProposal: mockNotifyFromProposal },
 }));
@@ -195,7 +193,6 @@ function expectNoSideEffects() {
   expect(mockDbTransaction).not.toHaveBeenCalled();
   expect(mockCreateEventBackedProposal).not.toHaveBeenCalled();
   expect(mockBroadcast).not.toHaveBeenCalled();
-  expect(mockEmitSideEffects).not.toHaveBeenCalled();
   expect(mockNotifyFromProposal).not.toHaveBeenCalled();
 }
 

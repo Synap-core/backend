@@ -115,7 +115,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const real = await importOriginal<typeof import("@synap/events")>();
   return {
     ...real,
-    emitSideEffects: async () => undefined,
     getBoss: () => ({
       send: async (
         queue: string,
