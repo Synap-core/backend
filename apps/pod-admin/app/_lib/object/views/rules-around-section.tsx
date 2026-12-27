@@ -83,13 +83,13 @@ function RuleAround({ rule }: { rule: StatusOfReaction }) {
       <div className="flex flex-wrap items-center gap-2">
         <Link
           href={ruleAroundHref(rule)}
-          className="min-w-0 text-[13px] text-foreground/80 underline decoration-foreground/25 underline-offset-2 [overflow-wrap:anywhere] hover:text-foreground hover:decoration-foreground"
+          className="min-w-0 type-caption text-foreground/80 underline decoration-foreground/25 underline-offset-2 [overflow-wrap:anywhere] hover:text-foreground hover:decoration-foreground"
         >
           {rule.name}
         </Link>
         {mark && <StatusPill kind={mark.kind} label={mark.label} />}
       </div>
-      <p className="text-[12.5px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {rule.role === "moves"
           ? `It ${rule.does}.`
           : `${rule.whenWords}: ${rule.via} ${rule.does}.`}

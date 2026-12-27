@@ -67,7 +67,7 @@ export function ExceptionsHeader({
                 href={x.href}
                 aria-current={x.key === tab ? "page" : undefined}
                 className={[
-                  "-mb-px flex h-10 items-center border-b-2 px-1 text-[12.5px] font-medium transition-colors",
+                  "-mb-px flex h-10 items-center border-b-2 px-1 type-meta font-medium transition-colors",
                   x.key === tab
                     ? "border-primary text-foreground"
                     : "border-transparent text-foreground/65 hover:text-foreground",

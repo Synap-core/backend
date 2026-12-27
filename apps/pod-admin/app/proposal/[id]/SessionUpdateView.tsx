@@ -38,9 +38,7 @@ const CHANGE_MARK: Record<
 function Line({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-      <span className="text-[12.5px] font-medium text-foreground/70">
-        {label}
-      </span>
+      <span className="type-meta font-medium text-foreground/70">{label}</span>
       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
         {children}
       </span>
@@ -51,7 +49,7 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
 function Tag({ tone, children }: { tone: UnitTone; children: ReactNode }) {
   return (
     <span
-      className={`inline-flex h-7 max-w-full items-center gap-1.5 rounded-full px-2.5 text-[12.5px] ring-1 ring-inset ${toneMarkClass(tone)}`}
+      className={`inline-flex h-7 max-w-full items-center gap-1.5 rounded-full px-2.5 type-meta ring-1 ring-inset ${toneMarkClass(tone)}`}
     >
       {children}
     </span>
@@ -75,7 +73,7 @@ function ChangeMark({ change }: { change: SessionCriterionRow["change"] }) {
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
     <section aria-label={label} className="flex flex-col gap-1.5">
-      <h3 className="text-[12.5px] font-medium text-foreground/70">{label}</h3>
+      <h3 className="type-meta font-medium text-foreground/70">{label}</h3>
       <ul className="flex flex-col gap-1.5">{children}</ul>
     </section>
   );
@@ -87,7 +85,7 @@ export function WithdrawReason({ reason }: { reason: string }) {
   return (
     <div data-withdraw-reason="">
       <Line label={t("session.retireReason")}>
-        <span className="break-words text-[13px] text-foreground/85">
+        <span className="break-words type-caption text-foreground/85">
           {reason}
         </span>
       </Line>
@@ -133,7 +131,7 @@ export function SessionUpdateView({ view }: { view: View }) {
       )}
       {view.progress !== null && (
         <Line label={t("session.progress")}>
-          <span className="text-[13px] tabular-nums text-foreground/85">
+          <span className="type-caption tabular-nums text-foreground/85">
             {t("session.progressValue", { n: view.progress })}
           </span>
         </Line>
@@ -161,7 +159,7 @@ export function SessionUpdateView({ view }: { view: View }) {
               <li
                 key={o.key}
                 data-session-output={o.key}
-                className="flex min-w-0 items-start gap-2 text-[13px]"
+                className="flex min-w-0 items-start gap-2 type-caption"
               >
                 <ChangeMark change={o.change} />
                 <Glyph
@@ -194,7 +192,7 @@ export function SessionUpdateView({ view }: { view: View }) {
               key={c.key}
               data-session-criterion={c.key}
               data-change={c.change}
-              className="flex min-w-0 items-start gap-2 text-[13px]"
+              className="flex min-w-0 items-start gap-2 type-caption"
             >
               <ChangeMark change={c.change} />
               <span className="flex min-w-0 flex-col gap-0.5">
@@ -208,7 +206,7 @@ export function SessionUpdateView({ view }: { view: View }) {
                   {c.statement}
                 </span>
                 {c.was && (
-                  <span className="break-words text-[12px] text-foreground/55">
+                  <span className="break-words type-meta text-foreground/55">
                     {t("session.was", { text: c.was })}
                   </span>
                 )}
@@ -216,7 +214,7 @@ export function SessionUpdateView({ view }: { view: View }) {
             </li>
           ))}
           {view.criteriaUnchanged > 0 && (
-            <li className="pl-6 text-[12px] text-foreground/55">
+            <li className="pl-6 type-meta text-foreground/55">
               {t("session.unchanged", { n: view.criteriaUnchanged })}
             </li>
           )}

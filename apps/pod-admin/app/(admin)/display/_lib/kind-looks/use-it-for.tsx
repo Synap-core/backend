@@ -319,11 +319,11 @@ function BackRow({
         <ChevronLeft className="h-4 w-4" aria-hidden />
       </Button>
       <div className="flex min-w-0 flex-col">
-        <h3 className="truncate text-[12.5px] font-medium text-foreground">
+        <h3 className="truncate type-meta font-medium text-foreground">
           {label}
         </h3>
         {detail && (
-          <span className="truncate text-[12px] text-foreground/65">
+          <span className="truncate type-meta text-foreground/65">
             {detail}
           </span>
         )}
@@ -333,9 +333,7 @@ function BackRow({
 }
 
 function Heading({ children }: { children: ReactNode }) {
-  return (
-    <h3 className="text-[12.5px] font-medium text-foreground">{children}</h3>
-  );
+  return <h3 className="type-meta font-medium text-foreground">{children}</h3>;
 }
 
 /** Step 1: where it is used. */
@@ -373,7 +371,7 @@ function WhereStep(p: UseItForBodyProps) {
               onChange={p.onNeedle}
             />
             {choices.length === 0 ? (
-              <p className="text-[12.5px] text-foreground/65">
+              <p className="type-meta text-foreground/65">
                 {p.needle.trim()
                   ? t("use.none.match")
                   : t("use.none.kinds", { part })}
@@ -459,9 +457,7 @@ function WhereStep(p: UseItForBodyProps) {
       ) : p.cells.isLoading ? (
         <div className="h-24 rounded-lg bg-foreground/[0.04] shimmer-pulse" />
       ) : anyFor.length === 0 ? (
-        <p className="text-[12.5px] text-foreground/65">
-          {t("change.noCells")}
-        </p>
+        <p className="type-meta text-foreground/65">{t("change.noCells")}</p>
       ) : (
         <>
           <SearchBox
@@ -470,7 +466,7 @@ function WhereStep(p: UseItForBodyProps) {
             onChange={p.onNeedle}
           />
           {options.length === 0 ? (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("use.none.cellMatch")}
             </p>
           ) : (
@@ -556,14 +552,14 @@ function PlaceRow({
   const t = kindLooksT();
   const reasonId = useId();
   const chip = mark !== null && <MarkChip mark={mark} t={t} />;
-  const rowClass = `flex w-full items-center justify-between gap-2 rounded-md px-1 py-2 text-left text-[12.5px] text-foreground hover:bg-foreground/[0.04] ${FOCUS_OUTLINE}`;
+  const rowClass = `flex w-full items-center justify-between gap-2 rounded-md px-1 py-2 text-left type-meta text-foreground hover:bg-foreground/[0.04] ${FOCUS_OUTLINE}`;
   const words = (line: string | null, lineId?: string) => (
     <span className="flex min-w-0 flex-col">
       <span className="truncate font-medium">{name}</span>
       {line && (
         <span
           id={lineId}
-          className="truncate text-[12px] font-normal text-foreground/65"
+          className="truncate type-meta font-normal text-foreground/65"
         >
           {line}
         </span>
@@ -722,7 +718,7 @@ function WhoStep(p: UseItForBodyProps) {
       {p.answers.who === "workspace" &&
         p.spaces.data.length !== 1 &&
         (p.spaces.isLoading ? (
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("use.who.spacesLoading")}
           </p>
         ) : (
@@ -760,7 +756,7 @@ function ConfirmStep(p: UseItForBodyProps & { cellName: string }) {
   let chain: ReactNode;
   if (p.now === null) {
     chain = (
-      <p className="text-[12.5px] text-foreground/65" role="status">
+      <p className="type-meta text-foreground/65" role="status">
         {t("use.reading", { scope, space: spaceName })}
       </p>
     );
@@ -811,7 +807,7 @@ function ConfirmStep(p: UseItForBodyProps & { cellName: string }) {
               : t("use.mark.keeps")}
         </Chip>
         <ol
-          className="flex flex-col gap-1.5 text-[12.5px] text-foreground"
+          className="flex flex-col gap-1.5 type-meta text-foreground"
           data-outcome={outcome.kind}
         >
           {outcome.kind === "keeps" ? (
@@ -826,7 +822,7 @@ function ConfirmStep(p: UseItForBodyProps & { cellName: string }) {
             </>
           )}
         </ol>
-        <p className="text-[12px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {outcome.kind === "adds"
             ? t("use.adds")
             : outcome.kind === "keeps"
@@ -849,7 +845,7 @@ function ConfirmStep(p: UseItForBodyProps & { cellName: string }) {
       <div className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10">
         {chain}
       </div>
-      <p className="text-[12px] text-foreground/65">{t("use.applies")}</p>
+      <p className="type-meta text-foreground/65">{t("use.applies")}</p>
       <div className="flex items-center gap-2 pt-1">
         <Button
           size="sm"

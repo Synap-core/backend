@@ -38,7 +38,7 @@ export function DoorChip({
   );
   return (
     <span
-      className={`${className} h-6 items-center rounded-md text-[12px] text-foreground/80 ring-1 ring-inset ring-foreground/12`}
+      className={`${className} h-6 items-center rounded-md type-meta text-foreground/80 ring-1 ring-inset ring-foreground/12`}
     >
       {href ? (
         <Link

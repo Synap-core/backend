@@ -24,6 +24,7 @@ import {
   proposals,
 } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
+import { isCodeHostProvider } from "@synap-core/types/service-marks";
 import { SYNAP_CATALOG } from "../services/capabilities/container-address.js";
 import { createCapabilityFromDefinition } from "../services/capabilities/create-from-definition.js";
 import {
@@ -286,8 +287,14 @@ export async function materializeConnectorTools(
   const displayNameByProvider = new Map(
     integrations.map((i) => [i.uniqueKey, i.displayName])
   );
+  // GitHub is never brokered (finding 63c42dc7): the Control Plane's verified
+  // code-host connection serves it. A leftover Nango GitHub connection (an
+  // older sign-in) makes NO tool: a second pod-wide `github` row made every
+  // read by name fail as "not unique" next to the catalog's own GitHub tool.
   const connectedProviders = Array.from(
-    new Set(connections.map((c) => c.provider))
+    new Set(
+      connections.map((c) => c.provider).filter((p) => !isCodeHostProvider(p))
+    )
   );
 
   const toolIds: string[] = [];

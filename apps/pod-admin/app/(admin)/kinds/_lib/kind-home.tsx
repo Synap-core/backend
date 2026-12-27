@@ -167,7 +167,7 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
           finish && s.key === finish.key ? t("stand.finishLine") : undefined
         }
         actions={
-          <span className="text-[13px] tabular-nums text-foreground/70">
+          <span className="type-caption tabular-nums text-foreground/70">
             {s.count}
           </span>
         }
@@ -200,7 +200,7 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
         </div>
         {groups.ended.length > 0 && (
           <div className="flex flex-col">
-            <span className="text-[11.5px] text-foreground/55">
+            <span className="type-meta text-foreground/55">
               {t("stand.ended")}
             </span>
             <div className="-mx-2 divide-y divide-foreground/[0.05]">
@@ -209,7 +209,7 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
           </div>
         )}
         {groups.none.length > 0 && (
-          <p className="text-[12px] text-foreground/60">
+          <p className="type-meta text-foreground/60">
             {t("stand.none", {
               stages: groups.none.map((s) => stageWord(s, t)).join(", "),
             })}

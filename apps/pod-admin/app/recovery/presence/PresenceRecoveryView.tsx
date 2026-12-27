@@ -74,15 +74,15 @@ export function PresenceRecoveryView() {
 
   return (
     <main className="mx-auto flex w-full max-w-xl flex-col gap-4 px-4 py-10">
-      <h1 className="flex items-center gap-2 text-[20px] font-semibold">
+      <h1 className="flex items-center gap-2 type-title font-semibold">
         <LifeBuoy aria-hidden className="h-5 w-5 text-primary" />
         {t("presence.lost")}
       </h1>
-      <p className="text-[13.5px] text-foreground/80">{t("intro")}</p>
-      <p className="text-[12.5px] text-foreground/60">{t("email")}</p>
+      <p className="type-caption text-foreground/80">{t("intro")}</p>
+      <p className="type-meta text-foreground/60">{t("email")}</p>
 
       <Card shadow="none" className="ring-1 ring-inset ring-foreground/10">
-        <CardBody className="flex flex-col gap-3 p-4 text-[13px]">
+        <CardBody className="flex flex-col gap-3 p-4 type-caption">
           {view.kind === "loading" && (
             <div className="h-12 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
           )}
@@ -101,7 +101,7 @@ export function PresenceRecoveryView() {
               message={t("failed")}
               hint={
                 readableError(view.detail) ? (
-                  <p className="text-[12px] text-foreground/45">
+                  <p className="type-meta text-foreground/45">
                     {readableError(view.detail)}
                   </p>
                 ) : undefined
@@ -182,7 +182,7 @@ export function PresenceRecoveryView() {
               {complete.data &&
                 (!complete.data.signedOut.listed ||
                   complete.data.signedOut.failed > 0) && (
-                  <p role="alert" className="text-[12.5px] text-warning-600">
+                  <p role="alert" className="type-meta text-warning-600">
                     {t("done.signOutFailed")}
                   </p>
                 )}
@@ -209,7 +209,7 @@ export function PresenceRecoveryView() {
 
           {refused && (
             <div className="flex flex-col items-start gap-2 border-t border-foreground/[0.06] pt-3">
-              <p role="alert" className="text-[12.5px] text-status-down">
+              <p role="alert" className="type-meta text-status-down">
                 {refused.signIn ? t("ready.signIn") : t("notChanged")}{" "}
                 {!refused.signIn && refused.message && (
                   <span className="text-foreground/65">{refused.message}</span>

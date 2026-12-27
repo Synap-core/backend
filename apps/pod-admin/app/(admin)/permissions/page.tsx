@@ -245,7 +245,7 @@ function PermissionsInner() {
                   className="inline-flex min-h-9 items-center gap-2 rounded-xl bg-foreground/[0.04] py-1.5 pl-1.5 pr-3 ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-foreground/[0.07] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
                 >
                   <VerdictMark mode={mode} />
-                  <span className="text-[14px] font-medium tabular-nums text-foreground">
+                  <span className="type-row-title font-medium tabular-nums text-foreground">
                     {rules.isSuccess ? counts[mode] : "–"}
                   </span>
                 </Link>
@@ -313,7 +313,7 @@ function Section({
         {door ? (
           <Link
             href={door.href}
-            className="text-[12.5px] text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
+            className="type-meta text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
           >
             {door.label}
           </Link>
@@ -338,14 +338,14 @@ function DoorRow({
   return (
     <Link
       href={href}
-      className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[13px] text-foreground transition-colors hover:bg-foreground/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+      className="flex min-h-11 items-center gap-3 px-4 py-2.5 type-caption text-foreground transition-colors hover:bg-foreground/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
     >
       <span aria-hidden className="text-foreground/55">
         {icon}
       </span>
       <span className="flex-1">{label}</span>
       {value ? (
-        <span className="text-[12.5px] text-foreground/60">{value}</span>
+        <span className="type-meta text-foreground/60">{value}</span>
       ) : null}
       <ChevronRight aria-hidden className="h-4 w-4 text-foreground/40" />
     </Link>

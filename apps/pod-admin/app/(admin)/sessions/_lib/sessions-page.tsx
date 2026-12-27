@@ -23,7 +23,7 @@ export function SessionsPage({ root }: { root: string }) {
     return (
       <PageShell>
         <PageHeader title={t("session.branches.page.title")} />
-        <p className="text-[13px] text-foreground/70">
+        <p className="type-caption text-foreground/70">
           {t("session.branches.page.noRoot")}
         </p>
       </PageShell>
@@ -45,7 +45,7 @@ export function SessionsPage({ root }: { root: string }) {
         />
       ) : (
         <>
-          <p className="mb-3 text-[12.5px]">
+          <p className="mb-3 type-meta">
             <Link
               href={sessionHref(root)}
               className="rounded-sm text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"

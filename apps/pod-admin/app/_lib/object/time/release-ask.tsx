@@ -88,7 +88,7 @@ export function ReleaseAskLine({
   return (
     <p
       data-release-ask={release.versionId}
-      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[14px] text-foreground"
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 type-row-title text-foreground"
     >
       <Flag aria-hidden className="h-4 w-4 shrink-0 text-foreground/70" />
       <span className="font-medium">{t("release.ask")}</span>

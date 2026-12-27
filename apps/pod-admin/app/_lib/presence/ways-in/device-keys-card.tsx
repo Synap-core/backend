@@ -90,7 +90,7 @@ export function DeviceKeysCard() {
         ) : (
           <div className="flex flex-col gap-3">
             {rows.length === 0 ? (
-              <p className="text-[13px] text-foreground/60">
+              <p className="type-caption text-foreground/60">
                 {t("devices.none")}
               </p>
             ) : (
@@ -105,10 +105,10 @@ export function DeviceKeysCard() {
                       aria-hidden
                     />
                     <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-[13px] text-foreground">
+                      <span className="truncate type-caption text-foreground">
                         {row.label}
                       </span>
-                      <span className="text-[12px] text-foreground/55">
+                      <span className="type-meta text-foreground/55">
                         {t("devices.added", {
                           when: formatRelative(row.createdAt),
                         })}
@@ -133,7 +133,7 @@ export function DeviceKeysCard() {
               </ul>
             )}
             {refusal && (
-              <p role="alert" className="text-[12.5px] text-status-down">
+              <p role="alert" className="type-meta text-status-down">
                 {refusal}
               </p>
             )}

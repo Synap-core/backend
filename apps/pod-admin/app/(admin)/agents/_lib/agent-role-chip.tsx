@@ -104,11 +104,11 @@ export function AgentRoleLead({ face }: { face: AgentRoleFace }) {
           href={
             face.kind === "role" ? roleHref(face.role.id) : navHref("permRoles")
           }
-          className="self-start text-[13px] font-medium text-foreground hover:underline"
+          className="self-start type-caption font-medium text-foreground hover:underline"
         >
           {name}
         </Link>
-        {line && <span className="text-[12px] text-foreground/65">{line}</span>}
+        {line && <span className="type-meta text-foreground/65">{line}</span>}
       </div>
     </div>
   );

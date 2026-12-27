@@ -315,7 +315,7 @@ function EntitiesInner({
           <>
             {someSelected && (
               <>
-                <span className="text-[12.5px] text-foreground/65">
+                <span className="type-meta text-foreground/65">
                   {selectedIds.size} selected
                 </span>
                 <Button
@@ -392,29 +392,29 @@ function EntitiesInner({
                 data-row-id={pinnedFocus.id}
                 className="mb-3 rounded-md bg-content2/40 px-3 py-2 ring-1 ring-inset ring-foreground/10"
               >
-                <p className="mb-1 text-[11px] text-foreground/65">
+                <p className="mb-1 type-label text-foreground/65">
                   Not in the current view — shown because you navigated to it.
                 </p>
                 <div className="flex min-w-0 items-center gap-2">
                   <Database className="h-3.5 w-3.5 shrink-0 text-foreground/35" />
-                  <span className="truncate text-[12.5px] text-foreground">
+                  <span className="truncate type-meta text-foreground">
                     {pinnedFocus.title ?? (
                       <span className="text-foreground/65 italic">
                         Untitled
                       </span>
                     )}
                   </span>
-                  <span className="truncate font-mono text-[11px] text-foreground/65">
+                  <span className="truncate font-mono type-label text-foreground/65">
                     {pinnedFocus.type}
                   </span>
-                  <span className="truncate font-mono text-[11px] text-foreground/65">
+                  <span className="truncate font-mono type-label text-foreground/65">
                     {pinnedFocus.workspaceName ?? "Pod-wide"}
                   </span>
                 </div>
               </div>
             )}
             {focusLookupEnabled && focusLookup.isError && (
-              <p className="mb-3 text-[11.5px] text-foreground/65">
+              <p className="mb-3 type-meta text-foreground/65">
                 The entity you navigated to could not be loaded — it may have
                 been deleted.
               </p>
@@ -439,7 +439,7 @@ function EntitiesInner({
               onValueChange={toggleAll}
               aria-label="Select all on this page"
             />
-            <div className="grid flex-1 grid-cols-[1fr_auto] gap-3 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65 sm:grid-cols-[2fr_1fr_1fr_1fr_1fr_auto]">
+            <div className="grid flex-1 grid-cols-[1fr_auto] gap-3 type-label font-medium uppercase tracking-wider text-foreground/65 sm:grid-cols-[2fr_1fr_1fr_1fr_1fr_auto]">
               <span>Title</span>
               <span className="hidden sm:block">Type</span>
               <span className="hidden sm:block">Space</span>
@@ -553,17 +553,17 @@ function EntityTableRow({
                 openIn({ kind: "object", objectKind: "entity", id: item.id })
                   .href
               }
-              className="truncate text-[12.5px] text-foreground hover:underline focus-visible:underline focus-visible:outline-none"
+              className="truncate type-meta text-foreground hover:underline focus-visible:underline focus-visible:outline-none"
             >
               {item.title ?? (
                 <span className="text-foreground/65 italic">Untitled</span>
               )}
             </Link>
           </div>
-          <span className="hidden truncate font-mono text-[11px] text-foreground/65 sm:block">
+          <span className="hidden truncate font-mono type-label text-foreground/65 sm:block">
             {item.profileSlug}
           </span>
-          <span className="hidden truncate font-mono text-[11px] text-foreground/65 sm:block">
+          <span className="hidden truncate font-mono type-label text-foreground/65 sm:block">
             {item.workspaceName ? (
               item.workspaceName
             ) : item.workspaceId ? (
@@ -572,10 +572,10 @@ function EntityTableRow({
               <span>Pod-wide</span>
             )}
           </span>
-          <span className="hidden truncate font-mono text-[11px] text-foreground/65 sm:block">
+          <span className="hidden truncate font-mono type-label text-foreground/65 sm:block">
             {item.userId.slice(0, 8)}…
           </span>
-          <span className="hidden truncate text-[11px] text-foreground/65 sm:block">
+          <span className="hidden truncate type-label text-foreground/65 sm:block">
             {formatRelative(item.createdAt)}
           </span>
           <Button
