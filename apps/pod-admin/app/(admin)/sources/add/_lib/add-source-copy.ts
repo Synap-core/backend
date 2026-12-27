@@ -124,7 +124,7 @@ export const en = {
   "connect.codeHost.refused.notYours":
     "That installation isn’t one {service} lists as yours to grant. Nothing was connected.",
   "connect.codeHost.refused.noInstall":
-    "{service} lists no installation of the Synap App on your account or an organization you administer. Install it, then connect again.",
+    "{service} lists no installation of Synap's GitHub App on your account or an organization you administer. Install it, then connect again.",
   "connect.codeHost.refused.expired":
     "That confirmation expired or was already used. Connect {service} again.",
   "connect.codeHost.refused.unreachable":
@@ -326,7 +326,7 @@ export const fr: Catalog<typeof en> = {
   "connect.codeHost.refused.notYours":
     "Cette installation n’est pas l’une de celles que {service} vous laisse accorder. Rien n’a été connecté.",
   "connect.codeHost.refused.noInstall":
-    "{service} ne liste aucune installation de l’app Synap sur votre compte ni sur une organisation que vous administrez. Installez-la, puis reconnectez.",
+    "{service} ne liste aucune installation de l’application GitHub de Synap sur votre compte ni sur une organisation que vous administrez. Installez-la, puis reconnectez.",
   "connect.codeHost.refused.expired":
     "Cette confirmation a expiré ou a déjà servi. Reconnectez {service}.",
   "connect.codeHost.refused.unreachable":

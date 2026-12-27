@@ -240,7 +240,9 @@ describe("ConnectStep moves on by itself", () => {
     expect(h.replaced).toEqual([]);
     const alert = host.querySelector("[role=alert]");
     expect(alert?.textContent).toContain("wasn’t connected");
-    expect(alert?.textContent).toContain("no installation of the Synap App");
+    expect(alert?.textContent).toContain(
+      "no installation of Synap's GitHub App"
+    );
     // Its words, never the code.
     expect(host.textContent).not.toContain("CODE_HOST_NO_INSTALLATION");
   });

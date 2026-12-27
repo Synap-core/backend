@@ -363,14 +363,14 @@ body {
 }
 /* Arriving: an open ring that turns while the pod answers. */
 .cs-mark[data-success-mark="arriving"] svg {
-  animation: cs-turn 1.2s linear infinite;
+  animation: cs-turn calc(var(--synap-duration-slower) * 4) linear infinite;
 }
 .cs-mark[data-success-mark="arriving"] .cs-ring {
   stroke-dasharray: 0.28 0.72;
 }
 .cs-rise {
-  animation: cs-rise var(--synap-duration-rise) var(--synap-ease-enter) 160ms
-    both;
+  animation: cs-rise var(--synap-duration-rise) var(--synap-ease-enter)
+    var(--synap-duration-base) both;
 }
 @keyframes cs-draw {
   from {
