@@ -1,5 +1,5 @@
 /**
- * The answers of a pod or a space, read from the tables migration 0590 makes,
+ * The answers of a pod or a space, read from the tables migration 0587 makes,
  * and held to the one rule (`resolveAnswers`) over every mix of a pod's and a
  * space's row.
  */
@@ -22,10 +22,10 @@ import { pgliteTableDdl } from "../../../api/src/__tests__/pglite-ddl.js";
 import * as schema from "../schema/index.js";
 import { answerOf, placeAnswerIs, roleAnswerOf } from "./place-answers.js";
 
-const M0590 = readFileSync(
+const M0587 = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
-    "../../migrations/0590_place_answers.sql"
+    "../../migrations/0587_place_answers.sql"
   ),
   "utf8"
 );
@@ -60,8 +60,8 @@ const put = (
 beforeAll(async () => {
   for (const table of [schema.workspaces, things])
     await client.exec(pgliteTableDdl(table as unknown as PgTable));
-  await client.exec(M0590);
-  await client.exec(M0590); // a second run changes nothing
+  await client.exec(M0587);
+  await client.exec(M0587); // a second run changes nothing
   await client.query(`insert into workspaces (id) values ($1), ($2)`, [A, B]);
   await client.query(
     `insert into things values ('in A', $1), ('in B', $2), ('in none', null)`,
