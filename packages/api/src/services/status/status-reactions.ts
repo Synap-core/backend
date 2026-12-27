@@ -89,6 +89,8 @@ const EFFECT_TARGET: Record<
   close_declined_import_run: null,
   // A connection's standing rule; no status.
   keep_connection_syncing: null,
+  // A message in the person's chat; no status.
+  welcome_import: null,
   // A push, a lift, a telling, a re-check. None moves the
   // subject through its status door.
   push_needs_you: null,

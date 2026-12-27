@@ -125,6 +125,12 @@ export interface ReactionFactWhen {
    * ({@link factReactionMatches}), so a fact that misses it queues nothing.
    */
   where?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * The rule runs this many seconds after the fact, not at once. The fact's
+   * ONE job waits, so every rule that hears it waits as long: only for a type
+   * no other built-in hears (the shape test checks it).
+   */
+  afterSeconds?: number;
 }
 
 /** WHEN: a move (the default) or a durable fact (R4). */
@@ -346,6 +352,12 @@ export type ReactionDo =
    * `keep-connection-syncing-effect.ts`). An act: it earns one standing rule.
    */
   | { effect: "keep_connection_syncing" }
+  /**
+   * The assistant sums up, in the person's own chat, what an import they
+   * reviewed brought in (api `welcome-import-effect.ts`). An act: one message,
+   * its id derived from the fact.
+   */
+  | { effect: "welcome_import" }
   // ── Notices and access: a push, a lift, a telling, a re-check. All ACTS.
   /** Push the hand-over an agent owed the person (`needs_you_raised` fact). */
   | { effect: "push_needs_you" }
@@ -604,6 +616,15 @@ export function someDeclaredRuleHears(subjectType: string): boolean {
   return types.has(subjectType) || types.has("*");
 }
 
+/** The WHENs of the built-in rules that hear this fact, `where` included. Pure. */
+export function builtInFactWhens(
+  f: Parameters<typeof factReactionMatches>[1]
+): ReactionFactWhen[] {
+  return BUILT_IN_REACTIONS.filter((r) => factReactionMatches(r, f)).flatMap(
+    (r) => (isFactWhen(r.when) ? [r.when] : [])
+  );
+}
+
 /**
  * Does some rule listen to this fact (R4)? THE reactor's queue gate: a
  * built-in rule is matched whole (its WHEN is static, `where` included), a
@@ -614,7 +635,7 @@ export function someRuleHearsFact(
 ): boolean {
   return (
     isReactableFactType(f.type) &&
-    (BUILT_IN_REACTIONS.some((r) => factReactionMatches(r, f)) ||
+    (builtInFactWhens(f).length > 0 ||
       sources.some((s) => s.factTypes?.includes(f.type)))
   );
 }
@@ -710,14 +731,16 @@ export function factReactionMatches(
 /**
  * What an ACT may target: anything a status door moves, and the rows an act
  * reaches through their own doors without moving a status (an access
- * request's block lifted, a document told, a link read). A MOVE targets only the former.
+ * request's block lifted, a document told, a link read, an import summed up). A MOVE targets only the former.
  */
 export type ReactionActTargetType =
   | TransitionSubjectType
   | "access_request"
   | "document"
   | "automation_run"
-  | "relation";
+  | "relation"
+  /** A reviewed import: it has no row of its own. */
+  | "hydration";
 
 /** One write a reaction's effect would make, read BEFORE anything is written. */
 export type PlannedWrite = PlannedMove | PlannedAct;

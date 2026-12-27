@@ -194,7 +194,6 @@ import {
   handleSyncPushSupplementary,
   SYNC_PUSH_SUPPLEMENTARY_QUEUE,
 } from "./sync-push-supplementary.js";
-import { handleHydrationSummaryPost } from "./hydration-summary-post.js";
 import {
   handleCrmDailyDigest,
   CRM_DAILY_DIGEST_QUEUE,
@@ -487,7 +486,6 @@ const ALL_QUEUES = [
   SYNC_PULL_QUEUE,
   SYNC_PUSH_FILES_QUEUE,
   SYNC_PUSH_SUPPLEMENTARY_QUEUE,
-  "hydration-summary-post",
   CRM_DAILY_DIGEST_QUEUE,
   MAIL_FEED_CRON_QUEUE,
   EVENT_SYNC_CRON_QUEUE,
@@ -591,6 +589,9 @@ const RETIRED_QUEUES: string[] = [
   // Removed 2026-12-27: the built-in rules with `note_interaction` read the
   // evidence in their own job. The daily `interaction-sweep` stays.
   "interaction-note",
+  // Removed 2026-12-27: the built-in rule
+  // `builtin:reviewed-import-is-summed-up` posts the message in its own job.
+  "hydration-summary-post",
 ];
 
 /**
@@ -1197,13 +1198,6 @@ export async function registerAllWorkers(): Promise<void> {
     handlePresenceChallengeSweep()
   );
   logger.info("Registered worker: presence-challenge-sweep");
-
-  // Hydration summary post — Orchestrator's first proactive message after
-  // import review (Gap 3 of onboarding). One attempt, swallow-on-fail.
-  await boss.work("hydration-summary-post", async ([job]: any[]) =>
-    handleHydrationSummaryPost(job)
-  );
-  logger.info("Registered worker: hydration-summary-post");
 
   // Pod-to-pod sync (event log replication + supplementary rows + file payloads)
   await boss.work(SYNC_PUSH_QUEUE, async () => handleSyncPush());

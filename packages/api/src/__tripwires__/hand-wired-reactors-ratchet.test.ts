@@ -66,7 +66,6 @@ const DEBT: Record<string, string> = {
     "a merge or a build moves the work it is about: the rules engine does not hear outside facts yet",
   "cross-thread-notify":
     "tells the other rooms that name an edited thing: a rule would queue a job for every edit",
-  "hydration-summary": "posts a welcome message after an import",
 };
 
 /** `const <name>: Reactor = { id: "<id>"`, over the whole source. */

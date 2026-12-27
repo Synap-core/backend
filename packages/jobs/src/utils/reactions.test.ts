@@ -267,6 +267,11 @@ describe("the built-in rules", () => {
         "A connection you chose to keep in sync goes on without asking",
         121,
       ],
+      [
+        "builtin:reviewed-import-is-summed-up",
+        "An import you reviewed is summed up in your chat",
+        122,
+      ],
     ]);
   });
 
@@ -402,7 +407,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, a run that could not start, slots, sessions and their steps, things, links and a goal's update only", () => {
+  it("the built-ins listen to proposals, runs, a run that could not start, slots, sessions and their steps, things, links, a reviewed import and a goal's update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -428,6 +433,7 @@ describe("the built-in rules", () => {
         "focus_session.needs_you_raised.completed",
       ].join(","),
       "fact:focus_session.stage_changed.completed",
+      "fact:hydration.imported.completed",
       "fact:proposal.approved.completed",
       "fact:proposal.created.completed",
       "fact:relation.create.completed",
@@ -553,6 +559,7 @@ describe("the one list", () => {
       MOOT_SLOT_PROPOSALS_REACTION_ID,
       DECLINED_IMPORT_RUN_REACTION_ID,
       "builtin:approved-import-keeps-syncing",
+      "builtin:reviewed-import-is-summed-up",
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -624,6 +631,7 @@ describe("the one list", () => {
       MOOT_SLOT_PROPOSALS_REACTION_ID,
       DECLINED_IMPORT_RUN_REACTION_ID,
       "builtin:approved-import-keeps-syncing",
+      "builtin:reviewed-import-is-summed-up",
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
@@ -867,6 +875,7 @@ describe("the guards", () => {
     "builtin:pod-wide-proposal-told",
     "builtin:ended-event-gets-its-recap",
     "builtin:approved-import-keeps-syncing",
+    "builtin:reviewed-import-is-summed-up",
     "builtin:linked-meeting-notes-last-spoke",
     "builtin:sent-outreach-notes-last-spoke",
   ])("%s still applies at and past the cap", (id) => {
@@ -932,6 +941,7 @@ describe("the guards", () => {
       MOOT_SLOT_PROPOSALS_REACTION_ID,
       DECLINED_IMPORT_RUN_REACTION_ID,
       "builtin:approved-import-keeps-syncing",
+      "builtin:reviewed-import-is-summed-up",
     ]);
     const other = rule("other", { chains: true });
     const atCap = decideReactionWrites({

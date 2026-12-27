@@ -192,6 +192,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "closes its import when none of its proposals is left to decide (or finishes it if one was applied)";
     case "keep_connection_syncing":
       return "lets its connection sync without asking, if its owner chose to keep syncing";
+    case "welcome_import":
+      return "is summed up in your chat: what came in, and what was already there";
     case "push_needs_you":
       return "notifies the person it was handed to";
     case "lift_access_block":

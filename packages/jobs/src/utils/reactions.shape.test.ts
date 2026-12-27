@@ -24,6 +24,7 @@ import {
   REACTION_AREAS,
   decideReactionWrites,
   factReactionMatches,
+  isFactWhen,
   isPlannedMove,
   reactionMatches,
   registerReactionSource,
@@ -181,6 +182,24 @@ describe("a fact rule's `where` (equality on top-level data)", () => {
     ).toBe(false);
     const plain = rule("plain", { when: { on: "fact", type: [type] } });
     expect(factReactionMatches(plain, { type })).toBe(true);
+  });
+
+  it("a type whose rule waits (`afterSeconds`) is heard by no other built-in", () => {
+    const facts = BUILT_IN_REACTIONS.flatMap((r) =>
+      isFactWhen(r.when) ? [{ id: r.id, when: r.when }] : []
+    );
+    const waiting = facts.filter((f) => f.when.afterSeconds);
+    expect(waiting.map((f) => f.id)).toEqual([
+      "builtin:reviewed-import-is-summed-up",
+    ]);
+    for (const w of waiting) {
+      for (const type of w.when.type) {
+        expect(
+          facts.filter((f) => f.when.type.includes(type)).map((f) => f.id),
+          `${type}: its one job waits, so every rule on it would wait too`
+        ).toEqual([w.id]);
+      }
+    }
   });
 });
 

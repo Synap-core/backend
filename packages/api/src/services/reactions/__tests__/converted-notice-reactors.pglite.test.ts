@@ -15,7 +15,9 @@
  *  - recap: a session moved to its `post` step queues one recap, any other
  *    step none;
  *  - last spoke to: a past meeting linked, or an outreach sent, moves the
- *    person's date once.
+ *    person's date once;
+ *  - import: a reviewed import is summed up in the person's chat, once, a few
+ *    seconds after.
  *
  * pg-boss is faked (the sends are collected and run here; a second send under
  * one job id answers null, as its own does). NOT covered here:
@@ -40,6 +42,8 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     /** The inline dispatch is lost (the process died after the commit). */
     crash: false,
+    /** The rooms a new message was broadcast to. */
+    shownLive: [] as string[],
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -90,6 +94,15 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   checkPermissionOrPropose: async () => ({ granted: true }),
 }));
+vi.mock(
+  "../../../utils/chat-realtime-broadcast.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    emitChatEvent: (e: { channelId?: string | null }) => {
+      h.shownLive.push(String(e.channelId));
+    },
+  })
+);
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,
 }));
@@ -144,6 +157,8 @@ const jobs: ReactionsJobData[] = [];
 /** Every other job sent. */
 const sent: Array<{ queue: string; data: Record<string, unknown> }> = [];
 const sentIds = new Set<string>();
+/** Each fact's job delay, in seconds, when it has one. */
+const delays = new Map<string, number>();
 
 beforeAll(async () => {
   await h.init();
@@ -163,9 +178,15 @@ beforeAll(async () => {
        on access_refusals (api_key_id, permissions_key);`
   );
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
-    send: async (queue: string, data: unknown, opts?: { id?: string }) => {
+    send: async (
+      queue: string,
+      data: unknown,
+      opts?: { id?: string; startAfter?: number }
+    ) => {
       if (opts?.id && sentIds.has(opts.id)) return null;
       if (opts?.id) sentIds.add(opts.id);
+      const { eventId } = data as ReactionsJobData;
+      if (eventId && opts?.startAfter) delays.set(eventId, opts.startAfter);
       if (queue === REACTIONS_QUEUE) jobs.push(data as ReactionsJobData);
       else sent.push({ queue, data: data as Record<string, unknown> });
       return "job";
@@ -631,6 +652,50 @@ describe("converted reactors: one outcome, however often delivered", () => {
     await handleReactions({ transitionId });
     expect(await lastSpoke(written)).toBe(sentAt);
     expect(await appliedBy("builtin:sent-outreach-notes-last-spoke")).toBe(1);
+  });
+
+  it("import: a reviewed import is summed up in the person's chat, once, a few seconds later", async () => {
+    await q(
+      `insert into agents (id, agent_slug, active) values ($1, 'orchestrator', true)`,
+      [randomUUID()]
+    );
+    // The import door owes this.
+    const owed = await db.transaction((tx) =>
+      oweEvent(tx, {
+        subjectType: "hydration",
+        action: "imported",
+        subjectId: randomUUID(),
+        userId: OWNER,
+        data: {
+          entitiesByProfile: { person: 3 },
+          sourcesSummary: { linkedin: 3 },
+          propertiesCreated: 0,
+          totalCreated: 3,
+          totalMatched: 0,
+        },
+        delivery: "full",
+      })
+    );
+    await dispatchOwed(owed);
+    const job = jobs.find((j) => j.eventId === owed.id)!;
+    expect(delays.get(owed.id)).toBe(6);
+    const posted = async () =>
+      (
+        await q<{ content: string; channel_id: string }>(
+          `select content, channel_id from messages where metadata ->> 'source' = 'hydration-welcome'`
+        )
+      ).rows;
+    expect(await posted()).toEqual([]);
+
+    await atTheCap(job);
+    expect((await handleReactions(job)).applied).toBe(1);
+    expect((await handleReactions(job)).applied).toBe(0);
+    const rows = await posted();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.content).toContain("3 new people");
+    // Shown live once: a repeat broadcasts nothing.
+    expect(h.shownLive).toEqual([rows[0]!.channel_id]);
+    expect(await appliedBy("builtin:reviewed-import-is-summed-up")).toBe(1);
   });
 
   it("pod-wide proposal: the pod's admin is told once; a space's or a decided one tells nobody", async () => {

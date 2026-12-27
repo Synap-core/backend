@@ -2,7 +2,7 @@
  * R0 (reactions plan): the automation matcher's reactor lives in its own file
  * (`automation-trigger-match-reactor.ts`) but is REGISTERED by
  * `side-effects.ts` in its old place: 5th of the first-party reactors, after
- * cross-thread notify and before the hydration summary. The fan-out runs the
+ * cross-thread notify and before the document passages. The fan-out runs the
  * reactors in registration order, so the move must not change it.
  *
  * NEGATIVE CONTROL (`negctl/` branch): register the matcher anywhere else, or
@@ -46,7 +46,6 @@ const FIRST_PARTY = [
   "webhook-delivery",
   "cross-thread-notify",
   "automation-trigger-match",
-  "hydration-summary",
   "document-passages",
 ];
 

@@ -58,6 +58,7 @@ import {
 import {
   BUILT_IN_REACTIONS,
   bornReceiptTransition,
+  builtInFactWhens,
   decideDispatch,
   someDeclaredRuleHears,
   factReactionMatches,
@@ -511,6 +512,16 @@ function someRuleListens(payload: {
   );
 }
 
+/** What a rule's WHEN reads of a fact on the emit path. */
+const factOf = (payload: {
+  subjectType: string;
+  action: string;
+  data?: Record<string, unknown>;
+}) => ({
+  type: `${payload.subjectType}.${payload.action}.completed`,
+  data: payload.data,
+});
+
 /**
  * A DURABLE fact some rule listens to (R4): THE outbox delivery of a fact
  * owed in full (`owedDelivery: "full"`, set only by that delivery; the
@@ -532,10 +543,7 @@ function isHeardFact(payload: {
     payload.durable === true &&
     payload.owedDelivery === "full" &&
     typeof payload.eventId === "string" &&
-    someRuleHearsFact({
-      type: `${payload.subjectType}.${payload.action}.completed`,
-      data: payload.data,
-    })
+    someRuleHearsFact(factOf(payload))
   );
 }
 
@@ -552,9 +560,14 @@ export const reactionsReactor: Reactor = {
   async handler(payload, { boss }) {
     if (isHeardFact(payload)) {
       const eventId = payload.eventId!;
+      const after = Math.max(
+        0,
+        ...builtInFactWhens(factOf(payload)).map((w) => w.afterSeconds ?? 0)
+      );
       await boss.send(REACTIONS_QUEUE, { eventId } satisfies ReactionsJobData, {
         singletonKey: `reaction:fact:${eventId}`,
         singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
+        ...(after > 0 ? { startAfter: after } : {}),
       });
       return;
     }

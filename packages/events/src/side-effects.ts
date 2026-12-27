@@ -296,33 +296,7 @@ const crossThreadNotifyReactor: Reactor = {
 // Its own file (`automation-trigger-match-reactor.ts`, reactions plan R0);
 // registered HERE, in its place in the order below.
 
-// 6. Hydration summary — proactive welcome message after import review.
-// Fired from capture.executeWithSchema once the import pipeline completes.
-// The worker resolves the personal channel + inserts a single AI greeting
-// summarizing what was just imported. Fire-and-forget, no retries.
-const hydrationSummaryReactor: Reactor = {
-  id: "hydration-summary",
-  match: (payload) =>
-    payload.subjectType === "hydration" && payload.action === "imported",
-  async handler(payload, { boss }) {
-    await boss.send(
-      "hydration-summary-post",
-      {
-        userId: payload.userId,
-        workspaceId: payload.workspaceId ?? null,
-        data: payload.data ?? {},
-      },
-      {
-        // Delay so the user sees /home render before the message pops.
-        startAfter: new Date(Date.now() + 6_000),
-        // Welcome message is best-effort — do not retry on failure.
-        retryLimit: 0,
-      }
-    );
-  },
-};
-
-// 7. Document passages (recall plan A-W2): a document's create or update
+// 6. Document passages (recall plan A-W2): a document's create or update
 // rebuilds its recall passages, once the burst of saves is over. Skipped
 // where vector search is off, like the entity embedding.
 const documentPassagesReactor: Reactor = {
@@ -379,7 +353,6 @@ registerReactor(entityEmbeddingReactor);
 registerReactor(webhookDeliveryReactor);
 registerReactor(crossThreadNotifyReactor);
 registerReactor(automationTriggerMatchReactor);
-registerReactor(hydrationSummaryReactor);
 registerReactor(documentPassagesReactor);
 
 // ============================================================================
