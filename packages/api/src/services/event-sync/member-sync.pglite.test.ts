@@ -47,6 +47,7 @@ const h = vi.hoisted(() => ({
   summaries: [] as string[],
   /** Writes the rule refuses (a relation create). */
   denyEdges: false,
+  denyMarks: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -370,11 +371,14 @@ beforeEach(async () => {
   h.calls = [];
   h.summaries = [];
   h.denyEdges = false;
+  h.denyMarks = false;
   h.findApproved.mockResolvedValue({ id: "approved-import" });
   h.proposalStatus.mockResolvedValue("approved");
   h.decision.mockImplementation(
     async (a: { subjectType?: string; action?: string }) =>
-      h.denyEdges && a.subjectType === "relation" && a.action === "create"
+      a.subjectType === "relation" &&
+      ((h.denyEdges && a.action === "create") ||
+        (h.denyMarks && a.action === "update"))
         ? { verdict: "propose", source: "rule", ruleId: "r" }
         : { verdict: "auto", source: "rule", ruleId: "r" }
   );
@@ -900,6 +904,29 @@ describe("rules and declarations", () => {
     expect((await listing()).rows).toEqual(["Song A@0", "Song B@1"]);
   });
 
+  it("a rule that does not let the connection change links marks nothing gone, and says so", async () => {
+    serve("s1", [song("A"), song("B")]);
+    await run();
+    await run();
+    serve("s2", [song("A"), song("C")]);
+    h.denyMarks = true;
+    const held = await run();
+    expect(held.parent.members?.error).toMatch(/does not let it/);
+    await run();
+    expect((await stampOf("Song B"))?.gone).toBeUndefined();
+    expect((await stampOf("Song A"))?.gen).toBe(1);
+    h.denyMarks = false;
+    await run();
+    // The read is done; the proof waits for the next listing.
+    h.denyMarks = true;
+    const unmarked = await run();
+    expect(unmarked.parent.members?.error).toMatch(/mark members as gone/);
+    expect((await stampOf("Song B"))?.gone).toBeUndefined();
+    h.denyMarks = false;
+    await run();
+    expect((await stampOf("Song B"))?.gone).toBe(true);
+  });
+
   it("a link type that is not declared fails the member pass alone: the parents keep syncing", async () => {
     await q(`delete from relation_defs`);
     serve("s1", [song("A")]);
@@ -1061,6 +1088,30 @@ describe("the ordered read", () => {
     await run();
     const read = await listing(STRANGER);
     expect(read).toMatchObject({ types: [], members: [], total: 0 });
+  });
+
+  it("leaves out, and does not count, a song the reader may not read and a demo song", async () => {
+    serve("s1", [song("A"), song("B"), song("C")]);
+    await run();
+    // Someone else's private song, under an edge the reader does read.
+    await q(
+      `update entities set user_id = $1, workspace_id = null where title = 'Song B'`,
+      [STRANGER]
+    );
+    const demo = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status, sample, settings, metadata)
+       values ($1,$2,$3,'Demo','active',true,'{}'::jsonb,'{}'::jsonb)`,
+      [demo, OWNER, WS]
+    );
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+       values (gen_random_uuid(), $1, $2, $3, $4, 'belongs_to_project')`,
+      [OWNER, WS, await songId("Song C"), demo]
+    );
+    const read = await listing();
+    expect(read.rows).toEqual(["Song A@0"]);
+    expect(read.total).toBe(1);
   });
 
   it("names no link type for a record that holds no members", async () => {
