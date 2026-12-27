@@ -16,11 +16,12 @@ import { join } from "path";
  *     proposal carries `data.connectionSync` (`resolveFanOutOrigin`). The
  *     approval path sets `ctx.governanceProposalId`, so for approved imports THIS
  *     is the input that works.
- * The owing doors (entity create/update/delete, relation create/update/delete:
- * the origin is resolved, then rides the owed fact) and the facet emitter (`emitFacetSideEffects`, which
- * fans out directly) are both covered. The value reaching `emitSideEffects` is
- * proven at runtime by `utils/domain-mutation.origin.test.ts` and
- * `routers/entities/helpers.facet-origin.test.ts`; the matcher skip by jobs
+ * The owing doors (entity create/update/delete, relation create/update/delete,
+ * facet update/detach: the origin is resolved, then rides the owed fact) and
+ * the attach announcement (emitted) are covered. The value is proven at runtime
+ * by `utils/fan-out-origin.test.ts`, `routers/entities/helpers.facet-facts.test.ts`
+ * and, for links, `services/links/__tests__/links-door.pglite.test.ts`; the
+ * matcher skip by jobs
  * `automation-trigger-matcher.sync-origin.test.ts`.
  *
  * WHY SOURCE-LEVEL: these doors cannot be driven through their real procedures
@@ -34,8 +35,8 @@ import { join } from "path";
  * WHAT IT CANNOT SEE (measured by construction, not implied coverage):
  *   - Any OTHER door: a write path that builds its own ctx without origin /
  *     proposalId, calls a watched callee from a file not listed in DOORS, or
- *     writes WITHOUT `resolveFanOutOrigin` / `emitFacetSideEffects` (a
- *     repository insert, `EntityUpsertService`, a direct `emitSideEffects`) is
+ *     writes WITHOUT `resolveFanOutOrigin` (a repository insert,
+ *     `EntityUpsertService`, a direct `emitSideEffects`) is
  *     invisible here. The sync door's own writes must pass `origin: "sync"`
  *     explicitly.
  *   - Whether the caller's ctx actually CARRIES the values: it checks the door
@@ -89,7 +90,7 @@ const DOORS = [
   // pinned by the block below.
   {
     file: "routers/entities/facets.ts",
-    callee: "emitFacetSideEffects",
+    callee: "resolveFanOutOrigin",
     minCalls: 2,
   },
 ] as const;
@@ -195,6 +196,16 @@ describe("entity + relation + facet doors pass origin and the authorizing propos
     }
   });
 
+  it("the facts of a role's update and detach carry the resolved origin", () => {
+    const src = read("routers/entities/facets.ts");
+    const owes = src.split("oweFacetFacts(tx, {").slice(1);
+    expect(owes.length).toBeGreaterThanOrEqual(2);
+    for (const owe of owes)
+      expect(owe.slice(0, owe.indexOf("});"))).toMatch(
+        /\borigin:\s*\w+Origin\b/
+      );
+  });
+
   // R1: a role attach is announced by the facet DOOR (every path), through
   // the emitter `registerFacetAttachEmitter` wires at boot. The router and the
   // create door hand it origin + proposal; the emitter forwards both.
@@ -217,7 +228,7 @@ describe("entity + relation + facet doors pass origin and the authorizing propos
     const body = src.slice(
       src.indexOf("export function registerFacetAttachEmitter")
     );
-    const [call] = callLiterals(body, "emitFacetSideEffects");
+    const [call] = callLiterals(body, "emitFacetAttached");
     expect(call).toBeDefined();
     expect(call).toMatch(/\borigin:\s*context\?\.origin\b/);
     expect(call).toMatch(/\bproposalId:\s*context\?\.proposalId\b/);
