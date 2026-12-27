@@ -398,10 +398,10 @@ const INTERVALS: Record<string, Declared & { count: number }> = {
     kind: "heartbeat",
     why: "keeps a stream open",
   },
-  "packages/api/src/routers/channels/send-message.ts": {
+  "packages/api/src/services/chat-turns/chat-turn-stop-listener.ts": {
     count: 1,
-    kind: "debt",
-    why: "polls a turn for a stop request every 500 ms: a LISTEN would wake it",
+    kind: "sweeper",
+    why: "re-reads a stop whose NOTIFY was lost",
   },
   "packages/api/src/middleware/ai-rate-limit.ts": {
     count: 1,

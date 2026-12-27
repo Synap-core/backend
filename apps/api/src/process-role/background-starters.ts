@@ -395,6 +395,22 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     },
   },
   {
+    key: "chat-turn-stop-listener",
+    runsIn: API_SIDE,
+    phase: "boot",
+    detached: true,
+    why: "the API runs the chat turns; a stop another API process took reaches this one by NOTIFY",
+    async start({ log }) {
+      const { startChatTurnStopListener } = await import("@synap/api");
+      startChatTurnStopListener().catch((err) => {
+        log.error(
+          { err },
+          "Chat turn stop listener failed to start (non-fatal, a stop reaches only the process that took it)"
+        );
+      });
+    },
+  },
+  {
     key: "event-stream-relay-listener",
     runsIn: ["api"],
     phase: "boot",
