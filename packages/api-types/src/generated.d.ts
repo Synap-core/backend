@@ -56489,6 +56489,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					created: number;
 					fetched: number;
 					merged: number;
+					sameAsHeld?: number | undefined;
 					skipped: number;
 					skippedByRule?: Record<string, number> | undefined;
 					unchanged?: number | undefined;
