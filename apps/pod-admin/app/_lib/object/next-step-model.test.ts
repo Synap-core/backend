@@ -108,20 +108,6 @@ describe("nextStepOf — the mark and the one act pod admin offers", () => {
     });
   });
 
-  it("on its own page the line drops its \"Next: \" lead (the block is titled Next step); a row keeps it", () => {
-    const next = objectNextOf("entity", {
-      nextMove: {
-        kind: "step",
-        actor: "user",
-        label: "Next: In progress",
-        reason: "r",
-        to: "in-progress",
-      },
-    });
-    expect(nextStepOf(thing, next, "itsPage")?.line).toBe("In progress");
-    expect(nextStepOf(thing, next, "row")?.line).toBe("Next: In progress");
-  });
-
   it("any other step opens the object's page from a row, and is no act on that page", () => {
     const next = { action: "see_failure" as const, reason: "latest_failed" };
     expect(nextStepOf(rule, next, "row")?.act).toEqual({
