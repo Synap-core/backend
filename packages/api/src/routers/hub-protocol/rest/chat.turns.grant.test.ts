@@ -596,6 +596,7 @@ describe("an outside AI runs a Synap AI turn (decision 4)", () => {
       method: "POST",
       body: startBody({ newThread: true }),
     });
+    expect(existing.status).toBe(200);
     await existing.text();
     expect(h.calls.at(-1)!.ctx).not.toHaveProperty("newThread");
     expect(h.calls.at(-1)!.input).not.toHaveProperty("newThread");
@@ -610,13 +611,15 @@ describe("an outside AI runs a Synap AI turn (decision 4)", () => {
     const made = await call(grantIn([WS_A]), "/chat/turns", {
       method: "POST",
       body: {
-        clientRequestId: "new-thread-request",
+        clientRequestId: "5b0f7c1e-6d1f-4c52-9a55-0d2f6a1f9c11",
         content: "hello",
         workspaceId: WS_A,
         newChannelId: CHANNEL,
       },
     });
+    expect(made.status).toBe(200);
     await made.text();
+    expect(h.calls).toHaveLength(2);
     expect(h.calls.at(-1)!.ctx).toMatchObject({
       appTurn: true,
       newThread: true,
