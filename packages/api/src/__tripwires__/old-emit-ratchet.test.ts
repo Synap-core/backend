@@ -182,7 +182,6 @@ describe("old-style emits only go down (owe the fact instead)", () => {
         "await tx.insert(events).values(row);",
         "const event = createSynapEvent({ type: 'x' });",
         "await oweEvent(tx, fact);",
-        "await oweAndDispatch(fact);",
       ].join("\n"),
       "ts"
     );

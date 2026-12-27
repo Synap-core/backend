@@ -165,14 +165,6 @@ const EXEMPT_SITES: ReadonlyArray<{
     file: "packages/events/src/owed-events.ts",
     fn: "oweEvent",
   },
-  // The post-commit door owes the fact its caller built: each caller names
-  // its subject and verb, and is itself a site of the `oweAndDispatch` ledger
-  // (owe-after-commit-ledger.test.ts).
-  {
-    door: "oweEvent",
-    file: "packages/events/src/owed-events.ts",
-    fn: "oweAndDispatch",
-  },
   // The observation door's one owe site (plan c9b5b7ac D5a): its type is one
   // fact of a catalogued observation FAMILY (`dev.*`, `ci.*`), an open set
   // the door validated (`ObservationTypeSchema`); the owe door takes it only
@@ -589,16 +581,13 @@ function scan(): Scan {
 
     // The DURABLE door: `oweEvent(tx, { subjectType, action, … })` and
     // `oweEvents(tx, [{ … }, …])` (a mapped `...ids.map((id) => ({ … }))`
-    // reads as its literal), one site per fact, and its post-commit
-    // form `oweAndDispatch({ … })` (the fact is its FIRST argument). A fact
-    // that is not an object literal (a variable, a mapped array) is
-    // unresolved. A fact naming its `type` outright (a catalogued type that
+    // reads as its literal), one site per fact. A fact that is not an object
+    // literal (a variable, a mapped array) is unresolved. A fact naming its `type` outright (a catalogued type that
     // predates the naming grammar, `MESSAGE_FACT_DOOR`) is that type.
-    for (const m of src.matchAll(/\b(oweEvents?|oweAndDispatch)\(/g)) {
+    for (const m of src.matchAll(/\boweEvents?\(/g)) {
       if (isDefinition(m.index!)) continue;
       const open = m.index! + m[0].length - 1;
-      const argAt = m[1] === "oweAndDispatch" ? 0 : 1;
-      const arg = topLevelParts(src, open, matchingClose(src, open))[argAt];
+      const arg = topLevelParts(src, open, matchingClose(src, open))[1];
       const facts =
         arg === undefined
           ? [undefined]
@@ -724,8 +713,7 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     // ...and constants (`complete-session.ts`, `answer-slot.ts`).
     expect(at("focus_session.closed.completed")).toContain("oweEvent");
     expect(at("focus_session.slot_answered.completed")).toContain("oweEvent");
-    // ...and the post-commit form, its fact the FIRST argument
-    // (`oweAndDispatch` in `tracks-service.ts`, the only ledgered door).
+    // ...and on a transaction held in an object (`w.tx`, `tracks-service.ts`).
     expect(at("track.stage_changed.completed")).toContain("oweEvent");
     // A conditional of constants at the durable door (`session-conversion.ts`).
     expect(at("focus_session.spawned_project.completed")).toContain("oweEvent");
@@ -791,9 +779,8 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
 
   // P2b (the owe door REFUSES an uncatalogued type, events
   // `owed-events.ts` `uncataloguedFactRefusal`): the proof that no site in
-  // the source is refused at run time. Every fact given to `oweEvent`,
-  // `oweEvents` or `oweAndDispatch` names a catalogued type, and no owe site
-  // passes one this scan cannot read (bar the door's own delegations,
+  // the source is refused at run time. Every fact given to `oweEvent` or
+  // `oweEvents` names a catalogued type, and no owe site passes one this scan cannot read (bar the door's own delegations,
   // `EXEMPT_SITES`): a variable type would reach the refusal unproven.
   it("P2b: every type owed at the durable door is catalogued, and every owe site is read", () => {
     // Non-vacuous: today's owe sites name well over 15 types (sessions,

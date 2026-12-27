@@ -57,7 +57,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
     duplicate: false,
   })),
   dispatchOwed: vi.fn(async () => 0),
-  oweAndDispatch: vi.fn(async () => null),
 }));
 
 vi.mock("../services/timeline/read-timeline.js", async (importOriginal) => {

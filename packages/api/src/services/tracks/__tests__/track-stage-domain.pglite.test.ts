@@ -116,10 +116,8 @@ vi.mock("../../links/links-service.js", () => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => {},
-  // The asks a write owed (none here) are delivered after its commit.
+  // What a write owed is delivered after its commit: not run here.
   dispatchOwed: async () => 0,
-  // The goal's facts are OWED and delivered (durable-events E2, FULL).
-  oweAndDispatch: async () => null,
 }));
 vi.mock("../../focus-sessions/ensure-session-channel.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),

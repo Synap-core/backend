@@ -175,24 +175,27 @@ vi.mock("../../links/links-service.js", async (importOriginal) => ({
   },
 }));
 
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  // The link door's owed delivery: not run (owed-events.test.ts is its suite).
-  dispatchOwed: async () => 0,
-  // The goal's facts are OWED and delivered (durable-events E2, FULL):
-  // `oweAndDispatch` is the door they reach, recorded as the emit was.
-  oweAndDispatch: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-    return null;
-  },
-  emitSideEffects: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-  },
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@synap/events")>();
+  return {
+    ...actual,
+    // The owed delivery: not run (owed-events.test.ts is its suite).
+    dispatchOwed: async () => 0,
+    // The goal's facts are owed for real, and recorded as the emit was.
+    oweEvent: async (...args: Parameters<typeof actual.oweEvent>) => {
+      if (args[1].subjectType === "track") {
+        h.emits.push(args[1] as unknown as Record<string, unknown>);
+      }
+      return actual.oweEvent(...args);
+    },
+    emitSideEffects: async (p: Record<string, unknown>) => {
+      h.emits.push(p);
+    },
+  };
+});
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
-  db,
   focusSessions,
   playbooks,
   projects,
@@ -3180,17 +3183,21 @@ describe("a goal's owed fact adopts its repository echo: one events row (W-a)", 
     if (started.status === "proposed") throw new Error("unreachable");
     const trackId = started.track.id;
 
+    // The start's own fact, delivered: the subject's next one has its turn.
+    await q(
+      `update event_outbox set emitted_at = now() where subject_key = $1`,
+      [`track:${trackId}`]
+    );
     h.persistEvents = true;
     h.emits.length = 0;
     await setTrackStatus({ trackId, status: "paused", actor: human });
-    // The owed fact, as the service handed it to `oweAndDispatch`: owe and
-    // deliver it for real (what `oweAndDispatch` does).
+    // The fact the service owed with the move, delivered for real.
     const fact = h.emits.find(
       (e) => e.subjectType === "track" && e.action === "update"
-    ) as Parameters<typeof actualEvents.oweEvent>[1] | undefined;
+    );
     expect(fact?.id).toBeTruthy();
-    const owed = await actualEvents.oweEvent(db, fact!);
-    await actualEvents.dispatchOwed(owed);
+    const owed = { id: fact!.id as string };
+    await actualEvents.dispatchOwed(owed.id);
 
     const rows = await q<{ id: string }>(
       `select id from events where type = 'track.update.completed' and subject_id = $1`,

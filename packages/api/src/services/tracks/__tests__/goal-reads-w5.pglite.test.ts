@@ -119,10 +119,8 @@ vi.mock("../../links/links-service.js", async (importOriginal) => ({
 
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  // The link door's owed delivery: not run (owed-events.test.ts is its suite).
+  // The owed delivery: not run (owed-events.test.ts is its suite).
   dispatchOwed: async () => 0,
-  // The goal's facts are OWED and delivered (durable-events E2, FULL).
-  oweAndDispatch: async () => null,
   emitSideEffects: async () => {},
 }));
 

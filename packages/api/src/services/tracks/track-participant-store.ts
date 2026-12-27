@@ -46,11 +46,15 @@ import {
   type TrackParticipantRole,
 } from "@synap-core/types/units";
 
+/** The pod db, or the transaction the caller holds. */
+type Reader = Pick<Awaited<ReturnType<typeof getDb>>, "select">;
+
 /** The stored rows of ONE goal — read only AFTER the goal's own floor passed. */
 export async function goalParticipantRows(
-  trackId: string
+  trackId: string,
+  reader?: Reader
 ): Promise<TrackParticipantRow[]> {
-  const db = await getDb();
+  const db = reader ?? (await getDb());
   return db
     .select()
     .from(trackParticipants)
@@ -156,8 +160,11 @@ export async function loadGoalWorkerAgent(
 }
 
 /** A person's display name, for a sentence — `null` when they have none. */
-export async function personName(userId: string): Promise<string | null> {
-  const db = await getDb();
+export async function personName(
+  userId: string,
+  reader?: Reader
+): Promise<string | null> {
+  const db = reader ?? (await getDb());
   const [row] = await db
     .select({ name: users.name })
     .from(users)
@@ -179,15 +186,16 @@ export async function personName(userId: string): Promise<string | null> {
 export async function assertGoalEnder(
   track: Pick<ProjectTrack, "id" | "userId" | "name">,
   to: string,
-  deciderUserId: string
+  deciderUserId: string,
+  reader?: Reader
 ): Promise<void> {
   const category = trackStatusCategory(to);
   if (category !== "done" && category !== "lost") return;
-  const rows = await goalParticipantRows(track.id);
+  const rows = await goalParticipantRows(track.id, reader);
   const judge = goalJudge(rows, track);
   if (category === "done") {
     if (judge === deciderUserId) return;
-    const who = (await personName(judge)) ?? "Its judge";
+    const who = (await personName(judge, reader)) ?? "Its judge";
     throw new TRPCError({
       code: "FORBIDDEN",
       message: `Only this goal's judge can close it. ${who} judges "${track.name}" — ask them to close it, or to approve the close.`,
@@ -201,9 +209,9 @@ export async function assertGoalEnder(
   });
   if (may === "allowed") return;
   const owner = goalOwner(rows, track);
-  const ownerName = (await personName(owner)) ?? "its owner";
+  const ownerName = (await personName(owner, reader)) ?? "its owner";
   const judgeName =
-    judge === owner ? null : ((await personName(judge)) ?? "its judge");
+    judge === owner ? null : ((await personName(judge, reader)) ?? "its judge");
   throw new TRPCError({
     code: "FORBIDDEN",
     message: `Only this goal's owner or judge can drop it. Ask ${ownerName}${judgeName ? ` or ${judgeName}` : ""} to drop "${track.name}", or to approve the drop.`,

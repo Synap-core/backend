@@ -75,7 +75,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
     duplicate: false,
   })),
   dispatchOwed: vi.fn(async () => 0),
-  oweAndDispatch: vi.fn(async () => null),
 }));
 
 const { focusSessionsRouter } = await import("./focus-sessions.js");

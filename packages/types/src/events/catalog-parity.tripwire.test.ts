@@ -62,7 +62,7 @@ function catalogEventTypes(): string[] {
  *
  * This is the half that actually fires. TWO doors reach the automation
  * matcher: the older `emitSideEffects(...)` and the durable owe door
- * (`oweEvent(tx, fact)`, `oweEvents(tx, [fact, …])`, `oweAndDispatch(fact)`,
+ * (`oweEvent(tx, fact)`, `oweEvents(tx, [fact, …])`,
  * `@synap/events` owed-events.ts), whose delivery builds the same
  * `${subjectType}.${action}.completed` (`owedEventType`). W-d1/W-d2 moved most
  * doors from the first to the second; a scan of `emitSideEffects` alone went
@@ -76,7 +76,7 @@ function catalogEventTypes(): string[] {
  * entirely) and reported four times as many gaps as exist. Read the call, not
  * the neighbourhood.
  */
-const FAN_OUT_DOORS = /\b(?:emitSideEffects|oweEvents?|oweAndDispatch)\(/g;
+const FAN_OUT_DOORS = /\b(?:emitSideEffects|oweEvents?)\(/g;
 function emittedPatterns(): string[] {
   // EVERY root that emits, not the three I happened to think of. `apps` holds 4
   // emitting files — `apps/api/src/webhooks/{n8n,intelligence}.ts` emit
