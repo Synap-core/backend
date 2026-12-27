@@ -1717,6 +1717,7 @@ export const createProcs = {
             );
             const owed = await oweEvent(tx, {
               ...owedOfReceipt(fact),
+              sessionId: fact.sessionId ?? ctx.sessionId ?? null,
               subjectType: "entity",
               action: "create",
               subjectId: row.id,

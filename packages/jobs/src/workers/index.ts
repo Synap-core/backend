@@ -20,7 +20,6 @@ import {
   seedSearchMissTracking,
 } from "./search-worker.js";
 import { handleWorkspaceInit } from "./workspace-init.js";
-import { handleCrossChannelNotify } from "./cross-channel-notifier.js";
 import {
   handleDocumentSnapshot,
   handleDocumentRestore,
@@ -195,7 +194,6 @@ import {
   handleSyncPushSupplementary,
   SYNC_PUSH_SUPPLEMENTARY_QUEUE,
 } from "./sync-push-supplementary.js";
-import { handleHydrationSummaryPost } from "./hydration-summary-post.js";
 import {
   handleCrmDailyDigest,
   CRM_DAILY_DIGEST_QUEUE,
@@ -231,10 +229,6 @@ import {
   handleEntityMediaCopy,
   ENTITY_MEDIA_COPY_QUEUE,
 } from "./entity-media-copy-worker.js";
-import {
-  handleDevLoopObservation,
-  DEV_LOOP_OBSERVATION_QUEUE,
-} from "./dev-loop-worker.js";
 import {
   handleEventSyncCron,
   EVENT_SYNC_CRON_QUEUE,
@@ -376,7 +370,6 @@ const ALL_QUEUES = [
   "search-index",
   "search-bulk-index",
   "workspace-init",
-  "cross-thread-notify",
   "document-snapshot",
   "document-restore",
   "doc-autosave",
@@ -483,7 +476,6 @@ const ALL_QUEUES = [
   SYNC_PULL_QUEUE,
   SYNC_PUSH_FILES_QUEUE,
   SYNC_PUSH_SUPPLEMENTARY_QUEUE,
-  "hydration-summary-post",
   CRM_DAILY_DIGEST_QUEUE,
   MAIL_FEED_CRON_QUEUE,
   EVENT_SYNC_CRON_QUEUE,
@@ -525,9 +517,6 @@ const ALL_QUEUES = [
   // Entity media copy (on-demand, D2): enqueued by the api-side reactor on an
   // entity create/update; copies its external images into the pod.
   ENTITY_MEDIA_COPY_QUEUE,
-  // Dev loop (on-demand, plan v5 T2): enqueued by the observation door for a
-  // fact the pod acts on (`dev.pr_merged` → the merge sweeper).
-  DEV_LOOP_OBSERVATION_QUEUE,
   API_KEY_ROTATION_CHECK_QUEUE,
   PAGERANK_CENTRALITY_QUEUE,
   POD_HYGIENE_NEAR_DUP_QUEUE,
@@ -591,6 +580,15 @@ const RETIRED_QUEUES: string[] = [
   // Removed 2026-12-27: polled for an event's end every 5 minutes. The end is
   // a Wait while a session is bound to it (`event-end-waits.ts`, database).
   "event-end-cron",
+  // Removed 2026-12-27: the built-in rule
+  // `builtin:reviewed-import-is-summed-up` posts the message in its own job.
+  "hydration-summary-post",
+  // Removed 2026-12-27: the built-in rule
+  // `builtin:edited-thing-told-in-its-rooms` writes the lines in its own job.
+  "cross-thread-notify",
+  // Removed 2026-12-27: the built-in rule
+  // `builtin:outside-fact-moves-its-work` follows the fact in its own job.
+  "dev-loop-observation",
 ];
 
 /**
@@ -833,14 +831,6 @@ export async function registerAllWorkers(): Promise<void> {
     handleWorkspaceInit(job)
   );
   logger.info("Registered worker: workspace-init");
-
-  // Cross-channel notifications
-  await boss.work("cross-thread-notify", async ([job]: any[]) =>
-    handleCrossChannelNotify(job)
-  );
-  logger.info(
-    "Registered worker: cross-thread-notify (cross-channel-notifier)"
-  );
 
   // Document snapshots
   await boss.work("document-snapshot", async ([job]: any[]) =>
@@ -1211,13 +1201,6 @@ export async function registerAllWorkers(): Promise<void> {
   );
   logger.info("Registered worker: presence-challenge-sweep");
 
-  // Hydration summary post — Orchestrator's first proactive message after
-  // import review (Gap 3 of onboarding). One attempt, swallow-on-fail.
-  await boss.work("hydration-summary-post", async ([job]: any[]) =>
-    handleHydrationSummaryPost(job)
-  );
-  logger.info("Registered worker: hydration-summary-post");
-
   // Pod-to-pod sync (event log replication + supplementary rows + file payloads)
   await boss.work(SYNC_PUSH_QUEUE, async () => handleSyncPush());
   await boss.work(SYNC_PULL_QUEUE, async () => handleSyncPull());
@@ -1316,14 +1299,6 @@ export async function registerAllWorkers(): Promise<void> {
     handleEntityMediaCopy(job)
   );
   logger.info("Registered worker: entity-media-copy");
-
-  // Dev loop (on-demand) — the observation door enqueues one job per recorded
-  // fact the pod acts on; the api-side runner (IoC slot) moves the sessions it
-  // is about (the merge sweeper).
-  await boss.work(DEV_LOOP_OBSERVATION_QUEUE, async ([job]: any[]) =>
-    handleDevLoopObservation(job)
-  );
-  logger.info("Registered worker: dev-loop-observation");
 
   // Event sync (cron: every 6h) — invokes the api-side event-sync runner in-process
   // (IoC slot) to mirror upcoming events + Stellar deadlines + Google Calendar into

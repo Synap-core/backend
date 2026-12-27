@@ -15,7 +15,13 @@
  *  - recap: a session moved to its `post` step queues one recap, any other
  *    step none;
  *  - last spoke to: a past meeting linked, or an outreach sent, moves the
- *    person's date once.
+ *    person's date once;
+ *  - import: a reviewed import is summed up in the person's chat, once, a few
+ *    seconds after;
+ *  - rooms: an edit is noted once in each OTHER room that names the thing or
+ *    the document; one no room names, or a sync's, queues no job;
+ *  - decision: one an agent proposes asks its person once, and stops asking
+ *    once decided; another kind's write queues no job.
  *
  * pg-boss is faked (the sends are collected and run here; a second send under
  * one job id answers null, as its own does). NOT covered here:
@@ -40,6 +46,8 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     /** The inline dispatch is lost (the process died after the commit). */
     crash: false,
+    /** The rooms a new message was broadcast to. */
+    shownLive: [] as string[],
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -90,6 +98,15 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   checkPermissionOrPropose: async () => ({ granted: true }),
 }));
+vi.mock(
+  "../../../utils/chat-realtime-broadcast.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    emitChatEvent: (e: { channelId?: string | null }) => {
+      h.shownLive.push(String(e.channelId));
+    },
+  })
+);
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,
 }));
@@ -145,6 +162,8 @@ const jobs: ReactionsJobData[] = [];
 /** Every other job sent. */
 const sent: Array<{ queue: string; data: Record<string, unknown> }> = [];
 const sentIds = new Set<string>();
+/** Each fact's job delay, in seconds, when it has one. */
+const delays = new Map<string, number>();
 
 beforeAll(async () => {
   await h.init();
@@ -164,9 +183,15 @@ beforeAll(async () => {
        on access_refusals (api_key_id, permissions_key);`
   );
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
-    send: async (queue: string, data: unknown, opts?: { id?: string }) => {
+    send: async (
+      queue: string,
+      data: unknown,
+      opts?: { id?: string; startAfter?: number }
+    ) => {
       if (opts?.id && sentIds.has(opts.id)) return null;
       if (opts?.id) sentIds.add(opts.id);
+      const { eventId } = data as ReactionsJobData;
+      if (eventId && opts?.startAfter) delays.set(eventId, opts.startAfter);
       if (queue === REACTIONS_QUEUE) jobs.push(data as ReactionsJobData);
       else sent.push({ queue, data: data as Record<string, unknown> });
       return "job";
@@ -638,6 +663,234 @@ describe("converted reactors: one outcome, however often delivered", () => {
     await handleReactions({ transitionId });
     expect(await lastSpoke(written)).toBe(sentAt);
     expect(await appliedBy("builtin:sent-outreach-notes-last-spoke")).toBe(1);
+  });
+
+  it("import: a reviewed import is summed up in the person's chat, once, a few seconds later", async () => {
+    await q(
+      `insert into agents (id, agent_slug, active) values ($1, 'orchestrator', true)`,
+      [randomUUID()]
+    );
+    // The import door owes this.
+    const owed = await db.transaction((tx) =>
+      oweEvent(tx, {
+        subjectType: "hydration",
+        action: "imported",
+        subjectId: randomUUID(),
+        userId: OWNER,
+        data: {
+          entitiesByProfile: { person: 3 },
+          sourcesSummary: { linkedin: 3 },
+          propertiesCreated: 0,
+          totalCreated: 3,
+          totalMatched: 0,
+        },
+        delivery: "full",
+      })
+    );
+    await dispatchOwed(owed);
+    const job = jobs.find((j) => j.eventId === owed.id)!;
+    expect(delays.get(owed.id)).toBe(6);
+    const posted = async () =>
+      (
+        await q<{ content: string; channel_id: string }>(
+          `select content, channel_id from messages where metadata ->> 'source' = 'hydration-welcome'`
+        )
+      ).rows;
+    expect(await posted()).toEqual([]);
+
+    await atTheCap(job);
+    expect((await handleReactions(job)).applied).toBe(1);
+    expect((await handleReactions(job)).applied).toBe(0);
+    const rows = await posted();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.content).toContain("3 new people");
+    // Shown live once: a repeat broadcasts nothing.
+    expect(h.shownLive).toEqual([rows[0]!.channel_id]);
+    expect(await appliedBy("builtin:reviewed-import-is-summed-up")).toBe(1);
+  });
+
+  it("rooms: an edit is noted once in each other room that names it; one no room names, or a sync's, queues no job", async () => {
+    const rooms = { here: randomUUID(), a: randomUUID(), b: randomUUID() };
+    const work = await session("Plan the launch");
+    await q(`update focus_sessions set channel_id = $2 where id = $1`, [
+      work,
+      rooms.here,
+    ]);
+    const thing = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties, system_data, created_at, updated_at)
+       values ($1, $2, 'task', 'Launch', '{}'::jsonb, '{}'::jsonb, now(), now())`,
+      [thing, OWNER]
+    );
+    const doc = randomUUID();
+    await q(`insert into documents (id, user_id, title) values ($1, $2, $3)`, [
+      doc,
+      OWNER,
+      "Q3 plan",
+    ]);
+    const name = (room: string, type: string, id: string, how: string) =>
+      q(
+        `insert into channel_context_items (channel_id, object_type, object_id, relationship_type, user_id)
+         values ($1, $2, $3, $4, $5)`,
+        [room, type, id, how, OWNER]
+      );
+    /** The update door owes this; the job it queued, if any. */
+    const edit = async (
+      subjectType: "entity" | "document",
+      subjectId: string,
+      over: { origin?: "sync"; sessionId?: string } = {}
+    ) => {
+      const owed = await db.transaction((tx) =>
+        oweEvent(tx, {
+          subjectType,
+          action: "update",
+          subjectId,
+          userId: OWNER,
+          data: { title: "x" },
+          ...over,
+          delivery: "full",
+        })
+      );
+      await dispatchOwed(owed);
+      return jobs.find((j) => j.eventId === owed.id);
+    };
+    const noted = async (room: string) =>
+      (
+        await q<{ content: string }>(
+          `select content from messages where channel_id = $1 order by timestamp`,
+          [room]
+        )
+      ).rows.map((r) => r.content);
+
+    // By far the most edits: no room names it, no job to find that out.
+    expect(await edit("entity", thing)).toBeUndefined();
+
+    await name(rooms.here, "entity", thing, "created");
+    await name(rooms.a, "entity", thing, "created");
+    // Named twice in one room: still one line there.
+    await name(rooms.a, "entity", thing, "updated");
+    await name(rooms.b, "document", doc, "referenced");
+    expect(await edit("entity", thing, { origin: "sync" })).toBeUndefined();
+
+    const job = (await edit("entity", thing, { sessionId: work }))!;
+    expect(await noted(rooms.a)).toEqual([]);
+    await atTheCap(job);
+    expect((await handleReactions(job)).applied).toBe(1);
+    expect((await handleReactions(job)).applied).toBe(0);
+    const line = (what: string) =>
+      `[Cross-channel update] The ${what} was updated in another conversation.`;
+    expect(await noted(rooms.a)).toEqual([line('task "Launch"')]);
+    // The room the edit was made in already knows.
+    expect(await noted(rooms.here)).toEqual([]);
+    expect(await noted(rooms.b)).toEqual([]);
+    expect(await appliedBy("builtin:edited-thing-told-in-its-rooms")).toBe(1);
+
+    const onDoc = (await edit("document", doc))!;
+    await handleReactions(onDoc);
+    await handleReactions(onDoc);
+    expect(await noted(rooms.b)).toEqual([line('document "Q3 plan"')]);
+
+    // A status change is a move, not an edit: told the same way.
+    const transitionId = randomUUID();
+    const at = new Date().toISOString();
+    await q(
+      `insert into lifecycle_transition_outbox (transition_id, transition, created_at)
+       values ($1, $2::jsonb, now())`,
+      [
+        transitionId,
+        JSON.stringify({
+          transitionId,
+          subjectType: "entity",
+          subjectId: thing,
+          entityId: thing,
+          profileSlug: "task",
+          role: null,
+          property: "taskStatus",
+          from: "todo",
+          to: "in-progress",
+          fromCategory: "open",
+          category: "active",
+          actorKind: "human",
+          actorClass: "human",
+          userId: OWNER,
+          agentUserId: null,
+          sessionId: work,
+          workspaceId: null,
+          occurredAt: at,
+          recordedAt: at,
+        }),
+      ]
+    );
+    await handleReactions({ transitionId });
+    await handleReactions({ transitionId });
+    expect(await noted(rooms.a)).toHaveLength(2);
+    expect(await noted(rooms.here)).toEqual([]);
+  });
+
+  it("decision: one an agent proposes asks its person once, and stops asking once decided", async () => {
+    const home = await session("Pricing work");
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties, system_data, created_by_kind, agent_user_id, created_at, updated_at)
+       values ($1, $2, 'decision', 'Pricing model', $3::jsonb, '{}'::jsonb, 'ai_agent', $4, now(), now())`,
+      [
+        id,
+        OWNER,
+        JSON.stringify({
+          decisionStatus: "proposed",
+          sourceSessionId: home,
+          decisionOptions: [
+            { label: "Per seat", value: "seat" },
+            { label: "Usage based", value: "usage" },
+          ],
+        }),
+        AGENT,
+      ]
+    );
+    /** The create door owes this; the job it queued, if any. */
+    const created = async (profileSlug: string) => {
+      const owed = await db.transaction((tx) =>
+        oweEvent(tx, {
+          subjectType: "entity",
+          action: "create",
+          subjectId: id,
+          userId: OWNER,
+          data: { profileSlug },
+          delivery: "full",
+        })
+      );
+      await dispatchOwed(owed);
+      return jobs.find((j) => j.eventId === owed.id);
+    };
+    const asks = async () =>
+      (
+        await q<{ slots: Array<Record<string, unknown>> }>(
+          `select expected_outputs as slots from focus_sessions where id = $1`,
+          [home]
+        )
+      ).rows[0]!.slots.filter((s) => s.decisionId === id);
+
+    // Any other kind, by far the most writes, queues no job to find that out.
+    expect(await created("task")).toBeUndefined();
+    const job = (await created("decision"))!;
+    expect(await asks()).toEqual([]);
+    await atTheCap(job);
+    expect((await handleReactions(job)).applied).toBe(1);
+    expect((await handleReactions(job)).applied).toBe(0);
+    expect(await asks()).toEqual([
+      expect.objectContaining({ owner: "human", blockedReason: "decision" }),
+    ]);
+    expect(await appliedBy("builtin:proposed-decision-asks-you")).toBe(1);
+
+    // Decided on the decision itself, then the first job once more, late.
+    await q(
+      `update entities set properties = properties || '{"decisionStatus":"accepted"}'::jsonb where id = $1`,
+      [id]
+    );
+    await handleReactions(job);
+    expect(await asks()).toEqual([
+      expect.objectContaining({ retiredReason: "decision_resolved" }),
+    ]);
   });
 
   it("pod-wide proposal: the pod's admin is told once; a space's or a decided one tells nobody", async () => {

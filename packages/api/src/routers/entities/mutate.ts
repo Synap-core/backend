@@ -1023,6 +1023,7 @@ export const mutateProcs = {
 
         const owed = await oweEvent(tx, {
           ...owedOfReceipt(fact),
+          sessionId: fact.sessionId ?? ctx.sessionId ?? null,
           subjectType: "entity",
           action: "update",
           subjectId: input.id,

@@ -93,6 +93,16 @@ describe("the built-in rules", () => {
         25,
       ],
       [
+        "builtin:proposed-decision-asks-you",
+        "A decision an agent proposes asks you",
+        26,
+      ],
+      [
+        "builtin:moved-decision-asks-or-closes",
+        "A decision proposed again asks you; one that is decided stops",
+        27,
+      ],
+      [
         "builtin:approved-output-reaches-status",
         "A stage's approved work moves its thing to the stage's result",
         30,
@@ -158,6 +168,11 @@ describe("the built-in rules", () => {
         57,
       ],
       [
+        "builtin:outside-fact-moves-its-work",
+        "What is reported from outside moves the work it is about",
+        58,
+      ],
+      [
         REPEAT_NEXT_REACTION_ID,
         "A repeating item that is closed makes its next one",
         60,
@@ -171,6 +186,16 @@ describe("the built-in rules", () => {
         "builtin:sent-outreach-notes-last-spoke",
         "An outreach sent or answered updates when you last spoke to someone",
         62,
+      ],
+      [
+        "builtin:edited-thing-told-in-its-rooms",
+        "Something you edit is noted in the other rooms that name it",
+        63,
+      ],
+      [
+        "builtin:moved-thing-told-in-its-rooms",
+        "A thing whose status changes is noted in the rooms that name it",
+        64,
       ],
       [
         LANE_ROLLUP_REACTION_ID,
@@ -266,6 +291,11 @@ describe("the built-in rules", () => {
         "builtin:approved-import-keeps-syncing",
         "A connection you chose to keep in sync goes on without asking",
         121,
+      ],
+      [
+        "builtin:reviewed-import-is-summed-up",
+        "An import you reviewed is summed up in your chat",
+        122,
       ],
     ]);
   });
@@ -402,7 +432,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, a run that could not start, an automation turned off, slots, sessions and their steps, things, links and a goal's update only", () => {
+  it("the built-ins listen to proposals, runs, outside facts, decisions, a run that could not start, an automation turned off, slots, sessions and their steps, things, edits, links, a reviewed import and a goal's update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -413,6 +443,9 @@ describe("the built-in rules", () => {
       "fact:access_request.decided.completed",
       "fact:automation.turned_off.completed",
       "fact:automation_run.subject_refused.completed",
+      "fact:dev.*,ci.*",
+      "fact:entity.create.completed,entity.update.completed",
+      "fact:entity.update.completed,document.update.completed",
       "fact:focus_session.closed.completed",
       "fact:focus_session.needs_you_raised.completed",
       // The wake rule hears a run's end too.
@@ -429,6 +462,7 @@ describe("the built-in rules", () => {
         "focus_session.needs_you_raised.completed",
       ].join(","),
       "fact:focus_session.stage_changed.completed",
+      "fact:hydration.imported.completed",
       "fact:proposal.approved.completed",
       "fact:proposal.created.completed",
       "fact:relation.create.completed",
@@ -519,6 +553,8 @@ describe("the one list", () => {
       OUTCOME_MET_REACTION_ID,
       "builtin:stopped-run-needs-you",
       BLOCKED_RUN_ASK_REACTION_ID,
+      "builtin:proposed-decision-asks-you",
+      "builtin:moved-decision-asks-or-closes",
       "builtin:approved-output-reaches-status",
       STAGE_MET_REACTION_ID,
       "builtin:decided-access-lifts-block",
@@ -532,9 +568,12 @@ describe("the one list", () => {
       "builtin:run-without-its-subject-told",
       "builtin:approved-change-is-counted",
       "builtin:ended-event-gets-its-recap",
+      "builtin:outside-fact-moves-its-work",
       REPEAT_NEXT_REACTION_ID,
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
+      "builtin:edited-thing-told-in-its-rooms",
+      "builtin:moved-thing-told-in-its-rooms",
       LANE_ROLLUP_REACTION_ID,
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
@@ -554,6 +593,7 @@ describe("the one list", () => {
       MOOT_SLOT_PROPOSALS_REACTION_ID,
       DECLINED_IMPORT_RUN_REACTION_ID,
       "builtin:approved-import-keeps-syncing",
+      "builtin:reviewed-import-is-summed-up",
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -598,6 +638,8 @@ describe("the one list", () => {
       BUILT_IN_REACTIONS.filter((r) => r.alwaysOn).map((r) => r.id)
     ).toEqual([
       BLOCKED_RUN_ASK_REACTION_ID,
+      "builtin:proposed-decision-asks-you",
+      "builtin:moved-decision-asks-or-closes",
       "builtin:decided-access-lifts-block",
       "builtin:handed-to-you-is-pushed",
       "builtin:closed-session-unblocks-waiting",
@@ -605,8 +647,11 @@ describe("the one list", () => {
       "builtin:answer-rechecks-what-it-named",
       "builtin:ended-goal-tells-waiting",
       "builtin:ended-event-gets-its-recap",
+      "builtin:outside-fact-moves-its-work",
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
+      "builtin:edited-thing-told-in-its-rooms",
+      "builtin:moved-thing-told-in-its-rooms",
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
@@ -625,6 +670,7 @@ describe("the one list", () => {
       MOOT_SLOT_PROPOSALS_REACTION_ID,
       DECLINED_IMPORT_RUN_REACTION_ID,
       "builtin:approved-import-keeps-syncing",
+      "builtin:reviewed-import-is-summed-up",
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
@@ -867,9 +913,15 @@ describe("the guards", () => {
     "builtin:ended-goal-tells-waiting",
     "builtin:pod-wide-proposal-told",
     "builtin:ended-event-gets-its-recap",
+    "builtin:outside-fact-moves-its-work",
     "builtin:approved-import-keeps-syncing",
+    "builtin:reviewed-import-is-summed-up",
     "builtin:linked-meeting-notes-last-spoke",
     "builtin:sent-outreach-notes-last-spoke",
+    "builtin:edited-thing-told-in-its-rooms",
+    "builtin:moved-thing-told-in-its-rooms",
+    "builtin:proposed-decision-asks-you",
+    "builtin:moved-decision-asks-or-closes",
   ])("%s still applies at and past the cap", (id) => {
     const rule = BUILT_IN_REACTIONS.find((r) => r.id === id)!;
     const act: PlannedWrite = { ...write("e1", "x"), kind: "act" };
@@ -908,6 +960,8 @@ describe("the guards", () => {
     ).toEqual([
       // Converted reactors, which ran whatever the depth. Each is one
       // finite act (a lift, a keyed push, a freeing, a re-check).
+      "builtin:proposed-decision-asks-you",
+      "builtin:moved-decision-asks-or-closes",
       "builtin:decided-access-lifts-block",
       "builtin:handed-to-you-is-pushed",
       "builtin:closed-session-unblocks-waiting",
@@ -916,8 +970,11 @@ describe("the guards", () => {
       "builtin:ended-goal-tells-waiting",
       "builtin:run-without-its-subject-told",
       "builtin:ended-event-gets-its-recap",
+      "builtin:outside-fact-moves-its-work",
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
+      "builtin:edited-thing-told-in-its-rooms",
+      "builtin:moved-thing-told-in-its-rooms",
       LANE_ROLLUP_REACTION_ID,
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",
@@ -933,6 +990,7 @@ describe("the guards", () => {
       MOOT_SLOT_PROPOSALS_REACTION_ID,
       DECLINED_IMPORT_RUN_REACTION_ID,
       "builtin:approved-import-keeps-syncing",
+      "builtin:reviewed-import-is-summed-up",
     ]);
     const other = rule("other", { chains: true });
     const atCap = decideReactionWrites({
@@ -1283,6 +1341,9 @@ describe("R4: a durable fact as a trigger", () => {
     );
     // Not in the catalog at all.
     expect(isReactableFactType("made.up.completed")).toBe(false);
+    // An outside fact, by its catalogued family.
+    expect(isReactableFactType("dev.commit")).toBe(true);
+    expect(isReactableFactType("devious.commit")).toBe(false);
   });
 
   it("a fact rule matches its types only, and never a move", () => {

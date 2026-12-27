@@ -234,6 +234,32 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     enabled: true,
   },
   {
+    // The families, not each type: which outside facts the pod acts on is its
+    // writer's to say (`podActs`), so no domain is named here. One from a source
+    // the pod does not trust only asks (`decideDispatch`).
+    id: "builtin:outside-fact-moves-its-work",
+    title: "What is reported from outside moves the work it is about",
+    when: {
+      on: "fact",
+      type: [
+        OperationalEventTypes.OBSERVATION_DEV.type,
+        OperationalEventTypes.OBSERVATION_CI.type,
+      ],
+      podActs: true,
+    },
+    via: { link: "subject" },
+    do: { effect: "follow_outside_fact" },
+    order: 58,
+    // Only the world makes such a fact, never a rule, so it cannot loop.
+    ...HEARS_EVERY_FACT,
+    alwaysOn: {
+      why: "Without it work that was finished elsewhere stays open here, and nothing says it is done.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
     // R5b: was the `lane-rollup` reactor on the close door's event. A lane
     // closed done meets the ONE parent output it was spawned for; the
     // effect re-reads both sessions (the lane's `closedAs` from its row,

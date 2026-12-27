@@ -125,7 +125,7 @@ import {
   WAIT_EVENT_TYPES,
 } from "@synap-core/types/waits";
 import { randomUUID } from "node:crypto";
-import { OperationalEventTypes } from "./event-types.js";
+import { isObservationFactType, OperationalEventTypes } from "./event-types.js";
 import { getReactors } from "./reactors.js";
 import { fanOutSideEffects, type SideEffectPayload } from "./side-effects.js";
 
@@ -193,6 +193,8 @@ export interface OwedFact {
   trust?: string | null;
   /** An observation's fact key (`OwedEventPayload.factKey`). */
   factKey?: string | null;
+  /** An observation the pod itself acts on (`OwedEventPayload.podActs`). */
+  podActs?: true;
   /**
    * The space the fan-out routes on when it is not the fact's own
    * (`OwedEventPayload.routeWorkspaceId`): never the read floor.
@@ -249,24 +251,6 @@ const CATALOGUED: ReadonlySet<string> = new Set(
     (e) => e.type
   )
 );
-
-/**
- * The catalogued observation FAMILIES, as prefixes (`dev.`, `ci.`): every
- * entry whose source is the observation door and whose type ends `.*`.
- * Derived from the catalog, never listed.
- */
-const OBSERVATION_FAMILIES: readonly string[] = Object.values(
-  OperationalEventTypes as Record<string, { type: string; source: string }>
-)
-  .filter((e) => e.source.startsWith("observation:") && e.type.endsWith(".*"))
-  .map((e) => e.type.slice(0, -1));
-
-/** Is this type one fact of a catalogued observation family (`dev.pr_merged`)? */
-export function isObservationFactType(type: string): boolean {
-  return OBSERVATION_FAMILIES.some(
-    (prefix) => type.length > prefix.length && type.startsWith(prefix)
-  );
-}
 
 /** Is this type in the fact catalog? (An owe of one that is not is refused: P2b.) */
 function isCataloguedFactType(type: string): boolean {
@@ -395,6 +379,7 @@ export async function oweEvents(
         ...(fact.waitRef ? { waitRef: fact.waitRef } : {}),
         ...(fact.trust ? { trust: fact.trust } : {}),
         ...(fact.factKey ? { factKey: fact.factKey } : {}),
+        ...(fact.podActs ? { podActs: true as const } : {}),
         ...(fact.routeWorkspaceId &&
         fact.routeWorkspaceId !== (fact.workspaceId ?? null)
           ? { routeWorkspaceId: fact.routeWorkspaceId }
@@ -495,6 +480,7 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
             // has none, and a reader treats that as `keyed`.
             ...(p.trust ? { trust: p.trust } : {}),
             ...(p.factKey ? { factKey: p.factKey } : {}),
+            ...(p.podActs ? { podActs: true as const } : {}),
             occurredAt: row.createdAt.toISOString(),
           },
         }

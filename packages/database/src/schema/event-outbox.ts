@@ -114,6 +114,12 @@ export interface OwedEventPayload {
   factKey?: string | null;
   waitRef?: string | null;
   /**
+   * An observation the pod itself acts on, marked by the observation writer:
+   * a family (`dev.*`) holds many facts that only automations hear, and the
+   * built-in rule that follows an outside fact must queue no job for those.
+   */
+  podActs?: true;
+  /**
    * The space the FAN-OUT routes on (workspace-scoped automations) when it
    * is not the fact's own space (`workspace_id`, the read floor of its
    * `events` row): an owner-only record written from a space's lens names

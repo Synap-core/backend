@@ -30,7 +30,6 @@
     "packages/jobs/src/workers/crm-daily-digest.ts": 1,
     "packages/jobs/src/workers/entity-extract-worker.ts": 1,
     "packages/jobs/src/workers/feed-source-executor.ts": 1,
-    "packages/jobs/src/workers/hydration-summary-post.ts": 1,
     "packages/jobs/src/workers/onboarding-milestones.ts": 1
   }
 }

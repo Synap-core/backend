@@ -1,7 +1,7 @@
 /**
  * The built-in rules of one area (`area: "things"`). Things: what a thing's
- * own move makes (a repeating item's next one), and when you last spoke to
- * someone.
+ * own move makes (a repeating item's next one), when you last spoke to
+ * someone, and who hears of an edit.
  * Joined into THE list by `BUILT_IN_REACTIONS` (`../../reactions.ts`), in
  * the fixed order (`order`, then `id`); a rule moved here keeps its id.
  */
@@ -23,6 +23,22 @@ const NOTES_INTERACTION = {
   ...HEARS_EVERY_FACT,
   alwaysOn: {
     why: "Without it \u201clast spoke to\u201d goes stale, and people you just talked to look neglected.",
+  },
+  source: "built_in",
+  area: "things",
+  enabled: true,
+} as const;
+
+/** What the two "noted in its rooms" rules share: only their WHEN and id differ. */
+const TOLD_IN_ITS_ROOMS = {
+  via: { link: "subject" },
+  do: { effect: "tell_other_rooms" },
+  // It writes a line in a room and changes nothing, so it cannot loop.
+  ...HEARS_EVERY_FACT,
+  // On a thing's panel it would be listed on every thing there is.
+  quiet: true,
+  alwaysOn: {
+    why: "Without it a room goes on discussing something that changed elsewhere, and nobody there knows.",
   },
   source: "built_in",
   area: "things",
@@ -82,5 +98,31 @@ export const THINGS_REACTIONS: readonly BuiltInReaction<"things">[] = [
     },
     ...NOTES_INTERACTION,
     order: 62,
+  },
+  {
+    // An edit is the most frequent fact there is and few things are named in a
+    // room, so the reactor looks before it queues (`onlyIf`).
+    id: "builtin:edited-thing-told-in-its-rooms",
+    title: "Something you edit is noted in the other rooms that name it",
+    when: {
+      on: "fact",
+      type: [
+        OperationalEventTypes.ENTITY_UPDATED.type,
+        OperationalEventTypes.DOCUMENT_UPDATED.type,
+      ],
+      skipsSync: true,
+      onlyIf: "named_in_a_room",
+    },
+    ...TOLD_IN_ITS_ROOMS,
+    order: 63,
+  },
+  {
+    // A status change owes a move, not an edit. No job of its own: the rule
+    // that retires moot proposals queues one for every thing's move.
+    id: "builtin:moved-thing-told-in-its-rooms",
+    title: "A thing whose status changes is noted in the rooms that name it",
+    when: { subjectType: "entity", ownLifecycle: true },
+    ...TOLD_IN_ITS_ROOMS,
+    order: 64,
   },
 ];

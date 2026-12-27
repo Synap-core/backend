@@ -2,17 +2,14 @@
  * A `proposed` decision IS a question for the person (the decision mesh: the
  * inverse of answer → decision, `decision-from-answer.ts`).
  *
- * THE SEAM: every entity create/update door ends in the side-effect fan-out
- * (the owed fact's delivery on the tRPC/MCP/Hub doors, the materializer on the
- * approval path) — it is how automations see entity writes at all. Hooking a
- * reactor there means ONE door, not one per router (the
- * `session-unblock-reactor.ts` IoC precedent: `@synap/events` cannot import
- * `@synap/api`, so the api process registers its own reactors at boot).
- *
- * `decisionStatus` is the decision's declared lifecycle, so a MOVE arrives on
- * the status door's transition (`entity.transition.completed`); the update the
- * door still dual-emits for it is skipped (`isDualEmittedStatusUpdate`), so a
- * move is seen once.
+ * THE SEAM: two built-in rules (`builtin:proposed-decision-asks-you`,
+ * `builtin:moved-decision-asks-or-closes`), one effect
+ * (`reactions/ask-decision-effect.ts`), {@link convergeDecisionAsk} here. The
+ * first hears the facts every entity create and update door owes, only for
+ * this kind (`profileSlug`), so a door that leaves the kind off its fact is not
+ * heard. `decisionStatus` is the decision's declared lifecycle, so a MOVE is
+ * the second rule's; the update the status door still sends beside it is not
+ * an owed fact and reaches no rule, so a move is seen once.
  *
  * ON ENTERING `decisionStatus: 'proposed'` (created so, or moved into it —
  * {@link entersProposed}; any other edit of a proposed decision asks nothing)
@@ -41,7 +38,7 @@
  * the entity itself): retired `decision_resolved`. An ANSWERED slot is left
  * alone — the agent still has to pick its answer up.
  *
- * CLOSE: a one-slot session THIS reactor opened (marked
+ * CLOSE: a one-slot session THIS module opened (marked
  * `metadata.decisionAskFor = <decisionId>`, {@link DECISION_ASK_SESSION_KEY})
  * exists only to ask; once the decision is no longer proposed (answered — the
  * answer updates it — or resolved elsewhere) and nothing else is owed there,
@@ -51,7 +48,7 @@
  * IDEMPOTENT: never two open slots for one decision. Re-checked under the
  * session row lock.
  *
- * NEVER THROWS, NEVER SILENT: failures are logged at error level.
+ * A FAILURE THROWS: the rule's job retries it, and its log says so.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -64,13 +61,12 @@ import {
   entities,
   focusSessions,
 } from "@synap/database";
+import { dispatchOwed, type OwedEvent } from "@synap/events";
+import { OperationalEventTypes } from "@synap/events/event-types";
 import {
-  dispatchOwed,
-  isDualEmittedStatusUpdate,
-  registerReactor,
-  type OwedEvent,
-  type Reactor,
-} from "@synap/events";
+  isReactionFact,
+  type ReactionTrigger,
+} from "@synap/jobs/utils/reactions.js";
 import type { ExpectedOutput, SlotAsk, SlotAskCause } from "@synap/playbooks";
 import {
   AskOptionSchema,
@@ -101,8 +97,9 @@ import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 const logger = createLogger({ module: "decision-ask-reactor" });
 
 export const DECISION_PROFILE_SLUG = "decision";
+const CREATED = OperationalEventTypes.ENTITY_CREATED.type;
 /**
- * `focus_sessions.metadata` key marking a session THIS reactor created to ask
+ * `focus_sessions.metadata` key marking a session THIS module created to ask
  * one decision — the only sessions it may close. Value: the decision id.
  */
 export const DECISION_ASK_SESSION_KEY = "decisionAskFor";
@@ -323,18 +320,12 @@ export function decisionHasAgentAuthor(
  * update. Any other edit of a proposed decision (a renamed title, a backfill)
  * is not a new question. Pure.
  */
-function entersProposed(payload: {
-  action: string;
-  data?: Record<string, unknown> | null;
-}): boolean {
-  if (payload.action === "create") return true;
-  if (payload.action === "transition") {
-    return payload.data?.to === "proposed" && payload.data?.from !== "proposed";
-  }
+function entersProposed(t: ReactionTrigger): boolean {
+  if (!isReactionFact(t)) return t.to === "proposed" && t.from !== "proposed";
   return (
-    payload.action === "update" &&
-    payload.data?.["changed.decisionStatus"] === true &&
-    payload.data?.["previous.decisionStatus"] !== "proposed"
+    t.type === CREATED ||
+    (t.data["changed.decisionStatus"] === true &&
+      t.data["previous.decisionStatus"] !== "proposed")
   );
 }
 
@@ -358,7 +349,7 @@ export function retireResolvedDecisionAsks(
 }
 
 /**
- * Is a reactor-made session done? Its decision's slot no longer asks
+ * Is a session made only to ask done? Its decision's slot no longer asks
  * (answered, or retired) AND no OTHER slot is still outstanding — anything
  * else added there keeps it open. Pure.
  */
@@ -500,11 +491,9 @@ export async function ensureDecisionAsk(
       goal: "Accept or reject this proposed decision.",
     });
     if (res.status !== "created" && res.status !== "deduped") {
-      logger.error(
-        { decisionId: decision.id, status: res.status },
-        "proposed decision: the home session could not be created — nobody was asked"
+      throw new Error(
+        `decision ${decision.id}: no session to ask it in (${res.status}), nobody was asked`
       );
-      return null;
     }
     homeId = res.session.id;
     // Mark it as ours ONLY when this call created it: a deduped twin may be a
@@ -626,7 +615,7 @@ export async function resolveDecisionAsks(
 }
 
 /**
- * Close every OPEN session this reactor created for the decision, once
+ * Close every OPEN session this module created for the decision, once
  * settled ({@link decisionSessionSettled}). Through the one close door, as
  * the person (no agent principal ⇒ never a proposal). Returns how many closed.
  */
@@ -671,55 +660,35 @@ export async function closeSettledDecisionSessions(
   return closed;
 }
 
-export const decisionAskReactor: Reactor = {
-  id: "decision-ask",
-  match: (payload) =>
-    payload.subjectType === "entity" &&
-    (payload.action === "create" ||
-      (payload.action === "update" &&
-        !isDualEmittedStatusUpdate(payload.data)) ||
-      // The decision's OWN status move — not a role's on the same entity.
-      (payload.action === "transition" &&
-        payload.data?.lifecycleProfile === DECISION_PROFILE_SLUG)) &&
-    // Cheap filter when the door named the kind; a door that did not is
-    // checked on the row.
-    (payload.data?.profileSlug === undefined ||
-      payload.data?.profileSlug === DECISION_PROFILE_SLUG),
-  async handler(payload) {
-    try {
-      const decision = await loadDecision(payload.subjectId);
-      if (!decision) return;
-      // Who set its default (the timeout arm, P5): the pod's own fact, read
-      // off this write's `events` row.
-      if (
-        payload.action === "create" ||
-        payload.data?.["changed.defaultOption"] === true
-      ) {
-        await stampDefaultOptionAuthor(decision.id, payload.eventId);
-      }
-      if (decision.properties.decisionStatus === "proposed") {
-        if (entersProposed(payload) && decisionHasAgentAuthor(decision)) {
-          await ensureDecisionAsk(decision, payload.sessionId ?? null);
-        }
-      } else {
-        await resolveDecisionAsks(decision);
-        await closeSettledDecisionSessions(decision);
-      }
-    } catch (err) {
-      logger.error(
-        { err, entityId: payload.subjectId, action: payload.action },
-        "decision-ask reactor FAILED — a proposed decision may not have been asked, or a resolved one may still be asked"
-      );
+/**
+ * What a decision's write or status move owes its question: ask it, retire the
+ * ask, or close the session opened to ask it. Every step reads the row as it
+ * stands and does nothing twice, so the rule's job may run again. Returns
+ * whether anything changed. A failure throws: the job retries.
+ */
+export async function convergeDecisionAsk(
+  t: ReactionTrigger
+): Promise<boolean> {
+  const decision = await loadDecision(t.subjectId);
+  if (!decision) return false;
+  let changed = false;
+  if (decision.properties.decisionStatus === "proposed") {
+    if (entersProposed(t) && decisionHasAgentAuthor(decision)) {
+      const asked = await ensureDecisionAsk(decision, t.sessionId);
+      changed = asked?.created === true;
     }
-  },
-};
-
-let registered = false;
-
-/** Register the reactor. Called once at API boot (`apps/api/src/index.ts`). */
-export function registerDecisionAskReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(decisionAskReactor);
-  logger.info("Registered decision-ask reactor");
+  } else {
+    const retired = await resolveDecisionAsks(decision);
+    const closed = await closeSettledDecisionSessions(decision);
+    changed = retired + closed > 0;
+  }
+  // Who set its default (the timeout arm, P5): the pod's own fact, read off
+  // this write's `events` row, whose id is the fact's.
+  if (
+    isReactionFact(t) &&
+    (t.type === CREATED || t.data["changed.defaultOption"] === true)
+  ) {
+    await stampDefaultOptionAuthor(decision.id, t.transitionId);
+  }
+  return changed;
 }

@@ -147,13 +147,15 @@ import {
   deliveryMismatch,
   dispatchDueOwedEvents,
   dispatchOwed,
-  isObservationFactType,
   oweEvent,
   oweEvents,
   owedEventType,
   uncataloguedFactRefusal,
 } from "../owed-events.js";
-import { OperationalEventTypes } from "../event-types.js";
+import {
+  isObservationFactType,
+  OperationalEventTypes,
+} from "../event-types.js";
 import { OBSERVATION_NAMESPACES } from "@synap-core/types/events";
 import { oweMessageEvent } from "@synap/database";
 

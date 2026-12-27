@@ -1,8 +1,8 @@
 /**
  * A sync-origin emit is still INDEXED and EMBEDDED, still reaches the
  * automation matcher carrying `origin` (the matcher decides which automations
- * skip), and does NOT enqueue outbound webhook delivery or cross-thread
- * notifications.
+ * skip), and does NOT enqueue outbound webhook delivery. (A built-in rule that
+ * skips it says so: `skipsSync`, jobs `reactions.shape.test.ts`.)
  *
  * The reactor set is DERIVED from the live registry: every registered reactor
  * either makes the same match decision with and without `origin: "sync"`, or is
@@ -79,16 +79,14 @@ describe("emitSideEffects — origin: 'sync'", () => {
     expect("origin" in job).toBe(false);
   });
 
-  it("a sync write enqueues no outbound webhook delivery or cross-thread notify; an ordinary update enqueues both", async () => {
+  it("a sync write enqueues no outbound webhook delivery; an ordinary update enqueues one", async () => {
     await emitSideEffects({ ...BASE, action: "update", origin: "sync" });
     expect(queuesSent()).not.toContain("webhook-delivery");
-    expect(queuesSent()).not.toContain("cross-thread-notify");
     expect(queuesSent()).toContain("search-index");
 
     send.mockClear();
     await emitSideEffects({ ...BASE, action: "update" });
     expect(queuesSent()).toContain("webhook-delivery");
-    expect(queuesSent()).toContain("cross-thread-notify");
   });
 
   it("only the reactors named in SKIPS_SYNC_ORIGIN change their match decision because of origin", () => {

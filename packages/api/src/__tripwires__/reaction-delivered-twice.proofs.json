@@ -9,6 +9,11 @@
     "title": "a redelivered move asks no second time, and keeps the answer given meanwhile",
     "delivers": ["handleReactions("]
   },
+  "ask_decision": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "decision: one an agent proposes asks its person once, and stops asking once decided",
+    "delivers": ["handleReactions("]
+  },
   "bind_session": {
     "file": "packages/api/src/services/focus-sessions/__tests__/standing-sessions.pglite.test.ts",
     "title": "finishes, and the built-in rule's effect then opens Pod care",
@@ -37,6 +42,11 @@
   "create_next_occurrence": {
     "file": "packages/api/src/services/reactions/__tests__/create-next-occurrence-effect.pglite.test.ts",
     "title": "a redelivered move makes no second",
+    "delivers": ["handleReactions("]
+  },
+  "follow_outside_fact": {
+    "file": "packages/api/src/services/focus-sessions/__tests__/session-facts.pglite.test.ts",
+    "title": "a merge whose job is delivered again moves its outcome once",
     "delivers": ["handleReactions("]
   },
   "grade_ended_run": {
@@ -144,6 +154,11 @@
     "title": "a redelivered fact tells nobody again",
     "delivers": ["deliver("]
   },
+  "tell_other_rooms": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "rooms: an edit is noted once in each other room that names it; one no room names, or a sync's, queues no job",
+    "delivers": ["handleReactions("]
+  },
   "tell_pod_admins": {
     "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
     "title": "pod-wide proposal: the pod's admin is told once; a space's or a decided one tells nobody",
@@ -157,6 +172,11 @@
   "wake_session_news": {
     "file": "packages/api/src/services/focus-sessions/__tests__/session-end-rules.pglite.test.ts",
     "title": "a redelivery changes nothing",
+    "delivers": ["handleReactions("]
+  },
+  "welcome_import": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "import: a reviewed import is summed up in the person's chat, once, a few seconds later",
     "delivers": ["handleReactions("]
   },
   "write_closing_report": {

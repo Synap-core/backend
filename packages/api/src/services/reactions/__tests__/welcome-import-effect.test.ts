@@ -1,8 +1,7 @@
 /**
- * hydration-summary-post — smoke tests for the pure message generator.
- *
- * We test generateHydrationSummary() directly so there's no DB, no pg-boss,
- * and no realtime involvement. Covers:
+ * The words of the import summary (`welcome-import-effect.ts`), pure. That it
+ * is posted once is proven in `converted-notice-reactors.pglite.test.ts`.
+ * Covers:
  *  - primary payload shape (LinkedIn-heavy import)
  *  - multi-source phrasing
  *  - empty payload fallback
@@ -13,7 +12,7 @@ import { describe, it, expect } from "vitest";
 import {
   generateHydrationSummary,
   type HydrationSummaryData,
-} from "./hydration-summary-post.js";
+} from "../welcome-import-effect.js";
 
 describe("generateHydrationSummary", () => {
   it("produces a warm, specific message for the LinkedIn + Claude sample", () => {

@@ -1,9 +1,11 @@
 /**
  * The built-in rules of one area (`area: "imports"`). Imports: what a
- * decision on an import's proposals does to the import run.
+ * decision on an import's proposals does to the import run, and what a
+ * reviewed import tells the person.
  * Joined into THE list by `BUILT_IN_REACTIONS` (`../../reactions.ts`), in
  * the fixed order (`order`, then `id`).
  */
+import { OperationalEventTypes } from "@synap/events/event-types";
 import type { BuiltInReaction } from "../../reactions.js";
 import { HEARS_EVERY_FACT } from "./hears.js";
 
@@ -54,6 +56,27 @@ export const IMPORTS_REACTIONS: readonly BuiltInReaction<"imports">[] = [
     ...HEARS_EVERY_FACT,
     alwaysOn: {
       why: "Without it a connection you chose to keep in sync asks again at every sync.",
+    },
+    source: "built_in",
+    area: "imports",
+    enabled: true,
+  },
+  {
+    id: "builtin:reviewed-import-is-summed-up",
+    title: "An import you reviewed is summed up in your chat",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.HYDRATION_IMPORTED.type],
+      // The home page renders first, then the message arrives.
+      afterSeconds: 6,
+    },
+    via: { link: "subject" },
+    do: { effect: "welcome_import" },
+    order: 122,
+    // It posts one message and imports nothing, so it cannot loop.
+    ...HEARS_EVERY_FACT,
+    alwaysOn: {
+      why: "Without it an import ends in silence: nobody tells you what came in.",
     },
     source: "built_in",
     area: "imports",

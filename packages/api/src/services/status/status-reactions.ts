@@ -77,8 +77,12 @@ const EFFECT_TARGET: Record<
   create_next_occurrence: null,
   // A date on the people it names; no status.
   note_interaction: null,
+  // A line in the rooms that name it; no status.
+  tell_other_rooms: null,
   // R5c's acts: a question asked, an answer routed. Neither moves a status.
   ask: null,
+  // A question about a decision; the decision's own status is yours to move.
+  ask_decision: null,
   route_answer: null,
   // S4's act: the merged asks' own doors move them.
   settle_merged_asks: null,
@@ -89,6 +93,8 @@ const EFFECT_TARGET: Record<
   close_declined_import_run: null,
   // A connection's standing rule; no status.
   keep_connection_syncing: null,
+  // A message in the person's chat; no status.
+  welcome_import: null,
   // A push, a lift, a telling, a re-check. None moves the
   // subject through its status door.
   push_needs_you: null,
@@ -99,6 +105,8 @@ const EFFECT_TARGET: Record<
   grade_ended_run: null,
   write_closing_report: null,
   recap_session: null,
+  // Work moves through its own door; the fact has no status.
+  follow_outside_fact: null,
   wake_session_news: null,
   run_goal_loop: null,
   // A goal's checks counted again: a grade, no status.
@@ -123,7 +131,11 @@ export function ruleFiresOn(
   // A durable fact (R4) fires on what its type is about
   // (`<subjectType>.<action>.completed`).
   if (isFactWhen(r.when)) {
-    return r.when.type.some((t) => t.split(".")[0] === SUBJECT_TYPE[s.type]);
+    const ofKinds = r.when.where?.profileSlug;
+    return (
+      r.when.type.some((t) => t.split(".")[0] === SUBJECT_TYPE[s.type]) &&
+      (!ofKinds || (!!s.profileSlug && ofKinds.includes(s.profileSlug)))
+    );
   }
   const w = r.when;
   if (w.subjectType !== "*" && w.subjectType !== SUBJECT_TYPE[s.type]) {

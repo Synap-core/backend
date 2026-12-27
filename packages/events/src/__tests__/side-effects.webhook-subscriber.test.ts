@@ -63,7 +63,6 @@ describe("webhook-delivery reactor asks for a subscriber first", () => {
     expect(queuesSent()).not.toContain("webhook-delivery");
     // The other reactors still ran: only the webhook job is skipped.
     expect(queuesSent()).toContain("automation-trigger-match");
-    expect(queuesSent()).toContain("cross-thread-notify");
   });
 
   it("enqueues it, unchanged, when one is", async () => {

@@ -1,8 +1,8 @@
 /**
  * R0 (reactions plan): the automation matcher's reactor lives in its own file
  * (`automation-trigger-match-reactor.ts`) but is REGISTERED by
- * `side-effects.ts` in its old place: 5th of the first-party reactors, after
- * cross-thread notify and before the hydration summary. The fan-out runs the
+ * `side-effects.ts` in its old place: 4th of the first-party reactors, after
+ * webhook delivery and before the document passages. The fan-out runs the
  * reactors in registration order, so the move must not change it.
  *
  * NEGATIVE CONTROL (`negctl/` branch): register the matcher anywhere else, or
@@ -44,14 +44,12 @@ const FIRST_PARTY = [
   "search-index",
   "entity-embedding",
   "webhook-delivery",
-  "cross-thread-notify",
   "automation-trigger-match",
-  "hydration-summary",
   "document-passages",
 ];
 
 describe("the automation matcher's reactor keeps its place in the fan-out", () => {
-  it("is registered once, 5th of the first-party reactors", () => {
+  it("is registered once, 4th of the first-party reactors", () => {
     const ids = getReactors()
       .map((r) => r.id)
       .filter((id) => FIRST_PARTY.includes(id));

@@ -1929,6 +1929,24 @@ export type OperationalEventType =
   (typeof OperationalEventTypes)[keyof typeof OperationalEventTypes]["type"];
 
 /**
+ * The catalogued observation FAMILIES, as prefixes (`dev.`, `ci.`): every
+ * entry whose source is the observation door and whose type ends `.*`.
+ * Derived from the catalog, never listed.
+ */
+const OBSERVATION_FAMILIES: readonly string[] = Object.values(
+  OperationalEventTypes as Record<string, { type: string; source: string }>
+)
+  .filter((e) => e.source.startsWith("observation:") && e.type.endsWith(".*"))
+  .map((e) => e.type.slice(0, -1));
+
+/** Is this type one fact of a catalogued observation family (`dev.pr_merged`)? */
+export function isObservationFactType(type: string): boolean {
+  return OBSERVATION_FAMILIES.some(
+    (prefix) => type.length > prefix.length && type.startsWith(prefix)
+  );
+}
+
+/**
  * The chat producer's types a webhook receives only by LISTING them. They
  * are not catalog facts: `@synap/api`'s `emitChatEvent` sends them to
  * webhooks as `chat.v1` (`utils/chat-realtime-broadcast.ts`). `chat:message`

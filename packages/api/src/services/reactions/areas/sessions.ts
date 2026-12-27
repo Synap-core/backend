@@ -23,6 +23,7 @@ import { wakeSessionNewsReactionEffect } from "../wake-session-news-effect.js";
 import { reachStageStatusReactionEffect } from "../reach-stage-status-effect.js";
 import { tellAutomationBrokenReactionEffect } from "../tell-automation-broken-effect.js";
 import { recapSessionReactionEffect } from "../recap-session-effect.js";
+import { followOutsideFactReactionEffect } from "../../observations/record-observation.js";
 
 export const SESSIONS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   // An agent's hand-over is pushed; what a close, a delivered thing or
@@ -39,6 +40,8 @@ export const SESSIONS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   recapSessionReactionEffect,
   // An automation the pod turned off: the people it works for are told.
   tellAutomationBrokenReactionEffect,
+  // Something ended outside: the work it is about moves, or its person is asked.
+  followOutsideFactReactionEffect,
   // What a session's end owes, in this order: the ended run graded,
   // its closing report written, whoever waits on the news woken, its goal
   // moved on.

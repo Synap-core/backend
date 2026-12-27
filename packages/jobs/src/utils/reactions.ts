@@ -45,6 +45,7 @@ import {
 import { PROPOSAL_STATUS_DECLARATION } from "@synap-core/types/units";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 import {
+  isObservationFactType,
   OperationalEventTypes,
   type EventDefinition,
 } from "@synap/events/event-types";
@@ -115,7 +116,10 @@ export interface ReactionMoveWhen {
  */
 export interface ReactionFactWhen {
   on: "fact";
-  /** The catalog types it listens to (`proposal.created.completed`). */
+  /**
+   * The catalog types it listens to (`proposal.created.completed`). A family of
+   * outside facts (`dev.*`) hears every type under it.
+   */
   type: readonly string[];
   /**
    * Equality on the fact's TOP-LEVEL `data` keys: every key named must hold
@@ -125,6 +129,30 @@ export interface ReactionFactWhen {
    * ({@link factReactionMatches}), so a fact that misses it queues nothing.
    */
   where?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * The rule runs this many seconds after the fact, not at once. The fact's
+   * ONE job waits, so every rule that hears it waits as long: only for a type
+   * no other built-in hears (the shape test checks it).
+   */
+  afterSeconds?: number;
+  /**
+   * Not a sync's bulk mirror (`origin: "sync"`, `SideEffectPayload.origin`): a
+   * first sync of 200 contacts is no news about any of them.
+   */
+  skipsSync?: true;
+  /**
+   * A condition the fact does not carry, read by the reactor BEFORE it queues
+   * the job: one indexed probe, for a type too frequent to queue a job each
+   * time (every edit). The effect reads it again, since another rule may have
+   * queued the job.
+   */
+  onlyIf?: "named_in_a_room";
+  /**
+   * Outside facts only: the ones their writer marked as something the pod acts
+   * on (`OwedEventPayload.podActs`). A family holds many more, which only the
+   * person's automations hear.
+   */
+  podActs?: true;
 }
 
 /** WHEN: a move (the default) or a durable fact (R4). */
@@ -156,6 +184,22 @@ export interface ReactionFact {
   /** When it happened (the events row's timestamp, when it was owed). */
   occurredAt: string;
   cause?: TransitionCause;
+  /** A sync's bulk mirror, or a merge's moved role (`SideEffectPayload.origin`). */
+  origin?: "sync" | "merge";
+  /**
+   * It came from a source the pod does not trust (a shared secret, no key and
+   * no agent). Read off its outbox row by the job, never off its data. No rule
+   * may act on it: {@link decideDispatch} proposes every write it plans
+   * (decision bc17d17f).
+   */
+  unverified?: true;
+  /** The pod itself acts on it (`OwedEventPayload.podActs`). */
+  podActs?: true;
+  /** An outside fact: the grant of the key that posted it, and its own key. */
+  outside?: {
+    grant: { scopes: unknown[]; clientId: string | null } | null;
+    factKey: string | null;
+  };
   data: Record<string, unknown>;
 }
 
@@ -180,9 +224,19 @@ const REACTABLE_FACT_TYPES: ReadonlySet<string> = new Set(
     .map((e) => e.type)
 );
 
-/** May a rule listen to this fact type (R4)? Pure. */
+/** May a rule listen to this fact type (R4)? An outside fact, by its family. Pure. */
 export function isReactableFactType(type: string): boolean {
-  return REACTABLE_FACT_TYPES.has(type);
+  return REACTABLE_FACT_TYPES.has(type) || isObservationFactType(type);
+}
+
+/** Does this listed type, or family (`dev.*`), name the fact's type? Pure. */
+function namesFactType(listed: string, type: string): boolean {
+  return (
+    listed === type ||
+    (listed.endsWith(".*") &&
+      isObservationFactType(type) &&
+      type.startsWith(listed.slice(0, -1)))
+  );
 }
 
 /** Is this trigger a durable fact? Pure. */
@@ -293,6 +347,11 @@ export type ReactionDo =
    * made, or an outreach was sent or answered. An act: no status moves.
    */
   | { effect: "note_interaction" }
+  /**
+   * The other rooms that name the edited thing or document are told it changed,
+   * each once (api `tell-other-rooms-effect.ts`). An act: a line in each room.
+   */
+  | { effect: "tell_other_rooms" }
   // ── The questions (R5c): one registry keyed on the question KIND (api
   // `answer-router.ts`) asks and routes. Both are acts: each moves nothing
   // itself, the question kind's own doors do.
@@ -302,6 +361,11 @@ export type ReactionDo =
    * there is anything to ask now, and asks through its own ask door.
    */
   | { effect: "ask"; question: string }
+  /**
+   * A decision an agent proposed asks its person once, over its alternatives; a
+   * decided one stops asking (api `ask-decision-effect.ts`). An act.
+   */
+  | { effect: "ask_decision" }
   /**
    * The person answered a question (a `slot_answered` fact): the answer
    * goes to the code of its question KIND (`routeAnswer`), which acts on it
@@ -346,6 +410,12 @@ export type ReactionDo =
    * `keep-connection-syncing-effect.ts`). An act: it earns one standing rule.
    */
   | { effect: "keep_connection_syncing" }
+  /**
+   * The assistant sums up, in the person's own chat, what an import they
+   * reviewed brought in (api `welcome-import-effect.ts`). An act: one message,
+   * its id derived from the fact.
+   */
+  | { effect: "welcome_import" }
   // ── Notices and access: a push, a lift, a telling, a re-check. All ACTS.
   /** Push the hand-over an agent owed the person (`needs_you_raised` fact). */
   | { effect: "push_needs_you" }
@@ -368,6 +438,14 @@ export type ReactionDo =
   | { effect: "write_closing_report" }
   /** Queue the ONE recap of a session whose event is over (queue `session-recap`). */
   | { effect: "recap_session" }
+  /**
+   * Something happened outside (a build ended, a change landed): the work it is
+   * about is met, withdrawn or checked again; a fact from a source the pod does
+   * not trust asks its person instead (api `record-observation.ts`). An act:
+   * what it moves goes through that thing's own door, inside the grant of the
+   * key that posted the fact.
+   */
+  | { effect: "follow_outside_fact" }
   /** Bind the wake Waits a run's end or a close owes (`createWait`). */
   | { effect: "wake_session_news" }
   /**
@@ -610,6 +688,15 @@ export function someDeclaredRuleHears(subjectType: string): boolean {
   return types.has(subjectType) || types.has("*");
 }
 
+/** The WHENs of the built-in rules that hear this fact, `where` included. Pure. */
+export function builtInFactWhens(
+  f: Parameters<typeof factReactionMatches>[1]
+): ReactionFactWhen[] {
+  return BUILT_IN_REACTIONS.filter((r) => factReactionMatches(r, f)).flatMap(
+    (r) => (isFactWhen(r.when) ? [r.when] : [])
+  );
+}
+
 /**
  * Does some rule listen to this fact (R4)? THE reactor's queue gate: a
  * built-in rule is matched whole (its WHEN is static, `where` included), a
@@ -620,9 +707,13 @@ export function someRuleHearsFact(
 ): boolean {
   return (
     isReactableFactType(f.type) &&
-    (BUILT_IN_REACTIONS.some((r) => factReactionMatches(r, f)) ||
-      sources.some((s) => s.factTypes?.includes(f.type)))
+    (builtInFactWhens(f).length > 0 || someDeclaredRuleHearsFact(f.type))
   );
+}
+
+/** Does some DECLARED rule listen to this fact type? */
+export function someDeclaredRuleHearsFact(type: string): boolean {
+  return sources.some((s) => s.factTypes?.includes(type));
 }
 
 /**
@@ -702,9 +793,14 @@ export function reactionMatches(
 /** Does this rule listen to this durable fact (R4)? Pure. */
 export function factReactionMatches(
   r: Pick<ReactionDeclaration, "when">,
-  f: Pick<ReactionFact, "type"> & { data?: ReactionFact["data"] }
+  f: Pick<ReactionFact, "type" | "origin" | "podActs"> & {
+    data?: ReactionFact["data"];
+  }
 ): boolean {
-  if (!isFactWhen(r.when) || !r.when.type.includes(f.type)) return false;
+  if (!isFactWhen(r.when)) return false;
+  if (!r.when.type.some((t) => namesFactType(t, f.type))) return false;
+  if (r.when.skipsSync && f.origin === "sync") return false;
+  if (r.when.podActs && f.podActs !== true) return false;
   return Object.entries(r.when.where ?? {}).every(([key, values]) => {
     const v = f.data?.[key];
     return typeof v === "string" && values.includes(v);
@@ -716,7 +812,7 @@ export function factReactionMatches(
 /**
  * What an ACT may target: anything a status door moves, and the rows an act
  * reaches through their own doors without moving a status (an access
- * request's block lifted, a document or an automation told, a link read). A MOVE targets only the former.
+ * request's block lifted, a document or an automation told, a link read, an import summed up). A MOVE targets only the former.
  */
 export type ReactionActTargetType =
   | TransitionSubjectType
@@ -724,7 +820,11 @@ export type ReactionActTargetType =
   | "document"
   | "automation"
   | "automation_run"
-  | "relation";
+  | "relation"
+  /** A reviewed import: it has no row of its own. */
+  | "hydration"
+  /** Something reported from outside: the act moves the work it is about. */
+  | "observation";
 
 /** One write a reaction's effect would make, read BEFORE anything is written. */
 export type PlannedWrite = PlannedMove | PlannedAct;
@@ -798,7 +898,10 @@ export type ReactionSkipCode =
 export interface DecidedWrite {
   reaction: ReactionDeclaration;
   write: PlannedWrite;
-  /** `propose`: a move into done or lost from a rule that did not opt out. */
+  /**
+   * `propose`: a move into done or lost from a rule that did not opt out, or
+   * ANY write a fact from an unverified source asks for.
+   */
   mode: "apply" | "propose";
   cause: TransitionCause;
 }
@@ -827,13 +930,20 @@ export type ReactionLogCode = ReactionSkipCode | "applied" | "proposed";
 export function reactionReason(
   code: ReactionSkipCode | "proposed",
   name: string | null,
-  extra: { others?: readonly string[] } = {}
+  extra: {
+    others?: readonly string[];
+    /** What fired the rule came from a source the pod does not trust. */
+    unverified?: boolean;
+  } = {}
 ): string {
   const it = name ? `\u201c${name}\u201d` : "it";
   const kept = `Left ${it} as it was`;
   const others = (extra.others ?? []).map((t) => `\u201c${t}\u201d`);
   switch (code) {
     case "proposed":
+      if (extra.unverified) {
+        return `Asked you about ${it} first: what reported it is not verified.`;
+      }
       return `Asked you before closing ${it}: closing it is your call.`;
     case "paused":
       return `${kept}: this automation is paused.`;
@@ -848,6 +958,9 @@ export function reactionReason(
     case "moved_meanwhile":
       return `${kept}: it changed since, and that change wins.`;
     case "needs_proposal":
+      if (extra.unverified) {
+        return `${kept}: what reported it is not verified, and this automation cannot ask you about it yet.`;
+      }
       return `${kept}: closing it needs your approval, and this automation cannot ask for it yet.`;
     case "effect_unavailable":
       return "Did not run this time: this automation is not available right now.";
@@ -947,7 +1060,9 @@ export interface SkippedRun<C> {
  * The gates, in order, are one list:
  *   reactions   paused → not chained → chain depth (unless `underChainGuard:
  *               false`) → conflict / same write
- *               → done or lost is proposed (D3);
+ *               → done or lost is proposed (D3), and so is every write of a
+ *               fact from an unverified source, whatever the rule or its
+ *               effect says (decision bc17d17f);
  *   automations chain depth → self-cycle → trigger match.
  * The chain depth is the same gate for both ({@link chainAllowsNextLink}),
  * read off the same cause record. What is NOT here are facts about the run
@@ -965,7 +1080,7 @@ export function decideDispatch<
 >(input: {
   cause: TransitionCause | null;
   reactions?: {
-    source: Pick<AnyTransitionPayload, "transitionId" | "cause">;
+    source: FiredBy;
     planned: ReadonlyArray<{
       reaction: ReactionDeclaration;
       writes: readonly PlannedWrite[];
@@ -1014,6 +1129,10 @@ export function decideDispatch<
   };
 }
 
+/** What fired the rules, as the guards read it. */
+type FiredBy = Pick<AnyTransitionPayload, "transitionId" | "cause"> &
+  Pick<ReactionFact, "unverified">;
+
 const targetKey = (w: PlannedWrite) =>
   `${w.target.subjectType}:${w.target.subjectId}`;
 
@@ -1050,7 +1169,7 @@ export function decideReactionWrites(
  * move being rewritten. The move's `transitionId` still names the link.
  */
 function decideReactions(input: {
-  source: Pick<AnyTransitionPayload, "transitionId" | "cause">;
+  source: FiredBy;
   cause: TransitionCause | null;
   planned: ReadonlyArray<{
     reaction: ReactionDeclaration;
@@ -1175,10 +1294,14 @@ function decideReactions(input: {
       first!.write.kind !== "act" &&
       (first!.write.toCategory === "done" ||
         first!.write.toCategory === "lost");
+    // The ONE place a write is allowed to act: an unverified source's never is.
     decided.push({
       ...first!,
       mode:
-        terminal && first!.reaction.terminal !== "apply" ? "propose" : "apply",
+        input.source.unverified ||
+        (terminal && first!.reaction.terminal !== "apply")
+          ? "propose"
+          : "apply",
     });
   }
   return { decided, skipped };

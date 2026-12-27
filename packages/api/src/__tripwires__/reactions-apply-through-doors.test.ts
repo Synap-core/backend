@@ -97,6 +97,8 @@ const DOORS = [
   // to the kind that asked it (`routeAnswer`), whose own doors act on it.
   "askQuestion",
   "routeAnswer",
+  // A decision's question: the slot, session and close doors.
+  "convergeDecisionAsk",
   // S4's act: the asks merged into one that ended, through the answer doors
   // (`answerSessionSlot`, `attestSessionSlot`) and the slot door.
   "settleMergedAsks",
@@ -112,6 +114,8 @@ const DOORS = [
   "closeDeclinedImportRun",
   // A connection kept in sync: the mint of its one standing rule.
   "applyConnectionSyncApprovalForProposal",
+  // A room told: THE channel message writer, its row id derived from the fact.
+  "insertChannelMessage",
   // ── The notice and access acts ──
   // The needs-you push: the producer, then THE notification door.
   "pushNeedsYouRaised",
@@ -129,6 +133,8 @@ const DOORS = [
   "enqueueGoalCount",
   // A session's recap: a pg-boss job send too.
   "enqueueSessionRecap",
+  // An outside fact: the sweep, through the outcome doors.
+  "runDevLoopObservation",
   // Wake whoever waits on a session's news: the Waits door (`createWait`).
   "bindSessionNewsWakes",
   // The closing report: the session document's section door.

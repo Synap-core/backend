@@ -108,8 +108,9 @@ export interface SideEffectPayload {
    * A 200-contact first sync must not fan out 200 of anything. Consumers:
    *   - the automation-trigger matcher skips event automations unless the
    *     automation opted in (`triggerConfig.includeSyncOrigin === true`);
-   *   - outbound webhook delivery and cross-thread notifications skip it
-   *     (`SKIPS_SYNC_ORIGIN`). A webhook subscription has no opt-in field.
+   *   - outbound webhook delivery skips it (`SKIPS_SYNC_ORIGIN`): a webhook
+   *     subscription has no opt-in field;
+   *   - a built-in rule skips it when it says so (`skipsSync`).
    * Search index and embedding ignore it, so mirrored records stay searchable.
    * Pinned by `__tests__/side-effects.sync-origin.test.ts`.
    *
@@ -154,6 +155,8 @@ export interface SideEffectPayload {
     trust?: string;
     /** The fact's key, when it has one: the trigger hop's fingerprint. */
     factKey?: string;
+    /** The pod itself acts on it (`OwedEventPayload.podActs`). */
+    podActs?: true;
     /**
      * When the fact says it happened (its row's time: the producer's
      * `occurredAt`, else when it was owed). What a recording of the same fact
@@ -246,10 +249,7 @@ const entityEmbeddingReactor: Reactor = {
 };
 
 /** Reactors that do not react to a sync-origin (bulk mirror) write. */
-export const SKIPS_SYNC_ORIGIN = [
-  "webhook-delivery",
-  "cross-thread-notify",
-] as const;
+export const SKIPS_SYNC_ORIGIN = ["webhook-delivery"] as const;
 
 // 3. Webhook delivery (every emit except a sync-origin write), only while the
 // pod has an active outbound subscription (finding 00156f49: 24k jobs a day
@@ -274,54 +274,11 @@ const webhookDeliveryReactor: Reactor = {
   },
 };
 
-// 4. Cross-thread notifications (for entity/document updates, not sync writes)
-const crossThreadNotifyReactor: Reactor = {
-  id: "cross-thread-notify",
-  match: (payload) =>
-    (payload.subjectType === "entity" || payload.subjectType === "document") &&
-    payload.action === "update" &&
-    payload.origin !== "sync",
-  async handler(payload, { boss }) {
-    await boss.send("cross-thread-notify", {
-      subjectType: payload.subjectType,
-      subjectId: payload.subjectId,
-      userId: payload.userId,
-      workspaceId: payload.workspaceId,
-    });
-  },
-};
-
-// 5. Automation trigger matching — THE trigger hop (load-bearing, byte-identical).
+// 4. Automation trigger matching — THE trigger hop (load-bearing, byte-identical).
 // Its own file (`automation-trigger-match-reactor.ts`, reactions plan R0);
 // registered HERE, in its place in the order below.
 
-// 6. Hydration summary — proactive welcome message after import review.
-// Fired from capture.executeWithSchema once the import pipeline completes.
-// The worker resolves the personal channel + inserts a single AI greeting
-// summarizing what was just imported. Fire-and-forget, no retries.
-const hydrationSummaryReactor: Reactor = {
-  id: "hydration-summary",
-  match: (payload) =>
-    payload.subjectType === "hydration" && payload.action === "imported",
-  async handler(payload, { boss }) {
-    await boss.send(
-      "hydration-summary-post",
-      {
-        userId: payload.userId,
-        workspaceId: payload.workspaceId ?? null,
-        data: payload.data ?? {},
-      },
-      {
-        // Delay so the user sees /home render before the message pops.
-        startAfter: new Date(Date.now() + 6_000),
-        // Welcome message is best-effort — do not retry on failure.
-        retryLimit: 0,
-      }
-    );
-  },
-};
-
-// 7. Document passages (recall plan A-W2): a document's create or update
+// 5. Document passages (recall plan A-W2): a document's create or update
 // rebuilds its recall passages, once the burst of saves is over. Skipped
 // where vector search is off, like the entity embedding.
 const documentPassagesReactor: Reactor = {
@@ -376,9 +333,7 @@ export async function enqueuePagePreview(
 registerReactor(searchIndexReactor);
 registerReactor(entityEmbeddingReactor);
 registerReactor(webhookDeliveryReactor);
-registerReactor(crossThreadNotifyReactor);
 registerReactor(automationTriggerMatchReactor);
-registerReactor(hydrationSummaryReactor);
 registerReactor(documentPassagesReactor);
 
 // ============================================================================
