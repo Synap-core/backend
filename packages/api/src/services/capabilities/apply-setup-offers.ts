@@ -124,14 +124,16 @@ export async function applySetupOffers(
     }
     try {
       const out =
-        offer.kind === "automation"
-          ? await doors.activateAutomation(offer.id!)
-          : offer.kind === "playbook"
-            ? await doors.activatePlaybook(offer.id!)
-            : await doors.installPackage({
-                kind: offer.catalogKind ?? "automation",
-                slug: offer.slug!,
-              });
+        // By LEVEL first: a catalog automation has kind "automation" too, but
+        // no row id to switch on: it is installed.
+        offer.level === "installable"
+          ? await doors.installPackage({
+              kind: offer.catalogKind ?? "automation",
+              slug: offer.slug!,
+            })
+          : offer.kind === "automation"
+            ? await doors.activateAutomation(offer.id!)
+            : await doors.activatePlaybook(offer.id!);
       const proposed = out.status === "proposed";
       results.push({
         ...base,
