@@ -1218,7 +1218,6 @@ export const systemRouter = router({
         mode: input.mode,
         resetCount: results.length,
         failedCount: failures.length,
-        skippedAboveCount: above.size,
         results,
         failures,
       };
