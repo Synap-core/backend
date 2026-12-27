@@ -43297,6 +43297,9 @@ export interface GoalNamingPlaybook {
 	name: string;
 	projectId: string;
 	projectName: string;
+	/** The project's own look, for its mark beside the name. */
+	projectColorSlot: number | null;
+	projectIcon: string | null;
 	/** Its open checks that name the playbook. */
 	criterionKeys: string[];
 }

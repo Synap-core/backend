@@ -47,12 +47,14 @@ import { en, fr } from "./copy";
 import {
   agentGroups,
   itemCount,
+  approvableFirst,
   keepAllOf,
   oldestAt,
   packageGroups,
   projectGroups,
   sessionGroups,
   sweepAllOf,
+  whereOf,
   type ProjectGroup,
   type RowGroup,
   type ReviewRow,
@@ -212,7 +214,9 @@ export function KeepAllButton({
       {label
         ? label(n)
         : keep.left > 0
-          ? `${verb} ${n} of these`
+          ? confirmScope
+            ? `${verb} ${n}`
+            : `${verb} ${n} of these`
           : n === 1
             ? verb
             : `${verb} all ${n}`}
@@ -413,7 +417,7 @@ function Gallery({
               </p>
               <p className="truncate text-[12px] text-foreground/65">
                 {[
-                  row.sessionTitle ?? row.where,
+                  row.sessionTitle ?? whereOf(row),
                   row.count > 1 ? `${row.count} grouped` : null,
                 ]
                   .filter(Boolean)
@@ -675,7 +679,9 @@ function BlockSection({
       }
     >
       <CappedRows
-        rows={group.rows}
+        // The rows its button takes come first, so what can be approved is
+        // seen before the questions, and the button stands over them.
+        rows={confirmScope ? approvableFirst(group.rows) : group.rows}
         render={(r) => actions.renderRow(r, { showPackage: true })}
       />
     </SectionCard>
@@ -707,7 +713,7 @@ export function ApproveEverything({
         rows={rows}
         actions={actions}
         confirmScope={{ kind: "all" }}
-        label={() => t("sweep.everything")}
+        label={(n) => t("sweep.everythingN", { n })}
       />
     </div>
   );

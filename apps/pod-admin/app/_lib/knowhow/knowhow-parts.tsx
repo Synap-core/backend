@@ -4,8 +4,7 @@
  * Know-how's shared parts: ONE look per object on every Know-how screen
  * (founder, 10 Dec 2026, "one object, one look"). A skill, a rule and a
  * personality are each drawn by one row here, on the home, on their list and
- * wherever another Know-how page names them; a section is a capped card with
- * "Show all N" (`rules/ui-composition` §4).
+ * wherever another Know-how page names them.
  *
  * How an object is delivered is ONE mark, `DeliveryMeter`: three bars, its
  * word in the tooltip and for a screen reader.
@@ -27,7 +26,6 @@ import { formatDate } from "../../../lib/format";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { HolderStack, type StackHolder } from "../access/holder-stack";
 import { kindIcon } from "../object/kind-icon";
-import { ListCard } from "../../(admin)/components/list-page";
 import { ResourceRow } from "../../(admin)/components/resource-row";
 import type { StatusKind } from "../../(admin)/components/status-pill";
 import { KNOWHOW_CATALOGS } from "./copy";
@@ -35,7 +33,6 @@ import { RenewRuleButton } from "./renew-rule";
 import {
   whereLabel,
   type Delivery,
-  type KnowhowSkillRow,
   type KnowhowSpaceLike,
   type PersonalityLike,
 } from "./knowhow-model";
@@ -45,9 +42,6 @@ import { isMust, ruleDaysLeft, ruleMarkOf, type RuleRow } from "./rules-model";
 export const SkillIcon = kindIcon("instruction_skill");
 export const RuleIcon = kindIcon("rule");
 export const PersonalityIcon = kindIcon("personality");
-
-/** How many rows a section of the home shows before "Show all". */
-export const HOME_CAP = 4;
 
 /** A Where key in this reader's words, from the spaces they can see. */
 export function useWhereLabel(
@@ -196,7 +190,9 @@ export function SkillLine({
   marks,
   actions,
 }: RowExtras & {
-  row: Pick<KnowhowSkillRow, "id" | "name"> & {
+  row: {
+    id: string;
+    name: string;
     /** Null: not said here (the group says it, or it does not reach). */
     delivery: Delivery | null;
     /** The "when" line, verbatim. */
@@ -480,70 +476,5 @@ export function KnowhowEmpty({
       <span>{hint}</span>
       {action}
     </span>
-  );
-}
-
-/**
- * A capped section of the home: its title and count, the first rows, and
- * "Show all N" to its own page when there are more. A failed read says so
- * with Retry (never a count); an empty one says what fills it.
- */
-export function KnowhowSection({
-  title,
-  total,
-  partial = false,
-  allHref,
-  loading,
-  isError,
-  onRetry,
-  errorMessage,
-  empty,
-  rowCount,
-  children,
-}: {
-  title: string;
-  /** How many in all; null while unknown (loading, failed). */
-  total: number | null;
-  /** The read stopped at its cap: the total is a floor ("500+"). */
-  partial?: boolean;
-  allHref: string;
-  loading: boolean;
-  isError: boolean;
-  onRetry: () => void;
-  errorMessage: string;
-  empty: ReactNode;
-  rowCount: number;
-  children: ReactNode;
-}) {
-  const t = useT(KNOWHOW_CATALOGS);
-  const more = total !== null && (partial || total > rowCount);
-  return (
-    <ListCard
-      title={title}
-      count={loading || isError || partial ? null : total}
-      loading={loading}
-      isError={isError}
-      onRetry={onRetry}
-      errorMessage={errorMessage}
-      rowCount={rowCount}
-      emptyMessage={empty}
-      skeletonRows={3}
-      actions={
-        more ? (
-          <Button
-            as={Link}
-            href={allHref}
-            size="sm"
-            variant="light"
-            radius="md"
-            className="text-primary"
-          >
-            {t("showAll", { n: partial ? `${total}+` : total })}
-          </Button>
-        ) : undefined
-      }
-    >
-      <div className="-mx-2 divide-y divide-foreground/[0.05]">{children}</div>
-    </ListCard>
   );
 }
