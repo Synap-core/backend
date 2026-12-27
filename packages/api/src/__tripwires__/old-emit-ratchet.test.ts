@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { join } from "path";
 import { fileURLToPath } from "url";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
+import { OperationalEventTypes } from "@synap/events/event-types";
 import {
   aboveCeiling,
   belowCeiling,
@@ -25,15 +26,19 @@ import {
  * delivered exactly once from `event_outbox` (events `owed-events.ts`). The
  * older forms, and every alias that reaches them, still run where nobody
  * has moved them yet (the same doors `emitted-types-catalogued` reads):
- *   - `emitSideEffects(` (fire-and-forget fan-out) and its aliases
- *     `recordDomainMutation(` (logEvent + emitSideEffects,
- *     `domain-mutation.ts`) and `fanOutSideEffects(` (a fan-out by hand);
- *   - `logEvent(` (an events row written beside the write) and its wrappers
- *     in `lib/event-helpers.ts` (`EntityEvents.created(`, `ViewEvents.…(`);
+ *   - `emitSideEffects(` (fire-and-forget fan-out) and `fanOutSideEffects(` (a
+ *     fan-out by hand);
+ *   - `recordDomainMutation(`, `logEvent(` and the `EntityEvents.created(`
+ *     wrappers: deleted from the api, still counted so none comes back;
  *   - an events row appended or inserted with no fan-out guarantee:
  *     `<…event…>.append(` (`eventRepository`, `sharedEventRepository`,
  *     `new EventRepository(sql)`, …),
  *     `.insert(events)`, `createSynapEvent(`.
+ * THE LOG-ONLY DOOR (`recordLogOnly`, events `log-only.ts`) is not one of them:
+ * it writes a record nobody reacts to and refuses, by its type and at run time,
+ * any type somebody hears. Its own insert is skipped by name (`LOG_ONLY_DOOR`,
+ * one definition in the repo, a case below). A call that names a type the
+ * catalog fans out IS counted: it would silence that type's listeners.
  * New features must not add one. This test counts them per file in non-test
  * source (every `.ts` under `apps/` and `packages/`, tests, fixtures and
  * tripwires skipped, comments stripped, a function's own definition skipped).
@@ -83,6 +88,28 @@ const FORMS: ReadonlyArray<[string, RegExp]> = [
   ["createSynapEvent", /\bcreateSynapEvent\s*\(/g],
 ];
 
+/** The one definition whose own insert is not an old-style emit. */
+const LOG_ONLY_DOOR = /\bexport async function recordLogOnly\b/;
+
+/** The types somebody hears: the log-only door must never be handed one. */
+const HEARD: ReadonlySet<string> = new Set(
+  Object.values(
+    OperationalEventTypes as Record<string, { type: string; reach: string }>
+  )
+    .filter((e) => e.reach === "fan-out")
+    .map((e) => e.type)
+);
+
+/** `recordLogOnly(…, { type: "<a heard type>", … })` calls in one source. */
+function heardTypesLoggedOnly(code: string): number {
+  let n = 0;
+  for (const m of code.matchAll(
+    /\brecordLogOnly\s*\([^;]*?\btype:\s*["'`]([A-Za-z_.]+)["'`]/g
+  ))
+    if (HEARD.has(m[1]!)) n++;
+  return n;
+}
+
 const SKIP_DIRS = new Set([
   "node_modules",
   "dist",
@@ -97,7 +124,10 @@ const SKIP_DIRS = new Set([
 /** Each form's call sites in one stripped source (a definition is not one). */
 function countForms(code: string): Record<string, number> {
   const out: Record<string, number> = {};
+  const misused = heardTypesLoggedOnly(code);
+  if (misused > 0) out.recordLogOnlyHeard = misused;
   for (const [name, re] of FORMS) {
+    if (name === "insert(events)" && LOG_ONLY_DOOR.test(code)) continue;
     let n = 0;
     for (const m of code.matchAll(re)) {
       const before = code.slice(Math.max(0, m.index! - 40), m.index!);
@@ -144,6 +174,7 @@ const PREFILTER = [
   "append",
   ".insert",
   "createSynapEvent",
+  "recordLogOnly",
 ];
 
 const matcher: Matcher = { scannedPath, countForms, prefilter: PREFILTER };
@@ -215,6 +246,47 @@ describe("old-style emits only go down (owe the fact instead)", () => {
         line
       ).toBe(true);
     }
+  });
+
+  it("the log-only door is no old-style emit, unless it is handed a type somebody hears (non-vacuous)", () => {
+    expect(HEARD.size).toBeGreaterThan(50);
+    const call = (type: string) =>
+      `await recordLogOnly(db, { subjectType: "x", type: "${type}" });`;
+    expect(countForms(call("file.sent"))).toEqual({});
+    expect(countForms(call("entity.create.completed"))).toEqual({
+      recordLogOnlyHeard: 1,
+    });
+    // Its own insert is skipped; the same insert anywhere else is counted.
+    const insert = "await on.insert(events).values(row);";
+    expect(
+      countForms(`export async function recordLogOnly(on, r) { ${insert} }`)
+    ).toEqual({});
+    expect(countForms(insert)).toEqual({ "insert(events)": 1 });
+    // One definition, or a second file could hide its inserts behind the name.
+    const definitions = git([
+      "grep",
+      "-lE",
+      "export async function recordLogOnly",
+      "--",
+      "packages",
+      "apps",
+    ])
+      .toString("utf8")
+      .split("\n")
+      .filter(scannedPath);
+    expect(definitions).toEqual(["packages/events/src/log-only.ts"]);
+  });
+
+  it("the api holds none but the attach announcement's two and `auditLog`'s own append", () => {
+    // `FacetRepository.attach` (@synap/database) hands its announcer no
+    // transaction to owe in: once it does, its line goes.
+    const left = [...found.counts.entries()]
+      .filter(([file]) => file.startsWith("packages/api/src/"))
+      .sort(([a], [b]) => a.localeCompare(b));
+    expect(left).toEqual([
+      ["packages/api/src/routers/entities/helpers.ts", { emitSideEffects: 2 }],
+      ["packages/api/src/utils/audit-log.ts", { "event.append": 1 }],
+    ]);
   });
 
   it("the git scan reads what the disk scan reads (non-vacuous)", () => {

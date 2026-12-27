@@ -95,9 +95,6 @@ vi.mock("./chat-realtime-broadcast.js", () => ({
 vi.mock("./audit-log.js", () => ({
   auditLog: vi.fn(async () => null),
 }));
-vi.mock("./domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => undefined),
-}));
 vi.mock("./split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));

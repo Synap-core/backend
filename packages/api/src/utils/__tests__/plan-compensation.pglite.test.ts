@@ -42,10 +42,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   });
   return mocked;
 });
-vi.mock("../domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async () => null),
-}));
 vi.mock("../property-relation-sync.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   syncRelationToPropertyOnDelete: vi.fn(async () => undefined),
@@ -66,7 +62,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logEvent: vi.fn(async () => undefined),
+  logRequested: vi.fn(async () => undefined),
 }));
 vi.mock("../domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

@@ -322,7 +322,7 @@
     "src/__tripwires__/synap-account-key-origin.test.ts",
     "src/__tripwires__/synap-app-ids-reserved.tripwire.test.ts",
     "src/__tripwires__/synap-core-risky-verbs-reenter-a-governed-door.test.ts",
-    "src/__tripwires__/sync-origin-reaches-domain-mutation.test.ts",
+    "src/__tripwires__/sync-origin-reaches-owed-facts.test.ts",
     "src/__tripwires__/sync-status-caller-scoping.test.ts",
     "src/__tripwires__/template-apply-layer-utils-one-module.test.ts",
     "src/__tripwires__/template-apply-one-finisher.test.ts",
@@ -412,7 +412,6 @@
   "isolated": {
     "src/__tripwires__/box-skill-one-door.test.ts": "failed with isolate:false (2026-12-19); inferred cause: database state carried over from a file run before it in the same worker ('Failed query')",
     "src/__tripwires__/connectors-must-emit.test.ts": "failed with isolate:false (2026-12-19); inferred cause: module state (vi.mock, a module-level scan or cache) carried over from another file",
-    "src/__tripwires__/domain-mutation-one-door.test.ts": "failed with isolate:false (2026-12-19); inferred cause: module state (vi.mock, a module-level scan or cache) carried over from another file",
     "src/__tripwires__/guest-containment-every-mutation.test.ts": "failed with isolate:false (2026-12-19); inferred cause: module state (vi.mock, a module-level scan or cache) carried over from another file",
     "src/__tripwires__/guest-containment-hub-routes.test.ts": "failed with isolate:false (2026-12-19); inferred cause: module state (vi.mock, a module-level scan or cache) carried over from another file",
     "src/__tripwires__/guest-containment-session-doors.test.ts": "failed with isolate:false (2026-12-19); inferred cause: module state (vi.mock, a module-level scan or cache) carried over from another file",

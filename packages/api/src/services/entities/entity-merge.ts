@@ -5,8 +5,8 @@
  * `mergeEntities` / `unmergeEntities` (`@synap/database`) are the data-plane
  * door and leave search, vectors, realtime and automations to their caller;
  * this module is that caller's half: the invertibility stamp and full
- * pre-merge snapshots `unmergeEntities` needs, and the side effects of a
- * merge and of its undo. Both always run as the DATA OWNER (the door asserts
+ * pre-merge snapshots `unmergeEntities` needs, and the facts of a merge and
+ * of its undo, owed in the same transaction as their write. Both always run as the DATA OWNER (the door asserts
  * `entity.userId === userId`), never as the reviewer.
  */
 
@@ -19,7 +19,8 @@ import {
   unmergeEntities,
   type MergeMaterializedStamp,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { commitEntityWrite } from "./entity-fact.js";
 
 /** The projection fields `unmergeEntities` restores, as stored for undo. */
 export interface EntityMergeSnapshot {
@@ -62,24 +63,72 @@ function snapshotOf(s: EntityMergeSnapshot): EntityMergeSnapshot {
 
 /**
  * Merge `loserId` into `winnerId` as `ownerUserId` and return what an undo
- * needs. Throws the door's error unchanged. Emits nothing: call
- * {@link emitEntityMergeEffects} once the caller has recorded the merge.
+ * needs. The winner's update and the loser's delete are owed in the merge's
+ * transaction and delivered once it committed. Throws the door's error
+ * unchanged (nothing is merged, nothing owed).
  */
 export async function applyEntityMerge(input: {
   winnerId: string;
   loserId: string;
   ownerUserId: string;
+  /** The space the facts name, when it is not the pair's own. */
+  factWorkspaceId?: string | null;
 }): Promise<AppliedEntityMerge> {
   const [kind] = await db
     .select({ slug: profiles.slug, workspaceId: entities.workspaceId })
     .from(entities)
     .leftJoin(profiles, eq(profiles.id, entities.profileId))
     .where(eq(entities.id, input.winnerId));
-  const result = await mergeEntities(db, {
-    winnerId: input.winnerId,
-    loserId: input.loserId,
-    userId: input.ownerUserId,
-  });
+  const profileSlug = kind?.slug ?? null;
+  const workspaceId = kind?.workspaceId ?? null;
+  // The moved roles are announced by the merge door itself: held until the
+  // commit, like every notice of an entity write (`commitEntityWrite`).
+  const { result: committed, afterCommit } = await commitEntityWrite(
+    db,
+    async (tx) => {
+      const result = await mergeEntities(tx as unknown as typeof db, {
+        winnerId: input.winnerId,
+        loserId: input.loserId,
+        userId: input.ownerUserId,
+      });
+      const base = {
+        userId: input.ownerUserId,
+        workspaceId:
+          input.factWorkspaceId === undefined
+            ? workspaceId
+            : input.factWorkspaceId,
+        delivery: "full" as const,
+      };
+      const owed: OwedEvent[] = [
+        await oweEvent(tx, {
+          ...base,
+          subjectType: "entity",
+          action: "update",
+          subjectId: input.winnerId,
+          data: {
+            reason: "entity.merge",
+            loserId: input.loserId,
+            profileSlug,
+          },
+        }),
+        await oweEvent(tx, {
+          ...base,
+          subjectType: "entity",
+          action: "delete",
+          subjectId: input.loserId,
+          data: {
+            reason: "entity.merge",
+            winnerId: input.winnerId,
+            profileSlug,
+          },
+        }),
+      ];
+      return { result, owed };
+    }
+  );
+  await afterCommit();
+  await dispatchOwed(committed.owed);
+  const { result } = committed;
   const m = result.materialized;
   const stamp: EntityMergeStamp = {
     winnerId: result.winnerId,
@@ -102,87 +151,59 @@ export async function applyEntityMerge(input: {
   return {
     winnerId: result.winnerId,
     loserId: result.loserId,
-    profileSlug: kind?.slug ?? null,
-    workspaceId: kind?.workspaceId ?? null,
+    profileSlug,
+    workspaceId,
     stamp,
     previousWinnerSnapshot: snapshotOf(result.previousWinnerSnapshot),
     previousLoserSnapshot: snapshotOf(result.previousLoserSnapshot),
   };
 }
 
-/** Search, embeddings, realtime and automations of an applied merge. */
-export function emitEntityMergeEffects(input: {
-  winnerId: string;
-  loserId: string;
-  profileSlug: string | null;
-  ownerUserId: string;
-  workspaceId: string | null;
-}): void {
-  emitSideEffects({
-    subjectType: "entity",
-    action: "update",
-    subjectId: input.winnerId,
-    userId: input.ownerUserId,
-    workspaceId: input.workspaceId,
-    data: {
-      reason: "entity.merge",
-      loserId: input.loserId,
-      profileSlug: input.profileSlug,
-    },
-  });
-  emitSideEffects({
-    subjectType: "entity",
-    action: "delete",
-    subjectId: input.loserId,
-    userId: input.ownerUserId,
-    workspaceId: input.workspaceId,
-    data: {
-      reason: "entity.merge",
-      winnerId: input.winnerId,
-      profileSlug: input.profileSlug,
-    },
-  });
-}
-
 /**
- * Undo a merge {@link applyEntityMerge} recorded, as `ownerUserId`, then emit
- * the winner's update and the loser's restore (what `proposals.revert`
- * emits for an unmerge). Throws the door's error unchanged.
+ * Undo a merge {@link applyEntityMerge} recorded, as `ownerUserId`: the
+ * winner's update and the loser's restore are owed in the undo's transaction
+ * (what `proposals.revert` owes for an unmerge). Throws the door's error
+ * unchanged.
  */
 export async function revertEntityMerge(
   merge: AppliedEntityMerge,
   ctx: { ownerUserId: string; actorUserId: string }
 ): Promise<void> {
-  await unmergeEntities(db, {
+  const { alsoOwed } = await unmergeEntities(db, {
     winnerId: merge.winnerId,
     loserId: merge.loserId,
     userId: ctx.ownerUserId,
     previousWinnerSnapshot: merge.previousWinnerSnapshot,
     previousLoserSnapshot: merge.previousLoserSnapshot,
     materialized: merge.stamp,
+    alsoOwe: async (tx): Promise<OwedEvent[]> => [
+      await oweEvent(tx, {
+        subjectType: "entity",
+        action: "update",
+        subjectId: merge.winnerId,
+        userId: ctx.ownerUserId,
+        workspaceId: merge.workspaceId,
+        data: {
+          reason: "entity.unmerge",
+          loserId: merge.loserId,
+          profileSlug: merge.profileSlug,
+        },
+        delivery: "full",
+      }),
+      await oweEvent(tx, {
+        subjectType: "entity",
+        action: "restore",
+        subjectId: merge.loserId,
+        userId: ctx.actorUserId,
+        workspaceId: merge.workspaceId,
+        data: {
+          reason: "entity.unmerge",
+          winnerId: merge.winnerId,
+          profileSlug: merge.profileSlug,
+        },
+        delivery: "full",
+      }),
+    ],
   });
-  emitSideEffects({
-    subjectType: "entity",
-    action: "update",
-    subjectId: merge.winnerId,
-    userId: ctx.ownerUserId,
-    workspaceId: merge.workspaceId ?? undefined,
-    data: {
-      reason: "entity.unmerge",
-      loserId: merge.loserId,
-      profileSlug: merge.profileSlug,
-    },
-  });
-  emitSideEffects({
-    subjectType: "entity",
-    action: "restore",
-    subjectId: merge.loserId,
-    userId: ctx.actorUserId,
-    workspaceId: merge.workspaceId ?? undefined,
-    data: {
-      reason: "entity.unmerge",
-      winnerId: merge.winnerId,
-      profileSlug: merge.profileSlug,
-    },
-  });
+  await dispatchOwed((alsoOwed as OwedEvent[] | undefined) ?? []);
 }

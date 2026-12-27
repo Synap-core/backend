@@ -93,7 +93,7 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => {
   return { ...actual, isPodReadOnly: async () => false };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,

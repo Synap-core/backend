@@ -18,6 +18,9 @@ const h = vi.hoisted(() => ({
   },
   /** What the intelligence service answers next. */
   record: {} as { title?: string; properties?: Record<string, unknown> },
+  /** Every fact owed, and the types whose next owe fails (one each). */
+  owed: [] as Array<Record<string, unknown>>,
+  failOwe: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -57,12 +60,32 @@ vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodReadOnly: async () => false,
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  ...(await import("../../__tests__/owed-facts.js")).stubOwedFacts(),
-  emitSideEffects: async () => {},
-  getBoss: () => ({ send: async () => null }),
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const { stubOwedFacts } = await import("../../__tests__/owed-facts.js");
+  const stub = stubOwedFacts();
+  const oweEvent = async (tx: unknown, fact: Record<string, unknown>) => {
+    const type = `${String(fact.subjectType)}.${String(fact.action)}`;
+    const failing = h.failOwe.indexOf(type);
+    if (failing >= 0) {
+      h.failOwe.splice(failing, 1);
+      throw new Error(`owe failed (test): ${type}`);
+    }
+    h.owed.push(fact);
+    return stub.oweEvent(tx, fact);
+  };
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    ...stub,
+    oweEvent,
+    oweEvents: async (tx: unknown, facts: Array<Record<string, unknown>>) => {
+      const owed = [];
+      for (const fact of facts) owed.push(await oweEvent(tx, fact));
+      return owed;
+    },
+    emitSideEffects: async () => {},
+    getBoss: () => ({ send: async () => null }),
+  };
+});
 vi.mock("@synap/storage", () => ({
   storage: {
     buildPath: (u: string, k: string, id: string, ext: string) =>
@@ -301,5 +324,65 @@ describe("capture.execute", () => {
         why: expect.stringContaining("'owner' is required"),
       },
     ]);
+  });
+});
+
+describe("what a capture says", () => {
+  const facts = (type: string) =>
+    h.owed.filter((f) => `${f.subjectType}.${f.action}` === type);
+  const one = (title: string) => ({
+    entities: [{ tempId: "one", profileSlug: "lead", title, properties: {} }],
+    relations: [],
+  });
+  /** The receipt of the last capture: its record of what it landed. */
+  const lastReceipt = async () =>
+    (
+      await q<{ materialized: unknown }>(
+        `select data->'materialized' as materialized from proposals
+          where status = 'auto_approved' order by created_at desc limit 1`
+      )
+    ).rows[0];
+
+  it("each record's create names the capture, and the capture ends with one fact", async () => {
+    h.owed = [];
+    await caller().execute(one("Gale") as never);
+    expect(facts("entity.create").map((f) => f.data)).toEqual([
+      expect.objectContaining({ source: "capture", profileSlug: "lead" }),
+    ]);
+    expect(facts("capture.complete")).toHaveLength(1);
+    expect((await lastReceipt())?.materialized).toBeTruthy();
+  });
+
+  // Negative control: owe `capture.complete` after the stamp, and the receipt
+  // below is stamped.
+  it("the end commits with the receipt's record; when it cannot, it is still said once", async () => {
+    h.owed = [];
+    h.failOwe = ["capture.complete"];
+    await caller().execute(one("Hail") as never);
+    expect((await lastReceipt())?.materialized ?? null).toBeNull();
+    expect(facts("capture.complete")).toHaveLength(1);
+  });
+
+  it("executeWithSchema: a record whose fact cannot be owed is not written; the others are", async () => {
+    h.owed = [];
+    h.failOwe = ["entity.create"];
+    const [lost, kept] = [`Lost ${randomUUID()}`, `Kept ${randomUUID()}`];
+    const out = (await caller().executeWithSchema({
+      properties: [],
+      entities: [lost, kept].map((title) => ({
+        tempId: title,
+        profileSlug: "lead",
+        title,
+      })),
+      relations: [],
+    } as never)) as unknown as { created: Array<{ tempId: string }> };
+    expect(out.created.map((c) => c.tempId)).toEqual([kept]);
+    const rows = await q<{ title: string }>(
+      `select title from entities where title = any($1::text[])`,
+      [[lost, kept]]
+    );
+    expect(rows.rows).toEqual([{ title: kept }]);
+    expect(facts("capture.complete")).toHaveLength(1);
+    expect(facts("hydration.imported")).toHaveLength(1);
   });
 });

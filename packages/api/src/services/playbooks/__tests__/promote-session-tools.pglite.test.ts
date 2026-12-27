@@ -37,7 +37,7 @@ vi.mock("../../focus-sessions/session-conversion.js", () => ({
   })),
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: vi.fn(async () => undefined),
+  logRequested: vi.fn(async () => undefined),
 }));
 vi.mock("@synap/events", async () => {
   const { stubOwedFacts } = await import("../../../__tests__/owed-facts.js");

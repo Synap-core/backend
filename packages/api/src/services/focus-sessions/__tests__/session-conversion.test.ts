@@ -198,7 +198,7 @@ vi.mock("@synap/events", () => ({
 }));
 
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: vi.fn(async () => undefined),
+  logRequested: vi.fn(async () => undefined),
 }));
 
 import { revertConversion } from "../session-conversion.js";

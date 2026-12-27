@@ -101,7 +101,7 @@ vi.mock("@synap/events", async (importOriginal) => {
   return { ...actual, emitSideEffects: async () => undefined };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
+  logRequested: async () => "evt",
 }));
 vi.mock("../accept-on-engagement.js", () => ({
   acceptDraftOnEngagement: async () => undefined,

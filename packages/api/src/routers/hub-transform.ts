@@ -1,33 +1,41 @@
 /**
  * Hub Insight Transformation
  *
- * Transforms HubInsight into SynapEvent objects
+ * Reads the request lines a HubInsight asks the pod to write.
  */
 
 import type { HubInsight } from "@synap-core/hub-protocol";
-import { createSynapEvent } from "@synap-core/core";
-import type { EventType } from "@synap/events";
 import { isValidEventType } from "@synap/events";
 import { ValidationError } from "@synap-core/core";
 import { createLogger } from "@synap-core/core";
+import { randomUUID } from "crypto";
 
 const logger = createLogger({ module: "hub-transform" });
 
+/** One action of an insight, as the line it asks the pod to write. */
+export interface InsightActionLine {
+  type: string;
+  subjectId: string;
+  data: Record<string, unknown>;
+  userId: string;
+  correlationId: string;
+  metadata: Record<string, unknown>;
+}
+
 /**
- * Transform a HubInsight into SynapEvent objects
+ * The lines a HubInsight asks for, one per action
  *
  * @param insight - The insight to transform
  * @param userId - User ID
  * @param requestId - Request ID (for correlation)
- * @returns Array of SynapEvent objects
  * @throws ValidationError if insight cannot be transformed
  */
 export async function transformInsightToEvents(
   insight: HubInsight,
   userId: string,
   requestId: string
-): Promise<Array<ReturnType<typeof createSynapEvent>>> {
-  const events: Array<ReturnType<typeof createSynapEvent>> = [];
+): Promise<InsightActionLine[]> {
+  const events: InsightActionLine[] = [];
 
   // Verify that the insight type is supported
   if (insight.type !== "action_plan" && insight.type !== "automation") {
@@ -83,18 +91,18 @@ export async function transformInsightToEvents(
     }
 
     // Create the event
-    const event = createSynapEvent({
-      type: action.eventType as EventType,
+    const event: InsightActionLine = {
+      type: action.eventType,
       data: action.data,
       userId,
       subjectId:
         action.subjectId ||
         (action.data.entityId as string | undefined) ||
-        (action.data.id as string | undefined),
-      source: "automation", // Hub insights are considered automations
+        (action.data.id as string | undefined) ||
+        randomUUID(),
       correlationId: insight.correlationId,
-      requestId,
       metadata: {
+        requestId,
         ...action.metadata,
         requiresConfirmation: action.requiresConfirmation,
         priority: action.priority,
@@ -102,7 +110,7 @@ export async function transformInsightToEvents(
         hubConfidence: insight.confidence,
         hubReasoning: insight.reasoning,
       },
-    });
+    };
 
     events.push(event);
   }

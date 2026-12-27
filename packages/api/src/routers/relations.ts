@@ -78,7 +78,9 @@ import { VISIBLE_TO, BELONGS_TO_PROJECT } from "../utils/project-scope.js";
 import { emitAiCorrection } from "../utils/ai-feedback-events.js";
 import { AI_KIND } from "../lib/ai-events.js";
 import { auditLog } from "../utils/audit-log.js";
-import { recordDomainMutation } from "../utils/domain-mutation.js";
+import { resolveFanOutOrigin } from "../utils/fan-out-origin.js";
+import { commitEntityWrite } from "../services/entities/entity-fact.js";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
 import { resolveFacetVisibilityScope } from "../utils/workspace-membership.js";
 import { syncRelationToPropertyOnDelete } from "../utils/property-relation-sync.js";
@@ -855,44 +857,6 @@ export const relationsRouter = router({
           sessionId: ctx.sessionId,
           origin: ctx.origin,
         },
-        afterCreate: (created) => {
-          // Log + side-effects — ONE door (recordDomainMutation). The log and the
-          // automation fan-out use different key names for the same edge, so both
-          // payloads are passed explicitly (logData vs data).
-          void recordDomainMutation({
-            subjectType: "relation",
-            action: "create",
-            subjectId: created.id,
-            userId: ctx.userId,
-            // Actor attribution on the event spine — the sibling of the row-level
-            // provenance stamped above, and the same field `entities.create`'s
-            // `recordDomainMutation` already passes. Omitting it here made the two
-            // doors disagree about who created a graph the agent wrote in one pass.
-            agentUserId: ctx.agentUserId ?? undefined,
-            workspaceId: created.workspaceId,
-            // Temporal spine (0241) — which session produced this edge. The value
-            // is the SAME verified handle this door already passes to the graph
-            // link above; it now also reaches `events.session_id`.
-            sessionId: ctx.sessionId ?? undefined,
-            // Sync-origin fan-out — see entities.create.
-            origin: ctx.origin,
-            // The proposal that authorized this edge (composite approval). Stamps
-            // `events.proposal_id`, and lets `recordDomainMutation` derive
-            // origin "sync" for an approved connection-sync import — the same
-            // linkage `entities.create` already passes.
-            proposalId: ctx.governanceProposalId,
-            logData: {
-              sourceEntityId: input.sourceEntityId,
-              targetEntityId: input.targetEntityId,
-              type: input.type,
-            },
-            data: {
-              relationType: input.type,
-              fromEntityId: input.sourceEntityId,
-              toEntityId: input.targetEntityId,
-            },
-          });
-        },
       })
     ),
 
@@ -1254,11 +1218,6 @@ export const relationsRouter = router({
         input.workspaceId || ctx.workspaceId || undefined;
 
       const database = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const relationRepo = new RelationRepository(database, eventRepo);
 
       // Resolve relation ID if not provided directly
       let relationId = input.id;
@@ -1348,34 +1307,56 @@ export const relationsRouter = router({
         {};
       if (input.type !== undefined) updateData.type = input.type;
       if (input.metadata !== undefined) updateData.metadata = input.metadata;
-      const relation = await relationRepo.update(
-        relationId,
-        updateData as Parameters<typeof relationRepo.update>[1],
-        ctx.userId
-      );
+      const updateId = relationId;
+      const updateOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: ctx.governanceProposalId,
+        subjectType: "relation",
+      });
+      // The change and its fact commit together (durable events).
+      const updated = await commitEntityWrite(database, async (tx, events) => {
+        const row = await new RelationRepository(tx, events).update(
+          updateId,
+          updateData as Parameters<RelationRepository["update"]>[1],
+          ctx.userId
+        );
+        const owed = await oweEvent(tx, {
+          subjectType: "relation",
+          action: "update",
+          subjectId: updateId,
+          userId: ctx.userId,
+          agentUserId: ctx.agentUserId ?? null,
+          workspaceId: effectiveWorkspaceId ?? null,
+          sessionId: ctx.sessionId ?? null,
+          ...(updateOrigin ? { origin: updateOrigin } : {}),
+          data: {
+            relationType: row.type,
+            fromEntityId: row.sourceEntityId,
+            toEntityId: row.targetEntityId,
+          },
+          delivery: "full",
+        });
+        return { row, owed };
+      });
+      await updated.afterCommit();
+      const { row: relation, owed } = updated.result;
 
-      // 3. Log + side-effects — ONE door (recordDomainMutation).
-      void recordDomainMutation({
+      // 3. The log row takes the owed id, so the delivery adopts it.
+      await auditLog({
         subjectType: "relation",
         action: "update",
+        phase: "completed",
         subjectId: relationId,
         userId: ctx.userId,
-        // Actor attribution — the sibling of the `create` stamp below. Found by
-        // the tripwire that loops EVERY `recordDomainMutation(` by name: the
-        // original fix carried the actor onto relation CREATE only, so an agent
-        // editing an edge still wrote a human-attributed event.
         agentUserId: ctx.agentUserId ?? undefined,
         workspaceId: effectiveWorkspaceId,
         sessionId: ctx.sessionId ?? undefined,
-        origin: ctx.origin,
         proposalId: ctx.governanceProposalId,
-        logData: { metadata: input.metadata, type: input.type },
-        data: {
-          relationType: relation.type,
-          fromEntityId: relation.sourceEntityId,
-          toEntityId: relation.targetEntityId,
-        },
+        data: { metadata: input.metadata, type: input.type },
+        id: owed.id,
+        timestamp: owed.at,
       });
+      await dispatchOwed(owed);
 
       return { id: relation.id, status: "updated" as const };
     }),
@@ -1488,13 +1469,33 @@ export const relationsRouter = router({
       }
 
       // 3. Direct DB operation
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const relationRepo = new RelationRepository(database, eventRepo);
-
-      await relationRepo.delete(input.id, ctx.userId);
+      const deleteOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: ctx.governanceProposalId,
+        subjectType: "relation",
+      });
+      // The delete and its fact commit together (durable events).
+      const deleted = await commitEntityWrite(database, async (tx, events) => {
+        await new RelationRepository(tx, events).delete(input.id, ctx.userId);
+        return oweEvent(tx, {
+          subjectType: "relation",
+          action: "delete",
+          subjectId: input.id,
+          userId: ctx.userId,
+          agentUserId: ctx.agentUserId ?? null,
+          workspaceId: effectiveWorkspaceId ?? null,
+          sessionId: ctx.sessionId ?? null,
+          ...(deleteOrigin ? { origin: deleteOrigin } : {}),
+          data: {
+            relationType: relationToDelete.type,
+            fromEntityId: relationToDelete.sourceEntityId,
+            toEntityId: relationToDelete.targetEntityId,
+          },
+          delivery: "full",
+        });
+      });
+      await deleted.afterCommit();
+      const owed = deleted.result;
 
       // Feedback signal (project dimension) — a human unfiled an entity from a
       // project that an AI project-placement decision had chosen. Join key is the
@@ -1556,26 +1557,22 @@ export const relationsRouter = router({
         });
       }
 
-      // 3. Log + side-effects — ONE door (recordDomainMutation).
-      void recordDomainMutation({
+      // 3. The log row takes the owed id, so the delivery adopts it.
+      await auditLog({
         subjectType: "relation",
         action: "delete",
+        phase: "completed",
         subjectId: input.id,
         userId: ctx.userId,
-        // Actor attribution — see the `update` sibling above. A delete is the
-        // one an audit most needs to attribute correctly.
         agentUserId: ctx.agentUserId ?? undefined,
         workspaceId: effectiveWorkspaceId,
         sessionId: ctx.sessionId ?? undefined,
-        origin: ctx.origin,
         proposalId: ctx.governanceProposalId,
-        logData: { id: input.id },
-        data: {
-          relationType: relationToDelete?.type,
-          fromEntityId: relationToDelete?.sourceEntityId,
-          toEntityId: relationToDelete?.targetEntityId,
-        },
+        data: { id: input.id },
+        id: owed.id,
+        timestamp: owed.at,
       });
+      await dispatchOwed(owed);
 
       return {
         status: "deleted" as const,

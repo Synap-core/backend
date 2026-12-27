@@ -238,10 +238,11 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
     return { id: `prop-${h.proposals.length}` };
   },
 }));
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => ({
+vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: async (input: Record<string, unknown>) => {
-    h.audits.push(input);
+  recordLogOnly: async (_on: unknown, record: Record<string, unknown>) => {
+    (record.type === "file.sent" ? h.events : h.audits).push(record);
+    return { id: "row-1", at: new Date() };
   },
 }));
 vi.mock("../../routers/hub-protocol/utils.js", async (importOriginal) => ({

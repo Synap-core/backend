@@ -79,10 +79,6 @@ vi.mock("../../agent-dispatch/nobody-running.js", async (importOriginal) => ({
     truncated: false,
   }),
 }));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: async () => null,
-}));
 
 import { eq } from "drizzle-orm";
 import type { PgliteDatabase } from "drizzle-orm/pglite";

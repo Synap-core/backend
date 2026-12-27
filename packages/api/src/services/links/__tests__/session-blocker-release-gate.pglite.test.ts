@@ -116,10 +116,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: async () => null,
-}));
 vi.mock("../../../utils/ai-feedback-events.js", () => ({
   emitAiDecision: vi.fn(async () => undefined),
 }));

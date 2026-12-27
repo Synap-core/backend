@@ -108,7 +108,7 @@ vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => {
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
+  logRequested: async () => "evt",
 }));
 // Pass-through: the REAL locked slot write, except when a test makes the ask
 // fail to land (the M7 precondition) — the declaration then returns false,

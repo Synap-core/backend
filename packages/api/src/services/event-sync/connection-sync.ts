@@ -118,7 +118,8 @@ import {
 import { submitSyncGraphToImport } from "../connector-import-bridge.js";
 import { importGraphIdempotencyKey } from "../import/structuring.js";
 import { findRejectedConnectionSyncImport } from "../../utils/pending-capture-dedup.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
+import { oweWithNoWrite } from "../../utils/nudge-fact.js";
+import { auditLog } from "../../utils/audit-log.js";
 import {
   channelMessageKey,
   emptySyncGraph,
@@ -1083,9 +1084,8 @@ async function refreshMatched(
  *     event means something changed, the run's counts say what was checked.
  * The repositories' notices are held until the commit (none for a landing
  * that rolls back). After commit the create and the update are logged under
- * the owed id and fan out as before (shadow: the owed delivery adopts that
- * log row and reaches the automation matcher once); a crash in between leaves
- * the owed rows to the sweeper, never a write without its event.
+ * the owed id and delivered (the delivery adopts that log row); a crash in
+ * between leaves the owed rows to the sweeper, never a write without its event.
  */
 async function landSyncEntity(
   database: Awaited<ReturnType<typeof getDb>>,
@@ -1157,7 +1157,7 @@ async function landSyncEntity(
           source: "sync",
           origin: "sync",
           data,
-          delivery: "shadow",
+          delivery: "full",
         });
         return {
           entityId,
@@ -1210,7 +1210,7 @@ async function landSyncEntity(
           // profileSlug is the catalog's declared filter key for entity facts:
           // named at the call so the emit's carried keys are readable here.
           data: { ...data, profileSlug: e.profileSlug },
-          delivery: "shadow",
+          delivery: "full",
         });
         return {
           entityId,
@@ -1510,7 +1510,7 @@ export async function upsertSyncGraph(
           source: "sync",
           origin: "sync",
           data: fanOut,
-          delivery: "shadow",
+          delivery: "full",
         });
         return { relation, owed };
       })
@@ -1529,8 +1529,7 @@ export async function upsertSyncGraph(
         targetEntityId: targetId,
         source: ctx.provider,
         sync,
-      },
-      fanOut
+      }
     );
     await dispatchOwed(edge.owed);
   }
@@ -1555,12 +1554,9 @@ export async function upsertSyncGraph(
 }
 
 /**
- * The log row and the older fan-out of a sync write whose fact was OWED in
- * its transaction (shadow, as the link door): the log row takes the owed id
- * and time, so the owed delivery adopts it and appends nothing more, and the
- * fan-out names the fact as durable, so the matcher fires once. Tagged
- * `origin: "sync"` (index/embeddings run; event automations skip unless opted
- * in). Call it after the commit, before `dispatchOwed`.
+ * The log row of a sync write whose fact was OWED in its transaction: it takes
+ * the owed id and time, so the delivery adopts it and appends nothing more.
+ * Call it after the commit, before `dispatchOwed`.
  */
 async function recordSyncWrite(
   ctx: SyncKindContext,
@@ -1568,20 +1564,20 @@ async function recordSyncWrite(
   action: "create" | "update",
   subjectId: string,
   owed: OwedEvent,
-  data: Record<string, unknown>,
-  /** The fan-out payload, when it differs from the log's (`data`). */
-  fanOutData?: Record<string, unknown>
+  data: Record<string, unknown>
 ): Promise<void> {
-  await recordDomainMutation({
-    subjectType,
-    action,
+  await auditLog({
+    // Literals, so `emitted-types-catalogued` reads every type written here.
+    subjectType: subjectType === "entity" ? "entity" : "relation",
+    action: action === "create" ? "create" : "update",
+    phase: "completed",
     subjectId,
     userId: ctx.owner,
     workspaceId: ctx.workspaceId,
     source: "sync",
-    ...(fanOutData ? { logData: data, data: fanOutData } : { data }),
-    origin: "sync",
-    owed: { id: owed.id, at: owed.at },
+    data,
+    id: owed.id,
+    timestamp: owed.at,
   });
 }
 
@@ -2223,57 +2219,69 @@ async function recordRunCompleted(
       runs.map((r) => r.proposalId).filter((id): id is string => !!id)
     ),
   ];
-  await recordDomainMutation({
-    subjectType: "connector_sync",
-    action: "complete",
-    subjectId: conn.id,
-    userId: conn.userId,
-    workspaceId,
-    source: "sync",
-    data: {
-      provider,
-      connectionId: conn.id,
-      syncStatus: runs.some((r) => r.phase === "failed") ? "error" : "success",
-      kinds: Object.fromEntries(
-        runs.map((r) => [r.ctx.kind, r.phase ?? "failed"])
-      ),
-      // WHY each failed kind failed. Without it this fact said only
-      // `syncStatus: "error"`, and an automation reacting to it had nothing to
-      // act on — the message lived solely in the tool row's metadata.
-      ...(runs.some((r) => r.error)
+  const data = {
+    provider,
+    connectionId: conn.id,
+    syncStatus: runs.some((r) => r.phase === "failed") ? "error" : "success",
+    kinds: Object.fromEntries(
+      runs.map((r) => [r.ctx.kind, r.phase ?? "failed"])
+    ),
+    // WHY each failed kind failed. Without it this fact said only
+    // `syncStatus: "error"`, and an automation reacting to it had nothing to
+    // act on — the message lived solely in the tool row's metadata.
+    ...(runs.some((r) => r.error)
+      ? {
+          failures: Object.fromEntries(
+            runs
+              .filter((r) => r.error)
+              .map((r) => [
+                r.ctx.kind,
+                {
+                  error: r.error,
+                  errorClass: r.failure?.errorClass ?? "unknown",
+                },
+              ])
+          ),
+        }
+      : {}),
+    counts: {
+      fetched: sum("fetched"),
+      created: sum("created"),
+      merged: sum("merged"),
+      skipped: sum("skipped"),
+      // Per kind, the records each of the connection's intake rules skipped.
+      ...(runs.some((r) => r.counts.skippedByRule)
         ? {
-            failures: Object.fromEntries(
+            skippedByKindRule: Object.fromEntries(
               runs
-                .filter((r) => r.error)
-                .map((r) => [
-                  r.ctx.kind,
-                  {
-                    error: r.error,
-                    errorClass: r.failure?.errorClass ?? "unknown",
-                  },
-                ])
+                .filter((r) => r.counts.skippedByRule)
+                .map((r) => [r.ctx.kind, r.counts.skippedByRule])
             ),
           }
         : {}),
-      counts: {
-        fetched: sum("fetched"),
-        created: sum("created"),
-        merged: sum("merged"),
-        skipped: sum("skipped"),
-        // Per kind, the records each of the connection's intake rules skipped.
-        ...(runs.some((r) => r.counts.skippedByRule)
-          ? {
-              skippedByKindRule: Object.fromEntries(
-                runs
-                  .filter((r) => r.counts.skippedByRule)
-                  .map((r) => [r.ctx.kind, r.counts.skippedByRule])
-              ),
-            }
-          : {}),
-      },
-      ...(proposalIds.length > 0 ? { proposalIds } : {}),
     },
-  });
+    ...(proposalIds.length > 0 ? { proposalIds } : {}),
+  };
+  // The kinds' own states are written; the run's end is no write of its own.
+  try {
+    await oweWithNoWrite((tx) =>
+      oweEvent(tx, {
+        subjectType: "connector_sync",
+        action: "complete",
+        subjectId: conn.id,
+        userId: conn.userId,
+        workspaceId,
+        source: "sync",
+        data,
+        delivery: "full",
+      })
+    );
+  } catch (err) {
+    logger.error(
+      { err, provider, connectionId: conn.id },
+      "connector_sync.complete could not be owed: rules on this run did not hear it"
+    );
+  }
 }
 
 /** Scheduled tick: every sync-enabled tool row of every registered provider. */

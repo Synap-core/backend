@@ -5,7 +5,7 @@
  * OWE its fact (`oweEvent`, `delivery: "full"`) in ONE transaction, then
  * deliver it after the commit (`dispatchOwed`); the outbox sweeper delivers
  * what that misses. Before, the row committed first and its fact followed
- * fire-and-forget (`recordDomainMutation`): a crash or a queue outage lost
+ * fire-and-forget: a crash or a queue outage lost
  * the fact, and the automations, webhooks and search index never heard of
  * the write.
  *
@@ -127,6 +127,26 @@ export function changedKeysOf(
       ([k, v]) => (before[k] ?? null) !== (v ?? null)
     )
   );
+}
+
+/**
+ * An event repository that appends the echo of `type` under the owed fact's id
+ * and time: for a repository whose write takes no receipt, so its echo is still
+ * the fact's one `events` row.
+ */
+export function echoAs(
+  target: EventRepository,
+  type: string,
+  fact: { id: string; at: Date }
+): EventRepository {
+  return {
+    append: (event: Parameters<EventRepository["append"]>[0]) =>
+      target.append(
+        event.type === type
+          ? { ...event, id: fact.id, timestamp: fact.at }
+          : event
+      ),
+  } as unknown as EventRepository;
 }
 
 /**

@@ -1,22 +1,16 @@
 /**
  * TEMPORAL SPINE WRITE PATH (0241) — `events.session_id` actually reaches the row.
  *
- * `recordDomainMutation` has held the focus-session id in scope since the
- * session substrate landed, and handed it ONLY to the automation matcher. The
- * event row — the one append-only place that knows WHEN something happened —
- * never learned it, so "which session produced this change" was unanswerable.
- *
- * The value crosses four seams to reach the column, and EVERY one of them has
+ * The value crosses three seams to reach the column, and EVERY one of them has
  * silently dropped a fully-plumbed provenance field in this repo before:
  *
- *   recordDomainMutation(opts.sessionId)
- *     → auditLog(opts.sessionId)
- *       → EventRepository.append({ sessionId })
- *         → SynapEventSchema.parse    ← a field the schema does not declare is
- *                                       STRIPPED here, with no error
- *           → INSERT … session_id
+ *   auditLog(opts.sessionId)
+ *     → EventRepository.append({ sessionId })
+ *       → SynapEventSchema.parse    ← a field the schema does not declare is
+ *                                     STRIPPED here, with no error
+ *         → INSERT … session_id
  *
- * This exercises the first three from the public door and asserts the fourth
+ * This exercises the first two from the log door and asserts the third
  * structurally, because the INSERT needs Postgres.
  */
 
@@ -43,15 +37,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@synap/events")>();
-  return { ...actual, emitSideEffects: vi.fn(async () => undefined) };
-});
-
 import { readFileSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
-import { recordDomainMutation } from "./domain-mutation.js";
+import { auditLog } from "./audit-log.js";
 import { SynapEventSchema } from "@synap-core/core";
 
 const SESSION_ID = "3f4c1a2b-1111-4111-8111-111111111111";
@@ -60,11 +49,12 @@ beforeEach(() => {
   h.appended.length = 0;
 });
 
-describe("recordDomainMutation → events.session_id", () => {
+describe("auditLog → events.session_id", () => {
   it("carries the session id onto the appended event row", async () => {
-    await recordDomainMutation({
+    await auditLog({
       subjectType: "relation",
       action: "create",
+      phase: "completed",
       subjectId: "aaaaaaaa-1111-4111-8111-111111111111",
       userId: "user-1",
       sessionId: SESSION_ID,
@@ -76,9 +66,10 @@ describe("recordDomainMutation → events.session_id", () => {
   });
 
   it("leaves the column unset for a write that happened outside any session", async () => {
-    await recordDomainMutation({
+    await auditLog({
       subjectType: "relation",
       action: "create",
+      phase: "completed",
       subjectId: "aaaaaaaa-1111-4111-8111-111111111111",
       userId: "user-1",
       data: { relationType: "knows" },

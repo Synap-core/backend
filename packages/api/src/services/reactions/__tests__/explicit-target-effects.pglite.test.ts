@@ -1160,7 +1160,7 @@ describe("R4: a durable fact fires its rules", () => {
     expect(
       reactionsReactor.match!({ ...fact, durable: undefined } as never)
     ).toBe(false);
-    // The door's older fire-and-forget emit of a fact (recordDomainMutation):
+    // The door's older fire-and-forget emit of a fact:
     // durable, the same eventId, but no owed delivery. A crash between the
     // commit and that emit loses it, so it queues nothing.
     const fireAndForget = { ...fact, owedDelivery: undefined };

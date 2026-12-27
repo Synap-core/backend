@@ -100,6 +100,7 @@ vi.mock("../notifications/NotificationService.js", () => ({
   },
 }));
 
+import { runInsideAutomationRun } from "@synap/database";
 import { dispatchDueOwedEvents } from "@synap/events";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { routeSignal } from "./delivery-router.js";
@@ -159,6 +160,17 @@ const owedOf = (userId: string) =>
        from event_outbox where type = $1 and user_id = $2`,
     [TYPE, userId]
   );
+/** The `proactive.post` facts a user's posts owed. */
+const postsOf = (userId: string) =>
+  q<{
+    subject_id: string;
+    workspace_id: string;
+    payload: { delivery: string; sessionId: string | null };
+  }>(
+    `select substr(subject_key, position(':' in subject_key) + 1) as subject_id, workspace_id, payload
+       from event_outbox where type = 'proactive.post.completed' and user_id = $1`,
+    [userId]
+  );
 /** The nudge facts logged on `events` for a user. */
 const loggedOf = (userId: string) =>
   q<{ id: string; subject_id: string; subject_type: string }>(
@@ -211,6 +223,40 @@ describe("the feed's message and its nudge fact share one transaction", () => {
       0
     );
     expect(await owedOf(u.userId), "the fact rolled back").toHaveLength(0);
+  });
+});
+
+describe("a feed post owes proactive.post, so a rule on it runs", () => {
+  // Negative control: append the row by hand after the commit, and the abort
+  // case finds a post nobody kept, the first case no owed fact.
+  it("in full, with the message, in its space, naming the session it came from", async () => {
+    const u = await setup(["feed"]);
+    const sessionId = randomUUID();
+    await routeSignal({ ...input(u), sessionId });
+    const [msg] = await messagesOf(u.userId);
+    const posts = await postsOf(u.userId);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({
+      subject_id: msg!.id,
+      workspace_id: u.workspaceId,
+      // The matcher reads the run's chain off this session, so a rule on
+      // `proactive.post` never answers its own run's post.
+      payload: { delivery: "full", sessionId },
+    });
+  });
+
+  it("a message that rolls back owes none", async () => {
+    const u = await setup(["feed"]);
+    h.abortAfterOwe = true;
+    await routeSignal(input(u));
+    expect(await postsOf(u.userId)).toEqual([]);
+  });
+
+  it("a post an automation's own run makes owes none: it would start the rule again", async () => {
+    const u = await setup(["feed"]);
+    await runInsideAutomationRun(() => routeSignal(input(u)));
+    expect(await messagesOf(u.userId)).toHaveLength(1);
+    expect(await postsOf(u.userId)).toEqual([]);
   });
 });
 

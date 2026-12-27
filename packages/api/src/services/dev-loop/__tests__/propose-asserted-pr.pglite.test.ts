@@ -129,7 +129,7 @@ vi.mock("@synap/events", async (importOriginal) => {
   return { ...actual, emitSideEffects: async () => undefined };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 
 import type { PgTable } from "drizzle-orm/pg-core";

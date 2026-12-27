@@ -20,9 +20,8 @@ import { validateEventPattern } from "@synap-core/types/events/unified";
  * So this guard re-derives the three conditions from SOURCE, never from a list
  * anyone maintains by hand:
  *
- *   1. A PRODUCER exists — an `emitSideEffects()` / `recordDomainMutation()`
- *      call, or an owed fact (`oweEvent(tx, …)` / `oweEvents`), carrying that
- *      `subjectType`.
+ *   1. A PRODUCER exists: an `emitSideEffects()` call, or an owed fact
+ *      (`oweEvent(tx, …)` / `oweEvents`), carrying that `subjectType`.
  *   2. That producer passes a WORKSPACE. `side-effects.ts`'s
  *      `automation-trigger-match` reactor matches on
  *      `Boolean(payload.workspaceId) || subjectType === "external_message"`, so
@@ -133,14 +132,14 @@ function scanProducers(): Producer[] {
   for (const file of files) {
     const src = fs.readFileSync(file, "utf8");
     // Where a producer's payload object OPENS: the argument of
-    // `emitSideEffects({` / `recordDomainMutation({`, or the object a PAYLOAD
+    // `emitSideEffects({`, or the object a PAYLOAD
     // BUILDER returns (`function f(…): SideEffectPayload { return {`) when
     // this file fans out its result (`fanOutSideEffects(f(` or
     // `emitSideEffects(f(`). An outbox fans out from a stored row:
     // `events/inbound-delivery.ts` is the only producer of `external_webhook`.
     // A builder nothing fans out licenses nothing.
     const opens: number[] = [];
-    const call = /\b(?:emitSideEffects|recordDomainMutation)\s*\(\s*\{/g;
+    const call = /\bemitSideEffects\s*\(\s*\{/g;
     for (const c of src.matchAll(call)) opens.push(c.index! + c[0].length - 1);
     // The DURABLE door: an owed fact is fanned out from its outbox row to
     // every reactor, the matcher included (`events/owed-events.ts`
@@ -203,9 +202,8 @@ function scanProducers(): Producer[] {
           : null;
 
       // SHORTHAND `action,` forwarded from a parameter typed as a literal
-      // union — the link door's `oweLinkFacts(…, action: "create" | …)` emits
-      // `link.create` and `link.delete`, and reading it as "no action" pinned
-      // `link` as wildcard-only, i.e. told the picker no verb of it can fire.
+      // union: reading it as "no action" would pin its subject as
+      // wildcard-only, i.e. tell the picker no verb of it can fire.
       // Resolved from the NEAREST preceding `action: "a" | "b"` declaration in
       // the same file; a non-literal type (`action: string`) still resolves to
       // nothing, exactly as before. One producer per member.
@@ -223,6 +221,16 @@ function scanProducers(): Producer[] {
           for (const lit of last[1]!.matchAll(/["'`]([A-Za-z_]\w*)["'`]/g)) {
             shorthandActions.push(lit[1]!);
           }
+        }
+      }
+      // A TERNARY of literals (the link door's `oweLinkFacts`, the undo's
+      // property restores): each branch is a verb this site emits.
+      if (at && action === null) {
+        const value = /^[^,;{}]*/.exec(
+          block.slice(at.index + at[0].length - at[1]!.length)
+        )![0];
+        for (const lit of value.matchAll(/[?:]\s*["'`]([A-Za-z_]\w*)["'`]/g)) {
+          shorthandActions.push(lit[1]!);
         }
       }
 
@@ -287,7 +295,7 @@ describe("every offered rule subject can actually fire", () => {
       const mine = producers.filter((p) => p.subject === subject);
       expect(
         mine.length,
-        `No \`emitSideEffects\`/\`recordDomainMutation\` call site emits ` +
+        `No \`emitSideEffects\`/\`oweEvent\` call site emits ` +
           `subjectType "${subject}". A subject with no producer is a trigger ` +
           `that installs active and never fires. Remove it from ` +
           `TRIGGER_SUBJECT_CATEGORIES, or add the producer first.`
@@ -349,9 +357,9 @@ describe("every offered rule subject can actually fire", () => {
       .map((p) => `${p.subject}.${p.action}`)
   );
 
-  it("resolves a SHORTHAND action forwarded from a literal-union parameter (self-check)", () => {
-    // The link door's `oweLinkFacts(…, action: "create" | …)` is the live sample:
-    // if the shorthand resolution regresses, `link` silently rejoins the
+  it("resolves an action written as a ternary of literals (self-check)", () => {
+    // The link door's `oweLinkFacts` is the live sample: if the ternary
+    // resolution regresses, `link` silently rejoins the
     // wildcard-only set below and the picker is told its verbs cannot fire.
     expect(emitted.has("link.create")).toBe(true);
     expect(emitted.has("link.delete")).toBe(true);

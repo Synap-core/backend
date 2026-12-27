@@ -56,9 +56,8 @@ export interface SideEffectPayload {
   sessionId?: string | null;
   /**
    * THE `events` ROW this emit is about — the immutable audit record's id, not
-   * anything reconstructed. Set by `recordDomainMutation` from the `EventRecord`
-   * that `auditLog` has already returned by the time the fan-out runs, so it
-   * costs no extra query.
+   * anything reconstructed. An owed fact's delivery sets it: the row is
+   * appended before the fan-out, so it costs no extra query.
    *
    * Forwarded by the `automation-trigger-match` reactor and stamped onto every
    * run the event opens (`automation_runs.trigger_event_id`, 0256), which is
@@ -91,7 +90,7 @@ export interface SideEffectPayload {
   /**
    * Set ONLY by the event outbox's own delivery of an owed fact
    * (`owedSideEffect`, owed-events.ts): the delivery the fact was owed with.
-   * A door's older fire-and-forget emit (`recordDomainMutation`) never sets
+   * A door's older fire-and-forget emit (`emitSideEffects`) never sets
    * it, though it carries `durable` and the same `eventId`. A reactor that
    * must hear a fact only through its durable delivery (reactions, R4)
    * requires `"full"`: a `"shadow"` fact's only path to it is the older

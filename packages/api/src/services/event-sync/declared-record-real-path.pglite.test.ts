@@ -124,9 +124,9 @@ vi.mock("../../connectors/index.js", () => ({
 vi.mock("../capabilities/execute-capability.js", () => ({
   executeCapability: h.executeCapability,
 }));
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => ({
+vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async () => null),
+  auditLog: vi.fn(async () => null),
 }));
 
 // The filing door: the proposal row, written as the SSOT insert writes it,

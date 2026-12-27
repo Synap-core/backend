@@ -1152,7 +1152,7 @@ describe("playbookActivatorSentence — a declared activator as a rule", () => {
     expect(validateEventPattern("entity_facet.attach.completed")).toBe(
       "entity_facet.attach.completed"
     );
-    // `emitFacetSideEffects` puts the ROLE in `data.profileSlug`.
+    // The role facts put the ROLE in `data.profileSlug`.
     expect(trigger.triggerConfig.filters).toEqual({ profileSlug: "lead" });
     expect(
       triggerToSentence(trigger.triggerType, trigger.triggerConfig)

@@ -3,7 +3,6 @@
  *
  * This router provides meta-information about the Synap system:
  * - System capabilities (event types, handlers, tools, routers)
- * - Event publishing for testing/debugging
  * - System statistics
  *
  * Used by the admin dashboard to visualize and interact with the system.
@@ -31,7 +30,6 @@ import {
 } from "./hub-protocol/observations.js";
 import { testConnection } from "@synap/search";
 import { dynamicToolRegistry } from "@synap/ai";
-import { createSynapEvent } from "@synap-core/core";
 import { eventRepository, readBackupStatus, podAdmins } from "@synap/database";
 import { eventStreamManager } from "../event-stream-manager.js";
 import { eventVisibleWhereFor } from "../access/event-visibility.js";
@@ -260,59 +258,6 @@ export const systemRouter = router({
       return {
         hasSchema: true,
         fields,
-      };
-    }),
-
-  /**
-   * Publish an event to the system
-   *
-   * This procedure allows manual event publishing for testing and debugging.
-   * The event is validated, stored in the event store, and dispatched to pg-boss workers.
-   */
-  publishEvent: podAdminProcedure
-    .input(
-      z.object({
-        type: z.string().min(1),
-        data: z.record(z.string(), z.unknown()),
-        userId: z.string().min(1).optional(), // Optional: defaults to authenticated user
-        subjectId: z.string().uuid().optional(),
-        source: z
-          .enum(["api", "automation", "sync", "migration", "system"])
-          .optional(),
-        correlationId: z.string().uuid().optional(),
-        causationId: z.string().uuid().optional(),
-      })
-    )
-    .mutation(async ({ input, ctx }) => {
-      // Use authenticated user's ID unless explicitly overridden by pod admin
-      const eventUserId = input.userId || ctx.userId;
-      // Create the event
-      const event = createSynapEvent({
-        type: input.type,
-        data: input.data,
-        userId: eventUserId,
-        subjectId: input.subjectId,
-        source: input.source || "system",
-        correlationId: input.correlationId,
-        causationId: input.causationId,
-      });
-
-      // Store in event repository (this will also broadcast via SSE hook)
-      const storedEvent = await eventRepository.append(event);
-
-      // Dispatch to pg-boss side-effects queue for async processing
-      const { getBoss } = await import("@synap/jobs");
-      await getBoss().send("side-effects", {
-        eventType: input.type,
-        ...input.data,
-        userId: input.userId,
-      });
-
-      return {
-        success: true,
-        eventId: storedEvent.id,
-        timestamp: storedEvent.timestamp.toISOString(),
-        message: `Event ${storedEvent.eventType} published successfully`,
       };
     }),
 

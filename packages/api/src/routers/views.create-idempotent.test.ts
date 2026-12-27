@@ -110,11 +110,6 @@ vi.mock("../utils/audit-log.js", () => ({
   auditLog: vi.fn().mockResolvedValue({ id: "evt-1" }),
 }));
 
-vi.mock("../lib/event-helpers.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../lib/event-helpers.js")>()),
-  ViewEvents: { createRequested: vi.fn().mockResolvedValue(undefined) },
-}));
-
 import { viewsRouter } from "./views.js";
 
 function callerCtx() {

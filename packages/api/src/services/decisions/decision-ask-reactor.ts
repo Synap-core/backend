@@ -2,8 +2,8 @@
  * A `proposed` decision IS a question for the person (the decision mesh: the
  * inverse of answer → decision, `decision-from-answer.ts`).
  *
- * THE SEAM: every entity create/update door ends in `emitSideEffects`
- * (`recordDomainMutation` on the tRPC/MCP/Hub doors, the materializer on the
+ * THE SEAM: every entity create/update door ends in the side-effect fan-out
+ * (the owed fact's delivery on the tRPC/MCP/Hub doors, the materializer on the
  * approval path) — it is how automations see entity writes at all. Hooking a
  * reactor there means ONE door, not one per router (the
  * `session-unblock-reactor.ts` IoC precedent: `@synap/events` cannot import

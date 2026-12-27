@@ -12,8 +12,8 @@
  * Best effort: a failed record is logged, never fails the capture.
  */
 
-import { randomUUID } from "node:crypto";
 import { createLogger } from "@synap-core/core";
+import type { LogOnlyRecord } from "@synap/events";
 import { isAgentCaller } from "../library/agent-door.js";
 
 const logger = createLogger({ module: "intake/deprecated-intake-path" });
@@ -41,16 +41,7 @@ export interface DeprecatedIntakeCaller {
   client?: string | null;
 }
 
-type Append = (event: {
-  id: string;
-  version: "v1";
-  type: string;
-  subjectType: string;
-  data: Record<string, unknown>;
-  userId: string;
-  source: "api";
-  timestamp: Date;
-}) => Promise<unknown>;
+type Append = (record: LogOnlyRecord) => Promise<unknown>;
 
 /** Record one event per path a person's door used. Returns the paths recorded. */
 export async function recordDeprecatedIntakePaths(
@@ -61,31 +52,39 @@ export async function recordDeprecatedIntakePaths(
   if (pathIds.length === 0 || isAgentCaller(caller)) return [];
   const write =
     append ??
-    (async (event) => {
-      const { eventRepository } = await import("@synap/database");
-      return eventRepository.append(event);
+    (async (record) => {
+      const [{ db }, { recordLogOnly }] = await Promise.all([
+        import("@synap/database"),
+        import("@synap/events"),
+      ]);
+      return recordLogOnly(db, {
+        ...record,
+        type: DEPRECATED_INTAKE_PATH_EVENT,
+      });
     });
   const recorded: string[] = [];
   for (const pathId of pathIds) {
     try {
       await write({
-        id: randomUUID(),
-        version: "v1",
         type: DEPRECATED_INTAKE_PATH_EVENT,
         subjectType: "intake",
+        subjectId: pathId,
         data: {
           pathId,
           keyType: caller.keyType ?? "session",
           ...(caller.client ? { client: caller.client } : {}),
         },
         userId: caller.userId,
-        source: "api",
-        timestamp: new Date(),
       });
       recorded.push(pathId);
     } catch (err) {
-      logger.warn(
-        { err, pathId, userId: caller.userId },
+      logger.error(
+        {
+          err,
+          type: DEPRECATED_INTAKE_PATH_EVENT,
+          pathId,
+          userId: caller.userId,
+        },
         "deprecated intake path NOT recorded"
       );
     }

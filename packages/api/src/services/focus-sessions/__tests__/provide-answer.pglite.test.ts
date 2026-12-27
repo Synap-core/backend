@@ -129,7 +129,7 @@ vi.mock("../../../utils/channel-visibility.js", async () => {
   return { channelVisibilityWhere: () => sql`true` };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
+  logRequested: async () => "evt",
 }));
 vi.mock("../../../utils/trigger-auto-respond.js", () => ({
   triggerAutoRespond: async () => true,

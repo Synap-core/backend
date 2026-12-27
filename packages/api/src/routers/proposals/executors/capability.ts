@@ -1002,7 +1002,7 @@ export function registerCapabilityExecutors(): void {
   // capability. It now carries the full insert shape.
   //
   // NO PROCEDURE TO REPLAY: the direct path is a single `resolveOrCreateContainer`
-  // with NO side effects — no `emitSideEffects`, no `recordDomainMutation`, no
+  // with NO side effects — no owed fact, no log row, no
   // grant seeding (unlike `tool/create`, which seeds one). Mirroring the insert
   // is therefore complete, not a shortcut. Deliberately NOT adding an emit here
   // that the direct path does not fire: an approval must reproduce the direct

@@ -98,7 +98,7 @@ const DOORS = [
   {
     key: "role/delete",
     file: "workspace.ts",
-    /** scopedDb load + assertWorkspaceWrite + RoleRepository.delete + recordDomainMutation. */
+    /** scopedDb load + assertWorkspaceWrite + RoleRepository.delete + the owed fact. */
     effect: "roleCaller.delete(",
   },
   {
@@ -110,7 +110,7 @@ const DOORS = [
   {
     key: "relation/delete",
     file: "entity.ts",
-    /** repo delete + AI-correction + property reverse-sync + recordDomainMutation. */
+    /** repo delete + AI-correction + property reverse-sync + the owed fact. */
     effect: "relationCaller.delete(",
   },
   {

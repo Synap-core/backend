@@ -166,7 +166,7 @@ vi.mock("../focus-sessions/session-conversion.js", () => ({
 }));
 vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 
 // The session's declared work type is read through the join (work-fit.ts),

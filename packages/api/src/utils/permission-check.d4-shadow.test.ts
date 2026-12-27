@@ -132,6 +132,8 @@ vi.mock("@synap/jobs", () => ({
   broadcastNotification: mockBroadcast,
 }));
 vi.mock("@synap/events", () => ({
+  recordLogOnly: async () => ({ id: "event-1", at: new Date() }),
+
   emitSideEffects: mockEmitSideEffects,
 }));
 vi.mock("../notifications/NotificationService.js", () => ({

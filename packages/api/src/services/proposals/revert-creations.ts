@@ -3,9 +3,9 @@
  * those still untouched.
  *
  * Reads the complete record (`stamp-materialized.ts`), hands it to the one undo
- * engine (`safeRevert`, one transaction, retire-not-destroy), then fires the
- * delete/detach/update events for exactly the rows that were retired — after
- * the commit, so no event describes a write that rolled back.
+ * engine (`safeRevert`, one transaction, retire-not-destroy), and owes the
+ * delete/detach/update facts of exactly the rows that were retired in that same
+ * transaction, delivered after the commit.
  *
  * Documents a document-create proposal made are NOT handled here: they have no
  * soft delete, and the router still removes them through the governed document
@@ -20,9 +20,13 @@ import type {
   DocumentEditSkip,
   DocumentEditTarget,
 } from "../document-patch/document-edit-undo.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
 import { auditLog } from "../../utils/audit-log.js";
-import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import {
+  dispatchOwed,
+  oweEvent,
+  type OwedEvent,
+  type OweExecutor,
+} from "@synap/events";
 import { syncRelationToPropertyOnDelete } from "../../utils/property-relation-sync.js";
 import {
   diffTargetKey,
@@ -445,6 +449,7 @@ export async function revertProposalCreations(args: {
   // nothing, a committed one can never lose its facts. Pod-scoped and
   // session-stamped as the proposal; `profileSlug` is fan-out only.
   let owedDeletes: Array<{ entityId: string; owed: OwedEvent }> = [];
+  let owedOthers: OwedEvent[] = [];
   const result = await safeRevert({
     targets: revertTargetsFromPlan(plan),
     mode: "skip_touched",
@@ -483,8 +488,16 @@ export async function revertProposalCreations(args: {
           }),
         });
       }
+      const others = await oweUndoFacts(tx, {
+        undone: undoneRecord(inner.reverted),
+        proposal,
+        userId,
+        relationRows,
+        kindOf: (entityId) => entityById.get(entityId)?.type ?? undefined,
+      });
       await writeInTransaction?.(tx, outcomeOf(inner));
       owedDeletes = owed;
+      owedOthers = others;
     },
     database,
   });
@@ -507,6 +520,7 @@ export async function revertProposalCreations(args: {
     });
     await dispatchOwed(owed);
   }
+  await dispatchOwed(owedOthers);
 
   const outcome = outcomeOf(result);
   if (args.pass) {
@@ -526,41 +540,35 @@ export async function revertProposalCreations(args: {
     }
   }
 
-  emitRevertEvents({
-    undone: outcome.undone,
-    proposal,
-    userId,
-    relationRows,
-    entityRows,
-    database,
-  });
+  syncRemovedRelations(outcome.undone.relationIds ?? [], relationRows);
   return outcome;
 }
 
-/** Best-effort fan-out for the retired rows. Never throws. */
-function emitRevertEvents(args: {
-  undone: CompleteMaterializedRecord;
-  proposal: {
-    id: string;
-    workspaceId: string | null;
-    sessionId: string | null;
-  };
-  userId: string;
-  relationRows: Array<{
-    id: string;
-    sourceEntityId: string | null;
-    targetEntityId: string | null;
-    type: string;
-    workspaceId: string | null;
-  }>;
-  entityRows: Array<{
-    id: string;
-    type: string | null;
-    profileId: string | null;
-    workspaceId: string | null;
-  }>;
-  database: typeof db;
-}): void {
+/**
+ * Owe one fact per row an undo took back, beside the retired records' own
+ * deletes: the relations, the roles, the restored fields, the config rows.
+ * Each fact's delivery writes its one `events` row.
+ */
+async function oweUndoFacts(
+  tx: OweExecutor,
+  args: {
+    undone: CompleteMaterializedRecord;
+    proposal: {
+      id: string;
+      workspaceId: string | null;
+      sessionId: string | null;
+    };
+    userId: string;
+    relationRows: Array<{
+      id: string;
+      sourceEntityId: string | null;
+      targetEntityId: string | null;
+      type: string;
+    }>;
+    /** An entity's kind: the filter key an entity fact declares. */
+    kindOf: (entityId: string) => string | undefined;
+  }
+): Promise<OwedEvent[]> {
   const { undone, proposal, userId } = args;
   const base = {
     userId,
@@ -568,92 +576,143 @@ function emitRevertEvents(args: {
     sessionId: proposal.sessionId,
   };
   const reason = { reason: "proposal.revert", proposalId: proposal.id };
-  // The retired records' `entity.delete` facts are owed in the undo's
-  // transaction (`revertProposalCreations`), not emitted here.
+  const owed: OwedEvent[] = [];
 
   for (const row of args.relationRows) {
     if (!(undone.relationIds ?? []).includes(row.id)) continue;
-    void recordDomainMutation({
-      ...base,
-      subjectType: "relation",
-      action: "delete",
-      subjectId: row.id,
-      logData: { id: row.id, ...reason },
-      data: {
-        relationType: row.type,
-        fromEntityId: row.sourceEntityId,
-        toEntityId: row.targetEntityId,
-        ...reason,
-      },
-    });
-    if (row.sourceEntityId && row.targetEntityId) {
-      syncRelationToPropertyOnDelete(
-        row.sourceEntityId,
-        row.targetEntityId,
-        row.type,
-        row.workspaceId
-      ).catch((err) =>
-        logger.warn(
-          { err, relationId: row.id },
-          "revert: relation→property reverse sync failed (link removed)"
-        )
-      );
-    }
-  }
-
-  for (const facetId of undone.facetIds ?? []) {
-    void recordDomainMutation({
-      ...base,
-      subjectType: "entity_facet",
-      action: "detach",
-      subjectId: facetId,
-      data: reason,
-    });
-  }
-
-  for (const diff of undone.propertyDiffs ?? []) {
-    const changedKeys = [
-      ...Object.keys(diff.after),
-      ...(diff.absentAfter ?? []),
-    ];
-    void recordDomainMutation({
-      ...base,
-      subjectType: diff.facetId ? "entity_facet" : "entity",
-      action: "update",
-      subjectId: diff.facetId ?? diff.entityId,
-      data: { changedKeys, ...reason },
-      logData: reason,
-    });
-    // The property index follows the restored values by itself: the
-    // database keeps it on every entity write (migration 0479).
-  }
-
-  // A restored config row is an UPDATE of that row (its earlier text is back).
-  for (const patch of undone.rowPatches ?? []) {
-    void recordDomainMutation({
-      ...base,
-      subjectType: patch.kind === "rule" ? "skill" : patch.kind,
-      action: "update",
-      subjectId: patch.id,
-      data: { changedKeys: Object.keys(patch.before), ...reason },
-    });
-  }
-
-  for (const [subjectType, ids] of [
-    ["automation", undone.automationIds ?? []],
-    ["skill", [...(undone.skillIds ?? []), ...(undone.ruleIds ?? [])]],
-  ] as const) {
-    for (const id of ids) {
-      void recordDomainMutation({
+    owed.push(
+      await oweEvent(tx, {
         ...base,
-        subjectType,
-        action: "update",
-        subjectId: id,
+        subjectType: "relation",
+        action: "delete",
+        subjectId: row.id,
         data: {
-          status: subjectType === "automation" ? "archived" : "inactive",
+          relationType: row.type,
+          fromEntityId: row.sourceEntityId,
+          toEntityId: row.targetEntityId,
           ...reason,
         },
-      });
+        delivery: "full",
+      })
+    );
+  }
+  for (const facetId of undone.facetIds ?? []) {
+    owed.push(
+      await oweEvent(tx, {
+        ...base,
+        subjectType: "entity_facet",
+        action: "detach",
+        subjectId: facetId,
+        data: reason,
+        delivery: "full",
+      })
+    );
+  }
+  for (const diff of undone.propertyDiffs ?? []) {
+    owed.push(
+      await oweEvent(tx, {
+        ...base,
+        subjectType: diff.facetId ? "entity_facet" : "entity",
+        action: "update",
+        subjectId: diff.facetId ?? diff.entityId,
+        data: {
+          changedKeys: [
+            ...Object.keys(diff.after),
+            ...(diff.absentAfter ?? []),
+          ],
+          ...(diff.facetId ? {} : { profileSlug: args.kindOf(diff.entityId) }),
+          ...reason,
+        },
+        delivery: "full",
+      })
+    );
+  }
+  // A restored config row is an update of it (a rule is a skill row).
+  for (const patch of undone.rowPatches ?? []) {
+    const data = { changedKeys: Object.keys(patch.before), ...reason };
+    // A session's edit is a logged fact at every door, an undo's too.
+    if (patch.kind === "focus_session") {
+      owed.push(
+        await oweEvent(tx, {
+          ...base,
+          subjectType: "focus_session",
+          action: "update",
+          subjectId: patch.id,
+          data,
+          delivery: "log",
+        })
+      );
+      continue;
     }
+    owed.push(
+      await oweEvent(tx, {
+        ...base,
+        subjectType:
+          patch.kind === "view"
+            ? "view"
+            : patch.kind === "automation"
+              ? "automation"
+              : patch.kind === "playbook"
+                ? "playbook"
+                : "skill",
+        action: "update",
+        subjectId: patch.id,
+        data,
+        delivery: "full",
+      })
+    );
+  }
+  for (const id of undone.automationIds ?? []) {
+    owed.push(
+      await oweEvent(tx, {
+        ...base,
+        subjectType: "automation",
+        action: "update",
+        subjectId: id,
+        data: { status: "archived", ...reason },
+        delivery: "full",
+      })
+    );
+  }
+  for (const id of [...(undone.skillIds ?? []), ...(undone.ruleIds ?? [])]) {
+    owed.push(
+      await oweEvent(tx, {
+        ...base,
+        subjectType: "skill",
+        action: "update",
+        subjectId: id,
+        data: { status: "inactive", ...reason },
+        delivery: "full",
+      })
+    );
+  }
+  return owed;
+}
+
+/** After the commit: each removed relation leaves the property that mirrored it. */
+function syncRemovedRelations(
+  removedIds: readonly string[],
+  relationRows: ReadonlyArray<{
+    id: string;
+    sourceEntityId: string | null;
+    targetEntityId: string | null;
+    type: string;
+    workspaceId: string | null;
+  }>
+): void {
+  for (const row of relationRows) {
+    if (!removedIds.includes(row.id)) continue;
+    if (!row.sourceEntityId || !row.targetEntityId) continue;
+    syncRelationToPropertyOnDelete(
+      row.sourceEntityId,
+      row.targetEntityId,
+      row.type,
+      row.workspaceId
+    ).catch((err) =>
+      logger.warn(
+        { err, relationId: row.id },
+        "revert: relation→property reverse sync failed (link removed)"
+      )
+    );
   }
 }

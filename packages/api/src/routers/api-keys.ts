@@ -72,7 +72,7 @@ import {
   proposedMessageFor,
 } from "../utils/permission-check.js";
 import { auditLog } from "../utils/audit-log.js";
-import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { apiKeyService } from "../services/api-keys.js";
 import { randomUUID, randomBytes, createHash } from "crypto";
 import {
@@ -1453,12 +1453,21 @@ export const apiKeysRouter = router({
         });
       }
 
-      const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
-
+      // The key and its `apiKey.create` fact commit together: this door's
+      // create owes it, the registration then verifies the key.
+      const minted: { owed: OwedEvent | null } = { owed: null };
       const registration = await createAndVerifyHubInboundKey(
-        apiKeyRepo,
+        {
+          create: async (data, actingUserId) => {
+            const made = await createKeyOwingFact({
+              data,
+              actingUserId,
+              workspaceId: resolvedWorkspaceId,
+            });
+            minted.owed = made.owed;
+            return made.apiKey;
+          },
+        },
         {
           keyName,
           // hubId marks this as a Hub Protocol key (traceable in audit logs).
@@ -1496,13 +1505,15 @@ export const apiKeysRouter = router({
             ...registrationTrace,
           },
         });
+        if (minted.owed) await dispatchOwed(minted.owed);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: `Key was issued but verification failed. Flow: ${flowId}`,
         });
       }
 
-      auditLog({
+      // The log row takes the owed id, so the delivery adopts it.
+      await auditLog({
         subjectType: "apiKey",
         action: "create",
         phase: "completed",
@@ -1515,15 +1526,11 @@ export const apiKeysRouter = router({
           strategy: input.strategy,
           ...registrationTrace,
         },
+        ...(minted.owed
+          ? { id: minted.owed.id, timestamp: minted.owed.at }
+          : {}),
       });
-
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "create",
-        subjectId: apiKey.id,
-        userId: ctx.userId,
-        workspaceId: resolvedWorkspaceId,
-      });
+      if (minted.owed) await dispatchOwed(minted.owed);
 
       const podUrl =
         process.env.PUBLIC_URL?.replace(/\/$/, "") || "http://localhost:4000";

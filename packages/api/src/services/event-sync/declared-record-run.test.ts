@@ -55,7 +55,8 @@ const h = vi.hoisted(() => ({
   owned: new Set<string>(),
   findApproved: vi.fn(),
   lookup: vi.fn(),
-  record: vi.fn(),
+  /** The log row of each owed write (`auditLog`). */
+  log: vi.fn(),
   dbUpdate: vi.fn(),
   findRejected: vi.fn(),
   relationExists: vi.fn(),
@@ -114,11 +115,10 @@ vi.mock("../../utils/pending-capture-dedup.js", async (importOriginal) => {
   return { ...actual, findRejectedConnectionSyncImport: h.findRejected };
 });
 
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../utils/domain-mutation.js")>();
-  return { ...actual, recordDomainMutation: h.record };
-});
+vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: h.log,
+}));
 
 vi.mock("./sync-state-store.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sync-state-store.js")>();
@@ -431,8 +431,8 @@ beforeEach(() => {
   h.relTx = [];
   h.dispatched = [];
   h.failOwe = null;
-  h.record.mockImplementation(async (o: { owed?: { id: string } }) => {
-    h.steps.push(`record:${o.owed?.id ?? "unowed"}`);
+  h.log.mockImplementation(async (o: { id?: string }) => {
+    h.steps.push(`record:${o.id ?? "unowed"}`);
     return null;
   });
   h.sync = { enabled: true, kinds: {} };

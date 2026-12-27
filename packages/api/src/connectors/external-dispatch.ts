@@ -32,6 +32,7 @@ import {
   oweMessageEvent,
   liveLinkWhere,
 } from "@synap/database";
+import { recordLogOnly } from "@synap/events";
 import {
   channels,
   ChannelType,
@@ -84,7 +85,6 @@ import {
   redactForStorage,
   redactSecretKeys,
 } from "../utils/redact-secrets.js";
-import { recordDomainMutation } from "../utils/domain-mutation.js";
 import { isConnectionAuthError } from "../services/connection-health/notify-connector-unhealthy.js";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../services/proposals/proposal-class.js";
 import {
@@ -339,9 +339,9 @@ import {
  * Record a completed external send to the run/event spine — the UNIVERSAL SINK
  * this wave closes: every outbound messaging send / provider proxy call that
  * reaches a real external system now leaves a `{channel}.{action}.completed`
- * event (audit log + best-effort automation/webhook fan-out via
- * `recordDomainMutation`), keyed by `correlationId` so `diagnose(correlationId)`
- * resolves it (see resolve-object-kind.ts's correlationId fallback).
+ * row (`recordLogOnly`: a record, no rule can name its type), keyed by
+ * `correlationId` so `diagnose(correlationId)` resolves it (see
+ * resolve-object-kind.ts's correlationId fallback).
  *
  * GUARANTEE (audit-is-best-effort discipline): this call is AWAITED — never
  * fire-and-forget — but its callers in this module catch a failed append and
@@ -354,16 +354,14 @@ import {
  * BEFORE the send, so that path alone could safely treat an audit failure as
  * "ambiguous, keep the claim, surface APPROVAL_FAILED" — but this function is
  * shared by both, so it cannot assume the claim exists. A missing audit row
- * is recoverable (logged here, still visible via `recordDomainMutation`'s
- * caller-side error); a duplicate outbound message is not. The automation/
- * webhook fan-out inside `recordDomainMutation` stays fire-and-forget
- * (unchanged best-effort side-effect semantics).
+ * is recoverable (each caller logs the error); a duplicate outbound message is
+ * not.
  */
 export async function recordExternalAction(opts: {
   /** e.g. "gmail" / "stalwart" / "discord" / "unipile" / "nango" / "vault" / "mcp". */
   channel: string;
-  /** e.g. "send" / "action". */
-  action: string;
+  /** A message sent, or a provider call made. */
+  action: "send" | "action";
   userId: string;
   workspaceId?: string | null;
   agentUserId?: string | null;
@@ -379,22 +377,26 @@ export async function recordExternalAction(opts: {
   status: "sent" | "failed";
   data?: Record<string, unknown>;
 }): Promise<void> {
-  await recordDomainMutation({
+  await recordLogOnly(db, {
+    type:
+      opts.action === "send"
+        ? `${opts.channel}.send.completed`
+        : `${opts.channel}.action.completed`,
     subjectType: opts.channel,
-    action: opts.action,
     subjectId: opts.correlationId,
     userId: opts.userId,
-    workspaceId: opts.workspaceId ?? null,
-    agentUserId: opts.agentUserId ?? null,
-    sessionId: opts.sessionId ?? null,
+    workspaceId: opts.workspaceId,
+    agentUserId: opts.agentUserId,
+    sessionId: opts.sessionId,
     correlationId: opts.correlationId,
     source: EXTERNAL_DISPATCH_SOURCE,
     data: {
       target: opts.target,
       status: opts.status,
       ...opts.data,
+      ...(opts.workspaceId ? { workspaceId: opts.workspaceId } : {}),
+      userId: opts.userId,
     },
-    throwOnError: true,
   });
 }
 

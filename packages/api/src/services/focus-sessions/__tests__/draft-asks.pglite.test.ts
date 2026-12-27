@@ -103,7 +103,7 @@ vi.mock("../../../utils/channel-visibility.js", async () => {
   return { channelVisibilityWhere: () => sql`true` };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async (
+  logRequested: async (
     _userId: string,
     type: string,
     data: Record<string, unknown>

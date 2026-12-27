@@ -85,7 +85,7 @@ export interface SentenceBeyond {
  * A subject may appear here only if a REAL emit can reach the automation
  * matcher with it. That is THREE conditions, and only the first is obvious:
  *
- *   1. A producer exists — an `emitSideEffects()` / `recordDomainMutation()`
+ *   1. A producer exists — an `oweEvent()` / `emitSideEffects()`
  *      call site carrying that `subjectType`. (`BaseRepository.emitCompleted`
  *      does NOT count: it appends to the fact bus for realtime/SSE/sync and
  *      never enqueues `automation-trigger-match`.)
@@ -129,7 +129,7 @@ export interface SentenceBeyond {
  *   emit anywhere. So the honest statement is: it fires for an agent grant that
  *   went through a proposal, and never for a direct human grant, because
  *   `routers/relations.ts:866` uses `auditLog` alone. A rule here would miss
- *   most real grants. Give that door a `recordDomainMutation` and the subject
+ *   most real grants. Give that door an owed fact and the subject
  *   becomes eligible.
  *   `tag`, `message`, `agent`, `agentRun`, `chatThread`, `workspaceMember`,
  *   `inboxItem` (camel), `feed_item` — no producer at all, on either root.
@@ -402,7 +402,7 @@ export function buildEventPattern(trigger: SentenceTrigger): string {
   const entityAction = VERB_TO_EVENT_ACTION[actionVerb] ?? actionVerb;
 
   // A ROLE "created" = the role ATTACHED. The facet doors emit
-  // `entity_facet.attach` (`emitFacetSideEffects`) with the parent in
+  // `entity_facet.attach` (`emitFacetAttached`) with the parent in
   // `data.entityId` and the role in `data.profileSlug`, so the kind filter
   // below (`profileSlug`) reads the role there unchanged.
   if (isRoleAttachTrigger(trigger)) return ROLE_ATTACH_EVENT_PATTERN;

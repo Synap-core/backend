@@ -30,6 +30,9 @@ import {
   proposedMessageFor,
 } from "../../utils/permission-check.js";
 import { auditLog } from "../../utils/audit-log.js";
+import { resolveFanOutOrigin } from "../../utils/fan-out-origin.js";
+import { commitEntityWrite } from "../../services/entities/entity-fact.js";
+import { dispatchOwed } from "@synap/events";
 import {
   roleRowInKeyReach,
   roleWriteGrantSpace,
@@ -62,7 +65,7 @@ import {
 import { readOnlyRoleReason } from "../../utils/read-only-words.js";
 import {
   entityWriteVisibleWhere,
-  emitFacetSideEffects,
+  oweFacetFacts,
   resolveFacetProfileSlug,
   FACET_SOURCE_ENUM,
   AUTOMATION_CONTEXT_INPUT,
@@ -517,7 +520,7 @@ export const facetProcs = {
           sourceProposalId: ctx.governanceProposalId,
           correlationId,
           // The door announces a NEW attach itself (`notifyFacetAttached` →
-          // `emitFacetSideEffects`, wired at boot) — every attach path, not
+          // `registerFacetAttachEmitter`, wired at boot) — every attach path, not
           // only this router. This is what it cannot know on its own.
           emitContext: {
             sessionId: ctx.sessionId ?? null,
@@ -814,16 +817,49 @@ export const facetProcs = {
       const undoBefore = receiptId
         ? await facetRepo.getById(input.facetId)
         : null;
-      const facet = await facetRepo.update(
-        input.facetId,
-        {
-          status: input.status,
-          properties: input.properties,
-          workspaceId: input.workspaceId ?? undefined,
-        },
-        ctx.userId,
-        existing.userId
-      );
+      const roleSlug = await resolveFacetProfileSlug(existing.profileId);
+      const updateOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: ctx.governanceProposalId,
+        subjectType: "entity_facet",
+      });
+      // The change and what it says commit together (durable events).
+      const updated = await commitEntityWrite(db, async (tx, events) => {
+        const row = await new FacetRepository(
+          tx as unknown as typeof db,
+          events
+        ).update(
+          input.facetId,
+          {
+            status: input.status,
+            properties: input.properties,
+            workspaceId: input.workspaceId ?? undefined,
+          },
+          ctx.userId,
+          existing.userId
+        );
+        const owed = await oweFacetFacts(tx, {
+          action: "update",
+          entityId: existing.entityId,
+          facetId: row.id,
+          profileSlug: roleSlug,
+          status: row.status,
+          changedKeys: [
+            ...(input.status !== undefined ? ["status"] : []),
+            ...(input.properties ? Object.keys(input.properties) : []),
+          ],
+          userId: ctx.userId,
+          agentUserId: input.agentUserId,
+          workspaceId: row.workspaceId ?? governanceWorkspaceId,
+          sessionId: ctx.sessionId ?? null,
+          entityTitle: parentForUpdate?.title,
+          automationContext: input.automationContext,
+          origin: updateOrigin,
+        });
+        return { row, owed };
+      });
+      await updated.afterCommit();
+      const { row: facet, owed: updateFacts } = updated.result;
 
       // Only a change of fields: undo does not restore a role's status. A role
       // with a lifecycle had its status moved above, under a record of its own,
@@ -849,7 +885,7 @@ export const facetProcs = {
         }
       }
 
-      // 4. .completed + emit
+      // 4. The log row takes the owed id, so the delivery adopts it.
       await auditLog({
         subjectType: "entity_facet",
         action: "update",
@@ -859,27 +895,10 @@ export const facetProcs = {
         agentUserId: input.agentUserId,
         workspaceId: filedWorkspaceId,
         correlationId,
+        id: updateFacts[0].id,
+        timestamp: updateFacts[0].at,
       });
-
-      const changedKeys = [
-        ...(input.status !== undefined ? ["status"] : []),
-        ...(input.properties ? Object.keys(input.properties) : []),
-      ];
-      emitFacetSideEffects({
-        action: "update",
-        entityId: existing.entityId,
-        facetId: facet.id,
-        profileSlug: await resolveFacetProfileSlug(facet.profileId),
-        status: facet.status,
-        changedKeys,
-        userId: ctx.userId,
-        workspaceId: facet.workspaceId ?? governanceWorkspaceId,
-        sessionId: ctx.sessionId ?? null,
-        entityTitle: parentForUpdate?.title,
-        automationContext: input.automationContext,
-        origin: ctx.origin,
-        proposalId: ctx.governanceProposalId,
-      });
+      await dispatchOwed(updateFacts);
 
       return {
         status: "updated" as const,
@@ -998,10 +1017,37 @@ export const facetProcs = {
         };
       }
 
-      // 3. Write (soft-delete)
-      await facetRepo.detach(input.facetId, ctx.userId, existing.userId);
+      // 3. Write (soft-delete), with what it says in the same transaction.
+      const roleSlug = await resolveFacetProfileSlug(existing.profileId);
+      const detachOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: ctx.governanceProposalId,
+        subjectType: "entity_facet",
+      });
+      const detached = await commitEntityWrite(db, async (tx, events) => {
+        await new FacetRepository(tx as unknown as typeof db, events).detach(
+          input.facetId,
+          ctx.userId,
+          existing.userId
+        );
+        return oweFacetFacts(tx, {
+          action: "detach",
+          entityId: existing.entityId,
+          facetId: input.facetId,
+          profileSlug: roleSlug,
+          userId: ctx.userId,
+          agentUserId: input.agentUserId,
+          workspaceId: existing.workspaceId ?? governanceWorkspaceId,
+          sessionId: ctx.sessionId ?? null,
+          entityTitle: parentForDetach?.title,
+          automationContext: input.automationContext,
+          origin: detachOrigin,
+        });
+      });
+      await detached.afterCommit();
+      const detachFacts = detached.result;
 
-      // 4. .completed + emit
+      // 4. The log row takes the owed id, so the delivery adopts it.
       await auditLog({
         subjectType: "entity_facet",
         action: "detach",
@@ -1011,21 +1057,10 @@ export const facetProcs = {
         agentUserId: input.agentUserId,
         workspaceId: filedWorkspaceId,
         correlationId,
+        id: detachFacts[0].id,
+        timestamp: detachFacts[0].at,
       });
-
-      emitFacetSideEffects({
-        action: "detach",
-        entityId: existing.entityId,
-        facetId: input.facetId,
-        profileSlug: await resolveFacetProfileSlug(existing.profileId),
-        userId: ctx.userId,
-        workspaceId: existing.workspaceId ?? governanceWorkspaceId,
-        sessionId: ctx.sessionId ?? null,
-        entityTitle: parentForDetach?.title,
-        automationContext: input.automationContext,
-        origin: ctx.origin,
-        proposalId: ctx.governanceProposalId,
-      });
+      await dispatchOwed(detachFacts);
 
       return { status: "detached" as const, message: "Facet detached" };
     }),

@@ -53,7 +53,7 @@ describe("Is the pod keeping up?", () => {
         lane({ lane: "incoming", retrying: 1, oldestRetryingSeconds: 180 }),
       ])
     );
-    expect(out).toContain("3 events are waiting, the oldest for 12 min");
+    expect(out).toContain("3 events are waiting, the oldest for 12m");
     expect(out).toContain(">Late<");
     expect(out).not.toContain(ON_TIME);
   });
@@ -77,7 +77,7 @@ describe("Is the pod keeping up?", () => {
       )
     );
     expect(out).toContain("2 events were given up on");
-    expect(out).toContain("1 event is waiting, for 15 min");
+    expect(out).toContain("1 event is waiting, for 15m");
     expect(out).toContain(">Stuck<");
   });
 
@@ -116,7 +116,7 @@ describe("Is the pod keeping up?", () => {
       render(
         delivery("stuck", [lane({ waiting: 1000, oldestWaitingSeconds: 3600 })])
       )
-    ).toContain("More than 1000 events are waiting");
+    ).toContain("More than 1,000 events are waiting");
   });
 
   it("unknown and a failed read are never on time", () => {

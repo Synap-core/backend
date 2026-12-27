@@ -319,6 +319,8 @@ export const EVENT_TOUCHES: Readonly<
 export const UNDECLARED_EVENTS: ReadonlySet<string> = new Set([
   "access_request",
   "apiKey",
+  "automation",
+  "playbook",
   // Facts a development or CI tool reports: a subject the pod does not hold.
   "ci",
   "dev",

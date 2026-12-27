@@ -1027,6 +1027,21 @@ describe("library.add from a pod file (relay through the pod)", () => {
     // Fresh: the sweep leaves it.
     expect(await expireLibraryRelayFiles()).toBe(0);
     expect((await fileState(refusedClip)).gone).toBe(false);
+    // A delete whose fact cannot be owed deletes nothing: the next sweep will.
+    await q(
+      `alter table event_outbox add constraint refuse_delete check (type <> 'entity.delete.completed') not valid`
+    );
+    try {
+      expect(
+        await expireLibraryRelayFiles(new Date(Date.now() + 8 * 86_400_000))
+      ).toBe(0);
+    } finally {
+      await q(`alter table event_outbox drop constraint refuse_delete`);
+    }
+    expect(await fileState(refusedClip)).toEqual({
+      gone: false,
+      bytesKept: true,
+    });
     // Eight days later: deleted, and only the relay file.
     expect(
       await expireLibraryRelayFiles(new Date(Date.now() + 8 * 86_400_000))

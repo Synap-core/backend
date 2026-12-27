@@ -172,7 +172,7 @@ export type EventPhase = (typeof EVENT_PHASES)[number];
  * with a CRUD action — or null.
  *
  * `completed` is the ONE phase a finished domain mutation writes
- * (`recordDomainMutation`); `requested` / `validated` / `denied` are the
+ * (`oweEvent`); `requested` / `validated` / `denied` are the
  * governance phases of the same change (the activity ledger already tells
  * those), and a connector family (`external_message.received`, …) is not a
  * record change. Reading only `completed` is what keeps one change ONE
@@ -295,6 +295,10 @@ export const DOMAIN_SUBJECT_TYPES = [
   // An automation's run that could not start for its record
   // (`automation-executor.ts`): `automation_run.subject_refused`.
   "automation_run",
+  // An undo put one back (`revert-creations.ts`): `automation.update`,
+  // `playbook.update`.
+  "automation",
+  "playbook",
   "command",
   "external_channel",
   "external_webhook",
@@ -315,7 +319,7 @@ export const DOMAIN_SUBJECT_TYPES = [
   "track",
   // A ROLE attached / updated / detached on an entity (Kind + Facets): the
   // facet doors emit `entity_facet.attach|update|detach` with a workspace
-  // (`routers/entities/helpers.ts` `emitFacetSideEffects`). A role's `created`
+  // (`routers/entities/helpers.ts` `oweFacetFacts`). A role's `created`
   // activator compiles to the attach (R1, `buildEventPattern`); its actions
   // are domain verbs, not CRUD, hence this list.
   "entity_facet",

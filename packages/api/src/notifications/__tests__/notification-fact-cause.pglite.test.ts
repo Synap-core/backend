@@ -57,7 +57,7 @@ vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: () => undefined,
 }));
 vi.mock("../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";

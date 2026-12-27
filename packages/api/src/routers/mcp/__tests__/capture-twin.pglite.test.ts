@@ -250,15 +250,11 @@ vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
 }));
 vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitHubRealtimeEvent: () => undefined,
-}));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: async () => null,
 }));
 vi.mock("../../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: () => undefined,

@@ -56,7 +56,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
   dispatchOwed: async () => 0,
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,
