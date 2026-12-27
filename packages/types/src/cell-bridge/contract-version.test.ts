@@ -59,6 +59,8 @@ import {
   FRAME_ROOM_EVENT_PROTOCOL_VERSION,
   FRAME_ROOM_EVENT_TYPE,
   SURFACE_CONTEXT_FIELDS,
+  CELL_BRIDGE_PERSON_ONLY_READ_OPS,
+  FRAME_CONNECT_SOURCE_KIND,
 } from "./index.js";
 import {
   ENGINE_PAGE_DEFAULT_SLOTS,
@@ -163,6 +165,8 @@ import {
  * 60 adds what a board places: the reads `cellInstances.get` and `page.read`,
  * and the error code `ANSWER_TOO_LARGE`.
  * 61 adds the relation types (`relations.types`).
+ * 62 adds a live source (`source.live`, `source.image`) and from 62 also the
+ * reads a person alone makes and the target "connect a source" (`liveSource`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -229,6 +233,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 61: the test's own shape code run with node on the Mac (the same script
   // reproduces the recorded 60 hash); the devbox run checks it.
   61: "afedce5ea5c6a3080691863fdba4468adec2a3eb3c7e9ae95a03c717284bf4d7",
+  // 62: the test's own shape code run with tsx on the Mac (the same script
+  // reproduces the recorded 61 hash); CI checks it.
+  62: "2b2d9fdd9135fa3d8846f85134963e5003657cfe025031356b2773423aef3a74",
 };
 
 describe("the frame contract's version", () => {
@@ -296,6 +303,10 @@ describe("the frame contract's version", () => {
           commandBarItem: [
             ...COMMAND_BAR_HOST_ITEM_FIELDS,
             COMMAND_BAR_HOST_ITEMS_MAX,
+          ],
+          liveSource: [
+            ...CELL_BRIDGE_PERSON_ONLY_READ_OPS,
+            FRAME_CONNECT_SOURCE_KIND,
           ],
         })
       )
@@ -613,5 +624,27 @@ describe("the frame contract at 58", () => {
     expect(CELL_BRIDGE_READ_OPS["launcher.get"]).toEqual([]);
     expect(isCellBridgeSynapOnlyReadOp("resources.recentOpened")).toBe(true);
     expect(isCellBridgeSynapOnlyReadOp("launcher.get")).toBe(true);
+  });
+});
+
+describe("the frame contract at 62", () => {
+  it("is at least 62 from the live source on (two reads, a person's alone, never published)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(62);
+    expect(CELL_BRIDGE_READ_OPS["source.live"]).toEqual([
+      "provider",
+      "kind",
+      "parentId",
+      "cursor",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["source.image"]).toEqual([
+      "provider",
+      "kind",
+      "parentId",
+      "id",
+    ]);
+    expect([...CELL_BRIDGE_PERSON_ONLY_READ_OPS]).toEqual([
+      "source.live",
+      "source.image",
+    ]);
   });
 });

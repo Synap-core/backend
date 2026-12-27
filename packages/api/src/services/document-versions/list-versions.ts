@@ -25,7 +25,10 @@ import {
   documentVersions,
   drizzleSql,
 } from "@synap/database";
-import { loadReadableDocument } from "../../utils/document-edit-access.js";
+import {
+  isReleasedOnlyReader,
+  loadReadableDocument,
+} from "../../utils/document-edit-access.js";
 import { resolveActorNames } from "../../utils/resolve-actor-names.js";
 import { releaseRefusal } from "./promote-release.js";
 
@@ -70,6 +73,18 @@ export async function listDocumentVersions(input: ListDocumentVersionsInput) {
     DOCUMENT_VERSION_LIST_MAX_LIMIT
   );
   const ofThisDocument = eq(documentVersions.documentId, document.id);
+  // A project guest lists RELEASES only, at or before the current one (no
+  // current release, no list): never a draft or an unreleased version.
+  const guest = await isReleasedOnlyReader(input.userId, document);
+  const kind = guest ? "release" : input.kind;
+  const guestCeiling = guest
+    ? document.releasedVersionId
+      ? drizzleSql`${documentVersions.releaseNumber} <= (
+          select r.release_number from document_versions r
+           where r.id = ${document.releasedVersionId}
+             and r.document_id = ${document.id} and r.kind = 'release')`
+      : drizzleSql`false`
+    : undefined;
 
   const [rows, pointed] = await Promise.all([
     db
@@ -78,9 +93,8 @@ export async function listDocumentVersions(input: ListDocumentVersionsInput) {
       .where(
         and(
           ofThisDocument,
-          input.kind === "release"
-            ? eq(documentVersions.kind, "release")
-            : undefined,
+          kind === "release" ? eq(documentVersions.kind, "release") : undefined,
+          guestCeiling,
           // Keyset on (created_at, id), read from the cursor row itself so no
           // timestamp precision is lost through JS. A cursor that is not a row
           // of this document matches nothing.

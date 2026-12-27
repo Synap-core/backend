@@ -33,6 +33,10 @@ import {
   workspaces,
   workspaceMembers,
   apiKeys,
+  entities,
+  entityFacets,
+  podMembers,
+  profiles,
   type db as DatabaseHandle,
 } from "@synap/database";
 import {
@@ -75,10 +79,21 @@ const VIEWERS = [
 ];
 const AGENT = "agent-1";
 const ids: string[] = [];
+let ownersRequest = "";
 
 beforeAll(async () => {
   const client = new PGlite();
-  for (const t of [proposals, users, workspaces, workspaceMembers, apiKeys]) {
+  for (const t of [
+    proposals,
+    users,
+    workspaces,
+    workspaceMembers,
+    apiKeys,
+    entities,
+    entityFacets,
+    podMembers,
+    profiles,
+  ]) {
     await client.exec(ddlFor(t as unknown as PgTable));
   }
   await client.exec(`
@@ -114,6 +129,20 @@ beforeAll(async () => {
       ]
     );
   }
+  // About a stranger's own record, kept outside the space it was filed in:
+  // its owner is admitted by both gates (`record-gate.ts`).
+  const record = randomUUID();
+  ownersRequest = randomUUID();
+  ids.push(ownersRequest);
+  await client.query(
+    `insert into entities (id, user_id, type, title) values ($1, 'stranger', 'company', 'Kept')`,
+    [record]
+  );
+  await client.query(
+    `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by)
+     values ($1, $2, 'pending', 'update', 'entity', $3, $4::jsonb, 'x')`,
+    [ownersRequest, WS, record, JSON.stringify({ data: { id: record } })]
+  );
   ids.push(randomUUID()); // a missing id
   holder.db = drizzle(client, {
     schema: { proposals, users, workspaces, workspaceMembers },
@@ -136,6 +165,9 @@ describe("batch proposal visibility ≡ the single gate", () => {
         else hidden++;
       }
     }
+    expect((await visibleProposalIds(ids, "stranger")).has(ownersRequest)).toBe(
+      true
+    );
     expect(seen).toBeGreaterThan(5);
     expect(hidden).toBeGreaterThan(5);
   });

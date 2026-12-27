@@ -81,6 +81,8 @@ export interface KnowhowItem {
   kind: "skill" | "rule";
   name: string;
   slug: string | null;
+  /** The skill row's own description: what a search also matches. */
+  description: string | null;
   /** When it is used: the space's "when" line, else its description. */
   when: string | null;
   /** A skill with neither: nothing tells an agent when to load it. */
@@ -311,6 +313,7 @@ export async function readKnowhowOverview(input: {
       kind: rule ? "rule" : "skill",
       name: row.name,
       slug: row.slug ?? null,
+      description: row.description?.trim() || null,
       when,
       ...(!rule && !when ? { noTrigger: true as const } : {}),
       appliesIn: appliesIn(row),

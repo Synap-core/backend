@@ -194,11 +194,18 @@ export interface DeepStructureStats {
    */
   extractedDropped: Record<ExtractedRecordDropReason, number>;
   /**
-   * Each record folded into its note, by title, with its note's file and why
-   * (`FOLD_REASONS`): the review names what a note did not give, instead of
-   * only counting it.
+   * Each record drawn out and not made, by title, with its note's file and
+   * why: the review names what a note did not give, instead of only counting
+   * it. Every drop reason is listed (round 29: a copy or a record with
+   * nothing of its own was only counted).
    */
   extractedFolded: ImportFoldedRecord[];
+  /**
+   * Records the AI drew out of the notes it answered for, every one of them:
+   * each ends made, merged into another record of the run
+   * (`duplicatesMerged`), or listed in `extractedFolded`.
+   */
+  extractedDrawn: number;
   /** Kept records whose copied section of the source was taken out. */
   sectionCopiesRemoved: number;
   /** Records made with no verified passage of their note (hollow, rule 7). */
@@ -236,7 +243,7 @@ export interface ImportFoldedRecord {
   title: string;
   /** The file of its note. */
   file: string;
-  reason: ExtractedRecordDropReason;
+  reason: ImportFoldReason;
   /**
    * Under "section-limit": the record its section gave instead. Absent when
    * the section is too short to give any.
@@ -246,12 +253,12 @@ export interface ImportFoldedRecord {
   keptPastCap?: boolean;
 }
 
-/** The drop reasons that fold a record into its note (its links go there). */
-const FOLD_REASONS: ReadonlySet<ExtractedRecordDropReason> = new Set([
-  "restates-note",
-  "section-limit",
-  "over-note-cap",
-]);
+/**
+ * Why a drawn record was folded into its note: a drop reason of its verdict,
+ * or "older-copy", it only repeated an older copy of the note
+ * (`settleAgainstPod`).
+ */
+export type ImportFoldReason = ExtractedRecordDropReason | "older-copy";
 
 export interface DeepStructureResult {
   operations: CompositeProposalOperation[];
@@ -277,6 +284,12 @@ export interface DeepStructureResult {
    * first of them that does not takes its place.
    */
   sectionRunnersUp?: Map<string, SectionRunnerUp[]>;
+  /**
+   * The ref of each record drawn out of a note that was given a row, made or
+   * held aside as a runner-up: the quality report counts the ones still made
+   * (`accountDrawnRecords`).
+   */
+  drawnRecordRefs?: Set<string>;
 }
 
 /** A record its section folded, ready to take the kept one's place. */
@@ -308,7 +321,8 @@ export function takePromotedFolds(
     const at = stats.extractedFolded.indexOf(next.folded);
     if (at < 0) continue;
     stats.extractedFolded.splice(at, 1);
-    stats.extractedDropped[next.folded.reason]--;
+    const reason = next.folded.reason;
+    if (reason !== "older-copy") stats.extractedDropped[reason]--;
     // The section's other folds named the record that folded: they now name
     // the one made in its place.
     const winner = next.folded.keptTitle;
@@ -868,6 +882,8 @@ export async function deepStructureImportItems(
     "section-limit": 0,
   };
   const extractedFolded: ImportFoldedRecord[] = [];
+  let extractedDrawn = 0;
+  const drawnRecordRefs = new Set<string>();
   let sectionCopiesRemoved = 0;
   let extractedWithoutExcerpt = 0;
   let extractedExcerptRejected = 0;
@@ -994,6 +1010,7 @@ export async function deepStructureImportItems(
       srcRefOfItem[i] = srcRef;
     }
     if (!res) continue;
+    extractedDrawn += res.entities.length;
     const source = sourceText(items[i].body ?? "");
 
     // The model's links between records of this note: how many each record
@@ -1082,6 +1099,7 @@ export async function deepStructureImportItems(
       keep: verdict.keep,
       slug: verdict.slug,
       ...(verdict.urlKey ? { urlKey: verdict.urlKey } : {}),
+      ...(verdict.drawnAsIdentity ? { drawnAsIdentity: true } : {}),
       excerpt: verdict.excerpt ?? e.excerpt ?? e.properties?.excerpt,
     }));
     // Each record folded by that rule → the one kept instead (null: none).
@@ -1157,7 +1175,9 @@ export async function deepStructureImportItems(
               }
             : {}),
         };
-        if (FOLD_REASONS.has(reason)) extractedFolded.push(fold);
+        // Every drop is listed, a copy and a record with nothing of its own
+        // included: its links go to the note all the same.
+        extractedFolded.push(fold);
         const line = runnerUpOf.get(k);
         if (line && reason === "section-limit") standby = { ...line, fold };
         // A stand-in for the note (rule 6): its own description goes to the
@@ -1206,6 +1226,7 @@ export async function deepStructureImportItems(
       }
 
       const ref = standby ? `ru${runnerUpCounter++}` : `e${refCounter++}`;
+      drawnRecordRefs.add(ref);
       // Held aside, nothing else of the run joins it or links to it.
       if (!standby) {
         refByKey.set(key, ref);
@@ -1273,6 +1294,10 @@ export async function deepStructureImportItems(
       if (verdict.inventedFields.length > 0)
         addImportChange(changes, ref, "invented-fields-dropped", {
           fields: verdict.inventedFields,
+        });
+      if (verdict.repeatedFields?.length)
+        addImportChange(changes, ref, "repeated-fields-dropped", {
+          fields: verdict.repeatedFields,
         });
 
       // Body precedence: the model's own `content` field (prompt rule 12 — the
@@ -1533,6 +1558,7 @@ export async function deepStructureImportItems(
     structureMeta,
     recordSourceFileByRef,
     sectionRunnersUp: sectionRunnersUpByRef,
+    drawnRecordRefs,
     unansweredNoteRefs,
     stats: {
       itemsProcessed,
@@ -1550,6 +1576,7 @@ export async function deepStructureImportItems(
       degradedByProfile,
       extractedDropped,
       extractedFolded,
+      extractedDrawn,
       sectionCopiesRemoved,
       extractedWithoutExcerpt,
       extractedExcerptRejected,

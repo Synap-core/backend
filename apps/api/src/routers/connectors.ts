@@ -27,6 +27,7 @@ import {
   enqueueConnectionSync,
   reconcileLiveConnections,
   refreshPokedConnectionScopes,
+  refreshConnectionAccountLabel,
   readBrokerTrustDiagnostics,
 } from "@synap/api";
 import { config, createLogger } from "@synap-core/core";
@@ -219,6 +220,10 @@ connectorsRouter.post("/sync-trigger", async (c) => {
       userId: podUserId,
       providerConfigKey,
       brokerConnectionId: connectionId,
+    });
+    await refreshConnectionAccountLabel({
+      registryConnectionId: conn.id,
+      userId: podUserId,
     });
   }
 

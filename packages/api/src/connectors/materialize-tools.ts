@@ -17,7 +17,7 @@
  * tool already carries verbs.
  */
 
-import { db, eq, and, isNull, drizzleSql } from "@synap/database";
+import { db, eq, and, inArray, isNull, drizzleSql } from "@synap/database";
 import {
   tools,
   capabilities as capabilitiesTable,
@@ -190,6 +190,49 @@ export function annotateProviderPendingInstall<
 }
 
 /**
+ * Does this provider row's package carry verbs, i.e. is it installed? A tool
+ * with ways to connect keeps its verb catalog on its anchor, while the
+ * credentialRef sits on the way row (`methodOf` = the anchor, `tool-methods.ts`):
+ * read there. Reading the way row's own, always empty, list re-applied the
+ * catalog's newest version at every refresh, with no update approved.
+ */
+async function carriesVerbs(row: {
+  capabilities: unknown;
+  methodOf?: string | null;
+}): Promise<boolean> {
+  let verbs = row.capabilities;
+  if (row.methodOf) {
+    const [anchor] = await db
+      .select({ capabilities: tools.capabilities })
+      .from(tools)
+      .where(eq(tools.id, row.methodOf))
+      .limit(1);
+    verbs = anchor?.capabilities;
+  }
+  return Array.isArray(verbs) && verbs.length > 0;
+}
+
+/** Of these `nango://` refs, the ones whose pod-wide provider tool is installed with verbs. */
+export async function installedProviderRefs(
+  refs: string[]
+): Promise<Set<string>> {
+  if (refs.length === 0) return new Set();
+  const rows = await db
+    .select({
+      ref: tools.credentialRef,
+      capabilities: tools.capabilities,
+      methodOf: tools.methodOf,
+    })
+    .from(tools)
+    .where(and(inArray(tools.credentialRef, refs), isNull(tools.workspaceId)));
+  const installed = new Set<string>();
+  for (const row of rows) {
+    if (row.ref && (await carriesVerbs(row))) installed.add(row.ref);
+  }
+  return installed;
+}
+
+/**
  * The pending install of a family template: the governed apply files the
  * template's container as a `capability.create` proposal carrying its address
  * (`templateKey`). While one is pending the install waits on review, so it is
@@ -263,7 +306,11 @@ export async function materializeConnectorTools(
     const displayName = displayNameByProvider.get(provider) ?? provider;
 
     const existing = await db
-      .select({ id: tools.id, capabilities: tools.capabilities })
+      .select({
+        id: tools.id,
+        capabilities: tools.capabilities,
+        methodOf: tools.methodOf,
+      })
       .from(tools)
       .where(
         and(eq(tools.credentialRef, credentialRef), isNull(tools.workspaceId))
@@ -277,9 +324,7 @@ export async function materializeConnectorTools(
 
     if (existing[0]) {
       toolId = existing[0].id;
-      hasVerbs = Array.isArray(existing[0].capabilities)
-        ? existing[0].capabilities.length > 0
-        : false;
+      hasVerbs = await carriesVerbs(existing[0]);
     } else {
       const inserted = await db
         .insert(tools)
@@ -307,7 +352,11 @@ export async function materializeConnectorTools(
         // Lost the race — the row exists now; pick it up so the caller still
         // gets its id (and the next sync/refetch surfaces it).
         const found = await db
-          .select({ id: tools.id, capabilities: tools.capabilities })
+          .select({
+            id: tools.id,
+            capabilities: tools.capabilities,
+            methodOf: tools.methodOf,
+          })
           .from(tools)
           .where(
             and(
@@ -318,9 +367,7 @@ export async function materializeConnectorTools(
           .limit(1);
         if (found[0]) {
           toolId = found[0].id;
-          hasVerbs = Array.isArray(found[0].capabilities)
-            ? found[0].capabilities.length > 0
-            : false;
+          hasVerbs = await carriesVerbs(found[0]);
         }
       }
     }

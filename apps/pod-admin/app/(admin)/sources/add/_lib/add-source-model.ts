@@ -591,6 +591,12 @@ export function flowHref(flow: {
   return s ? `/sources/add?${s}` : "/sources/add";
 }
 
+/** The same step, keeping where the flow goes back to once connected. */
+export function withReturn(href: string, returnTo: string | null): string {
+  if (!returnTo) return href;
+  return `${href}${href.includes("?") ? "&" : "?"}${new URLSearchParams({ return: returnTo })}`;
+}
+
 // ─── The connect step's link: an ask to answer, an approval, a way back ──
 
 /**

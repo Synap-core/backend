@@ -170,6 +170,26 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     enabled: true,
   },
   {
+    // An automation's run that starts nothing because the thing it fired for
+    // cannot be used in the playbook's space. The notice re-reads the run
+    // (api `run-subject-refused-notice.ts`).
+    id: "builtin:run-without-its-subject-told",
+    title: "A playbook that cannot start for its record tells you",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.AUTOMATION_RUN_SUBJECT_REFUSED.type],
+    },
+    via: { link: "subject" },
+    do: { effect: "notify", notification: "automation.notification" },
+    // It tells and moves nothing, so it cannot extend a chain; and a run
+    // refused at the cap is one its owner must hear of.
+    underChainGuard: false,
+    order: 55,
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
     // R5b: was the `lane-rollup` reactor on the close door's event. A lane
     // closed done meets the ONE parent output it was spawned for; the
     // effect re-reads both sessions (the lane's `closedAs` from its row,

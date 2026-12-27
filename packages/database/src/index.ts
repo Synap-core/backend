@@ -512,6 +512,8 @@ export {
   leftSays,
   recordTemplateGiven,
   saidNoTo,
+  setTemplateGivenValue,
+  START_HOME_KEY,
   saysPrint,
   undatedNos,
   templateItemChoiceId,

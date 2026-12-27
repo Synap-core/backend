@@ -20,7 +20,7 @@ import {
 } from "./frame-csp";
 
 const CSP = "content-security-policy";
-const HUB = "frame-ancestors 'self' https://hub.synap.live";
+const SELF = "frame-ancestors 'self'";
 const ORIGIN = "https://admin.pod.test";
 
 describe("who may frame a page", () => {
@@ -40,9 +40,9 @@ describe("who may frame a page", () => {
 
   const PAGES = ["/home", "/open/abc", "/open/proposal/abc", "/login", "/d/t"];
 
-  it("is the console and the Hub, on every kind of page", async () => {
+  it("is the console alone, on every kind of page, with nothing set", async () => {
     for (const path of PAGES) {
-      expect(await csp(path), path).toBe(`frame-src 'none'; ${HUB}`);
+      expect(await csp(path), path).toBe(`frame-src 'none'; ${SELF}`);
     }
   });
 
@@ -57,7 +57,7 @@ describe("who may frame a page", () => {
     }
   });
 
-  it("follows the setting, which replaces the Hub and keeps 'self'", async () => {
+  it("follows the setting, which adds origins and keeps 'self'", async () => {
     vi.stubEnv(
       FRAME_ANCESTORS_ENV,
       "http://localhost:3020 https://hub.preview.example/"
@@ -72,7 +72,7 @@ describe("who may frame a page", () => {
   it("stays when the frame-source switch is off", async () => {
     vi.stubEnv(FRAME_CSP_ENV, "off");
     for (const path of PAGES) {
-      expect(await csp(path), path).toBe(HUB);
+      expect(await csp(path), path).toBe(SELF);
     }
   });
 });
@@ -82,9 +82,9 @@ describe("frameAncestorsRule", () => {
     expect(frameAncestorsRule("'self'")).toBe("frame-ancestors 'self'");
   });
 
-  it("drops what is not one origin, and keeps the default when none is left", () => {
+  it("drops what is not one origin, and adds none when none is left", () => {
     for (const raw of ["", "  ", "*", "hub.synap.live", "https://a.test;x"]) {
-      expect(frameAncestorsRule(raw), raw).toBe(HUB);
+      expect(frameAncestorsRule(raw), raw).toBe(SELF);
     }
     expect(frameAncestorsRule("https://a.test/path https://b.test:8443")).toBe(
       "frame-ancestors 'self' https://b.test:8443"

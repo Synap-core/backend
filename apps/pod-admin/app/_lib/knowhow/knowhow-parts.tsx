@@ -39,7 +39,7 @@ import {
   type KnowhowSpaceLike,
   type PersonalityLike,
 } from "./knowhow-model";
-import { isMust, ruleMarkOf, type RuleRow } from "./rules-model";
+import { isMust, ruleDaysLeft, ruleMarkOf, type RuleRow } from "./rules-model";
 
 /** Each object draws its registry mark, as its page header does (`kindIcon`). */
 export const SkillIcon = kindIcon("instruction_skill");
@@ -124,6 +124,68 @@ export function DeliveryMeter({
   );
 }
 
+/** Above this share of the per-turn room, the bar takes a colour and a word. */
+const ROOM_WARN = 0.8;
+
+/**
+ * How full the per-turn room is (`knowhow.overview`'s `lenses[].roomUsed`): a
+ * thin bar. Neutral until it is nearly full; its words are for a screen reader
+ * and the tooltip.
+ */
+export function RoomBar({ used }: { used: number }) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const n = Math.min(100, Math.round(used * 100));
+  const high = used > ROOM_WARN;
+  const words = t("room.full", { n });
+  return (
+    <span className="inline-flex shrink-0 items-center gap-2">
+      {high && (
+        <span className="type-meta text-status-stale">
+          {t("room.almostFull")}
+        </span>
+      )}
+      <span
+        role="meter"
+        aria-label={t("room.label")}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={n}
+        aria-valuetext={words}
+        title={`${t("room.label")}: ${words}`}
+        className="block h-1 w-24 overflow-hidden rounded-full bg-foreground/10"
+      >
+        <span
+          aria-hidden
+          className={`block h-full ${high ? "bg-status-stale" : "bg-foreground/40"}`}
+          style={{ width: `${n}%` }}
+        />
+      </span>
+    </span>
+  );
+}
+
+/**
+ * What the overview could not read, in one quiet line: an agent it failed to
+ * read, or more agents than it walked. Absent when all was read.
+ */
+export function ReachGapLine({
+  unread = 0,
+  capped = false,
+}: {
+  unread?: number;
+  capped?: boolean;
+}) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const words = [
+    unread > 0 ? t("reaches.unread", { n: unread }) : null,
+    capped ? t("reaches.capped") : null,
+  ].filter(Boolean);
+  if (words.length === 0) return null;
+  return (
+    <p className="px-1 pt-3 type-meta text-foreground/65">{words.join(" ")}</p>
+  );
+}
+
 /** One skill, as every Know-how list draws it. */
 export function SkillLine({
   row,
@@ -186,6 +248,12 @@ export function SkillLine({
   );
 }
 
+/** The words key of a skip: every turn leaves the words out. */
+export const SKIP_WORD = {
+  "too-long": "mark.tooLong",
+  "no-room": "mark.noRoom",
+} as const;
+
 /**
  * A rule's strength when it is Must: a word in a quiet outlined chip, never a
  * status pill. A state (Off, Draft, its skill is off) is a pill with a dot;
@@ -209,6 +277,7 @@ export function RuleLine({
   renewable = false,
   actions,
   delivery,
+  skipped = null,
   notes = [],
   status,
 }: RowExtras & {
@@ -216,8 +285,11 @@ export function RuleLine({
     RuleRow,
     "id" | "name" | "workspaceId" | "approved" | "draft" | "until" | "strength"
   >;
-  where: string;
+  /** Null: not said here (the group says it). */
+  where: string | null;
   href: string | null;
+  /** The turns leave its words out (`knowhow.overview`). */
+  skipped?: "too-long" | "no-room" | null;
   /** It joins a skill that is off (`ruleSkillIsOff`). */
   skillOff?: boolean;
   /** The viewer may renew it (a pod admin): an ended rule offers Renew. */
@@ -230,9 +302,14 @@ export function RuleLine({
   const t = useT(KNOWHOW_CATALOGS);
   const router = useRouter();
   const m = ruleMarkOf(rule, skillOff);
+  // A skip outranks "ends soon": it is not reaching anyone now.
+  const skip = m === null || m === "ending" ? skipped : null;
+  const ending = m === "ending" && !skip ? ruleDaysLeft(rule) : null;
   const words = [
     where,
-    rule.until ? t("mark.until", { date: formatDate(rule.until) }) : null,
+    rule.until && ending === null
+      ? t("mark.until", { date: formatDate(rule.until) })
+      : null,
     ...notes,
   ]
     .filter(Boolean)
@@ -273,7 +350,11 @@ export function RuleLine({
                 ? mark("unknown", t("mark.draft"))
                 : m === "skill-off"
                   ? mark("stale", t("mark.skillOff"))
-                  : undefined)
+                  : skip
+                    ? mark("stale", t(SKIP_WORD[skip]))
+                    : ending !== null
+                      ? mark("stale", t("mark.endsIn", { n: ending }))
+                      : undefined)
         }
         onSelect={href ? () => router.push(href) : undefined}
         actions={

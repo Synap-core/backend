@@ -144,6 +144,7 @@ const PLAN_OP_KEYS = {
     projectId: "caller",
     projectRef: "caller",
     targetWorkspaceId: "caller",
+    homeWorkspaceId: "server",
     bodyAsDocument: "server",
     externalLinks: "server",
   },

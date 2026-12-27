@@ -1061,6 +1061,13 @@ export interface CompositeCreateEntityOp {
    * approve path unchanged). entities.create validates membership.
    */
   targetWorkspaceId?: string;
+  /**
+   * The space a POD-WIDE record is filed FOR (`home_workspace_id`), passed to
+   * entities.create as `homeWorkspaceId`. Never pins: the row still lands
+   * pod-wide, and only when this op creates it (a linked existing entity keeps
+   * its own home).
+   */
+  homeWorkspaceId?: string;
   title?: string;
   description?: string;
   properties?: Record<string, unknown>;

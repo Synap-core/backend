@@ -499,5 +499,16 @@
  *      `relations.listTypes`' answer), what a board's frame offers when an
  *      arrow between two records is saved as a relation. A bundle that reads
  *      it needs 61; a pod on 60 refuses it, so it holds the bundle.
+ *  62  a live source in a frame (`source-reads.ts`): the reads `source.live`
+ *      (`provider`, `kind`, `parentId`, `cursor`: the viewer's own list of a
+ *      service that may only be shown live) and `source.image` (`provider`,
+ *      `kind`, `parentId`, `id`: one listed item's picture, as bytes), both
+ *      answered for a signed-in person only
+ *      (`CELL_BRIDGE_PERSON_ONLY_READ_OPS`); and the open target
+ *      `connect-source` (`parseFrameConnectSource`): the host opens its page
+ *      to connect a service and brings the person back. A bundle that reads
+ *      one or asks to connect needs 62; a pod on 61 refuses the reads and
+ *      drops the ask, so it holds the bundle. From 62 the shape also holds
+ *      the person-only reads and that target.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 61;
+export const CELL_BRIDGE_CONTRACT_VERSION = 62;

@@ -114,6 +114,7 @@ beforeEach(() => {
   recordKindLookup.properties = lookup;
   recordKindLookup.canWrite = vi.fn(async () => true);
   recordKindLookup.writableSpaces = vi.fn(async () => []);
+  recordKindLookup.homeSpaces = vi.fn(async () => []);
 });
 
 // ── Offset paging ───────────────────────────────────────────────────────────────

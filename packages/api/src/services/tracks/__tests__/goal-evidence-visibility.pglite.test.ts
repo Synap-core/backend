@@ -129,6 +129,7 @@ import {
   type TrackActor,
 } from "../tracks-service.js";
 import { changeTrackParticipants } from "../track-participants.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const OWNER = "owner-1"; // owns the goal, not the run
 const JUDGE = "judge-1"; // the goal's named judge, not the run's owner
@@ -334,6 +335,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The needs-you clock reads the agent clock's projection (0550): its
   // table and triggers, from the migrations, as on a pod.
   await installEventProjections((s) => h.client!.exec(s));
