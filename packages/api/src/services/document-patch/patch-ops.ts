@@ -242,6 +242,11 @@ export interface RenderedPatch {
    * created; this is the pre-patch truth (D4).
    */
   aiSectionsBefore: AiSectionBefore[];
+  /**
+   * The patch used `replace_text` and left none of the body's text as read: a
+   * whole rewrite under another op name, reviewed like `replace_all`.
+   */
+  replaceTextRewroteBody: boolean;
 }
 
 // ─── Section extents ─────────────────────────────────────────────────────────
@@ -524,6 +529,52 @@ function insertEmbed(content: string, op: InsertEmbedOp): string {
   return head ? `${head}\n\n${block}\n` : `${block}\n`;
 }
 
+// ─── What is left of the body as read ───────────────────────────────────────
+
+/**
+ * One flag per character of the current text: 1 = a non-blank character that
+ * was in the body as read and is still there.
+ */
+function textAsRead(content: string): Uint8Array {
+  const kept = new Uint8Array(content.length);
+  for (let i = 0; i < content.length; i++) {
+    if (/\S/.test(content[i]!)) kept[i] = 1;
+  }
+  return kept;
+}
+
+/**
+ * Carry the flags through one op. A `replace_text` takes exactly its `old`,
+ * whatever `new` repeats of it; every other op keeps what it left unchanged at
+ * the start and the end of the text.
+ */
+function carryTextAsRead(
+  kept: Uint8Array,
+  before: string,
+  after: string,
+  op: DocumentPatchOp
+): Uint8Array {
+  let head = 0;
+  let tail = 0;
+  if (op.op === "replace_text") {
+    head = before.indexOf(op.old);
+    tail = before.length - head - op.old.length;
+  } else {
+    const max = Math.min(before.length, after.length);
+    while (head < max && before[head] === after[head]) head++;
+    while (
+      tail < max - head &&
+      before[before.length - 1 - tail] === after[after.length - 1 - tail]
+    ) {
+      tail++;
+    }
+  }
+  const next = new Uint8Array(after.length);
+  next.set(kept.subarray(0, head));
+  next.set(kept.subarray(kept.length - tail), after.length - tail);
+  return next;
+}
+
 // ─── Previews ────────────────────────────────────────────────────────────────
 
 /** The document with every section block cut out (a stable placeholder left). */
@@ -631,8 +682,12 @@ export function renderDocumentPatch(
 
   const replacedSections: string[] = [];
   let markdown = content;
+  let kept = textAsRead(content);
+  const hadText = kept.includes(1);
   for (const op of ops) {
-    markdown = applyOp(markdown, op, writer, now, replacedSections);
+    const next = applyOp(markdown, op, writer, now, replacedSections);
+    kept = carryTextAsRead(kept, markdown, next, op);
+    markdown = next;
   }
 
   enforcePatchFloors(content, markdown, {
@@ -644,6 +699,10 @@ export function renderDocumentPatch(
     markdown,
     previews: previewPatch(content, markdown),
     replacedSections,
+    replaceTextRewroteBody:
+      hadText &&
+      !kept.includes(1) &&
+      ops.some((op) => op.op === "replace_text"),
     aiSectionsBefore: before.sections
       .filter((s) => sectionOwner(s) === "ai")
       .map((s) => ({

@@ -127,7 +127,8 @@ synap cell define \
 
 # Document operations
 synap doc create --title "Q2 Report" --file ./report.md
-synap doc update <docId> --file ./updated-report.md
+synap doc update <docId> --replace "ships Friday" --with "ships Monday"  # one passage
+synap doc update <docId> --file ./updated-report.md   # whole rewrite: an agent's is reviewed
 
 # Arrange cells on an existing bento view
 echo '[{"key":"generated:my-chart","x":0,"y":0,"w":8,"h":6}]' | synap view arrange <viewId>

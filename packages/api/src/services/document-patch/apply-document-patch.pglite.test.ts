@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
   gate: [] as Array<{
     action: string;
     forcePropose?: boolean;
+    reason?: string;
     data: Record<string, unknown>;
   }>,
   agentAutoApply: false,
@@ -140,11 +141,13 @@ vi.mock("../../utils/permission-check.js", () => ({
     agentUserId?: string;
     action: string;
     forcePropose?: boolean;
+    forcedForMemberReason?: string;
     data: Record<string, unknown>;
   }) => {
     h.gate.push({
       action: opts.action,
       forcePropose: opts.forcePropose,
+      reason: opts.forcedForMemberReason,
       data: opts.data,
     });
     if (h.deny || h.denyGateOnly)
@@ -529,6 +532,82 @@ describe("applyDocumentPatch — an agent's patch is a proposal", () => {
       [id]
     );
     expect(rows[0]).toEqual({ author: "ai", author_id: AGENT });
+  });
+
+  const REPORT = "# Status\n\nWe ship on Friday.\n\nNo blocker.\n";
+  const rewrite = (old: string) => ({
+    op: "replace_text" as const,
+    old,
+    new: "Rewritten.",
+  });
+
+  // Each of these is `replace_all` under another op name.
+  it.each([
+    ["the whole body", REPORT, [rewrite(REPORT)]],
+    ["all but the outer whitespace", `\n${REPORT}\n`, [rewrite(REPORT.trim())]],
+    ["a body that is one line", "Status: green\n", [rewrite("Status: green")]],
+    [
+      "the body taken in two passages",
+      REPORT,
+      [
+        rewrite("# Status\n\nWe ship on Friday."),
+        { op: "replace_text" as const, old: "No blocker.", new: "Blocked." },
+      ],
+    ],
+    [
+      "the body taken after appending to it",
+      REPORT,
+      [{ op: "append" as const, body: "Kept." }, rewrite(REPORT.trim())],
+    ],
+  ])(
+    "an agent's replace_text over %s is FORCED to a proposal",
+    async (_name, body, ops) => {
+      const id = await newDocument(body);
+      h.agentAutoApply = true;
+      const res = await applyDocumentPatch({
+        userId: USER,
+        agentUserId: AGENT,
+        documentId: id,
+        ops,
+      });
+      expect(res.status).toBe("proposed");
+      expect(h.gate[0]).toMatchObject({
+        forcePropose: true,
+        reason: "WHOLE_REWRITE",
+      });
+      expect(res).toMatchObject({
+        hint: expect.stringContaining("upsert_section"),
+      });
+      expect((await row(id)).content).toBe(body);
+    }
+  );
+
+  it("…while a passage, even most of the body, still applies at once", async () => {
+    const id = await newDocument(REPORT);
+    h.agentAutoApply = true;
+    const res = await applyDocumentPatch({
+      userId: USER,
+      agentUserId: AGENT,
+      documentId: id,
+      ops: [rewrite("We ship on Friday.\n\nNo blocker.")],
+    });
+    expect(res.status).toBe("applied");
+    expect(res).not.toHaveProperty("hint");
+    expect((await row(id)).content).toBe("# Status\n\nRewritten.\n");
+  });
+
+  it("…and rewriting the only AI section of a report still applies at once", async () => {
+    const id = await newDocument(
+      '::::synap-section{id="now" owner="ai"}\n## Now\n\nGreen.\n::::\n'
+    );
+    h.agentAutoApply = true;
+    const res = await applyDocumentPatch({
+      userId: USER,
+      agentUserId: AGENT,
+      documentId: id,
+      ops: [{ op: "upsert_section", id: "now", title: "Now", body: "Red." }],
+    });
+    expect(res.status).toBe("applied");
   });
 
   it("the floors refuse BEFORE governance: a person's section is never proposed over", async () => {
