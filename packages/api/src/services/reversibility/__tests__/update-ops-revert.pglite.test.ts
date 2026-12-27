@@ -26,13 +26,24 @@ import { randomUUID } from "node:crypto";
 vi.mock("../../../utils/domain-mutation.js", () => ({
   recordDomainMutation: vi.fn(async () => null),
 }));
+// The undo owes its facts for real (`event_outbox`); the delivery is not run.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("../../../utils/property-relation-sync.js", () => ({
   syncRelationToPropertyOnDelete: vi.fn(async () => undefined),
 }));
 
 import { PGlite } from "@electric-sql/pglite";
+import type { PgTable } from "drizzle-orm/pg-core";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { drizzle } from "drizzle-orm/pglite";
-import { proposals, type db as DatabaseHandle } from "@synap/database";
+import {
+  eventOutbox,
+  proposals,
+  type db as DatabaseHandle,
+} from "@synap/database";
 import type {
   CompositeProposalOperation,
   CompositeUpdateOperation,
@@ -115,6 +126,7 @@ type Database = typeof DatabaseHandle;
 async function freshDb() {
   const client = new PGlite();
   await client.exec(DDL);
+  await client.exec(pgliteTableDdl(eventOutbox as unknown as PgTable));
   const database = drizzle(client, {
     schema: { proposals },
   }) as unknown as Database;

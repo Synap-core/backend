@@ -3,9 +3,9 @@
  * those still untouched.
  *
  * Reads the complete record (`stamp-materialized.ts`), hands it to the one undo
- * engine (`safeRevert`, one transaction, retire-not-destroy), then fires the
- * delete/detach/update events for exactly the rows that were retired — after
- * the commit, so no event describes a write that rolled back.
+ * engine (`safeRevert`, one transaction, retire-not-destroy), and owes the
+ * delete/detach/update facts of exactly the rows that were retired in that same
+ * transaction, delivered after the commit.
  *
  * Documents a document-create proposal made are NOT handled here: they have no
  * soft delete, and the router still removes them through the governed document
@@ -22,7 +22,12 @@ import type {
 } from "../document-patch/document-edit-undo.js";
 import { recordDomainMutation } from "../../utils/domain-mutation.js";
 import { auditLog } from "../../utils/audit-log.js";
-import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import {
+  dispatchOwed,
+  oweEvent,
+  type OwedEvent,
+  type OweExecutor,
+} from "@synap/events";
 import { syncRelationToPropertyOnDelete } from "../../utils/property-relation-sync.js";
 import {
   diffTargetKey,
@@ -445,6 +450,7 @@ export async function revertProposalCreations(args: {
   // nothing, a committed one can never lose its facts. Pod-scoped and
   // session-stamped as the proposal; `profileSlug` is fan-out only.
   let owedDeletes: Array<{ entityId: string; owed: OwedEvent }> = [];
+  let owedOthers: OwedEvent[] = [];
   const result = await safeRevert({
     targets: revertTargetsFromPlan(plan),
     mode: "skip_touched",
@@ -483,8 +489,16 @@ export async function revertProposalCreations(args: {
           }),
         });
       }
+      const others = await oweUndoFacts(tx, {
+        undone: undoneRecord(inner.reverted),
+        proposal,
+        userId,
+        relationRows,
+        kindOf: (entityId) => entityById.get(entityId)?.type ?? undefined,
+      });
       await writeInTransaction?.(tx, outcomeOf(inner));
       owedDeletes = owed;
+      owedOthers = others;
     },
     database,
   });
@@ -507,6 +521,7 @@ export async function revertProposalCreations(args: {
     });
     await dispatchOwed(owed);
   }
+  await dispatchOwed(owedOthers);
 
   const outcome = outcomeOf(result);
   if (args.pass) {
@@ -531,13 +546,132 @@ export async function revertProposalCreations(args: {
     proposal,
     userId,
     relationRows,
-    entityRows,
-    database,
   });
   return outcome;
 }
 
-/** Best-effort fan-out for the retired rows. Never throws. */
+/** The config rows whose update is a catalogued fan-out fact: owed, not emitted. */
+const OWED_ROW_KINDS: ReadonlySet<string> = new Set(["skill", "rule", "view"]);
+
+/**
+ * Owe one fact per row an undo took back, beside the retired records' own
+ * deletes: the relations, the roles, the restored fields, the skills and
+ * rules. Each fact's delivery writes its one `events` row.
+ */
+async function oweUndoFacts(
+  tx: OweExecutor,
+  args: {
+    undone: CompleteMaterializedRecord;
+    proposal: {
+      id: string;
+      workspaceId: string | null;
+      sessionId: string | null;
+    };
+    userId: string;
+    relationRows: Array<{
+      id: string;
+      sourceEntityId: string | null;
+      targetEntityId: string | null;
+      type: string;
+    }>;
+    /** An entity's kind: the filter key an entity fact declares. */
+    kindOf: (entityId: string) => string | undefined;
+  }
+): Promise<OwedEvent[]> {
+  const { undone, proposal, userId } = args;
+  const base = {
+    userId,
+    workspaceId: proposal.workspaceId,
+    sessionId: proposal.sessionId,
+  };
+  const reason = { reason: "proposal.revert", proposalId: proposal.id };
+  const owed: OwedEvent[] = [];
+
+  for (const row of args.relationRows) {
+    if (!(undone.relationIds ?? []).includes(row.id)) continue;
+    owed.push(
+      await oweEvent(tx, {
+        ...base,
+        subjectType: "relation",
+        action: "delete",
+        subjectId: row.id,
+        data: {
+          relationType: row.type,
+          fromEntityId: row.sourceEntityId,
+          toEntityId: row.targetEntityId,
+          ...reason,
+        },
+        delivery: "full",
+      })
+    );
+  }
+  for (const facetId of undone.facetIds ?? []) {
+    owed.push(
+      await oweEvent(tx, {
+        ...base,
+        subjectType: "entity_facet",
+        action: "detach",
+        subjectId: facetId,
+        data: reason,
+        delivery: "full",
+      })
+    );
+  }
+  for (const diff of undone.propertyDiffs ?? []) {
+    owed.push(
+      await oweEvent(tx, {
+        ...base,
+        subjectType: diff.facetId ? "entity_facet" : "entity",
+        action: "update",
+        subjectId: diff.facetId ?? diff.entityId,
+        data: {
+          changedKeys: [
+            ...Object.keys(diff.after),
+            ...(diff.absentAfter ?? []),
+          ],
+          ...(diff.facetId ? {} : { profileSlug: args.kindOf(diff.entityId) }),
+          ...reason,
+        },
+        delivery: "full",
+      })
+    );
+  }
+  // A restored config row is an update of it (a rule is a skill row).
+  for (const patch of undone.rowPatches ?? []) {
+    if (!OWED_ROW_KINDS.has(patch.kind)) continue;
+    owed.push(
+      await oweEvent(tx, {
+        ...base,
+        subjectType: patch.kind === "view" ? "view" : "skill",
+        action: "update",
+        subjectId: patch.id,
+        data: { changedKeys: Object.keys(patch.before), ...reason },
+        delivery: "full",
+      })
+    );
+  }
+  for (const id of [...(undone.skillIds ?? []), ...(undone.ruleIds ?? [])]) {
+    owed.push(
+      await oweEvent(tx, {
+        ...base,
+        subjectType: "skill",
+        action: "update",
+        subjectId: id,
+        data: { status: "inactive", ...reason },
+        delivery: "full",
+      })
+    );
+  }
+  return owed;
+}
+
+/**
+ * What an undo still does after its commit: the relation → property reverse
+ * sync, and the older emit of the config rows whose type the fact catalog
+ * does not hold as a fan-out fact (`automation.update`, `playbook.update`,
+ * `focus_session.update`: the owe door
+ * would refuse it). Never throws.
+ */
 function emitRevertEvents(args: {
   undone: CompleteMaterializedRecord;
   proposal: {
@@ -553,13 +687,6 @@ function emitRevertEvents(args: {
     type: string;
     workspaceId: string | null;
   }>;
-  entityRows: Array<{
-    id: string;
-    type: string | null;
-    profileId: string | null;
-    workspaceId: string | null;
-  }>;
-  database: typeof db;
 }): void {
   const { undone, proposal, userId } = args;
   const base = {
@@ -568,24 +695,9 @@ function emitRevertEvents(args: {
     sessionId: proposal.sessionId,
   };
   const reason = { reason: "proposal.revert", proposalId: proposal.id };
-  // The retired records' `entity.delete` facts are owed in the undo's
-  // transaction (`revertProposalCreations`), not emitted here.
 
   for (const row of args.relationRows) {
     if (!(undone.relationIds ?? []).includes(row.id)) continue;
-    void recordDomainMutation({
-      ...base,
-      subjectType: "relation",
-      action: "delete",
-      subjectId: row.id,
-      logData: { id: row.id, ...reason },
-      data: {
-        relationType: row.type,
-        fromEntityId: row.sourceEntityId,
-        toEntityId: row.targetEntityId,
-        ...reason,
-      },
-    });
     if (row.sourceEntityId && row.targetEntityId) {
       syncRelationToPropertyOnDelete(
         row.sourceEntityId,
@@ -601,59 +713,26 @@ function emitRevertEvents(args: {
     }
   }
 
-  for (const facetId of undone.facetIds ?? []) {
+  // A restored config row, and an automation put away, are UPDATES of that row.
+  const configRows = [
+    ...(undone.rowPatches ?? []).map((patch) => ({
+      kind: patch.kind as string,
+      id: patch.id,
+      change: { changedKeys: Object.keys(patch.before) } as object,
+    })),
+    ...(undone.automationIds ?? []).map((id) => ({
+      kind: "automation",
+      id,
+      change: { status: "archived" },
+    })),
+  ].filter((row) => !OWED_ROW_KINDS.has(row.kind));
+  for (const row of configRows) {
     void recordDomainMutation({
       ...base,
-      subjectType: "entity_facet",
-      action: "detach",
-      subjectId: facetId,
-      data: reason,
-    });
-  }
-
-  for (const diff of undone.propertyDiffs ?? []) {
-    const changedKeys = [
-      ...Object.keys(diff.after),
-      ...(diff.absentAfter ?? []),
-    ];
-    void recordDomainMutation({
-      ...base,
-      subjectType: diff.facetId ? "entity_facet" : "entity",
+      subjectType: row.kind,
       action: "update",
-      subjectId: diff.facetId ?? diff.entityId,
-      data: { changedKeys, ...reason },
-      logData: reason,
+      subjectId: row.id,
+      data: { ...row.change, ...reason },
     });
-    // The property index follows the restored values by itself: the
-    // database keeps it on every entity write (migration 0479).
-  }
-
-  // A restored config row is an UPDATE of that row (its earlier text is back).
-  for (const patch of undone.rowPatches ?? []) {
-    void recordDomainMutation({
-      ...base,
-      subjectType: patch.kind === "rule" ? "skill" : patch.kind,
-      action: "update",
-      subjectId: patch.id,
-      data: { changedKeys: Object.keys(patch.before), ...reason },
-    });
-  }
-
-  for (const [subjectType, ids] of [
-    ["automation", undone.automationIds ?? []],
-    ["skill", [...(undone.skillIds ?? []), ...(undone.ruleIds ?? [])]],
-  ] as const) {
-    for (const id of ids) {
-      void recordDomainMutation({
-        ...base,
-        subjectType,
-        action: "update",
-        subjectId: id,
-        data: {
-          status: subjectType === "automation" ? "archived" : "inactive",
-          ...reason,
-        },
-      });
-    }
   }
 }

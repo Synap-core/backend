@@ -207,3 +207,65 @@ describe("undo of a created record", () => {
     });
   });
 });
+
+describe("undo of a relation", () => {
+  const REL = randomUUID();
+  const plan = {
+    kind: "delete-creations" as const,
+    entityIds: [],
+    relationIds: [REL],
+    documentIds: [],
+    facetIds: [],
+    skillIds: [],
+    automationIds: [],
+    ruleIds: [],
+    propertyDiffs: [],
+    linkIds: [],
+  };
+  const proposal = {
+    id: randomUUID(),
+    workspaceId: null,
+    sessionId: null,
+    data: {},
+  };
+  const owedTypes = async () =>
+    (
+      await client.query<{ type: string }>(
+        `select type from event_outbox where subject_key = $1`,
+        [`relation:${REL}`]
+      )
+    ).rows.map((r) => r.type);
+  const kept = async () =>
+    (await client.query(`select id from relations where id = $1`, [REL])).rows
+      .length;
+
+  beforeAll(async () => {
+    await client.query(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, source_kind, target_kind, created_at)
+       values ($1, $2, null, null, null, 'mentions', 'entity', 'entity', now())`,
+      [REL, USER]
+    );
+  });
+
+  // Negative control: owe after `safeRevert` returned, and this row stays.
+  it("an undo that rolls back owes nothing and keeps the relation", async () => {
+    await expect(
+      revertProposalCreations({
+        proposal,
+        plan,
+        userId: USER,
+        writeInTransaction: async () => {
+          throw new Error("rolled back");
+        },
+      })
+    ).rejects.toThrow("rolled back");
+    expect(await kept()).toBe(1);
+    expect(await owedTypes()).toEqual([]);
+  });
+
+  it("a committed undo owes exactly one relation.delete", async () => {
+    await revertProposalCreations({ proposal, plan, userId: USER });
+    expect(await kept()).toBe(0);
+    expect(await owedTypes()).toEqual(["relation.delete.completed"]);
+  });
+});
