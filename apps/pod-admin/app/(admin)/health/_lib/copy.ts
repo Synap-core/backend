@@ -200,6 +200,12 @@ export const en = {
   "delivery.unknown":
     "We couldn’t check whether everything was handled on time",
   "delivery.failed": "Couldn’t check whether everything was handled on time.",
+  "delivery.older":
+    "{n, plural, one {# older event was given up on} other {# older events were given up on}}",
+  "delivery.retry": "Try again",
+  "delivery.retry.done":
+    "{n, plural, =0 {Nothing left to try again} one {# event is being tried again} other {# events are being tried again}}",
+  "delivery.retry.failed": "Couldn’t try everything again",
   "delivery.mark.late": "Late",
   "delivery.mark.stuck": "Stuck",
   "delivery.mark.unknown": "Unknown",
@@ -475,6 +481,12 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# événement a été abandonné et ne sera pas réessayé} other {# événements ont été abandonnés et ne seront pas réessayés}}",
   "delivery.unknown": "Impossible de vérifier que tout a été traité à temps",
   "delivery.failed": "Impossible de vérifier que tout a été traité à temps.",
+  "delivery.older":
+    "{n, plural, one {# événement plus ancien a été abandonné} other {# événements plus anciens ont été abandonnés}}",
+  "delivery.retry": "Réessayer",
+  "delivery.retry.done":
+    "{n, plural, =0 {Plus rien à réessayer} one {# événement est en cours de nouvel essai} other {# événements sont en cours de nouvel essai}}",
+  "delivery.retry.failed": "Impossible de tout réessayer",
   "delivery.mark.late": "En retard",
   "delivery.mark.stuck": "Bloqué",
   "delivery.mark.unknown": "Inconnu",

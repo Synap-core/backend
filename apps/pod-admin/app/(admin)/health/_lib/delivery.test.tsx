@@ -4,10 +4,10 @@
  */
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { catalogProblems } from "@synap-core/types/i18n";
+import { catalogProblems, createT } from "@synap-core/types/i18n";
 import { HEALTH_CATALOGS } from "./copy";
 import { DeliveryLanes, DeliveryView } from "./delivery";
-import type { Delivery } from "./delivery-model";
+import { laneLines, type Delivery } from "./delivery-model";
 
 const NOW = Date.parse("2026-12-27T12:00:00Z");
 const lane = (
@@ -25,11 +25,17 @@ const lane = (
 });
 const delivery = (
   state: Delivery["state"],
-  lanes: Delivery["lanes"] = [lane()]
-): Delivery => ({ state, countCap: 1000, lanes });
+  lanes: Delivery["lanes"] = [lane()],
+  gaveUpRecently = false
+): Delivery => ({ state, gaveUpRecently, countCap: 1000, lanes });
+const RETRY = { pending: false, onRetry: () => {} };
 const render = (d: Delivery) =>
   renderToStaticMarkup(
-    <DeliveryView state={{ kind: "ready", delivery: d }} now={NOW} />
+    <DeliveryView
+      state={{ kind: "ready", delivery: d }}
+      retry={RETRY}
+      now={NOW}
+    />
   );
 const ON_TIME = "Everything that happened was handled on time";
 
@@ -54,18 +60,55 @@ describe("Is the pod keeping up?", () => {
 
   it("stuck: what was given up on leads, what waits follows", () => {
     const out = render(
-      delivery("stuck", [
-        lane({
-          waiting: 1,
-          oldestWaitingSeconds: 900,
-          parked: 2,
-          newestParked: { type: "Session closed", at: "2026-12-27T09:00:00Z" },
-        }),
-      ])
+      delivery(
+        "stuck",
+        [
+          lane({
+            waiting: 1,
+            oldestWaitingSeconds: 900,
+            parked: 2,
+            newestParked: {
+              type: "Session closed",
+              at: "2026-12-27T09:00:00Z",
+            },
+          }),
+        ],
+        true
+      )
     );
     expect(out).toContain("2 events were given up on");
     expect(out).toContain("1 event is waiting, for 15 min");
     expect(out).toContain(">Stuck<");
+  });
+
+  it("older given-up events keep on time, say so and offer the act", () => {
+    const out = render(delivery("on_time", [lane({ parked: 2 })]));
+    expect(out).toContain(ON_TIME);
+    expect(out).toContain("2 older events were given up on");
+    expect(out).toContain(">Try again<");
+  });
+
+  it("no button when nothing was given up on", () => {
+    const out = render(
+      delivery("late", [lane({ waiting: 1, oldestWaitingSeconds: 180 })])
+    );
+    expect(out).not.toContain(">Try again<");
+  });
+
+  it("French leaves out an event type that only exists in English", () => {
+    const lost = (id: "events" | "incoming", type: string) =>
+      lane({
+        lane: id,
+        parked: 1,
+        newestParked: { type, at: "2026-12-27T09:00:00Z" },
+      });
+    const t = createT("fr", HEALTH_CATALOGS);
+    expect(
+      laneLines(t, lost("events", "Session closed"), "fr", NOW).join()
+    ).not.toContain("Session closed");
+    expect(laneLines(t, lost("incoming", "push"), "fr", NOW).join()).toContain(
+      "push"
+    );
   });
 
   it("past the count cap it says more than, not a number", () => {
@@ -83,7 +126,10 @@ describe("Is the pod keeping up?", () => {
     expect(unknown).toContain("We couldn’t check whether");
     expect(unknown).not.toContain(ON_TIME);
     const failed = renderToStaticMarkup(
-      <DeliveryView state={{ kind: "failed", onRetry: () => {} }} />
+      <DeliveryView
+        state={{ kind: "failed", onRetry: () => {} }}
+        retry={RETRY}
+      />
     );
     expect(failed).toContain("Couldn’t check whether");
     expect(failed).toContain(">Try again<");

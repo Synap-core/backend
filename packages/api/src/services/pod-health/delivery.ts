@@ -2,7 +2,8 @@
  * Is what happened being handled on time? One read over the pod's four
  * delivery lanes: the three outboxes (what is due is the outbox engine's own
  * definition) and the `reactions` queue. Each lane is read alone: a failed
- * one is `read: false`, never zero.
+ * one is `read: false`, never zero. And the one act on what was given up on:
+ * put it back for another try.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -12,9 +13,13 @@ import {
   readEventOutboxBacklog,
   readInboundDeliveryBacklog,
   readTransitionOutboxBacklog,
+  putBackGivenUpInboundDeliveries,
+  putBackParkedEvents,
   OUTBOX_SWEEP_GRACE_SECONDS,
   type OutboxBacklog,
 } from "@synap/database";
+import { WEEK_MS } from "@synap-core/types/time";
+import { getBoss } from "@synap/jobs";
 import { REACTIONS_QUEUE } from "@synap/jobs/workers/reactions.js";
 import { rowsOf } from "../../utils/execute-rows.js";
 import { readableEventType } from "../event-outbox/parked-events-signal.js";
@@ -25,8 +30,13 @@ const logger = createLogger({ module: "pod-health-delivery" });
 export const DELIVERY_LATE_SECONDS = 2 * 60;
 /** Ten sweeps have passed it by: it is not going to clear on its own soon. */
 export const DELIVERY_STUCK_SECONDS = 10 * 60;
-/** Counting stops here, so an outage never makes this read heavy. */
+/** Counting and putting back stop here, so an outage never makes either heavy. */
 export const DELIVERY_COUNT_CAP = 1000;
+/**
+ * Something given up on marks the pod stuck while the newest is this recent
+ * (as long as a finished job is kept). Older ones are still said, not alarmed.
+ */
+export const DELIVERY_GIVEN_UP_STUCK_MS = WEEK_MS;
 
 export type DeliveryState = "on_time" | "late" | "stuck" | "unknown";
 export type DeliveryLaneId =
@@ -45,11 +55,26 @@ export type DeliveryLane =
       newestParked: { type: string | null; at: string } | null;
     };
 
+export function gaveUpRecently(
+  lanes: readonly DeliveryLane[],
+  now: number = Date.now()
+): boolean {
+  return lanes.some(
+    (l) =>
+      l.read &&
+      l.newestParked !== null &&
+      now - Date.parse(l.newestParked.at) < DELIVERY_GIVEN_UP_STUCK_MS
+  );
+}
+
 /**
  * The worst thing known wins; a lane that could not be read only matters when
  * nothing worse is known, and then nothing is called on time.
  */
-export function deliveryState(lanes: readonly DeliveryLane[]): DeliveryState {
+export function deliveryState(
+  lanes: readonly DeliveryLane[],
+  now: number = Date.now()
+): DeliveryState {
   const read = lanes.flatMap((l) => (l.read ? [l] : []));
   const oldest = Math.max(
     0,
@@ -58,7 +83,7 @@ export function deliveryState(lanes: readonly DeliveryLane[]): DeliveryState {
       l.oldestRetryingSeconds ?? 0,
     ])
   );
-  if (read.some((l) => l.parked > 0) || oldest >= DELIVERY_STUCK_SECONDS)
+  if (gaveUpRecently(lanes, now) || oldest >= DELIVERY_STUCK_SECONDS)
     return "stuck";
   if (oldest >= DELIVERY_LATE_SECONDS) return "late";
   return read.length < lanes.length || lanes.length === 0
@@ -137,6 +162,7 @@ async function readLane(
 
 export async function readDeliveryHealth(): Promise<{
   state: DeliveryState;
+  gaveUpRecently: boolean;
   countCap: number;
   lanes: DeliveryLane[];
 }> {
@@ -156,7 +182,50 @@ export async function readDeliveryHealth(): Promise<{
   ]);
   return {
     state: deliveryState(lanes),
+    gaveUpRecently: gaveUpRecently(lanes),
     countCap: DELIVERY_COUNT_CAP,
     lanes,
   };
+}
+
+/**
+ * pg-boss's own retry of failed jobs (one more attempt each); it writes the
+ * queue, this only reads which jobs failed, oldest first.
+ */
+async function retryFailedReactions(): Promise<number> {
+  const result = await db.execute(drizzleSql`
+    SELECT id FROM pgboss.job
+    WHERE name = ${REACTIONS_QUEUE} AND state = 'failed'
+    ORDER BY completed_on LIMIT ${DELIVERY_COUNT_CAP}
+  `);
+  const ids = rowsOf<{ id: string }>(result).map((r) => r.id);
+  if (ids.length > 0) await getBoss().retry(REACTIONS_QUEUE, ids);
+  return ids.length;
+}
+
+/**
+ * Put back what was given up on, at most the cap per lane. Nothing is
+ * delivered here: the sweepers and the queue do. Status changes are never
+ * given up on. A lane that could not be put back is named in `failed`.
+ */
+export async function retryGivenUpDeliveries(): Promise<{
+  putBack: Record<"events" | "incoming" | "follow_ups", number>;
+  failed: DeliveryLaneId[];
+}> {
+  const putBack = { events: 0, incoming: 0, follow_ups: 0 };
+  const failed: DeliveryLaneId[] = [];
+  const acts = {
+    events: () => putBackParkedEvents(db, DELIVERY_COUNT_CAP),
+    incoming: () => putBackGivenUpInboundDeliveries(db, DELIVERY_COUNT_CAP),
+    follow_ups: retryFailedReactions,
+  };
+  for (const lane of Object.keys(acts) as Array<keyof typeof acts>) {
+    try {
+      putBack[lane] = await acts[lane]();
+    } catch (err) {
+      logger.warn({ err, lane }, "delivery retry: this lane was not put back");
+      failed.push(lane);
+    }
+  }
+  return { putBack, failed };
 }

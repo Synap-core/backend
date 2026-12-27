@@ -27,6 +27,7 @@ import {
   eq,
   getTableColumns,
   gte,
+  inArray,
   isNotNull,
   isNull,
   lt,
@@ -285,6 +286,53 @@ export async function listDueOutboxRows<T extends PgTable>(
   return rows.map((r) => r.id);
 }
 
+/**
+ * Rows the sweeper has given up on: parked, or past `maxAttempts` in a store
+ * with no parked stamp. Undefined = the store never gives up.
+ */
+function givenUp<T extends PgTable>(store: OutboxStore<T>): SQL | undefined {
+  if (store.parkedAt) return isNotNull(col(store, store.parkedAt));
+  if (store.maxAttempts === null) return undefined;
+  return and(
+    isNull(col(store, store.settledAt)),
+    gte(col(store, store.attempts), store.maxAttempts)
+  );
+}
+
+/**
+ * Put given-up rows back as never tried, oldest first, at most `cap`: the
+ * sweeper delivers them, nothing here does. What a row already delivered is
+ * kept. Returns how many were put back.
+ */
+export async function putBackGivenUp<T extends PgTable>(
+  store: OutboxStore<T>,
+  db: Db,
+  cap: number
+): Promise<number> {
+  const where = givenUp(store);
+  if (!where) return 0;
+  const idCol = col(store, store.id);
+  const oldest = db
+    .select({ id: idCol })
+    .from(store.table as PgTable)
+    .where(where)
+    .orderBy(asc(col(store, store.owedAt)))
+    .limit(cap);
+  const set = {
+    [store.attempts]: 0,
+    [store.claimedUntil]: null,
+    [store.lastError]: null,
+    ...(store.parkedAt ? { [store.parkedAt]: null } : {}),
+  } as unknown as PgUpdateSetSource<T>;
+  const rows = await db
+    .update(store.table)
+    .set(set)
+    // `where` again: a row another call already put back is left alone.
+    .where(and(inArray(idCol, oldest), where))
+    .returning({ id: idCol });
+  return rows.length;
+}
+
 /** Where one store stands, for a person asking whether it is keeping up. */
 export interface OutboxBacklog {
   /** Due and not delivered (`dueForSweep`), counted up to the cap. */
@@ -357,15 +405,11 @@ export async function readOutboxBacklog<T extends PgTable>(
 
   let parked = 0;
   let newestParked: OutboxBacklog["newestParked"] = null;
-  if (parkedAt || store.maxAttempts !== null) {
-    const where = (
-      parkedAt
-        ? isNotNull(parkedAt)
-        : and(unsettled, gte(attempts, store.maxAttempts as number))
-    ) as SQL;
+  const given = givenUp(store);
+  if (given) {
     // A store with no parked stamp dates a given-up row by when it was owed.
     const when = parkedAt ?? owedAt;
-    parked = (await count(where, when)).n;
+    parked = (await count(given, when)).n;
     if (parked > 0) {
       const [newest] = (await db
         .select({
@@ -373,7 +417,7 @@ export async function readOutboxBacklog<T extends PgTable>(
           type: typeColumn ? col(store, typeColumn) : sql<null>`null`,
         })
         .from(table)
-        .where(where)
+        .where(given)
         .orderBy(desc(when))
         .limit(1)) as Array<{ at: Date; type?: string | null }>;
       if (newest) newestParked = { at: newest.at, type: newest.type ?? null };

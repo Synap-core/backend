@@ -35,9 +35,14 @@ export function deliveryMark(
   }
 }
 
+/** How many were given up on, across the lanes that were read. */
+export function gaveUpCount(delivery: Delivery): number {
+  return delivery.lanes.reduce((sum, l) => sum + (l.read ? l.parked : 0), 0);
+}
+
 /**
- * The one sentence. Given up on comes first; what waits or will be tried
- * again is counted together, and follows as a second line when both exist.
+ * The one sentence, and a second line. Something given up on recently leads;
+ * older ones follow whatever the sentence says, so "on time" never hides them.
  */
 export function deliverySentence(
   t: T,
@@ -45,10 +50,15 @@ export function deliverySentence(
   locale: Locale,
   now: number
 ): { sentence: string; more: string | null } {
+  const parked = gaveUpCount(delivery);
+  const older =
+    parked > 0 && !delivery.gaveUpRecently
+      ? t("delivery.older", { n: parked })
+      : null;
   if (delivery.state === "on_time")
-    return { sentence: t("delivery.onTime"), more: null };
+    return { sentence: t("delivery.onTime"), more: older };
   if (delivery.state === "unknown")
-    return { sentence: t("delivery.unknown"), more: null };
+    return { sentence: t("delivery.unknown"), more: older };
 
   const lanes = delivery.lanes.flatMap((l) => (l.read ? [l] : []));
   const n = lanes.reduce((sum, l) => sum + l.waiting + l.retrying, 0);
@@ -69,10 +79,9 @@ export function deliverySentence(
       : capped
         ? t("delivery.waiting.over", { n: delivery.countCap, age })
         : t("delivery.waiting", { n, age });
-  const parked = lanes.reduce((sum, l) => sum + l.parked, 0);
-  if (parked > 0)
+  if (parked > 0 && delivery.gaveUpRecently)
     return { sentence: t("delivery.gaveUp", { n: parked }), more: waiting };
-  return { sentence: waiting ?? t("delivery.unknown"), more: null };
+  return { sentence: waiting ?? t("delivery.unknown"), more: older };
 }
 
 /** One lane's lines, one level down; a lane that was not read says so. */
@@ -95,13 +104,13 @@ export function laneLines(
     lines.push(t("delivery.lane.retrying", { n: lane.retrying }));
   if (lane.parked > 0 && lane.newestParked) {
     const when = formatRelative(lane.newestParked.at, now, { locale });
+    // An event's type has only an English label; a sender's own word for an
+    // incoming message is content, shown in any language.
+    const type =
+      lane.lane === "events" && locale !== "en" ? null : lane.newestParked.type;
     lines.push(
-      lane.newestParked.type
-        ? t("delivery.lane.gaveUpType", {
-            n: lane.parked,
-            when,
-            type: lane.newestParked.type,
-          })
+      type
+        ? t("delivery.lane.gaveUpType", { n: lane.parked, when, type })
         : t("delivery.lane.gaveUp", { n: lane.parked, when })
     );
   }

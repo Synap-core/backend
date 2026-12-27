@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
+  retried: [] as Array<[string, string[]]>,
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -22,14 +23,31 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client) };
 });
 
-import { eventOutbox, inboundDeliveries } from "@synap/database";
+vi.mock("@synap/jobs", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({
+    retry: async (name: string, ids: string[]) => {
+      h.retried.push([name, ids]);
+    },
+  }),
+}));
+
+import {
+  db,
+  eventOutbox,
+  inboundDeliveries,
+  listDueOwedEvents,
+  putBackParkedEvents,
+} from "@synap/database";
 import { lifecycleTransitionOutbox } from "@synap/database/schema";
 import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 import {
+  DELIVERY_GIVEN_UP_STUCK_MS,
   DELIVERY_LATE_SECONDS,
   DELIVERY_STUCK_SECONDS,
   deliveryState,
   readDeliveryHealth,
+  retryGivenUpDeliveries,
   type DeliveryLane,
   type DeliveryLaneId,
 } from "./delivery.js";
@@ -45,7 +63,7 @@ beforeAll(async () => {
     create type pgboss.job_state as enum
       ('created','retry','active','completed','cancelled','failed');
     create table pgboss.job (
-      name text, state pgboss.job_state, start_after timestamptz,
+      id uuid default gen_random_uuid(), name text, state pgboss.job_state, start_after timestamptz,
       created_on timestamptz, completed_on timestamptz
     );
   `);
@@ -166,15 +184,61 @@ describe("the delivery read", () => {
   });
 });
 
+describe("putting back what was given up on", () => {
+  const rows = () =>
+    h.client!.query<{
+      attempts: number;
+      parked_at: unknown;
+      emitted_at: unknown;
+      last_error: string | null;
+    }>(`select attempts, parked_at, emitted_at, last_error from event_outbox`);
+
+  it("a put-back row is due again; a delivered row is never touched", async () => {
+    await owed(3600, { parked_at: "now()", last_error: "'boom'" });
+    await owed(3600, { emitted_at: "now()", last_error: "'kept'" });
+    expect(await listDueOwedEvents(db)).toHaveLength(0);
+    const out = await retryGivenUpDeliveries();
+    expect(out.putBack.events).toBe(1);
+    expect(out.failed).toEqual([]);
+    expect(await listDueOwedEvents(db)).toHaveLength(1);
+    const delivered = (await rows()).rows.find((r) => r.emitted_at !== null);
+    expect(delivered?.last_error).toBe("kept");
+  });
+
+  it("puts back at most the cap, oldest first", async () => {
+    await owed(100, { parked_at: "now()", last_error: "'new'" });
+    await owed(900, { parked_at: "now()", last_error: "'old'" });
+    expect(await putBackParkedEvents(db, 1)).toBe(1);
+    const left = (await rows()).rows.filter((r) => r.parked_at !== null);
+    expect(left.map((r) => r.last_error)).toEqual(["new"]);
+  });
+
+  it("an incoming delivery past its last try, and failed follow-ups", async () => {
+    await q(
+      `insert into inbound_deliveries (id, attempts, last_error, received_at)
+       values ($1, 20, 'boom', now() - interval '1 day')`,
+      [randomUUID()]
+    );
+    await job("failed", 500, 400);
+    await job("completed", 500, 400);
+    h.retried = [];
+    const out = await retryGivenUpDeliveries();
+    expect(out.putBack).toEqual({ events: 0, incoming: 1, follow_ups: 1 });
+    expect(await lane("incoming")).toMatchObject({ waiting: 1, parked: 0 });
+    expect(h.retried).toHaveLength(1);
+    expect(h.retried[0]?.[1]).toHaveLength(1);
+  });
+});
+
 describe("the state's edges", () => {
-  const at = (seconds: number, parked = 0): DeliveryLane => ({
+  const at = (seconds: number): DeliveryLane => ({
     lane: "events",
     read: true,
     waiting: 1,
     oldestWaitingSeconds: seconds,
     retrying: 0,
     oldestRetryingSeconds: null,
-    parked,
+    parked: 0,
     newestParked: null,
   });
 
@@ -187,9 +251,23 @@ describe("the state's edges", () => {
     expect(deliveryState([at(seconds)])).toBe(state);
   });
 
-  it("anything given up on is stuck, and known trouble beats unknown", () => {
+  it("given up on is stuck for 7 days, then no longer", () => {
+    const now = Date.now();
+    const lost = (ago: number): DeliveryLane => ({
+      ...(at(0) as Extract<DeliveryLane, { read: true }>),
+      parked: 1,
+      newestParked: { type: null, at: new Date(now - ago).toISOString() },
+    });
+    expect(deliveryState([lost(DELIVERY_GIVEN_UP_STUCK_MS - 1000)], now)).toBe(
+      "stuck"
+    );
+    expect(deliveryState([lost(DELIVERY_GIVEN_UP_STUCK_MS)], now)).toBe(
+      "on_time"
+    );
+  });
+
+  it("known trouble beats unknown", () => {
     const unread: DeliveryLane = { lane: "incoming", read: false };
-    expect(deliveryState([at(0, 1)])).toBe("stuck");
     expect(deliveryState([at(DELIVERY_LATE_SECONDS), unread])).toBe("late");
     expect(deliveryState([at(0), unread])).toBe("unknown");
   });

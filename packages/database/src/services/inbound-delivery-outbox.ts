@@ -28,6 +28,7 @@ import {
   claimOutboxRow,
   defineOutboxStore,
   listDueOutboxRows,
+  putBackGivenUp,
   readOutboxBacklog,
   settleOutboxRow,
   type OutboxBacklog,
@@ -203,6 +204,14 @@ export async function readInboundDeliveryBacklog(
     cap,
     typeColumn: "event",
   });
+}
+
+/** Put given-up rows back for the sweeper (`putBackGivenUp`). */
+export async function putBackGivenUpInboundDeliveries(
+  db: Db,
+  cap: number
+): Promise<number> {
+  return putBackGivenUp(INBOUND_DELIVERY_OUTBOX, db, cap);
 }
 
 /** Drop delivered rows past retention; an undelivered row is never dropped. */

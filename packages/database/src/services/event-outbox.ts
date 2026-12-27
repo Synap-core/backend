@@ -37,6 +37,7 @@ import {
   claimOutboxRow,
   defineOutboxStore,
   listDueOutboxRows,
+  putBackGivenUp,
   readOutboxBacklog,
   settleOutboxRow,
   type OutboxBacklog,
@@ -459,6 +460,14 @@ export async function readEventOutboxBacklog(
   cap: number
 ): Promise<OutboxBacklog> {
   return readOutboxBacklog(EVENT_OUTBOX, db, { cap, typeColumn: "type" });
+}
+
+/** Put given-up rows back for the sweeper (`putBackGivenUp`). */
+export async function putBackParkedEvents(
+  db: Db,
+  cap: number
+): Promise<number> {
+  return putBackGivenUp(EVENT_OUTBOX, db, cap);
 }
 
 /** How many rows are parked, and the oldest one's time (the health metric). */
