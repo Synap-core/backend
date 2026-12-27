@@ -436,7 +436,7 @@ export function shouldSkipOrigin(
 
 /**
  * The two PHYSICAL message events the `message.received` synthetic alias covers.
- *   `external_message.received.completed` — inbound-recorder's emitSideEffects.
+ *   `external_message.received.completed` — owed by inbound-recorder.
  *   `channel_message.created.completed`   — an in-pod channel message.
  * `channel-automation-binding.ts` (@synap/api) keeps a HAND-MIRRORED copy of
  * this list (`CHANNEL_EVENT_TYPES`) so the Signal channel-Stack surface counts
@@ -627,7 +627,7 @@ function isMessageEvent(eventType: string): boolean {
 /**
  * Map EITHER physical message payload into ONE `MessageEnvelope`. Returns
  * undefined for a non-message event. Reads only fields the emitter actually
- * puts on the event `data` (inbound-recorder's emitSideEffects for external;
+ * puts on the event `data` (owed by inbound-recorder for external;
  * channels.ts for channel_message) — anything absent stays undefined.
  *
  * EXPORTED (with `matchTriggerSpecificFilters` below) so the rule DRY RUN
@@ -709,7 +709,7 @@ export function matchTriggerSpecificFilters(
 
   // ── external_message trigger ────────────────────────────────────────────
   // SYMMETRIC with channel_message above. `external_message.received` carries
-  // `data.channelId` (inbound-recorder's emitSideEffects), but without this
+  // `data.channelId` (owed by inbound-recorder), but without this
   // branch a `triggerConfig.channelId` was IGNORED for external messages — so an
   // extraction automation could not be bound to ONE inbound channel and fired
   // for every channel in the lens. Absent `channelId` still matches everything,
@@ -1105,7 +1105,7 @@ export function legacyDependencyRelationViews(
     return {
       eventType: `relation.${m[1]}.completed`,
       // The relation door's automation payload (`routers/relations.ts`
-      // `recordDomainMutation` data), alongside the link's own keys.
+      // the facts' data), alongside the link's own keys.
       data: {
         ...data,
         relationType,

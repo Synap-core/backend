@@ -55,7 +55,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   return {
     ...actual,
     ...captureOwedFacts(actual, () => {}, { failType: () => h.failType }),
-    emitSideEffects: async () => undefined,
     dispatchOwed: async (owed: { id: string }) => {
       h.delivered.push(owed.id);
       return 1;

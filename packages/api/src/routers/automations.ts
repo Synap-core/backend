@@ -53,7 +53,7 @@ import {
 //
 // ⚠️ SUB-PATH, deliberately — same reason as the `events/unified` import above,
 // plus one of its own: 33 test files `vi.mock("@synap/events")` for its
-// pg-boss-backed `emitSideEffects`, and a mock replaces the WHOLE module, so a
+// pg-boss-backed delivery, and a mock replaces the WHOLE module, so a
 // barrel import of a pure constant table makes four unrelated suites fail at
 // IMPORT time with "No `getEventCatalog` export is defined on the mock". The
 // sub-path is not mocked, and `event-types.ts` pulls in nothing impure (the

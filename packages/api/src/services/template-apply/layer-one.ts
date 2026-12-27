@@ -33,7 +33,12 @@ import {
   type WorkspaceDefinitionInput,
   type WorkspaceSettings,
 } from "@synap/database";
-import { dispatchOwed, oweEvent } from "@synap/events";
+import {
+  dispatchOwed,
+  oweEvent,
+  type OwedEvent,
+  type OweExecutor,
+} from "@synap/events";
 import { getBoss } from "@synap/jobs";
 import { createLogger } from "@synap-core/core";
 import {
@@ -230,38 +235,20 @@ async function stampKey(workspaceId: string, key: string): Promise<void> {
 }
 
 /**
- * A space was just built from a template: the row takes the key the next apply
- * finds it by, and `workspace.create` is owed with it, once per space, whatever
- * door applied it. The core inserts the row on its own connection
- * (`createWorkspaceFromDefinition`), so this is the first write the apply owns:
- * a crash before it leaves a space still "building", and the apply that resumes
- * it owes the fact then.
+ * The birth of a space built from a template: `owe` runs in the transaction
+ * that inserts its row (`createWorkspaceFromDefinition`), whatever door applied
+ * the template; `deliver` once it returned.
  */
-async function claimBuiltSpace(
-  workspaceId: string,
-  by: {
-    key: string | undefined;
-    userId: string;
-    agentUserId: string | null | undefined;
-    packageSlug: string | undefined;
-    createdBy: string;
-  }
-): Promise<void> {
-  try {
-    const owed = await db.transaction(async (tx) => {
-      await tx
-        .update(workspaces)
-        .set({
-          updatedAt: new Date(),
-          ...(by.key
-            ? {
-                provisioningProposalId: by.key,
-                settings: withProposalId(by.key),
-              }
-            : {}),
-        })
-        .where(eq(workspaces.id, workspaceId));
-      return oweEvent(tx, {
+function birthOf(by: {
+  userId: string;
+  agentUserId: string | null | undefined;
+  packageSlug: string | undefined;
+  createdBy: string;
+}) {
+  let owed: OwedEvent | undefined;
+  return {
+    owe: async (tx: OweExecutor, workspaceId: string) => {
+      owed = await oweEvent(tx, {
         subjectType: "workspace",
         action: "create",
         subjectId: workspaceId,
@@ -273,20 +260,13 @@ async function claimBuiltSpace(
           packageSlug: by.packageSlug,
           createdBy: by.createdBy,
         },
-        dedupeKey: `workspace.create:${workspaceId}`,
         delivery: "full",
       });
-    });
-    if (!owed.duplicate) await dispatchOwed(owed);
-  } catch (err) {
-    // The space is built and usable: losing its announcement never fails the
-    // install, and the next apply still finds it by its key.
-    logger.error(
-      { err, type: "workspace.create.completed", workspaceId },
-      "template apply: a new space was not announced"
-    );
-    if (by.key) await stampKey(workspaceId, by.key);
-  }
+    },
+    deliver: async () => {
+      if (owed) await dispatchOwed(owed);
+    },
+  };
 }
 
 /** The catalog's freshest copy of the template; a failed read = unknown. */
@@ -494,6 +474,12 @@ export async function applyLayerOne(
       // passes the catalog version itself). A kind the definition borrows
       // from a dependency it `require`s resolves from that dependency's
       // declaration (Synap report ad4b96dc: crm → foundation's `offer`).
+      const birth = birthOf({
+        userId,
+        agentUserId: input.agentUserId,
+        packageSlug,
+        createdBy,
+      });
       const result = await createWorkspaceFromDefinition({
         definition: await withoutViewsElsewhere(definition, packageSlug, null),
         dependencyProfiles: await resolveDependencyProfiles(definition, {
@@ -509,6 +495,7 @@ export async function applyLayerOne(
         linkedAgentId,
         createdBy,
         onProgress,
+        oweBirth: birth.owe,
       }).catch(async (err: unknown) => {
         // A build that stopped half way left a space: its retry must know what
         // it was given too.
@@ -523,13 +510,8 @@ export async function applyLayerOne(
         }
         throw err;
       });
-      await claimBuiltSpace(result.workspaceId, {
-        key: proposalId,
-        userId,
-        agentUserId: input.agentUserId,
-        packageSlug,
-        createdBy,
-      });
+      if (proposalId) await stampKey(result.workspaceId, proposalId);
+      await birth.deliver();
       await keepGiven(result.workspaceId, ownVersion);
       // `deferHome`: the caller applies it after layer two (`template-home.ts`).
       if (!input.deferHome)
@@ -679,6 +661,12 @@ export async function applyLayerOne(
           message:
             "This space's first setup did not finish: a pod admin finishes it. Nothing was written.",
         });
+      const birth = birthOf({
+        userId,
+        agentUserId: input.agentUserId,
+        packageSlug,
+        createdBy,
+      });
       const result = await createWorkspaceFromDefinition({
         definition: await withoutViewsElsewhere(definition, packageSlug, null),
         dependencyProfiles: await resolveDependencyProfiles(definition, {
@@ -695,15 +683,10 @@ export async function applyLayerOne(
         linkedAgentId,
         createdBy,
         onProgress,
+        oweBirth: birth.owe,
         resumeFrom: { workspaceId, completedSteps: action.completedSteps },
       });
-      await claimBuiltSpace(result.workspaceId, {
-        key: undefined,
-        userId,
-        agentUserId: input.agentUserId,
-        packageSlug,
-        createdBy,
-      });
+      await birth.deliver();
       await keepGiven(workspaceId, ownVersion, fresh?.version);
       await recordBirth(result.workspaceId, result.leftOut);
       // `deferHome`: the caller applies it after layer two (`template-home.ts`).

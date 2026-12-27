@@ -22,8 +22,8 @@
  * proposals router lists rows WHERE status = 'pending' AND agent_user_id IS NOT
  * NULL (see packages/api/src/routers/proposals.ts). We therefore guarantee
  * attribution by writing a PENDING `proposals` row carrying `agentUserId`,
- * exactly like `createPendingProposal` does. The realtime broadcast +
- * emitSideEffects are supplementary nudges, mirrored here for parity.
+ * exactly like `createPendingProposal` does. The realtime broadcast
+ * is a supplementary nudge, mirrored here for parity.
  *
  * Ladder (precedence order, all in `resolveAgentGovernanceDecision` except RBAC):
  *   1. RBAC via verifyPermission (effective user = owning agent's user id) — here

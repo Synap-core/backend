@@ -404,6 +404,8 @@ Frame contract 62. Every op a frame may declare in `reads` and ask with `window.
 
 <!-- generated:frame-read-ops:end -->
 
+**A live source** (`source.live`, frame contract 62): a service that may be shown but never kept. `provider` is the service's key and `kind` the source's kind (`record.playlist`); `parentId` lists the items of one record; `cursor` is the previous answer's `nextCursor`. The answer is `{ status: "ok", items: [{ id, title, url, image, fields }], nextCursor }`, `{ status: "not_connected" }`, `{ status: "paused" }` or `{ status: "failed", failure: { errorClass, remedy, retryAt } }`: draw each one, a failure is never an empty list. Name both reads in `reads`. They answer the signed-in person only, never an agent or a key; a published page carries none of it. `source.image` (the same `provider`, `kind` and `parentId`, and the item's `id`) answers one listed item's picture as `{ status: "ok", mimeType, base64 }`: draw it as a `blob:` image. Read only the pictures on screen, and one per different `image` address: each read counts against the frame's budget. When it is `not_connected`, ask the host to connect it, from a click in a module cell: `window.SynapView.bridge.openSurface({ kind: "connect-source", sourceKind: "record.playlist", provider })`.
+
 The relations of a thing are a read too, never a copy baked into the page: `graph.of` answers an entity's relations (`id` required; `direction` `source`, `target` or `both`, the default; `type` one relation type; `limit` at most 100).
 
 #### Intent reads (a kind's pipeline, goal, needs-you, sessions)

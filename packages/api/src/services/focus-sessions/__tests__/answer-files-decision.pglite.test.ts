@@ -25,7 +25,6 @@ const h = vi.hoisted(() => ({
     close: () => Promise<void>;
   },
   events: [] as Array<{ type: string; data: Record<string, unknown> }>,
-  effects: [] as Array<Record<string, unknown>>,
   creates: [] as Array<{
     scope: Record<string, unknown>;
     input: Record<string, unknown>;
@@ -88,15 +87,6 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-  };
-});
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    emitSideEffects: async (p: Record<string, unknown>) => {
-      h.effects.push(p);
-    },
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({

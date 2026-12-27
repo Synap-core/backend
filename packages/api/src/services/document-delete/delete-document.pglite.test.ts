@@ -72,7 +72,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
   // The fact a door owes: recorded, so the test reads what it names.
   oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {

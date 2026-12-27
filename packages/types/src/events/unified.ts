@@ -273,7 +273,7 @@ export type EventPattern =
  *
  * Guarded by `packages/types/src/events/catalog-parity.tripwire.test.ts`, which
  * runs BOTH the declared catalog AND every literal `(subjectType, action)` pair
- * at an `emitSideEffects(...)` call site through this validator — so a new event
+ * at an `oweEvent(...)` call site through this validator — so a new event
  * turns that test red instead of silently becoming unauthorable.
  *
  * ⚠️ The CATALOG and the RUNTIME are two different things, and only the second
@@ -289,14 +289,12 @@ export const DOMAIN_SUBJECT_TYPES = [
   // A person's decision on an access request
   // (`services/access-requests/requests.ts`): `access_request.decided`.
   "access_request",
-  // An automation the pod turned off (`turnAutomationOff`):
-  // `automation.turned_off`.
-  "automation",
   // An automation's run that could not start for its record
   // (`automation-executor.ts`): `automation_run.subject_refused`.
   "automation_run",
   // An undo put one back (`revert-creations.ts`): `automation.update`,
-  // `playbook.update`.
+  // `playbook.update`. The pod turned one off (`turnAutomationOff`):
+  // `automation.turned_off`.
   "automation",
   "playbook",
   "command",

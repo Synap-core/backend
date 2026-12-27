@@ -2,7 +2,7 @@
  * No outbound subscriber, no `webhook-delivery` job (finding 00156f49: 24,359
  * fan-out jobs a day on a pod with zero outbound subscriptions).
  *
- * Driven through the REAL emit loop and registry (`emitSideEffects`) with the
+ * Driven through the REAL emit loop and registry (`fanOutSideEffects`) with the
  * queue and the subscriber read mocked; then the cache itself: one read per
  * TTL, a read in flight shared, and a failed read enqueues (unmeasured is not
  * "none").
@@ -35,7 +35,7 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
   }),
 }));
 
-const { emitSideEffects } = await import("../side-effects.js");
+const { fanOutSideEffects } = await import("../side-effects.js");
 const { createSubscriberCache } =
   await import("../outbound-webhook-subscribers.js");
 
@@ -58,7 +58,7 @@ beforeEach(() => {
 describe("webhook-delivery reactor asks for a subscriber first", () => {
   it("enqueues no webhook-delivery job when no outbound subscription is active", async () => {
     subscriber.mockResolvedValue(false);
-    await emitSideEffects({ ...UPDATE });
+    await fanOutSideEffects({ ...UPDATE });
     expect(subscriber).toHaveBeenCalled();
     expect(queuesSent()).not.toContain("webhook-delivery");
     // The other reactors still ran: only the webhook job is skipped.
@@ -67,7 +67,7 @@ describe("webhook-delivery reactor asks for a subscriber first", () => {
 
   it("enqueues it, unchanged, when one is", async () => {
     subscriber.mockResolvedValue(true);
-    await emitSideEffects({ ...UPDATE });
+    await fanOutSideEffects({ ...UPDATE });
     const call = send.mock.calls.find((c) => c[0] === "webhook-delivery");
     expect(call?.[1]).toMatchObject({
       eventType: "entity.update.completed",

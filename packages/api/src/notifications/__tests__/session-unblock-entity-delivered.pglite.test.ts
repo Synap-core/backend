@@ -36,7 +36,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("@synap/events", () => ({
   registerReactor: () => {},
-  emitSideEffects: async () => {},
 }));
 
 vi.mock("../NotificationService.js", () => ({

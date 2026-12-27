@@ -6,8 +6,6 @@
  *   - the type is in the fact catalog, a `fact` (not a projection signal) that
  *     reaches the `fan-out` (not log-only);
  *   - some door OWES it (the reactions job is queued on the owed fact's id);
- *   - no door ALSO sends it through `emitSideEffects` / `recordDomainMutation`,
- *     whose writes would never reach the rule;
  *   - every `where` key is declared in its payload schema, with those values,
  *     and written by a door that owes it.
  *
@@ -121,36 +119,6 @@ function oweSites(
   return out;
 }
 
-/** Files that send this type through the old fire-and-forget doors. */
-function oldDoorSites(
-  type: string,
-  sources: Sources,
-  constants: ReadonlyMap<string, string[]>
-): string[] {
-  const [subject, verb] = type.split(".") as [string, string];
-  const about = new RegExp(
-    `\\bsubjectType:\\s*(?:${written(subject, constants)})`
-  );
-  const action = new RegExp(`\\baction:\\s*(?:${written(verb, constants)})`);
-  const out: string[] = [];
-  for (const [file, src] of sources) {
-    for (const m of src.matchAll(
-      /\b(?:emitSideEffects|recordDomainMutation)\s*\(\s*\{/g
-    )) {
-      const open = m.index! + m[0].length - 1;
-      let depth = 0;
-      let end = open;
-      for (; end < src.length; end++) {
-        if (src[end] === "{") depth++;
-        else if (src[end] === "}" && --depth === 0) break;
-      }
-      const call = src.slice(open, end + 1);
-      if (about.test(call) && action.test(call)) out.push(file);
-    }
-  }
-  return out;
-}
-
 type Catalog = ReadonlyArray<{
   type: string;
   class: string;
@@ -196,9 +164,6 @@ function problems(
     return ["logged only: no reaction receives it"];
   const sites = oweSites(t.type, sources, constants);
   if (sites.length === 0) return ["no door owes it, so nothing records it"];
-  const old = oldDoorSites(t.type, sources, constants).map(
-    (f) => `${f} sends it through the old door, which no rule hears`
-  );
   const loose = Object.entries(t.where).flatMap(
     ([key, values]) => undeclared(entry.payload, key, values) ?? []
   );
@@ -207,7 +172,7 @@ function problems(
       (key) => !sites.some((s) => new RegExp(`\\b${key}\\s*:`).test(s.near))
     )
     .map((key) => `\`where.${key}\` is written by no door that owes it`);
-  return [...old, ...loose, ...missing];
+  return [...loose, ...missing];
 }
 
 const TRIGGERS = BUILT_IN_REACTIONS.flatMap((r) => {
@@ -252,10 +217,6 @@ describe("a built-in rule only listens to facts that are really recorded", () =>
         "a.ts",
         'oweEvent(tx, { subjectType: THING, action: "made", data: { recounted: "open" } });',
       ],
-      [
-        "b.ts",
-        'emitSideEffects({ subjectType: "thing", action: "made", data: {} });\nemitSideEffects({ subjectType: "thing", action: "lost" });',
-      ],
     ]);
     const of = (type: string, where: Trigger["where"] = {}) =>
       problems({ type, where }, catalog, sources, constants);
@@ -269,7 +230,6 @@ describe("a built-in rule only listens to facts that are really recorded", () =>
         colour: ["red"],
       })
     ).toEqual([
-      "b.ts sends it through the old door, which no rule hears",
       "`where.recounted` is never shut",
       "`where.colour` is not declared in its payload",
       "`where.colour` is written by no door that owes it",

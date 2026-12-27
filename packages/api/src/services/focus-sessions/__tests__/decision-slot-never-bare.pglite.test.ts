@@ -5,7 +5,7 @@
  * "I did this" 21 s after its session started. Driven through the REAL doors
  * and read back out of PGlite:
  *
- *   - ATTEST: refused `answer_required` — no stamp, no event, no side effect.
+ *   - ATTEST: refused `answer_required` — no stamp, no event.
  *   - READS: the owed read and the room's `pendingExpected` both carry the
  *     derived confirm, so every surface draws Yes / No (`askRowRegion` →
  *     `inline`) instead of "I did this".
@@ -32,7 +32,6 @@ const h = vi.hoisted(() => ({
     close: () => Promise<void>;
   },
   events: [] as Array<{ type: string; data: Record<string, unknown> }>,
-  effects: [] as Array<Record<string, unknown>>,
   creates: [] as Array<{ input: Record<string, unknown> }>,
 }));
 vi.mock("../../decisions/decision-entity-door.js", () => ({
@@ -60,15 +59,6 @@ vi.mock("@synap/database", async (importOriginal) => {
       schema: { focusSessions: actual.focusSessions as never },
     }),
     eventRepository: { append: async () => undefined },
-  };
-});
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    emitSideEffects: async (p: Record<string, unknown>) => {
-      h.effects.push(p);
-    },
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
@@ -158,11 +148,10 @@ describe("a decision slot is never closed by a bare 'I did this' (#12)", () => {
   afterAll(async () => h.client?.close());
   beforeEach(() => {
     h.events.length = 0;
-    h.effects.length = 0;
     h.creates.length = 0;
   });
 
-  it("attest is REFUSED answer_required — no stamp, no event, no side effect", async () => {
+  it("attest is REFUSED answer_required — no stamp, no event", async () => {
     const id = await seedDecision();
     const r = await attestSessionSlot({
       sessionId: id,
@@ -174,7 +163,6 @@ describe("a decision slot is never closed by a bare 'I did this' (#12)", () => {
     expect(slot!.status).toBeUndefined();
     expect(slot!.attestedAt).toBeUndefined();
     expect(h.events).toHaveLength(0);
-    expect(h.effects).toHaveLength(0);
   });
 
   it("both reads hand every surface the derived confirm → the inline Yes / No", async () => {

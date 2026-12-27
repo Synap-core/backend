@@ -1,7 +1,9 @@
 /**
- * An approved change to a kind, a relation type, a project's members or a cell
- * is still heard: a webhook on its type and an automation on its pattern both
- * get their job from the owed delivery.
+ * An approved change to a kind, a relation type, a project's members or a cell,
+ * and the undo of a session's edit, are heard: a webhook on the type and an
+ * automation on its pattern both get their job from the owed delivery. A
+ * message sent or a call made outside is heard by webhooks, and no pattern may
+ * name it.
  *
  * Real: the catalog, the delivery's fan-out and its reactors. Stubbed: the
  * queue, the outbox row's log append, and "is there a subscriber" (yes).
@@ -29,7 +31,11 @@ vi.mock("@synap/database", async (importOriginal) => ({
 
 import { validateEventPattern } from "@synap-core/types/events";
 import type { EventOutboxRow } from "@synap/database";
-import { deliveryMismatch, emitOwedEvent } from "../owed-events.js";
+import {
+  deliveryMismatch,
+  emitOwedEvent,
+  uncataloguedFactRefusal,
+} from "../owed-events.js";
 
 const FACTS = [
   ["profile", "create"],
@@ -38,11 +44,36 @@ const FACTS = [
   ["relation_def", "create"],
   ["projectMember", "create"],
   ["cell", "create"],
+  ["focus_session", "update"],
 ] as const;
+/** Types whose first word is the provider: webhooks list them, no rule does. */
+const OUTSIDE_ACTS = [
+  ["linkedin", "send"],
+  ["nango", "action"],
+] as const;
+
+const deliver = (type: string, subjectType: string, action: string) =>
+  emitOwedEvent({
+    id: randomUUID(),
+    type,
+    userId: "person",
+    workspaceId: randomUUID(),
+    eventId: null,
+    delivered: [],
+    cause: null,
+    createdAt: new Date(),
+    payload: {
+      subjectType,
+      subjectId: randomUUID(),
+      action,
+      data: { slug: "podcast" },
+      delivery: "full",
+    },
+  } as unknown as EventOutboxRow);
 
 beforeEach(() => send.mockClear());
 
-describe("an approved configuration change is heard", () => {
+describe("a change to the pod's own setup is heard", () => {
   it.each(FACTS)(
     "%s.%s reaches webhooks and rules",
     async (subject, action) => {
@@ -50,26 +81,7 @@ describe("an approved configuration change is heard", () => {
       expect(deliveryMismatch(type, "full")).toBeNull();
       expect(validateEventPattern(type)).toBe(type);
 
-      const id = randomUUID();
-      const result = await emitOwedEvent({
-        id,
-        type,
-        userId: "person",
-        workspaceId: randomUUID(),
-        eventId: null,
-        delivered: [],
-        cause: null,
-        createdAt: new Date(),
-        payload: {
-          subjectType: subject,
-          subjectId: randomUUID(),
-          action,
-          data: { slug: "podcast" },
-          delivery: "full",
-        },
-      } as unknown as EventOutboxRow);
-
-      expect(result.complete).toBe(true);
+      expect((await deliver(type, subject, action)).complete).toBe(true);
       for (const queue of ["webhook-delivery", "automation-trigger-match"]) {
         const jobs = send.mock.calls.filter((c) => c[0] === queue);
         expect(jobs, queue).toHaveLength(1);
@@ -80,4 +92,19 @@ describe("an approved configuration change is heard", () => {
       }
     }
   );
+});
+
+describe("an act outside the pod is heard", () => {
+  it.each(OUTSIDE_ACTS)("%s.%s reaches webhooks", async (channel, action) => {
+    const type = `${channel}.${action}.completed`;
+    expect(uncataloguedFactRefusal(type)).toBeNull();
+    expect(deliveryMismatch(type, "full")).toBeNull();
+    expect(deliveryMismatch(type, "log")).toMatch(/fan-out fact/);
+    expect((await deliver(type, channel, action)).complete).toBe(true);
+    expect(
+      send.mock.calls
+        .filter((c) => c[0] === "webhook-delivery")
+        .map((c) => (c[1] as { eventType: string }).eventType)
+    ).toEqual([type]);
+  });
 });

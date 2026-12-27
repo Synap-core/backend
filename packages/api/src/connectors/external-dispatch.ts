@@ -32,7 +32,7 @@ import {
   oweMessageEvent,
   liveLinkWhere,
 } from "@synap/database";
-import { recordLogOnly } from "@synap/events";
+import { oweEvent } from "@synap/events";
 import {
   channels,
   ChannelType,
@@ -313,6 +313,7 @@ import {
   readRecipientDoNotContact,
 } from "../services/channels/do-not-contact.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
+import { oweWithNoWrite } from "../utils/nudge-fact.js";
 import { encodeFormBody } from "./form-encode.js";
 import {
   LIVE_SOURCE_REFUSAL,
@@ -339,8 +340,9 @@ import {
  * Record a completed external send to the run/event spine — the UNIVERSAL SINK
  * this wave closes: every outbound messaging send / provider proxy call that
  * reaches a real external system now leaves a `{channel}.{action}.completed`
- * row (`recordLogOnly`: a record, no rule can name its type), keyed by
- * `correlationId` so `diagnose(correlationId)` resolves it (see
+ * fact, owed in full: its delivery writes the one `events` row, then outbound
+ * webhooks that list the type hear it (no rule can name it). Keyed by
+ * `correlationId`, so `diagnose(correlationId)` resolves it (see
  * resolve-object-kind.ts's correlationId fallback).
  *
  * GUARANTEE (audit-is-best-effort discipline): this call is AWAITED — never
@@ -377,27 +379,36 @@ export async function recordExternalAction(opts: {
   status: "sent" | "failed";
   data?: Record<string, unknown>;
 }): Promise<void> {
-  await recordLogOnly(db, {
-    type:
-      opts.action === "send"
-        ? `${opts.channel}.send.completed`
-        : `${opts.channel}.action.completed`,
-    subjectType: opts.channel,
-    subjectId: opts.correlationId,
-    userId: opts.userId,
-    workspaceId: opts.workspaceId,
-    agentUserId: opts.agentUserId,
-    sessionId: opts.sessionId,
-    correlationId: opts.correlationId,
-    source: EXTERNAL_DISPATCH_SOURCE,
-    data: {
-      target: opts.target,
-      status: opts.status,
-      ...opts.data,
-      ...(opts.workspaceId ? { workspaceId: opts.workspaceId } : {}),
+  const clientId = getRequestGrant()?.clientId;
+  await oweWithNoWrite((tx) =>
+    oweEvent(tx, {
+      type:
+        opts.action === "send"
+          ? `${opts.channel}.send.completed`
+          : `${opts.channel}.action.completed`,
+      subjectType: opts.channel,
+      action: opts.action,
+      subjectId: opts.correlationId,
       userId: opts.userId,
-    },
-  });
+      workspaceId: opts.workspaceId,
+      agentUserId: opts.agentUserId,
+      sessionId: opts.sessionId,
+      columns: {
+        correlationId: opts.correlationId,
+        ...(opts.agentUserId ? { isAgent: true } : {}),
+        ...(clientId ? { appId: clientId } : {}),
+      },
+      source: EXTERNAL_DISPATCH_SOURCE,
+      data: {
+        target: opts.target,
+        status: opts.status,
+        ...opts.data,
+        ...(opts.workspaceId ? { workspaceId: opts.workspaceId } : {}),
+        userId: opts.userId,
+      },
+      delivery: "full",
+    })
+  );
 }
 
 export type NangoConnectionPick =

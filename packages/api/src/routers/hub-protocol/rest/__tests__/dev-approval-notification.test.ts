@@ -154,7 +154,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
     }
     return 1;
   },
-  emitSideEffects: async () => undefined,
   registerReactor: () => {},
 }));
 

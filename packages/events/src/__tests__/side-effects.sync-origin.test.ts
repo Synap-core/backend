@@ -35,7 +35,7 @@ vi.mock("@synap-core/core", () => ({
   config: { server: { vectorSearchEnabled: true } },
 }));
 
-const { emitSideEffects, getReactors, SKIPS_SYNC_ORIGIN } =
+const { fanOutSideEffects, getReactors, SKIPS_SYNC_ORIGIN } =
   await import("../side-effects.js");
 
 const BASE = {
@@ -53,15 +53,15 @@ function queuesSent(): string[] {
 
 beforeEach(() => send.mockClear());
 
-describe("emitSideEffects — origin: 'sync'", () => {
+describe("fanOutSideEffects — origin: 'sync'", () => {
   it("still enqueues search-index AND entity-embedding for a sync write", async () => {
-    await emitSideEffects({ ...BASE, origin: "sync" });
+    await fanOutSideEffects({ ...BASE, origin: "sync" });
     expect(queuesSent()).toContain("search-index");
     expect(queuesSent()).toContain("entity-embedding");
   });
 
   it("forwards origin to the automation matcher job (top-level, not in data)", async () => {
-    await emitSideEffects({ ...BASE, origin: "sync" });
+    await fanOutSideEffects({ ...BASE, origin: "sync" });
     const matchCall = send.mock.calls.find(
       (c) => c[0] === "automation-trigger-match"
     );
@@ -72,7 +72,7 @@ describe("emitSideEffects — origin: 'sync'", () => {
   });
 
   it("an ordinary write carries no origin to the matcher", async () => {
-    await emitSideEffects({ ...BASE });
+    await fanOutSideEffects({ ...BASE });
     const job = send.mock.calls.find(
       (c) => c[0] === "automation-trigger-match"
     )![1] as Record<string, unknown>;
@@ -80,12 +80,12 @@ describe("emitSideEffects — origin: 'sync'", () => {
   });
 
   it("a sync write enqueues no outbound webhook delivery; an ordinary update enqueues one", async () => {
-    await emitSideEffects({ ...BASE, action: "update", origin: "sync" });
+    await fanOutSideEffects({ ...BASE, action: "update", origin: "sync" });
     expect(queuesSent()).not.toContain("webhook-delivery");
     expect(queuesSent()).toContain("search-index");
 
     send.mockClear();
-    await emitSideEffects({ ...BASE, action: "update" });
+    await fanOutSideEffects({ ...BASE, action: "update" });
     expect(queuesSent()).toContain("webhook-delivery");
   });
 

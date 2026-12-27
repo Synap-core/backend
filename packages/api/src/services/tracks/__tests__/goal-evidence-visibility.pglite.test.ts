@@ -20,7 +20,7 @@
  *
  * Stubbed, only at infrastructure seams: `NotificationService.create`,
  * `checkPermissionOrPropose` (a person is granted), `createLinks`,
- * `emitSideEffects`, the EventRepository append.
+ * the fan-out, the EventRepository append.
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -95,7 +95,6 @@ vi.mock("@synap/events", () => ({
   // The goal's facts are owed in its transaction; this suite reads none.
   oweEvent: async () => ({ id: "owed" }),
   dispatchOwed: async () => 0,
-  emitSideEffects: async () => {},
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";

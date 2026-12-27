@@ -114,7 +114,7 @@ const DOORS = [
     key: "apiKey/create",
     gateAction: "create",
     file: "workspace.ts",
-    /** bcrypt mint + auditLog + emitSideEffects, all behind ONE door. */
+    /** bcrypt mint + auditLog + the owed fact, all behind ONE door. */
     effect: "apiKeyCaller.create(",
     /**
      * `targetId` is a PHANTOM on this door: the router mints
@@ -215,7 +215,7 @@ describe("(3) each executor APPLIES through the all-effects door", () => {
     it(`${key} calls ${effect}`, () => {
       // Replaying the router door (rather than inserting the row here)
       // guarantees the SECOND and THIRD effects fire — bcrypt hashing, the
-      // audit log, the `emitSideEffects` reactor bus. A hand-written insert
+      // audit log, the the fan-out reactor bus. A hand-written insert
       // would drop all three silently.
       expect(block(file, key)).toContain(effect);
     });

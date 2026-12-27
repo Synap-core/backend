@@ -25,7 +25,7 @@
  *            one-shots that notify (update outcome, heal notices).
  *   both   — the event-loop watch (each process measures its own), the side
  *            -effect reactors (an event is appended in both processes, and
- *            `emitSideEffects` runs its reactors where it is called), the jobs
+ *            `fanOutSideEffects` runs its reactors where it is called), the jobs
  *            IoC slots (filled functions start nothing; a slot read by code in
  *            either process is filled in both), the skill runner warm-up
  *            (capabilities run from requests and from jobs).
@@ -434,11 +434,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     key: "side-effect-reactors",
     runsIn: ALL_ROLES,
     phase: "listening",
-    why: "emitSideEffects runs its reactors in the process that appends the event",
+    why: "the fan-out runs its reactors in the process that appends the event",
     async start() {
       const api = await import("@synap/api");
       // Every reactor of every package registers HERE, in every role
-      // (finding 89d03b7b). `emitSideEffects` runs only the reactors
+      // (finding 89d03b7b). `fanOutSideEffects` runs only the reactors
       // registered in the process that emits: on a split pod the API emits
       // the moves it makes and the worker the ones its jobs make, so a
       // reactor registered in one process only is silently skipped in the

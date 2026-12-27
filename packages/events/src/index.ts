@@ -3,7 +3,7 @@
  *
  * Two sets of event type constants live here:
  *
- * 1. OperationalEventTypes — the strings that emitSideEffects() produces and
+ * 1. OperationalEventTypes — the strings an owed fact's delivery fans out and
  *    that automation triggers match against. THIS is the single source of truth
  *    for event-driven automation in Synap.
  *
@@ -76,8 +76,6 @@ export {
 } from "./process-role.js";
 
 export {
-  emitSideEffects,
-  fanOutSideEffects,
   factJobId,
   enqueueDocumentPassages,
   enqueuePagePreview,

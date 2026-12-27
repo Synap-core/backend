@@ -117,7 +117,6 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => {
 
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
   getBoss: () => ({
     send: async (queue: string, data: unknown) => {
       h.sent.push({ queue, data });

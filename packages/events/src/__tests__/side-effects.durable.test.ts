@@ -27,7 +27,7 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
   }),
 }));
 
-const { emitSideEffects } = await import("../side-effects.js");
+const { fanOutSideEffects } = await import("../side-effects.js");
 
 const BASE = {
   subjectType: "focus_session",
@@ -49,7 +49,7 @@ beforeEach(() => send.mockClear());
 
 describe("the trigger hop marks a durable event", () => {
   it("a durable emit: the job carries its id AND `durable: true`", async () => {
-    await emitSideEffects({ ...BASE, eventId: FACT, durable: true });
+    await fanOutSideEffects({ ...BASE, eventId: FACT, durable: true });
     const job = triggerJob();
     expect(job.eventId).toBe(FACT);
     expect(job.durable).toBe(true);
@@ -58,14 +58,14 @@ describe("the trigger hop marks a durable event", () => {
   });
 
   it("a plain emit with an eventId: provenance only, no `durable` key", async () => {
-    await emitSideEffects({ ...BASE, eventId: FACT });
+    await fanOutSideEffects({ ...BASE, eventId: FACT });
     const job = triggerJob();
     expect(job.eventId).toBe(FACT);
     expect("durable" in job).toBe(false);
   });
 
   it("`durable` without an id marks nothing (nothing to fingerprint by)", async () => {
-    await emitSideEffects({ ...BASE, durable: true });
+    await fanOutSideEffects({ ...BASE, durable: true });
     expect("durable" in triggerJob()).toBe(false);
   });
 });
@@ -85,7 +85,7 @@ describe("a durable fact's jobs are keyed on the fact (redelivery-safe)", () => 
 
   it("every job of a durable fan-out carries the fact's job id; a second delivery derives the SAME ids", async () => {
     const { factJobId } = await import("../side-effects.js");
-    await emitSideEffects({ ...saved, eventId: FACT, durable: true });
+    await fanOutSideEffects({ ...saved, eventId: FACT, durable: true });
     const first = {
       match: options("automation-trigger-match").id,
       index: options("search-index").id,
@@ -102,7 +102,7 @@ describe("a durable fact's jobs are keyed on the fact (redelivery-safe)", () => 
     send.mockClear();
     // The outbox redelivers the same fact: pg-boss's ON CONFLICT on these
     // ids enqueues nothing new.
-    await emitSideEffects({ ...saved, eventId: FACT, durable: true });
+    await fanOutSideEffects({ ...saved, eventId: FACT, durable: true });
     expect({
       match: options("automation-trigger-match").id,
       index: options("search-index").id,
@@ -111,15 +111,15 @@ describe("a durable fact's jobs are keyed on the fact (redelivery-safe)", () => 
 
   it("another fact, other ids", async () => {
     const other = "33333333-3333-4333-8333-333333333333";
-    await emitSideEffects({ ...saved, eventId: FACT, durable: true });
+    await fanOutSideEffects({ ...saved, eventId: FACT, durable: true });
     const a = options("search-index").id;
     send.mockClear();
-    await emitSideEffects({ ...saved, eventId: other, durable: true });
+    await fanOutSideEffects({ ...saved, eventId: other, durable: true });
     expect(options("search-index").id).not.toBe(a);
   });
 
   it("a plain emit (no durable fact) is untouched: no job id", async () => {
-    await emitSideEffects({ ...saved, eventId: FACT });
+    await fanOutSideEffects({ ...saved, eventId: FACT });
     expect(options("search-index").id).toBeUndefined();
     expect(options("automation-trigger-match").id).toBeUndefined();
   });
@@ -149,7 +149,7 @@ describe("the fact-keyed send keeps pg-boss's two call forms", () => {
   it("the object form reaches pg-boss as ONE argument, keyed on the fact, its options kept", async () => {
     await probe();
     const { factJobId } = await import("../side-effects.js");
-    await emitSideEffects({
+    await fanOutSideEffects({
       ...BASE,
       action: OBJECT_FORM,
       eventId: FACT,
@@ -173,7 +173,7 @@ describe("the fact-keyed send keeps pg-boss's two call forms", () => {
 
   it("a plain emit's object form is untouched", async () => {
     await probe();
-    await emitSideEffects({ ...BASE, action: OBJECT_FORM });
+    await fanOutSideEffects({ ...BASE, action: OBJECT_FORM });
     const call = send.mock.calls.find(
       (c) => (c[0] as { name?: string })?.name === "probe-queue"
     );

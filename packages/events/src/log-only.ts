@@ -4,9 +4,9 @@
  *   await recordLogOnly(tx, { type: "file.sent", … });   // with a write
  *   await recordLogOnly(db, { type: "file.sent", … });   // on its own
  *
- * It takes only a type the catalog binds to `reach: "log"`, a family of them
- * (`*.send.completed`), or a proposal's `.requested` line, which no reactor can
- * hear (a fan-out only ever names `.completed`). A type somebody hears is
+ * It takes only a type the catalog binds to `reach: "log"`, or a proposal's
+ * `.requested` line, which no reactor can hear (a fan-out only ever names
+ * `.completed`). A type somebody hears is
  * refused, by the compiler and again here: owe it (`oweEvent`), or its rules
  * and webhooks go silent.
  *
@@ -22,18 +22,13 @@ import {
 } from "@synap/database";
 import type { SynapEventSource } from "@synap-core/core";
 import { randomUUID } from "node:crypto";
-import { OperationalEventTypes } from "./event-types.js";
+import { catalogEntryOf, type OperationalEventTypes } from "./event-types.js";
 
 type Catalog = typeof OperationalEventTypes;
 type LoggedEntry = Extract<Catalog[keyof Catalog], { reach: "log" }>;
-/** `*.send.completed` reads as any `<channel>.send.completed`. */
-type InFamily<T extends string> = T extends `*.${infer Rest}`
-  ? `${string}.${Rest}`
-  : T;
 
 /** The types this door takes. */
-export type LogOnlyEventType =
-  InFamily<LoggedEntry["type"]> | `${string}.requested`;
+export type LogOnlyEventType = LoggedEntry["type"] | `${string}.requested`;
 
 export interface LogOnlyRecord {
   type: LogOnlyEventType;
@@ -53,16 +48,9 @@ export interface LogOnlyRecord {
   source?: SynapEventSource;
 }
 
-const REACH: ReadonlyMap<string, string> = new Map(
-  Object.values(
-    OperationalEventTypes as Record<string, { type: string; reach: string }>
-  ).map((e) => [e.type, e.reach])
-);
-
 /** Why this door refuses a type, or null. */
 function logOnlyRefusal(type: string): string | null {
-  const reach =
-    REACH.get(type) ?? REACH.get(`*.${type.split(".").slice(1).join(".")}`);
+  const reach = catalogEntryOf(type)?.reach;
   if (reach === "log") return null;
   if (reach === undefined && type.endsWith(".requested")) return null;
   return reach === undefined

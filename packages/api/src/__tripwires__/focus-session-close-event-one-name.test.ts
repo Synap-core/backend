@@ -106,13 +106,11 @@ describe("tripwire: the focus-session close event has one name", () => {
     // Durable-events plan E2, FULL delivery: the owed fact's delivery
     // appends the persisted `events` row FIRST, then fans out to the
     // reactors, and the sweeper retries what is lost. A separate history
-    // write or a separate fire-and-forget emit beside it would be a second
-    // copy of the event (the reactors would get it twice).
+    // write beside it would be a second copy of the event.
     const src = code(readFileSync(COMPLETE, "utf8"));
     expect(src).toMatch(/delivery: "full"/);
     expect(src).toMatch(/\bdispatchOwed\(/);
-    expect(src).not.toMatch(/\bemitSideEffects\(/);
-    expect(src).not.toMatch(/\blogEvent\(/);
+    expect(src).not.toMatch(/\bauditLog\(\{[^;]*FOCUS_SESSION_CLOSE_ACTION/);
   });
 
   it("no other file in @synap/api or @synap/jobs spells the event", () => {

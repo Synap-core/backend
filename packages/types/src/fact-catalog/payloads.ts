@@ -297,16 +297,29 @@ export const SlotAttestedPayload = z.looseObject({
 });
 
 /**
- * `focus_session.update.completed`: a session's fields edited, LOGGED by its
- * two doors through `auditLog`: the person's own edit
+ * `focus_session.update.completed`: a session's fields edited. An undo of an
+ * edit OWES it (`changedKeys`, `reason`, `proposalId`); the two doors of an
+ * ordinary edit only log it, through `auditLog`: the person's own edit
  * (`recordSessionEdited`, `session-edited-event.ts`) and an agent's
  * own-session bookkeeping receipt (`recordSessionBookkeepingReceipt`,
  * `utils/session-bookkeeping-receipt.ts`, with the verdict that let it
  * through). Field NAMES only, never values: the row holds them.
  */
 export const SessionUpdatedPayload = z.looseObject({
-  fields: z.array(z.string()),
+  fields: z.array(z.string()).optional(),
   autoApproved: z.looseObject({}).optional(),
+  changedKeys: z.array(z.string()).optional(),
+  reason: z.string().optional(),
+  proposalId: id.optional(),
+});
+
+/** An act outside the pod: a message sent, a provider called (`recordExternalAction`). */
+export const ExternalActPayload = z.looseObject({
+  /** What it targeted: a thread, a provider and path, a tool. */
+  target: z.string(),
+  status: z.enum(["sent", "failed"]),
+  userId: z.string(),
+  workspaceId: id.optional(),
 });
 
 /** `focus_session.slot_asked`: an ask posed on a slot (`slotAskedEventData`). */

@@ -56,7 +56,6 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
   // `entities.update` owes its fact in the write's transaction (E-gamma):
   // the row is owed for real (`event_outbox`, below); its delivery is not

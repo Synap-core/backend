@@ -86,7 +86,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, () => undefined, {
       failType: () => h.failOwe,
     }),
-    emitSideEffects: async () => undefined,
     getBoss: () => ({ send: async () => null }),
     // Delivered after commit on a pod; here the row stays owed to be read.
     dispatchOwed: async () => 0,

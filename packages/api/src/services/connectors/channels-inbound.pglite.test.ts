@@ -37,9 +37,10 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
-  emitSideEffects: vi.fn(async (_p: unknown) => undefined),
   /** The fact type whose owe fails now (`captureOwedFacts`'s `failType`). */
   failOwe: null as string | null,
+  /** Every fact owed. */
+  onOwed: vi.fn(async (_p: unknown) => undefined),
   send: vi.fn(async (..._a: unknown[]) => "job-1"),
   connector: null as unknown,
 }));
@@ -66,12 +67,10 @@ vi.mock("@synap/events", async (importOriginal) => {
   const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
   return {
     ...actual,
-    // `external_message.*` is OWED with the message row (W-b): each owed
-    // fact is read where the older emit was.
-    ...captureOwedFacts(actual, (f) => h.emitSideEffects(f), {
+    // `external_message.*` is OWED with the message row (W-b).
+    ...captureOwedFacts(actual, (f) => h.onOwed(f), {
       failType: () => h.failOwe,
     }),
-    emitSideEffects: (p: unknown) => h.emitSideEffects(p),
     getBoss: () => ({ send: (...a: unknown[]) => h.send(...a) }),
     // Delivered after commit on a pod; here the rows stay owed.
     dispatchOwed: async () => 0,
@@ -299,8 +298,8 @@ async function messagesIn(channelId: string) {
   );
   return rows;
 }
-const sideEffects = (action: string) =>
-  h.emitSideEffects.mock.calls
+const owedFacts = (action: string) =>
+  h.onOwed.mock.calls
     .map((c) => c[0] as { action: string; data: Record<string, unknown> })
     .filter((p) => p.action === action);
 
@@ -376,7 +375,7 @@ beforeEach(async () => {
   for (const k of Object.keys(profiles)) delete profiles[k];
   for (const k of Object.keys(chatMessages)) delete chatMessages[k];
   conversations.length = 0;
-  h.emitSideEffects.mockClear();
+  h.onOwed.mockClear();
   h.send.mockClear();
   fake.getProfile.mockClear();
   fake.getChat.mockClear();
@@ -409,7 +408,7 @@ describe("a message lands once in the person's channel", () => {
       }),
       msg("chat-marie", "m1", { direction: "outbound", sentAt: T(1) }),
     ];
-    h.emitSideEffects.mockClear();
+    h.onOwed.mockClear();
     const result = await runMessagingHistoryImport(
       { accountExternalId: "acc-1", userId: OWNER },
       { connector: fake as never, sleep: async () => {} }
@@ -432,7 +431,7 @@ describe("a message lands once in the person's channel", () => {
       Date.parse(T(5))
     );
     // History is not news: no automation event, no webhook fan-out.
-    expect(h.emitSideEffects).not.toHaveBeenCalled();
+    expect(h.onOwed).not.toHaveBeenCalled();
     // Progress is kept on the account.
     const { rows: acc } = await q<{ metadata: Record<string, unknown> }>(
       `select metadata from messaging_accounts where id = $1`,
@@ -494,8 +493,8 @@ describe("a message lands once in the person's channel", () => {
     ).toBe(200);
 
     expect(await messagesIn(channelId)).toHaveLength(1);
-    expect(sideEffects("received")).toEqual([]);
-    expect(sideEffects("sent")).toEqual([]);
+    expect(owedFacts("received")).toEqual([]);
+    expect(owedFacts("sent")).toEqual([]);
   });
 
   it("a message the owner sent from their phone is outbound, fires `sent` (source provider), and the reply after it is a reply", async () => {
@@ -512,7 +511,7 @@ describe("a message lands once in the person's channel", () => {
     const [ch] = await channelOf("chat-new");
     expect(ch?.context_object_id).toBe(MARIE);
     expect(fake.getChat).toHaveBeenCalledTimes(1);
-    const sent = sideEffects("sent");
+    const sent = owedFacts("sent");
     expect(sent).toHaveLength(1);
     expect(sent[0]!.data).toMatchObject({
       source: "provider",
@@ -520,11 +519,11 @@ describe("a message lands once in the person's channel", () => {
       entityId: MARIE,
       messageId: "o1",
     });
-    expect(sideEffects("received")).toEqual([]);
+    expect(owedFacts("received")).toEqual([]);
 
     await webhook(msg("chat-new", "i1", { from: "ACoMarie", sentAt: T(2) }));
     const rows = await messagesIn(ch!.id);
-    const received = sideEffects("received");
+    const received = owedFacts("received");
     expect(received).toHaveLength(1);
     expect(received[0]!.data).toMatchObject({
       isReply: true,
@@ -536,7 +535,7 @@ describe("a message lands once in the person's channel", () => {
 
   it("an inbound message with no outbound before it is not a reply", async () => {
     await webhook(msg("chat-cold", "c1", { from: "ACoMarie", sentAt: T(1) }));
-    const [received] = sideEffects("received");
+    const [received] = owedFacts("received");
     expect(received!.data.isReply).toBeUndefined();
   });
 });
@@ -895,9 +894,9 @@ describe("review fixes (#698)", () => {
     await q(
       `update messages set deleted_at = now() where external_message_id = 'd1'`
     );
-    h.emitSideEffects.mockClear();
+    h.onOwed.mockClear();
     await webhook(msg("chat-del", "d2", { from: "ACoMarie", sentAt: T(2) }));
-    const [received] = sideEffects("received");
+    const [received] = owedFacts("received");
     expect(received!.data.isReply).toBeUndefined();
   });
 });
@@ -1190,7 +1189,7 @@ describe("an external message's fact is owed with its row (durable events W-b)",
     }
     expect(await rowsOf()).toEqual([]);
     expect(await owedOf()).toBe(0);
-    expect(sideEffects("received")).toEqual([]);
+    expect(owedFacts("received")).toEqual([]);
 
     // Stored, so our own retry lands both, together (the provider resends
     // nothing after a 200).
@@ -1202,8 +1201,8 @@ describe("an external message's fact is owed with its row (durable events W-b)",
     expect(await dispatchInboundDelivery(stored!.id)).toBe(true);
     expect(await rowsOf()).toHaveLength(1);
     expect(await owedOf()).toBe(1);
-    expect(sideEffects("received")).toHaveLength(1);
-    expect(sideEffects("received")[0]!.data).toMatchObject({
+    expect(owedFacts("received")).toHaveLength(1);
+    expect(owedFacts("received")[0]!.data).toMatchObject({
       entityId: MARIE,
       messageId: "owe-1",
     });

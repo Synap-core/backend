@@ -1,18 +1,18 @@
 /**
  * Reactor Registry
  *
- * A reactor is a single named side-effect that fires after a successful CRUD
- * operation. `emitSideEffects` (side-effects.ts) iterates the registered
+ * A reactor is a single named side-effect of a stored event.
+ * `fanOutSideEffects` (side-effects.ts) iterates the registered
  * reactors in registration order. For plumbing only (an index, an engine): a
  * product reaction is a built-in rule (`@synap/jobs` `utils/reactions/`).
  *
  * BEHAVIOR CONTRACT (must be preserved by the emit loop):
  *   - Reactors run sequentially in registration order.
- *   - A reactor with no `match` runs for every emit; a `match` lets it
+ *   - A reactor with no `match` runs for every event; a `match` lets it
  *     self-filter (typically by subjectType/action).
- *   - Error semantics are owned by the caller (`emitSideEffects`), which today
- *     wraps the whole sequence in ONE try/catch — so a throwing reactor aborts
- *     the rest. Reactors themselves do not catch.
+ *   - Error semantics are the fan-out's: a throwing reactor is logged, reported
+ *     as failed and retried by the outbox; the others still run. Reactors
+ *     themselves do not catch.
  */
 
 import type PgBoss from "pg-boss";
@@ -26,7 +26,7 @@ export interface ReactorDeps {
 }
 
 /**
- * The payload `emitSideEffects` receives and forwards to reactors.
+ * The payload the fan-out receives and forwards to reactors.
  *
  * DERIVED from `SideEffectPayload`, not copied. It used to be a hand-maintained
  * structural twin under a comment asserting the two were "kept in sync" — which
@@ -64,7 +64,7 @@ const reactors: Reactor[] = [];
 
 /**
  * Register a reactor. Registration order is preserved and is the order in which
- * `emitSideEffects` runs them — keep this identical when migrating reactions.
+ * the fan-out runs them — keep this identical when migrating reactions.
  */
 export function registerReactor(reactor: Reactor): void {
   reactors.push(reactor);

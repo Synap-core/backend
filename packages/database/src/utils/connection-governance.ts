@@ -475,7 +475,7 @@ export async function applyConnectionSyncApproval(input: {
  *
  * The seam that lets a write MATERIALIZED BY APPROVING a sync import carry
  * `origin: "sync"` without the approval path knowing about sync: every governed
- * entity write already names its proposal on `recordDomainMutation`. A non-uuid
+ * entity write already names its proposal. A non-uuid
  * id cannot be a proposals row (some doors pass a capture receipt id), so it is
  * answered `false` without a query. A failed read THROWS — the caller decides.
  */

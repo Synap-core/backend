@@ -139,10 +139,6 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   broadcastNotification: vi.fn(async () => undefined),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-}));
 vi.mock("../../../utils/ai-feedback-events.js", () => ({
   emitAiDecision: vi.fn(async () => undefined),
 }));
@@ -1295,7 +1291,6 @@ describe("M5: an agent's outputs proposal is applied against the row as it is at
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);
@@ -1963,7 +1958,6 @@ describe("C6: the agent's own criteria change, keyed on who started the session"
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);
@@ -2573,7 +2567,6 @@ describe("M9: a withdrawal request ends with the step it names", () => {
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);

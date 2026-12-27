@@ -18,7 +18,7 @@
  *   - the entity is never changed.
  *
  * Stubbed, only at infrastructure seams: `checkPermissionOrPropose` (an agent
- * proposes, a person is granted — the call is asserted), `emitSideEffects`,
+ * proposes, a person is granted — the call is asserted), the fan-out,
  * the EventRepository append.
  */
 
@@ -95,7 +95,6 @@ vi.mock("@synap/events", () => ({
     h.delivered.push(owed.id);
     return 1;
   },
-  emitSideEffects: async () => {},
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";

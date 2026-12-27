@@ -20,8 +20,8 @@ import { validateEventPattern } from "@synap-core/types/events/unified";
  * So this guard re-derives the three conditions from SOURCE, never from a list
  * anyone maintains by hand:
  *
- *   1. A PRODUCER exists: an `emitSideEffects()` call, or an owed fact
- *      (`oweEvent(tx, …)` / `oweEvents`), carrying that `subjectType`.
+ *   1. A PRODUCER exists: an owed fact (`oweEvent(tx, …)` /
+ *      `oweEvents`), or a stored inbound delivery, carrying that `subjectType`.
  *   2. That producer passes a WORKSPACE. `side-effects.ts`'s
  *      `automation-trigger-match` reactor matches on
  *      `Boolean(payload.workspaceId) || subjectType === "external_message"`, so
@@ -124,16 +124,13 @@ function scanProducers(): Producer[] {
 
   for (const file of files) {
     const src = fs.readFileSync(file, "utf8");
-    // Where a producer's payload object OPENS: the argument of
-    // `emitSideEffects({`, or the object a PAYLOAD
-    // BUILDER returns (`function f(…): SideEffectPayload { return {`) when
-    // this file fans out its result (`fanOutSideEffects(f(` or
-    // `emitSideEffects(f(`). An outbox fans out from a stored row:
+    // Where a producer's payload object OPENS: the fact of an owe (below), or
+    // the object a PAYLOAD BUILDER returns
+    // (`function f(…): SideEffectPayload { return {`) when this file fans out
+    // its result (`fanOutSideEffects(f(`). An outbox fans out from a stored row:
     // `events/inbound-delivery.ts` is the only producer of `external_webhook`.
     // A builder nothing fans out licenses nothing.
     const opens: number[] = [];
-    const call = /\bemitSideEffects\s*\(\s*\{/g;
-    for (const c of src.matchAll(call)) opens.push(c.index! + c[0].length - 1);
     // The DURABLE door: an owed fact is fanned out from its outbox row to
     // every reactor, the matcher included (`events/owed-events.ts`
     // `skippedReactors`: even a shadow fact reaches the matcher). The fact is
@@ -144,7 +141,7 @@ function scanProducers(): Producer[] {
       /\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*:\s*SideEffectPayload\s*\{\s*return\s*\{/g;
     for (const b of src.matchAll(builder)) {
       const fannedOut = new RegExp(
-        `\\b(?:fanOutSideEffects|emitSideEffects)\\s*\\(\\s*${b[1]}\\s*\\(`
+        `\\bfanOutSideEffects\\s*\\(\\s*${b[1]}\\s*\\(`
       ).test(src);
       if (fannedOut) opens.push(b.index! + b[0].length - 1);
     }
@@ -288,7 +285,7 @@ describe("every offered rule subject can actually fire", () => {
       const mine = producers.filter((p) => p.subject === subject);
       expect(
         mine.length,
-        `No \`emitSideEffects\`/\`oweEvent\` call site emits ` +
+        `No \`oweEvent\` call site owes ` +
           `subjectType "${subject}". A subject with no producer is a trigger ` +
           `that installs active and never fires. Remove it from ` +
           `TRIGGER_SUBJECT_CATEGORIES, or add the producer first.`

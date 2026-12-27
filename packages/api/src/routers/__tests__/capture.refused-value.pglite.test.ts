@@ -82,7 +82,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       for (const fact of facts) owed.push(await oweEvent(tx, fact));
       return owed;
     },
-    emitSideEffects: async () => {},
     getBoss: () => ({ send: async () => null }),
   };
 });

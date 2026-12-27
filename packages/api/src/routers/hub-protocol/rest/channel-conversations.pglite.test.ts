@@ -81,7 +81,6 @@ vi.mock("../../../connectors/index.js", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
   getBoss: () => ({ send: async () => null }),
 }));
 // The proposal ROW is real; only the notification / dedup / session plumbing

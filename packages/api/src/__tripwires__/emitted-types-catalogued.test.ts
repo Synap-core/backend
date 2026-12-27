@@ -7,15 +7,13 @@
  * budget in `scripts/ci-changes.tripwire.test.ts` has 1 s of margin.)
  *
  * WHY. The durable-events plan (lane E3, decision 04c6d6df) makes the outbox
- * door REFUSE an uncatalogued type (step P2b). Before this test, 37 of the 58
- * literal types passed to `emitSideEffects` had no entry, and the logged ones
- * were never counted. A type added tomorrow without an entry would be refused
+ * door REFUSE an uncatalogued type (step P2b). A type added tomorrow without an entry would be refused
  * at runtime on the day the door starts refusing; this test makes it fail the
  * build instead.
  *
  * WHAT IT SCANS (derived: every `.ts` under `apps/` and `packages/`, tests and
  * fixtures excluded, comments stripped), each door's own argument:
- *   - `emitSideEffects`, `fanOutSideEffects` (the FAN-OUT doors):
+ *   - `fanOutSideEffects` (the delivery of a stored row):
  *     `${subjectType}.${action}.completed`;
  *   - `auditLog`, `createUnifiedEvent`: `${subjectType}.${action}.${phase}`;
  *   - `recordLogOnly(on, { type })` (events `log-only.ts`), the door of a record
@@ -84,7 +82,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EVENT_PHASES } from "@synap-core/types/events";
+import { EVENT_PHASES, validateEventPattern } from "@synap-core/types/events";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
 // Sub-path: `@synap/events` is mocked wholesale by many suites; `event-types` is pure.
 import { OperationalEventTypes } from "@synap/events/event-types";
@@ -102,9 +100,8 @@ const SKIP_DIRS = new Set([
   "test-e2e",
 ]);
 
-/** The doors that hand an event to `emitSideEffects` (reactions, automations). */
+/** The doors that hand an event to the reactors (rules, automations, webhooks). */
 const FAN_OUT_DOORS = new Set([
-  "emitSideEffects",
   // A payload BUILDER fanned out by `fanOutSideEffects(build(…))` (an outbox
   // fans out from a stored row: `events/inbound-delivery.ts`).
   "fanOutSideEffects",
@@ -123,16 +120,25 @@ const MATCHER_WITHOUT_WORKSPACE = (type: string) =>
   type.startsWith("external_message.") ||
   type === "entity_facet.attach.completed";
 
+/** May a trigger name this type (a family: one of its members)? */
+function nameableAsTrigger(type: string): boolean {
+  try {
+    validateEventPattern(type.replace(/^\*/, "linkedin"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Call sites whose type the scan cannot resolve, per door, at the time this
  * test was written. May only go DOWN: lower it when a site takes a constant.
  */
 const UNRESOLVED_CEILING: Record<string, number> = {
-  emitSideEffects: 7,
-  // `fanOutSideEffects(payload, skip)` in lifecycle-transition.ts and
-  // side-effects.ts: a variable payload. A call with a payload BUILDER
+  // `fanOutSideEffects(payload, skip)` in lifecycle-transition.ts: a variable
+  // payload. A call with a payload BUILDER
   // (`inbound-delivery.ts`) is read by the builder pass, not counted here.
-  fanOutSideEffects: 2,
+  fanOutSideEffects: 1,
   auditLog: 14,
   createUnifiedEvent: 3,
   createSynapEvent: 4,
@@ -484,7 +490,6 @@ function scan(): Scan {
     ].map((b) => b[1]!);
 
     for (const door of [
-      "emitSideEffects",
       "fanOutSideEffects",
       "auditLog",
       "createUnifiedEvent",
@@ -525,13 +530,12 @@ function scan(): Scan {
     }
 
     // A payload BUILDER: `function f(…): SideEffectPayload { return { … } }`
-    // whose result this file fans out (`fanOutSideEffects(f(…))` or
-    // `emitSideEffects(f(…))`). A builder nothing fans out is not a producer.
+    // whose result this file fans out (`fanOutSideEffects(f(…))`). A builder nothing fans out is not a producer.
     for (const b of src.matchAll(
       /\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*:\s*SideEffectPayload\s*\{\s*return\s*(?=\{)/g
     )) {
       const fannedOut = new RegExp(
-        `\\b(?:fanOutSideEffects|emitSideEffects)\\s*\\(\\s*${b[1]}\\s*\\(`
+        `\\bfanOutSideEffects\\s*\\(\\s*${b[1]}\\s*\\(`
       ).test(src);
       if (!fannedOut) continue;
       const open = b.index! + b[0].length;
@@ -658,9 +662,7 @@ const required = [...result.types.entries()]
 describe("emitted-types-catalogued: every type a door writes is in the fact catalog", () => {
   it("scanned the doors (non-vacuous)", () => {
     // Floors well under today's counts (auditLog 200, oweEvent 125): a moved
-    // door or a broken walk fails here. The older emits have no floor: they
-    // only go down, to zero (`old-emit-ratchet`), and each form is proved on
-    // a synthetic source there.
+    // door or a broken walk fails here.
     expect(result.sites.get("auditLog") ?? 0).toBeGreaterThan(120);
     expect(result.sites.get("oweEvent") ?? 0).toBeGreaterThanOrEqual(90);
     expect(required.length).toBeGreaterThan(100);
@@ -677,9 +679,12 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     // switch to FULL delivery the close is owed, never logged beside it.
     expect(at("focus_session.closed.completed")).toContain("oweEvent");
     expect(at("focus_session.closed.completed")).not.toContain("recordLogOnly");
-    // A literal, a constant and a family at the log-only door.
-    for (const t of ["accessLogs.create", "file.sent", "*.send.completed"])
+    // A literal and a constant at the log-only door.
+    for (const t of ["accessLogs.create", "file.sent"])
       expect(at(t)).toEqual(["recordLogOnly"]);
+    // A family (a template with the provider first), owed in full.
+    for (const t of ["*.send.completed", "*.action.completed"])
+      expect(result.owed.get(t)?.map((o) => o.delivery)).toEqual(["full"]);
     // A projection signal is owed `signal` (`connection-sync.ts`, W-b): the
     // delivery check below reads it.
     expect(
@@ -741,7 +746,7 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     (type) => {
       expect(
         CATALOG_BY_TYPE.has(type),
-        `"${type}" is written by an emit or log door but has no entry in OperationalEventTypes. Add one to packages/events/src/event-types.ts (it reaches emitSideEffects) or logged-event-types.ts (logged only), with its subject, payload schema (@synap-core/types/fact-catalog), source, class, reach and waitable.`
+        `"${type}" is written by an emit or log door but has no entry in OperationalEventTypes. Add one to packages/events/src/event-types.ts (it reaches the fan-out) or logged-event-types.ts (logged only), with its subject, payload schema (@synap-core/types/fact-catalog), source, class, reach and waitable.`
       ).toBe(true);
     }
   );
@@ -753,7 +758,7 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
   )("%s reaches the fan-out, and the catalog says so", (type) => {
     expect(
       CATALOG_BY_TYPE.get(type)?.reach,
-      `"${type}" is passed to emitSideEffects, so reactions and automations receive it: its entry must say reach: "fan-out".`
+      `"${type}" is fanned out, so reactions and automations receive it: its entry must say reach: "fan-out".`
     ).toBe("fan-out");
   });
 
@@ -828,20 +833,23 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
   // fan-out type every door emits with no workspace never fires a trigger, so
   // its entry says `reachesMatcher: false` and no picker offers it. A type with
   // ONE workspace-passing site reaches the matcher from that site (kept).
+  // An act outside the pod (`*.send.completed`) never fires one either, with a
+  // space or not: the authoring gate refuses every provider's name.
   const neverMatched = [...result.workspaced.entries()]
     .filter(
       ([t, n]) =>
-        n.with === 0 &&
-        n.without > 0 &&
-        !MATCHER_WITHOUT_WORKSPACE(t) &&
-        !result.unresolvedActionSubjects.has(t.split(".")[0]!) &&
-        CATALOG_BY_TYPE.has(t)
+        CATALOG_BY_TYPE.has(t) &&
+        (!nameableAsTrigger(t) ||
+          (n.with === 0 &&
+            n.without > 0 &&
+            !MATCHER_WITHOUT_WORKSPACE(t) &&
+            !result.unresolvedActionSubjects.has(t.split(".")[0]!)))
     )
     .map(([t]) => t)
     .sort();
 
   it.each(neverMatched.map((t) => [t]))(
-    "%s is emitted with no workspace anywhere, so it never reaches the matcher",
+    "%s is emitted with no workspace anywhere, or no trigger may name it, so it fires none",
     (type) => {
       expect(
         (CATALOG_BY_TYPE.get(type) as { reachesMatcher?: false })
@@ -855,12 +863,15 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     Object.values(CATALOG)
       .filter((e) => (e as { reachesMatcher?: false }).reachesMatcher === false)
       .map((e) => [e.type])
-  )("%s says reachesMatcher: false, and no door passes a workspace", (type) => {
-    expect(
-      neverMatched,
-      `"${type}" has a door that passes a workspaceId`
-    ).toContain(type);
-  });
+  )(
+    "%s says reachesMatcher: false, and no trigger on it could fire",
+    (type) => {
+      expect(
+        neverMatched,
+        `"${type}" has a door that passes a workspaceId`
+      ).toContain(type);
+    }
+  );
 
   it("`workspace.create` passes the new space as its workspace at EVERY door, so a trigger fires for every space", () => {
     // The router (`routers/workspaces.ts`) used to omit it: the trigger fired

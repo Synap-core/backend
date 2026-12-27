@@ -112,7 +112,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   // The owed delivery: not run (its suite: events owed-events.test.ts).
   dispatchOwed: async () => 0,
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));

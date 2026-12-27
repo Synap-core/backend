@@ -4,7 +4,7 @@
  * The defect this locks: `matchTriggerSpecificFilters` gated the channelId
  * check behind `eventType.startsWith("channel_message.")` only. An
  * `external_message.received` event CARRIES `data.channelId` (the inbound
- * recorder's emitSideEffects puts it there), so a per-channel extraction
+ * recorder's owed fact puts it there), so a per-channel extraction
  * automation could be CONFIGURED with a channel binding that the matcher then
  * ignored — it fired for every inbound channel in the lens.
  *

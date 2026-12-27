@@ -56,11 +56,6 @@ vi.mock("../../links/links-service.js", async (importOriginal) => ({
   createLinks: async () => [],
 }));
 
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => {},
-}));
-
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { applyProposalApproval } from "../../../routers/proposals/apply-approval.js";

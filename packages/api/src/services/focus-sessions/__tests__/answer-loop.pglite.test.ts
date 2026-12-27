@@ -97,9 +97,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       h.effects.push(f);
       h.events.push({ type: f.type, data: f.data });
     }),
-    emitSideEffects: async (p: Record<string, unknown>) => {
-      h.effects.push(p);
-    },
   };
 });
 vi.mock("../../../notifications/expo-push.js", () => ({

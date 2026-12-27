@@ -16,7 +16,7 @@
  *
  * Stubbed, only at infrastructure seams: `checkPermissionOrPropose` (proposes
  * for an agent, grants a human), the stage-gate proposal insert, `createLinks`,
- * `emitSideEffects`, the EventRepository append, `ensureSessionChannel`,
+ * the fan-out, the EventRepository append, `ensureSessionChannel`,
  * realtime, `resolveSessionProjectPlacement` (echoes the pin), the blocked-slot
  * guidance read.
  *
@@ -46,7 +46,6 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   permCalls: [] as Array<Record<string, unknown>>,
-  emits: [] as Array<Record<string, unknown>>,
   notifications: [] as Array<Record<string, unknown>>,
 }));
 
@@ -118,9 +117,6 @@ vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
 vi.mock("@synap/events", () => ({
-  emitSideEffects: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-  },
   // The goal's facts and a slot's ask are owed; this suite reads none.
   oweEvent: async () => ({ id: "owed" }),
   dispatchOwed: async () => 0,
@@ -396,7 +392,6 @@ beforeAll(async () => {
 
 beforeEach(() => {
   h.permCalls.length = 0;
-  h.emits.length = 0;
   h.notifications.length = 0;
 });
 

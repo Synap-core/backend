@@ -73,8 +73,8 @@ function readTemplates(): string {
 const EVENT_NAME_RE = /^[a-z][A-Za-z_]*\.[a-z_]+(\.[a-z_]+)?$/;
 /** A string literal used as an event `type:` / `eventType:` — i.e. EMITTED. */
 const EMITTED_PROP_RE = /\b(?:type|eventType)\s*:\s*[`"']([^`"']+)[`"']/g;
-/** `emitSideEffects({ subjectType: "x", …, action: "y" … })` → `x.y.completed`. */
-const EMIT_CALL_RE = /emitSideEffects\(\s*\{([\s\S]{0,400}?)\}/g;
+/** `oweEvent(tx, { subjectType: "x", …, action: "y" … })` → `x.y.completed`. */
+const EMIT_CALL_RE = /\boweEvents?\(\s*[\w.]+,\s*\[?\s*\{([\s\S]{0,400}?)\}/g;
 const SUBJECT_TYPE_RE = /subjectType:\s*["'`]([a-zA-Z_]+)["'`]/;
 const ACTION_RE = /\baction:\s*["'`]([a-zA-Z_]+)["'`]/;
 

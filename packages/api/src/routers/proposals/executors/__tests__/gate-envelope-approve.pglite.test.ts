@@ -123,7 +123,6 @@ vi.mock("@synap/storage", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../../../middleware/api-key-auth.js", async (importOriginal) => {

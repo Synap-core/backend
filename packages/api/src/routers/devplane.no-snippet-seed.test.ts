@@ -49,7 +49,7 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("@synap/storage", () => ({
   storage: { buildPath: vi.fn(), upload: vi.fn() },
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn(async () => false),
   getSyncGenerationState: vi.fn(async () => ({

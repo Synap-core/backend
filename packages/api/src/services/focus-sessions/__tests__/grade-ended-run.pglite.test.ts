@@ -88,7 +88,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...actual,
     ...captureOwedFacts(actual, (f) => h.facts.push(f)),
     dispatchOwed: vi.fn(async () => undefined),
-    emitSideEffects: vi.fn(async () => undefined),
     dispatchLifecycleTransition: vi.fn(async () => undefined),
     getBoss: () => ({
       send: async (

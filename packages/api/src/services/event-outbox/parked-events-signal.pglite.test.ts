@@ -50,11 +50,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
-});
-
 vi.mock("../../notifications/expo-push.js", () => ({
   sendExpoPush: async (input: Record<string, unknown>) => {
     h.pushes.push(input);
@@ -344,8 +339,7 @@ describe("a parked event raises one card per type per UTC day", () => {
     await raise(now);
     const [card] = await cards();
     expect(card!.body).not.toContain("END");
-    const shown =
-      /Last error: (.*)\.$/.exec(card!.body)?.[1] ?? "";
+    const shown = /Last error: (.*)\.$/.exec(card!.body)?.[1] ?? "";
     expect(shown.endsWith("…")).toBe(true);
     expect(shown.length).toBeLessThanOrEqual(200);
     expect(shown.length).toBeGreaterThan(150);

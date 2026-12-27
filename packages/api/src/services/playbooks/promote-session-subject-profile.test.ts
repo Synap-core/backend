@@ -47,7 +47,6 @@ vi.mock("../../lib/event-helpers.js", () => ({
 
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchOwed: vi.fn(async () => 0),
 }));
 

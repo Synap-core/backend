@@ -57,7 +57,7 @@ vi.mock("@synap/database/schema", () => ({
   documentSessions: {},
   views: { id: "views.id" },
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../../utils/realtime-broadcast.js", () => ({
   broadcastSuccess: async (...args: unknown[]) => m.broadcast(...args),
   broadcastError: async (...args: unknown[]) => m.broadcastError(...args),

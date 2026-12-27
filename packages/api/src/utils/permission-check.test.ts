@@ -7,7 +7,7 @@
  *   - ADMIN_ACTIONS: always-propose regardless of whitelist / writesRequireProposal flag
  *   - buildProposalSummary: label composition helper
  *
- * Heavy I/O paths (DB inserts, broadcastNotification, emitSideEffects) are
+ * Heavy I/O paths (DB inserts, broadcastNotification, the owed fact) are
  * mocked so these remain fast, deterministic unit tests.
  */
 
@@ -169,8 +169,6 @@ vi.mock("@synap/jobs", () => ({
 
 vi.mock("@synap/events", () => ({
   recordLogOnly: async () => ({ id: "event-1", at: new Date() }),
-
-  emitSideEffects: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../notifications/NotificationService.js", () => ({

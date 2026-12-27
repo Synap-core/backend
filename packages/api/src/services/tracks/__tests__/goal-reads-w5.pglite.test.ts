@@ -17,7 +17,7 @@
  * Stubbed, only at infrastructure seams: `NotificationService.create` (the
  * call is what is asserted — the door's own dedupe is its suite's),
  * `checkPermissionOrPropose` (a person is granted), `createLinks`,
- * `emitSideEffects`, the EventRepository append.
+ * the fan-out, the EventRepository append.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -121,7 +121,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   // The owed delivery: not run (owed-events.test.ts is its suite).
   dispatchOwed: async () => 0,
-  emitSideEffects: async () => {},
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";

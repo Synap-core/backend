@@ -27,7 +27,7 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
   config: { server: { vectorSearchEnabled: false } },
 }));
 
-const { emitSideEffects } = await import("../side-effects.js");
+const { fanOutSideEffects } = await import("../side-effects.js");
 
 const CHANNEL = "44444444-4444-4444-8444-444444444444";
 
@@ -47,7 +47,7 @@ describe("a channel event is indexed in the `channels` collection", () => {
       ["delete", "delete"],
     ] as const) {
       it(`${subjectType}.${action} enqueues a ${operation} on channels`, async () => {
-        await emitSideEffects({
+        await fanOutSideEffects({
           subjectType,
           action,
           subjectId: CHANNEL,

@@ -21,7 +21,6 @@ const h = vi.hoisted(() => ({
   decision: vi.fn(),
   upsert: vi.fn(),
   relCreate: vi.fn(),
-  emit: vi.fn(),
   /** Every fact owed (`oweEvent`): progress signals and each sync write's. */
   owe: vi.fn(),
   /** What happened, in order: a write's transaction, its owe, the log, the dispatch. */
@@ -204,7 +203,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/events")>();
   return {
     ...actual,
-    emitSideEffects: h.emit,
     getBoss: () => ({ send: h.send }),
     // The progress SIGNAL is owed through the outbox (W-b); recorded here,
     // its delivery is the outbox's (owed-events.test.ts).
@@ -1470,14 +1468,13 @@ describe("steady run under an auto rule", () => {
         id: expect.stringMatching(/^owed-/),
       })
     );
-    // Every write's fact is dispatched; no bare fan-out (progress is a signal).
+    // Every write's fact is dispatched (progress is a signal).
     for (const c of h.owe.mock.calls.filter(
       (c) => (c[0] as { delivery: string }).delivery !== "signal"
     )) {
       const i = h.owe.mock.calls.indexOf(c);
       expect(h.dispatched).toContain(`owed-${i + 1}`);
     }
-    expect(h.emit.mock.calls).toEqual([]);
   });
 
   it("a write whose fact cannot be owed fails the run: never a write without its event", async () => {

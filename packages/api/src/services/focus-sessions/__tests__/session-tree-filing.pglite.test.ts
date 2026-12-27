@@ -465,7 +465,6 @@ describe("filing a root files its open sub-sessions (S5, Q7)", () => {
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);

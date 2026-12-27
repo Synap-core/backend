@@ -309,7 +309,7 @@ export function registerSkillExecutors(): void {
   // `proposal.targetId` holds the same id. All three shapes are read.
   //
   // SECOND EFFECT: the direct path is THREE writes — `db.delete(skills)`,
-  // `auditLog`, and `emitSideEffects` (the automation-reactor bus, which is a
+  // `auditLog`, and the owed fact (the automation-reactor bus, which is a
   // DIFFERENT bus from the event spine). Deleting the row alone would have left
   // the delete invisible to every reactor. Replayed through `skillsRouter.delete`
   // so all three fire exactly as on the direct path.

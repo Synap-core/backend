@@ -71,7 +71,6 @@ vi.mock("@synap/events", () => ({
     },
   }),
   dispatchLifecycleTransition: vi.fn(async () => true),
-  emitSideEffects: vi.fn(async () => undefined),
   registerReactor: vi.fn(),
   wakeQueueWhenNextDue: (...a: unknown[]) => {
     h.woken.push(a[1] as string);

@@ -57,7 +57,6 @@ vi.mock("../utils/permission-check.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(),
   getBoss: vi.fn(),
 }));
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));

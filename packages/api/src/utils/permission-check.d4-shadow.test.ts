@@ -35,7 +35,6 @@ const {
   mockResolveOrCreateSession,
   mockEmitAiDecision,
   mockBroadcast,
-  mockEmitSideEffects,
   mockFromProposal,
   mockLogger,
 } = vi.hoisted(() => ({
@@ -50,7 +49,6 @@ const {
   mockResolveOrCreateSession: vi.fn(),
   mockEmitAiDecision: vi.fn().mockResolvedValue(undefined),
   mockBroadcast: vi.fn().mockResolvedValue(undefined),
-  mockEmitSideEffects: vi.fn().mockResolvedValue(undefined),
   mockFromProposal: vi.fn().mockResolvedValue(undefined),
   mockLogger: {
     info: vi.fn(),
@@ -133,8 +131,6 @@ vi.mock("@synap/jobs", () => ({
 }));
 vi.mock("@synap/events", () => ({
   recordLogOnly: async () => ({ id: "event-1", at: new Date() }),
-
-  emitSideEffects: mockEmitSideEffects,
 }));
 vi.mock("../notifications/NotificationService.js", () => ({
   NotificationService: { fromProposal: mockFromProposal },
@@ -296,7 +292,6 @@ describe("D4 shadow verdict", () => {
       resolveOrCreateAgentProposalSession: mockResolveOrCreateSession,
       emitAiDecision: mockEmitAiDecision,
       broadcastNotification: mockBroadcast,
-      emitSideEffects: mockEmitSideEffects,
       notification: mockFromProposal,
     };
     const asAgent = (opts: Record<string, unknown>) =>

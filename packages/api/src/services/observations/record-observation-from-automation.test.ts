@@ -8,7 +8,7 @@
  *     reserved subject type, the dev-loop contract) and nothing is recorded;
  *   - a fact is recorded for the OWNER in the automation's workspace;
  *   - the trigger hop carries the run's chain (the cycle guard sees it) and
- *     names the owner as producer, as `emitSideEffects` names its actor;
+ *     names the owner as producer, as the fan-out names its actor;
  *   - an AGENT owner is the fact's agent: the event, the trigger hop AND the
  *     dev-loop sweep name it (the sweep runs governed as that agent); a
  *     human owner's sweep runs as the person (no agent named);

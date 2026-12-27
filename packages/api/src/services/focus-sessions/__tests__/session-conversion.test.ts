@@ -186,7 +186,6 @@ vi.mock("../../playbooks/playbook-activators.js", () => ({
 }));
 
 vi.mock("@synap/events", () => ({
-  emitSideEffects: vi.fn(async () => undefined),
   // The revert OWES its event in its transaction (durable-events E2, FULL).
   oweEvent: vi.fn(async () => ({
     id: "owed-1",

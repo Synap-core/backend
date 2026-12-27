@@ -17,9 +17,10 @@ import { fileURLToPath } from "url";
  *
  * Two guards:
  *
- *   Part A (runtime, real code path): `recordExternalAction` really writes the
- *     act's row through the log-only door, and a failed write THROWS: the
- *     un-audited-send guarantee (a send is never reported without its row).
+ *   Part A (runtime, real code path): `recordExternalAction` really owes the
+ *     act's fact in full (its delivery writes the row, then reaches webhooks),
+ *     and a failed owe THROWS: the un-audited-send guarantee (a send is never
+ *     reported without its record).
  *
  *   Part B (drift reachability): a NEW caller that resolves a connector and
  *     invokes its send method DIRECTLY — bypassing `sendExternalMessage`/
@@ -40,13 +41,22 @@ let insertFails = false;
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
   db: {
-    insert: () => ({
-      values: async (row: Record<string, unknown>) => {
-        if (insertFails) throw new Error("append failed");
-        written.push(row);
-      },
-    }),
+    transaction: async (write: (tx: unknown) => unknown) => write({}),
   },
+  insertEventOutbox: async (
+    _tx: unknown,
+    rows: Array<Record<string, unknown> & { id: string; createdAt: Date }>
+  ) => {
+    if (insertFails) throw new Error("owe failed");
+    written.push(...rows);
+    return rows.map((r) => ({
+      id: r.id,
+      createdAt: r.createdAt,
+      duplicate: false,
+    }));
+  },
+  // Delivered by the outbox: not under test here.
+  claimOwedEvent: async () => null,
 }));
 
 const { recordExternalAction, EXTERNAL_DISPATCH_SOURCE } =
@@ -58,7 +68,7 @@ describe("guard: recordExternalAction writes the act's row (real code path)", ()
     insertFails = false;
   });
 
-  it("records one {channel}.{action}.completed row, with what its readers match on", async () => {
+  it("owes one {channel}.{action}.completed fact, with what its readers match on", async () => {
     await recordExternalAction({
       channel: "gmail",
       action: "send",
@@ -74,17 +84,21 @@ describe("guard: recordExternalAction writes the act's row (real code path)", ()
     expect(written).toHaveLength(1);
     expect(written[0]).toMatchObject({
       type: "gmail.send.completed",
-      subjectType: "gmail",
-      subjectId: "corr-1",
-      correlationId: "corr-1",
-      source: EXTERNAL_DISPATCH_SOURCE,
-      agentUserId: "agent-1",
-      isAgent: true,
-      data: { target: "thread-1", status: "sent", accountId: "acc-1" },
+      workspaceId: "w1",
+      payload: {
+        subjectType: "gmail",
+        action: "send",
+        subjectId: "corr-1",
+        delivery: "full",
+        columns: { correlationId: "corr-1", isAgent: true },
+        source: EXTERNAL_DISPATCH_SOURCE,
+        agentUserId: "agent-1",
+        data: { target: "thread-1", status: "sent", accountId: "acc-1" },
+      },
     });
   });
 
-  it("propagates a failed write as a throw (never a silent un-audited success)", async () => {
+  it("propagates a failed owe as a throw (never a silent un-audited success)", async () => {
     insertFails = true;
     await expect(
       recordExternalAction({
@@ -95,7 +109,7 @@ describe("guard: recordExternalAction writes the act's row (real code path)", ()
         target: "thread-2",
         status: "sent",
       })
-    ).rejects.toThrow("append failed");
+    ).rejects.toThrow("owe failed");
   });
 });
 

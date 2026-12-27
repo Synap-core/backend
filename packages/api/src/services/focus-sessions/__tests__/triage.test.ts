@@ -60,7 +60,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: vi.fn(),
   // The triage event is OWED in the stamp's transaction, then dispatched.
   oweEvent: vi.fn(async () => ({
     id: "owed-1",

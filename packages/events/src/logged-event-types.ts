@@ -31,36 +31,6 @@ import * as P from "@synap-core/types/fact-catalog";
 import type { EventDefinition } from "./event-types.js";
 
 export const LoggedEventTypes = {
-  // ── Acts outside the pod (`recordExternalAction`, api connectors) ─────────
-  // FAMILIES: the first word is the provider, so the types are an open set. The
-  // row is the record of the act: a worker's send ceiling counts it, `diagnose`
-  // finds it by its correlation id. No rule can name one (`validateEventPattern`).
-  EXTERNAL_MESSAGE_SEND_RECORDED: {
-    type: "*.send.completed",
-    label: "Message sent outside",
-    domain: "Messaging",
-    description:
-      "A message left the pod through a connected account: one type per provider, the row's subject type names it.",
-    subject: { type: "external_message", id: "the send's correlation id" },
-    payload: P.UnreadPayload,
-    source: "connector:*",
-    class: "fact",
-    reach: "log",
-    waitable: false,
-  },
-  EXTERNAL_CALL_RECORDED: {
-    type: "*.action.completed",
-    label: "Outside call made",
-    domain: "Connectors",
-    description:
-      "A provider call reached an outside service: one type per way of calling (nango, vault, mcp).",
-    subject: { type: "connector", id: "the call's correlation id" },
-    payload: P.UnreadPayload,
-    source: "connector:*",
-    class: "fact",
-    reach: "log",
-    waitable: false,
-  },
   CONNECTOR_AUTH_EXPIRED: {
     type: "connector.auth_expire.completed",
     label: "Connection expired",
@@ -365,18 +335,6 @@ export const LoggedEventTypes = {
   // `utils/session-bookkeeping-receipt.ts`), not owed: the receipt is written
   // at the gate, before the write, and keeps `isAgent` + `ceiling_exempt`,
   // which an owed delivery does not carry. Owing it is a follow-up of W-a.
-  FOCUS_SESSION_UPDATED: {
-    type: "focus_session.update.completed",
-    label: "Session updated",
-    domain: "Focus sessions",
-    description: "A session's fields changed (title, goal, outputs…).",
-    subject: { type: "focus_session", id: "the session" },
-    payload: P.SessionUpdatedPayload,
-    source: "pod",
-    class: "fact",
-    reach: "log",
-    waitable: false,
-  },
   // TODO(E-wave W-e, capability runs, jobs, webhooks): read its doors, replace UnreadPayload.
   HUB_ACCESS_LOGGED: {
     type: "accessLogs.create",

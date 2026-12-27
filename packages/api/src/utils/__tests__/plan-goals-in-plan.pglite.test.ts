@@ -85,7 +85,6 @@ vi.mock("../domain-event-bridge.js", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => {},
   // THE link door's owed delivery: not run (owed-events.test.ts is its suite).
   dispatchOwed: async () => 0,
 }));

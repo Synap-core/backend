@@ -761,9 +761,6 @@ async function deliverToFeedInternal(
     })
     .returning();
 
-  // Note: Side effects should be emitted by the caller to avoid circular dependency
-  // The caller can use emitSideEffects from @synap/events if needed
-
   return message.id;
 }
 
@@ -845,9 +842,6 @@ async function deliverToChatInternal(
       } as any, // Allow extended metadata fields
     })
     .returning();
-
-  // Note: Side effects should be emitted by the caller to avoid circular dependency
-  // The caller can use emitSideEffects from @synap/events if needed
 
   return message.id;
 }

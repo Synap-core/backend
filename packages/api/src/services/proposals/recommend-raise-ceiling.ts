@@ -23,8 +23,8 @@
  *   - agent enumeration (`listAgentUsers`) + resilient per-agent loop
  *     (`recommendRaiseCeilingForAllAgents`) — one agent's failure never aborts
  *     the batch.
- *   - the one-door `insertPendingProposal` + `notifyPodWideProposal` +
- *     `emitSideEffects` fan-out, verbatim shape.
+ *   - the one-door `insertPendingProposal` + `notifyPodWideProposal`,
+ *     verbatim shape.
  *   - per-agent dedupe against an already-open pending proposal + a covering
  *     store row (there: a covering propose RULE; here: a covering higher CEILING).
  *

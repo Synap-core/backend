@@ -1,11 +1,11 @@
 /**
- * Side-Effect Emitter
- *
- * Enqueues async side-effect jobs (search indexing, notifications, etc.)
- * after successful synchronous CRUD operations.
+ * The fan-out: hands a stored event to the reactors, each a queued job (search
+ * indexing, webhooks, the automation matcher). Only a delivery of a stored row
+ * runs it (`owed-events.ts`, `lifecycle-transition.ts`, `inbound-delivery.ts`):
+ * a door owes its fact (`oweEvent`).
  *
  * The individual reactions live in the reactor registry (reactors.ts). Each is
- * registered once at module load; `emitSideEffects` iterates them in
+ * registered once at module load; `fanOutSideEffects` iterates them in
  * registration order. They are plumbing (an index, an engine), named in the
  * tripwire `hand-wired-reactors-ratchet`: a new product reaction is a built-in
  * rule (`@synap/jobs` `utils/reactions/built-ins/`), never a reactor.
@@ -64,10 +64,9 @@ export interface SideEffectPayload {
    * what lets a spawned session be walked back to the FACT that caused it
    * rather than to a rebuilt JSONB envelope.
    *
-   * Nullable: a bare `emitSideEffects` that fires WITHOUT a matching log row
-   * (a facet change's parent-entity refresh, document re-indexing) genuinely
-   * has no event to name, and so does a failed best-effort append. NULL means
-   * "no event is claimed", never "the event was lost".
+   * Nullable: an inbound delivery has no log row to name. NULL means "no event
+   * is claimed", never "the event was lost". A refresh names its owed row,
+   * which has no log row either.
    *
    * ⚠️ A TOP-LEVEL field, and it must NEVER be moved into `data`.
    * `resolveAutomationEventFingerprintId` reads `data.eventId` FIRST, so a
@@ -80,21 +79,17 @@ export interface SideEffectPayload {
   eventId?: string | null;
   /**
    * `eventId` names a DURABLE event (an `event_outbox` row, `oweEvent`,
-   * durable-events plan E2): the FACT's id, shared by every emit of that fact
-   * (the door's older emit and the owed delivery carry the same one). The
-   * automation matcher then fingerprints the event by `eventId` itself, so a
-   * rule fires once per fact whichever emit arrives first. Unset = `eventId`
+   * durable-events plan E2): the FACT's id, the same on every delivery of it.
+   * The automation matcher then fingerprints the event by `eventId` itself, so
+   * a rule fires once per fact however often it is delivered. Unset = `eventId`
    * is provenance only (one log row's id) and never feeds the fingerprint.
    */
   durable?: boolean;
   /**
    * Set ONLY by the event outbox's own delivery of an owed fact
    * (`owedSideEffect`, owed-events.ts): the delivery the fact was owed with.
-   * A door's older fire-and-forget emit (`emitSideEffects`) never sets
-   * it, though it carries `durable` and the same `eventId`. A reactor that
-   * must hear a fact only through its durable delivery (reactions, R4)
-   * requires `"full"`: a `"shadow"` fact's only path to it is the older
-   * emit, which a crash between the commit and the emit loses. A `"signal"`
+   * A reactor that must hear a fact only through its durable delivery
+   * (reactions, R4) requires `"full"`. A `"signal"`
    * fact (a projection signal, merged per minute: W-b) fans out too, but is
    * not a rule's trigger (signal triggers come with the time plan). A `"log"`
    * fact never fans out, so it never carries this.
@@ -167,13 +162,13 @@ export interface SideEffectPayload {
 }
 
 // Re-export the reactor registry surface so future reactions can register
-// without importing emitSideEffects' internals.
+// without importing the fan-out's internals.
 export { registerReactor, getReactors };
 export type { Reactor, ReactorDeps, ReactorPayload } from "./reactors.js";
 
 // ============================================================================
 // Built-in reactors — registered at module load, in their original order.
-// Each owns the EXACT guard + boss.send it had inline in emitSideEffects.
+// Each owns its guard and its boss.send.
 // ============================================================================
 
 // 1. Search indexing (Typesense)
@@ -338,22 +333,6 @@ registerReactor(documentPassagesReactor);
 
 // ============================================================================
 
-/**
- * Enqueue side-effect jobs after a successful CRUD operation.
- *
- * This is fire-and-forget — failures in side-effects don't affect
- * the CRUD response. pg-boss handles retries automatically.
- *
- * Error semantics: reactors run sequentially in registration order, each in
- * its OWN try/catch. A throwing reactor is logged (with its id) and skipped, so
- * it cannot starve the reactors after it.
- */
-export async function emitSideEffects(
-  payload: SideEffectPayload
-): Promise<void> {
-  await fanOutSideEffects(payload);
-}
-
 /** What one fan-out did, per reactor id (the transition outbox records it). */
 export interface FanOutResult {
   delivered: string[];
@@ -363,7 +342,8 @@ export interface FanOutResult {
 }
 
 /**
- * The fan-out, reporting what it delivered. `skip` names reactors a previous
+ * The fan-out, reporting what it delivered. Reactors run one after the other in
+ * registration order, each in its own try/catch. `skip` names reactors a previous
  * attempt already delivered (the transition outbox's retry), so a retry never
  * re-sends them. Never throws: a failed reactor is logged and reported.
  */

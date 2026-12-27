@@ -85,7 +85,7 @@ export interface SentenceBeyond {
  * A subject may appear here only if a REAL emit can reach the automation
  * matcher with it. That is THREE conditions, and only the first is obvious:
  *
- *   1. A producer exists — an `oweEvent()` / `emitSideEffects()`
+ *   1. A producer exists — an `oweEvent()`
  *      call site carrying that `subjectType`. (`BaseRepository.emitCompleted`
  *      does NOT count: it appends to the fact bus for realtime/SSE/sync and
  *      never enqueues `automation-trigger-match`.)
@@ -121,14 +121,9 @@ export interface SentenceBeyond {
  *   (`DOMAIN_SUBJECT_TYPES`), reached only as an entity trigger on a ROLE
  *   (`profileKind: "role"` + `created` → `entity_facet.attach.completed`), so
  *   the picker's one "kind or role" choice covers it.
- *   `projectMember` — reachable, but only through ONE narrow path, and the
- *   emit is GENERIC. `jobs/workers/materializer.ts:313` is the producer: a
- *   post-write `emitSideEffects({ subjectType, … })` over the variable it read
- *   off an approved proposal, which carries a workspace. `:236` is only the
- *   `case "projectMember":` that lets execution reach it — it emits nothing
- *   itself, and citing it as the producer (as an earlier version of this
- *   comment did) hides the fact that a NAME-based grep finds no `projectMember`
- *   emit anywhere. So the honest statement is: it fires for an agent grant that
+ *   `projectMember` — reachable, but only through ONE narrow path, the
+ *   approved request's (`jobs/workers/materialize-commit.ts`, which owes it
+ *   with the proposal's workspace). So the honest statement is: it fires for an agent grant that
  *   went through a proposal, and never for a direct human grant, because
  *   `routers/relations.ts:866` uses `auditLog` alone. A rule here would miss
  *   most real grants. Give that door an owed fact and the subject

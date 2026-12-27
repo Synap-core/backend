@@ -630,20 +630,6 @@ async function oweUndoFacts(
   // A restored config row is an update of it (a rule is a skill row).
   for (const patch of undone.rowPatches ?? []) {
     const data = { changedKeys: Object.keys(patch.before), ...reason };
-    // A session's edit is a logged fact at every door, an undo's too.
-    if (patch.kind === "focus_session") {
-      owed.push(
-        await oweEvent(tx, {
-          ...base,
-          subjectType: "focus_session",
-          action: "update",
-          subjectId: patch.id,
-          data,
-          delivery: "log",
-        })
-      );
-      continue;
-    }
     owed.push(
       await oweEvent(tx, {
         ...base,
@@ -654,7 +640,9 @@ async function oweUndoFacts(
               ? "automation"
               : patch.kind === "playbook"
                 ? "playbook"
-                : "skill",
+                : patch.kind === "focus_session"
+                  ? "focus_session"
+                  : "skill",
         action: "update",
         subjectId: patch.id,
         data,

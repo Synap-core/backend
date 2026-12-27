@@ -155,12 +155,8 @@ vi.mock("../links/links-service.js", () => ({
   resolveGrantedCapabilities: async () => [],
 }));
 
-// Promote's tail (conversion receipt + event log) writes through its own
-// connections; stubbed so the PROMOTE insert is observable here.
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
+// Promote's tail (the conversion receipt) writes through its own connection;
+// stubbed so the PROMOTE insert is observable here.
 vi.mock("../focus-sessions/session-conversion.js", () => ({
   recordConversion: async () => ({}),
 }));

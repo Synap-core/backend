@@ -22,7 +22,6 @@ const h = vi.hoisted(() => ({
   decision: vi.fn(),
   upsert: vi.fn(),
   relCreate: vi.fn(),
-  emit: vi.fn(),
   /** Every fact owed (`oweEvent`): progress signals and each sync write's. */
   owe: vi.fn(),
   /** What happened, in order: a write's transaction, its owe, the log, the dispatch. */
@@ -212,7 +211,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/events")>();
   return {
     ...actual,
-    emitSideEffects: h.emit,
     getBoss: () => ({ send: h.send }),
     // The progress SIGNAL is owed through the outbox (W-b); recorded here,
     // its delivery is the outbox's (owed-events.test.ts).
