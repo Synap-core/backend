@@ -7326,7 +7326,8 @@
                       "type": "object",
                       "additionalProperties": { "type": "number" }
                     },
-                    "unchanged": { "type": "number" }
+                    "unchanged": { "type": "number" },
+                    "sameAsHeld": { "type": "number" }
                   },
                   "required": ["fetched", "created", "merged", "skipped"]
                 },

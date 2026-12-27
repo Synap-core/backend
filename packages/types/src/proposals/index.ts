@@ -1135,6 +1135,13 @@ export interface CompositeCreateEntityOp {
      * source's own values from a person's edit.
      */
     syncHash?: string | null;
+    /**
+     * The universal codes this record carries (`same-as.ts`), as
+     * identity-signal values: registered on the entity when the link is, so a
+     * later record of the same kind holding one lands on it instead of making
+     * another.
+     */
+    sameAs?: string[];
   }>;
 }
 

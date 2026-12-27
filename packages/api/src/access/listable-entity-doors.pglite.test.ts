@@ -807,6 +807,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "notifications/run-subject-refused-notice.ts":
     "the title of one run's subject, by id, for the one person told, when they read it",
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
+  "services/event-sync/declared-record-kinds.ts":
+    "the record that holds a universal code (dedup)",
   "services/proposals/record-gate.ts":
     "which of the records a request names this reader may read, by id: ids only, no row is listed",
   "services/whiteboards/place-on-board.ts":
