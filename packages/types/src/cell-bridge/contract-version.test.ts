@@ -237,6 +237,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 62: the test's own shape code run with tsx on the Mac (the same script
   // reproduces the recorded 61 hash); CI checks it.
   62: "2b2d9fdd9135fa3d8846f85134963e5003657cfe025031356b2773423aef3a74",
+  // 63: printed by this test on the devbox at 3fe6a665 (the Mac runs no tests).
+  63: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
 };
 
 describe("the frame contract's version", () => {
