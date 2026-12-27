@@ -33,6 +33,7 @@ import {
   type DurableChatTurn,
 } from "./chat-turn-store.js";
 import { abortActiveChatTurn } from "./chat-turn-runtime.js";
+import { createTurnTimer, runWithTurnTimer } from "./chat-turn-timing.js";
 
 const logger = createLogger({ module: "chat-turn-door" });
 
@@ -52,9 +53,22 @@ const TURN_STREAM_HEADERS = {
  */
 export function streamChatTurn<E extends Env>(
   c: HonoContext<E>,
-  opts: { context: TrpcContext; input: ChatTurnInput; userId: string }
+  opts: {
+    context: TrpcContext;
+    input: ChatTurnInput;
+    userId: string;
+    /** `Date.now()` when the door's handler began: the timing line counts from it. */
+    receivedAt?: number;
+  }
 ): Response {
   const { context, input, userId } = opts;
+  // One timing line per turn (`chat-turn-timing.ts`); the door's checks are behind us.
+  const timer = createTurnTimer(
+    { appTurn: !!context.appTurn },
+    opts.receivedAt
+  );
+  timer.mark("checks_done");
+  let outcome: "completed" | "failed" | "replayed" = "completed";
   const encoder = new TextEncoder();
   let clientDetached = false;
   let controllerRef: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -73,6 +87,15 @@ export function streamChatTurn<E extends Env>(
   };
   const write = (frame: ChatTurnFrame | undefined) => {
     if (!frame) return;
+    if (frame.type === "start") {
+      timer.mark("start_frame");
+      timer.identify({ channelId: frame.channelId, turnId: frame.turnId });
+    } else if (frame.type === "step") {
+      timer.mark("first_step");
+    } else if (frame.type === "delta") {
+      timer.mark("first_word");
+      timer.markLast("last_word");
+    }
     // Journal authority is independent from this response writer. Queue it
     // before attempting enqueue so a close race cannot drop the frame that a
     // reconnect needs to recover the turn.
@@ -137,12 +160,15 @@ export function streamChatTurn<E extends Env>(
       controllerRef = controller;
       const caller = channelsRouter.createCaller(context);
 
-      void runWithChatTurnObserver(
-        (event) => write(frames.fromBroadcast(event)),
-        () => caller.sendMessage(input)
+      void runWithTurnTimer(timer, () =>
+        runWithChatTurnObserver(
+          (event) => write(frames.fromBroadcast(event)),
+          () => caller.sendMessage(input)
+        )
       )
         .then(async (result) => {
           if (result.reused && typeof result.turnId === "string") {
+            outcome = "replayed";
             await replayExistingTurn(result.turnId);
             return;
           }
@@ -151,10 +177,12 @@ export function streamChatTurn<E extends Env>(
           await durableWrites;
         })
         .catch(async (error) => {
+          outcome = "failed";
           write(frames.error(error));
           await durableWrites;
         })
         .finally(() => {
+          timer.finish(outcome);
           if (!clientDetached) controller.close();
         });
     },

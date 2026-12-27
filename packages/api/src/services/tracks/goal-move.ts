@@ -35,6 +35,7 @@ import {
   liveLinkWhere,
   notInArray,
   or,
+  liveRelationWhere,
   personsOfOwners,
   projects,
   projectTracks,
@@ -599,7 +600,8 @@ export async function previewGoalMove(input: {
         .where(
           and(
             eq(relations.type, BELONGS_TO_PROJECT),
-            eq(relations.targetEntityId, fromId)
+            eq(relations.targetEntityId, fromId),
+            liveRelationWhere()
           )
         )
     )

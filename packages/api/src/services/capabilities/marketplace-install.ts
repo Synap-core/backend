@@ -145,6 +145,8 @@ import { fetchCPCapabilityTemplate } from "./cp-template-client.js";
 // Type-only: the enabler is imported at its call site, only when an install
 // turns something on (it pulls the enable doors' graph).
 import type { EnableOnInstall } from "./enable-on-install.js";
+// Type-only: the personalities writer is imported at its call site.
+import type { PackagePersonalityEntry } from "../personalities/personalities.js";
 import {
   guideWritten,
   nameInstalling,
@@ -845,6 +847,13 @@ export interface ApplyMarketInstallInput {
    * risks first). Skips the second fetch; the trust gate still runs here.
    */
   verifiedDefinition?: OpenedPackage;
+  /**
+   * Set only when an approved `capability.install` proposal installs a
+   * template: the personalities its card showed (`data.personalities`, [] on
+   * a request filed before cards showed them). Only those exact words are
+   * written (`installPackagePersonalities`).
+   */
+  shownPersonalities?: unknown[];
 }
 
 type Bag = Record<string, unknown>;
@@ -2021,6 +2030,31 @@ async function installOne(
         throw attachTemplateInstallContext(err, installing);
       });
 
+      // The personalities it brings (founder, 26 Dec 2026, option A): written
+      // pod-wide only under a PERSON's presence, the same rule as what an
+      // install turns on (`enable-on-install.ts`): their own click in pod
+      // admin (`all`) or their approval of the request (`reads`, the card
+      // having shown each one's full words). A key's install, an agent's and
+      // a dependency's write none, and say so.
+      const personalityPresence: EnableOnInstall = input.agentUserId
+        ? "none"
+        : (input.enableOnInstall ?? "none");
+      const { installPackagePersonalities, packagePersonalitiesNotWritten } =
+        await import("../personalities/personalities.js");
+      const personalities = !Array.isArray(postBody.personalities)
+        ? undefined
+        : personalityPresence === "none"
+          ? packagePersonalitiesNotWritten(postBody.personalities, "no-person")
+          : await installPackagePersonalities({
+              personalities: postBody.personalities,
+              packageSlug: pslug,
+              packageVersion: entry?.version ?? input.version ?? null,
+              actorUserId: input.userId,
+              ...(input.shownPersonalities !== undefined
+                ? { shown: input.shownPersonalities }
+                : {}),
+            });
+
       // ONE SHAPE ACROSS THE INSTALL DOORS: `layers[]` is the same
       // `InstallLayerReport` `createFromDefinition` emits. Per-item errors in
       // the layer-2 bag become a `failed` layer; a whole-layer failure is
@@ -2064,6 +2098,8 @@ async function installOne(
           ? { waitsForSetup, waitsForApproval: approvalLeftBy(postWorkspace) }
           : {}),
         ...(applied.warning ? { templateApplyWarning: applied.warning } : {}),
+        // What it added pod-wide, and what it left as it was (and why).
+        ...(personalities ? { personalities } : {}),
         // W3b: the project-scope playbooks this install made startable, read
         // through the same pure derivation `createFromDefinition` uses. A
         // caller may OFFER to start one on a project; never auto-started.
@@ -2769,7 +2805,12 @@ async function templateRequestShape(input: {
   source: string;
   definition?: Record<string, unknown> | null;
   userId: string;
-}): Promise<{ name?: string; addsTo?: string; suite?: boolean }> {
+}): Promise<{
+  name?: string;
+  addsTo?: string;
+  suite?: boolean;
+  personalities?: PackagePersonalityEntry[];
+}> {
   try {
     const definition = (input.definition ??
       (await resolveWorkspaceTemplate(input.slug, { source: input.source }))
@@ -2782,9 +2823,17 @@ async function templateRequestShape(input: {
             kind?: string;
             relation?: string;
           }>;
+          personalities?: unknown;
         }
       | undefined;
     if (!definition) return {};
+    // Each personality it brings, whole: the card shows its full words, and
+    // an approval writes only what the card showed (founder, 26 Dec 2026).
+    const { readPackagePersonalities } =
+      await import("../personalities/personalities.js");
+    const personalities = readPackagePersonalities(
+      definition.personalities
+    ).entries;
     const base = definition.dependencies?.find(isWorkspaceCompose);
     const name =
       definition._meta?.name ?? (base ? undefined : definition.workspaceName);
@@ -2796,6 +2845,7 @@ async function templateRequestShape(input: {
       ...(name ? { name } : {}),
       ...(addsTo ? { addsTo } : {}),
       ...(isPackDefinition(definition) ? { suite: true } : {}),
+      ...(personalities.length > 0 ? { personalities } : {}),
     };
   } catch (err) {
     logger.warn(
@@ -3032,6 +3082,10 @@ export async function runMarketInstall(
         }),
         ...(shape.addsTo ? { addsTo: shape.addsTo } : {}),
         ...(shape.suite ? { suite: true } : {}),
+        // The personalities it brings, each with its full words: what the
+        // card shows and all an approval may write. Pinned against revision
+        // (only `params` is revisable).
+        ...(shape.personalities ? { personalities: shape.personalities } : {}),
         ...(notices.length > 0 ? { risks: notices } : {}),
         ...(input.projectId ? { projectId: input.projectId } : {}),
         ...(input.projectName ? { projectName: input.projectName } : {}),

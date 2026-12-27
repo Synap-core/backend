@@ -79,6 +79,13 @@ describe("buildChatRequestBody", () => {
     );
   });
 
+  it("says a new conversation is new, and says nothing about another", () => {
+    expect(
+      buildChatRequestBody({ ...request, newThread: true }, true)
+    ).toHaveProperty("newThread", true);
+    expect(buildChatRequestBody(request, true)).not.toHaveProperty("newThread");
+  });
+
   it("forwards the turnContext session sibling verbatim to the IS body", () => {
     // The pod validates `turnContext.session` (channels/helpers.ts) and the IS
     // accepts it (chat-stream.ts). This client must not flatten the object to
