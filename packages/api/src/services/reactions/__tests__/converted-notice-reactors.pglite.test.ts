@@ -8,11 +8,12 @@
  *    read or not; a new fact past the window is pushed again;
  *  - access: a decided request's job lifts the session block, logged
  *    `reaction.applied`; nothing lifts it before the job (no hand-wired twin);
- *  - unblock: a close's job tells the one session that waited on it, once.
+ *  - unblock: a close's job tells the one session that waited on it, once;
+ *    so does a goal's end, read or not, and again when the goal ends again.
  *
  * pg-boss is faked (the sends are collected and run here). NOT covered here:
- * pg-boss's own singleton and retry, and the goal-end half of the unblock
- * reactor (still hand-wired, `session-unblock-goal-ended.pglite.test.ts`).
+ * pg-boss's own singleton and retry, and which waits a goal's end frees
+ * (`session-unblock-goal-ended.pglite.test.ts`).
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -106,7 +107,6 @@ import {
   oweSessionNeedsYou,
 } from "../../focus-sessions/needs-you-raised.js";
 import { registerAccessBlockReactor } from "../../access-requests/access-block.js";
-import { registerSessionUnblockReactor } from "../../../notifications/session-unblock-reactor.js";
 import { noteAccessRefusal } from "../../access-requests/refusals.js";
 import { dismissAccessRequest } from "../../access-requests/requests.js";
 import { readOpenBlocks } from "../../focus-sessions/session-blocks.js";
@@ -114,6 +114,7 @@ import { blockExpectedOutput } from "../../focus-sessions/block-output.js";
 import { completeFocusSession } from "../../focus-sessions/complete-session.js";
 import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
 import { db, runWithNamedSession } from "@synap/database";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { MAX_REACTION_DEPTH } from "@synap/jobs/utils/reactions.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
@@ -159,7 +160,6 @@ beforeAll(async () => {
   // As apps/api registers them at boot.
   for (const effect of REACTION_AREA_EFFECTS) registerReactionEffect(effect);
   registerAccessBlockReactor();
-  registerSessionUnblockReactor();
   registerReactionsReactor();
   await q(
     `insert into users (id, email, name, user_type) values
@@ -423,5 +423,62 @@ describe("converted reactors: one outcome, however often delivered", () => {
     expect((await handleReactions(job)).applied).toBe(0);
     expect(await notices("session.unblocked", waiting)).toBe(1);
     expect(await appliedBy("builtin:closed-session-unblocks-waiting")).toBe(1);
+  });
+
+  it("unblock: a dropped goal tells the session that waited on it, once per end", async () => {
+    const projectId = randomUUID();
+    const goalId = randomUUID();
+    const waiting = await session("Launch with the kit");
+    await q(
+      `insert into projects (id, user_id, name, status) values ($1, $2, 'Launch', 'active')`,
+      [projectId, OWNER]
+    );
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, status) values ($1, $2, $3, 'Brand kit', 'archived')`,
+      [goalId, projectId, OWNER]
+    );
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, created_at)
+       values (gen_random_uuid(), 'session', $1, 'track', $2, 'blocked_by', now())`,
+      [waiting, goalId]
+    );
+    /** The goal's status door owes this; its one queued job. */
+    const end = async (toStatus: string) => {
+      const owed = await db.transaction((tx) =>
+        oweEvent(tx, {
+          subjectType: "track",
+          action: "update",
+          subjectId: goalId,
+          userId: OWNER,
+          data: { trackId: goalId, projectId, fromStatus: "active", toStatus },
+          delivery: "full",
+        })
+      );
+      await dispatchOwed(owed);
+      return jobs.find((j) => j.eventId === owed.id)!;
+    };
+    const type = "session.blocker_goal_ended";
+    const by = "builtin:ended-goal-tells-waiting";
+
+    // A pause ends nothing.
+    await handleReactions(await end("paused"));
+    expect(await appliedBy(by)).toBe(0);
+
+    const job = await end("archived");
+    expect(await notices(type, waiting)).toBe(0);
+    await atTheCap(job);
+    await handleReactions(job);
+    expect(await notices(type, waiting)).toBe(1);
+    // Read, then delivered again: the open-row window no longer holds it back.
+    await q(`update notifications set status = 'read' where source_id = $1`, [
+      waiting,
+    ]);
+    await handleReactions(job);
+    expect(await notices(type, waiting)).toBe(1);
+    expect(await appliedBy(by)).toBe(1);
+
+    // Taken up again and dropped again: news again.
+    await handleReactions(await end("archived"));
+    expect(await notices(type, waiting)).toBe(2);
   });
 });

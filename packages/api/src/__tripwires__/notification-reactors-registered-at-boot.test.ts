@@ -80,8 +80,7 @@ describe("TRIPWIRE: notification reactors are registered at boot", () => {
     const declared = declaredReactors();
     // Not "more than zero": name a reactor that has existed since before this
     // tripwire, so a regex that silently stops matching cannot pass here.
-    expect(declared).toContain("registerSessionUnblockReactor");
-    expect(declared.size).toBeGreaterThanOrEqual(2);
+    expect(declared).toContain("registerPodWideProposalReactor");
 
     // And prove the DECLARE pattern matches a literal sample of its subject —
     // a regex that matched zero lines would pass every assertion after it.

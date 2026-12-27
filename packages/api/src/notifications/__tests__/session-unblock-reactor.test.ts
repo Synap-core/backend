@@ -90,7 +90,7 @@ beforeEach(() => {
   queue.length = 0;
 });
 
-describe("session-unblock-notify reactor", () => {
+describe("the unblock rules", () => {
   it("matches only the focus-session close event", () => {
     expect(unblockHears(payload())).toBe(true);
     expect(

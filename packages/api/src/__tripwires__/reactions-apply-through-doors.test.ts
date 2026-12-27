@@ -115,6 +115,7 @@ const DOORS = [
   // Wake through the status door, then THE notification door.
   "unblockAfterClose",
   "unblockAfterEntityDelivered",
+  "unblockAfterGoalEnded",
   // The criteria, grade-card and evidence doors (never a verdict).
   "recheckAnsweredTarget",
   // What a session's end owes. Grade an ended run: a pg-boss job send, nothing written here.

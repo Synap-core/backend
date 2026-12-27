@@ -40,11 +40,10 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     area: "sessions",
     enabled: true,
   },
-  // The three below are the durable halves of what frees a waiting session (a
-  // goal's end is still the hand-wired `session-unblock-reactor`, until its
-  // `track.update` is owed). The first two are not under the chain cap: each
-  // finishes a DECLARED wait, one finite link up, and a close deep in a causal
-  // chain must still free what waited on it.
+  // The three below free a waiting session (a goal's end is their sibling in
+  // `goals`, `builtin:ended-goal-tells-waiting`). The first two are not under
+  // the chain cap: each finishes a DECLARED wait, one finite link up, and a
+  // close deep in a causal chain must still free what waited on it.
   {
     id: "builtin:closed-session-unblocks-waiting",
     title: "A session that closes frees what waited only on it",

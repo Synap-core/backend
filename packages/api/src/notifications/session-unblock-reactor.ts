@@ -1,9 +1,9 @@
 /**
  * "The last thing you were waiting on is done": the functions the unblock
- * rules call (`services/reactions/unblock-effects.ts`) and the one reactor
- * left, a goal's end on `track.update` (not owed yet, so still hand-wired).
- * A close, an entity's move into done and a person's answer are the built-in
- * rules `builtin:closed-session-unblocks-waiting`,
+ * rules call (`services/reactions/unblock-effects.ts`). A close, a goal's end,
+ * an entity's move into done and a person's answer are the built-in rules
+ * `builtin:closed-session-unblocks-waiting`,
+ * `builtin:ended-goal-tells-waiting`,
  * `builtin:delivered-thing-unblocks-waiting` and
  * `builtin:answer-rechecks-what-it-named`.
  *
@@ -21,8 +21,8 @@
  * before the notice's dedupe, so a failed wake is retried.
  *
  * FAILURE: a failed wake or decision-arm settle is logged and never blocks the
- * notice (the hourly sweep retries it); the answer re-check re-throws, so the
- * reactions job retries.
+ * notice (the hourly sweep retries it); the answer re-check and a goal's end
+ * re-throw, so the reactions job retries.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -39,6 +39,7 @@ import {
   links,
   liveLinkWhere,
   notifications,
+  or,
   projectTracks,
   projects,
 } from "@synap/database";
@@ -53,12 +54,8 @@ import {
   isDependencyEnded,
 } from "@synap-core/types/connections";
 import { resolveTrackStatusLabel } from "@synap-core/types/vocabulary";
-import {
-  registerReactor,
-  type Reactor,
-  type SideEffectPayload,
-} from "@synap/events";
 import { AccessContext, scopedDb } from "../access/index.js";
+import { DELIVERED_REASON } from "../services/links/blocked-by-waits.js";
 import { readDependencyState } from "../services/links/dependency-links.js";
 import { goalOwnerToAsk } from "../services/tracks/goal-content.js";
 import {
@@ -119,17 +116,6 @@ function blockerEndedOutcome(delivered: boolean): string {
   return delivered
     ? "nothing else holds it up."
     : "it waits until you re-plan: let the wait go, or point it at other work.";
-}
-
-/** A status move that ENDS a goal — the only `track.update` this reacts to. */
-function endsGoal(payload: SideEffectPayload): boolean {
-  if (payload.subjectType !== "track" || payload.action !== "update") {
-    return false;
-  }
-  const to = payload.data?.toStatus;
-  return (
-    typeof to === "string" && classifyDependencyBlocker("track", to) !== "open"
-  );
 }
 
 /** What a person's answer re-checks (`SlotUnblocksTarget`), decided. */
@@ -290,13 +276,6 @@ async function checkedSince(
   return rows.length > 0;
 }
 
-/** The ONE half still hand-wired: a goal's end rides `track.update`. */
-export const sessionUnblockNotifyReactor: Reactor = {
-  id: "session-unblock-notify",
-  match: endsGoal,
-  handler: goalEnded,
-};
-
 /**
  * A session CLOSED: whoever waited only on it is woken and told. Returns how
  * many. Fired by `builtin:closed-session-unblocks-waiting`.
@@ -421,14 +400,15 @@ export async function unblockAfterClose(closedId: string): Promise<number> {
 }
 
 /**
- * A goal ENDED (closed or dropped): the same "last open blocker" rule for
- * everything that waited on it (see the file header).
+ * A goal ENDED at `endedAt` (closed or dropped): the same "last open blocker"
+ * rule for everything that waited on it (see the file header). Returns how
+ * many were told; one that failed is thrown after the others were told, and
+ * the retry skips those. Fired by `builtin:ended-goal-tells-waiting`.
  */
-async function goalEnded(payload: SideEffectPayload): Promise<void> {
-  const goalId =
-    (payload.data?.trackId as string | undefined) ?? payload.subjectId;
-  if (!goalId) return;
-
+export async function unblockAfterGoalEnded(
+  goalId: string,
+  endedAt: Date
+): Promise<number> {
   // THE ROW is the authority: the goal must have ended NOW (a redelivered
   // event about a goal reopened since reads its real status here).
   const [goal] = await db
@@ -440,9 +420,9 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
     .from(projectTracks)
     .where(eq(projectTracks.id, goalId))
     .limit(1);
-  if (!goal) return;
+  if (!goal) return 0;
   const outcome = classifyDependencyBlocker("track", goal.status);
-  if (outcome === "open") return;
+  if (outcome === "open") return 0;
   const delivered = outcome === "delivered";
 
   // Waiting on this goal: directly, or on a goal it replaced.
@@ -460,12 +440,22 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
         )
       )
   ).map((r) => r.id);
+  // A delivered goal also releases its links (`release_link`, on the Waits'
+  // own queue), and that may run first: a link this end released was waiting
+  // when the goal ended, so it still counts.
   const waiting = await db
     .select({ fromType: links.fromType, fromId: links.fromId })
     .from(links)
     .where(
       and(
-        liveLinkWhere(),
+        or(
+          liveLinkWhere(),
+          and(
+            eq(links.state, "released"),
+            eq(links.releaseReason, DELIVERED_REASON.track),
+            gte(links.releasedAt, endedAt)
+          )
+        ),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.toType, "track"),
         inArray(links.toId, [goal.id, ...replaced])
@@ -481,7 +471,7 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
       waiting.filter((w) => w.fromType === "track").map((w) => w.fromId)
     ),
   ];
-  if (sessionIds.length === 0 && trackIds.length === 0) return;
+  if (sessionIds.length === 0 && trackIds.length === 0) return 0;
 
   const [sessions, tracks] = await Promise.all([
     sessionIds.length > 0
@@ -536,6 +526,8 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
     )),
   ];
 
+  let told = 0;
+  let failure: unknown = null;
   for (const dep of recipients) {
     try {
       // A delivered goal frees the dependent only when NOTHING else holds it
@@ -570,67 +562,70 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
         .limit(1);
       const blockerTitle = visible ? goal.name : "A goal it was waiting on";
 
-      if (delivered && dep.kind === "session") {
-        const groupKey = unblockGroupKey(dep.id, goal.id);
-        const [already] = await db
-          .select({ id: notifications.id })
-          .from(notifications)
-          .where(
-            and(
-              eq(notifications.userId, dep.userId),
-              eq(notifications.type, SESSION_UNBLOCKED_NOTIFICATION_TYPE),
-              eq(notifications.groupKey, groupKey)
-            )
-          )
-          .limit(1);
-        if (already) continue;
-        await NotificationService.create({
-          type: SESSION_UNBLOCKED_NOTIFICATION_TYPE,
-          userId: dep.userId,
-          workspaceId: dep.workspaceId,
-          sourceType: "system",
-          sourceId: dep.id,
-          groupKey,
-          data: {
-            sessionId: dep.id,
-            sessionTitle: dep.title,
-            blockerGoalId: goal.id,
-            blockerTitle,
-          },
-        });
-        continue;
-      }
-
       const type =
-        dep.kind === "session"
-          ? SESSION_BLOCKER_GOAL_ENDED_TYPE
-          : TRACK_BLOCKER_ENDED_TYPE;
-      await NotificationService.create({
+        delivered && dep.kind === "session"
+          ? SESSION_UNBLOCKED_NOTIFICATION_TYPE
+          : dep.kind === "session"
+            ? SESSION_BLOCKER_GOAL_ENDED_TYPE
+            : TRACK_BLOCKER_ENDED_TYPE;
+      const unblocked = type === SESSION_UNBLOCKED_NOTIFICATION_TYPE;
+      const groupKey = unblocked
+        ? unblockGroupKey(dep.id, goal.id)
+        : blockerEndedGroupKey(type, dep.id, goal.id);
+      // Told already, read or not: an unblocking is news once per blocker, the
+      // other news once per END (the same goal may end again).
+      const [already] = await db
+        .select({ id: notifications.id })
+        .from(notifications)
+        .where(
+          and(
+            eq(notifications.userId, dep.userId),
+            eq(notifications.type, type),
+            eq(notifications.groupKey, groupKey),
+            ...(unblocked ? [] : [gte(notifications.createdAt, endedAt)])
+          )
+        )
+        .limit(1);
+      if (already) continue;
+      const id = await NotificationService.create({
         type,
         userId: dep.userId,
         workspaceId: dep.workspaceId,
-        sourceType: dep.kind,
-        // The DEPENDENT is the destination — where the person acts (resume
-        // or re-plan); the registry's `navigate-object` reads this id.
+        sourceType: unblocked ? "system" : dep.kind,
+        // The DEPENDENT is the destination: where the person acts (resume or
+        // re-plan); the registry's `navigate-object` reads this id.
         sourceId: dep.id,
-        groupKey: blockerEndedGroupKey(type, dep.id, goal.id),
-        data: {
-          dependentId: dep.id,
-          dependentTitle: dep.title,
-          blockerGoalId: goal.id,
-          blockerTitle,
-          endedWord,
-          delivered,
-          outcome: blockerEndedOutcome(delivered),
-        },
+        groupKey,
+        rethrowFailure: true,
+        data: unblocked
+          ? {
+              sessionId: dep.id,
+              sessionTitle: dep.title,
+              blockerGoalId: goal.id,
+              blockerTitle,
+            }
+          : {
+              dependentId: dep.id,
+              dependentTitle: dep.title,
+              blockerGoalId: goal.id,
+              blockerTitle,
+              endedWord,
+              delivered,
+              outcome: blockerEndedOutcome(delivered),
+            },
       });
+      // No id: the person muted it.
+      if (id) told++;
     } catch (error) {
+      failure ??= error;
       logger.error(
         { error, dependent: dep, goalId: goal.id },
-        "Failed to notify that a goal it waited on ended"
+        "Failed to notify that a goal it waited on ended; the job is retried"
       );
     }
   }
+  if (failure) throw failure;
+  return told;
 }
 
 /**
@@ -798,14 +793,4 @@ async function wakeIfPlanned(sessionId: string, cause: string): Promise<void> {
   } catch (error) {
     logger.error({ error, sessionId }, "Failed to wake a planned step");
   }
-}
-
-let registered = false;
-
-/** Register the reactor. Called once at API boot (`apps/api/src/index.ts`). */
-export function registerSessionUnblockReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(sessionUnblockNotifyReactor);
-  logger.info("Registered session unblock notification reactor");
 }

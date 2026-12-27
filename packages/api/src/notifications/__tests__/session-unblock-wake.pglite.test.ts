@@ -1,6 +1,6 @@
 /**
- * THE WAKE (founder P3) — on PGlite: the REAL `session-unblock-notify`
- * reactor, the REAL dependency reads, the REAL session status write
+ * THE WAKE (founder P3) — on PGlite: the REAL unblock
+ * rules, the REAL dependency reads, the REAL session status write
  * (`setSessionStatus`, compare-and-set + its transition row) and the REAL
  * hourly sweep (`sweepPlannedSessions`). Only the notification write is
  * captured.

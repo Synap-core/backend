@@ -128,6 +128,11 @@ describe("the built-in rules", () => {
         47,
       ],
       [
+        "builtin:ended-goal-tells-waiting",
+        "A goal that ends frees or warns what waited on it",
+        48,
+      ],
+      [
         CRITERIA_UNMET_REACTION_ID,
         "A session that ends or stops on unmet criteria tells you",
         50,
@@ -493,6 +498,7 @@ describe("the one list", () => {
       "builtin:closed-session-unblocks-waiting",
       "builtin:delivered-thing-unblocks-waiting",
       "builtin:answer-rechecks-what-it-named",
+      "builtin:ended-goal-tells-waiting",
       CRITERIA_UNMET_REACTION_ID,
       "builtin:recounted-goal-told",
       "builtin:run-without-its-subject-told",
@@ -564,6 +570,7 @@ describe("the one list", () => {
       "builtin:closed-session-unblocks-waiting",
       "builtin:delivered-thing-unblocks-waiting",
       "builtin:answer-rechecks-what-it-named",
+      "builtin:ended-goal-tells-waiting",
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
@@ -819,6 +826,7 @@ describe("the guards", () => {
     "builtin:decided-access-lifts-block",
     "builtin:handed-to-you-is-pushed",
     "builtin:answer-rechecks-what-it-named",
+    "builtin:ended-goal-tells-waiting",
   ])("%s still applies at and past the cap", (id) => {
     const rule = BUILT_IN_REACTIONS.find((r) => r.id === id)!;
     const act: PlannedWrite = { ...write("e1", "x"), kind: "act" };
@@ -862,6 +870,7 @@ describe("the guards", () => {
       "builtin:closed-session-unblocks-waiting",
       "builtin:delivered-thing-unblocks-waiting",
       "builtin:answer-rechecks-what-it-named",
+      "builtin:ended-goal-tells-waiting",
       "builtin:run-without-its-subject-told",
       LANE_ROLLUP_REACTION_ID,
       "builtin:asks-land-in-room",

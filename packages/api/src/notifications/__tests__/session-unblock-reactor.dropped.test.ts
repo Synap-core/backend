@@ -97,7 +97,7 @@ beforeEach(() => {
   h.create.mockClear();
 });
 
-describe("session-unblock-notify — a dropped blocker is not an unblocking", () => {
+describe("the unblock rules: a dropped blocker is not an unblocking", () => {
   it.each(["cancelled", "failed"])(
     "stays SILENT when the last blocker ended %s without delivering",
     async (status) => {

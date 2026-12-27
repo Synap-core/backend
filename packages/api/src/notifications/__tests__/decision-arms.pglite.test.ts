@@ -1,5 +1,5 @@
 /**
- * DECISION ARMS (P5) — on PGlite: the REAL `session-unblock-notify` reactor,
+ * DECISION ARMS (P5) — on PGlite: the REAL unblock rule,
  * the REAL arm settle (`decision-arms.ts`) and the REAL dependency reads
  * (`openBlockerIds`, `readDependencyState` → `deriveOpenBlockers`, the
  * `notTaken` record read as `skipped`). Captured, and why: the notification

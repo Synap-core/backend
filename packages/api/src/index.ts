@@ -578,12 +578,8 @@ export {
 // widen-lane scanner) still reaches the pod owner + admins without jobs ever
 // importing api. Called from apps/api/src/index.ts.
 export { registerPodWideProposalReactor } from "./notifications/pod-wide-proposal-reactor.js";
-// Same boot-time IoC for the session unblock notification: the close door emits
-// `focus_session.closed`, this reactor derives whether the LAST open blocker
-// just went away and notifies once. See session-unblock-reactor.ts.
-export { registerSessionUnblockReactor } from "./notifications/session-unblock-reactor.js";
-// Same close event: a child run that works a step of another run (a stage that
-// `uses` a playbook) hands its outputs back and moves that run on.
+// A child run that works a step of another run (a stage that `uses` a
+// playbook) hands its outputs back and moves that run on.
 export { settleStageChildWaitEffect } from "./services/playbooks/stage-child.js";
 export { releaseLinkWaitEffect } from "./services/links/blocked-by-waits.js";
 // A `proposed` decision is a question for the person: the decision-ask

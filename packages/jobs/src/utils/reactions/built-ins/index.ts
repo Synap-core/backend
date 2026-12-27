@@ -19,9 +19,7 @@ export const BUILT_INS_BY_AREA: {
 } = {
   sessions: SESSIONS_REACTIONS,
   proposals: PROPOSALS_REACTIONS,
-  // A goal's own changes. A run ending in a goal is a rule in `sessions`; a
-  // goal's end freeing what waited on it is still hand-wired (the
-  // session-unblock reactor).
+  // A goal's own changes. A run ending in a goal is a rule in `sessions`.
   goals: GOALS_REACTIONS,
   questions: QUESTIONS_REACTIONS,
   things: THINGS_REACTIONS,

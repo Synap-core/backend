@@ -1,6 +1,6 @@
 /**
  * An ENTITY delivering is one more blocker ending (pathway doors) — on
- * PGlite: the REAL `session-unblock-notify` reactor, the REAL dependency reads
+ * PGlite: the REAL unblock rule, the REAL dependency reads
  * (`openBlockerIds`, `readDependencyState` → `deriveOpenBlockers`), the REAL
  * entity access predicate for the blocker's name. Only the notification write
  * is captured (its own suite covers the door).

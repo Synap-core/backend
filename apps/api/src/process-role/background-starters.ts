@@ -443,11 +443,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // (and its slot sibling),
       // `builtin:declined-import-run-closes`, their effects registered with
       // the reactions' effects.)
-      // A goal's end (`track.update`) frees or tells whoever waited on it;
-      // the rest of what frees a waiting session (a close, a delivered thing,
-      // an answer) is built-in rules now, `builtin:closed-session-unblocks-
-      // waiting` and its siblings.
-      api.registerSessionUnblockReactor();
       // (A session's run end and close wake whoever waits on the news, write
       // its closing report, grade an ended run and move its goal on built-in
       // rules now, their effects registered with the reactions' effects

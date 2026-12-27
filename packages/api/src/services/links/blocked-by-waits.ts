@@ -130,12 +130,15 @@ const BLOCKER_SUBJECT: Readonly<Record<string, TransitionSubjectType>> = {
   entity: "entity",
 };
 
-/** The words a released link keeps, per blocker kind. */
-const DELIVERED_REASON: Readonly<Record<string, string>> = {
+/**
+ * The words a released link keeps, per blocker kind. Read back by whoever asks
+ * which links a blocker's end released (`session-unblock-reactor.ts`).
+ */
+export const DELIVERED_REASON = {
   session: "The session it waited on delivered",
   track: "The goal it waited on delivered",
   entity: "The item it waited on delivered",
-};
+} as const;
 
 /** One stored `blocked_by` row, as the bind reads it. */
 export interface BlockedByLink {
@@ -400,7 +403,8 @@ export const releaseLinkWaitEffect: WaitEffectInTransaction = {
     if (holds) return { status: "not_yet", outcomeCode: holds };
     return release(
       row,
-      DELIVERED_REASON[row.toType] ?? "The blocker it waited on delivered"
+      (DELIVERED_REASON as Readonly<Record<string, string>>)[row.toType] ??
+        "The blocker it waited on delivered"
     );
   },
 };

@@ -340,8 +340,9 @@ export type ReactionDo =
   /** A decided access request lifts the blocks that named it (the blocks door). */
   | { effect: "lift_access_block" }
   /**
-   * The subject (a session closed, a thing delivered) no longer holds what
-   * waited on it: whoever has nothing else open is woken and told (api
+   * The subject (a session closed, a thing delivered, a goal ended) no longer
+   * holds what waited on it: whoever has nothing else open is woken and told;
+   * whoever waited on a dropped goal is told to plan again (api
    * `notifications/session-unblock-reactor.ts`).
    */
   | { effect: "tell_unblocked" }

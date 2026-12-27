@@ -1,6 +1,6 @@
 /**
  * A GOAL ending is one more blocker ending (code-core F6) — on PGlite: the
- * REAL `session-unblock-notify` reactor, the REAL dependency reads
+ * REAL rule (`builtin:ended-goal-tells-waiting`), the REAL dependency reads
  * (`openBlockerIds`, `readDependencyState` → `deriveOpenBlockers`), the REAL
  * access predicate for the blocker goal's name. Only the notification write
  * is captured (its own suite covers the door).
@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   created: [] as Array<Record<string, unknown>>,
+  failNext: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -36,6 +37,10 @@ vi.mock("@synap/events", () => ({
 vi.mock("../NotificationService.js", () => ({
   NotificationService: {
     create: async (input: Record<string, unknown>) => {
+      if (h.failNext) {
+        h.failNext = false;
+        throw new Error("the bell is down");
+      }
       h.created.push(input);
       return "n-1";
     },
@@ -57,7 +62,8 @@ import {
   trackParticipants,
   notifications,
 } from "@synap/database";
-import { sessionUnblockNotifyReactor } from "../session-unblock-reactor.js";
+import { DELIVERED_REASON } from "../../services/links/blocked-by-waits.js";
+import { hearUnblock, unblockHears } from "../../__tests__/hear-unblock.js";
 
 const OWNER = "user-owner";
 const WAITER = "user-waiter";
@@ -145,17 +151,14 @@ const moved = (goalId: string, toStatus: string) =>
     data: { trackId: goalId, fromStatus: "active", toStatus },
   }) as never;
 
-async function fire(goalId: string) {
+async function fire(goalId: string, endedAt?: Date) {
   const [row] = (
     await q<{ status: string }>(
       `select status from project_tracks where id = $1`,
       [goalId]
     )
   ).rows;
-  await sessionUnblockNotifyReactor.handler(
-    moved(goalId, row!.status),
-    {} as never
-  );
+  await hearUnblock(moved(goalId, row!.status), endedAt);
 }
 
 beforeAll(async () => {
@@ -204,7 +207,7 @@ beforeEach(() => {
 describe("a goal ending — the one 'a blocker ended' rule", () => {
   it("matches only a status move that ENDS a goal", () => {
     // Rules out: reacting to every `track.update` (direction, loop, a stage).
-    const m = sessionUnblockNotifyReactor.match!;
+    const m = unblockHears;
     expect(m(moved("g", "completed"))).toBe(true);
     expect(m(moved("g", "archived"))).toBe(true);
     expect(m(moved("g", "paused"))).toBe(false);
@@ -315,6 +318,48 @@ describe("a goal ending — the one 'a blocker ended' rule", () => {
     await fire(current);
 
     expect(h.created.map((c) => c.sourceId)).toContain(waiting);
+  });
+
+  it("its link already released by that same end: the session that waited is still told", async () => {
+    // The Waits release the link on their own queue, so they may run first.
+    // Rules out: reading only the links that are still active.
+    const endedAt = new Date(Date.now() - 60_000);
+    const blocker = await goal("Ship the kit", "completed");
+    const freed = await session("Print the kit", "active");
+    const dropped = await session("Dropped it itself", "active");
+    const earlier = await session("Freed by an earlier end", "active");
+    for (const id of [freed, dropped, earlier]) {
+      await edge("session", id, "track", blocker);
+    }
+    const release = (id: string, reason: string, at: Date) =>
+      q(
+        `update links set state = 'released', release_reason = $2, released_at = $3 where from_id = $1`,
+        [id, reason, at.toISOString()]
+      );
+    await release(freed, DELIVERED_REASON.track, new Date());
+    await release(dropped, "We print it elsewhere", new Date());
+    await release(
+      earlier,
+      DELIVERED_REASON.track,
+      new Date(endedAt.getTime() - 60_000)
+    );
+
+    await fire(blocker, endedAt);
+
+    expect(h.created.map((c) => c.sourceId)).toEqual([freed]);
+  });
+
+  it("a notice that cannot be written throws once the others are told", async () => {
+    // Rules out: a failure swallowed, so the job never retries.
+    const blocker = await goal("Print run", "archived");
+    const first = await session("Box it", "active");
+    const second = await session("Mail it", "active");
+    await edge("session", first, "track", blocker);
+    await edge("session", second, "track", blocker);
+    h.failNext = true;
+
+    await expect(fire(blocker)).rejects.toThrow(/the bell is down/);
+    expect(h.created).toHaveLength(1);
   });
 
   it("a goal the recipient cannot see: closed, it still holds them (silent); dropped, they are told without its name", async () => {
