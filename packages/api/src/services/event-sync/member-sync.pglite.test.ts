@@ -45,7 +45,6 @@ const h = vi.hoisted(() => ({
       ) => { message: string; errorClass: string } | null),
   calls: [] as Array<{ verb: string; params: Record<string, unknown> }>,
   summaries: [] as string[],
-  summaries: [] as string[],
   /** Writes the rule refuses (a relation create). */
   denyEdges: false,
 }));
