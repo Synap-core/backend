@@ -774,9 +774,8 @@ const EmittedEventTypes = {
   },
 
   // ── Feed items ───────────────────────────────────────────────────────────
-  // `reach: "log"`: its one producer (`entity-extract-worker.ts`) appends the
-  // row through a hookless `new EventRepository(...)` and never calls
-  // `emitSideEffects`, so no automation receives it (the rule sentence dropped
+  // `reach: "log"`: its one producer (`entity-extract-worker.ts`) owes it
+  // with the record, logged only, so no automation receives it (the rule sentence dropped
   // `feed_item` for the same reason, `types/automations/sentence.ts`). Served
   // to no picker until a producer fans it out; `feed.entity_extract` fires.
   FEED_NEW_ITEM: {

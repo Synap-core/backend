@@ -21,13 +21,11 @@ import {
   db,
   eq,
   and,
-  getDb,
   materializeEntity,
   resolveImportEntityPlacement,
   EventRepository,
   ChannelRepository,
 } from "@synap/database";
-import { OperationalEventTypes } from "@synap/events";
 import { sql as drizzleSql } from "drizzle-orm";
 import { sql as dbSql } from "@synap/database";
 import { computeMessageHash } from "@synap/database";
@@ -37,7 +35,9 @@ import {
   sourceConfigs,
 } from "@synap/database/schema";
 import { createLogger, ServiceUnavailableError } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
+import { emitSideEffects, oweEvent } from "@synap/events";
+import { asDb, commitOwedWrite } from "../utils/owed-write.js";
+import { deterministicUuidV5 } from "../utils/deterministic-uuid.js";
 import { withRetry, FEED_RETRY_OPTIONS } from "@synap/shared-utils";
 import { getDefaultActiveService } from "@synap/intelligence-client";
 import type { SourceItem } from "@synap/feed-service";
@@ -463,7 +463,7 @@ async function createEntityFromItem(
   workspaceId: string | undefined,
   classification: ClassificationResult | undefined,
   sourceConfigId: string,
-  database: Awaited<ReturnType<typeof getDb>>,
+  database: typeof db,
   eventRepo: EventRepository,
   targetProfileSlug: string,
   urlAsWebsite: boolean
@@ -644,8 +644,7 @@ export async function handleEntityExtract(job: {
   };
 
   try {
-    // 0. Resolve db + event repo (entity creation funnels through materializeEntity)
-    const database = await getDb();
+    // 0. Event repo (entity creation funnels through materializeEntity)
     const eventRepo = new EventRepository(dbSql);
 
     // 1. Resolve subscription and feed config
@@ -727,42 +726,28 @@ export async function handleEntityExtract(job: {
 
     for (const { item, classification } of filteredItems) {
       try {
-        const entityId = await createEntityFromItem(
-          item,
-          feedConfig.feedType,
-          userId,
-          workspaceId,
-          classification,
-          configId,
-          database,
-          eventRepo,
-          feedConfig.targetProfileSlug,
-          feedConfig.urlAsWebsite
-        );
-        result.itemsCreated++;
-
-        if (classification) {
-          highlighted.push({
-            title: item.title,
-            url: item.url,
-            summary: classification.summary,
-            topics: classification.topics.map((t) => t.name),
-          });
-        }
-
-        // Emit per-entity automation trigger event (non-fatal)
-        try {
-          await eventRepo.append({
-            id: randomUUID(),
-            version: "v1",
-            type: OperationalEventTypes.FEED_NEW_ITEM.type,
+        // The record and the fact that this feed brought it, together.
+        const entityId = await commitOwedWrite(async (tx) => {
+          const id = await createEntityFromItem(
+            item,
+            feedConfig.feedType,
+            userId,
+            workspaceId,
+            classification,
+            configId,
+            asDb(tx),
+            eventRepo,
+            feedConfig.targetProfileSlug,
+            feedConfig.urlAsWebsite
+          );
+          const owed = await oweEvent(tx, {
             subjectType: "feed",
-            subjectId: entityId,
+            action: "new_item",
+            subjectId: id,
             userId,
             source: "system",
-            timestamp: new Date(),
             data: {
-              entityId,
+              entityId: id,
               feedId,
               subscriptionId,
               feedArchetype: feedConfig.feedArchetype,
@@ -772,12 +757,23 @@ export async function handleEntityExtract(job: {
               url: item.url,
               topics: classification?.topics?.map((t) => t.name) ?? [],
             },
+            // A redelivered job brings the same items: each is new once.
+            dedupeKey: `feed.new_item:${deterministicUuidV5(
+              `${subscriptionId}:${item.url.trim().toLowerCase()}`
+            )}`,
+            delivery: "log",
           });
-        } catch (evtErr) {
-          logger.debug(
-            { err: evtErr instanceof Error ? evtErr.message : "unknown" },
-            "feed.new_item event append failed (non-fatal)"
-          );
+          return { result: id, owed: [owed] };
+        });
+        result.itemsCreated++;
+
+        if (classification) {
+          highlighted.push({
+            title: item.title,
+            url: item.url,
+            summary: classification.summary,
+            topics: classification.topics.map((t) => t.name),
+          });
         }
 
         logger.debug(
