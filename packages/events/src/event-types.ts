@@ -1994,15 +1994,16 @@ export function isObservationFactType(type: string): boolean {
   );
 }
 
-/**
- * The catalog entry of a type: its own, or its provider family's
- * (`linkedin.send.completed` is `*.send.completed`). Undefined when neither.
- */
 const ENTRY_BY_TYPE: ReadonlyMap<string, EventDefinition> = new Map(
   Object.values(OperationalEventTypes as Record<string, EventDefinition>).map(
     (e) => [e.type, e]
   )
 );
+
+/**
+ * The catalog entry of a type: its own, or its provider family's
+ * (`linkedin.send.completed` is `*.send.completed`). Undefined when neither.
+ */
 export function catalogEntryOf(type: string): EventDefinition | undefined {
   return (
     ENTRY_BY_TYPE.get(type) ??

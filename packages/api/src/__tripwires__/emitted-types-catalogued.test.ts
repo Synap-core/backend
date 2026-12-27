@@ -135,10 +135,10 @@ function nameableAsTrigger(type: string): boolean {
  * test was written. May only go DOWN: lower it when a site takes a constant.
  */
 const UNRESOLVED_CEILING: Record<string, number> = {
-  // `fanOutSideEffects(payload, skip)` in lifecycle-transition.ts and
-  // side-effects.ts: a variable payload. A call with a payload BUILDER
+  // `fanOutSideEffects(payload, skip)` in lifecycle-transition.ts: a variable
+  // payload. A call with a payload BUILDER
   // (`inbound-delivery.ts`) is read by the builder pass, not counted here.
-  fanOutSideEffects: 2,
+  fanOutSideEffects: 1,
   auditLog: 14,
   createUnifiedEvent: 3,
   createSynapEvent: 4,
