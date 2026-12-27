@@ -1343,7 +1343,7 @@ describe("R4: a durable fact as a trigger", () => {
     expect(isReactableFactType("focus_session.closed.completed")).toBe(true);
     expect(isReactableFactType("entity.create.completed")).toBe(true);
     // Logged only: no reactor ever receives it.
-    expect(isReactableFactType("focus_session.update.completed")).toBe(false);
+    expect(isReactableFactType("message.sent")).toBe(false);
     // A projection signal is a refresh hint, never a trigger.
     expect(isReactableFactType("connection_sync.progress.completed")).toBe(
       false

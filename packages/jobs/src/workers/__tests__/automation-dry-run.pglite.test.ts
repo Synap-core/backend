@@ -459,6 +459,10 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value as PgTable));
   }
+  // What an owed fact's key is deduped on (0502).
+  await h.client!.exec(
+    `create unique index event_outbox_dedupe on event_outbox (dedupe_key) where dedupe_key is not null`
+  );
 }, 180_000);
 
 beforeEach(async () => {

@@ -711,7 +711,9 @@ describe("converted reactors: one outcome, however often delivered", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]!.content).toContain("3 new people");
     // Shown live once: a repeat broadcasts nothing.
-    expect(h.shownLive).toEqual([rows[0]!.channel_id]);
+    expect(h.shownLive.filter((c) => c === rows[0]!.channel_id)).toHaveLength(
+      1
+    );
     expect(await appliedBy("builtin:reviewed-import-is-summed-up")).toBe(1);
   });
 

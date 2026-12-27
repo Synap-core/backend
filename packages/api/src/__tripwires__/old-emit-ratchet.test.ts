@@ -63,7 +63,7 @@ const DOORS: Record<string, { holds: Record<string, number>; why: string }> = {
     why: "the delivery of a stored status move",
   },
   "packages/events/src/inbound-delivery.ts": {
-    holds: { "fan-out": 2 },
+    holds: { "fan-out": 1 },
     why: "the delivery of a stored inbound webhook, which is no fact of the log",
   },
   "packages/events/src/log-only.ts": {
