@@ -177,7 +177,7 @@ describe("add another account", () => {
 });
 
 describe("done", () => {
-  it("a first connect lands on the service's page, never on the broker id", async () => {
+  it("a first connect stays on the success step: the moment is never skipped", async () => {
     // brk-1 is the broker's id: `/sources/brk-1` finds no connection row.
     h.search = "step=done&service=slack";
     host = document.createElement("div");
@@ -187,7 +187,9 @@ describe("done", () => {
       root!.render(<DoneStep service="slack" />);
     });
     await wait();
-    expect(h.replaced).toEqual(["/sources/service/slack"]);
+    expect(h.replaced).toEqual([]);
+    expect(host.querySelector("[data-success=success]")).not.toBeNull();
+    expect(host.textContent).toContain("is connected");
   });
 });
 
@@ -201,6 +203,6 @@ describe("reconnect", () => {
     expect(h.sessions).toEqual([{ providerId: "slack", replaces: "brk-1" }]);
     h.connections = [{ connectionId: "brk-9", provider: "slack" }];
     await wait();
-    expect(h.replaced).toEqual(["/sources/service/slack"]);
+    expect(h.replaced).toEqual(["/sources/add?step=done&service=slack"]);
   });
 });

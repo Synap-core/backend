@@ -105,12 +105,13 @@ window.matchMedia ??= ((query: string) => ({
 })) as unknown as typeof window.matchMedia;
 
 import { ConnectStep } from "./add-source";
+import { markCodeHostPressed } from "../../../../_lib/connect/code-host-return";
 
 let root: Root | null = null;
 let host: HTMLElement;
 function open(
   search: string,
-  over: { connectKind?: string; proposalStatus?: string } = {}
+  over: { connectKind?: string; proposalStatus?: string; add?: boolean } = {}
 ) {
   h.search = search;
   h.connectKind = over.connectKind ?? "connect";
@@ -123,13 +124,19 @@ function open(
   act(() => {
     root!.render(
       <ConnectStep
-        flow={{ step: "service", intent: null, service: "slack" }}
+        flow={{
+          step: "service",
+          intent: null,
+          service: "slack",
+          ...(over.add ? { add: true } : {}),
+        }}
         service="slack"
       />
     );
   });
 }
 afterEach(() => {
+  window.sessionStorage.clear();
   act(() => root?.unmount());
   root = null;
   host?.remove();
@@ -185,5 +192,56 @@ describe("ConnectStep link behaviours", () => {
       connectKind: "connected",
     });
     expect(h.replaced).toEqual([expect.stringContaining("step=done")]);
+  });
+});
+
+describe("ConnectStep moves on by itself", () => {
+  it("an add that starts connected stays (mount proves nothing)", () => {
+    open("service=slack&add=1", { connectKind: "connected", add: true });
+    expect(h.replaced).toEqual([]);
+  });
+
+  it("an add whose sign-in this browser pressed, back on a connected read, moves on", () => {
+    markCodeHostPressed();
+    open("service=slack&add=1", { connectKind: "connected", add: true });
+    expect(h.replaced).toEqual([expect.stringContaining("step=done")]);
+  });
+
+  it("a reconnect (replaces) that starts connected stays; coming back from the press moves on", () => {
+    open("service=slack&replaces=brk-1", { connectKind: "connected" });
+    expect(h.replaced).toEqual([]);
+  });
+
+  it("a reconnect moves on to the success step, not past it to the page", () => {
+    markCodeHostPressed();
+    open("service=slack&replaces=brk-1", { connectKind: "connected" });
+    expect(h.replaced).toEqual([expect.stringContaining("step=done")]);
+  });
+
+  it("an old press (past its life) proves nothing", () => {
+    markCodeHostPressed(Date.now() - 31 * 60_000);
+    open("service=slack&add=1", { connectKind: "connected", add: true });
+    expect(h.replaced).toEqual([]);
+  });
+
+  it("codeHost=connected moves on at once, before the read answers", () => {
+    open("service=slack&add=1&codeHost=connected", {
+      connectKind: "loading",
+      add: true,
+    });
+    expect(h.replaced).toEqual([expect.stringContaining("step=done")]);
+  });
+
+  it("codeHost=error shows the refusal in the step and stays", () => {
+    open(
+      "service=slack&codeHost=error&codeHostError=CODE_HOST_NO_INSTALLATION",
+      { connectKind: "connected" }
+    );
+    expect(h.replaced).toEqual([]);
+    const alert = host.querySelector("[role=alert]");
+    expect(alert?.textContent).toContain("wasn’t connected");
+    expect(alert?.textContent).toContain("no installation of the Synap App");
+    // Its words, never the code.
+    expect(host.textContent).not.toContain("CODE_HOST_NO_INSTALLATION");
   });
 });

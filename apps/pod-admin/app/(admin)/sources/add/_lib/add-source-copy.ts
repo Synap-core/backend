@@ -120,6 +120,20 @@ export const en = {
     "Adding {service} was declined, so there is nothing to connect.",
   "connect.declinedNext": "Ask Synap AI for another way, or ask a pod admin.",
   "connect.seeRequest": "See the request",
+  "connect.codeHost.failed": "{service} wasn’t connected.",
+  "connect.codeHost.refused.notYours":
+    "That installation isn’t one {service} lists as yours to grant. Nothing was connected.",
+  "connect.codeHost.refused.noInstall":
+    "{service} lists no installation of the Synap App on your account or an organization you administer. Install it, then connect again.",
+  "connect.codeHost.refused.expired":
+    "That confirmation expired or was already used. Connect again.",
+  "connect.codeHost.refused.unreachable":
+    "{service} didn’t answer. Try again in a moment.",
+  "connect.codeHost.refused.notConfigured":
+    "Connecting {service} isn’t set up on this pod yet. A pod admin sets it up.",
+  "connect.codeHost.refused.declined":
+    "{service} refused the sign-in. Nothing was connected.",
+  "connect.codeHost.refused.other": "Try connecting again.",
 
   // Step 3, a webhook.
   "webhook.title": "Any service that sends webhooks",
@@ -155,6 +169,33 @@ export const en = {
   "done.titleAnother": "Another {service} account is connected",
   "done.line": "What comes in from now on:",
   "done.button": "Done",
+
+  // The success step.
+  "success.checking": "Checking {service}…",
+  "success.slow": "This is taking longer than usual. It updates by itself.",
+  "success.announce": "{service} is connected",
+  "success.accounts": "{n} accounts connected",
+  "success.accountFailed": "The account’s name couldn’t be read.",
+  "success.githubFailed": "Its repositories couldn’t be read.",
+  "success.github.repos.one": "1 repository",
+  "success.github.repos.many": "{n} repositories",
+  "success.github.repos.plus": "{n}+ repositories",
+  "success.github.repos.unreadable": "Its repositories couldn’t be read",
+  "success.can": "Now Synap can",
+  "success.asksFirst": "Asks you first",
+  "success.verbsFailed": "What it can do couldn’t be read.",
+  "success.skip": "Skip for now",
+  "success.another": "Add another source",
+  "success.needsYes": "{service} is connected, one thing needs your yes",
+  "success.needsYesWhy":
+    "Its setup waits for your OK before {service} can be used.",
+  "success.review": "Review",
+  "success.failed": "{service} didn’t connect",
+  "success.failed.notConnected":
+    "The pod doesn’t see a {service} account yet. Try connecting again.",
+  "success.failed.readFailed":
+    "Whether {service} connected couldn’t be checked.",
+  "success.tryAgain": "Try again",
 
   // The landing of a followed feed or API: its first sync.
   "synced.title": "Source added",
@@ -281,6 +322,20 @@ export const fr: Catalog<typeof en> = {
   "connect.declinedNext":
     "Demandez une autre solution à Synap AI, ou à un admin du pod.",
   "connect.seeRequest": "Voir la demande",
+  "connect.codeHost.failed": "{service} n’a pas été connecté.",
+  "connect.codeHost.refused.notYours":
+    "Cette installation n’est pas l’une de celles que {service} vous laisse accorder. Rien n’a été connecté.",
+  "connect.codeHost.refused.noInstall":
+    "{service} ne liste aucune installation de l’app Synap sur votre compte ni sur une organisation que vous administrez. Installez-la, puis reconnectez.",
+  "connect.codeHost.refused.expired":
+    "Cette confirmation a expiré ou a déjà servi. Reconnectez.",
+  "connect.codeHost.refused.unreachable":
+    "{service} n’a pas répondu. Réessayez dans un instant.",
+  "connect.codeHost.refused.notConfigured":
+    "La connexion à {service} n’est pas encore configurée sur ce pod. Un admin du pod la configure.",
+  "connect.codeHost.refused.declined":
+    "{service} a refusé la connexion. Rien n’a été connecté.",
+  "connect.codeHost.refused.other": "Essayez de vous reconnecter.",
 
   "webhook.title": "Tout service qui envoie des webhooks",
   "webhook.name": "Nom",
@@ -315,6 +370,33 @@ export const fr: Catalog<typeof en> = {
   "done.titleAnother": "Un autre compte {service} est connecté",
   "done.line": "Ce qui entre désormais :",
   "done.button": "Terminé",
+
+  "success.checking": "Vérification de {service}…",
+  "success.slow":
+    "Cela prend plus de temps que d’habitude. La page se met à jour seule.",
+  "success.announce": "{service} est connecté",
+  "success.accounts": "{n} comptes connectés",
+  "success.accountFailed": "Le nom du compte n’a pas pu être lu.",
+  "success.githubFailed": "Ses dépôts n’ont pas pu être lus.",
+  "success.github.repos.one": "1 dépôt",
+  "success.github.repos.many": "{n} dépôts",
+  "success.github.repos.plus": "{n}+ dépôts",
+  "success.github.repos.unreadable": "Ses dépôts n’ont pas pu être lus",
+  "success.can": "Synap peut maintenant",
+  "success.asksFirst": "Vous demande d’abord",
+  "success.verbsFailed": "Ce qu’il permet n’a pas pu être lu.",
+  "success.skip": "Passer pour l’instant",
+  "success.another": "Ajouter une autre source",
+  "success.needsYes": "{service} est connecté, une chose attend votre accord",
+  "success.needsYesWhy":
+    "Sa mise en place attend votre accord avant que {service} puisse servir.",
+  "success.review": "Examiner",
+  "success.failed": "{service} n’a pas été connecté",
+  "success.failed.notConnected":
+    "Le pod ne voit pas encore de compte {service}. Essayez de vous reconnecter.",
+  "success.failed.readFailed":
+    "On n’a pas pu vérifier si {service} est connecté.",
+  "success.tryAgain": "Réessayer",
 
   "synced.title": "Source ajoutée",
   "synced.checking": "Première lecture en cours…",
