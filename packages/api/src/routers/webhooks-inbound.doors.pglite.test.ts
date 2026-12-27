@@ -405,3 +405,54 @@ describe("unipile", () => {
     ).toEqual([]);
   });
 });
+
+describe("fireflies", () => {
+  const TOKEN = "ff-token-doors";
+  const boss = () =>
+    (globalThis as Record<string, unknown>).__synap_pg_boss__ as {
+      send: (queue: string, data: unknown) => Promise<string>;
+    };
+
+  it("a meeting announced while the queue is down is queued by the retry, once", async () => {
+    const toolId = await insertTool("fireflies", { token: TOKEN });
+    const jobs: unknown[] = [];
+    const before = boss().send;
+    boss().send = async () => {
+      throw new Error("queue down");
+    };
+    const announce = () =>
+      webhooksInboundRouter.request(`/fireflies/${TOKEN}`, {
+        method: "POST",
+        body: JSON.stringify({
+          meetingId: "meet-1",
+          eventType: "Transcription completed",
+        }),
+      });
+    try {
+      expect((await announce()).status).toBe(200);
+      const [row] = await deliveries("fireflies");
+      expect(row).toMatchObject({
+        dispatched: false,
+        last_error: "queue down",
+      });
+
+      boss().send = async (_queue, data) => {
+        jobs.push(data);
+        return "job";
+      };
+      expect(await retry(row!.id)).toBe(true);
+      expect(await (await announce()).json()).toMatchObject({ deduped: true });
+      expect(jobs).toEqual([
+        {
+          meetingId: "meet-1",
+          clientReferenceId: null,
+          toolId,
+          workspaceId: WS,
+          ownerUserId: OWNER,
+        },
+      ]);
+    } finally {
+      boss().send = before;
+    }
+  });
+});

@@ -725,8 +725,8 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
 //
 // Fireflies fires ONE event, `Transcription complete`, with a MINIMAL payload
 // { meetingId, eventType, clientReferenceId } — no transcript body. We verify,
-// dedup on meetingId, and ACK-THEN-PROCESS: enqueue a `fireflies-ingest` pg-boss
-// job that follows up with a GraphQL fetch (fireflies_get_transcript) and lands
+// dedup on meetingId, STORE the delivery, then enqueue FROM the row a
+// `fireflies-ingest` pg-boss job that follows up with a GraphQL fetch (fireflies_get_transcript) and lands
 // the transcript as a channel MESSAGE via recordInboundMessage. Returning fast is
 // deliberate — the fetch is off the request path (timeout/retry safety), and the
 // backfill poller recovers anything the webhook drops.
@@ -745,6 +745,12 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
 // The seen-map is written by the INGEST RUNNER only, AFTER the message lands (not
 // here) — so a fetch/ingest failure leaves the meeting unseen for the backfill
 // poller to retry. This route only READS `seen` to skip re-enqueueing.
+interface FirefliesEnvelope {
+  meetingId?: string;
+  eventType?: string;
+  clientReferenceId?: string;
+}
+
 interface FirefliesWebhookConfig {
   token?: string;
   secretVaultRef?: string;
@@ -811,11 +817,7 @@ webhooksInboundRouter.post("/fireflies/:token", async (c) => {
     }
   }
 
-  let envelope: {
-    meetingId?: string;
-    eventType?: string;
-    clientReferenceId?: string;
-  } | null;
+  let envelope: FirefliesEnvelope | null;
   try {
     envelope = JSON.parse(rawBody);
   } catch {
@@ -838,34 +840,41 @@ webhooksInboundRouter.post("/fireflies/:token", async (c) => {
     return c.json({ received: true, deduped: true }, 200);
   }
 
-  // Ack-then-process: enqueue the fetch-then-land job with pg-boss retry safety.
-  const jobData: FirefliesIngestJobData = {
-    meetingId,
-    clientReferenceId: envelope?.clientReferenceId ?? null,
-    toolId: ffTool.id,
+  return storeThenAct(c, {
+    source: "fireflies",
+    userId: ownerUserId,
     workspaceId,
-    ownerUserId,
-  };
-  try {
-    await getBoss().send(FIREFLIES_INGEST_QUEUE, jobData, {
-      retryLimit: 5,
-      retryDelay: 30,
-      retryBackoff: true,
-      expireInSeconds: 300,
-    });
-  } catch (err) {
-    // Not queued: say so (503) rather than 200 "queued" (pre-launch audit
-    // 2026-10-28, webhooks F6). The meeting is not marked seen, so a sender
-    // retry or the backfill poller lands it.
-    logger.error(
-      { err, toolId: ffTool.id, meetingId },
-      "fireflies webhook: enqueue failed (backfill will retry)"
-    );
-    return c.json({ error: "Not queued, retry later" }, 503);
-  }
-
-  return c.json({ received: true, queued: true }, 200);
+    // One transcript per meeting, however often it is announced.
+    deliveryId: `${ffTool.id}:${meetingId}`,
+    event: eventType,
+    payload: { toolId: ffTool.id, body: rawBody },
+  });
 });
+
+/**
+ * The act of one stored Fireflies delivery: queue the fetch-then-land job. A
+ * queue that is down leaves the row owed; a second job for one meeting lands
+ * nothing twice (the ingest is keyed on the meeting).
+ */
+async function actOnFirefliesTranscript(
+  row: StoredInboundDelivery
+): Promise<void> {
+  const { toolId, body } = storedToolBody.parse(row.payload);
+  const envelope = JSON.parse(body) as FirefliesEnvelope;
+  const jobData: FirefliesIngestJobData = {
+    meetingId: envelope.meetingId?.trim() ?? "",
+    clientReferenceId: envelope.clientReferenceId ?? null,
+    toolId,
+    workspaceId: row.workspaceId,
+    ownerUserId: row.userId,
+  };
+  await getBoss().send(FIREFLIES_INGEST_QUEUE, jobData, {
+    retryLimit: 5,
+    retryDelay: 30,
+    retryBackoff: true,
+    expireInSeconds: 300,
+  });
+}
 
 // ── Mailgun inbound webhook — client email → channel/message ────────────────
 //
@@ -1110,8 +1119,8 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
 //
 // Config lives on the `postiz` tool: metadata.postiz.webhook =
 //   { token, workspaceId?, ownerUserId? }
-// No `seen` map: the post's own state is the dedup (a re-delivery writes
-// nothing and the status move answers `unchanged`).
+// No `seen` map: a re-delivery is stored once, and the post's own state is the
+// dedup of a retry (it writes nothing and the status move answers `unchanged`).
 interface PostizWebhookConfig {
   token?: string;
   workspaceId?: string | null;
@@ -1152,13 +1161,35 @@ webhooksInboundRouter.post("/postiz/:token", async (c) => {
     return c.json({ error: "Unexpected payload" }, 400);
   }
 
-  const result = await recordPostizPublished({
-    payload: parsed.data,
-    ownerUserId: cfg.ownerUserId ?? pzTool.createdBy,
+  return storeThenAct(c, {
+    source: "postiz",
+    userId: cfg.ownerUserId ?? pzTool.createdBy,
     workspaceId: cfg.workspaceId ?? pzTool.workspaceId ?? null,
+    // Postiz sends no delivery id: the same body is the same delivery.
+    deliveryId: `${pzTool.id}:${sha256(rawBody)}`,
+    event: "post.published",
+    payload: { toolId: pzTool.id, body: rawBody },
   });
-  return c.json({ received: true, ...result }, 200);
 });
+
+/** The act of one stored Postiz delivery; a returned note = what was left out. */
+async function actOnPostizPublished(
+  row: StoredInboundDelivery
+): Promise<string | void> {
+  const { body } = storedToolBody.parse(row.payload);
+  const { unmatched, refused } = await recordPostizPublished({
+    payload: postizWebhookPayload.parse(JSON.parse(body)),
+    ownerUserId: row.userId,
+    workspaceId: row.workspaceId,
+  });
+  const notes = [
+    ...(unmatched > 0
+      ? [`${unmatched} published post(s) match no post in the pod`]
+      : []),
+    ...refused.map((reason) => `status not moved: ${reason}`),
+  ];
+  if (notes.length > 0) return notes.join("; ");
+}
 
 // ── Unipile inbound webhook — messages, receipts, accounts ───────────────────
 //
@@ -1481,4 +1512,6 @@ webhooksInboundRouter.post("/messaging", async (c) => {
 export function registerInboundWebhookHandlers(): void {
   registerInboundSourceHandler("calcom", actOnCalBooking);
   registerInboundSourceHandler("unipile", actOnMessagingDelivery);
+  registerInboundSourceHandler("fireflies", actOnFirefliesTranscript);
+  registerInboundSourceHandler("postiz", actOnPostizPublished);
 }

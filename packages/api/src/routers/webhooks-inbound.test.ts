@@ -621,6 +621,10 @@ async function postFireflies(
 describe("fireflies inbound webhook", () => {
   beforeEach(() => {
     sendJob.mockClear();
+    recordInboundDelivery.mockClear();
+    dispatchInboundDelivery.mockClear();
+    storeResult = { id: "row-1", duplicate: false };
+    lastAct = null;
     vaultSecret = null;
     // Token-only config (no signing secret) by default — the :token authorizes.
     toolRow = {
@@ -640,17 +644,25 @@ describe("fireflies inbound webhook", () => {
     };
   });
 
-  it("answers 503, not 200 queued, when the job could not be enqueued", async () => {
+  it("a queue that is down leaves the stored delivery owed; one that could not be stored is a 500", async () => {
     sendJob.mockRejectedValueOnce(new Error("pg-boss down"));
-    const res = await postFireflies(FF_TOKEN, firefliesBody());
-    expect(res.status).toBe(503);
-    expect(await res.json()).not.toMatchObject({ queued: true });
+    expect((await postFireflies(FF_TOKEN, firefliesBody())).status).toBe(200);
+    expect(storedDelivery()).toMatchObject({
+      source: "fireflies",
+      deliveryId: `tool-ff:${MEETING_ID}`,
+    });
+    expect(String(lastAct?.error)).toContain("pg-boss down");
+
+    sendJob.mockClear();
+    storeResult = new Error("db down");
+    expect((await postFireflies(FF_TOKEN, firefliesBody())).status).toBe(500);
+    expect(sendJob).not.toHaveBeenCalled();
   });
 
   it("enqueues a fetch-then-ingest job on Transcription complete", async () => {
     const res = await postFireflies(FF_TOKEN, firefliesBody());
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ received: true, queued: true });
+    expect(await res.json()).toEqual({ received: true });
     expect(sendJob).toHaveBeenCalledTimes(1);
     const [queue, data] = sendJob.mock.calls[0] as [
       string,
@@ -740,6 +752,7 @@ describe("fireflies inbound webhook", () => {
       "x-hub-signature": "sha256=deadbeef",
     });
     expect(badRes.status).toBe(401);
+    expect(recordInboundDelivery).toHaveBeenCalledTimes(1);
     expect(sendJob).not.toHaveBeenCalled();
   });
 });
