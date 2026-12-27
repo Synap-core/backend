@@ -357,6 +357,10 @@ import {
   CONTEXT_CARD_REFRESH_QUEUE,
 } from "./context-card-refresh.js";
 
+import {
+  PREVIOUS_RELEASE_QUEUES,
+  workPreviousReleaseQueues,
+} from "./previous-release.js";
 import { applyWorkPolicy, startArrivalWakeups } from "./work-policy.js";
 
 const logger = createLogger({ module: "workers" });
@@ -523,6 +527,8 @@ const ALL_QUEUES = [
   LIBRARIAN_ARCHIVER_QUEUE,
   POD_HYGIENE_CLEANUP_PACK_QUEUE,
   CONTEXT_CARD_REFRESH_QUEUE,
+  // Kept one release for the jobs an older version left (previous-release.ts).
+  ...Object.keys(PREVIOUS_RELEASE_QUEUES.drains),
 ];
 
 /**
@@ -530,6 +536,10 @@ const ALL_QUEUES = [
  * these on its own, so we explicitly unschedule + delete them on boot (see the
  * retirement loop in `registerAllWorkers`). Keep the name here even long after
  * removal — it stays a cheap idempotent no-op once the queue is gone.
+ *
+ * Deleting a queue deletes its waiting jobs: one an event feeds goes first
+ * through `PREVIOUS_RELEASE_QUEUES` (previous-release.ts), for one release. A
+ * poller's queue loses nothing and comes here at once.
  */
 const RETIRED_QUEUES: string[] = [
   // Removed 2026-07: stamped `settings.packageVersion` WITHOUT reconciling
@@ -568,27 +578,12 @@ const RETIRED_QUEUES: string[] = [
   // fires from its own Wait (`automation-schedule-waits.ts`), and the waits
   // tick's `schedule` pass arms a missing one.
   "automation-cron-scheduler",
-  // Removed 2026-12-27: the built-in rule
-  // `builtin:approved-import-keeps-syncing` mints the rule in its own job.
-  "connection-sync-approval",
-  // Removed 2026-12-27: the built-in rules with `note_interaction` read the
-  // evidence in their own job. The daily `interaction-sweep` stays.
-  "interaction-note",
   // Removed 2026-12-27: polled for automations in error every 6 hours. The move
   // to error owes a fact and `builtin:turned-off-automation-told` tells.
   "broken-automation-cron",
   // Removed 2026-12-27: polled for an event's end every 5 minutes. The end is
   // a Wait while a session is bound to it (`event-end-waits.ts`, database).
   "event-end-cron",
-  // Removed 2026-12-27: the built-in rule
-  // `builtin:reviewed-import-is-summed-up` posts the message in its own job.
-  "hydration-summary-post",
-  // Removed 2026-12-27: the built-in rule
-  // `builtin:edited-thing-told-in-its-rooms` writes the lines in its own job.
-  "cross-thread-notify",
-  // Removed 2026-12-27: the built-in rule
-  // `builtin:outside-fact-moves-its-work` follows the fact in its own job.
-  "dev-loop-observation",
 ];
 
 /**
@@ -1049,6 +1044,9 @@ export async function registerAllWorkers(): Promise<void> {
       )
   );
   logger.info("Registered worker: reactions");
+
+  // The queues this release replaced: what the older version left in them.
+  await workPreviousReleaseQueues(boss);
 
   // Relation backfill (one-time: creates relation rows for existing entity_id property values)
   await boss.work("relation-backfill", async ([job]: any[]) =>

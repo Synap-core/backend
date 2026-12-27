@@ -12,7 +12,8 @@
 #      same entry point), SYNAP_PROCESS_ROLE=worker, profile `workers` only
 #      (never started by a plain `up`), its own application_name and explicit
 #      pools, restart always, a /health healthcheck, the deploy dir read-only
-#      and nothing writable, backend's networks. The canary sets no role (all).
+#      and nothing writable, backend's networks. The canary is role api: it runs
+#      beside the older backend, so it must work no job and delete no queue.
 #   C. split_workers_converge: off and no worker → no change; off with a
 #      leftover worker → removed; on → started with --no-deps.
 #   H. heal probes backend-worker by default (its /health reports eventLoop),
@@ -73,7 +74,7 @@ done
 rm -f .env
 
 # ── W. the backend-worker service ────────────────────────────────────────────
-python3 - "$COMPOSE" <<'PY' && ok "W: backend-worker = the backend image as role worker, profile workers, own pools, /health, read-only, backend's networks; canary runs all" || fail=1
+python3 - "$COMPOSE" <<'PY' && ok "W: backend-worker = the backend image as role worker, profile workers, own pools, /health, read-only, backend's networks; canary works no job" || fail=1
 import sys, yaml
 svcs = yaml.safe_load(open(sys.argv[1]))["services"]
 w, b, c = svcs.get("backend-worker"), svcs["backend"], svcs["backend-canary"]
@@ -92,7 +93,7 @@ if "/health" not in str((w.get("healthcheck") or {}).get("test")): errs.append("
 vols = w.get("volumes") or []
 if any(not str(v).endswith(":ro") for v in vols): errs.append(f"a writable volume: {vols}")
 if sorted(w.get("networks") or []) != sorted(b.get("networks") or []): errs.append("networks differ from backend's")
-if "SYNAP_PROCESS_ROLE" in (c.get("environment") or {}): errs.append("backend-canary sets a role (it validates the image as all)")
+if (c.get("environment") or {}).get("SYNAP_PROCESS_ROLE") != "api": errs.append("backend-canary is not role api (it would work jobs beside the older backend)")
 if b.get("profiles"): errs.append("backend is profile-gated")
 for e in errs: print("FAIL - W: " + e)
 sys.exit(1 if errs else 0)

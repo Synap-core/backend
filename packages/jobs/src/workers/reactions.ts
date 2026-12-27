@@ -678,6 +678,19 @@ function isHeardFact(
   );
 }
 
+/** THE one job of a fact: a second send of the same fact is no second job. */
+export async function queueFactReactions(
+  eventId: string,
+  boss: Pick<ReturnType<typeof getBoss>, "send">,
+  afterSeconds = 0
+): Promise<void> {
+  await boss.send(REACTIONS_QUEUE, { eventId } satisfies ReactionsJobData, {
+    singletonKey: `reaction:fact:${eventId}`,
+    singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
+    ...(afterSeconds > 0 ? { startAfter: afterSeconds } : {}),
+  });
+}
+
 /**
  * Every move, and every durable fact (R4), some rule listens to: sent to the
  * queue (off the emit path), where the job decides. A redelivered move or
@@ -696,12 +709,11 @@ export const reactionsReactor: Reactor = {
       const eventId = payload.eventId!;
       const whens = builtInFactWhens(factOf(payload));
       if (!(await someRuleHasWork(payload, whens))) return;
-      const after = Math.max(0, ...whens.map((w) => w.afterSeconds ?? 0));
-      await boss.send(REACTIONS_QUEUE, { eventId } satisfies ReactionsJobData, {
-        singletonKey: `reaction:fact:${eventId}`,
-        singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
-        ...(after > 0 ? { startAfter: after } : {}),
-      });
+      await queueFactReactions(
+        eventId,
+        boss,
+        Math.max(0, ...whens.map((w) => w.afterSeconds ?? 0))
+      );
       return;
     }
     // The move's own id (the outbox key; the event row's id is the same).
