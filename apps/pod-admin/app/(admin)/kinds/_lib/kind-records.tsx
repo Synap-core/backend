@@ -276,9 +276,7 @@ function KindSavedView({
   if (!found)
     return (
       <div className="flex flex-col items-center gap-3 px-3 py-8 text-center">
-        <p className="type-meta text-foreground/65">
-          {t("records.unsaved")}
-        </p>
+        <p className="type-meta text-foreground/65">{t("records.unsaved")}</p>
         <Button size="sm" variant="flat" radius="md" onPress={save}>
           {t("records.save")}
         </Button>
