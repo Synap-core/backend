@@ -118,16 +118,10 @@ vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
 vi.mock("@synap/events", () => ({
-  // The goal's facts are OWED and delivered (durable-events E2, FULL):
-  // `oweAndDispatch` is the door they reach, recorded as the emit was.
-  oweAndDispatch: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-    return null;
-  },
   emitSideEffects: async (p: Record<string, unknown>) => {
     h.emits.push(p);
   },
-  // A slot born with an ask owes its record; this suite reads none.
+  // The goal's facts and a slot's ask are owed; this suite reads none.
   oweEvent: async () => ({ id: "owed" }),
   dispatchOwed: async () => 0,
 }));

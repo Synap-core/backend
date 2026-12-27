@@ -128,7 +128,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
     duplicate: false,
   })),
   dispatchOwed: vi.fn(async () => 0),
-  oweAndDispatch: vi.fn(async () => null),
 }));
 
 // The visibility floor, at ITS module boundary — the door under test must be

@@ -84,7 +84,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => undefined,
   dispatchOwed: async () => 0,
-  oweAndDispatch: async () => null,
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";

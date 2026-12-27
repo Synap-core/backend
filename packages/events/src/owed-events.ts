@@ -216,7 +216,7 @@ export interface OwedEvent {
   held?: true;
 }
 
-/** What a fact is owed on: the caller's transaction (or the pool, post-commit). */
+/** What a fact is owed on: the caller's transaction. */
 export type OweExecutor = Parameters<typeof insertEventOutbox>[0];
 
 /** The type a fact is emitted, logged and catalogued as. */
@@ -419,33 +419,6 @@ export async function oweEvents(
     });
   }
   return out;
-}
-
-/**
- * Owe a fact whose write ALREADY COMMITTED, in its own transaction, then
- * deliver it. INTERIM DEBT, held to an exact ledger
- * (`owe-after-commit-ledger.test.ts`): only the goal writes of
- * `tracks-service.ts`, whose repository does not yet hand its transaction
- * out. The delivery is durable from here on, but a crash between the
- * write's commit and this owe still loses the fact. Every other door owes
- * in its write's transaction (`oweEvent`). Never throws: a failed owe is
- * logged and `null` comes back.
- */
-export async function oweAndDispatch(
-  fact: OwedFact
-): Promise<OwedEvent | null> {
-  let owed: OwedEvent;
-  try {
-    owed = await oweEvent(db, fact);
-  } catch (err) {
-    logger.error(
-      { err, type: owedEventType(fact), subjectId: fact.subjectId },
-      "a committed write's event could not be owed — it is lost"
-    );
-    return null;
-  }
-  await dispatchOwed(owed);
-  return owed;
 }
 
 /** What earlier attempts already did (the row's progress). */

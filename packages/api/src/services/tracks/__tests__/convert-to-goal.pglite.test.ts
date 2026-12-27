@@ -43,6 +43,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   permCalls: [] as Array<Record<string, unknown>>,
+  delivered: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -83,8 +84,17 @@ vi.mock("../../../utils/permission-check.js", () => ({
 }));
 
 vi.mock("@synap/events", () => ({
-  // The goal's facts are OWED and delivered (durable-events E2, FULL).
-  oweAndDispatch: async () => null,
+  // The goal's facts: what is delivered, in the order it is.
+  oweEvent: async (
+    _tx: unknown,
+    f: { subjectType: string; action: string }
+  ) => ({
+    id: `${f.subjectType}.${f.action}`,
+  }),
+  dispatchOwed: async (owed: { id: string }) => {
+    h.delivered.push(owed.id);
+    return 1;
+  },
   emitSideEffects: async () => {},
 }));
 
@@ -281,6 +291,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   h.permCalls.length = 0;
+  h.delivered.length = 0;
 });
 
 describe("convertEntityToGoal — an OKR", () => {
@@ -428,6 +439,8 @@ describe("convertEntityToGoal — an OKR", () => {
       verdict: "met",
       verdictBy: USER,
     });
+    // Its close is never heard of before the goal itself.
+    expect(h.delivered).toEqual(["track.create", "track.update"]);
     expect(res.track.endState).toContain(
       "Key results:\n- Qualified leads: target 40 per month\n- Open rate: target 45%\n- Paying subscribers: target 200"
     );

@@ -127,7 +127,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       },
     }),
     dispatchOwed: async () => 0,
-    oweAndDispatch: async () => null,
     oweEvent: async (...args: Parameters<typeof real.oweEvent>) => {
       if (h.oweFails) throw new Error("the outbox is away");
       return real.oweEvent(...args);

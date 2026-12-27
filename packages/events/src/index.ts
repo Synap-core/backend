@@ -119,7 +119,6 @@ export {
 export {
   oweEvent,
   oweEvents,
-  oweAndDispatch,
   dispatchOwed,
   dispatchDueOwedEvents,
   dispatchFreshOwedEvents,
