@@ -94,6 +94,7 @@ export function reactionWhenWords(r: ReactionDeclaration): string {
     return [
       happens,
       ...(r.when.onlyIf === "named_in_a_room" ? ["and a room names it"] : []),
+      ...(r.when.podActs ? ["(one this pod acts on)"] : []),
       ...(r.when.skipsSync ? ["(unless a sync did it)"] : []),
     ].join(" ");
   }
@@ -215,6 +216,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "gets its closing report written into its document";
     case "recap_session":
       return "gets a recap in its room, with the follow-ups to decide";
+    case "follow_outside_fact":
+      return "marks the work it is about as done, dropped or to check again; if what reported it is not verified, you are asked first";
     case "wake_session_news":
       return "wakes the agents waiting to hear about it";
     case "run_goal_loop":

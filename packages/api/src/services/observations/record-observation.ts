@@ -65,11 +65,11 @@ import {
   actsOnTrust,
   retireAcceptFactProposals,
 } from "./accept-unverified-fact.js";
+import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import {
-  DEV_LOOP_OBSERVATION_QUEUE,
-  sweepSendOptions,
-  type DevLoopObservationJobData,
-} from "@synap/jobs/workers/dev-loop-worker.js";
+  isReactionFact,
+  type ReactionTrigger,
+} from "@synap/jobs/utils/reactions.js";
 
 import { apiKeyService } from "../api-keys.js";
 import {
@@ -99,6 +99,26 @@ const DEV_LOOP_GRADED: ReadonlySet<string> = new Set([
   DEV_LOOP_EVENT_TYPES.ciFinished,
   DEV_LOOP_EVENT_TYPES.deployed,
 ]);
+
+/**
+ * Does the pod itself act on this fact (beyond automations)? Judged once, as it
+ * is recorded, and stamped on the owed row (`OwedEventPayload.podActs`): the
+ * built-in rule that follows outside facts queues a job for these alone. The
+ * facts it acts on, the ones that may meet a fact check, and the ones something
+ * WOULD act on were they not unverified: a person is asked about those.
+ */
+function podActsOn(
+  type: string,
+  data: Record<string, unknown>,
+  trust: ObservationTrust,
+  waitRef: string | null
+): boolean {
+  return (
+    DEV_LOOP_ACTED_ON.has(type) ||
+    (DEV_LOOP_GRADED.has(type) && isPodRecordedFact(data)) ||
+    (!actsOnTrust(trust) && waitRef !== null)
+  );
+}
 
 /**
  * The session a dev-loop fact is about, stamped on its data when the producer
@@ -547,6 +567,7 @@ export async function recordObservation(
   // write is refused here, before anything is claimed or owed, never owed and
   // then parked with its key held.
   const subjectId = eventSubjectIdOf(input, data);
+  const waitRef = holdDevFactOf(input.type, data);
 
   // The posting key's `grant`, read above, is recorded on the row: the sweep
   // it starts runs after the request is gone, and re-enters it (founder F1).
@@ -609,9 +630,12 @@ export async function recordObservation(
         triggerProducerUserId: input.triggerProducerUserId ?? null,
         // The fact's key in the one `until` spelling (a Wait's `until_ref`):
         // a pause or a Wait on `pr:` / `main:` / `job:` wakes on it.
-        waitRef: holdDevFactOf(input.type, data),
+        waitRef,
         // How far the pod trusts it: reactors may require a level.
         trust,
+        ...(podActsOn(input.type, data, trust, waitRef)
+          ? { podActs: true as const }
+          : {}),
         // The fact's key: the trigger hop fingerprints on it, so a supersede
         // or a corroborating copy does not fire an automation again.
         factKey: factKey ?? null,
@@ -685,7 +709,7 @@ export async function recordObservation(
   };
 }
 
-// ── The follow-ups: reactors that hear observations ─────────────────────────
+// ── The follow-ups: the trigger hop, and what the pod itself does ───────────
 
 /**
  * THE UNIFIED TRIGGER HOP of an observation: it fires automations, exactly
@@ -786,59 +810,97 @@ export const observationTriggerReactor: Reactor = {
   },
 };
 
+const REPORTED_WORK_MOVED: ReadonlySet<string> = new Set([
+  "completed",
+  "retired",
+  "claimed",
+  "proposed",
+]);
+
+/** The recorded fact, as the code that follows it reads it. */
+function followedFact(t: ReactionTrigger) {
+  if (!isReactionFact(t)) throw new Error("follow_outside_fact needs a fact");
+  return {
+    eventType: t.type,
+    data: t.data,
+    userId: t.userId,
+    // The governed actor: an AGENT only (never the trigger producer, which
+    // may name a human owner: the sweep would run a person through the agent
+    // floors). An automation's agent owner arrives here as the acting agent.
+    producerAgentUserId: t.agentUserId,
+    eventId: t.transitionId,
+    grant: t.outside?.grant ?? null,
+    factKey: t.outside?.factKey ?? null,
+    subjectType: t.subjectType,
+    workspaceId: t.workspaceId,
+    occurredAt: t.occurredAt,
+  };
+}
+
 /**
- * The pod's OWN consumer of a fact it acts on (the PR sweeper): a job, so a
- * batch of merges is not swept inline. OUTSIDE the trigger budget: it is the
- * pod's own, idempotent, cheap consumer, and a burst (a poller draining after
- * a pause) must not drop a merge silently. It carries the posting key's
- * GRANT, recorded on the row (founder F1): the job re-enters it around the
- * sweep.
+ * The `follow_outside_fact` effect (`builtin:outside-fact-moves-its-work`): the
+ * pod's OWN follow-up of a fact it acts on (`podActsOn`). OUTSIDE the trigger
+ * budget above: a burst (a poller draining after a pause) must not drop a merge
+ * silently.
+ *
+ * Which of the two runs is the engine's choice, never this effect's: a fact
+ * from an unverified source is only ever PROPOSED (`decideDispatch`, decision
+ * bc17d17f). An act: each is safe on a second delivery (a settled outcome is
+ * skipped, a fact files one question), and a failure throws so the job retries.
  */
-export const observationSweepReactor: Reactor = {
-  id: "observation-sweep",
-  observations: true,
-  // The facts it acts on, the ones that may meet a fact check, and the ones a
-  // reaction WOULD act on were they not
-  // unverified: a person is asked about those (`proposeAssertedFact`).
-  match: (payload) =>
-    DEV_LOOP_ACTED_ON.has(payload.observationType ?? "") ||
-    (DEV_LOOP_GRADED.has(payload.observationType ?? "") &&
-      isPodRecordedFact(payload.data)) ||
-    (!actsOnTrust(payload.observationContext?.trust) &&
-      holdDevFactOf(payload.observationType ?? "", payload.data) !== null),
-  async handler(payload, { boss }) {
-    const type = payload.observationType;
-    if (!type || !payload.eventId) return;
-    const producer = payload.observationContext;
-    await boss.send(
-      DEV_LOOP_OBSERVATION_QUEUE,
+export const followOutsideFactReactionEffect: ReactionEffect = {
+  key: "follow_outside_fact",
+  async plan() {
+    return [];
+  },
+  async planFact(fact) {
+    const ref = fact.data.subjectRef;
+    const about = typeof ref === "string" && ref ? ref : "it";
+    return [
       {
-        eventType: type,
-        data: payload.data ?? {},
-        userId: payload.userId,
-        // The governed actor of the sweep: an AGENT only (never the trigger
-        // producer, which may name a human owner — the sweep would then run
-        // a person through the agent floors). An automation's agent owner
-        // arrives here as the acting agent (record-observation-from-automation.ts).
-        producerAgentUserId: producer?.agentUserId ?? null,
-        eventId: payload.eventId,
-        grant: producer?.grant ?? null,
-        // The sweep gates on it: an `asserted` fact files a proposal.
-        trust: producer?.trust ?? null,
-        factKey: producer?.factKey ?? null,
-        subjectType: payload.subjectType,
-        workspaceId: payload.workspaceId ?? null,
-        occurredAt: producer?.occurredAt ?? null,
-      } satisfies DevLoopObservationJobData,
-      sweepSendOptions(payload.eventId)
+        kind: "act",
+        target: { subjectType: "observation", subjectId: fact.subjectId },
+        to: "follow_outside_fact",
+        toCategory: "active",
+        expectedFrom: null,
+        ownerUserId: fact.userId,
+        detail: {},
+        say: {
+          name: about,
+          applied: `Carried what was reported about “${about}” to the work it names.`,
+        },
+      },
+    ];
+  },
+  async apply(_write, ctx) {
+    // Loaded on use: it pulls the session graph, which records facts too.
+    const { runDevLoopObservation } =
+      await import("../dev-loop/run-observation.js");
+    const r = await runDevLoopObservation(followedFact(ctx.transition));
+    const moved =
+      (r.status === "swept" &&
+        r.outcomes.some((o) => REPORTED_WORK_MOVED.has(o.result))) ||
+      (r.status === "rechecked" && r.sessionIds.length > 0);
+    return moved
+      ? { status: "applied", transitionIds: [] }
+      : { status: "unchanged" };
+  },
+  async propose(_write, ctx) {
+    const { askAboutUnverifiedFact } =
+      await import("../dev-loop/run-observation.js");
+    const { proposal } = await askAboutUnverifiedFact(
+      followedFact(ctx.transition)
     );
+    return proposal?.created
+      ? { status: "proposed", proposalId: proposal.id }
+      : { status: "unchanged" };
   },
 };
 
 let registered = false;
 
 /**
- * Register the observation follow-ups. Called by apps/api's side-effect
+ * Register the trigger hop. Called by apps/api's side-effect
  * reactors starter, in EVERY process role (a delivery runs in the process
  * that dispatches it: the request's, or the sweeper's). Idempotent.
  */
@@ -846,5 +908,4 @@ export function registerObservationReactors(): void {
   if (registered) return;
   registered = true;
   registerReactor(observationTriggerReactor);
-  registerReactor(observationSweepReactor);
 }

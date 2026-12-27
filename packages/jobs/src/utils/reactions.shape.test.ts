@@ -34,6 +34,7 @@ import {
   type PlannedWrite,
   type ReactionDeclaration,
 } from "./reactions.js";
+import { HEARS_EVERY_FACT } from "./reactions/built-ins/hears.js";
 import { BUILT_INS_BY_AREA } from "./reactions/built-ins/index.js";
 
 const rule = (
@@ -195,6 +196,31 @@ describe("a fact rule's `where` (equality on top-level data)", () => {
     expect(factReactionMatches(all, { type, origin: "sync" })).toBe(true);
   });
 
+  it("a family hears every outside fact under it, and with `podActs` only the ones their writer marked", () => {
+    const outside = rule("outside", {
+      when: { on: "fact", type: ["dev.*"] },
+    });
+    expect(factReactionMatches(outside, { type: "dev.commit" })).toBe(true);
+    expect(factReactionMatches(outside, { type: "ci.finished" })).toBe(false);
+    // A prefix alone is no family: only a catalogued outside one is.
+    expect(factReactionMatches(outside, { type: "devious.commit" })).toBe(
+      false
+    );
+    const entities = rule("entities", {
+      when: { on: "fact", type: ["entity.*"] },
+    });
+    expect(
+      factReactionMatches(entities, { type: "entity.update.completed" })
+    ).toBe(false);
+    const acted = rule("acted", {
+      when: { on: "fact", type: ["dev.*"], podActs: true },
+    });
+    expect(factReactionMatches(acted, { type: "dev.commit" })).toBe(false);
+    expect(
+      factReactionMatches(acted, { type: "dev.pr_merged", podActs: true })
+    ).toBe(true);
+  });
+
   it("a type whose rule waits (`afterSeconds`) is heard by no other built-in", () => {
     const facts = BUILT_IN_REACTIONS.flatMap((r) =>
       isFactWhen(r.when) ? [{ id: r.id, when: r.when }] : []
@@ -310,6 +336,45 @@ describe("an act may target an access request or a document; a move may not", ()
     });
     expect(out.decided.map((d) => d.reaction.id)).toEqual(["a"]);
     expect(out.skipped.map((s) => s.code)).toEqual(["same_write"]);
+  });
+});
+
+describe("a fact from an unverified source only proposes, whatever the rule says", () => {
+  const act: PlannedWrite = {
+    kind: "act",
+    target: { subjectType: "observation", subjectId: "o1" },
+    to: "follow",
+    toCategory: "active",
+    expectedFrom: null,
+    ownerUserId: "u1",
+    detail: {},
+    say: { name: "o1", applied: "Done." },
+  };
+  const closing: PlannedWrite = {
+    ...act,
+    kind: "move",
+    target: { subjectType: "entity", subjectId: "e1" },
+    to: "shipped",
+    toCategory: "done",
+  };
+  // The most permissive rule there is: always on, exempt, terminal applied.
+  const permissive = rule("permissive", {
+    ...HEARS_EVERY_FACT,
+    chains: true,
+    terminal: "apply",
+    terminalWhy: "test",
+    alwaysOn: { why: "test" },
+  });
+  const modes = (unverified?: true) =>
+    decideReactionWrites({
+      source: { transitionId: "t-1", ...(unverified ? { unverified } : {}) },
+      planned: [{ reaction: permissive, writes: [act, closing] }],
+      causedBy: null,
+    }).decided.map((d) => d.mode);
+
+  it("an act and a move are both proposed; the same rule applies them on a trusted fact", () => {
+    expect(modes(true)).toEqual(["propose", "propose"]);
+    expect(modes()).toEqual(["apply", "apply"]);
   });
 });
 

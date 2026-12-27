@@ -495,10 +495,7 @@ export { registerEntityMediaCopyReactor } from "./services/media-copy/media-copy
 // An automation's `record_observation` step reaches the ONE observation writer
 // through this (the jobs `observation-door` slot, filled at boot).
 export { recordObservationFromAutomation } from "./services/observations/record-observation-from-automation.js";
-// Dev loop (plan v5 T2): the observation door enqueues a fact the pod acts on;
-// this runner fills the jobs IoC slot (the merge sweeper). `recordPodDeployed`
-// is the pod's own `dev.deployed`, read at boot after a successful update.
-export { runDevLoopObservation } from "./services/dev-loop/run-observation.js";
+// The pod's own `dev.deployed`, read at boot after a successful update.
 export { recordPodDeployed } from "./services/dev-loop/pod-deployed.js";
 // The session outcome doors an automation's GRANTED outcome verb reaches
 // (complete_outcome / post_evidence / reevaluate_criterion), via the jobs slot.
@@ -604,8 +601,8 @@ export { recheckGoal } from "./services/tracks/goal-recheck.js";
 // Same close event, different news: the session ENDED with required criteria
 // still unmet: the words of the built-in rule's notice (R5d).
 export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";
-// An observation's follow-ups (plan c9b5b7ac D5a): its automation trigger and
-// the pod's own sweep, run from its owed delivery (record-observation.ts).
+// An observation's automation trigger (plan c9b5b7ac D5a), run from its owed
+// delivery (record-observation.ts).
 export { registerObservationReactors } from "./services/observations/record-observation.js";
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.

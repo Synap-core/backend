@@ -474,8 +474,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // owed `access_request.decided`) lifts it.
       api.registerAccessBlockReactor();
       // An observation (`dev.*`, `ci.*`) owed by its door: its automation
-      // trigger (rate-limited) and the pod's own sweep of what it acts on.
-      // Only reactors that opt in hear an observation (plan c9b5b7ac D5a).
+      // trigger (rate-limited). Only reactors that opt in hear an observation
+      // (plan c9b5b7ac D5a); the rules engine is one.
       api.registerObservationReactors();
       // A stored code-host delivery (`inbound_deliveries`, source
       // `github-app`) is acted on from its row by this handler, in the door's
@@ -820,8 +820,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/inbound-attachment-worker.js");
         const { registerEntityMediaCopyRunner } =
           await import("@synap/jobs/workers/entity-media-copy-worker.js");
-        const { registerDevLoopRunner } =
-          await import("@synap/jobs/workers/dev-loop-worker.js");
         const { registerObservationDoor } =
           await import("@synap/jobs/utils/observation-door.js");
         const { registerEventSyncRunner } =
@@ -1086,10 +1084,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // Entity media copy: the reactor enqueues after an entity write;
         // the api-side runner fetches + stores + records systemData.media.
         registerEntityMediaCopyRunner((input) => api.runEntityMediaCopy(input));
-        // Dev loop (plan v5 T2): the observation door enqueues a fact the
-        // pod acts on (`dev.pr_merged`); the api-side runner moves the
-        // sessions it is about (the merge sweeper).
-        registerDevLoopRunner((input) => api.runDevLoopObservation(input));
         // ONE observation writer: an automation's `record_observation`
         // step records an outside fact (a GitHub webhook read into
         // `dev.pr_merged`) through the observation door's own checks.

@@ -24,6 +24,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const WS = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
 const appended: any[] = [];
+/** Every fact owed: what a rule's job reads the fact from. */
+const owed: any[] = [];
 const sends: Array<[string, any]> = [];
 /** The owner's `users` row the door reads (its `userType`). */
 /** The observation keys table: key → event id (null = claimed, in flight). */
@@ -60,6 +62,13 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     ...outbox,
+    insertEventOutbox: async (
+      tx: unknown,
+      rows: Parameters<typeof outbox.insertEventOutbox>[1]
+    ) => {
+      owed.push(...rows);
+      return outbox.insertEventOutbox(tx, rows);
+    },
     db: {
       transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
         if (oweError) {
@@ -110,7 +119,10 @@ const { registerObservationReactors } = await import("./record-observation.js");
 const { registerHoldResumeReactor } =
   await import("@synap/jobs/workers/hold-resume.js");
 const { registerWaitsReactor } = await import("@synap/jobs/workers/waits.js");
+const { registerReactionsReactor } =
+  await import("@synap/jobs/workers/reactions.js");
 registerObservationReactors();
+registerReactionsReactor();
 registerHoldResumeReactor();
 registerWaitsReactor();
 
@@ -140,6 +152,7 @@ const record = (over: Record<string, unknown> = {}) =>
 
 beforeEach(() => {
   appended.length = 0;
+  owed.length = 0;
   sends.length = 0;
   factKeys.clear();
   oweError = null;
@@ -204,15 +217,19 @@ describe("record_observation — recorded through the one writer", () => {
   });
 });
 
-describe("record_observation — who the dev-loop sweep runs as", () => {
-  const sweepJob = () => sends.find(([q]) => q === "dev-loop-observation");
+describe("record_observation — who the follow-up runs as", () => {
+  /** The rule's job, and the owed row it re-reads the fact from. */
+  const followed = () => {
+    const job = sends.find(([q]) => q === "reactions");
+    return owed.find((r) => r.id === job?.[1].eventId);
+  };
 
   it("a human owner: the sweep runs as the person, no agent named", async () => {
     await record();
-    expect(sweepJob(), "no dev-loop sweep enqueued").toBeDefined();
-    expect(sweepJob()![1]).toMatchObject({
+    expect(followed(), "no job for the rule").toBeDefined();
+    expect(followed()).toMatchObject({
       userId: "owner-1",
-      producerAgentUserId: null,
+      payload: { agentUserId: null },
     });
   });
 
@@ -225,21 +242,25 @@ describe("record_observation — who the dev-loop sweep runs as", () => {
     expect(appended[0].agentUserId).toBe("agent-1");
     const hop = sends.find(([q]) => q === "automation-trigger-match");
     expect(hop![1].producerAgentUserId).toBe("agent-1");
-    expect(sweepJob()![1]).toMatchObject({
+    expect(followed()).toMatchObject({
       userId: "owner-1",
-      producerAgentUserId: "agent-1",
+      payload: { agentUserId: "agent-1" },
     });
   });
 });
 
 describe("record_observation — how far the pod trusts the fact", () => {
-  const sweepJob = () => sends.find(([q]) => q === "dev-loop-observation");
+  /** The rule's job, and the owed row it re-reads the fact from. */
+  const followed = () => {
+    const job = sends.find(([q]) => q === "reactions");
+    return owed.find((r) => r.id === job?.[1].eventId);
+  };
   const hop = () => sends.find(([q]) => q === "automation-trigger-match");
 
-  it("a person's own automation: asserted, on the row, the sweep job and the trigger hop", async () => {
+  it("a person's own automation: asserted, on the row, the owed fact and the trigger hop", async () => {
     await record();
     expect(appended[0].data.trust).toBe("asserted");
-    expect(sweepJob()![1]).toMatchObject({ trust: "asserted" });
+    expect(followed()).toMatchObject({ payload: { trust: "asserted" } });
     // Top level, beside `data`, never inside it (the fingerprint).
     expect(hop()![1]).toMatchObject({ trust: "asserted" });
     expect(hop()![1].data).not.toHaveProperty("trust");
@@ -250,7 +271,7 @@ describe("record_observation — how far the pod trusts the fact", () => {
       automationContext: { ...chain, actorAgentUserId: "agent-1" },
     });
     expect(appended[0].data.trust).toBe("keyed");
-    expect(sweepJob()![1]).toMatchObject({ trust: "keyed" });
+    expect(followed()).toMatchObject({ payload: { trust: "keyed" } });
     expect(hop()![1]).toMatchObject({ trust: "keyed" });
   });
 
@@ -261,7 +282,7 @@ describe("record_observation — how far the pod trusts the fact", () => {
     });
     expect(appended[0].data.trust).toBe("asserted");
     expect(appended[0].agentUserId).toBe("agent-1");
-    expect(sweepJob()![1]).toMatchObject({ trust: "asserted" });
+    expect(followed()).toMatchObject({ payload: { trust: "asserted" } });
   });
 });
 

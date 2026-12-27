@@ -44,11 +44,13 @@ import {
   eventOutbox,
   events,
   lifecycleTransitionOutbox,
+  observationTrustClass,
   proposals,
   recordReactionOutcomes,
   type ReactionLogEntry,
 } from "@synap/database";
 import { getBoss, registerReactor, type Reactor } from "@synap/events";
+import { isObservationFactType } from "@synap/events/event-types";
 import { createLogger } from "@synap-core/core";
 import {
   isReactionCause,
@@ -223,6 +225,20 @@ async function readFact(eventId: string): Promise<ReactionFact | null> {
     occurredAt: new Date(row.timestamp).toISOString(),
     ...(owed.cause ? { cause: owed.cause } : {}),
     ...(owed.payload.origin ? { origin: owed.payload.origin } : {}),
+    // How far the pod trusts it is the outbox row's word, never the data's: an
+    // unverified fact's rules only propose (`decideDispatch`).
+    ...(observationTrustClass(owed.payload.trust) === "asserted"
+      ? { unverified: true as const }
+      : {}),
+    ...(owed.payload.podActs ? { podActs: true as const } : {}),
+    ...(isObservationFactType(owed.type)
+      ? {
+          outside: {
+            grant: owed.payload.grant ?? null,
+            factKey: owed.payload.factKey ?? null,
+          },
+        }
+      : {}),
     // The owed data over the row's: a door that logged the fact's row itself
     // may spell its keys another way, and the queue gate read the owed ones.
     data: {
@@ -389,6 +405,7 @@ export async function handleReactions(
     log.push(logEntry(t, s, "skipped", s.code, s.reason, s.detail));
   }
 
+  const unverified = isReactionFact(t) && t.unverified === true;
   let failure: unknown = null;
   for (const d of decided) {
     try {
@@ -415,7 +432,7 @@ export async function handleReactions(
               d,
               "proposed",
               "proposed",
-              reactionReason("proposed", d.write.say.name),
+              reactionReason("proposed", d.write.say.name, { unverified }),
               `-> ${d.write.to} (${d.write.toCategory})`,
               out.proposalId
             )
@@ -444,7 +461,7 @@ export async function handleReactions(
               d,
               "skipped",
               out.status,
-              reactionReason(out.status, d.write.say.name),
+              reactionReason(out.status, d.write.say.name, { unverified }),
               out.status === "needs_proposal"
                 ? `-> ${d.write.to} (${d.write.toCategory}); effect ${d.reaction.do.effect} has no propose`
                 : `effect ${d.reaction.do.effect} not registered`
@@ -521,10 +538,16 @@ const factOf = (payload: {
   subjectType: string;
   action: string;
   origin?: "sync" | "merge";
+  observationType?: string;
+  observationContext?: { podActs?: true };
   data?: Record<string, unknown>;
 }) => ({
-  type: `${payload.subjectType}.${payload.action}.completed`,
+  // An outside fact names its own type (`SideEffectPayload.observationType`).
+  type:
+    payload.observationType ??
+    `${payload.subjectType}.${payload.action}.completed`,
   origin: payload.origin,
+  podActs: payload.observationContext?.podActs,
   data: payload.data,
 });
 
@@ -544,7 +567,7 @@ const ONLY_IF: Record<
  * or one that holds? A failed read throws: the fact stays owed and is retried.
  */
 async function someRuleHasWork(
-  payload: { subjectType: string; subjectId: string; action: string },
+  payload: Parameters<typeof factOf>[0] & { subjectId: string },
   whens: readonly ReactionFactWhen[]
 ): Promise<boolean> {
   if (someDeclaredRuleHearsFact(factOf(payload).type)) return true;
@@ -562,15 +585,13 @@ async function someRuleHasWork(
  * never one (its own path above); a fact in shadow never reaches this
  * reactor, by either emit.
  */
-function isHeardFact(payload: {
-  subjectType: string;
-  action: string;
-  durable?: boolean;
-  owedDelivery?: "full" | "shadow" | "signal" | "log";
-  eventId?: string | null;
-  origin?: "sync" | "merge";
-  data?: Record<string, unknown>;
-}): boolean {
+function isHeardFact(
+  payload: Parameters<typeof factOf>[0] & {
+    durable?: boolean;
+    owedDelivery?: "full" | "shadow" | "signal" | "log";
+    eventId?: string | null;
+  }
+): boolean {
   return (
     payload.action !== "transition" &&
     payload.durable === true &&
@@ -587,6 +608,9 @@ function isHeardFact(payload: {
  */
 export const reactionsReactor: Reactor = {
   id: "reactions",
+  // Outside facts too: a rule names their family, and an unverified one only
+  // proposes (`decideDispatch`).
+  observations: true,
   match: (payload) =>
     (payload.action === "transition" && someRuleListens(payload)) ||
     isHeardFact(payload),

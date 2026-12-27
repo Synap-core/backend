@@ -62,8 +62,6 @@ const PLUMBING: Record<string, string> = {
 /** What is a rule and is not declared yet. Only shrinks. */
 const DEBT: Record<string, string> = {
   "decision-ask": "a proposed decision asks its person: converted last",
-  "observation-sweep":
-    "a merge or a build moves the work it is about: the rules engine does not hear outside facts yet",
 };
 
 /** `const <name>: Reactor = { id: "<id>"`, over the whole source. */

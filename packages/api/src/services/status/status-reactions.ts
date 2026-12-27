@@ -103,6 +103,8 @@ const EFFECT_TARGET: Record<
   grade_ended_run: null,
   write_closing_report: null,
   recap_session: null,
+  // Work moves through its own door; the fact has no status.
+  follow_outside_fact: null,
   wake_session_news: null,
   run_goal_loop: null,
   // A goal's checks counted again: a grade, no status.

@@ -158,6 +158,11 @@ describe("the built-in rules", () => {
         57,
       ],
       [
+        "builtin:outside-fact-moves-its-work",
+        "What is reported from outside moves the work it is about",
+        58,
+      ],
+      [
         REPEAT_NEXT_REACTION_ID,
         "A repeating item that is closed makes its next one",
         60,
@@ -417,7 +422,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, a run that could not start, slots, sessions and their steps, things, edits, links, a reviewed import and a goal's update only", () => {
+  it("the built-ins listen to proposals, runs, outside facts, a run that could not start, slots, sessions and their steps, things, edits, links, a reviewed import and a goal's update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -427,6 +432,7 @@ describe("the built-in rules", () => {
       "entity",
       "fact:access_request.decided.completed",
       "fact:automation_run.subject_refused.completed",
+      "fact:dev.*,ci.*",
       "fact:entity.update.completed,document.update.completed",
       "fact:focus_session.closed.completed",
       "fact:focus_session.needs_you_raised.completed",
@@ -548,6 +554,7 @@ describe("the one list", () => {
       "builtin:run-without-its-subject-told",
       "builtin:approved-change-is-counted",
       "builtin:ended-event-gets-its-recap",
+      "builtin:outside-fact-moves-its-work",
       REPEAT_NEXT_REACTION_ID,
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
@@ -624,6 +631,7 @@ describe("the one list", () => {
       "builtin:answer-rechecks-what-it-named",
       "builtin:ended-goal-tells-waiting",
       "builtin:ended-event-gets-its-recap",
+      "builtin:outside-fact-moves-its-work",
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
       "builtin:edited-thing-told-in-its-rooms",
@@ -889,6 +897,7 @@ describe("the guards", () => {
     "builtin:ended-goal-tells-waiting",
     "builtin:pod-wide-proposal-told",
     "builtin:ended-event-gets-its-recap",
+    "builtin:outside-fact-moves-its-work",
     "builtin:approved-import-keeps-syncing",
     "builtin:reviewed-import-is-summed-up",
     "builtin:linked-meeting-notes-last-spoke",
@@ -941,6 +950,7 @@ describe("the guards", () => {
       "builtin:ended-goal-tells-waiting",
       "builtin:run-without-its-subject-told",
       "builtin:ended-event-gets-its-recap",
+      "builtin:outside-fact-moves-its-work",
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
       "builtin:edited-thing-told-in-its-rooms",
@@ -1311,6 +1321,9 @@ describe("R4: a durable fact as a trigger", () => {
     );
     // Not in the catalog at all.
     expect(isReactableFactType("made.up.completed")).toBe(false);
+    // An outside fact, by its catalogued family.
+    expect(isReactableFactType("dev.commit")).toBe(true);
+    expect(isReactableFactType("devious.commit")).toBe(false);
   });
 
   it("a fact rule matches its types only, and never a move", () => {
