@@ -84,6 +84,7 @@ import { applyGraphDispositions } from "../routers/proposals/graph-dispositions.
 import {
   DRAWN_FROM_NOTE_RELATION,
   EXCERPT_INSTRUCTION,
+  namedRecordLinks,
 } from "../import/extracted-records.js";
 import {
   deepStructureImportItems,
@@ -350,6 +351,9 @@ function fileOfFoldedRecord(
  * `rereadNotes` (note ref → file) are a re-run's notes the AI read: their
  * earlier records are read even when nothing is left to settle, and those no
  * row links are returned (`noLongerDrawn`).
+ * Last, with every record settled, a record whose passage names another
+ * record of the run `mentions` it (`namedRecordLinks`, round 32), counted as
+ * `mentionsByRule`.
  */
 async function settleAgainstMatchedRecords(
   userId: string,
@@ -374,6 +378,8 @@ async function settleAgainstMatchedRecords(
     /** Titles of the records folded into their note, not made. */
     drawnBeforeFolded?: string[];
     existingEdgesSkipped?: number;
+    /** Links a record's passage made to another record it names (`namedRecordLinks`). */
+    mentionsByRule?: number;
   };
   /** Set only when rows were folded. */
   identities?: ImportIdentitiesSummary;
@@ -409,11 +415,13 @@ async function settleAgainstMatchedRecords(
   ];
   if (entityIds.length === 0) {
     const rows = oneRowEach(mentionExisting(operations));
+    const linked = oneLinkPerPair(rows.operations).operations;
+    const named = namedRecordLinks(linked);
     return {
       ...rows,
-      operations: oneLinkPerPair(rows.operations).operations,
+      operations: [...linked, ...named],
       mergedRows,
-      stats: {},
+      stats: named.length > 0 ? { mentionsByRule: named.length } : {},
     };
   }
   const pod = await readMatchedRecordEdges({ userId, entityIds });
@@ -458,9 +466,10 @@ async function settleAgainstMatchedRecords(
   const links = oneLinkPerPair(rows.operations, pod.edges);
   const existingEdgesSkipped =
     settled.existingEdgesSkipped + links.existingEdgesSkipped;
+  const named = namedRecordLinks(links.operations, pod.edges);
   return {
     ...rows,
-    operations: links.operations,
+    operations: [...links.operations, ...named],
     mergedRows,
     noLongerDrawn: recordsNoLongerDrawn(settled.operations, pod, reread),
     stats: {
@@ -469,6 +478,7 @@ async function settleAgainstMatchedRecords(
         ? { drawnBeforeFolded: [...settled.folded.values()] }
         : {}),
       ...(existingEdgesSkipped > 0 ? { existingEdgesSkipped } : {}),
+      ...(named.length > 0 ? { mentionsByRule: named.length } : {}),
     },
   };
 }
