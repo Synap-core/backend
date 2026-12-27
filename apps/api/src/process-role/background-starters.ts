@@ -449,9 +449,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // (A lane closed done meets its parent's output on a built-in rule
       // now, `builtin:lane-delivers-to-parent`, its effect registered with
       // the reactions' effects below: R5b.)
-      // Same seam, entity writes: a `proposed` decision opens ONE owed ask
-      // slot for the person; a decision resolved elsewhere retires it.
-      api.registerDecisionAskReactor();
       // (A blocked run's question, and the answers to "Choose an agent",
       // "Nobody started this run", the self-healing card and the pod-care
       // card, go through the question kinds on built-in rules now, their

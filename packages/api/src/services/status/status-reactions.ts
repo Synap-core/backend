@@ -81,6 +81,8 @@ const EFFECT_TARGET: Record<
   tell_other_rooms: null,
   // R5c's acts: a question asked, an answer routed. Neither moves a status.
   ask: null,
+  // A question about a decision; the decision's own status is yours to move.
+  ask_decision: null,
   route_answer: null,
   // S4's act: the merged asks' own doors move them.
   settle_merged_asks: null,
@@ -128,7 +130,11 @@ export function ruleFiresOn(
   // A durable fact (R4) fires on what its type is about
   // (`<subjectType>.<action>.completed`).
   if (isFactWhen(r.when)) {
-    return r.when.type.some((t) => t.split(".")[0] === SUBJECT_TYPE[s.type]);
+    const ofKinds = r.when.where?.profileSlug;
+    return (
+      r.when.type.some((t) => t.split(".")[0] === SUBJECT_TYPE[s.type]) &&
+      (!ofKinds || (!!s.profileSlug && ofKinds.includes(s.profileSlug)))
+    );
   }
   const w = r.when;
   if (w.subjectType !== "*" && w.subjectType !== SUBJECT_TYPE[s.type]) {

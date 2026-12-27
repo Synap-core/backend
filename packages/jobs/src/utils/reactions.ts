@@ -362,6 +362,11 @@ export type ReactionDo =
    */
   | { effect: "ask"; question: string }
   /**
+   * A decision an agent proposed asks its person once, over its alternatives; a
+   * decided one stops asking (api `ask-decision-effect.ts`). An act.
+   */
+  | { effect: "ask_decision" }
+  /**
    * The person answered a question (a `slot_answered` fact): the answer
    * goes to the code of its question KIND (`routeAnswer`), which acts on it
    * through its own doors. One router for every kind; a slot no kind

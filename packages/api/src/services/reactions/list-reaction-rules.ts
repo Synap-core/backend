@@ -91,8 +91,14 @@ export function reactionWhenWords(r: ReactionDeclaration): string {
     const happens = r.when.type
       .map((t) => `"${readableEventType(t)}" happens`)
       .join(" or ");
+    const kinds = r.when.where?.profileSlug;
     return [
       happens,
+      ...(kinds
+        ? [
+            `to ${article(kinds.join(" or ").replace(/[-_]/g, " ")).toLowerCase()}`,
+          ]
+        : []),
       ...(r.when.onlyIf === "named_in_a_room" ? ["and a room names it"] : []),
       ...(r.when.podActs ? ["(one this pod acts on)"] : []),
       ...(r.when.skipsSync ? ["(unless a sync did it)"] : []),
@@ -188,6 +194,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "is noted in the other rooms that name it";
     case "ask":
       return "is asked about: you decide what happens next";
+    case "ask_decision":
+      return "asks you to choose once, and stops asking when it is decided";
     case "route_answer":
       return "hands your answer to what asked the question, which acts on it";
     case "settle_merged_asks":

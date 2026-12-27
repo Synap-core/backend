@@ -1,7 +1,7 @@
 /**
  * W3 of the decision mesh — a `proposed` decision becomes ONE owed ask, driven
- * through the REAL reactor (its `match` + `handler`, as `emitSideEffects`
- * runs it) against PGlite, and answered through the REAL answer door.
+ * through the REAL `convergeDecisionAsk` (what the two built-in rules' effect
+ * runs) and the rules' REAL matchers against PGlite, and answered through the REAL answer door.
  * Stubbed: session creation (inserts the row it would — its own suites own
  * the rest), the needs-you push, the event append, and the decision entity
  * door (CAPTURED — the update an answer makes is asserted).
@@ -140,7 +140,15 @@ import {
 } from "@synap/database";
 import { readFileSync } from "node:fs";
 import { citedAnswerProperties } from "../cited-answer.js";
-import { decisionAskReactor } from "../decision-ask-reactor.js";
+import {
+  BUILT_IN_REACTIONS,
+  factReactionMatches,
+  reactionMatches,
+  type ReactionFact,
+  type ReactionTrigger,
+} from "@synap/jobs/utils/reactions.js";
+import { reactionsReactor } from "@synap/jobs/workers/reactions.js";
+import { convergeDecisionAsk } from "../decision-ask-reactor.js";
 import { retireUnaskedDecisionAsks } from "../retire-unasked-decision-asks.js";
 import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
 
@@ -210,22 +218,41 @@ async function session(): Promise<string> {
   );
   return id;
 }
+const RULES = BUILT_IN_REACTIONS.filter((r) => r.do.effect === "ask_decision");
+/** Does a rule hear this owed write, or this status move? */
+const heardAsWrite = (f: ReactionFact) =>
+  RULES.some((r) => factReactionMatches(r, f));
+const heardAsMove = (t: ReactionTrigger) =>
+  RULES.some((r) => reactionMatches(r, t as never));
+/** An entity write as its door owes it. */
+const fact = (
+  id: string,
+  action: "create" | "update",
+  data: Record<string, unknown> = {},
+  over: Partial<ReactionFact> = {}
+): ReactionFact => ({
+  kind: "fact",
+  transitionId: randomUUID(),
+  type: `entity.${action}.completed`,
+  subjectType: "entity",
+  subjectId: id,
+  userId: OWNER,
+  workspaceId: null,
+  sessionId: null,
+  agentUserId: null,
+  occurredAt: new Date().toISOString(),
+  data: { profileSlug: "decision", ...data },
+  ...over,
+});
 const fire = (
   id: string,
   action: "create" | "update",
   sessionId?: string,
   data: Record<string, unknown> = {}
 ) => {
-  const payload = {
-    subjectType: "entity",
-    action,
-    subjectId: id,
-    userId: OWNER,
-    data: { profileSlug: "decision", ...data },
-    ...(sessionId ? { sessionId } : {}),
-  };
-  expect(decisionAskReactor.match!(payload)).toBe(true);
-  return decisionAskReactor.handler(payload, { boss: {} as never });
+  const f = fact(id, action, data, { sessionId: sessionId ?? null });
+  expect(heardAsWrite(f)).toBe(true);
+  return convergeDecisionAsk(f);
 };
 const slotsCarrying = async (decisionId: string) =>
   (
@@ -570,56 +597,57 @@ describe("a proposed decision asks the person (W3)", () => {
   });
 
   // W7: a decision's status MOVE arrives on the status door's transition;
-  // the update the door still dual-emits for it is not seen a second time.
+  // the update the door still sends beside it is not seen a second time.
   const move = (
     id: string,
     from: string,
     to: string,
     role: string | null = null
-  ) => ({
-    subjectType: "entity",
-    action: "transition",
-    subjectId: id,
-    userId: OWNER,
-    data: {
+  ) =>
+    ({
       transitionId: `t-${id}-${to}`,
+      subjectType: "entity",
+      subjectId: id,
       entityId: id,
+      userId: OWNER,
+      sessionId: null,
       profileSlug: "decision",
       role,
-      lifecycleProfile: role ?? "decision",
       property: "decisionStatus",
       from,
       to,
-    },
-  });
-  const dualUpdate = (id: string, from: string, to: string) => ({
-    subjectType: "entity",
-    action: "update",
-    subjectId: id,
-    userId: OWNER,
-    data: {
-      profileSlug: "decision",
-      transitionId: `t-${id}-${to}`,
-      changedKeys: ["decisionStatus"],
-      "changed.decisionStatus": true,
-      "previous.decisionStatus": from,
-      decisionStatus: to,
-    },
-  });
+      category: "open",
+    }) as unknown as ReactionTrigger;
 
-  it("a MOVE into proposed asks on its transition; the move's dual-emitted update is not matched", async () => {
+  it("a MOVE into proposed asks on its transition; the update sent beside it reaches no rule", async () => {
     const sid = await session();
     const id = await decision({ decisionStatus: "accepted" });
     await setProps(id, {
       decisionStatus: "proposed",
       decisionOptions: OPTIONS,
     });
-    const tr = { ...move(id, "accepted", "proposed"), sessionId: sid };
-    expect(decisionAskReactor.match!(tr)).toBe(true);
-    await decisionAskReactor.handler(tr, { boss: {} as never });
+    const tr = {
+      ...move(id, "accepted", "proposed"),
+      sessionId: sid,
+    } as ReactionTrigger;
+    expect(heardAsMove(tr)).toBe(true);
+    await convergeDecisionAsk(tr);
     expect(await slotsCarrying(id)).toHaveLength(1);
     expect(
-      decisionAskReactor.match!(dualUpdate(id, "accepted", "proposed"))
+      reactionsReactor.match!({
+        subjectType: "entity",
+        action: "update",
+        subjectId: id,
+        userId: OWNER,
+        data: {
+          profileSlug: "decision",
+          transitionId: `t-${id}-proposed`,
+          changedKeys: ["decisionStatus"],
+          "changed.decisionStatus": true,
+          "previous.decisionStatus": "accepted",
+          decisionStatus: "proposed",
+        },
+      })
     ).toBe(false);
   });
 
@@ -629,27 +657,24 @@ describe("a proposed decision asks the person (W3)", () => {
     await fire(id, "create", sid);
     await setProps(id, { decisionStatus: "rejected" });
     const tr = move(id, "proposed", "rejected");
-    expect(decisionAskReactor.match!(tr)).toBe(true);
-    await decisionAskReactor.handler(tr, { boss: {} as never });
+    expect(heardAsMove(tr)).toBe(true);
+    await convergeDecisionAsk(tr);
     const [slot] = await slotsCarrying(id);
     expect(slot).toMatchObject({ retiredReason: "decision_resolved" });
   });
 
   it("a ROLE's move on a decision entity is not the decision's own move", () => {
-    const id = randomUUID();
-    expect(decisionAskReactor.match!(move(id, "a", "b", "client"))).toBe(false);
+    expect(heardAsMove(move(randomUUID(), "a", "b", "client"))).toBe(false);
   });
 
-  it("a non-decision entity is ignored by match", () => {
-    expect(
-      decisionAskReactor.match!({
-        subjectType: "entity",
-        action: "create",
-        subjectId: "x",
-        userId: OWNER,
-        data: { profileSlug: "task" },
-      })
-    ).toBe(false);
+  it("another kind's write is heard by neither rule, nor one whose door left the kind off", () => {
+    const id = randomUUID();
+    expect(heardAsWrite(fact(id, "create", { profileSlug: "task" }))).toBe(
+      false
+    );
+    expect(heardAsWrite(fact(id, "create", { profileSlug: undefined }))).toBe(
+      false
+    );
   });
 
   it("the session it opens has the decision as its SUBJECT (its work type)", async () => {
@@ -976,18 +1001,17 @@ describe("a proposed decision asks the person (W3)", () => {
         },
         null
       );
-      const payload = (id: string, eventId: string) => ({
-        subjectType: "entity",
-        action: "update",
-        subjectId: id,
-        userId: OWNER,
-        eventId,
-        data: { profileSlug: "decision", "changed.defaultOption": true },
-      });
-      await decisionAskReactor.handler(
-        payload(mine, await auditRow(mine, null)) as never,
-        { boss: {} as never }
-      );
+      const setBy = (id: string, eventId: string) =>
+        convergeDecisionAsk(
+          fact(
+            id,
+            "update",
+            { "changed.defaultOption": true },
+            { transitionId: eventId }
+          )
+        );
+      const byMe = await auditRow(mine, null);
+      await setBy(mine, byMe);
       expect(await stampOf(mine)).toMatchObject({
         option: "seat",
         kind: "person",
@@ -1001,11 +1025,23 @@ describe("a proposed decision asks the person (W3)", () => {
         },
         null
       );
-      await decisionAskReactor.handler(
-        payload(theirs, await auditRow(theirs, AGENT)) as never,
-        { boss: {} as never }
-      );
+      await setBy(theirs, await auditRow(theirs, AGENT));
       expect(await stampOf(theirs)).toMatchObject({ kind: "agent" });
+
+      // The agent changes the person's default after them, then the person's
+      // own job runs again, late: they are not made the author of its choice.
+      await q(
+        `update events set timestamp = now() - interval '1 minute' where id = $1`,
+        [byMe]
+      );
+      await q(
+        `update entities set system_data = jsonb_set(system_data, '{defaultOptionBy,at}', to_jsonb((now() - interval '1 minute')::text)) where id = $1`,
+        [mine]
+      );
+      await setBy(mine, await auditRow(mine, AGENT));
+      expect(await stampOf(mine)).toMatchObject({ kind: "agent" });
+      await setBy(mine, byMe);
+      expect(await stampOf(mine)).toMatchObject({ kind: "agent" });
     });
 
     it("CONTROL: an edit that did not touch defaultOption stamps nothing (rules out 'the last writer of anything owns the default')", async () => {
@@ -1017,16 +1053,13 @@ describe("a proposed decision asks the person (W3)", () => {
         },
         null
       );
-      await decisionAskReactor.handler(
-        {
-          subjectType: "entity",
-          action: "update",
-          subjectId: id,
-          userId: OWNER,
-          eventId: await auditRow(id, null),
-          data: { profileSlug: "decision", "changed.title": true },
-        } as never,
-        { boss: {} as never }
+      await convergeDecisionAsk(
+        fact(
+          id,
+          "update",
+          { "changed.title": true },
+          { transitionId: await auditRow(id, null) }
+        )
       );
       expect(await stampOf(id)).toBeUndefined();
     });

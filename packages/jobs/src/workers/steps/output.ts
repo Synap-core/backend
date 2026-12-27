@@ -267,6 +267,8 @@ export async function writeEntityFieldsGoverned(p: {
         userId: ownerId,
         workspaceId,
         data: {
+          // The kind: what a rule about one kind of thing filters on.
+          ...(targetEntity?.type ? { profileSlug: targetEntity.type } : {}),
           updatedProperties: Object.keys(properties),
           ...(title !== undefined ? { titleChanged: true } : {}),
         },

@@ -19,7 +19,9 @@
  *  - import: a reviewed import is summed up in the person's chat, once, a few
  *    seconds after;
  *  - rooms: an edit is noted once in each OTHER room that names the thing or
- *    the document; one no room names, or a sync's, queues no job.
+ *    the document; one no room names, or a sync's, queues no job;
+ *  - decision: one an agent proposes asks its person once, and stops asking
+ *    once decided; another kind's write queues no job.
  *
  * pg-boss is faked (the sends are collected and run here; a second send under
  * one job id answers null, as its own does). NOT covered here:
@@ -816,6 +818,72 @@ describe("converted reactors: one outcome, however often delivered", () => {
     await handleReactions({ transitionId });
     expect(await noted(rooms.a)).toHaveLength(2);
     expect(await noted(rooms.here)).toEqual([]);
+  });
+
+  it("decision: one an agent proposes asks its person once, and stops asking once decided", async () => {
+    const home = await session("Pricing work");
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties, system_data, created_by_kind, agent_user_id, created_at, updated_at)
+       values ($1, $2, 'decision', 'Pricing model', $3::jsonb, '{}'::jsonb, 'ai_agent', $4, now(), now())`,
+      [
+        id,
+        OWNER,
+        JSON.stringify({
+          decisionStatus: "proposed",
+          sourceSessionId: home,
+          decisionOptions: [
+            { label: "Per seat", value: "seat" },
+            { label: "Usage based", value: "usage" },
+          ],
+        }),
+        AGENT,
+      ]
+    );
+    /** The create door owes this; the job it queued, if any. */
+    const created = async (profileSlug: string) => {
+      const owed = await db.transaction((tx) =>
+        oweEvent(tx, {
+          subjectType: "entity",
+          action: "create",
+          subjectId: id,
+          userId: OWNER,
+          data: { profileSlug },
+          delivery: "full",
+        })
+      );
+      await dispatchOwed(owed);
+      return jobs.find((j) => j.eventId === owed.id);
+    };
+    const asks = async () =>
+      (
+        await q<{ slots: Array<Record<string, unknown>> }>(
+          `select expected_outputs as slots from focus_sessions where id = $1`,
+          [home]
+        )
+      ).rows[0]!.slots.filter((s) => s.decisionId === id);
+
+    // Any other kind, by far the most writes, queues no job to find that out.
+    expect(await created("task")).toBeUndefined();
+    const job = (await created("decision"))!;
+    expect(await asks()).toEqual([]);
+    await atTheCap(job);
+    expect((await handleReactions(job)).applied).toBe(1);
+    expect((await handleReactions(job)).applied).toBe(0);
+    expect(await asks()).toEqual([
+      expect.objectContaining({ owner: "human", blockedReason: "decision" }),
+    ]);
+    expect(await appliedBy("builtin:proposed-decision-asks-you")).toBe(1);
+
+    // Decided on the decision itself, then the first job once more, late.
+    await q(
+      `update entities set properties = properties || '{"decisionStatus":"accepted"}'::jsonb where id = $1`,
+      [id]
+    );
+    await handleReactions(job);
+    expect(await asks()).toEqual([
+      expect.objectContaining({ retiredReason: "decision_resolved" }),
+    ]);
   });
 
   it("pod-wide proposal: the pod's admin is told once; a space's or a decided one tells nobody", async () => {

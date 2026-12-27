@@ -97,6 +97,8 @@ const DOORS = [
   // to the kind that asked it (`routeAnswer`), whose own doors act on it.
   "askQuestion",
   "routeAnswer",
+  // A decision's question: the slot, session and close doors.
+  "convergeDecisionAsk",
   // S4's act: the asks merged into one that ended, through the answer doors
   // (`answerSessionSlot`, `attestSessionSlot`) and the slot door.
   "settleMergedAsks",

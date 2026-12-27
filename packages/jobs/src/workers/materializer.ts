@@ -587,8 +587,11 @@ async function materializeEntity(
         });
       }
     }
+    // The fact also says the kind, which the request need not name: a rule about
+    // one kind of thing filters on it.
+    const factData = { ...data };
     await commit(async (tx, echo) => {
-      await new EntityRepository(tx, eventRepository).update(
+      const written = await new EntityRepository(tx, eventRepository).update(
         entityId,
         {
           title: (data.title as string) || undefined,
@@ -605,7 +608,8 @@ async function materializeEntity(
         userId,
         echo
       );
-    });
+      if (written?.type) factData.profileSlug = written.type;
+    }, factData);
   } else if (action === "delete") {
     const entityId = (data.id as string) || subjectId;
     // This is a HARD delete (EntityRepository.delete removes the row). Reclaim

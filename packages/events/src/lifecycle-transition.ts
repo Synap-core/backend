@@ -53,9 +53,9 @@
  * does not get a second row. Roles never had that shape and get none.
  *
  * Moved onto the transition already (status-flow W7): process-sync, the
- * `decision-ask` reactor and realtime. The first two skip the dual-emitted
- * update ({@link isDualEmittedStatusUpdate}), so a move reaches them once
- * whatever this flag says. The flag STAYS ON because these still read the
+ * built-in rules and realtime. The first skips the dual-emitted update
+ * ({@link isDualEmittedStatusUpdate}); no rule hears it (it is not an owed
+ * fact). So a move reaches them once whatever this flag says. The flag STAYS ON because these still read the
  * update for a status move, and each needs a decision or a conversion:
  *   1. rules NOT born from an activator: hand-authored "updated" rules
  *      filtering `changed.<lifecycle slug>` / `<slug>` / `previous.<slug>`,

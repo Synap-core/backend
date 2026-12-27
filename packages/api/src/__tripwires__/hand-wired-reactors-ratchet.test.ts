@@ -59,10 +59,11 @@ const PLUMBING: Record<string, string> = {
     "the stored copy of the needs-you list, off unless its pod setting is on",
 };
 
-/** What is a rule and is not declared yet. Only shrinks. */
-const DEBT: Record<string, string> = {
-  "decision-ask": "a proposed decision asks its person: converted last",
-};
+/**
+ * What is a rule and is not declared yet: nothing, for good. Its type takes no
+ * entry, so a product reaction cannot be parked here instead of declared.
+ */
+const DEBT: Record<string, never> = {};
 
 /** `const <name>: Reactor = { id: "<id>"`, over the whole source. */
 const REACTOR_CONST =
@@ -99,6 +100,10 @@ describe("every hand-wired reactor is named, with its reason", () => {
         "registerReactor(a);\n// registerReactor(b)\nregisterReactor(make());",
       ])
     ).toEqual({ ids: ["a-id"], unread: ["make("] });
+  });
+
+  it("nothing waits to be declared: a new rule is declared, never listed here", () => {
+    expect(Object.keys(DEBT)).toEqual([]);
   });
 
   it("the list is exact: nothing unknown, nothing stale", () => {

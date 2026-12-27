@@ -579,10 +579,6 @@ export {
 // playbook) hands its outputs back and moves that run on.
 export { settleStageChildWaitEffect } from "./services/playbooks/stage-child.js";
 export { releaseLinkWaitEffect } from "./services/links/blocked-by-waits.js";
-// A `proposed` decision is a question for the person: the decision-ask
-// reactor opens ONE owed ask slot for it, and retires it once the decision is
-// resolved elsewhere. See services/decisions/decision-ask-reactor.ts.
-export { registerDecisionAskReactor } from "./services/decisions/decision-ask-reactor.js";
 export { retireUnaskedDecisionAsks } from "./services/decisions/retire-unasked-decision-asks.js";
 // Exported for @synap/jobs' `registerRunTurnPersisted` IoC slot.
 export { settleRunTurnPersisted } from "./services/runs/run-turn-end.js";

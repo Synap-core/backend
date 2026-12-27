@@ -93,6 +93,16 @@ describe("the built-in rules", () => {
         25,
       ],
       [
+        "builtin:proposed-decision-asks-you",
+        "A decision an agent proposes asks you",
+        26,
+      ],
+      [
+        "builtin:moved-decision-asks-or-closes",
+        "A decision proposed again asks you; one that is decided stops",
+        27,
+      ],
+      [
         "builtin:approved-output-reaches-status",
         "A stage's approved work moves its thing to the stage's result",
         30,
@@ -422,7 +432,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, outside facts, a run that could not start, slots, sessions and their steps, things, edits, links, a reviewed import and a goal's update only", () => {
+  it("the built-ins listen to proposals, runs, outside facts, decisions, a run that could not start, slots, sessions and their steps, things, edits, links, a reviewed import and a goal's update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -433,6 +443,7 @@ describe("the built-in rules", () => {
       "fact:access_request.decided.completed",
       "fact:automation_run.subject_refused.completed",
       "fact:dev.*,ci.*",
+      "fact:entity.create.completed,entity.update.completed",
       "fact:entity.update.completed,document.update.completed",
       "fact:focus_session.closed.completed",
       "fact:focus_session.needs_you_raised.completed",
@@ -541,6 +552,8 @@ describe("the one list", () => {
       OUTCOME_MET_REACTION_ID,
       "builtin:stopped-run-needs-you",
       BLOCKED_RUN_ASK_REACTION_ID,
+      "builtin:proposed-decision-asks-you",
+      "builtin:moved-decision-asks-or-closes",
       "builtin:approved-output-reaches-status",
       STAGE_MET_REACTION_ID,
       "builtin:decided-access-lifts-block",
@@ -624,6 +637,8 @@ describe("the one list", () => {
       BUILT_IN_REACTIONS.filter((r) => r.alwaysOn).map((r) => r.id)
     ).toEqual([
       BLOCKED_RUN_ASK_REACTION_ID,
+      "builtin:proposed-decision-asks-you",
+      "builtin:moved-decision-asks-or-closes",
       "builtin:decided-access-lifts-block",
       "builtin:handed-to-you-is-pushed",
       "builtin:closed-session-unblocks-waiting",
@@ -904,6 +919,8 @@ describe("the guards", () => {
     "builtin:sent-outreach-notes-last-spoke",
     "builtin:edited-thing-told-in-its-rooms",
     "builtin:moved-thing-told-in-its-rooms",
+    "builtin:proposed-decision-asks-you",
+    "builtin:moved-decision-asks-or-closes",
   ])("%s still applies at and past the cap", (id) => {
     const rule = BUILT_IN_REACTIONS.find((r) => r.id === id)!;
     const act: PlannedWrite = { ...write("e1", "x"), kind: "act" };
@@ -942,6 +959,8 @@ describe("the guards", () => {
     ).toEqual([
       // Converted reactors, which ran whatever the depth. Each is one
       // finite act (a lift, a keyed push, a freeing, a re-check).
+      "builtin:proposed-decision-asks-you",
+      "builtin:moved-decision-asks-or-closes",
       "builtin:decided-access-lifts-block",
       "builtin:handed-to-you-is-pushed",
       "builtin:closed-session-unblocks-waiting",
