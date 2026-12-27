@@ -67,7 +67,7 @@ export const GOVERNANCE_POLICY_SENTENCES = {
   RELEASES_BLOCKER_NOT_ITS_OWN:
     "An agent wants to stop a session waiting on something it did not set up itself (a wait you set, one set to end on its own, or one on work it is not on), so you decide.",
   WHOLE_REWRITE:
-    "An agent wants to rewrite this whole document, so you read it first, and no rule can skip that.",
+    "An agent wants to rewrite most of this document, so you read it first, and no rule can skip that.",
   APPROVED_SKILL_EDIT:
     "An agent wants to change a skill or rule you approved, so the approved version stays in use until you approve the change, and no rule can skip that.",
 } as const;
@@ -136,7 +136,7 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
   // An agent letting go of a wait it did not set (a person's, a PR-armed one,
   // or on a session it is not on). Nothing about the record's kind changes.
   RELEASES_BLOCKER_NOT_ITS_OWN: "Releases someone else's wait",
-  WHOLE_REWRITE: "Rewrites all of it",
+  WHOLE_REWRITE: "Rewrites most of it",
   APPROVED_SKILL_EDIT: "Changes an approved skill",
 };
 
