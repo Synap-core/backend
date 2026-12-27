@@ -36,6 +36,7 @@ import {
   nextWorkspaceCapabilities,
   templateLinkKey,
   templateLinkWords,
+  type WorkspaceDefinitionInput,
   type WorkspaceSettings,
 } from "@synap/database";
 
@@ -58,6 +59,10 @@ import {
 } from "../template-apply/base-defaults.js";
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import { layerTwoLines } from "./layer-two-lines.js";
+import {
+  planTemplateHome,
+  templateHomeLine,
+} from "../template-apply/template-home.js";
 import { readUpdateEnginePass } from "./update-engine-pass.js";
 import {
   heldForAdminLines,
@@ -211,6 +216,23 @@ async function baseDefaultsChanges(input: {
   };
 }
 
+/** The line that names the Home the update gives (or offers), when it has one. */
+async function homeChange(input: {
+  workspaceId: string;
+  slug: string;
+  definition: WorkspaceDefinitionInput;
+}): Promise<{ home?: string }> {
+  const plan = await planTemplateHome({
+    workspaceId: input.workspaceId,
+    packageSlug: input.slug,
+    definition: input.definition,
+    // A cell the update ships is installed by it: counted as there.
+    shipped: new Set(),
+  });
+  const line = templateHomeLine(plan);
+  return line ? { home: line } : {};
+}
+
 /**
  * Read what approving `slug`'s update changes on `workspaceId`. Never throws:
  * a part that fails makes the whole preview `unread`, with why.
@@ -308,6 +330,11 @@ export async function previewSpaceTemplateUpdate(input: {
       ],
       notAdded: report.notAdded,
       layerTwo: await layerTwoLines(live, input),
+      ...(await homeChange({
+        workspaceId: input.workspaceId,
+        slug: input.slug,
+        definition: layerOne,
+      })),
       ...(await playbookChanges(
         input.workspaceId,
         playbooks,

@@ -95,6 +95,7 @@ import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { sessionHolderReadable } from "../../access/grant-door-fence.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 import { proposalNameDataSql } from "../proposals/proposal-name-sql.js";
 import {
   readAllWorkUnits,
@@ -307,7 +308,10 @@ async function readRoomProposals(
       SESSION_ROOM_MAX_DECIDED_PROPOSALS
     ),
   ]);
-  const rows = [...pending, ...decided];
+  // One about a record the viewer may not read keeps no name and no plan.
+  const rows = await leaveUnreadableRequestsUnnamed([...pending, ...decided], {
+    userId,
+  });
   return {
     status: "ok",
     items: rows.map((r) => {

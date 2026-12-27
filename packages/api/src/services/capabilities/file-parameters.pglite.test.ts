@@ -546,6 +546,7 @@ describe("after approval: the file is read again and the URL minted then", () =>
       executionMode: r.execution_mode,
       intent: null,
       inputMap: null,
+      liveSource: false,
     };
   };
   /** Replays an approved proposal the way the capability.run executor does. */
@@ -637,6 +638,7 @@ describe("files as bytes only reach a code verb", () => {
         executionMode: "sync",
         intent: null,
         inputMap: null,
+        liveSource: false,
       },
       { media: [ID.photo] },
       { userId: OWNER, workspaceId: null }

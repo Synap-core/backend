@@ -55,6 +55,8 @@ import {
 import { resolveCapabilityNangoProviderKeys } from "./capability-provider-resolution.js";
 import { isSourceAccountHint } from "./source-account-hint.js";
 import { refreshConnectionScopes } from "./connection-scopes.js";
+import { refreshConnectionAccountLabel } from "./connection-account-label.js";
+import { mirroredConnectionName } from "./mirrored-connection-name.js";
 
 const logger = createLogger({ module: "capability-nango-sync" });
 
@@ -195,7 +197,7 @@ export async function syncNangoConnectionsToRegistry(
           id: secretId,
           userId: actorUserId,
           workspaceId: null,
-          name: `${providerConfigKey} · ${conn.connectionId.slice(-6)}`,
+          name: mirroredConnectionName(providerConfigKey, conn.connectionId),
           type: "api_key",
           capabilityId,
           accountHint: conn.connectionId,
@@ -230,6 +232,11 @@ export async function syncNangoConnectionsToRegistry(
             )
           );
         }
+        // Which account it is, by name: best-effort, never throws.
+        await refreshConnectionAccountLabel({
+          registryConnectionId: created.id,
+          userId: actorUserId,
+        });
         await enqueueConnectionSync({
           provider: providerConfigKey,
           connectionId: created.id,

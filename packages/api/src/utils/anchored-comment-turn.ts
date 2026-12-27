@@ -42,6 +42,7 @@ import type { ExpectedOutput, SlotAsk } from "@synap/playbooks";
 import { askFingerprint, askPromptOf } from "@synap-core/types/ask";
 import { findSlotIndex } from "../services/focus-sessions/slot-keys.js";
 import type { MessageAnchor, SessionSlotAnchor } from "./message-anchor.js";
+import { leaveUnreadableRequestsUnnamed } from "../services/proposals/record-gate.js";
 
 type Database = typeof defaultDb;
 
@@ -200,6 +201,8 @@ function manifestAgentType(metadata: unknown): string | undefined {
 export async function planAnchoredCommentTurn(params: {
   anchor: MessageAnchor;
   channelId: string;
+  /** Who comments: the line they point at is quoted only if they may read it. */
+  userId: string;
   comment: string;
   db?: Database;
 }): Promise<AnchoredCommentPlan> {
@@ -234,6 +237,16 @@ export async function planAnchoredCommentTurn(params: {
     : null;
   const op =
     proposal && anchor.opRef ? findOp(proposal.data, anchor.opRef) : null;
+  // What the commenter may read of it.
+  const [shown] =
+    op && proposal && anchor.proposalId
+      ? await leaveUnreadableRequestsUnnamed(
+          [{ id: anchor.proposalId, data: proposal.data }],
+          { userId: params.userId }
+        )
+      : [];
+  const quoted =
+    shown && anchor.opRef ? findOp(shown.data, anchor.opRef) : null;
 
   const resolution: AnchorResolution = !anchor.proposalId
     ? "no_proposal"
@@ -249,7 +262,7 @@ export async function planAnchoredCommentTurn(params: {
     proposalId: anchor.proposalId ?? null,
     proposalStatus: proposal?.status ?? null,
     opRef: anchor.opRef ?? null,
-    op,
+    op: quoted,
     field: anchor.field ?? null,
     contentVersion: anchor.contentVersion,
     currentVersion,

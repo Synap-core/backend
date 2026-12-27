@@ -4338,9 +4338,10 @@ export const automationsRouter = router({
           triggeredBy: ctx.userId!,
           triggerPayload: {
             type: "manual",
-            triggeredBy: ctx.userId!,
             timestamp: new Date().toISOString(),
             ...(input.payload ?? {}),
+            // Last: whatever was typed, who started it stays on the start.
+            triggeredBy: ctx.userId!,
           },
           status: "running",
         })

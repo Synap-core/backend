@@ -61,6 +61,7 @@ import { accessScopeWhere } from "../../utils/project-scope.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
 import { AccessContext } from "../../access/index.js";
+import { playbookRunTexts } from "./playbook-run-texts.js";
 import { listedError, readRunContent } from "./run-content.js";
 import {
   runSubjectColumn,
@@ -130,6 +131,7 @@ import {
   capabilityRunEventWhere,
   capabilityRunProposalWhere,
 } from "./capability-run-where.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 const CAPTURE_PROPOSAL_TYPE = "capture.graph";
 
@@ -727,8 +729,8 @@ async function playbookLedgerRunRows(
       startedAt: playbookRuns.startedAt,
       completedAt: playbookRuns.completedAt,
       workspaceId: playbookRuns.workspaceId,
-      summary: playbookRuns.summary,
-      error: playbookRuns.error,
+      // The run's own words: only to who may read its session.
+      ...playbookRunTexts(userId),
       stopReason: playbookRuns.stopReason,
       // The run's room lives on its session (playbook → 1 channel per run).
       channelId: focusSessions.channelId,
@@ -872,6 +874,13 @@ async function listCaptureRuns(
     .orderBy(desc(proposals.createdAt))
     .limit(limit);
 
+  // A run that is a request names no record the viewer may not read.
+  const wordsOf = new Map(
+    (await leaveUnreadableRequestsUnnamed(rows, { userId })).map((r) => [
+      r.id,
+      (r.data ?? {}) as Record<string, unknown>,
+    ])
+  );
   return rows.map((r) => {
     const data = (r.data ?? {}) as Record<string, unknown>;
     const materialized = (data.materialized ?? {}) as {
@@ -901,7 +910,9 @@ async function listCaptureRuns(
       correlationId: r.correlationId ?? null,
       replayOf: null,
       summary:
-        typeof data.summary === "string" ? (data.summary as string) : null,
+        typeof wordsOf.get(r.id)?.summary === "string"
+          ? (wordsOf.get(r.id)!.summary as string)
+          : null,
       error: null,
       stopReason: null,
       triggeredBy: null,
@@ -1003,6 +1014,13 @@ async function listCapabilityRuns(
     .orderBy(desc(proposals.createdAt))
     .limit(limit);
 
+  // A run that is a request names no record the viewer may not read.
+  const wordsOf = new Map(
+    (await leaveUnreadableRequestsUnnamed(rows, { userId })).map((r) => [
+      r.id,
+      (r.data ?? {}) as Record<string, unknown>,
+    ])
+  );
   // An approved run of a BOX skill only QUEUED it: the box run row below is
   // that run (its live status, log and files), so the proposal is not listed
   // a second time as a "completed" run.
@@ -1037,8 +1055,8 @@ async function listCapabilityRuns(
         // surface a compact one-line form so the Activity feed shows the result
         // (mirrors capture's `data.summary`), not a blank row.
         summary:
-          data.runResult !== undefined
-            ? `Result: ${JSON.stringify(data.runResult).slice(0, 200)}`
+          wordsOf.get(r.id)?.runResult !== undefined
+            ? `Result: ${JSON.stringify(wordsOf.get(r.id)!.runResult).slice(0, 200)}`
             : null,
         error: null,
         stopReason: null,
@@ -1384,14 +1402,20 @@ async function listAgentWriteRuns(
     .orderBy(desc(proposals.createdAt))
     .limit(limit);
 
+  // A run that is a request names no record the viewer may not read.
+  const wordsOf = new Map(
+    (await leaveUnreadableRequestsUnnamed(rows, { userId })).map((r) => [
+      r.id,
+      (r.data ?? {}) as Record<string, unknown>,
+    ])
+  );
   const receiptRuns: UnifiedRun[] = rows.map((r) => {
-    const data = (r.data ?? {}) as Record<string, unknown>;
     // The model sometimes volunteers a rationale on an auto-approved write
     // (permission-check threads it into `data.reasoning`) — it is the single
     // most useful line to show, so prefer it over the bare action label.
     const reasoning =
-      typeof data.reasoning === "string" && data.reasoning
-        ? (data.reasoning as string)
+      typeof wordsOf.get(r.id)?.reasoning === "string"
+        ? (wordsOf.get(r.id)!.reasoning as string) || null
         : null;
     return {
       // Mirrors capture: the correlationId IS the run's identity when present.

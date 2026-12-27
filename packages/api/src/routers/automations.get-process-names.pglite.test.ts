@@ -124,6 +124,11 @@ beforeEach(async () => {
       `${id}@x.test`,
     ]);
   }
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member'), (gen_random_uuid(), $2, 'member')`,
+    [PERSON, OTHER]
+  );
 });
 
 describe("automations.get names the processes its steps start", () => {

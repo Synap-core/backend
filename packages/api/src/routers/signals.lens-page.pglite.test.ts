@@ -342,6 +342,11 @@ beforeAll(async () => {
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,
     [USER]
   );
+  // A pod-wide row is read by a person with a seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
+  );
   // The goal s1 and s2 serve: the page's rows name it (finding 589b8778).
   await q(
     `insert into project_tracks (id, project_id, user_id, name) values ($1, $2, $3, 'Ship the import')`,

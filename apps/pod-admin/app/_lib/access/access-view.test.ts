@@ -295,7 +295,7 @@ describe("the Change dialog", () => {
     expect(s.raise).toEqual({ agents: "see" });
     expect(s.sentences).toEqual([
       "claude-code will also see Agents and tools.",
-      "Mac’s limit for its agents rises to See in Agents and tools.",
+      "Mac and its agents go up to See in Agents and tools.",
       "Same key, nothing else changes.",
     ]);
   });
