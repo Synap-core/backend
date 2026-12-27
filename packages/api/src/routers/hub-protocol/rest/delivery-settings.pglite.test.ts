@@ -81,25 +81,6 @@ vi.mock("../../../utils/chat-realtime-broadcast.js", () => ({
 vi.mock("../../../utils/audit-log.js", () => ({
   auditLog: vi.fn(async () => null),
 }));
-// The send's log line is what the limits count: written for real, bare.
-vi.mock("../../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async (m: Record<string, any>) => {
-    await h.client!.query(
-      `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp)
-       values (gen_random_uuid(), $1, $2, $3, $4::jsonb, $5, $6, $7, now())`,
-      [
-        `${m.subjectType}.${m.action}.completed`,
-        String(m.subjectId),
-        m.subjectType,
-        JSON.stringify(m.data ?? {}),
-        m.userId,
-        m.workspaceId ?? null,
-        m.source ?? null,
-      ]
-    );
-    return { id: randomUUID() };
-  },
-}));
 vi.mock("../../../notifications/NotificationService.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   NotificationService: {
