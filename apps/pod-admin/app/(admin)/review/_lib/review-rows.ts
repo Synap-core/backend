@@ -194,6 +194,8 @@ export interface ProposalFacts {
   viewerCanReviewReason?: string | null;
   workspaceId?: string | null;
   sessionId?: string | null;
+  /** The project the request itself is filed in (`proposals.project_id`). */
+  projectId?: string | null;
   appName?: string | null;
   agentName?: string | null;
   authorName?: string | null;
@@ -278,9 +280,9 @@ export interface ReviewRow {
   /** That session's name. */
   sessionTitle: string | null;
   /**
-   * The project the row's work belongs to: the session's project, or a
-   * project source the pod named. Null when it has none (or the pod did not
-   * say): "No project".
+   * The project the row's work belongs to: the session's project, a project
+   * source the pod named, or the project the request itself is filed in.
+   * Null when it has none (or the pod did not say): "No project".
    */
   projectId: string | null;
   /**
@@ -453,6 +455,38 @@ function wholeCluster(s: ReviewSignal): string[] | null {
       ? [s.target.id]
       : [];
   return ids.length > 0 && ids.length === Math.max(1, s.count) ? ids : null;
+}
+
+/**
+ * The project the requests of a row are filed in themselves, when their
+ * session has none: every member must say the same one, else the row belongs
+ * to no single project and stays under "No project".
+ */
+function ownProjectOf(
+  s: ReviewSignal,
+  facts: ReadonlyMap<string, ProposalFacts>
+): string | null {
+  const members = wholeCluster(s);
+  if (!members) return null;
+  const own = new Set(members.map((id) => facts.get(id)?.projectId ?? null));
+  return own.size === 1 ? ([...own][0] ?? null) : null;
+}
+
+/**
+ * The requests these signals show that the newest-first list read did not
+ * carry (it stops at its page). Without their facts a row on screen has no
+ * verdict, so "Approve all" would leave it out without a word: the page reads
+ * them by id. Sorted, so the same set is the same read; at most `max`.
+ */
+export function unreadProposalIds(
+  signals: readonly ReviewSignal[],
+  read: ReadonlySet<string>,
+  max: number
+): string[] {
+  const missing = new Set<string>();
+  for (const s of signals)
+    for (const id of wholeCluster(s) ?? []) if (!read.has(id)) missing.add(id);
+  return [...missing].sort().slice(0, max);
 }
 
 /** A row's kind-specific half; `title` only when it is not the signal's. */
@@ -690,7 +724,8 @@ export function reviewRows(
       proposalExpiresAt(occurredAt, s.lifetimeHours) ?? shape.expiresAt;
     const expired = proposalLapsed(expiresAt, now);
     const projectSource = s.source?.kind === "project" ? s.source : null;
-    const projectId = s.sessionProjectId || projectSource?.id || null;
+    const projectId =
+      s.sessionProjectId || projectSource?.id || ownProjectOf(s, facts);
     return {
       ...shape,
       ...(expired

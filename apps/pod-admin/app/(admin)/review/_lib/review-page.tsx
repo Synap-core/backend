@@ -84,6 +84,7 @@ import {
   reviewFilterOf,
   reviewRows,
   NEEDS_YOU_PAGE_LIMIT,
+  unreadProposalIds,
   reviewSessionOf,
   rejectedRows,
   rowsInView,
@@ -135,6 +136,9 @@ import {
 import { showReceipt } from "../../../_lib/receipt/decision-receipt-toast";
 
 const CATALOGS = { en, fr };
+
+/** The most one `proposals.list` read answers, by page or by id. */
+const LIST_READ_MAX = 100;
 
 /**
  * What is waiting, or what was decided. The packages replaced the old
@@ -225,9 +229,42 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   // drawer reads the whole request (`proposals.get`). One pending document
   // edit carried 1.3 MB of body here (finding 9b2f9d5f).
   const pending = trpc.proposals.list.useQuery(
-    { status: "pending", limit: 100, detail: "summary", ...scope },
+    { status: "pending", limit: LIST_READ_MAX, detail: "summary", ...scope },
     { staleTime: 15_000 }
   );
+  // That read stops at its newest page while a row may be an older request:
+  // the ones on screen it did not carry are read by id, so every listed
+  // request has its verdict and "Approve everything" can take it.
+  const unread = useMemo(
+    () =>
+      pending.data
+        ? unreadProposalIds(
+            signals.data?.page?.blocking.rows ?? [],
+            new Set(pending.data.items.map((p) => p.id)),
+            LIST_READ_MAX
+          )
+        : [],
+    [pending.data, signals.data]
+  );
+  const older = trpc.proposals.list.useQuery(
+    {
+      status: "pending",
+      limit: LIST_READ_MAX,
+      detail: "summary",
+      proposalIds: unread,
+      ...scope,
+    },
+    { enabled: unread.length > 0, staleTime: 15_000 }
+  );
+  const pendingItems = useMemo(() => {
+    const first = pending.data?.items ?? [];
+    if (unread.length === 0) return first;
+    const seen = new Set(first.map((p) => p.id));
+    return [
+      ...first,
+      ...(older.data?.items ?? []).filter((p) => !seen.has(p.id)),
+    ];
+  }, [pending.data, older.data, unread]);
 
   useEffect(() => {
     if (signals.isError) redirectToLoginIfUnauthorized(signals.error);
@@ -235,7 +272,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
 
   const facts = useMemo(() => {
     const map = new Map<string, ProposalFacts>();
-    for (const p of pending.data?.items ?? []) {
+    for (const p of pendingItems) {
       map.set(p.id, {
         id: p.id,
         proposalType: p.proposalType,
@@ -247,6 +284,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         viewerCanReviewReason: p.viewerCanReviewReason,
         workspaceId: p.workspaceId,
         sessionId: p.sessionId,
+        projectId: p.projectId,
         appName: p.appName,
         agentName: p.agentName,
         authorName: p.authorName,
@@ -276,7 +314,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       });
     }
     return map;
-  }, [pending.data]);
+  }, [pendingItems]);
 
   const viewerUserId = useViewerId();
   const rows = useMemo(
@@ -434,7 +472,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       batchApprove.mutateAsync(input);
     const results = confirmed
       ? await runConfirmed(confirmed, send)
-      : await runSweepOf(picked, pending.data?.items ?? [], sensitivity, send);
+      : await runSweepOf(picked, pendingItems, sensitivity, send);
     if (results.length === 0) return;
     const outcome = summarizeBatch(picked, results);
     setFailures(outcome.failures);
@@ -471,7 +509,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   } | null>(null);
   function askToSweep(picked: ReviewRow[], scope: SweepScope) {
     setConfirmFor({
-      confirm: sweepConfirmOf(picked, pending.data?.items ?? [], sensitivity),
+      confirm: sweepConfirmOf(picked, pendingItems, sensitivity),
       scope,
     });
   }
