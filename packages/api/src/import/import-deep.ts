@@ -52,6 +52,7 @@ import {
   recordsOverCap,
   isInNote,
   reviewExtractedRecord,
+  claimFromPassage,
   recordsPastSectionLimit,
   sectionRunnersUp,
   sourceText,
@@ -1337,6 +1338,16 @@ export async function deepStructureImportItems(
             title,
             e.description,
           ]);
+          // A claim that only repeats the title takes the note's sentence.
+          normalizedProperties = claimFromPassage(
+            normalizedProperties,
+            title,
+            verdict.excerpt ??
+              (verdict.content && isInNote(verdict.content, source)
+                ? verdict.content
+                : undefined),
+            source
+          );
         } catch (error) {
           if (error instanceof KnowledgeFormConflictError) {
             knowledgeFormConflict = error.message;
