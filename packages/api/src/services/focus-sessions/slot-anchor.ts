@@ -49,7 +49,39 @@ export async function stampSlotAnchors(p: {
   });
 }
 
-const HEADING = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+/** A heading line is read up to this many characters (a title keeps 500). */
+const HEADING_LINE_MAX = 2000;
+
+/**
+ * The text of an ATX heading line (up to 3 spaces, 1 to 6 "#", a space or
+ * tab, the text, an optional closing run of "#"), else undefined. Read with
+ * plain string steps over a bounded line, never a backtracking pattern.
+ */
+function headingText(raw: string): string | undefined {
+  const line = raw.slice(0, HEADING_LINE_MAX);
+  let i = 0;
+  while (i < 3 && line[i] === " ") i++;
+  let marks = 0;
+  while (line[i + marks] === "#") marks++;
+  if (marks < 1 || marks > 6) return undefined;
+  i += marks;
+  if (line[i] !== " " && line[i] !== "\t") return undefined;
+  let start = i;
+  let end = line.length;
+  const blank = (c: string | undefined) => c === " " || c === "\t";
+  while (start < end && blank(line[start])) start++;
+  while (end > start && blank(line[end - 1])) end--;
+  if (start === end || /[\r\u2028\u2029]/.test(line.slice(start, end)))
+    return undefined;
+  // A closing run of "#" counts only after a space and with text before it.
+  let close = end;
+  while (close > start && line[close - 1] === "#") close--;
+  if (close < end && close > start && blank(line[close - 1])) {
+    end = close;
+    while (end > start && blank(line[end - 1])) end--;
+  }
+  return line.slice(start, end);
+}
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 /**
@@ -87,7 +119,7 @@ export function documentAskAnchor(
           : {}),
       };
     }
-    const title = HEADING.exec(line)?.[1]?.replace(/[*_`]/g, "").trim();
+    const title = headingText(line)?.replace(/[*_`]/g, "").trim();
     if (title) {
       const text = title.slice(0, 500);
       const occurrence = seen.get(text) ?? 0;

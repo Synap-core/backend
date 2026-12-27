@@ -20,6 +20,12 @@ import {
 } from "vitest";
 import { randomUUID } from "node:crypto";
 
+const guardedFeed = vi.hoisted(() => ({
+  fetch: vi.fn(async (..._args: unknown[]): Promise<Response> => {
+    throw new Error("no feed set for this test");
+  }),
+}));
+
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
   process.env.VAULT_SERVER_KEY = "cd".repeat(32);
@@ -66,6 +72,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, db: await h.init(), getDb: async () => h.init() };
 });
+// The feed is read through the pod's guarded fetch (outside addresses only),
+// which this suite stands in for: no network, no local server.
+vi.mock("@synap/shared-utils", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  safePublicFetch: (...args: unknown[]) => guardedFeed.fetch(...args),
+}));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getBoss: () => ({
@@ -130,9 +142,8 @@ const feedInput = (name: string) => ({
 const RSS = `<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
 <item><title>One</title><link>https://x.test/1</link><guid>1</guid></item></channel></rss>`;
 const feedAnswers = (status = 200, body = RSS) =>
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response(body, { status }))
+  guardedFeed.fetch.mockImplementation(
+    async () => new Response(body, { status })
   );
 
 const count = async (table: string) =>
@@ -155,7 +166,7 @@ afterAll(async () => {
 });
 
 afterEach(async () => {
-  vi.unstubAllGlobals();
+  guardedFeed.fetch.mockReset();
   h.sent.length = 0;
   h.queueDown = false;
   h.followDown = false;

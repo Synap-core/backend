@@ -277,16 +277,23 @@ describe("a request in no space", () => {
     expect(await visibleProposalIds([id], ADMIN)).toEqual(new Set([id]));
   });
 
-  it("in a space, its maker is not enough: the page asks for a seat there", async () => {
+  // The list shows a person the requests they made, wherever they lie; the
+  // page agrees (`admittedBeyondSeat`). What they may not read in it is left
+  // out by the read that shows it (record-request-gate.pglite.test.ts).
+  it("in a space, its maker sees its page as in the list, without a seat; nobody else does", async () => {
     const [space, id] = [randomUUID(), randomUUID()];
     await q(
       `insert into workspaces (id, name, owner_id) values ($1,'Ben alone',$2)`,
       [space, BEN]
     );
     await request(id, space, { sourceId: ANA, createdBy: ANA, subject: ANA });
-    await expect(assertProposalVisibleTo(id, ANA)).rejects.toThrow(
+    expect(JSON.stringify(await doors["the list"]!(ANA))).toContain(id);
+    await expect(assertProposalVisibleTo(id, ANA)).resolves.toBeUndefined();
+    expect(await visibleProposalIds([id], ANA)).toEqual(new Set([id]));
+    expect(JSON.stringify(await doors["the list"]!(GUEST))).not.toContain(id);
+    await expect(assertProposalVisibleTo(id, GUEST)).rejects.toThrow(
       "Editor or higher role required"
     );
-    expect(await visibleProposalIds([id], ANA)).toEqual(new Set());
+    expect(await visibleProposalIds([id], GUEST)).toEqual(new Set());
   });
 });
