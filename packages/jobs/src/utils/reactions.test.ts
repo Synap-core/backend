@@ -173,6 +173,16 @@ describe("the built-in rules", () => {
         62,
       ],
       [
+        "builtin:edited-thing-told-in-its-rooms",
+        "Something you edit is noted in the other rooms that name it",
+        63,
+      ],
+      [
+        "builtin:moved-thing-told-in-its-rooms",
+        "A thing whose status changes is noted in the rooms that name it",
+        64,
+      ],
+      [
         LANE_ROLLUP_REACTION_ID,
         "A lane that delivers its output meets its parent's",
         70,
@@ -407,7 +417,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, a run that could not start, slots, sessions and their steps, things, links, a reviewed import and a goal's update only", () => {
+  it("the built-ins listen to proposals, runs, a run that could not start, slots, sessions and their steps, things, edits, links, a reviewed import and a goal's update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -417,6 +427,7 @@ describe("the built-in rules", () => {
       "entity",
       "fact:access_request.decided.completed",
       "fact:automation_run.subject_refused.completed",
+      "fact:entity.update.completed,document.update.completed",
       "fact:focus_session.closed.completed",
       "fact:focus_session.needs_you_raised.completed",
       // The wake rule hears a run's end too.
@@ -540,6 +551,8 @@ describe("the one list", () => {
       REPEAT_NEXT_REACTION_ID,
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
+      "builtin:edited-thing-told-in-its-rooms",
+      "builtin:moved-thing-told-in-its-rooms",
       LANE_ROLLUP_REACTION_ID,
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
@@ -613,6 +626,8 @@ describe("the one list", () => {
       "builtin:ended-event-gets-its-recap",
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
+      "builtin:edited-thing-told-in-its-rooms",
+      "builtin:moved-thing-told-in-its-rooms",
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
@@ -878,6 +893,8 @@ describe("the guards", () => {
     "builtin:reviewed-import-is-summed-up",
     "builtin:linked-meeting-notes-last-spoke",
     "builtin:sent-outreach-notes-last-spoke",
+    "builtin:edited-thing-told-in-its-rooms",
+    "builtin:moved-thing-told-in-its-rooms",
   ])("%s still applies at and past the cap", (id) => {
     const rule = BUILT_IN_REACTIONS.find((r) => r.id === id)!;
     const act: PlannedWrite = { ...write("e1", "x"), kind: "act" };
@@ -926,6 +943,8 @@ describe("the guards", () => {
       "builtin:ended-event-gets-its-recap",
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
+      "builtin:edited-thing-told-in-its-rooms",
+      "builtin:moved-thing-told-in-its-rooms",
       LANE_ROLLUP_REACTION_ID,
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",

@@ -61,6 +61,7 @@ import {
   builtInFactWhens,
   decideDispatch,
   someDeclaredRuleHears,
+  someDeclaredRuleHearsFact,
   factReactionMatches,
   isReactableFactType,
   isReactionFact,
@@ -72,6 +73,7 @@ import {
   type PlannedWrite,
   type ReactionDeclaration,
   type ReactionFact,
+  type ReactionFactWhen,
   type ReactionLogCode,
   type ReactionTrigger,
 } from "../utils/reactions.js";
@@ -80,6 +82,7 @@ import {
   type ReactionEffectOutcome,
   type ReactionJobAttempt,
 } from "../utils/reaction-effects.js";
+import { isNamedInARoom, namedItemOf } from "../utils/rooms-naming.js";
 
 const logger = createLogger({ module: "reactions" });
 
@@ -219,6 +222,7 @@ async function readFact(eventId: string): Promise<ReactionFact | null> {
     agentUserId: row.agentUserId ?? null,
     occurredAt: new Date(row.timestamp).toISOString(),
     ...(owed.cause ? { cause: owed.cause } : {}),
+    ...(owed.payload.origin ? { origin: owed.payload.origin } : {}),
     // The owed data over the row's: a door that logged the fact's row itself
     // may spell its keys another way, and the queue gate read the owed ones.
     data: {
@@ -516,11 +520,39 @@ function someRuleListens(payload: {
 const factOf = (payload: {
   subjectType: string;
   action: string;
+  origin?: "sync" | "merge";
   data?: Record<string, unknown>;
 }) => ({
   type: `${payload.subjectType}.${payload.action}.completed`,
+  origin: payload.origin,
   data: payload.data,
 });
+
+/** Each `onlyIf` a rule may name, and its ONE indexed read. */
+const ONLY_IF: Record<
+  NonNullable<ReactionFactWhen["onlyIf"]>,
+  (subject: { subjectType: string; subjectId: string }) => Promise<boolean>
+> = {
+  named_in_a_room: async (subject) => {
+    const item = namedItemOf(subject);
+    return item !== null && isNamedInARoom(item);
+  },
+};
+
+/**
+ * Is there a job to queue: does some rule that hears the fact name no `onlyIf`,
+ * or one that holds? A failed read throws: the fact stays owed and is retried.
+ */
+async function someRuleHasWork(
+  payload: { subjectType: string; subjectId: string; action: string },
+  whens: readonly ReactionFactWhen[]
+): Promise<boolean> {
+  if (someDeclaredRuleHearsFact(factOf(payload).type)) return true;
+  for (const w of whens) {
+    if (!w.onlyIf || (await ONLY_IF[w.onlyIf](payload))) return true;
+  }
+  return false;
+}
 
 /**
  * A DURABLE fact some rule listens to (R4): THE outbox delivery of a fact
@@ -536,6 +568,7 @@ function isHeardFact(payload: {
   durable?: boolean;
   owedDelivery?: "full" | "shadow" | "signal" | "log";
   eventId?: string | null;
+  origin?: "sync" | "merge";
   data?: Record<string, unknown>;
 }): boolean {
   return (
@@ -560,10 +593,9 @@ export const reactionsReactor: Reactor = {
   async handler(payload, { boss }) {
     if (isHeardFact(payload)) {
       const eventId = payload.eventId!;
-      const after = Math.max(
-        0,
-        ...builtInFactWhens(factOf(payload)).map((w) => w.afterSeconds ?? 0)
-      );
+      const whens = builtInFactWhens(factOf(payload));
+      if (!(await someRuleHasWork(payload, whens))) return;
+      const after = Math.max(0, ...whens.map((w) => w.afterSeconds ?? 0));
       await boss.send(REACTIONS_QUEUE, { eventId } satisfies ReactionsJobData, {
         singletonKey: `reaction:fact:${eventId}`,
         singletonSeconds: REACTION_FACT_DEDUP_SECONDS,

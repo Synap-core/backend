@@ -88,9 +88,14 @@ export function reactionWhenWords(r: ReactionDeclaration): string {
   // `readableEventType`; never a cast of the catalog to EventDefinition, whose
   // zod payload makes the checker compare every entry's schema).
   if (isFactWhen(r.when)) {
-    return r.when.type
+    const happens = r.when.type
       .map((t) => `"${readableEventType(t)}" happens`)
       .join(" or ");
+    return [
+      happens,
+      ...(r.when.onlyIf === "named_in_a_room" ? ["and a room names it"] : []),
+      ...(r.when.skipsSync ? ["(unless a sync did it)"] : []),
+    ].join(" ");
   }
   const w = r.when;
   const child =
@@ -178,6 +183,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "gets its next occurrence, if it repeats (at most one)";
     case "note_interaction":
       return "updates when you last spoke to the people it names";
+    case "tell_other_rooms":
+      return "is noted in the other rooms that name it";
     case "ask":
       return "is asked about: you decide what happens next";
     case "route_answer":

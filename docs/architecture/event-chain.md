@@ -19,7 +19,6 @@ mutation
         search-index            Typesense
         entity embedding        vector index (skipped where vector search is off)
         webhook-delivery        outbound webhooks
-        cross-thread-notify     cross-thread notifications
         automation-trigger-match  automations react
         ...
 ```
@@ -36,8 +35,8 @@ mutation
   pg-boss is unavailable the call logs and returns; it never fails the
   mutation.
 - **Sync-origin writes** (`origin: "sync"`, a connector mirroring data in) do
-  not trigger outbound webhooks or cross-thread notifications. They still reach
-  the automation matcher, so an automation can opt in. A sync run reports once
+  not trigger outbound webhooks, nor a built-in rule that skips them
+  (`skipsSync`). They still reach the automation matcher, so an automation can opt in. A sync run reports once
   at its end with `connector_sync.complete.completed`.
 
 ## Proposals in the chain

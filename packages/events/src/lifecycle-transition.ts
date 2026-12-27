@@ -71,7 +71,7 @@
  *      advertised catalog (`integrations-capabilities.ts`) lists the update,
  *      not the transition — an external contract.
  *   4. reactors matching only `create | update`: `entity-embedding` (embeds
- *      the status projection), `cross-thread-notify`, `entity-media-copy`.
+ *      the status projection), `entity-media-copy`.
  *      Each gains `transition` at the flip (one match line each).
  * Turning it off needs 1 converted, 2 and 3 decided, 4 widened — together.
  *

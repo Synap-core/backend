@@ -131,6 +131,18 @@ export interface ReactionFactWhen {
    * no other built-in hears (the shape test checks it).
    */
   afterSeconds?: number;
+  /**
+   * Not a sync's bulk mirror (`origin: "sync"`, `SideEffectPayload.origin`): a
+   * first sync of 200 contacts is no news about any of them.
+   */
+  skipsSync?: true;
+  /**
+   * A condition the fact does not carry, read by the reactor BEFORE it queues
+   * the job: one indexed probe, for a type too frequent to queue a job each
+   * time (every edit). The effect reads it again, since another rule may have
+   * queued the job.
+   */
+  onlyIf?: "named_in_a_room";
 }
 
 /** WHEN: a move (the default) or a durable fact (R4). */
@@ -162,6 +174,8 @@ export interface ReactionFact {
   /** When it happened (the events row's timestamp, when it was owed). */
   occurredAt: string;
   cause?: TransitionCause;
+  /** A sync's bulk mirror, or a merge's moved role (`SideEffectPayload.origin`). */
+  origin?: "sync" | "merge";
   data: Record<string, unknown>;
 }
 
@@ -299,6 +313,11 @@ export type ReactionDo =
    * made, or an outreach was sent or answered. An act: no status moves.
    */
   | { effect: "note_interaction" }
+  /**
+   * The other rooms that name the edited thing or document are told it changed,
+   * each once (api `tell-other-rooms-effect.ts`). An act: a line in each room.
+   */
+  | { effect: "tell_other_rooms" }
   // ── The questions (R5c): one registry keyed on the question KIND (api
   // `answer-router.ts`) asks and routes. Both are acts: each moves nothing
   // itself, the question kind's own doors do.
@@ -635,9 +654,13 @@ export function someRuleHearsFact(
 ): boolean {
   return (
     isReactableFactType(f.type) &&
-    (builtInFactWhens(f).length > 0 ||
-      sources.some((s) => s.factTypes?.includes(f.type)))
+    (builtInFactWhens(f).length > 0 || someDeclaredRuleHearsFact(f.type))
   );
+}
+
+/** Does some DECLARED rule listen to this fact type? */
+export function someDeclaredRuleHearsFact(type: string): boolean {
+  return sources.some((s) => s.factTypes?.includes(type));
 }
 
 /**
@@ -717,9 +740,10 @@ export function reactionMatches(
 /** Does this rule listen to this durable fact (R4)? Pure. */
 export function factReactionMatches(
   r: Pick<ReactionDeclaration, "when">,
-  f: Pick<ReactionFact, "type"> & { data?: ReactionFact["data"] }
+  f: Pick<ReactionFact, "type" | "origin"> & { data?: ReactionFact["data"] }
 ): boolean {
   if (!isFactWhen(r.when) || !r.when.type.includes(f.type)) return false;
+  if (r.when.skipsSync && f.origin === "sync") return false;
   return Object.entries(r.when.where ?? {}).every(([key, values]) => {
     const v = f.data?.[key];
     return typeof v === "string" && values.includes(v);

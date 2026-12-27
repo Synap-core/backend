@@ -77,6 +77,8 @@ const EFFECT_TARGET: Record<
   create_next_occurrence: null,
   // A date on the people it names; no status.
   note_interaction: null,
+  // A line in the rooms that name it; no status.
+  tell_other_rooms: null,
   // R5c's acts: a question asked, an answer routed. Neither moves a status.
   ask: null,
   route_answer: null,

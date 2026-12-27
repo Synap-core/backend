@@ -20,7 +20,6 @@ import {
   seedSearchMissTracking,
 } from "./search-worker.js";
 import { handleWorkspaceInit } from "./workspace-init.js";
-import { handleCrossChannelNotify } from "./cross-channel-notifier.js";
 import {
   handleDocumentSnapshot,
   handleDocumentRestore,
@@ -379,7 +378,6 @@ const ALL_QUEUES = [
   "search-index",
   "search-bulk-index",
   "workspace-init",
-  "cross-thread-notify",
   "document-snapshot",
   "document-restore",
   "doc-autosave",
@@ -592,6 +590,9 @@ const RETIRED_QUEUES: string[] = [
   // Removed 2026-12-27: the built-in rule
   // `builtin:reviewed-import-is-summed-up` posts the message in its own job.
   "hydration-summary-post",
+  // Removed 2026-12-27: the built-in rule
+  // `builtin:edited-thing-told-in-its-rooms` writes the lines in its own job.
+  "cross-thread-notify",
 ];
 
 /**
@@ -821,14 +822,6 @@ export async function registerAllWorkers(): Promise<void> {
     handleWorkspaceInit(job)
   );
   logger.info("Registered worker: workspace-init");
-
-  // Cross-channel notifications
-  await boss.work("cross-thread-notify", async ([job]: any[]) =>
-    handleCrossChannelNotify(job)
-  );
-  logger.info(
-    "Registered worker: cross-thread-notify (cross-channel-notifier)"
-  );
 
   // Document snapshots
   await boss.work("document-snapshot", async ([job]: any[]) =>

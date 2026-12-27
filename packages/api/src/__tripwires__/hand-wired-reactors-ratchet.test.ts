@@ -64,8 +64,6 @@ const DEBT: Record<string, string> = {
   "decision-ask": "a proposed decision asks its person: converted last",
   "observation-sweep":
     "a merge or a build moves the work it is about: the rules engine does not hear outside facts yet",
-  "cross-thread-notify":
-    "tells the other rooms that name an edited thing: a rule would queue a job for every edit",
 };
 
 /** `const <name>: Reactor = { id: "<id>"`, over the whole source. */

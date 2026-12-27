@@ -184,6 +184,17 @@ describe("a fact rule's `where` (equality on top-level data)", () => {
     expect(factReactionMatches(plain, { type })).toBe(true);
   });
 
+  it("a rule that skips a sync misses its mirror writes, and hears every other", () => {
+    const edits = rule("edits", {
+      when: { on: "fact", type: [type], skipsSync: true },
+    });
+    expect(factReactionMatches(edits, { type, origin: "sync" })).toBe(false);
+    expect(factReactionMatches(edits, { type, origin: "merge" })).toBe(true);
+    expect(factReactionMatches(edits, { type })).toBe(true);
+    const all = rule("all", { when: { on: "fact", type: [type] } });
+    expect(factReactionMatches(all, { type, origin: "sync" })).toBe(true);
+  });
+
   it("a type whose rule waits (`afterSeconds`) is heard by no other built-in", () => {
     const facts = BUILT_IN_REACTIONS.flatMap((r) =>
       isFactWhen(r.when) ? [{ id: r.id, when: r.when }] : []

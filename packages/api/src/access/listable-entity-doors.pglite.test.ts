@@ -956,7 +956,6 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
   "workers/ai-workers.ts": "one entity, by id",
   "workers/automation-dry-run.ts":
     "an edit's before-state: one entity, by id, in the run's space",
-  "workers/cross-channel-notifier.ts": "one subject, by id",
   "workers/document-passages.ts":
     "re-embeds the entities that own one document, by document id",
   "workers/entity-embedding.ts": "indexes one row, by id",

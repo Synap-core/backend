@@ -17,7 +17,9 @@
  *  - last spoke to: a past meeting linked, or an outreach sent, moves the
  *    person's date once;
  *  - import: a reviewed import is summed up in the person's chat, once, a few
- *    seconds after.
+ *    seconds after;
+ *  - rooms: an edit is noted once in each OTHER room that names the thing or
+ *    the document; one no room names, or a sync's, queues no job.
  *
  * pg-boss is faked (the sends are collected and run here; a second send under
  * one job id answers null, as its own does). NOT covered here:
@@ -696,6 +698,124 @@ describe("converted reactors: one outcome, however often delivered", () => {
     // Shown live once: a repeat broadcasts nothing.
     expect(h.shownLive).toEqual([rows[0]!.channel_id]);
     expect(await appliedBy("builtin:reviewed-import-is-summed-up")).toBe(1);
+  });
+
+  it("rooms: an edit is noted once in each other room that names it; one no room names, or a sync's, queues no job", async () => {
+    const rooms = { here: randomUUID(), a: randomUUID(), b: randomUUID() };
+    const work = await session("Plan the launch");
+    await q(`update focus_sessions set channel_id = $2 where id = $1`, [
+      work,
+      rooms.here,
+    ]);
+    const thing = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties, system_data, created_at, updated_at)
+       values ($1, $2, 'task', 'Launch', '{}'::jsonb, '{}'::jsonb, now(), now())`,
+      [thing, OWNER]
+    );
+    const doc = randomUUID();
+    await q(`insert into documents (id, user_id, title) values ($1, $2, $3)`, [
+      doc,
+      OWNER,
+      "Q3 plan",
+    ]);
+    const name = (room: string, type: string, id: string, how: string) =>
+      q(
+        `insert into channel_context_items (channel_id, object_type, object_id, relationship_type, user_id)
+         values ($1, $2, $3, $4, $5)`,
+        [room, type, id, how, OWNER]
+      );
+    /** The update door owes this; the job it queued, if any. */
+    const edit = async (
+      subjectType: "entity" | "document",
+      subjectId: string,
+      over: { origin?: "sync"; sessionId?: string } = {}
+    ) => {
+      const owed = await db.transaction((tx) =>
+        oweEvent(tx, {
+          subjectType,
+          action: "update",
+          subjectId,
+          userId: OWNER,
+          data: { title: "x" },
+          ...over,
+          delivery: "full",
+        })
+      );
+      await dispatchOwed(owed);
+      return jobs.find((j) => j.eventId === owed.id);
+    };
+    const noted = async (room: string) =>
+      (
+        await q<{ content: string }>(
+          `select content from messages where channel_id = $1 order by timestamp`,
+          [room]
+        )
+      ).rows.map((r) => r.content);
+
+    // By far the most edits: no room names it, no job to find that out.
+    expect(await edit("entity", thing)).toBeUndefined();
+
+    await name(rooms.here, "entity", thing, "created");
+    await name(rooms.a, "entity", thing, "created");
+    // Named twice in one room: still one line there.
+    await name(rooms.a, "entity", thing, "updated");
+    await name(rooms.b, "document", doc, "referenced");
+    expect(await edit("entity", thing, { origin: "sync" })).toBeUndefined();
+
+    const job = (await edit("entity", thing, { sessionId: work }))!;
+    expect(await noted(rooms.a)).toEqual([]);
+    await atTheCap(job);
+    expect((await handleReactions(job)).applied).toBe(1);
+    expect((await handleReactions(job)).applied).toBe(0);
+    const line = (what: string) =>
+      `[Cross-channel update] The ${what} was updated in another conversation.`;
+    expect(await noted(rooms.a)).toEqual([line('task "Launch"')]);
+    // The room the edit was made in already knows.
+    expect(await noted(rooms.here)).toEqual([]);
+    expect(await noted(rooms.b)).toEqual([]);
+    expect(await appliedBy("builtin:edited-thing-told-in-its-rooms")).toBe(1);
+
+    const onDoc = (await edit("document", doc))!;
+    await handleReactions(onDoc);
+    await handleReactions(onDoc);
+    expect(await noted(rooms.b)).toEqual([line('document "Q3 plan"')]);
+
+    // A status change is a move, not an edit: told the same way.
+    const transitionId = randomUUID();
+    const at = new Date().toISOString();
+    await q(
+      `insert into lifecycle_transition_outbox (transition_id, transition, created_at)
+       values ($1, $2::jsonb, now())`,
+      [
+        transitionId,
+        JSON.stringify({
+          transitionId,
+          subjectType: "entity",
+          subjectId: thing,
+          entityId: thing,
+          profileSlug: "task",
+          role: null,
+          property: "taskStatus",
+          from: "todo",
+          to: "in-progress",
+          fromCategory: "open",
+          category: "active",
+          actorKind: "human",
+          actorClass: "human",
+          userId: OWNER,
+          agentUserId: null,
+          sessionId: work,
+          workspaceId: null,
+          occurredAt: at,
+          recordedAt: at,
+        }),
+      ]
+    );
+    await handleReactions({ transitionId });
+    await handleReactions({ transitionId });
+    expect(await noted(rooms.a)).toHaveLength(2);
+    expect(await noted(rooms.here)).toEqual([]);
   });
 
   it("pod-wide proposal: the pod's admin is told once; a space's or a decided one tells nobody", async () => {
