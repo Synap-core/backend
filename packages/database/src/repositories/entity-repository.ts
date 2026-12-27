@@ -187,11 +187,9 @@ export interface UpdateEntityInput {
   /**
    * Suppress the repository's standard `entities.update.completed` event.
    *
-   * Callers that emit their own domain event (e.g. the automation executor
-   * wraps updates in an automation-context event via `emitSideEffects()`)
-   * pass `skipEvent: true` to avoid double-emission while still benefiting
-   * from validation, indexing, and the workspace lens. Downstream
-   * materializers react to the caller's event, not the repo's.
+   * A caller that owes its own fact in the same transaction (the automation
+   * executor's update, whose fact names the run as its cause) passes
+   * `skipEvent: true`: that fact's delivery appends the write's one row.
    */
   skipEvent?: boolean;
 }

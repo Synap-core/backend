@@ -59,7 +59,7 @@ vi.mock("../../utils/realtime-broadcast.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
+  dispatchOwed: async () => 0,
   dispatchLifecycleTransition: async () => undefined,
 }));
 // The write is let through: the ladder is tested where it lives.
@@ -234,6 +234,10 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(pgliteTableDdl(value));
   }
+  // The producer key's index (0502): what makes a second owe of it a no-op.
+  await h.client!.exec(
+    `create unique index event_outbox_dedupe on event_outbox (dedupe_key) where dedupe_key is not null`
+  );
   await q(
     `insert into users (id, email, user_type) values ($1, 'o@example.test', 'human')`,
     [OWNER]
