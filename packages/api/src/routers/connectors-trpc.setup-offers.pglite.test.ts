@@ -98,14 +98,31 @@ const automation = async (
   );
   return id;
 };
+/** A space the member owns (a playbook offer lives in one: pod-wide ones are system-managed). */
+const space = async () => {
+  const ws = randomUUID();
+  await q(
+    `insert into workspaces (id, name, owner_id, settings, created_at, updated_at)
+     values ($1, 'Offers space', $2, '{}'::jsonb, now(), now())`,
+    [ws, MEMBER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role)
+     values ($1, $2, $3, 'owner')`,
+    [randomUUID(), ws, MEMBER]
+  );
+  return ws;
+};
+
 const playbook = (
   name: string,
   cols: { tools?: unknown; stages?: unknown; requires?: unknown },
-  status = "draft"
+  status = "draft",
+  workspaceId: string | null = null
 ) =>
   q(
-    `insert into playbooks (id, name, status, tools, stages, requires, created_by)
-     values ($1,$2,$3,$4::jsonb,$5::jsonb,$6::jsonb,$7)`,
+    `insert into playbooks (id, name, status, tools, stages, requires, created_by, workspace_id)
+     values ($1,$2,$3,$4::jsonb,$5::jsonb,$6::jsonb,$7,$8)`,
     [
       randomUUID(),
       name,
@@ -114,6 +131,7 @@ const playbook = (
       JSON.stringify(cols.stages ?? []),
       JSON.stringify(cols.requires ?? []),
       MEMBER,
+      workspaceId,
     ]
   );
 
@@ -190,9 +208,12 @@ describe("connectors.setupOffers, in the pod", () => {
   });
 
   it("offers a playbook that lists the verb in a stage's tools", async () => {
-    await playbook("Review PRs", {
-      stages: [{ name: "s", tools: ["gh_get"] }],
-    });
+    await playbook(
+      "Review PRs",
+      { stages: [{ name: "s", tools: ["gh_get"] }] },
+      "draft",
+      await space()
+    );
     const out = await offers({ toolId: TOOL });
     expect(out.inPod.ok && out.inPod.offers).toEqual([
       expect.objectContaining({
@@ -204,7 +225,12 @@ describe("connectors.setupOffers, in the pod", () => {
   });
 
   it("offers a playbook that requires the tool's capability key", async () => {
-    await playbook("Needs GitHub", { requires: ["gh"] }, "paused");
+    await playbook(
+      "Needs GitHub",
+      { requires: ["gh"] },
+      "paused",
+      await space()
+    );
     const out = await offers({ toolId: TOOL });
     expect(out.inPod.ok && out.inPod.offers).toEqual([
       expect.objectContaining({
@@ -213,6 +239,12 @@ describe("connectors.setupOffers, in the pod", () => {
         why: { type: "requires", value: "gh" },
       }),
     ]);
+  });
+
+  it("does not offer a pod-wide playbook: no one can switch it on from here", async () => {
+    await playbook("System review", { tools: ["gh_get"] });
+    const out = await offers({ toolId: TOOL });
+    expect(out.inPod.ok && out.inPod.offers).toEqual([]);
   });
 
   it("finds the tool by provider as well", async () => {

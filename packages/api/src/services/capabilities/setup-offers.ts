@@ -27,6 +27,7 @@ import {
   and,
   eq,
   inArray,
+  isNull,
   ne,
   liveLinkWhere,
   drizzleSql,
@@ -223,6 +224,27 @@ async function readInPod(
       playbooks: scopedDb(access).predicate(playbooks),
     },
   });
+  // A pod-wide playbook is system-managed: `playbooks.update` refuses it for
+  // everyone (`assertWorkspaceWrite`, no owner given), so it could never be
+  // switched on from here. It is not offered (offering it would always fail).
+  const playbookIds = users
+    .filter((u) => u.kind === "playbook" && u.status !== "active")
+    .map((u) => u.id);
+  const podWide = new Set(
+    playbookIds.length === 0
+      ? []
+      : (
+          await db
+            .select({ id: playbooks.id })
+            .from(playbooks)
+            .where(
+              and(
+                inArray(playbooks.id, playbookIds),
+                isNull(playbooks.workspaceId)
+              )
+            )
+        ).map((r) => r.id)
+  );
   const readVerbs = new Set(tool.readVerbs);
   const offers: SetupOffer[] = [];
   const alreadyOn: NonNullable<SetupOffersResult["inPod"]["alreadyOn"]> = [];
@@ -231,6 +253,7 @@ async function readInPod(
       alreadyOn.push({ kind: u.kind, id: u.id, name: u.name });
       continue;
     }
+    if (u.kind === "playbook" && podWide.has(u.id)) continue;
     offers.push({
       kind: u.kind,
       id: u.id,
