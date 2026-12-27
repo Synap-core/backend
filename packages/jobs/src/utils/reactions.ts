@@ -121,8 +121,8 @@ export interface ReactionFactWhen {
    * Equality on the fact's TOP-LEVEL `data` keys: every key named must hold
    * one of its listed strings (`{ toStage: ["post"] }`). A key the fact does
    * not carry, or carries as anything but a string, does not match. Read by
-   * the job ({@link factReactionMatches}); the reactor's queue gate reads
-   * only the type, so a fact that misses it costs one job and plans nothing.
+   * the reactor's queue gate and again by the job
+   * ({@link factReactionMatches}), so a fact that misses it queues nothing.
    */
   where?: Readonly<Record<string, readonly string[]>>;
 }
@@ -287,6 +287,12 @@ export type ReactionDo =
    * lets exactly one exist. It moves nothing itself.
    */
   | { effect: "create_next_occurrence" }
+  /**
+   * When you last spoke to the people it names moves forward (api
+   * `note-interaction-effect.ts`): a link an interaction is read from was
+   * made, or an outreach was sent or answered. An act: no status moves.
+   */
+  | { effect: "note_interaction" }
   // ── The questions (R5c): one registry keyed on the question KIND (api
   // `answer-router.ts`) asks and routes. Both are acts: each moves nothing
   // itself, the question kind's own doors do.
@@ -334,6 +340,12 @@ export type ReactionDo =
    * close door and the run's stage door.
    */
   | { effect: "close_declined_import_run" }
+  /**
+   * An approved import of a connection whose owner chose to keep it syncing:
+   * its next syncs apply by themselves (api
+   * `keep-connection-syncing-effect.ts`). An act: it earns one standing rule.
+   */
+  | { effect: "keep_connection_syncing" }
   // ── Notices and access: a push, a lift, a telling, a re-check. All ACTS.
   /** Push the hand-over an agent owed the person (`needs_you_raised` fact). */
   | { effect: "push_needs_you" }
@@ -354,6 +366,8 @@ export type ReactionDo =
   | { effect: "grade_ended_run" }
   /** Write the closing report into the session's document. */
   | { effect: "write_closing_report" }
+  /** Queue the ONE recap of a session whose event is over (queue `session-recap`). */
+  | { effect: "recap_session" }
   /** Bind the wake Waits a run's end or a close owes (`createWait`). */
   | { effect: "wake_session_news" }
   /**
@@ -590,14 +604,19 @@ export function someDeclaredRuleHears(subjectType: string): boolean {
   return types.has(subjectType) || types.has("*");
 }
 
-/** The fact types some rule listens to: the built-ins' and every source's (R4). */
-export function listenedFactTypes(): ReadonlySet<string> {
-  return new Set([
-    ...BUILT_IN_REACTIONS.flatMap((r) =>
-      isFactWhen(r.when) ? r.when.type : []
-    ),
-    ...sources.flatMap((s) => s.factTypes ?? []),
-  ]);
+/**
+ * Does some rule listen to this fact (R4)? THE reactor's queue gate: a
+ * built-in rule is matched whole (its WHEN is static, `where` included), a
+ * source's declared rules by their fact types.
+ */
+export function someRuleHearsFact(
+  f: Parameters<typeof factReactionMatches>[1]
+): boolean {
+  return (
+    isReactableFactType(f.type) &&
+    (BUILT_IN_REACTIONS.some((r) => factReactionMatches(r, f)) ||
+      sources.some((s) => s.factTypes?.includes(f.type)))
+  );
 }
 
 /**
@@ -691,10 +710,14 @@ export function factReactionMatches(
 /**
  * What an ACT may target: anything a status door moves, and the rows an act
  * reaches through their own doors without moving a status (an access
- * request's block lifted, a document told). A MOVE targets only the former.
+ * request's block lifted, a document told, a link read). A MOVE targets only the former.
  */
 export type ReactionActTargetType =
-  TransitionSubjectType | "access_request" | "document" | "automation_run";
+  | TransitionSubjectType
+  | "access_request"
+  | "document"
+  | "automation_run"
+  | "relation";
 
 /** One write a reaction's effect would make, read BEFORE anything is written. */
 export type PlannedWrite = PlannedMove | PlannedAct;

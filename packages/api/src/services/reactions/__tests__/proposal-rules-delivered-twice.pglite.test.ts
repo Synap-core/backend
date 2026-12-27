@@ -1,5 +1,6 @@
 /**
- * Three proposal rules (settle, retire, close an import). Each is
+ * Four proposal rules (settle, retire, close an import, keep a connection
+ * syncing). Each is
  * proven here to act ONCE when its move's reactions job is delivered TWICE
  * (a job past its singleton window, `REACTION_FACT_DEDUP_SECONDS`, or a crash
  * between the job's work and its completion), on one PGlite with the REAL
@@ -15,7 +16,9 @@
  *  - `builtin:moot-proposals-retire`: the agent's stale "move it to fixing"
  *    request is expired ONCE (one expiry owed), logged ONCE as the rule's;
  *  - `builtin:declined-import-run-closes`: the run is closed ONCE, and the
- *    close names the rule as its cause.
+ *    close names the rule as its cause;
+ *  - `builtin:approved-import-keeps-syncing`: the connection's owner earns ONE
+ *    standing rule, pod-wide import included; nobody else, and nothing else.
  *
  * Each case first proves the move queued a reactions job and that both
  * deliveries of it ran (non-vacuity), then the one outcome.
@@ -123,6 +126,7 @@ import { DECLINED_IMPORT_RUN_REACTION_ID } from "@synap/jobs/utils/reactions/bui
 import { settleProposalReactionEffect } from "../settle-proposal-effect.js";
 import { retireMootReactionEffect } from "../retire-moot-effect.js";
 import { closeDeclinedImportRunEffect } from "../close-declined-import-run-effect.js";
+import { keepConnectionSyncingReactionEffect } from "../keep-connection-syncing-effect.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -164,6 +168,7 @@ beforeAll(async () => {
   registerReactionEffect(settleProposalReactionEffect);
   registerReactionEffect(retireMootReactionEffect);
   registerReactionEffect(closeDeclinedImportRunEffect);
+  registerReactionEffect(keepConnectionSyncingReactionEffect);
 }, 180_000);
 
 /**
@@ -349,6 +354,49 @@ async function declinedImport(cause?: TransitionCause) {
   return { sessionId, moveId: move!.id };
 }
 
+/** A connection's first import, decided through the door by the reviewer; its move. */
+async function connectionImport(input: {
+  connectionOwner: string;
+  to?: "approved" | "rejected";
+  cause?: TransitionCause;
+}) {
+  const connectionId = randomUUID();
+  await q(
+    `insert into secrets (id, user_id, name, type) values ($1, $2, 'google', 'oauth')`,
+    [connectionId, input.connectionOwner]
+  );
+  const id = randomUUID();
+  await q(
+    `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, created_at, updated_at)
+     values ($1, 'entity', $2, 'import.graph', $3::jsonb, 'pending', $4, now(), now())`,
+    [
+      id,
+      randomUUID(),
+      JSON.stringify({ connectionSync: { connectionId, keepSyncing: true } }),
+      USER,
+    ]
+  );
+  const to = input.to ?? "approved";
+  await transitionProposal(db, {
+    to: to === "approved" ? ProposalStatus.APPROVED : ProposalStatus.REJECTED,
+    set: { reviewedBy: USER, reviewedAt: new Date() },
+    where: eq(proposals.id, id),
+    ...(input.cause ? { cause: input.cause } : {}),
+  });
+  const [move] = await owedMovesOf(id, to);
+  return { connectionId, moveId: move!.id };
+}
+
+const syncRulesOf = async (connectionId: string) =>
+  (
+    await q<{ verdict: string; created_by: string }>(
+      `select verdict, created_by from governance_rules
+        where target_kind = 'connection' and target_pattern = $1
+          and revoked_at is null`,
+      [connectionId]
+    )
+  ).rows;
+
 const closesOf = (sessionId: string) =>
   h.closes.filter((c) => c.sessionId === sessionId);
 
@@ -408,10 +456,37 @@ describe("each converted rule acts once when its job is delivered twice", () => 
       await appliedLog(DECLINED_IMPORT_RUN_REACTION_ID, moveId)
     ).toHaveLength(1);
   });
+
+  it("an approved connection import: ONE standing rule, by the rule; nothing before its job", async () => {
+    const { connectionId, moveId } = await connectionImport({
+      connectionOwner: USER,
+    });
+    await dispatchLifecycleTransition(moveId);
+    expect(await syncRulesOf(connectionId)).toEqual([]);
+
+    expect(await deliverAndRunTwice(moveId)).toBe(1);
+
+    expect(await syncRulesOf(connectionId)).toEqual([
+      expect.objectContaining({ verdict: "auto" }),
+    ]);
+    expect(
+      await appliedLog("builtin:approved-import-keeps-syncing", moveId)
+    ).toHaveLength(1);
+  });
+
+  it("a rejected import, or one approved by someone else than the connection's owner, earns none", async () => {
+    for (const made of [
+      await connectionImport({ connectionOwner: USER, to: "rejected" }),
+      await connectionImport({ connectionOwner: "someone-else" }),
+    ]) {
+      await deliverAndRunTwice(made.moveId);
+      expect(await syncRulesOf(made.connectionId)).toEqual([]);
+    }
+  });
 });
 
 /**
- * The three reactors ran whatever the chain's depth; their rules are not
+ * The four reactors ran whatever the chain's depth; their rules are not
  * under the chain-depth cap (`underChainGuard: false`), so a move at the cap
  * still settles, retires and closes. NEGATIVE CONTROL: the settle rule back
  * under the cap, and its case goes red.
@@ -433,5 +508,14 @@ describe("a move at the chain-depth cap still reaches each converted rule", () =
     const { sessionId, moveId } = await declinedImport(atTheCap());
     await handleReactions({ transitionId: moveId });
     expect(closesOf(sessionId)).toHaveLength(1);
+  });
+
+  it("an approved connection import at the cap: its rule is earned", async () => {
+    const { connectionId, moveId } = await connectionImport({
+      connectionOwner: USER,
+      cause: atTheCap(),
+    });
+    await handleReactions({ transitionId: moveId });
+    expect(await syncRulesOf(connectionId)).toHaveLength(1);
   });
 });

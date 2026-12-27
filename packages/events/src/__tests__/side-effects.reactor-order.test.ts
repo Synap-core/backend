@@ -47,10 +47,7 @@ const FIRST_PARTY = [
   "cross-thread-notify",
   "automation-trigger-match",
   "hydration-summary",
-  "session-recap-trigger",
-  "connection-sync-approval",
   "document-passages",
-  "interaction-note",
 ];
 
 describe("the automation matcher's reactor keeps its place in the fan-out", () => {

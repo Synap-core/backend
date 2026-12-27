@@ -89,6 +89,9 @@ const DOORS = [
   "runPlaybook",
   // A repeating thing's next item: THE next-item door (unique index 0523).
   "createNextOccurrence",
+  // When you last spoke to someone: the one evidence reader, then its door
+  // (`noteInteraction`), which only moves the date forward.
+  "noteInteractionsFrom",
   // R5c's acts, through THE question kinds (`answer-router.ts`): a question
   // asked through its kind's own ask door (`askQuestion`), an answer handed
   // to the kind that asked it (`routeAnswer`), whose own doors act on it.
@@ -107,6 +110,8 @@ const DOORS = [
   // A declined import run: its close through the close door
   // (`completeFocusSession` → `setSessionStatus`).
   "closeDeclinedImportRun",
+  // A connection kept in sync: the mint of its one standing rule.
+  "applyConnectionSyncApprovalForProposal",
   // ── The notice and access acts ──
   // The needs-you push: the producer, then THE notification door.
   "pushNeedsYouRaised",
@@ -122,6 +127,8 @@ const DOORS = [
   "enqueueEndedRunGrade",
   // A goal counted again after an approval: a pg-boss job send too.
   "enqueueGoalCount",
+  // A session's recap: a pg-boss job send too.
+  "enqueueSessionRecap",
   // Wake whoever waits on a session's news: the Waits door (`createWait`).
   "bindSessionNewsWakes",
   // The closing report: the session document's section door.

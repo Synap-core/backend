@@ -102,7 +102,11 @@ export function reactionWhenWords(r: ReactionDeclaration): string {
   const subject =
     (child
       ? article(child.name.toLowerCase())
-      : (SUBJECT_WORDS[w.subjectType] ?? w.subjectType)) +
+      : w.profileSlug?.length
+        ? article(
+            w.profileSlug.map((s) => s.replace(/[-_]/g, " ")).join(" or ")
+          )
+        : (SUBJECT_WORDS[w.subjectType] ?? w.subjectType)) +
     (w.carries ? ` with a ${w.carries}` : "");
   const to = [...(w.to ?? []), ...(w.category ?? [])].map((s) =>
     s.replace(/_/g, " ")
@@ -172,6 +176,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "has a playbook started on it, unless one already runs on it";
     case "create_next_occurrence":
       return "gets its next occurrence, if it repeats (at most one)";
+    case "note_interaction":
+      return "updates when you last spoke to the people it names";
     case "ask":
       return "is asked about: you decide what happens next";
     case "route_answer":
@@ -184,6 +190,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "closes the proposals about it that it made unnecessary";
     case "close_declined_import_run":
       return "closes its import when none of its proposals is left to decide (or finishes it if one was applied)";
+    case "keep_connection_syncing":
+      return "lets its connection sync without asking, if its owner chose to keep syncing";
     case "push_needs_you":
       return "notifies the person it was handed to";
     case "lift_access_block":
@@ -196,6 +204,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "is graded on its criteria, if the pod ran it";
     case "write_closing_report":
       return "gets its closing report written into its document";
+    case "recap_session":
+      return "gets a recap in its room, with the follow-ups to decide";
     case "wake_session_news":
       return "wakes the agents waiting to hear about it";
     case "run_goal_loop":

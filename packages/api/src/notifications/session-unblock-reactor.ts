@@ -39,7 +39,6 @@ import {
   links,
   liveLinkWhere,
   notifications,
-  or,
   projectTracks,
   projects,
 } from "@synap/database";
@@ -48,18 +47,16 @@ import { isDeclinedValue } from "@synap-core/types/ask";
 import { EVENT_GRADED_KINDS } from "../services/dev-loop/recheck-criteria.js";
 import { readCriteria, type SessionCriterion } from "@synap/playbooks";
 import {
-  DEPENDENCY_LINK_TYPE,
   REPLACES_LINK_TYPE,
   classifyDependencyBlocker,
   isDependencyEnded,
 } from "@synap-core/types/connections";
 import { resolveTrackStatusLabel } from "@synap-core/types/vocabulary";
 import { AccessContext, scopedDb } from "../access/index.js";
-import { DELIVERED_REASON } from "../services/links/blocked-by-waits.js";
+import { waitingWhenItEnded } from "../services/links/blocked-by-waits.js";
 import { readDependencyState } from "../services/links/dependency-links.js";
 import { goalOwnerToAsk } from "../services/tracks/goal-content.js";
 import {
-  getSessionEdgesFor,
   openBlockerIds,
   replacedBlockerDependents,
 } from "../services/focus-sessions/session-blocked-by.js";
@@ -277,13 +274,15 @@ async function checkedSince(
 }
 
 /**
- * A session CLOSED: whoever waited only on it is woken and told. Returns how
- * many. Fired by `builtin:closed-session-unblocks-waiting`.
+ * A session CLOSED at `endedAt`: whoever waited only on it is woken and told.
+ * Returns how many. Fired by `builtin:closed-session-unblocks-waiting`.
  */
-export async function unblockAfterClose(closedId: string): Promise<number> {
-  // Inbound `blocked_by` edges — the sessions that DECLARED they were
-  // waiting on this one.
-  const { unblocks } = await getSessionEdgesFor(closedId);
+export async function unblockAfterClose(
+  closedId: string,
+  endedAt: Date
+): Promise<number> {
+  // The sessions that DECLARED they were waiting on this one.
+  const waiting = await waitingWhenItEnded("session", [closedId], endedAt);
 
   // The closed session's goal, for the body. `complete-session.ts` DOES put
   // `goal` on the payload, but this reads the row anyway: the payload shape
@@ -322,7 +321,7 @@ export async function unblockAfterClose(closedId: string): Promise<number> {
 
   const dependentIds = [
     ...new Set([
-      ...unblocks,
+      ...waiting.filter((w) => w.fromType === "session").map((w) => w.fromId),
       ...waitingOnReplaced,
       ...outputsWaitedOnBy.map((o) => o.dependentSessionId),
     ]),
@@ -440,27 +439,11 @@ export async function unblockAfterGoalEnded(
         )
       )
   ).map((r) => r.id);
-  // A delivered goal also releases its links (`release_link`, on the Waits'
-  // own queue), and that may run first: a link this end released was waiting
-  // when the goal ended, so it still counts.
-  const waiting = await db
-    .select({ fromType: links.fromType, fromId: links.fromId })
-    .from(links)
-    .where(
-      and(
-        or(
-          liveLinkWhere(),
-          and(
-            eq(links.state, "released"),
-            eq(links.releaseReason, DELIVERED_REASON.track),
-            gte(links.releasedAt, endedAt)
-          )
-        ),
-        eq(links.linkType, DEPENDENCY_LINK_TYPE),
-        eq(links.toType, "track"),
-        inArray(links.toId, [goal.id, ...replaced])
-      )
-    );
+  const waiting = await waitingWhenItEnded(
+    "track",
+    [goal.id, ...replaced],
+    endedAt
+  );
   const sessionIds = [
     ...new Set(
       waiting.filter((w) => w.fromType === "session").map((w) => w.fromId)
@@ -629,12 +612,13 @@ export async function unblockAfterGoalEnded(
 }
 
 /**
- * An entity DELIVERED (a decision accepted): the sessions that waited on it
- * (directly, or on an entity it replaced) are told once nothing else holds
- * them — the rule every blocker follows.
+ * An entity DELIVERED at `endedAt` (a decision accepted): the sessions that
+ * waited on it (directly, or on an entity it replaced) are told once nothing
+ * else holds them — the rule every blocker follows.
  */
 export async function unblockAfterEntityDelivered(
-  entityId: string
+  entityId: string,
+  endedAt: Date
 ): Promise<number> {
   // THE ROW is the authority: it must have delivered NOW (a redelivered event
   // about an entity reopened since reads its real status here).
@@ -689,19 +673,16 @@ export async function unblockAfterEntityDelivered(
         )
       )
   ).map((r) => r.id);
-  const waiting = await db
-    .select({ id: links.fromId })
-    .from(links)
-    .where(
-      and(
-        liveLinkWhere(),
-        eq(links.linkType, DEPENDENCY_LINK_TYPE),
-        eq(links.fromType, "session"),
-        eq(links.toType, "entity"),
-        inArray(links.toId, [entity.id, ...replaced])
-      )
-    );
-  const sessionIds = [...new Set(waiting.map((w) => w.id))];
+  const waiting = await waitingWhenItEnded(
+    "entity",
+    [entity.id, ...replaced],
+    endedAt
+  );
+  const sessionIds = [
+    ...new Set(
+      waiting.filter((w) => w.fromType === "session").map((w) => w.fromId)
+    ),
+  ];
   if (sessionIds.length === 0) return 0;
 
   const sessions = await db

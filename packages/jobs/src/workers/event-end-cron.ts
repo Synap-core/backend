@@ -5,7 +5,7 @@
  * which finds `event` entities whose `endDate` has just crossed `now` and, for
  * each event that still has an ACTIVE focus session bound to it (event mode),
  * flips that session's stage to `post` — which emits `focus_session.stage_changed`
- * and (via the session-recap reactor) enqueues the recap.
+ * and (via the built-in recap rule) enqueues the recap.
  *
  * This worker runs IN the backend (apps/api) process, but @synap/jobs cannot
  * statically import @synap/api (circular dep: api → jobs → database). So apps/api

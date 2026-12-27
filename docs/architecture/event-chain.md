@@ -28,9 +28,13 @@ mutation
   repositories that extend `BaseRepository` write the `.completed` event
   themselves (`emitCompleted`, `packages/database/src/repositories/base-repository.ts`).
 - `emitSideEffects()` (`packages/events/src/side-effects.ts`) runs the reactors
-  registered in `packages/events/src/reactors.ts` in registration order. A new
-  reaction is a new reactor, never an edit to the emit loop. If pg-boss is
-  unavailable the call logs and returns; it never fails the mutation.
+  registered in `packages/events/src/reactors.ts` in registration order. They
+  are plumbing, each named with its reason in the tripwire
+  `hand-wired-reactors-ratchet.test.ts`. A new product reaction ("when X
+  happens, do Y") is a row of `BUILT_IN_REACTIONS`
+  (`packages/jobs/src/utils/reactions/built-ins/`), never a new reactor. If
+  pg-boss is unavailable the call logs and returns; it never fails the
+  mutation.
 - **Sync-origin writes** (`origin: "sync"`, a connector mirroring data in) do
   not trigger outbound webhooks or cross-thread notifications. They still reach
   the automation matcher, so an automation can opt in. A sync run reports once

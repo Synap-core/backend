@@ -141,18 +141,9 @@ export const workerRegistry: WorkerMetadata[] = [
     id: "session-recap",
     name: "Session Recap",
     description:
-      "On-demand (enqueued by the session-recap reactor when a focus session advances to its `post` stage). Delegates to the api-side runner which reads the session's produced entities, asks the IS to summarize + propose follow-ups, posts the recap to the session's channel, and surfaces the follow-ups as ONE governed proposal.",
+      "On-demand (enqueued by the rule builtin:ended-event-gets-its-recap when a focus session advances to its `post` stage). Delegates to the api-side runner which reads the session's produced entities, asks the IS to summarize + propose follow-ups, posts the recap to the session's channel, and surfaces the follow-ups as ONE governed proposal.",
     triggers: ["queue:session-recap"],
     outputs: ["message.create.completed", "proposal.created"],
-    category: "ai",
-  },
-  {
-    id: "connection-sync-approval",
-    name: "Connection Sync Approval",
-    description:
-      "On-demand (enqueued by the connection-sync-approval reactor for every proposal transition into approved, pod-wide included). When the approved proposal is a connection's import.graph carrying data.connectionSync with keepSyncing on, and the approver owns the connection, ensures exactly one active `auto` governance rule targeting that connection (source_proposal_id lineage). Idempotent; no-op for every other proposal.",
-    triggers: ["queue:connection-sync-approval"],
-    outputs: [],
     category: "ai",
   },
   {

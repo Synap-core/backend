@@ -96,7 +96,7 @@ describe("emitSideEffects — origin: 'sync'", () => {
     const ids = reactors.map((r) => r.id);
     // Non-vacuity: the registry this scan walks is the real one, and every
     // named skipper is registered.
-    expect(reactors.length).toBeGreaterThanOrEqual(7);
+    expect(reactors.length).toBeGreaterThanOrEqual(5);
     expect(ids).toContain("search-index");
     for (const id of SKIPS_SYNC_ORIGIN) expect(ids).toContain(id);
 
@@ -115,58 +115,5 @@ describe("emitSideEffects — origin: 'sync'", () => {
         }
       }
     }
-  });
-});
-
-describe("connection-sync-approval reactor (on the proposal's transition)", () => {
-  /** A proposal's move, as the dispatcher fans it out (`emitLifecycleTransition`). */
-  const moved = (to: string, workspaceId: string | null = "ws-1") => ({
-    subjectType: "proposal",
-    action: "transition",
-    subjectId: "prop-1",
-    userId: "user-1",
-    workspaceId,
-    data: { subjectType: "proposal", subjectId: "prop-1", from: "pending", to },
-  });
-
-  it("enqueues the approval worker for a move into approved (keyed per proposal)", async () => {
-    await emitSideEffects(moved("approved"));
-    const call = send.mock.calls.find(
-      (c) => c[0] === "connection-sync-approval"
-    );
-    expect(call).toBeDefined();
-    expect(call![1]).toEqual({ proposalId: "prop-1", userId: "user-1" });
-    expect(call![2]).toMatchObject({
-      singletonKey: "connection-sync-approval:prop-1",
-      // A bare key dedups nothing on this standard queue (pg-boss job_i4).
-      singletonSeconds: 3600,
-    });
-  });
-
-  it("a POD-WIDE approval enqueues too: the transition has no workspace gate", async () => {
-    await emitSideEffects(moved("approved", null));
-    expect(queuesSent()).toContain("connection-sync-approval");
-  });
-
-  it("one approval = its transition + the old `proposal.approved` event ⇒ exactly ONE enqueue", async () => {
-    await emitSideEffects(moved("approved"));
-    await emitSideEffects({
-      subjectType: "proposal",
-      action: "approved",
-      subjectId: "prop-1",
-      userId: "user-1",
-      workspaceId: "ws-1",
-      data: { proposalStatus: "approved" },
-    });
-    expect(
-      queuesSent().filter((q) => q === "connection-sync-approval")
-    ).toHaveLength(1);
-  });
-
-  it("does not enqueue for any other move (rejected, auto_approved, reverted)", async () => {
-    for (const to of ["rejected", "auto_approved", "reverted"]) {
-      await emitSideEffects(moved(to));
-    }
-    expect(queuesSent()).not.toContain("connection-sync-approval");
   });
 });

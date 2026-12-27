@@ -265,13 +265,7 @@ import {
   NEEDS_YOU_PROJECTION_QUEUE,
 } from "./needs-you-projection.js";
 import {
-  handleConnectionSyncApproval,
-  CONNECTION_SYNC_APPROVAL_QUEUE,
-} from "./connection-sync-approval.js";
-import {
-  handleInteractionNote,
   handleInteractionSweep,
-  INTERACTION_NOTE_QUEUE,
   INTERACTION_SWEEP_QUEUE,
 } from "./interaction-note.js";
 import {
@@ -507,9 +501,7 @@ const ALL_QUEUES = [
   SESSION_RECAP_QUEUE,
   // Needs-you projection (on-demand, by its reactor; runner slot, IoC).
   NEEDS_YOU_PROJECTION_QUEUE,
-  CONNECTION_SYNC_APPROVAL_QUEUE,
-  // When we last spoke to someone: on demand (reactor) + the daily sweep.
-  INTERACTION_NOTE_QUEUE,
+  // When we last spoke to someone: the daily sweep.
   INTERACTION_SWEEP_QUEUE,
   CONNECTION_SYNC_RUN_QUEUE,
   PROACTIVE_SCAN_QUEUE,
@@ -593,6 +585,12 @@ const RETIRED_QUEUES: string[] = [
   // fires from its own Wait (`automation-schedule-waits.ts`), and the waits
   // tick's `schedule` pass arms a missing one.
   "automation-cron-scheduler",
+  // Removed 2026-12-27: the built-in rule
+  // `builtin:approved-import-keeps-syncing` mints the rule in its own job.
+  "connection-sync-approval",
+  // Removed 2026-12-27: the built-in rules with `note_interaction` read the
+  // evidence in their own job. The daily `interaction-sweep` stays.
+  "interaction-note",
 ];
 
 /**
@@ -1366,7 +1364,7 @@ export async function registerAllWorkers(): Promise<void> {
   );
   logger.info("Registered worker: compute-lease-sweeper");
 
-  // Session recap (on-demand) — enqueued by the session-recap reactor when a
+  // Session recap (on-demand) — enqueued by a built-in rule when a
   // focus session advances to the `post` stage. Delegates to the api-side runner
   // (IoC slot) which summarizes the session's captures + posts a governed recap.
   await boss.work(SESSION_RECAP_QUEUE, async ([job]: any[]) =>
@@ -1381,23 +1379,12 @@ export async function registerAllWorkers(): Promise<void> {
   );
   logger.info("Registered worker: needs-you-projection");
 
-  // Connection sync approval (on-demand) — enqueued by the reactor for every
-  // proposal.approved; mints a connection's auto rule when its sync import is
-  // approved with "keep syncing" on. Idempotent.
-  await boss.work(CONNECTION_SYNC_APPROVAL_QUEUE, async ([job]: any[]) =>
-    handleConnectionSyncApproval(job)
-  );
-  logger.info("Registered worker: connection-sync-approval");
-
-  // When we last spoke to someone (CRM recall C-W2): the reactor's on-demand
-  // job (an interaction edge, a touch sent) + the daily past-meeting sweep.
-  await boss.work(INTERACTION_NOTE_QUEUE, async ([job]: any[]) =>
-    handleInteractionNote(job)
-  );
+  // When we last spoke to someone (CRM recall C-W2): the daily past-meeting
+  // sweep.
   await boss.work(INTERACTION_SWEEP_QUEUE, async () =>
     handleInteractionSweep()
   );
-  logger.info("Registered workers: interaction-note, interaction-sweep");
+  logger.info("Registered worker: interaction-sweep");
 
   // Connection sync run — the one sync door's pg-boss job:
   // on-connect / webhook / manual enqueue + the 30-min cron (cron.ts).

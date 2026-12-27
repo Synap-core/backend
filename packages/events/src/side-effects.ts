@@ -6,8 +6,9 @@
  *
  * The individual reactions live in the reactor registry (reactors.ts). Each is
  * registered once at module load; `emitSideEffects` iterates them in
- * registration order. Adding a new reaction = `registerReactor(...)`, never an
- * edit to the emit loop below.
+ * registration order. They are plumbing (an index, an engine), named in the
+ * tripwire `hand-wired-reactors-ratchet`: a new product reaction is a built-in
+ * rule (`@synap/jobs` `utils/reactions/built-ins/`), never a reactor.
  */
 
 import type PgBoss from "pg-boss";
@@ -17,11 +18,6 @@ import { createLogger, config } from "@synap-core/core";
 import { registerReactor, getReactors } from "./reactors.js";
 import { automationTriggerMatchReactor } from "./automation-trigger-match-reactor.js";
 import { hasOutboundWebhookSubscriber } from "./outbound-webhook-subscribers.js";
-import {
-  INTERACTION_RELATION_TYPES,
-  OUTREACH_INTERACTION_MOVES,
-  OUTREACH_TOUCH_KIND,
-} from "@synap/database/interaction-kinds";
 import type { Reactor } from "./reactors.js";
 import type {
   AutomationChainCause,
@@ -326,64 +322,7 @@ const hydrationSummaryReactor: Reactor = {
   },
 };
 
-// 7. Session recap — event-mode recap trigger. When a focus session advances to
-// its `post` stage (in event mode: the bound event's endDate crossed and
-// run-event-end flipped the session), enqueue the recap worker. This is the ONE
-// decoupled seam: EVERY path that flips a session to `post` (cron, bridge,
-// manual) flows through a `focus_session.stage_changed` emit and lands here.
-// Fires pod-wide (no workspace required — sessions may be project-scoped).
-const sessionRecapReactor: Reactor = {
-  id: "session-recap-trigger",
-  match: (payload) =>
-    payload.subjectType === "focus_session" &&
-    payload.action === "stage_changed" &&
-    payload.data?.toStage === "post",
-  async handler(payload, { boss }) {
-    const sessionId =
-      (payload.data?.sessionId as string | undefined) ?? payload.subjectId;
-    await boss.send("session-recap", {
-      sessionId,
-      userId: payload.userId,
-      workspaceId: payload.workspaceId ?? null,
-    });
-  },
-};
-
-// 8. Connection sync approval — approving a connection's
-// first `import.graph` with "keep syncing" on mints the connection's `auto`
-// governance rule. Hangs off the proposal's TRANSITION into `approved` (the
-// proposal door owes one per move, a pod-wide proposal's too), so no approval
-// door needs to know about sync, and a re-stamp owes nothing. The old
-// `proposal.approved` event the review door still sends is for rules and
-// webhooks; this reactor does not read it, so an approval reaches it once.
-// The payload carries no proposal type, so every approval enqueues; the
-// worker loads the row and no-ops for anything that is not a connection sync.
-// Idempotent (`ensureConnectionAutoRule`), so a redelivered job cannot mint a
-// second rule. One job per approval: the key names it, and on this
-// standard-policy queue only `singletonSeconds` makes a key unique (pg-boss
-// 10.4.2 `job_i4`); an hour, as the other fact-keyed sends.
-/** One `connection-sync-approval` job per approval per hour. */
-const CONNECTION_SYNC_APPROVAL_DEDUP_SECONDS = 3600;
-
-const connectionSyncApprovalReactor: Reactor = {
-  id: "connection-sync-approval",
-  match: (payload) =>
-    payload.subjectType === "proposal" &&
-    payload.action === "transition" &&
-    payload.data?.to === "approved",
-  async handler(payload, { boss }) {
-    await boss.send(
-      "connection-sync-approval",
-      { proposalId: payload.subjectId, userId: payload.userId },
-      {
-        singletonKey: `connection-sync-approval:${payload.subjectId}`,
-        singletonSeconds: CONNECTION_SYNC_APPROVAL_DEDUP_SECONDS,
-      }
-    );
-  },
-};
-
-// 9. Document passages (recall plan A-W2): a document's create or update
+// 7. Document passages (recall plan A-W2): a document's create or update
 // rebuilds its recall passages, once the burst of saves is over. Skipped
 // where vector search is off, like the entity embedding.
 const documentPassagesReactor: Reactor = {
@@ -434,39 +373,6 @@ export async function enqueuePagePreview(
   });
 }
 
-// 10. Interaction note — "when did we last speak to them" (CRM recall C-W2).
-// An edge an interaction is read from (`attended_by`, `met_at`,
-// `discussed_with`, `sent_to`), or an outreach touch moving to `sent` /
-// `replied`, enqueues the worker that reads the evidence and moves the people
-// forward through `noteInteraction` (@synap/database). Whether the edge
-// really is an interaction (a PAST meeting, a DATED note, a touch that went
-// out) is the worker's rule, not this filter's. Sync-origin writes count: a
-// synced meeting that happened is an interaction.
-const interactionNoteReactor: Reactor = {
-  id: "interaction-note",
-  match: (payload) =>
-    (payload.subjectType === "relation" &&
-      payload.action === "create" &&
-      (INTERACTION_RELATION_TYPES as readonly string[]).includes(
-        String(payload.data?.relationType)
-      )) ||
-    (payload.subjectType === "entity" &&
-      payload.action === "transition" &&
-      payload.data?.profileSlug === OUTREACH_TOUCH_KIND &&
-      payload.data?.role == null &&
-      (OUTREACH_INTERACTION_MOVES as readonly string[]).includes(
-        String(payload.data?.to)
-      )),
-  async handler(payload, { boss }) {
-    await boss.send(
-      "interaction-note",
-      payload.subjectType === "relation"
-        ? { relationIds: [payload.subjectId] }
-        : { touchIds: [payload.subjectId] }
-    );
-  },
-};
-
 // Registration order === original inline order. Do not reorder.
 registerReactor(searchIndexReactor);
 registerReactor(entityEmbeddingReactor);
@@ -474,10 +380,7 @@ registerReactor(webhookDeliveryReactor);
 registerReactor(crossThreadNotifyReactor);
 registerReactor(automationTriggerMatchReactor);
 registerReactor(hydrationSummaryReactor);
-registerReactor(sessionRecapReactor);
-registerReactor(connectionSyncApprovalReactor);
 registerReactor(documentPassagesReactor);
-registerReactor(interactionNoteReactor);
 
 // ============================================================================
 

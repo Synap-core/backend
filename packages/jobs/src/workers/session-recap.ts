@@ -1,9 +1,10 @@
 /**
  * Session Recap Worker
  *
- * On-demand queue (NOT a cron). Enqueued by the `session-recap-trigger` reactor
- * in @synap/events when a focus session flips to the `post` stage (event mode:
- * the event's endDate crossed → the session bound to it advances to `post`).
+ * On-demand queue (NOT a cron). Enqueued by the built-in rule
+ * `builtin:ended-event-gets-its-recap` when a focus session moves to the `post`
+ * stage (event mode: the event's endDate crossed → the session bound to it
+ * advances to `post`).
  *
  * Thin delegator: the recap reads the session's produced entities, asks the
  * Intelligence Service to summarize who/what was captured + propose concrete

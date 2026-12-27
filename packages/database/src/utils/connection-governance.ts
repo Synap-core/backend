@@ -504,8 +504,8 @@ export async function isConnectionSyncProposal(
 }
 
 /**
- * The approval hook, keyed by id — what the `connection-sync-approval` worker
- * runs when a proposal's transition into `approved` lands. Loads the row and
+ * The approval hook, keyed by id — what the built-in rule
+ * `builtin:approved-import-keeps-syncing` runs when a proposal's transition into `approved` lands. Loads the row and
  * delegates to `applyConnectionSyncApproval`. A proposal that is not (or no
  * longer) approved earns nothing: the event may be replayed after a reopen.
  */

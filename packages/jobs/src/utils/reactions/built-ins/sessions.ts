@@ -189,6 +189,29 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     enabled: true,
   },
   {
+    // `post` is the step a session bound to an event moves to once the event
+    // is over (api `event-end/run-event-end.ts`), whoever moves it there.
+    id: "builtin:ended-event-gets-its-recap",
+    title: "A session whose event is over gets its recap",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.FOCUS_SESSION_STAGE_CHANGED.type],
+      where: { toStage: ["post"] },
+    },
+    via: { link: "subject" },
+    do: { effect: "recap_session" },
+    order: 57,
+    // It queues one recap per move, so it cannot loop. Capped, a session
+    // moved deep in a chain would get none.
+    ...HEARS_EVERY_FACT,
+    alwaysOn: {
+      why: "Without it an event ends with no recap and no follow-ups proposed.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
     // R5b: was the `lane-rollup` reactor on the close door's event. A lane
     // closed done meets the ONE parent output it was spawned for; the
     // effect re-reads both sessions (the lane's `closedAs` from its row,

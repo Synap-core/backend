@@ -48,6 +48,7 @@ vi.mock("../NotificationService.js", () => ({
 
 import { allSchemaTables, pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import { hearUnblock, unblockHears } from "../../__tests__/hear-unblock.js";
+import { DELIVERED_REASON } from "../../services/links/blocked-by-waits.js";
 import {
   PLANNED_WAKE_SETTLE_MINUTES,
   sweepPlannedSessions,
@@ -196,6 +197,40 @@ describe("the wake on the LAST blocker (reactor)", () => {
 
     expect((await row(step)).status).toBe("active");
   });
+
+  it.each(["session", "entity"] as const)(
+    "a %s blocker whose link that same end already released: the planned step still wakes and is told",
+    async (kind) => {
+      // The Waits release the link on their own queue, so they may run first.
+      // Rules out: reading only the links that are still active, which left
+      // the step to the hourly sweep and told nobody.
+      const blocker =
+        kind === "session"
+          ? await session("Due diligence", "closed")
+          : await decision("accepted", "done");
+      const step = await session("Close the round", "forming");
+      const itself = await session("Let it go itself", "forming");
+      const earlier = await session("Freed by an earlier end", "forming");
+      const release = async (id: string, reason: string, ago: string) => {
+        await waitsOn(id, kind, blocker);
+        await q(
+          `update links set state = 'released', release_reason = $2, released_at = now() - $3::interval where from_id = $1`,
+          [id, reason, ago]
+        );
+      };
+      // The blocker ended a minute ago (`hearUnblock`).
+      await release(step, DELIVERED_REASON[kind], "1 second");
+      await release(itself, "We do it elsewhere", "1 second");
+      await release(earlier, DELIVERED_REASON[kind], "1 hour");
+
+      await (kind === "session" ? sessionClosed : decisionAccepted)(blocker);
+
+      expect((await row(step)).status).toBe("active");
+      expect((await row(itself)).status).toBe("forming");
+      expect((await row(earlier)).status).toBe("forming");
+      expect(h.created.map((c) => c.sourceId)).toEqual([step]);
+    }
+  );
 
   it("stays planned while another blocker still holds it (rules out 'a blocker ended, so it starts')", async () => {
     const d = await decision("accepted", "done");

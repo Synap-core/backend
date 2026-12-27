@@ -64,9 +64,9 @@ import {
   isReactableFactType,
   isReactionFact,
   listReactions,
-  listenedFactTypes,
   reactionMatches,
   reactionReason,
+  someRuleHearsFact,
   type DecidedWrite,
   type PlannedWrite,
   type ReactionDeclaration,
@@ -218,10 +218,12 @@ async function readFact(eventId: string): Promise<ReactionFact | null> {
     agentUserId: row.agentUserId ?? null,
     occurredAt: new Date(row.timestamp).toISOString(),
     ...(owed.cause ? { cause: owed.cause } : {}),
-    data:
-      row.data && typeof row.data === "object"
-        ? (row.data as Record<string, unknown>)
-        : {},
+    // The owed data over the row's: a door that logged the fact's row itself
+    // may spell its keys another way, and the queue gate read the owed ones.
+    data: {
+      ...(row.data && typeof row.data === "object" ? row.data : {}),
+      ...owed.payload.data,
+    },
   };
 }
 
@@ -493,8 +495,10 @@ function someRuleListens(payload: {
     subjectType: payload.subjectType as TransitionSubjectType,
     to: d.to,
     category: d.category as AnyTransitionPayload["category"],
-    // The WHEN's own-lifecycle and not-from filters, so a role's move or a
-    // move between two closed options queues no job for a rule that skips it.
+    // The WHEN's kind, own-lifecycle and not-from filters, so another kind's
+    // or a role's move, or one between two closed options, queues no job for
+    // a rule that skips it.
+    profileSlug: typeof d.profileSlug === "string" ? d.profileSlug : null,
     role: typeof d.role === "string" ? d.role : null,
     fromCategory:
       typeof d.fromCategory === "string"
@@ -511,29 +515,28 @@ function someRuleListens(payload: {
  * A DURABLE fact some rule listens to (R4): THE outbox delivery of a fact
  * owed in full (`owedDelivery: "full"`, set only by that delivery; the
  * door's older emit carries `durable` and the same `eventId` but never it),
- * of a type the catalog lets a rule listen to, named by a rule. A move is
+ * of a type the catalog lets a rule listen to, matched by a rule. A move is
  * never one (its own path above); a fact in shadow never reaches this
  * reactor, by either emit.
  */
-function factTypeOf(payload: {
+function isHeardFact(payload: {
   subjectType: string;
   action: string;
   durable?: boolean;
   owedDelivery?: "full" | "shadow" | "signal" | "log";
   eventId?: string | null;
-}): string | null {
-  if (payload.action === "transition") return null;
-  if (
-    payload.durable !== true ||
-    payload.owedDelivery !== "full" ||
-    typeof payload.eventId !== "string"
-  ) {
-    return null;
-  }
-  const type = `${payload.subjectType}.${payload.action}.completed`;
-  return isReactableFactType(type) && listenedFactTypes().has(type)
-    ? type
-    : null;
+  data?: Record<string, unknown>;
+}): boolean {
+  return (
+    payload.action !== "transition" &&
+    payload.durable === true &&
+    payload.owedDelivery === "full" &&
+    typeof payload.eventId === "string" &&
+    someRuleHearsFact({
+      type: `${payload.subjectType}.${payload.action}.completed`,
+      data: payload.data,
+    })
+  );
 }
 
 /**
@@ -545,9 +548,9 @@ export const reactionsReactor: Reactor = {
   id: "reactions",
   match: (payload) =>
     (payload.action === "transition" && someRuleListens(payload)) ||
-    factTypeOf(payload) !== null,
+    isHeardFact(payload),
   async handler(payload, { boss }) {
-    if (factTypeOf(payload) !== null) {
+    if (isHeardFact(payload)) {
       const eventId = payload.eventId!;
       await boss.send(REACTIONS_QUEUE, { eventId } satisfies ReactionsJobData, {
         singletonKey: `reaction:fact:${eventId}`,

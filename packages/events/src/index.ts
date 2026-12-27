@@ -139,8 +139,8 @@ export {
   type OutboxOwedListenerOptions,
 } from "./outbox-owed-listener.js";
 
-// Reactor registry — a new reaction = registerReactor(...), never an edit to
-// emitSideEffects. getReactors() is exposed for tests/introspection.
+// Reactor registry, for plumbing only: a product reaction is a built-in rule
+// (@synap/jobs utils/reactions). getReactors() is exposed for tests.
 export {
   registerReactor,
   getReactors,

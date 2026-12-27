@@ -75,6 +75,8 @@ const EFFECT_TARGET: Record<
   start_playbook: null,
   // Makes a new item; it moves no status.
   create_next_occurrence: null,
+  // A date on the people it names; no status.
+  note_interaction: null,
   // R5c's acts: a question asked, an answer routed. Neither moves a status.
   ask: null,
   route_answer: null,
@@ -85,6 +87,8 @@ const EFFECT_TARGET: Record<
   settle_proposal: null,
   retire_moot: null,
   close_declined_import_run: null,
+  // A connection's standing rule; no status.
+  keep_connection_syncing: null,
   // A push, a lift, a telling, a re-check. None moves the
   // subject through its status door.
   push_needs_you: null,
@@ -94,6 +98,7 @@ const EFFECT_TARGET: Record<
   // What a session's end owes: none moves a status.
   grade_ended_run: null,
   write_closing_report: null,
+  recap_session: null,
   wake_session_news: null,
   run_goal_loop: null,
   // A goal's checks counted again: a grade, no status.
