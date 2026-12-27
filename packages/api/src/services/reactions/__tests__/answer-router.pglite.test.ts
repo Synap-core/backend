@@ -158,7 +158,10 @@ import { isOwedByYouIn } from "@synap-core/types/units";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { runHolder, setRunStatus } from "@synap/database";
 import { NotificationService } from "../../../notifications/NotificationService.js";
-import { handleReactions } from "@synap/jobs/workers/reactions.js";
+import {
+  handleReactions,
+  REACTIONS_RETRY,
+} from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import { recheckAnswerReactionEffect } from "../unblock-effects.js";
 import { quietRoomReactionEffect } from "../../../__tests__/quiet-room-effect.js";
@@ -206,7 +209,7 @@ const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 /** pg-boss's retry limit for these jobs, as the worker reads it off the job. */
-const RETRY_LIMIT = 3;
+const RETRY_LIMIT = REACTIONS_RETRY.retryLimit;
 /** The job's try as pg-boss hands it out: `retryCount` retries so far. */
 const tryNo = (retryCount: number) => ({
   retryCount,

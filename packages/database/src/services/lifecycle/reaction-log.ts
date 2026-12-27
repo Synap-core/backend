@@ -21,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../../schema/index.js";
+import { readEvents } from "../../events/read-events.js";
 import { events } from "../../schema/events.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -99,6 +100,49 @@ export async function recordReactionOutcomes(
       workspaceId: e.workspaceId ?? null,
     }))
   );
+}
+
+/** Longer than one job's tries last. */
+const TRIES_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * What a RETRY of `sourceTransitionId`'s job still has to log: `entries` minus
+ * the skips an earlier try logged (same rule, target and code), or a refusal
+ * would show once per try because another rule keeps failing. A `failed` row
+ * stays one per try: it counts the attempts.
+ */
+export async function withoutLoggedSkips(
+  db: Pick<Db, "select">,
+  sourceTransitionId: string,
+  entries: readonly ReactionLogEntry[]
+): Promise<ReactionLogEntry[]> {
+  const said = (e: ReactionLogEntry) =>
+    e.outcome === "skipped" && e.code !== "failed";
+  const ids = [...new Set(entries.filter(said).map((e) => e.reactionId))];
+  if (ids.length === 0) return [...entries];
+  const since = new Date(Date.now() - TRIES_WINDOW_MS);
+  const rows = await readEvents(
+    { since, types: [reactionLogEventType("skipped")] },
+    (ev) =>
+      db
+        .select({ data: ev.c.data })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.subjectType, REACTION_LOG_SUBJECT_TYPE),
+            inArray(ev.c.subjectId, ids),
+            sql`${ev.c.data}->>'sourceTransitionId' = ${sourceTransitionId}`
+          )
+        )
+  );
+  const keyOf = (e: {
+    reactionId?: unknown;
+    target?: unknown;
+    code?: unknown;
+  }) => JSON.stringify([e.reactionId, e.target ?? null, e.code]);
+  const logged = new Set(rows.map((r) => keyOf(r.data ?? {})));
+  return entries.filter((e) => !said(e) || !logged.has(keyOf(e)));
 }
 
 /** One logged outcome, as a reader sees it (newest first). */

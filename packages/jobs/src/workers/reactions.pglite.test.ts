@@ -62,6 +62,7 @@ import { db, setRunStatus } from "@synap/database";
 import {
   REACTION_FACT_DEDUP_SECONDS,
   REACTIONS_QUEUE,
+  REACTIONS_RETRY,
   RECEIPT_REACTIONS_DELAY_S,
   handleReactions,
   queueReceiptReactions,
@@ -528,6 +529,49 @@ describe("the guards, end to end (a stubbed effect plans on purpose)", () => {
         ["a", "conflict"],
         ["b", "conflict"],
       ])
+    );
+  });
+
+  /**
+   * RED when `handleReactions` hands the whole `log` to
+   * `recordReactionOutcomes` on a retry: the refusal is logged at each try.
+   */
+  it("one rule failing on every try: the others' skip is logged once, each failure counted, and the last try still fails", async () => {
+    registerReactionSource({
+      id: "test",
+      subjectTypes: ["playbook_run"],
+      list: async () => [rule("refuses"), rule("fails", { order: 2 })],
+    });
+    stub(
+      async (_t, r) => [
+        target(r.id, "shipped"),
+        ...(r.id === "refuses" ? [target("other", "shipped")] : []),
+      ],
+      {
+        async apply(w, ctx) {
+          if (ctx.reaction.id === "fails") throw new Error("database is down");
+          return { status: "refused", detail: `not ${w.target.subjectId}` };
+        },
+      }
+    );
+    const t = await park(await run(await session([])));
+    const data = { transitionId: t.transitionId };
+    const { retryLimit } = REACTIONS_RETRY;
+    for (let retryCount = 0; retryCount <= retryLimit; retryCount++) {
+      await expect(
+        handleReactions(data, { retryCount, retryLimit })
+      ).rejects.toThrow("database is down");
+    }
+    const log = await logOf(t.transitionId);
+    // Two targets, two refusals: one row each, not one per try.
+    expect(
+      log
+        .filter((l) => l.data.code === "refused")
+        .map((l) => l.data.target)
+        .sort()
+    ).toEqual(["entity:other", "entity:refuses"]);
+    expect(log.filter((l) => l.data.code === "failed")).toHaveLength(
+      retryLimit + 1
     );
   });
 

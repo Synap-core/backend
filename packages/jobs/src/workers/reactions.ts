@@ -46,6 +46,7 @@ import {
   lifecycleTransitionOutbox,
   proposals,
   recordReactionOutcomes,
+  withoutLoggedSkips,
   type ReactionLogEntry,
 } from "@synap/database";
 import { getBoss, registerReactor, type Reactor } from "@synap/events";
@@ -83,6 +84,19 @@ import {
 const logger = createLogger({ module: "reactions" });
 
 export const REACTIONS_QUEUE = "reactions";
+
+/**
+ * The queue's own retry policy (`createAllQueues`), so a rule outlives an
+ * outage as long as the outbox that sent it does (12 tries over an hour).
+ * pg-boss 10.4.2 (`src/plans.js`, `failJobs`) waits between `retryDelay * 2^n`
+ * and twice that after try n (from 0): 5-10 s, 10-20 s, ... 21-43 min. Ten
+ * tries over 43 to 85 minutes; the last one's failure leaves the job `failed`.
+ */
+export const REACTIONS_RETRY = {
+  retryLimit: 9,
+  retryDelay: 5,
+  retryBackoff: true,
+} as const;
 
 /**
  * The dedup window of a move's job (`singletonSeconds`). On this
@@ -294,7 +308,8 @@ async function applyOne(
  * A failed write throws after the others ran and were logged, so pg-boss
  * retries it; a write that already landed is then `unchanged` (its
  * compare-and-set no longer matches, or the act's own key holds), so a retry
- * never moves or sends anything twice. `attempt`: which try this is, as
+ * never moves or sends anything twice, and a skip an earlier try logged is
+ * not logged again. `attempt`: which try this is, as
  * pg-boss counts it (the worker passes its job's metadata); an effect that
  * must act on its LAST try reads it (`ReactionEffectContext.attempt`).
  */
@@ -465,7 +480,12 @@ export async function handleReactions(
   }
   result.skipped = log.filter((l) => l.outcome === "skipped").length;
   try {
-    await recordReactionOutcomes(db, log);
+    await recordReactionOutcomes(
+      db,
+      attempt && attempt.retryCount > 0
+        ? await withoutLoggedSkips(db, t.transitionId, log)
+        : log
+    );
   } catch (err) {
     // The log is history: a failed append never undoes or repeats a move.
     logger.warn(

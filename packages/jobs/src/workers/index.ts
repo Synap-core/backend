@@ -97,6 +97,7 @@ import { handleWaits, WAITS_QUEUE, type WaitsJobData } from "./waits.js";
 import {
   handleReactions,
   REACTIONS_QUEUE,
+  REACTIONS_RETRY,
   type ReactionsJobData,
 } from "./reactions.js";
 import { handleRelationBackfill } from "./relation-backfill.js";
@@ -609,6 +610,16 @@ const RETIRED_QUEUES: string[] = [
 const NO_RETRY_QUEUES = new Set<string>([]);
 
 /**
+ * Queues that retry longer than the boss.ts default, because nothing else
+ * brings their work back once their job has failed. `waits` is not one: its
+ * sweeper judges every waiting Wait again every 5 minutes.
+ */
+const LONG_RETRY_QUEUES = new Map<
+  string,
+  { retryLimit: number; retryDelay: number; retryBackoff: boolean }
+>([[REACTIONS_QUEUE, REACTIONS_RETRY]]);
+
+/**
  * Queues whose handler is a LONG, NON-IDEMPOTENT walk that must never be
  * redelivered while it is still executing.
  *
@@ -684,16 +695,19 @@ export async function createAllQueues(): Promise<void> {
   const boss = getBoss();
   for (const name of ALL_QUEUES) {
     const longWalkExpiry = LONG_WALK_QUEUES.get(name);
+    const longRetry = LONG_RETRY_QUEUES.get(name);
     const policy =
       longWalkExpiry !== undefined
         ? { name, retryLimit: 0, expireInSeconds: longWalkExpiry }
         : NO_RETRY_QUEUES.has(name)
           ? { name, retryLimit: 0 }
-          : undefined;
+          : longRetry
+            ? { name, ...longRetry }
+            : undefined;
     await boss.createQueue(name, policy);
     // createQueue is `ON CONFLICT DO NOTHING`, so a queue that already exists on
-    // the pod keeps its old policy. updateQueue forces the retry-free policy for
-    // the census queues on redeploy too (pg-boss resolves a job's retry as
+    // the pod keeps its old policy. updateQueue forces the queue's own policy
+    // on redeploy too (pg-boss resolves a job's retry as
     // COALESCE(jobRetry, queueRetry, ctorDefault) — a queue policy of 0 wins over
     // the boss.ts default of 3 for any send that doesn't set retryLimit itself).
     // WITHOUT this updateQueue the fix would be a no-op on every existing pod:
