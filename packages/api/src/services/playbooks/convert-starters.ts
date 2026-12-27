@@ -530,7 +530,9 @@ export async function convertStartersToActivators(input: {
     const pb = pbById.get(playbookId)!;
     const names = entries.map((e) => `"${e.base.automationName}"`).join(", ");
     const why = `${names} only start${entries.length === 1 ? "s" : ""} "${pb.name}": the process declares its own starts, so ${entries.length === 1 ? "this start moves" : "these starts move"} onto the process (${entries.map((e) => e.key).join(", ")}).`;
-    let declared: Awaited<ReturnType<StarterConversionDeps["declareActivator"]>>;
+    let declared: Awaited<
+      ReturnType<StarterConversionDeps["declareActivator"]>
+    >;
     try {
       declared = await input.deps.declareActivator({
         playbookId,
