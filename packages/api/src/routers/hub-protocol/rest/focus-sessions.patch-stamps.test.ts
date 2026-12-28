@@ -14,7 +14,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { db } from "@synap/database";
+import { db, runWithCallingKey } from "@synap/database";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const USER_ID = "user-1";
@@ -51,8 +51,12 @@ function app(): HubHono {
   a.use("/*", async (c, next) => {
     c.set("userId", USER_ID);
     c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
-    if (agent) c.set("agentUserId", agent);
-    await next();
+    if (!agent) return next();
+    c.set("agentUserId", agent);
+    // As the hub auth door does for a key: a refusal then names what to send.
+    await runWithCallingKey("22222222-2222-4222-8222-222222222222", () =>
+      next()
+    );
   });
   registerFocusSessionsRoutes(a);
   return a;
