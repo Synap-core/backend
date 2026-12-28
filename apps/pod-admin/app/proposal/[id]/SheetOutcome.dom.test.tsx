@@ -143,4 +143,16 @@ describe("SheetOutcome", () => {
     act(() => host.querySelector("button")!.click());
     expect(read.refetch).toHaveBeenCalledOnce();
   });
+
+  it("an expired request posts nothing, says so, and takes the close path", () => {
+    read.data = { trusted: true, redirectUris: ["https://app.example.com/cb"] };
+    const host = mount(false, "expired");
+    expect(post).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(
+      "Already decided"
+    );
+    act(() => vi.advanceTimersByTime(400));
+    expect(host.textContent).toContain("You can close this window.");
+  });
 });

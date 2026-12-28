@@ -401,8 +401,8 @@ export const en = {
   "confirmSheet.rejected": "Rejected. Your answer was sent back to the app.",
   "confirmSheet.alreadyApproved": "Already approved. The app was told.",
   "confirmSheet.alreadyRejected": "Already rejected. The app was told.",
-  "confirmSheet.alreadyDecided": "Already decided. The app was told.",
-  "confirmSheet.alreadyBy": "Already decided by {name}. The app was told.",
+  "confirmSheet.alreadyDecided": "Already decided.",
+  "confirmSheet.alreadyBy": "Already decided by {name}.",
   "confirmSheet.failed": "We couldn’t send your answer to the app.",
   "confirmSheet.approvalFailed":
     "The approval didn’t go through. Try again with the button above.",
@@ -422,10 +422,8 @@ export const fr: Catalog<typeof en> = {
     "Déjà approuvé. L’application en a été informée.",
   "confirmSheet.alreadyRejected":
     "Déjà refusé. L’application en a été informée.",
-  "confirmSheet.alreadyDecided":
-    "Déjà traité. L’application en a été informée.",
-  "confirmSheet.alreadyBy":
-    "Déjà traité par {name}. L’application en a été informée.",
+  "confirmSheet.alreadyDecided": "Déjà traité.",
+  "confirmSheet.alreadyBy": "Déjà traité par {name}.",
   "confirmSheet.failed":
     "Nous n’avons pas pu envoyer votre réponse à l’application.",
   "confirmSheet.approvalFailed":

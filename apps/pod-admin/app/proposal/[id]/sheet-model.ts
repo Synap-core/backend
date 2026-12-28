@@ -147,16 +147,16 @@ export function handoffFor(input: {
   target: SheetTargetRead;
   returnTo: string | null;
   state?: string | null;
-  /** The request was decided before this window opened: any decided status is told. */
+  /** The request was decided before this window opened: the message says so. */
   already?: boolean;
 }): SheetHandoff {
   const state = input.state ?? null;
   const { target } = input;
   if (!target || !target.trusted) return NO_HANDOFF;
-  const reported = input.already
-    ? !isUndecided(input.status)
-    : (REPORTED_STATUSES as readonly string[]).includes(input.status);
-  if (!reported) return NO_HANDOFF;
+  // Only approved or rejected go back, decided here or before (the SDK
+  // refuses any other status): expired and the rest send nothing.
+  if (!(REPORTED_STATUSES as readonly string[]).includes(input.status))
+    return NO_HANDOFF;
   const origins = registeredOrigins(target.redirectUris);
   const back = acceptedReturnTo(input.returnTo, target.redirectUris);
   return {

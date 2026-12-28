@@ -258,10 +258,13 @@ describe("sheetState", () => {
       status: "approved",
       already: true,
     });
+    // Only approved or rejected go back: an expired request posts nothing.
     const e = sheetState({ ...base, status: "expired", decidedHere: false });
-    expect(e.phase === "already" && e.handoff.post?.message.status).toBe(
-      "expired"
-    );
+    expect(e).toEqual({
+      phase: "already",
+      handoff: NO_HANDOFF,
+      status: "expired",
+    });
     expect(
       sheetState({
         ...base,
