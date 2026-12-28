@@ -41,7 +41,13 @@ const h = vi.hoisted(() => {
       proposals: 0,
     },
     /** What was filed: the space a proposal waits in. */
-    filed: [] as Array<{ workspaceId: string | null }>,
+    filed: [] as Array<{
+      workspaceId: string | null;
+      subjectUserId?: string | null;
+      data?: Record<string, unknown>;
+    }>,
+    /** What reached the verb router through the role and link steps. */
+    dispatched: [] as Array<{ verbId?: string; workspaceId: string | null }>,
   };
 });
 
@@ -139,6 +145,8 @@ import {
 } from "../automation-executor.js";
 import { AUTOMATION_WRITE_NEEDS_SPACE } from "../../utils/automation-governance.js";
 import { moveStatusFromAutomation } from "../../utils/lifecycle-move.js";
+import { decideAutomationWrite } from "../../utils/automation-governance.js";
+import { registerCapabilityExecutor } from "../capability-dispatch.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -1034,5 +1042,157 @@ describe("a run in no space saves to the space its automation names", () => {
     const { live } = await runIt(CREATE, { save: ELSEWHERE, runSpace: WS });
     expect(live.status, live.error_message ?? "").toBe("completed");
     expect(await saved()).toEqual([{ workspace_id: WS }]);
+  });
+
+  const proposeInSaveSpace = (agent: string, action: string) =>
+    q(
+      `insert into governance_rules (id, principal_kind, agent_user_id, scope_kind, workspace_id, target_kind, target_pattern, verdict, created_by)
+       values ($1, 'agent', $2, 'workspace', $3, 'action', $4, 'propose', $5)`,
+      [randomUUID(), agent, WS, action, OWNER]
+    );
+
+  it("two runs with the same key save one record", async () => {
+    const SAVE: Node = {
+      id: "w",
+      type: "output",
+      data: {
+        outputType: "entity_create",
+        config: {
+          profileSlug: "bookmark",
+          title: "Saved",
+          properties: { url: "u-1" },
+          dedupeBy: "url",
+        },
+      },
+    };
+    await runIt(SAVE, { save: WS });
+    const { preview, live } = await runIt(SAVE, { save: WS });
+    expect(live.output, live.error_message ?? "").toMatchObject({
+      status: "skipped",
+      reason: "duplicate",
+    });
+    expect(preview.status).toBe("skipped");
+    expect(await saved()).toEqual([{ workspace_id: WS }]);
+  });
+
+  it("a request about a private record is filed in no space, for its owner", async () => {
+    await proposeInSaveSpace(AGENT, "entity.update");
+    const { preview, live } = await runIt(retitle(MINE), {
+      save: WS,
+      agent: AGENT,
+    });
+    expect(preview.approval).toBe("needs_approval");
+    expect(live.output?.status, live.error_message ?? "").toBe("proposed");
+    expect(h.filed).toHaveLength(1);
+    expect(h.filed[0]).toMatchObject({
+      workspaceId: null,
+      subjectUserId: OWNER,
+      data: { sourceId: OWNER },
+    });
+    // CONTROL: a record of the space is still filed there.
+    h.filed = [];
+    await runIt(retitle(DEAL), { save: WS, agent: AGENT });
+    expect(h.filed.map((p) => p.workspaceId)).toEqual([WS]);
+  });
+
+  it("is refused when another person's AI would file it", async () => {
+    const THEIR_AI = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, 't@x.test', 'agent', $2)`,
+      [THEIR_AI, STRANGER]
+    );
+    await proposeInSaveSpace(THEIR_AI, "entity.update");
+    const write = {
+      ownerId: OWNER,
+      actorAgentUserId: THEIR_AI,
+      workspaceId: WS,
+      subjectType: "entity",
+      action: "update",
+      data: {},
+    };
+    await expect(
+      decideAutomationWrite({ ...write, privateRecord: true })
+    ).resolves.toMatchObject({
+      verdict: "denied",
+      reason: expect.stringMatching(/shown to another person/),
+    });
+    // CONTROL: the same write to a record of the space is a request.
+    await expect(decideAutomationWrite(write)).resolves.toMatchObject({
+      verdict: "propose",
+    });
+  });
+
+  it.each([
+    [
+      "attaches a role",
+      "entity_facet.attach",
+      {
+        outputType: "facet_attach",
+        config: { entityId: MINE, facetSlug: "lead" },
+      },
+    ],
+    [
+      "links two records",
+      "graph.link",
+      {
+        outputType: "relation_create",
+        config: {
+          fromEntityId: MINE,
+          toEntityId: DEAL,
+          relationType: "related_to",
+        },
+      },
+    ],
+  ])("%s in the save space", async (_name, verbId, data) => {
+    h.dispatched = [];
+    registerCapabilityExecutor(async (input) => {
+      h.dispatched.push(input);
+      return { kind: "run", result: { status: "done" } };
+    });
+    const { live } = await runIt(
+      { id: "w", type: "output", data },
+      {
+        save: WS,
+      }
+    );
+    expect(live.status, live.error_message ?? "").toBe("completed");
+    expect(
+      h.dispatched.map((d) => ({
+        verbId: d.verbId,
+        workspaceId: d.workspaceId,
+      }))
+    ).toEqual([{ verbId, workspaceId: WS }]);
+  });
+
+  it("updates its owner's session in no space", async () => {
+    const sessionId = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, status, expected_outputs) values ($1, $2, NULL, 'active', '[]'::jsonb)`,
+      [sessionId, OWNER]
+    );
+    const { live } = await runIt(
+      {
+        id: "w",
+        type: "output",
+        data: {
+          outputType: "session_update",
+          config: {
+            sessionId,
+            addOutput: { kind: "document", label: "Recap" },
+          },
+        },
+      },
+      { save: WS }
+    );
+    expect(live.status, live.error_message ?? "").toBe("completed");
+    const { rows } = await q<{
+      workspace_id: string | null;
+      expected_outputs: Array<{ label: string }>;
+    }>(
+      "select workspace_id, expected_outputs from focus_sessions where id = $1",
+      [sessionId]
+    );
+    expect(rows[0]!.workspace_id).toBeNull();
+    expect(rows[0]!.expected_outputs.map((o) => o.label)).toEqual(["Recap"]);
   });
 });

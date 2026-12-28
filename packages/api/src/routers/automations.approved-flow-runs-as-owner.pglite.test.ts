@@ -125,7 +125,9 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
 import {
   automationDefinitionHash,
   buildStoredConstraints,
+  db,
   declareLifecycle,
+  eq,
   runInsideAutomationRun,
   runWithActingAgent,
 } from "@synap/database";
@@ -135,6 +137,13 @@ import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { proposalExecRegistry } from "./proposals/execution-registry.js";
 import { registerAutomationExecutors } from "./proposals/executors/automation.js";
 import { automationsRouter } from "./automations.js";
+import { registerEntityExecutors } from "./proposals/executors/entity.js";
+import { computeCanReviewApproval } from "./proposals/review-authority.js";
+import { proposalUserFloor } from "./proposals/scope-conditions.js";
+import {
+  assertProposalVisibleTo,
+  visibleProposalIds,
+} from "../utils/proposal-visibility.js";
 import type { Context } from "../types/context.js";
 
 const PERSON = "11111111-1111-4111-8111-111111111111";
@@ -823,5 +832,115 @@ describe("the space an all-spaces automation saves to", () => {
     } else {
       expect(row.approved_definition_hash).toBeNull();
     }
+  });
+});
+
+describe("a request about a private record, from a run in no space", () => {
+  const MEMBER = randomUUID();
+
+  it("is its owner's alone, and approving it keeps the record in no space", async () => {
+    const mine = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, 'm@x.test', 'human')`,
+      [MEMBER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), WS, MEMBER]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, profile_id, title, properties)
+       values ($1, $2, null, 'deal', $3, 'Mine', '{}')`,
+      [mine, PERSON, DEAL_KIND]
+    );
+    const [trigger, step] = flow().nodes;
+    const { id } = await caller(PERSON).create({
+      name: `Renames a loose record ${mine}`,
+      triggerType: "manual",
+      triggerConfig: { saveWorkspaceId: WS },
+      flowDefinition: {
+        ...flow(),
+        nodes: [
+          trigger!,
+          {
+            ...step!,
+            data: {
+              ...step!.data,
+              config: { entityId: mine, title: "Private new name" },
+            },
+          },
+        ],
+      } as never,
+      status: "active",
+    });
+    // Asks first: the person's own write becomes a request.
+    await q(
+      `update automations set metadata = coalesce(metadata, '{}'::jsonb) || '{"governance":{"forceProposeWrites":true}}'::jsonb where id = $1`,
+      [id]
+    );
+    const runId = await triggerAndRun(id!);
+    expect(await moveOutput(runId)).toMatchObject({ status: "proposed" });
+
+    const filed = await db.select().from(schema.proposals);
+    expect(filed).toHaveLength(1);
+    const proposal = filed[0]!;
+    expect(proposal).toMatchObject({
+      workspaceId: null,
+      subjectUserId: PERSON,
+      status: "pending",
+      data: { sourceId: PERSON },
+    });
+
+    // The other member of the save space: not listed, not opened, not decided.
+    const listedFor = async (userId: string) =>
+      (
+        await db
+          .select({ id: schema.proposals.id })
+          .from(schema.proposals)
+          .where(proposalUserFloor(userId))
+      ).length;
+    const mayApprove = async (userId: string) =>
+      (
+        await computeCanReviewApproval({
+          proposal,
+          userId,
+          purpose: "approve",
+          roster: true,
+        })
+      ).allowed;
+    expect(await listedFor(MEMBER)).toBe(0);
+    expect((await visibleProposalIds([proposal.id], MEMBER)).size).toBe(0);
+    await expect(assertProposalVisibleTo(proposal.id, MEMBER)).rejects.toThrow(
+      /Not authorized/
+    );
+    expect(await mayApprove(MEMBER)).toBe(false);
+    // The owner: all of it, though they administer no pod.
+    expect(await listedFor(PERSON)).toBe(1);
+    expect(await mayApprove(PERSON)).toBe(true);
+
+    registerEntityExecutors();
+    const exec = proposalExecRegistry.resolve("entity/update");
+    if (!exec) throw new Error("no entity/update executor");
+    await exec.execute({
+      proposal,
+      payload: (proposal.data as { data: unknown }).data,
+      userId: PERSON,
+      input: { proposalId: proposal.id },
+      ctx: {} as never,
+      deps: {
+        reportProposalOutcome: () => undefined,
+        emitProposalReviewed: () => undefined,
+      },
+    } as never);
+    const { rows } = await q<{ title: string; workspace_id: string | null }>(
+      "select title, workspace_id from entities where id = $1",
+      [mine]
+    );
+    expect(rows[0]).toEqual({ title: "Private new name", workspace_id: null });
+    const [decided] = await db
+      .select({ status: schema.proposals.status })
+      .from(schema.proposals)
+      .where(eq(schema.proposals.id, proposal.id));
+    expect(decided!.status).toBe("approved");
   });
 });
