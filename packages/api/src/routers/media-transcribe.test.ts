@@ -70,6 +70,10 @@ import {
   MAX_TRANSCRIBE_BYTES,
 } from "./media-transcribe.js";
 import type { DictationSources } from "../services/dictation/engines.js";
+import {
+  podSpeechQueue,
+  SPEECH_CALLER_DEPTH,
+} from "../services/dictation/speech-queue.js";
 
 const NO_SOURCES: DictationSources = {
   providers: [],
@@ -242,6 +246,66 @@ describe("POST /api/media/transcribe", () => {
       .filter(([url]) => url === "http://speech.test/transcribe")
       .map(([, init]) => (init.body as FormData).get("mode"));
     expect(modes).toEqual(["best", "fast", "fast"]);
+  });
+
+  it("one person's clips take only their share of the pack lane: the next is busy at once, another person's still waits its turn", async () => {
+    const release: Array<() => void> = [];
+    vi.stubEnv("TRANSCRIPTION_URL", "http://speech.test");
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "http://speech.test/health")
+        return isAnswer(200, { ok: true, model: "small" });
+      if (url === "http://speech.test/transcribe")
+        return new Promise<Response>((resolve) =>
+          release.push(() =>
+            resolve(isAnswer(200, { text: "piece", model: "small" }))
+          )
+        );
+      throw new TypeError("fetch failed");
+    });
+    settingsMock.mockResolvedValue({ order: [], allowCloud: false });
+    const postAs = (user: string) => {
+      const form = new FormData();
+      form.append("file", new File([new Uint8Array([1])], "c.webm", { type: "audio/webm" }));
+      form.append("lane", "pack");
+      return mediaTranscribeApp.request("/transcribe", {
+        method: "POST",
+        headers: { "x-test-user": user },
+        body: form,
+      });
+    };
+
+    // One clip runs; the person's share of the line fills behind it.
+    const sent = [postAs("user-1")];
+    await vi.waitFor(() => expect(release).toHaveLength(1));
+    for (let i = 0; i < SPEECH_CALLER_DEPTH.pack; i++) sent.push(postAs("user-1"));
+    await vi.waitFor(() =>
+      expect(podSpeechQueue.snapshot().pack).toBe(SPEECH_CALLER_DEPTH.pack)
+    );
+
+    const over = postAs("user-1");
+    const answered = await Promise.race([
+      over,
+      new Promise<"still waiting">((r) => setTimeout(() => r("still waiting"), 1_000)),
+    ]);
+    expect(answered).not.toBe("still waiting");
+    expect((answered as Response).status).toBe(503);
+    expect(await (answered as Response).json()).toMatchObject({
+      code: "engine_busy",
+    });
+
+    sent.push(postAs("user-2"));
+    await vi.waitFor(() =>
+      expect(podSpeechQueue.snapshot().pack).toBe(SPEECH_CALLER_DEPTH.pack + 1)
+    );
+
+    // Let every clip in line through.
+    for (let done = 0; done < sent.length; done++) {
+      await vi.waitFor(() => expect(release.length).toBeGreaterThan(done));
+      release[done]!();
+    }
+    const statuses = (await Promise.all(sent)).map((r) => r.status);
+    expect(statuses.every((s) => s === 200)).toBe(true);
+    expect(podSpeechQueue.snapshot()).toEqual({ running: false, instant: 0, pack: 0 });
   });
 
   it("a lane that is neither instant nor pack: 400 invalid_request, the clip goes nowhere", async () => {

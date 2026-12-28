@@ -711,6 +711,17 @@ describe("isWholeRewrite: what the measure counts", () => {
     expect(isWholeRewrite(body("a"), body("b"))).toBe(true);
   });
 
+  it("a body with many embed openers and no closing fence is measured in time that follows its length", () => {
+    // 30,000 openers, about 660k characters. Read once, this takes tens of
+    // milliseconds; the bound leaves room for a slow machine.
+    const opened = `${words("a", 0, 50)}\n${":::synap-cell\n```json\n".repeat(30_000)}`;
+    const started = performance.now();
+    expect(isWholeRewrite(opened, `${opened}${words("b", 0, 5)}\n`)).toBe(
+      false
+    );
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it("an upkeep of a long report is measured on what changed, not on the report", () => {
     // 20 sections of 1,100 words: 22,000 words, a paragraph per line.
     const section = (tag: string, n: number) =>

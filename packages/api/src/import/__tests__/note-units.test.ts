@@ -543,3 +543,15 @@ describe("one walk for sections and units", () => {
     }
   });
 });
+
+describe("a long run of marks between sentences", () => {
+  it("is cut in time that follows its length", () => {
+    // About 198k characters. Read once, this takes tens of milliseconds; the
+    // bound leaves room for a slow machine.
+    const body = `a b c d${". ".repeat(99_000)}`;
+    const started = performance.now();
+    const units = noteUnits(body, PATH);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expectSpans(body, units);
+  });
+});

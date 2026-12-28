@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createSpeechQueue,
   podSpeechQueue,
+  SPEECH_CALLER_DEPTH,
   SPEECH_QUEUE_DEPTH,
   SPEECH_WAIT_MS,
 } from "./speech-queue.js";
@@ -125,6 +126,27 @@ describe("the bounds", () => {
     await p;
     expect((await Promise.all(queued)).every((r) => r.ran)).toBe(true);
     expect(await pack).toEqual({ ran: true, value: "pack" });
+  });
+
+  it("a caller that names itself holds only its share of a lane; others still join", async () => {
+    const q = createSpeechQueue();
+    const running = held([], "r");
+    const p = q.run("pack", running.job);
+    const mine = Array.from({ length: SPEECH_CALLER_DEPTH.pack }, () =>
+      q.run("pack", async () => "mine", { caller: "person-a" })
+    );
+    expect(
+      await q.run("pack", async () => "over", { caller: "person-a" })
+    ).toEqual({ ran: false });
+    // Another person, and the pod's own work (no caller), still wait in line.
+    const theirs = q.run("pack", async () => "theirs", { caller: "person-b" });
+    const pods = q.run("pack", async () => "pod");
+    expect(q.snapshot().pack).toBe(SPEECH_CALLER_DEPTH.pack + 2);
+    running.end();
+    await p;
+    expect((await Promise.all(mine)).every((r) => r.ran)).toBe(true);
+    expect(await theirs).toEqual({ ran: true, value: "theirs" });
+    expect(await pods).toEqual({ ran: true, value: "pod" });
   });
 
   it("a cancelled wait leaves the line and does not take the slot", async () => {
