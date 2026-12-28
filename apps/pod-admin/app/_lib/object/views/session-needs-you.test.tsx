@@ -1100,21 +1100,22 @@ describe("A criterion's grade — once, in the rail", () => {
         spent
       />
     );
-    expect(text(html)).toContain("Grade this check yourself:");
+    // Why the control is here, and that the grade is final (#2761).
+    expect(text(html)).toContain("automatic checks ran out");
+    expect(text(html)).toContain("Your grade is final");
     expect(count(html, /data-grade-buttons=/)).toBe(1);
-    for (const [label, verdict] of [
-      ["Pass", "pass"],
-      ["Fail", "fail"],
-    ] as const) {
-      calls.length = 0;
-      buttons.find((b) => b.children === label)!.onPress!();
-      expect(calls).toEqual([
-        [
-          "focusSessions.grade",
-          { sessionId: SESSION_ID, criterionKey: "gate-is-green", verdict },
-        ],
-      ]);
-    }
+    calls.length = 0;
+    buttons.find((b) => b.children === "Pass")!.onPress!();
+    expect(calls).toEqual([
+      [
+        "focusSessions.grade",
+        { sessionId: SESSION_ID, criterionKey: "gate-is-green", verdict: "pass" },
+      ],
+    ]);
+    // Fail asks first (its own DOM test: session-criterion-verdict.dom.test).
+    calls.length = 0;
+    buttons.find((b) => b.children === "Fail")!.onPress!();
+    expect(calls).toEqual([]);
     // It is not a Needs you card.
     expect(render(<NeedsYouSection sessionId={SESSION_ID} />)).toBe("");
   });

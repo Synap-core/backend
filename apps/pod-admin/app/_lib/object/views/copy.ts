@@ -333,6 +333,14 @@ export const en = {
   "act.grade.pass": "Pass",
   "act.grade.fail": "Fail",
   "act.grade.note": "Add a note",
+  "act.grade.spent":
+    "The AI’s automatic checks ran out on this check, so it is yours to grade. Your grade is final and moves the work on.",
+  "act.grade.failSure":
+    "Fail is final: once graded, this can’t be changed from here.",
+  "act.grade.failConfirm": "Confirm Fail",
+  "act.grade.cancel": "Cancel",
+  "act.grade.receipt.pass": "Graded Pass. The grade is final.",
+  "act.grade.receipt.fail": "Graded Fail. The grade is final.",
   "act.grade.noteLabel": "Note with your grade",
   "act.grade.notePlaceholder": "Why (optional), sent with Pass or Fail",
   "act.terminal":
@@ -676,6 +684,14 @@ export const fr: Catalog<typeof en> = {
   "act.grade.pass": "Réussi",
   "act.grade.fail": "Échoué",
   "act.grade.note": "Ajouter une note",
+  "act.grade.spent":
+    "Les contrôles automatiques de l’IA sont épuisés sur ce contrôle : c’est à vous de l’évaluer. Votre évaluation est définitive et fait avancer le travail.",
+  "act.grade.failSure":
+    "Échoué est définitif : une fois évalué, cela ne peut plus être changé d’ici.",
+  "act.grade.failConfirm": "Confirmer Échoué",
+  "act.grade.cancel": "Annuler",
+  "act.grade.receipt.pass": "Évalué Réussi. L’évaluation est définitive.",
+  "act.grade.receipt.fail": "Évalué Échoué. L’évaluation est définitive.",
   "act.grade.noteLabel": "Note avec votre évaluation",
   "act.grade.notePlaceholder":
     "Pourquoi (facultatif), envoyé avec Réussi ou Échoué",
