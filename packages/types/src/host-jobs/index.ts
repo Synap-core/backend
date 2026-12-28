@@ -33,6 +33,7 @@
  */
 
 import { z } from "zod";
+import type { LeasedScriptOnceJob } from "./script-once.js";
 
 /**
  * What a host job does. Mirrors `host_jobs.kind` (0409, 0498, 0511).
@@ -50,6 +51,7 @@ export const HOST_JOB_WIRE_KINDS = [
   "verb",
   "agent_add",
   "cli_update",
+  "script_once",
 ] as const;
 export type HostJobWireKind = (typeof HOST_JOB_WIRE_KINDS)[number];
 
@@ -57,7 +59,11 @@ export type HostJobWireKind = (typeof HOST_JOB_WIRE_KINDS)[number];
  * The kinds with no installation, leased only by a runner that names them in
  * `jobKinds`: the computer's own jobs, not an installation's.
  */
-export const HOST_JOB_OPT_IN_KINDS = ["agent_add", "cli_update"] as const;
+export const HOST_JOB_OPT_IN_KINDS = [
+  "agent_add",
+  "cli_update",
+  "script_once",
+] as const;
 type HostJobOptInKind = (typeof HOST_JOB_OPT_IN_KINDS)[number];
 
 /** Each log end, in UTF-8 bytes, as the box runner's. */
@@ -576,7 +582,11 @@ interface LeasedCliUpdateJob {
 }
 
 /** What `POST /host-jobs/lease` answers in `job`. */
-export type LeasedJob = LeasedHostJob | LeasedAgentAddJob | LeasedCliUpdateJob;
+export type LeasedJob =
+  | LeasedHostJob
+  | LeasedAgentAddJob
+  | LeasedCliUpdateJob
+  | LeasedScriptOnceJob;
 
 /** `POST /host-jobs/:id/agent-key`: the lease the runner holds. */
 export const HostJobAgentKeyBodySchema = z.object({ leaseId: LeaseId });
@@ -613,3 +623,4 @@ export interface AgentAddJobOutput {
   /** Where the runner wrote the agent's MCP config: a path, never its content. */
   mcpConfigPath?: string;
 }
+export * from "./script-once.js";

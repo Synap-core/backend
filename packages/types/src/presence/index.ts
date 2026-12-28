@@ -658,6 +658,9 @@ export const SENSITIVE_ACTIONS = {
   // An agent added to a computer from pod admin (decision 6d3306dd): the
   // click is the approval and makes the agent's key.
   "machines.addAgent": "setup",
+  // A script an agent filed, run once on a computer with a key the person
+  // pastes (`script_once`): the approval IS the person's act.
+  "scriptOnce.approve": "setup",
   // A tool put on, or changed on, one of the person's computers from pod admin
   // (`installations.request`: install or update with its settings, folders it
   // writes and a program it starts at sign-in). Founder, 6 Dec 2026: it takes
@@ -762,6 +765,7 @@ export const SENSITIVE_ACTION_TOKENS = {
   "machines.setAutoUpdate": { action: "update", objectKind: "machine" },
   "machines.setBelongsTo": { action: "update", objectKind: "machine" },
   "machines.addAgent": { action: "add", objectKind: "agent" },
+  "scriptOnce.approve": { action: "run", objectKind: "script" },
   "installations.request": { action: "install", objectKind: "installation" },
   "capabilities.putBackBuiltIn": { action: "put_back", objectKind: "skill" },
   "secretsVault.reveal": { action: "see", objectKind: "secret" },

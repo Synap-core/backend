@@ -50,6 +50,7 @@ export const HOST_JOB_KINDS = [
   "verb",
   "agent_add",
   "cli_update",
+  "script_once",
 ] as const;
 export type HostJobKind = (typeof HOST_JOB_KINDS)[number];
 
@@ -188,6 +189,25 @@ export const hostJobs = pgTable(
      * the add then ends without succeeding (failed, stopped, stalled).
      */
     collectedKeyId: uuid("collected_key_id"),
+    /**
+     * `script_once` (0592): the person's approval. Null = never leasable.
+     * `approvedBinding` is the sha256 of what it covered (script, interpreter,
+     * computer, variable, time limit, output flag), re-checked at the lease
+     * and at the key's collection; any change voids the approval.
+     */
+    approvedAt: timestamp("approved_at", { mode: "date", withTimezone: true }),
+    approvedBy: text("approved_by"),
+    approvedBinding: text("approved_binding"),
+    /**
+     * `script_once`: the DEDICATED vault secret made at approval (its id,
+     * never the key), erased when the job ends; and when the computer
+     * collected the key (the one-time claim, set before it is decrypted).
+     */
+    secretId: uuid("secret_id"),
+    secretCollectedAt: timestamp("secret_collected_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
     error: text("error"),
     queuedAt: timestamp("queued_at", { mode: "date", withTimezone: true })
       .notNull()
