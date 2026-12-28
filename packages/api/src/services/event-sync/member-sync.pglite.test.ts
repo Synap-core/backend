@@ -654,6 +654,17 @@ describe("an unchanged playlist costs nothing", () => {
     expect(memberCalls()).toHaveLength(0);
   });
 
+  it("a playlist read before its places were counted is counted once from its links, with no read", async () => {
+    serve("s1", [song("A"), song("B"), song("A")]);
+    await run();
+    const done = await run();
+    delete done.parent.members!.parents["P1"]!.count;
+    h.calls = [];
+    const after = await run();
+    expect(memberCalls()).toHaveLength(0);
+    expect(after.parent.members!.parents["P1"]!.count).toBe(3);
+  });
+
   it("without a change token every run reads the members again", async () => {
     serve("s1", [song("A")]);
     const mapping = parentMapping({ token: false });
