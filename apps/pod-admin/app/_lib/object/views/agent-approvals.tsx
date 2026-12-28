@@ -249,7 +249,7 @@ export function AgentApprovals({
   ];
   if (rows.length === 0)
     return (
-      <p data-agent-approvals="" className="text-[12.5px] text-foreground/65">
+      <p data-agent-approvals="" className="type-meta text-foreground/65">
         {t("agent.approvals.none")}
       </p>
     );
@@ -271,7 +271,7 @@ export function AgentApprovals({
         </div>
       ))}
       {rows.length > FIRST_ROWS ? (
-        <p className="px-3 py-2 text-[12px] text-foreground/65">
+        <p className="px-3 py-2 type-meta text-foreground/65">
           {t("agent.exceptions.more", { n: rows.length - FIRST_ROWS })}
         </p>
       ) : null}

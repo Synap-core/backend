@@ -116,7 +116,7 @@ export function Item({
   return (
     <li data-story-node={node} className="rq-item flex">
       <span
-        className={`rq-when-col w-16 shrink-0 pt-0.5 text-right text-[12px] tabular-nums ${
+        className={`rq-when-col w-16 shrink-0 pt-0.5 text-right type-meta tabular-nums ${
           now ? "rq-ink font-semibold" : "text-foreground/70"
         }`}
       >
@@ -142,7 +142,7 @@ export function Item({
       >
         {when && (
           <span
-            className={`rq-when-inline text-[12px] ${now ? "rq-ink font-semibold" : "text-foreground/70"}`}
+            className={`rq-when-inline type-meta ${now ? "rq-ink font-semibold" : "text-foreground/70"}`}
           >
             {when}
           </span>
@@ -161,7 +161,7 @@ function Unreadable({ lines }: { lines: RequestStory["unreadable"] }) {
         <li
           key={u.part}
           data-story-unreadable={u.part}
-          className="text-[12.5px] text-status-stale"
+          className="type-meta text-status-stale"
         >
           {u.line}
         </li>
@@ -330,7 +330,7 @@ export function RequestHead({
             data-head-part="age"
             dateTime={asked}
             title={formatTimestamp(asked)}
-            className="px-1 text-[12px] text-foreground/55"
+            className="px-1 type-meta text-foreground/55"
           >
             {formatRelative(asked)}
           </time>
@@ -458,12 +458,12 @@ function PastLine({
     <div data-story-event={group.kind} className="flex flex-col gap-0.5">
       <DoorMark
         door={group.door}
-        className="min-w-0 break-words text-[13.5px] text-foreground"
+        className="min-w-0 break-words type-caption text-foreground"
       >
         {group.line}
       </DoorMark>
       {meta.length > 0 && (
-        <span className="flex flex-wrap items-baseline gap-x-1.5 text-[12px] text-foreground/70">
+        <span className="flex flex-wrap items-baseline gap-x-1.5 type-meta text-foreground/70">
           {meta.map((m, i) => (
             <span key={i} className="contents">
               {i > 0 && <span aria-hidden>·</span>}
@@ -488,14 +488,14 @@ function StorySubject({
   if (subject.kind === "url") {
     return (
       <section data-story-subject="url" className="flex flex-col gap-1">
-        <span className="text-[12.5px] font-medium text-foreground/70">
+        <span className="type-meta font-medium text-foreground/70">
           {t("story.subject")}
         </span>
         <a
           href={subject.url}
           target="_blank"
           rel="noreferrer noopener"
-          className="rq-ink break-all text-[13px] underline underline-offset-2"
+          className="rq-ink break-all type-caption underline underline-offset-2"
         >
           {subject.url}
         </a>
@@ -506,7 +506,7 @@ function StorySubject({
   const title = subject.title?.trim() || null;
   return (
     <section data-story-subject={subject.kind} className="flex flex-col gap-2">
-      <span className="text-[12.5px] font-medium text-foreground/70">
+      <span className="type-meta font-medium text-foreground/70">
         {t("story.subject")}
       </span>
       {subject.media && (
@@ -519,7 +519,7 @@ function StorySubject({
       )}
       <DoorMark
         door={subject.door}
-        className="inline-flex min-w-0 items-center gap-1.5 text-[13.5px] font-medium text-foreground"
+        className="inline-flex min-w-0 items-center gap-1.5 type-caption font-medium text-foreground"
       >
         <Icon aria-hidden className="h-3.5 w-3.5 shrink-0" />
         <span className="truncate">{title ?? t("story.subjectOpen")}</span>
@@ -535,7 +535,7 @@ function Step({ step }: { step: RequestStoryStep }) {
   switch (step.kind) {
     case "unblocks":
       return (
-        <div data-story-after="unblocks" className="text-[13.5px]">
+        <div data-story-after="unblocks" className="type-caption">
           <span className="text-foreground/70">{step.label}</span>{" "}
           <DoorMark door={step.door}>{step.text}</DoorMark>
         </div>
@@ -544,13 +544,13 @@ function Step({ step }: { step: RequestStoryStep }) {
       return (
         <div
           data-story-after="thing"
-          className="flex flex-wrap items-baseline gap-x-2 text-[13.5px]"
+          className="flex flex-wrap items-baseline gap-x-2 type-caption"
         >
           <DoorMark door={step.door}>
             {step.line ?? step.thing.name ?? ""}
           </DoorMark>
           {step.statusNow && step.statusNext && (
-            <span className="text-[12px] text-foreground/70">
+            <span className="type-meta text-foreground/70">
               {t("story.statusMove", {
                 now: step.statusNow.label,
                 next: step.statusNext.label,
@@ -561,7 +561,7 @@ function Step({ step }: { step: RequestStoryStep }) {
       );
     case "agent_waits":
       return (
-        <div data-story-after="agent_waits" className="text-[13.5px]">
+        <div data-story-after="agent_waits" className="type-caption">
           <DoorMark door={step.door}>{step.line}</DoorMark>
         </div>
       );
@@ -569,7 +569,7 @@ function Step({ step }: { step: RequestStoryStep }) {
       return (
         <div
           data-story-after="sessions_wait"
-          className="flex flex-col gap-0.5 text-[13.5px]"
+          className="flex flex-col gap-0.5 type-caption"
         >
           <span>{step.line}</span>
           <span className="flex flex-wrap gap-x-3 gap-y-1">
@@ -577,7 +577,7 @@ function Step({ step }: { step: RequestStoryStep }) {
               <DoorMark
                 key={s.id}
                 door={s.door}
-                className="text-[12.5px] text-foreground/80"
+                className="type-meta text-foreground/80"
               >
                 {s.title}
               </DoorMark>
@@ -721,7 +721,7 @@ export function RequestStoryView({
       body: (
         <span
           data-story-fold=""
-          className="flex flex-wrap items-baseline gap-x-1.5 text-[12.5px] text-foreground/70"
+          className="flex flex-wrap items-baseline gap-x-1.5 type-meta text-foreground/70"
         >
           {fold.label && <span>{fold.label}</span>}
           {fold.label && <span aria-hidden>·</span>}
@@ -769,7 +769,7 @@ export function RequestStoryView({
           <Step key={s.key} step={s} />
         ))}
         {story?.now.meanwhile && (
-          <p className="text-[12.5px] text-foreground/80">
+          <p className="type-meta text-foreground/80">
             <span className="font-medium text-foreground/70">
               {story.now.meanwhile.label}
             </span>{" "}
@@ -787,7 +787,7 @@ export function RequestStoryView({
     next.push(<Unreadable key="after-unread" lines={afterUnreadable} />);
   if (reassure)
     next.push(
-      <p key="reassure" className="text-[12.5px] text-foreground/70">
+      <p key="reassure" className="type-meta text-foreground/70">
         {t("story.nothingAfter")}
       </p>
     );

@@ -263,6 +263,7 @@ import {
   readProjectDataSpaces,
   readProjectGraphSkeleton,
   readProjectWorkGraph,
+  readProjectOpenAsks,
   readProjectEntitiesCount,
   readProjectEntitiesWindow,
   readProjectAskAnswer,
@@ -1700,6 +1701,11 @@ export async function frameRead(
     }
     if (op === "work.graph") {
       return readProjectWorkGraph(ctx, input.projectId, params);
+    }
+    if (op === "sessions.openAsks") {
+      // The questions waiting on the viewer in the project's sessions (frame
+      // contract 63): read once by the sessions' project.
+      return readProjectOpenAsks(ctx, input.projectId, params, inSpaces);
     }
     if (op === "entities.count") {
       return readProjectEntitiesCount(ctx, input.projectId, params, inSpaces);

@@ -245,7 +245,7 @@ export function AccessEditor({
       scrollBehavior="inside"
     >
       <ModalContent>
-        <ModalHeader className="text-[15px]">
+        <ModalHeader className="type-body">
           {t("access.editor.title", { name: reading.holder.name })}
         </ModalHeader>
         <ModalBody className="gap-1">
@@ -293,7 +293,7 @@ export function AccessEditor({
                     asked ? " -mx-2 rounded-md bg-primary/[0.06] px-2" : ""
                   }`}
                 >
-                  <span className="min-w-36 text-[13px] font-medium text-foreground">
+                  <span className="min-w-36 type-caption font-medium text-foreground">
                     {areaWord(t, area.id)}
                   </span>
                   <SegmentedLevelControl
@@ -317,7 +317,7 @@ export function AccessEditor({
                     />
                   ) : null}
                   {capped ? (
-                    <span className="basis-full text-right text-[11.5px] text-foreground/65">
+                    <span className="basis-full text-right type-meta text-foreground/65">
                       {t("access.editor.ceiling.cant", {
                         computer: ceiling!.source.name,
                         level: areaLevelLabel(cap!, locale),
@@ -335,7 +335,7 @@ export function AccessEditor({
                 variant="light"
                 radius="md"
                 onPress={onByKind}
-                className="px-0 text-[12.5px] text-foreground/75"
+                className="px-0 type-meta text-foreground/75"
               >
                 {t("access.editor.byKind")}
               </Button>
@@ -344,7 +344,7 @@ export function AccessEditor({
         </ModalBody>
         <ModalFooter className="flex-col items-stretch gap-2">
           <div
-            className="flex flex-col gap-0.5 text-[12.5px] text-foreground/85"
+            className="flex flex-col gap-0.5 type-meta text-foreground/85"
             aria-live="polite"
             data-testid="access-change-sentence"
           >
@@ -353,7 +353,7 @@ export function AccessEditor({
             ))}
           </div>
           {error ? (
-            <p role="alert" className="text-[12.5px] text-danger">
+            <p role="alert" className="type-meta text-danger">
               {error}
             </p>
           ) : null}
@@ -381,7 +381,7 @@ export function AccessEditor({
 
 /** The computer whose limit rises, as a door to it. */
 function CeilingDoor({ label, href }: { label: string; href: string | null }) {
-  const cls = "text-[11.5px] text-foreground/70";
+  const cls = "type-meta text-foreground/70";
   return href ? (
     <Link
       href={href}

@@ -158,7 +158,9 @@ beforeAll(async () => {
     [PROJECT_ENTITY, OWNER, PROJECT_DOC, PORTAL_ENTITY, PORTAL_DOC]
   );
   await q(
-    `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project'),($5,$2,$6,$7,'visible_to')`,
+    // `state` is written out: this test's DDL (ddlFor) drops column defaults, so
+    // a row without it would carry NULL, which a live read rightly refuses.
+    `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state) values ($1,$2,$3,$4,'belongs_to_project','active'),($5,$2,$6,$7,'visible_to','active')`,
     [
       randomUUID(),
       OWNER,

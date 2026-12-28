@@ -100,12 +100,10 @@ export function AddProviderModal({
     <Modal isOpen onOpenChange={(o) => !o && onClose()} size="md">
       <ModalContent className="bg-background">
         <ModalHeader className="flex flex-col gap-0.5 px-5 pt-5 pb-2">
-          <span className="text-[14px] font-medium text-foreground">
+          <span className="type-row-title font-medium text-foreground">
             {t("add.title")}
           </span>
-          <span className="text-[11.5px] text-foreground/65">
-            {t("add.intro")}
-          </span>
+          <span className="type-meta text-foreground/65">{t("add.intro")}</span>
         </ModalHeader>
         <ModalBody className="flex flex-col gap-3 px-5 py-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

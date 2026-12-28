@@ -134,7 +134,7 @@ export function KindHomeTab({ ctx }: { ctx: KindCtx }) {
 
 function StandCard({ ctx }: { ctx: KindCtx }) {
   const t = kindsT();
-  const { lifecycle, board, none, stages } = ctx.reads;
+  const { lifecycle, board, none, stages, total } = ctx.reads;
   const groups = stages ? stageGroups(stages) : null;
   const finish = groups?.finish ?? null;
   const bar = groups ? stageBar(groups) : [];
@@ -164,10 +164,16 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
         leading={<StageDot s={s} />}
         primary={stageWord(s, t)}
         secondary={
-          finish && s.key === finish.key ? t("stand.finishLine") : undefined
+          finish && s.key === finish.key
+            ? s.windowDays !== null
+              ? t("stand.finishLine.windowed", { days: s.windowDays })
+              : t("stand.finishLine")
+            : s.windowDays !== null
+              ? t("stand.windowed", { days: s.windowDays })
+              : undefined
         }
         actions={
-          <span className="text-[13px] tabular-nums text-foreground/70">
+          <span className="type-caption tabular-nums text-foreground/70">
             {s.count}
           </span>
         }
@@ -200,7 +206,7 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
         </div>
         {groups.ended.length > 0 && (
           <div className="flex flex-col">
-            <span className="text-[11.5px] text-foreground/55">
+            <span className="type-meta text-foreground/55">
               {t("stand.ended")}
             </span>
             <div className="-mx-2 divide-y divide-foreground/[0.05]">
@@ -209,7 +215,7 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
           </div>
         )}
         {groups.none.length > 0 && (
-          <p className="text-[12px] text-foreground/60">
+          <p className="type-meta text-foreground/60">
             {t("stand.none", {
               stages: groups.none.map((s) => stageWord(s, t)).join(", "),
             })}
@@ -228,7 +234,11 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
   return (
     <SectionCard
       title={t("stand.title")}
-      count={groups && groups.unmeasured === 0 ? groups.total : undefined}
+      // The board's own total counts every record; the stage rows' sum would
+      // add windowed done/lost counts to whole ones.
+      count={
+        groups && groups.unmeasured === 0 && total !== null ? total : undefined
+      }
       hint={finish ? t("stand.finish", { stage: finish.label }) : undefined}
     >
       {body}

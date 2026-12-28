@@ -56,6 +56,15 @@ export const TARGETS = [
     cmd: ["pnpm", "--filter", "@synap-core/web", "run", "type-check"],
   },
   {
+    key: "app-bases-react",
+    repo: "synap-app/packages/react",
+    // app-bases renames react's `typecheck` to `type-check`: the first one the
+    // package declares runs, so this works on both sides of the rename. Drop
+    // the old name once app-bases main has the new one.
+    pkg: "@synap-core/react",
+    scripts: ["type-check", "typecheck"],
+  },
+  {
     key: "browser",
     repo: "browser",
     cmd: ["pnpm", "--filter", "@synap-core/browser", "run", "typecheck"],
@@ -185,6 +194,17 @@ function parseArgs(argv) {
   return opts;
 }
 
+/**
+ * A target's command. `scripts` lists the names its typecheck may have: the
+ * first one its package.json declares, or null. Null is a failure, never a
+ * skip (`pnpm --filter … run <absent>` can exit 0).
+ */
+export function commandOf(target, scripts = {}) {
+  if (target.cmd) return target.cmd;
+  const name = target.scripts.find((n) => scripts[n]);
+  return name ? ["pnpm", "--filter", target.pkg, "run", name] : null;
+}
+
 const readResult = (dir) =>
   dir ? JSON.parse(readFileSync(join(dir, "result.json"), "utf8")) : null;
 
@@ -197,11 +217,23 @@ function run(opts) {
   for (const t of TARGETS) {
     if (only && !only.includes(t.key)) continue;
     const started = Date.now();
-    const r = spawnSync(t.cmd[0], t.cmd.slice(1), {
-      cwd: root,
-      encoding: "utf8",
-      maxBuffer: 256 * 1024 * 1024,
-    });
+    const cmd = commandOf(
+      t,
+      t.cmd
+        ? undefined
+        : JSON.parse(readFileSync(join(root, t.repo, "package.json"), "utf8"))
+            .scripts
+    );
+    const r = cmd
+      ? spawnSync(cmd[0], cmd.slice(1), {
+          cwd: root,
+          encoding: "utf8",
+          maxBuffer: 256 * 1024 * 1024,
+        })
+      : {
+          status: 1,
+          stdout: `no script ${t.scripts.join(" or ")} in ${t.pkg}`,
+        };
     const text = `${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `\n${r.error.message}` : ""}`;
     writeFileSync(join(out, `${t.key}.log`), text);
     const errors = parseTscErrors(text);
@@ -246,7 +278,7 @@ function verdict(opts) {
     "",
     v.ok
       ? "No new error in a dependent repo."
-      : "Fix: change this PR so the dependents still typecheck, or push the dependent's change on a branch and name it in this PR's body with a `Companion: <repo>@<branch>` line (it lands right after this PR). See .claude/rules/github-ci.md."
+      : "Fix: change this PR so the dependents still typecheck, or push the dependent's change on a branch and name it in this PR's body with a `Companion: <repo>@<branch>` line (an app-bases one must be on app-bases main before the merge bot enqueues this PR; browser and relay-app land right after it). See .claude/rules/github-ci.md."
   );
   console.log(lines.join("\n"));
   if (process.env.GITHUB_STEP_SUMMARY)

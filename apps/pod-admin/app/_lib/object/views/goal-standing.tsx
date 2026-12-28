@@ -95,7 +95,7 @@ export function useGoalStanding(input: {
       value: (
         <span className="flex flex-col">
           <span className="tabular">{kpi.value}</span>
-          <span className="text-[12px] text-foreground/65">{kpi.stated}</span>
+          <span className="type-meta text-foreground/65">{kpi.stated}</span>
         </span>
       ),
     });
@@ -137,7 +137,7 @@ export function GoalRollup({
       {line && (
         <p
           aria-label={t("goal.rollup.aria")}
-          className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/75"
+          className="flex flex-wrap items-center gap-2 type-meta text-foreground/75"
         >
           {line.stuck > 0 && (
             <StatusPill

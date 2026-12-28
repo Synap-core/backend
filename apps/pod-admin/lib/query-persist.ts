@@ -92,11 +92,17 @@ const NEVER_PERSIST_PATH_WORDS = [
  *
  * `connectors.liveRecords`: a live source's list, which its service lets the
  * pod show and forbids it to keep.
+ *
+ * `shares.openPage` and `shares.listPageShares`: a page somebody stops sharing
+ * must not stay readable from this browser's disk, nor the addresses it was
+ * shared with.
  */
 const NEVER_PERSIST_PATHS = [
   "renderers.hostModules",
   "renderers.hostModuleManifest",
   "connectors.liveRecords",
+  "shares.openPage",
+  "shares.listPageShares",
 ] as const;
 
 /**

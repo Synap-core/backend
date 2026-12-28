@@ -50,6 +50,7 @@ import {
   type SyncGraphEntity,
 } from "./sync-graph.js";
 import { SKIP_REASONS } from "./sync-skips.js";
+import { sameAsSignalValue } from "./same-as.js";
 
 /** A record a writer does not write, and why. */
 export interface ShapeSkip {
@@ -589,6 +590,20 @@ export function writeDeclaredRecordShape(
   }
   const url = readText(item, r.url);
   const externalId = `${r.kind}:${id}`;
+  // The universal codes the record carries, as signal values: a code that is
+  // not there or is malformed is left out, never used to match.
+  const sameAs = [
+    ...new Set(
+      (r.sameAs ?? []).flatMap((c) => {
+        const value = sameAsSignalValue(
+          r.kind,
+          c.scheme,
+          readText(item, c.path)
+        );
+        return value ? [value] : [];
+      })
+    ),
+  ];
   const graph = emptySyncGraph();
   graph.entities.push({
     ref: declaredRecordRef(r.kind, id),
@@ -596,6 +611,7 @@ export function writeDeclaredRecordShape(
     title: boundedText(title, DECLARED_RECORD_LIMITS.titleChars),
     properties,
     identity: { source: provider, externalId, url: url ?? null },
+    ...(sameAs.length > 0 ? { sameAs } : {}),
   });
   return { externalId, graph };
 }

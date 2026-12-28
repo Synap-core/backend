@@ -54,7 +54,7 @@ export function DeviceLinkPanel({
     >
       <h3
         id="device-link-title"
-        className="flex items-center gap-2 text-[13.5px] font-semibold text-foreground"
+        className="flex items-center gap-2 type-caption font-semibold text-foreground"
       >
         <Smartphone aria-hidden className="h-4 w-4 text-primary" />
         {t("panel.title")}
@@ -102,7 +102,7 @@ function PanelBody({
     const l = timeLeft(iso, now);
     if (!l) return null;
     return (
-      <p className="text-[12px] tabular-nums text-foreground/55">
+      <p className="type-meta tabular-nums text-foreground/55">
         {l.unit === "minutes"
           ? t("panel.left.minutes", { n: l.n })
           : t("panel.left.seconds", { n: l.n })}
@@ -133,7 +133,7 @@ function PanelBody({
   switch (state.kind) {
     case "asking":
       return (
-        <p role="status" className="text-[12.5px] text-foreground/55">
+        <p role="status" className="type-meta text-foreground/55">
           {t("panel.asking")}
         </p>
       );
@@ -151,7 +151,7 @@ function PanelBody({
             </span>
             <span aria-hidden>{state.number}</span>
           </p>
-          <p className="text-[13px] text-foreground/80">
+          <p className="type-caption text-foreground/80">
             {t("panel.instruction", { number: state.number })}
           </p>
           {left(state.expiresAt)}
@@ -165,7 +165,7 @@ function PanelBody({
     case "create-failed":
       return (
         <div className="flex flex-col items-start gap-2">
-          <p className="text-[13px] text-foreground/80">
+          <p className="type-caption text-foreground/80">
             {state.id === null ? t("panel.firstWay") : t("panel.approved")}
           </p>
           {state.kind === "create-failed"
@@ -178,7 +178,7 @@ function PanelBody({
             : null}
           {state.kind === "approved" && state.closed ? (
             <div className="flex flex-col items-start gap-1">
-              <p role="status" className="text-[12.5px] text-foreground/70">
+              <p role="status" className="type-meta text-foreground/70">
                 {t("panel.create.closed")}
               </p>
               {state.closed.detail ? (
@@ -207,7 +207,7 @@ function PanelBody({
         <div className="flex flex-col items-start gap-2">
           <p
             role="status"
-            className="flex items-start gap-2 text-[13px] text-foreground/85"
+            className="flex items-start gap-2 type-caption text-foreground/85"
           >
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
             {t("panel.done")}
@@ -227,7 +227,7 @@ function PanelBody({
     case "expired":
       return (
         <div className="flex flex-col items-start gap-2">
-          <p role="status" className="text-[13px] text-foreground/80">
+          <p role="status" className="type-caption text-foreground/80">
             {state.kind === "declined"
               ? t("panel.declined")
               : t("panel.expired")}
@@ -245,7 +245,7 @@ function PanelBody({
       );
     case "rate-limited":
       return (
-        <p role="status" className="text-[13px] text-foreground/80">
+        <p role="status" className="type-caption text-foreground/80">
           {t("panel.rateLimited")}
         </p>
       );
@@ -253,7 +253,7 @@ function PanelBody({
     case "reauth":
       return (
         <div className="flex flex-col items-start gap-2">
-          <p role="status" className="text-[13px] text-foreground/80">
+          <p role="status" className="type-caption text-foreground/80">
             {state.kind === "no-session"
               ? t("panel.noSession")
               : t("panel.reauth")}

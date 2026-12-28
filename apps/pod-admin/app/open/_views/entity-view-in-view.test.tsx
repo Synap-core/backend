@@ -89,6 +89,10 @@ vi.mock("../../_lib/object/surfaces-section", () => ({
 vi.mock("../../_lib/object/connected-objects", () => ({
   ConnectedObjects: () => null,
 }));
+// The members section reads `relations.members`: not this suite's subject.
+vi.mock("../../_lib/object/members-section", () => ({
+  MembersSection: () => null,
+}));
 
 /* The cell's sandboxed frame, as one element saying what it was handed. */
 vi.mock("../../_lib/object/content/module-frame", async (importOriginal) => ({

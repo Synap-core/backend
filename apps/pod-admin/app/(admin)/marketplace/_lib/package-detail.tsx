@@ -190,8 +190,8 @@ function Frame({
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
-const LINK_BUTTON = `inline-flex w-fit items-center rounded-medium bg-primary px-3 py-1.5 text-[12.5px] font-medium text-primary-foreground hover:opacity-90 ${FOCUS_RING}`;
-const QUIET_LINK = `rounded-sm text-[12.5px] text-primary hover:underline ${FOCUS_RING}`;
+const LINK_BUTTON = `inline-flex w-fit items-center rounded-medium bg-primary px-3 py-1.5 type-meta font-medium text-primary-foreground hover:opacity-90 ${FOCUS_RING}`;
+const QUIET_LINK = `rounded-sm type-meta text-primary hover:underline ${FOCUS_RING}`;
 
 export function Detail({
   target,
@@ -249,7 +249,7 @@ export function Detail({
                 size={15}
                 className="mt-0.5 shrink-0 text-status-down"
               />
-              <p className="text-[12.5px] leading-relaxed text-foreground/75">
+              <p className="type-meta leading-relaxed text-foreground/75">
                 {mode.reason}
               </p>
             </div>
@@ -562,7 +562,7 @@ function GuidedInstall({
           )}
           <h2
             id="install-step"
-            className="text-[16px] font-medium tracking-tight text-foreground"
+            className="type-heading font-medium tracking-tight text-foreground"
           >
             {labelOf(step)}
           </h2>
@@ -790,7 +790,7 @@ function AddStep({
 
       {data.params.length > 0 && (
         <div className="flex flex-col gap-2">
-          <h3 className="text-[13px] font-medium text-foreground">
+          <h3 className="type-caption font-medium text-foreground">
             {t("review.details")}
           </h3>
           {data.params.map((p) => (
@@ -815,7 +815,7 @@ function AddStep({
 
       {confirms.length > 0 && (
         <div className="flex flex-col gap-2 rounded-lg bg-status-stale/10 p-3">
-          <h3 className="text-[13px] font-medium text-foreground">
+          <h3 className="type-caption font-medium text-foreground">
             {t("review.before", { source: data.sourceName })}
           </h3>
           {confirms.map((c) => (
@@ -826,9 +826,7 @@ function AddStep({
               isDisabled={installing}
               onValueChange={(v) => onAccept(c.key, v)}
             >
-              <span className="text-[12.5px] text-foreground/80">
-                {c.label}
-              </span>
+              <span className="type-meta text-foreground/80">{c.label}</span>
             </Checkbox>
           ))}
         </div>
@@ -857,7 +855,7 @@ function AddStep({
                 : t("add.without")}
         </Button>
         {blockedHint && !installing && (
-          <p className="w-full text-[12px] text-foreground/65 sm:w-auto">
+          <p className="w-full type-meta text-foreground/65 sm:w-auto">
             {blockedHint}
           </p>
         )}
@@ -880,7 +878,7 @@ function Outcomes({
   const locale = useConsoleLocale();
   return (
     <section aria-label={t("what.outcomes")} className="flex flex-col gap-2">
-      <h3 className="text-[13px] font-medium text-foreground">
+      <h3 className="type-caption font-medium text-foreground">
         {t("what.outcomes")}
       </h3>
       <ul className="grid gap-2 sm:grid-cols-3" data-outcomes>
@@ -889,16 +887,16 @@ function Outcomes({
             key={o.key}
             className="flex flex-col gap-1.5 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10"
           >
-            <span className="text-[13px] font-medium leading-snug text-foreground">
+            <span className="type-caption font-medium leading-snug text-foreground">
               {o.question}
             </span>
             <details>
               <summary
-                className={`w-fit cursor-pointer rounded-sm text-[12px] text-primary ${FOCUS_RING}`}
+                className={`w-fit cursor-pointer rounded-sm type-meta text-primary ${FOCUS_RING}`}
               >
                 {countNoun("verb", o.verbs.length, locale)}
               </summary>
-              <ul className="mt-1 flex flex-col gap-0.5 text-[12px] text-foreground/70">
+              <ul className="mt-1 flex flex-col gap-0.5 type-meta text-foreground/70">
                 {o.verbs.map((v) => (
                   <li key={v}>{resolveToolLabel(v, "imperative")}</li>
                 ))}
@@ -932,14 +930,14 @@ function ConnectBlock({
   return (
     <div className="flex flex-col gap-3" data-connect-block>
       <div className="flex flex-col gap-1 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10">
-        <p className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-foreground">
+        <p className="flex flex-wrap items-center gap-2 type-caption font-medium text-foreground">
           {wayName(t, plan.way, service)}
-          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-normal text-primary">
+          <span className="rounded-full bg-primary/10 px-2 py-0.5 type-label font-normal text-primary">
             {t("connect.recommended")}
           </span>
         </p>
         {wayLines(t, plan.way, service).map((line) => (
-          <p key={line} className="text-[12.5px] text-foreground/70">
+          <p key={line} className="type-meta text-foreground/70">
             {line}
           </p>
         ))}
@@ -952,30 +950,30 @@ function ConnectBlock({
       {plan.others.length > 0 && (
         <details className="flex flex-col gap-1">
           <summary
-            className={`w-fit cursor-pointer rounded-sm text-[12.5px] text-primary ${FOCUS_RING}`}
+            className={`w-fit cursor-pointer rounded-sm type-meta text-primary ${FOCUS_RING}`}
           >
             {t("connect.others", { n: plan.others.length })}
           </summary>
           <ul className="mt-1 flex flex-col gap-2 pl-3">
             {plan.others.map((w) => (
               <li key={w.key} className="flex flex-col gap-0.5">
-                <span className="text-[12.5px] text-foreground">
+                <span className="type-meta text-foreground">
                   {wayName(t, w, service)}
                 </span>
                 {wayLines(t, w, service).map((line) => (
-                  <span key={line} className="text-[12px] text-foreground/65">
+                  <span key={line} className="type-meta text-foreground/65">
                     {line}
                   </span>
                 ))}
               </li>
             ))}
           </ul>
-          <p className="mt-1 pl-3 text-[12px] text-foreground/65">
+          <p className="mt-1 pl-3 type-meta text-foreground/65">
             {t("connect.othersWhen")}
           </p>
         </details>
       )}
-      <p className="text-[12px] text-foreground/65">{t("connect.kept")}</p>
+      <p className="type-meta text-foreground/65">{t("connect.kept")}</p>
     </div>
   );
 }
@@ -1004,7 +1002,7 @@ function WhereStep({
   return (
     <div className="flex flex-col gap-3">
       {need === "required" && (
-        <p className="text-[12.5px] text-foreground/70">{t("where.ask")}</p>
+        <p className="type-meta text-foreground/70">{t("where.ask")}</p>
       )}
       <Select
         label={t("where.label")}
@@ -1079,13 +1077,13 @@ function ReviewList({
           className="flex flex-wrap items-center gap-x-1.5"
           data-review-where
         >
-          <span className="text-[13px] text-foreground">{where.text}</span>
+          <span className="type-caption text-foreground">{where.text}</span>
           {where.canChange && onChangeWhere && (
             <Button
               size="sm"
               variant="light"
               radius="sm"
-              className="h-auto min-h-0 min-w-0 px-1 py-0 text-[12px] text-primary"
+              className="h-auto min-h-0 min-w-0 px-1 py-0 type-meta text-primary"
               onPress={onChangeWhere}
             >
               {t("rail.change")}
@@ -1102,10 +1100,10 @@ function ReviewList({
               : "text-foreground";
         return (
           <li key={line.key} className="flex flex-col gap-1">
-            <span className={`text-[13px] ${tone}`}>{line.text}</span>
+            <span className={`type-caption ${tone}`}>{line.text}</span>
             {line.items.length > 0 &&
               (line.tone === "down" ? (
-                <ul className="flex flex-col gap-0.5 break-words pl-3 text-[12px] text-foreground/70">
+                <ul className="flex flex-col gap-0.5 break-words pl-3 type-meta text-foreground/70">
                   {line.items.map((item) => (
                     <li key={item}>{item}</li>
                   ))}
@@ -1113,11 +1111,11 @@ function ReviewList({
               ) : (
                 <details className="group pl-3">
                   <summary
-                    className={`w-fit cursor-pointer rounded-sm text-[12px] text-primary ${FOCUS_RING}`}
+                    className={`w-fit cursor-pointer rounded-sm type-meta text-primary ${FOCUS_RING}`}
                   >
                     {t("review.seeThem")}
                   </summary>
-                  <ul className="mt-1 flex flex-col gap-0.5 break-words text-[12px] text-foreground/70">
+                  <ul className="mt-1 flex flex-col gap-0.5 break-words type-meta text-foreground/70">
                     {line.items.map((item) => (
                       <li key={item}>{item}</li>
                     ))}
@@ -1162,7 +1160,7 @@ function SetupStep({
     <div className="flex flex-col gap-3 rounded-lg bg-status-stale/10 p-4">
       {need.kind === "fields" ? (
         <>
-          <p className="text-[13px] text-foreground">
+          <p className="type-caption text-foreground">
             {t("setup.field", { fields: need.fields.join(", ") })}
           </p>
           <Button
@@ -1178,7 +1176,7 @@ function SetupStep({
       ) : (
         <>
           {!before && (
-            <p className="text-[13px] text-foreground">
+            <p className="type-caption text-foreground">
               {provider
                 ? t("setup.connect", { service: resolveServiceName(provider) })
                 : t("setup.connectAny")}
@@ -1204,7 +1202,7 @@ function SetupStep({
           </Button>
         </>
       )}
-      <p className="text-[12px] text-foreground/65">{t("setup.kept")}</p>
+      <p className="type-meta text-foreground/65">{t("setup.kept")}</p>
     </div>
   );
 }
@@ -1235,7 +1233,7 @@ function ReadyStep({
       <div className="flex flex-col gap-3">
         <div className="flex items-start gap-2.5">
           <Clock size={15} className="mt-0.5 shrink-0 text-status-stale" />
-          <p className="text-[13px] leading-relaxed text-foreground/80">
+          <p className="type-caption leading-relaxed text-foreground/80">
             {t("ready.proposed")}
           </p>
         </div>
@@ -1303,7 +1301,7 @@ function ReadyStep({
             </Link>
           )}
           {firstSession && (
-            <p className="text-[12.5px] text-foreground/70">
+            <p className="type-meta text-foreground/70">
               {t("ready.firstSession", { title: firstSession.title })}
             </p>
           )}
@@ -1345,13 +1343,11 @@ function TruthLine({
     >
       <Icon size={15} className={`mt-0.5 shrink-0 ${color}`} aria-hidden />
       <div className="flex flex-col gap-0.5">
-        <p className="text-[13px] font-medium leading-relaxed text-foreground">
+        <p className="type-caption font-medium leading-relaxed text-foreground">
           {headline}
         </p>
         {why && (
-          <p className="text-[12.5px] leading-relaxed text-foreground/70">
-            {why}
-          </p>
+          <p className="type-meta leading-relaxed text-foreground/70">{why}</p>
         )}
       </div>
     </div>
@@ -1537,7 +1533,7 @@ function TryIt({
       className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10"
       data-try-it
     >
-      <h3 className="text-[13px] font-medium text-foreground">
+      <h3 className="type-caption font-medium text-foreground">
         {t("ready.tryTitle")}
       </h3>
       {(firstRun.ask ?? []).map((a) => (
@@ -1560,9 +1556,7 @@ function TryIt({
           onRetry={() => void spaces.refetch()}
         />
       ) : !space && !spaces.isLoading ? (
-        <p className="text-[12px] text-foreground/65">
-          {t("ready.tryNoSpace")}
-        </p>
+        <p className="type-meta text-foreground/65">{t("ready.tryNoSpace")}</p>
       ) : null}
       <Button
         size="sm"
@@ -1576,7 +1570,7 @@ function TryIt({
       >
         {answer ? t("ready.tryAgain") : t("ready.try")}
       </Button>
-      {failed && <p className="text-[12.5px] text-status-down">{failed}</p>}
+      {failed && <p className="type-meta text-status-down">{failed}</p>}
       {answer && <TryResult t={t} answer={answer} />}
     </section>
   );
@@ -1587,20 +1581,18 @@ function TryResult({ t, answer }: { t: InstallT; answer: TryAnswer }) {
     case "ran":
       return answer.raw !== null ? (
         <div className="flex flex-col gap-1" role="status">
-          <p className="text-[12.5px] text-foreground/80">
-            {t("ready.tryRaw")}
-          </p>
-          <pre className="max-h-48 overflow-auto rounded-md bg-foreground/[0.04] p-2 text-[11.5px] text-foreground/75">
+          <p className="type-meta text-foreground/80">{t("ready.tryRaw")}</p>
+          <pre className="max-h-48 overflow-auto rounded-md bg-foreground/[0.04] p-2 type-meta text-foreground/75">
             {answer.raw}
           </pre>
         </div>
       ) : (
         <div className="flex flex-col gap-1" role="status">
-          <p className="text-[12.5px] text-status-healthy">
+          <p className="type-meta text-status-healthy">
             {t("ready.tryFound", { n: answer.count })}
           </p>
           {answer.items.length > 0 && (
-            <ul className="flex flex-col gap-0.5 pl-3 text-[12.5px] text-foreground/75">
+            <ul className="flex flex-col gap-0.5 pl-3 type-meta text-foreground/75">
               {answer.items.map((item) => (
                 <li key={item}>{item}</li>
               ))}
@@ -1610,7 +1602,7 @@ function TryResult({ t, answer }: { t: InstallT; answer: TryAnswer }) {
       );
     case "proposed":
       return (
-        <p className="text-[12.5px] text-status-stale" role="status">
+        <p className="type-meta text-status-stale" role="status">
           {t("ready.tryProposed")}{" "}
           {answer.proposalId && (
             <Link
@@ -1624,7 +1616,7 @@ function TryResult({ t, answer }: { t: InstallT; answer: TryAnswer }) {
       );
     case "refused":
       return (
-        <p className="text-[12.5px] text-status-down" role="status">
+        <p className="type-meta text-status-down" role="status">
           {answer.message ?? t("ready.tryRefused")}
         </p>
       );
@@ -1646,14 +1638,14 @@ function PublisherSite({
   return (
     <SectionCard title="Install">
       <div className="flex flex-col gap-3">
-        <p className="text-[12.5px] leading-relaxed text-foreground/75">
+        <p className="type-meta leading-relaxed text-foreground/75">
           {pkg.sourceName} is listed for show only: this package installs from
           the publisher&apos;s site, and nothing from it runs on this pod.
         </p>
         {exit ? (
           <ExitLink exit={exit} label="Open the publisher's site" />
         ) : (
-          <p className="text-[12px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             The publisher gave no install page.
           </p>
         )}
@@ -1670,7 +1662,7 @@ function PublisherSite({
 function Provenance({ pkg }: { pkg: CatalogDetail }) {
   const t = useT(CATALOGS);
   return (
-    <div className="flex flex-wrap items-center gap-2 text-[12px] text-foreground/65">
+    <div className="flex flex-wrap items-center gap-2 type-meta text-foreground/65">
       <span>
         {pkg.official
           ? t("review.provenance.official", { source: pkg.sourceName })
@@ -1692,7 +1684,7 @@ export function Choose({ matches }: { matches: CatalogEntry[] }) {
               <Link
                 href={catalogDetailHref(m)}
                 prefetch={false}
-                className={`rounded-sm text-[12.5px] font-medium text-primary hover:underline ${FOCUS_RING}`}
+                className={`rounded-sm type-meta font-medium text-primary hover:underline ${FOCUS_RING}`}
               >
                 {m.name} — {catalogKindLabel(m.objectKind)} from {m.sourceName}
               </Link>
@@ -1741,7 +1733,7 @@ function BackLink() {
   return (
     <Link
       href={navHref("marketplace")}
-      className={`inline-flex w-fit items-center gap-1.5 rounded-sm text-[12px] text-foreground/65 hover:text-foreground ${FOCUS_RING}`}
+      className={`inline-flex w-fit items-center gap-1.5 rounded-sm type-meta text-foreground/65 hover:text-foreground ${FOCUS_RING}`}
     >
       <ArrowLeft size={13} /> Marketplace
     </Link>

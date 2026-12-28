@@ -131,6 +131,10 @@ export function isSelfService(path: string): boolean {
     // need a valid Kratos session here — requiring pod_admin would 403 every
     // non-admin reviewer landing from an AI-sent /open/<id> link.
     path.startsWith("/proposal/") ||
+    // A page shared with this person by name (`/shared/<id>`).
+    // `shares.openPage` answers only the account the share names; requiring
+    // pod_admin would 403 every person a page was sent to.
+    /^\/shared\/[^/]+$/.test(path) ||
     // Signed-in `/open` is the compact web host for one entity or view.
     // `entities.get` / `views.get` re-check access server-side; requiring
     // pod_admin would 403 every non-admin operator landing from a share link.
@@ -346,6 +350,7 @@ const BANNED_ADMIN_PREFIXES = [
   "d/",
   "open/",
   "proposal/",
+  "shared/",
   "connect",
   "connection-requests/",
   "device",

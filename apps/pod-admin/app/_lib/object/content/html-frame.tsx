@@ -857,7 +857,7 @@ export function HtmlPageSection({
       onSelectionChange={(key) => setView(key as HtmlPageView)}
       classNames={{
         tabList: "bg-foreground/[0.04] rounded-lg",
-        tab: "text-[12px]",
+        tab: "type-meta",
       }}
     >
       <Tab key="page" title={t("toggle.page")} />

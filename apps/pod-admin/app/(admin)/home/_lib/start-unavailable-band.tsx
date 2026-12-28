@@ -33,7 +33,7 @@ export function StartUnavailableBand() {
     const { n, of } = startStepNumber(step);
     return (
       <SectionCard title={t("band.title")} className="mb-4">
-        <div className="flex flex-col gap-1.5 px-3 py-4 text-[13px] text-foreground/80">
+        <div className="flex flex-col gap-1.5 px-3 py-4 type-caption text-foreground/80">
           <p>{t("band.saved", { n, of })}</p>
           <Link
             href="/start?step=intent"

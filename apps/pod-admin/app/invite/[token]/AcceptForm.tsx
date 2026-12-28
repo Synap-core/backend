@@ -54,7 +54,7 @@ import {
   acceptInviteRefusal,
   acceptLabel,
   createAccountRefusal,
-  sharedRecordHref,
+  readerLanding,
   type SharedRecord,
   inviteLine,
   inviteSpacesLine,
@@ -70,7 +70,7 @@ import { personError } from "../../_lib/person-error";
 type InvitePreview =
   | {
       expired: false;
-      type: "workspace" | "pod" | "project";
+      type: "workspace" | "pod" | "project" | "page";
       inviterName: string;
       role: string;
       email: string;
@@ -79,6 +79,8 @@ type InvitePreview =
       /** A record shared by email (`project`). */
       resourceTitle?: string | null;
       resource?: SharedRecord | null;
+      /** One page shared by name (`page`). */
+      shareId?: string;
     }
   | { expired: true };
 
@@ -137,6 +139,7 @@ function rememberCloudJoin(token: string, subject: OpenInvite): void {
         workspaceName: subject.workspaceName,
         resourceTitle: subject.resourceTitle,
         resource: subject.resource,
+        shareId: subject.shareId,
         email: subject.email,
       })
     );
@@ -200,8 +203,9 @@ export function AcceptForm({
   const done = useCallback(
     (preview: OpenInvite, signedIn: boolean, way?: SignInWay) => {
       // A record shared by email: a signed-in guest lands on it, read-only.
-      if (preview.type === "project" && signedIn && preview.resource) {
-        window.location.assign(sharedRecordHref(preview.resource));
+      const landing = readerLanding(preview);
+      if (signedIn && landing) {
+        window.location.assign(landing);
         return;
       }
       setState({
@@ -279,8 +283,9 @@ export function AcceptForm({
         const session = joined ? await whoami() : null;
         const email = session?.identity.traits?.email;
         if (joined && email?.toLowerCase() === joined.email.toLowerCase()) {
-          if (joined.type === "project" && joined.resource) {
-            window.location.assign(sharedRecordHref(joined.resource));
+          const landing = readerLanding(joined);
+          if (landing) {
+            window.location.assign(landing);
             return;
           }
           setState({
@@ -412,7 +417,7 @@ export function AcceptForm({
           {accountExists ? (
             <p
               role="status"
-              className="text-[13px] leading-relaxed text-foreground/70"
+              className="type-caption leading-relaxed text-foreground/70"
             >
               This pod already has an account for this email. Sign in with it to
               join. Forgot the password?{" "}
@@ -458,7 +463,7 @@ function QuietSwitch({
     <button
       type="button"
       onClick={onPress}
-      className="inline-flex min-h-10 items-center self-start text-[13px] text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
+      className="inline-flex min-h-10 items-center self-start type-caption text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
     >
       {label}
     </button>
@@ -740,7 +745,7 @@ function CloudPanel({
   return (
     <div className="flex flex-col gap-4">
       {error ? <ResourceRowError message={error} /> : null}
-      <p className="text-[13px] leading-relaxed text-foreground/70">
+      <p className="type-caption leading-relaxed text-foreground/70">
         Use the Synap Cloud account for{" "}
         <span className="font-medium text-foreground/85">{preview.email}</span>.
       </p>
@@ -1101,10 +1106,10 @@ function InviteHeader({ preview }: { preview: OpenInvite }) {
         <UserPlus className="h-5 w-5 text-foreground/85" strokeWidth={2} />
       </span>
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[20px] font-medium tracking-tight text-foreground">
+        <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
           {owning ? t("owner.title") : inviteTitle(preview)}
         </h1>
-        <p className="text-[13.5px] leading-relaxed text-foreground/65">
+        <p className="type-caption leading-relaxed text-foreground/65">
           {owning
             ? t("owner.line", {
                 inviter: preview.inviterName,
@@ -1113,7 +1118,7 @@ function InviteHeader({ preview }: { preview: OpenInvite }) {
             : inviteLine(preview)}
         </p>
         {spaces ? (
-          <p className="text-[13.5px] leading-relaxed text-foreground/65">
+          <p className="type-caption leading-relaxed text-foreground/65">
             {spaces}
           </p>
         ) : null}
@@ -1136,7 +1141,7 @@ function InviteExpiry({ expiresAt }: { expiresAt: Date | string }) {
   const expired = msLeft <= 0;
   return (
     <p
-      className={`text-[12.5px] ${expired ? "text-danger" : "text-foreground/65"}`}
+      className={`type-meta ${expired ? "text-danger" : "text-foreground/65"}`}
     >
       {expired ? "Expired" : "Expires"}{" "}
       <time dateTime={at.toISOString()}>
@@ -1167,7 +1172,7 @@ function ErrorBody({ onRetry }: { onRetry: () => void }) {
       <ResourceRowError
         message="We could not load this invitation"
         hint={
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             This pod did not answer. Check your connection and try again.
           </p>
         }
@@ -1182,10 +1187,10 @@ function NotFoundBody() {
     <>
       <AlertCircle className="h-10 w-10 text-foreground/30" />
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[20px] font-medium text-foreground">
+        <h1 className="font-heading type-title font-medium text-foreground">
           This invitation is no longer valid
         </h1>
-        <p className="text-[13.5px] text-foreground/65">
+        <p className="type-caption text-foreground/65">
           It was already used or withdrawn. Ask the person who invited you to
           send a new one.
         </p>
@@ -1199,10 +1204,10 @@ function ExpiredBody() {
     <>
       <AlertCircle className="h-10 w-10 text-foreground/30" />
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[20px] font-medium text-foreground">
+        <h1 className="font-heading type-title font-medium text-foreground">
           This invitation has expired
         </h1>
-        <p className="text-[13.5px] text-foreground/65">
+        <p className="type-caption text-foreground/65">
           Ask the person who invited you to send a new one.
         </p>
       </div>
@@ -1272,13 +1277,13 @@ function DoneBody({
         <h1
           ref={heading}
           tabIndex={-1}
-          className="font-heading text-[20px] font-medium text-foreground outline-none"
+          className="font-heading type-title font-medium text-foreground outline-none"
         >
           {isOwnershipSubject(subject)
             ? t("owner.joined", { where: host ?? t("owner.thisPod") })
             : joinedHeadline(subject, host)}
         </h1>
-        <p className="text-[13.5px] leading-relaxed text-foreground/65">
+        <p className="type-caption leading-relaxed text-foreground/65">
           {signInBefore}
           <span className="font-medium text-foreground/85">{email}</span>
           {signInAfter}
@@ -1317,9 +1322,7 @@ function DoneBody({
       ) : null}
       {phone ? (
         <div className="flex flex-col gap-1">
-          <p className="text-[12.5px] text-foreground/65">
-            {t("done.phoneHint")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("done.phoneHint")}</p>
           <ExitLink exit={phone.exit} label={t("done.phoneGet")} />
         </div>
       ) : null}
@@ -1327,7 +1330,7 @@ function DoneBody({
       {consoleDoor ? (
         <a
           href={consoleDoor.href}
-          className="inline-flex min-h-10 items-center self-start text-[13px] text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
+          className="inline-flex min-h-10 items-center self-start type-caption text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
         >
           {consoleDoor.signIn ? t("done.signIn") : t("done.home")}
         </a>
@@ -1346,7 +1349,7 @@ function LinkCloudStep() {
   const cloud = resolveSignInWayLabel("synap_cloud");
   return (
     <div className="flex flex-col items-start gap-2 rounded-medium p-3 ring-1 ring-inset ring-primary/30">
-      <p className="flex items-start gap-2 text-[13px] leading-relaxed text-foreground/75">
+      <p className="flex items-start gap-2 type-caption leading-relaxed text-foreground/75">
         <Cloud aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
         Last step: link your {cloud} account, so this pod shows in it.
       </p>
@@ -1372,11 +1375,11 @@ function LinkCloudStep() {
 function PodAddress({ origin }: { origin: string }) {
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-[12.5px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         If the mobile app asks for this pod&apos;s address:
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="break-all font-mono text-[12px] leading-5 text-foreground/85">
+        <span className="break-all font-mono type-meta leading-5 text-foreground/85">
           {origin}
         </span>
         <CopyButton
@@ -1417,10 +1420,10 @@ function WrongAccountBody({
     <>
       <AlertCircle className="h-10 w-10 text-warning" />
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[20px] font-medium text-foreground">
+        <h1 className="font-heading type-title font-medium text-foreground">
           This invitation is for {inviteEmail}
         </h1>
-        <p className="text-[13.5px] text-foreground/65">
+        <p className="type-caption text-foreground/65">
           {signedInAs ? (
             <>
               You are signed in as{" "}

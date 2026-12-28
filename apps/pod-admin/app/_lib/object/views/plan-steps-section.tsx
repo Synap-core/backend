@@ -103,12 +103,12 @@ export function PlanStepsSection({
               {href ? (
                 <Link
                   href={href}
-                  className="min-w-0 flex-1 break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="min-w-0 flex-1 break-words rounded-sm type-caption text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   {row.title}
                 </Link>
               ) : (
-                <span className="min-w-0 flex-1 break-words text-[13px] text-foreground/85">
+                <span className="min-w-0 flex-1 break-words type-caption text-foreground/85">
                   {row.title}
                 </span>
               )}
@@ -117,7 +117,7 @@ export function PlanStepsSection({
         })}
       </ul>
       {steps.waitsUnread && (
-        <p className="text-[12.5px] text-foreground/75" role="status">
+        <p className="type-meta text-foreground/75" role="status">
           {t("plan.waitsUnread")}
         </p>
       )}
