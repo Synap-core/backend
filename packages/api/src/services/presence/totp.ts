@@ -59,7 +59,7 @@ export {
 } from "./totp-code.js";
 
 export const FIRST_APP_NEEDS_SIGN_IN =
-  "Add a passkey first, or sign in again with your password or an email code, then add your authenticator app within 10 minutes. A Synap Cloud sign-in alone is not enough.";
+  "Sign in again on this pod with a passkey, your password or an email code, then add your authenticator app within 10 minutes. A Synap Cloud sign-in does not count. With none of these yet, add a passkey first.";
 
 /** How long an unconfirmed 2FA app may wait for its first code. */
 export const TOTP_PENDING_SECONDS = 15 * 60;

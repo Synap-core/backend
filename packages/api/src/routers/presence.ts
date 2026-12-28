@@ -661,7 +661,7 @@ export const presenceRouter = router({
         throw new TRPCError({
           code: "FORBIDDEN",
           message:
-            "Sign in again on this device, then turn on Face ID approval within 10 minutes.",
+            "Sign in again on this pod with a passkey, your password or an email code, then turn on Face ID approval within 10 minutes. A Synap Cloud sign-in does not count. With none of these yet, add a passkey first.",
           cause: { reasonCode: "STEP_UP_REQUIRED" },
         });
       }
@@ -1054,7 +1054,7 @@ export const presenceRouter = router({
       assertBrowserSession(ctx);
       assertFreshSignIn(
         ctx,
-        "Sign in again with your password or an email code, then finish within 10 minutes."
+        "Sign in again on this pod with your password or an email code, then finish within 10 minutes. A Synap Cloud sign-in does not count."
       );
       const current = (ctx as { session?: { id?: unknown } | null }).session
         ?.id;
