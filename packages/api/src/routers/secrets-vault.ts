@@ -26,6 +26,7 @@ import { router, protectedProcedure, credentialProcedure } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { SCRIPT_ONCE_SECRET_CATEGORY } from "@synap-core/types/host-jobs";
 import {
   db,
   sql,
@@ -487,6 +488,15 @@ export const secretsVaultRouter = router({
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Secret not found",
+        });
+      }
+
+      // The key of a script run once is read by the computer that runs it,
+      // never shown: not to an agent acting as its person, not to the person.
+      if (secret.category === SCRIPT_ONCE_SECRET_CATEGORY) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "This key was made for one script run and is never shown.",
         });
       }
 

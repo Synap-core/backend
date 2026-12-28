@@ -18,8 +18,10 @@ import {
   isNull,
   or,
 } from "@synap/database";
-import { vaultGrants } from "@synap/database/schema";
+import { secrets, vaultGrants } from "@synap/database/schema";
 import { PROVIDE_SECRET_ONCE_MINUTES } from "@synap-core/types/ask";
+import { SCRIPT_ONCE_SECRET_CATEGORY } from "@synap-core/types/host-jobs";
+import { TRPCError } from "@trpc/server";
 import { assertFreshAuthentication } from "../utils/device-session.js";
 
 export type VaultSecretGrantScope = "once" | "session" | "permanent";
@@ -159,6 +161,25 @@ export async function findActiveSecretGrant(
 export async function applyVaultSecretGrant(
   input: VaultSecretGrantInput
 ): Promise<VaultSecretGrantResult> {
+  // The key of a script run once (`script_once`) is read by the computer that
+  // runs it and by nobody else: no grant is ever written for it, whoever asks
+  // (an agent's request, a person's, a hand-over): the one writer refuses.
+  const [dedicated] = await db
+    .select({ id: secrets.id })
+    .from(secrets)
+    .where(
+      and(
+        eq(secrets.id, input.secretId),
+        eq(secrets.category, SCRIPT_ONCE_SECRET_CATEGORY)
+      )
+    )
+    .limit(1);
+  if (dedicated)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "This key was made for one script run on one computer: nothing else can be granted it.",
+    });
   const reused = await findActiveSecretGrant(
     input.secretId,
     input.grantedTo,

@@ -114,7 +114,7 @@ export interface AgentAddQueued {
  * forever), and one only: with two, which user's agent the click means is
  * not guessed.
  */
-async function hostRunnerSeat(machine: {
+export async function hostRunnerSeat(machine: {
   id: string;
   name: string | null;
 }): Promise<string | null> {

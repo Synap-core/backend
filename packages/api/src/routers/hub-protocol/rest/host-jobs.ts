@@ -47,6 +47,7 @@ import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   HOST_BODY_MAX_BYTES,
   HostJobAgentKeyBodySchema,
+  ScriptOnceSecretBodySchema,
   HostJobFinishBodySchema,
   HostJobUploadBodySchema,
   HostJobHeartbeatBodySchema,
@@ -81,6 +82,7 @@ import {
 } from "../../../services/host-jobs/host-jobs.js";
 import { boxStatusForVerdict } from "../../../services/box-runs/box-runs.js";
 import { collectAgentAddKey } from "../../../services/agent-add.js";
+import { collectScriptOnceSecret } from "../../../services/script-once.js";
 import { reconcileComputer } from "../../../services/installations/installations.js";
 
 /** What the runner observed, only the fields it sent (a tool's verify, …). */
@@ -198,6 +200,32 @@ const REFUSAL_TEXT = {
   NOT_FOUND: "No such host job for an installation on this computer.",
   LEASE_LOST:
     "This lease is no longer held (expired and re-leased, stale lease id, or the job finished). Clean up what you started; do not finish.",
+} as const;
+
+/** Why a `script_once`'s key was not handed out (beyond the lease refusals). */
+const SCRIPT_SECRET_REFUSAL = {
+  NOT_A_SCRIPT_ONCE: {
+    status: 400,
+    error: "Only a script_once job hands out a script's key.",
+  },
+  NOT_STARTED: {
+    status: 409,
+    error:
+      'Send the "running" heartbeat first: the key is handed out only while the job runs.',
+  },
+  ALREADY_COLLECTED: {
+    status: 409,
+    error: "This job's key was already collected. It is never handed out twice.",
+  },
+  APPROVAL_CHANGED: {
+    status: 409,
+    error:
+      "What the person approved no longer matches this job. The key was erased; finish the job as failed.",
+  },
+  NO_KEY: {
+    status: 409,
+    error: "This job has no key to hand out (it was erased or never approved).",
+  },
 } as const;
 
 /** Why an `agent_add`'s key was not handed out (beyond the lease refusals). */
@@ -407,6 +435,50 @@ export function registerHostJobsRoutes(app: HubHono): void {
           code: "INTERNAL",
           error:
             "The agent's key could not be made. Finish the job as failed; the person adds the agent again.",
+        },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+
+  // ── POST /host-jobs/:id/script-secret ────────────────────────────────────
+  // A `script_once`'s key, ONCE, while the job runs, to the computer the job
+  // names (the lease binds job, computer and seat). Never reachable by an
+  // agent key: `resolveHostRunner` refuses anything but a computer's own key.
+  // The answer is the only place the value ever appears; never cached.
+  app.post("/host-jobs/:id/script-secret", async (c) => {
+    const stale = refuseStaleDeviceSession(c);
+    if (stale) return stale;
+    const who = await resolveHostRunner(c);
+    if (!who.ok)
+      return c.json({ code: who.code, error: who.error }, who.status);
+    const jobId = requireUuidParam(c, "id");
+    if (jobId instanceof Response) return jobId;
+    const parsed = await body(c, ScriptOnceSecretBodySchema);
+    if (!parsed.ok)
+      return c.json({ code: "BAD_REQUEST", error: parsed.error }, 400);
+    try {
+      const out = await collectScriptOnceSecret({
+        jobId,
+        leaseId: parsed.data.leaseId,
+        runner: who.runner,
+      });
+      if (!out.ok) {
+        if (out.code === "NOT_FOUND" || out.code === "LEASE_LOST")
+          return refused(c, { ok: false, code: out.code });
+        const r = SCRIPT_SECRET_REFUSAL[out.code];
+        return c.json({ code: out.code, error: r.error }, r.status);
+      }
+      c.header("Cache-Control", "no-store");
+      return c.json(out.body);
+    } catch (err) {
+      // The error is logged without the job's data: nothing here holds the key.
+      logger.error({ err, jobId }, "host-jobs script key collection failed");
+      return c.json(
+        {
+          code: "INTERNAL",
+          error:
+            "The key could not be read. Finish the job as failed; ask for the script again.",
         },
         httpStatusForTrpcError(err)
       );

@@ -146,6 +146,7 @@ import {
   registerComputerAgentsRoutes,
   registerAgentTemplatesRoutes,
   registerHostJobsRoutes,
+  registerScriptOnceRoutes,
   registerInstallationsRoutes,
   registerDiagnoseRoutes,
   registerWorkflowsRoutes,
@@ -411,6 +412,7 @@ registerPersonalitiesRoutes(app); // /personalities, /personalities/:slug — wh
 registerComputerAgentsRoutes(app); // /computers/me/agents/move — a computer binds a computer-less agent it runs
 registerAgentTemplatesRoutes(app); // /agent-templates(/:slug) — the installed agent templates a computer runs
 registerInstallationsRoutes(app); // /installations/request (static first), GET /installations — person/agent; governed installation/request
+registerScriptOnceRoutes(app); // POST /script-once, GET /script-once/:id — an agent files a script, a person approves it with a key the agent never reads
 registerHostJobsRoutes(app); // /host-jobs/lease (static first), /host-jobs/:id/{heartbeat,report,finish} — computer + host.runner; GET /:id/logs — the owner
 registerDiagnoseRoutes(app); // /diagnose — the THIRD door (mode from payload shape)
 registerWorkflowsRoutes(app); // /workflows/:kind/:id/place + /feed (workflow place)
