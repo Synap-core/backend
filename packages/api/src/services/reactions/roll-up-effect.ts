@@ -75,8 +75,7 @@ function relationOf(r: ReactionDeclaration): RelationVia | null {
 /**
  * The parents the moved thing is a part of, through the declared pair, and
  * only in the space the rule belongs to (`reactionRuleScope`: its relation's
- * space, else the pod). A rule declared in one space never moves a record of
- * another: the relation is matched by its slug, which any space may reuse.
+ * space, else the pod). A roll-up rule acts within its own space.
  */
 async function parentsOf(
   childId: string,

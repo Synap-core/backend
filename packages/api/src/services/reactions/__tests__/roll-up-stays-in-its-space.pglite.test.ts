@@ -11,16 +11,15 @@
  *  - Applying: a declared rule belongs to its relation's space
  *    (`reactionRuleScope`). The reactor (`handleReactions`, the one job) and
  *    the `roll_up` effect move a parent in that space and never one in
- *    another space, even for a rule stored before the declaring door asked.
+ *    another space: a roll-up rule acts within its own space.
  *
  * Real: the tRPC router and its middleware, the schema write gate, the
  * status door, the outbox, the reactor's job and guards, the declared source,
  * the effect. Stubbed: post-commit delivery only (as roll-up.pglite.test.ts).
  *
  * NEGATIVE CONTROL: with `assertRelationReactionsWrite` taken out of
- * `linkProfileRelation`, the space editor's declaration is stored; with the
- * space filter taken out of `parentsOf` (`roll-up-effect.ts`), the other
- * space's milestone moves to `killed`. Each fails its test below.
+ * `linkProfileRelation`, the first test below fails; with the space filter
+ * taken out of `parentsOf` (`roll-up-effect.ts`), the fourth fails.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -163,8 +162,8 @@ const TASK = randomUUID();
 const MILESTONE = randomUUID();
 const TASK_STATUS = randomUUID();
 const MILESTONE_STATUS = randomUUID();
-// Relation types made in space A: one for the declaring door, one that
-// already carries a roll-up (a rule stored before the door asked).
+// Relation types made in space A: one for the declaring door, one whose
+// link carries a roll-up from the start.
 const A_LINKS_TO = randomUUID();
 const A_PART_OF = randomUUID();
 
@@ -381,8 +380,7 @@ describe("declaring a roll-up asks for the parent kind's schema", () => {
 
 describe("a declared roll-up moves records of its own space only", () => {
   beforeAll(async () => {
-    // A rule stored before the declaring door asked: space A's relation,
-    // on two pod-wide kinds.
+    // A roll-up on space A's relation, between two pod-wide kinds.
     await q(
       `insert into profile_relations (source_profile_id, target_profile_id, relation_def_id, display_order, metadata)
        values ($1, $2, $3, 0, $4::jsonb)`,
