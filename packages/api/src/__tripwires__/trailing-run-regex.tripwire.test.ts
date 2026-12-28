@@ -51,12 +51,7 @@ const SKIP =
  * the pod agent. SELF-CLEANING: an entry whose file no longer holds the shape
  * fails below ("remove it").
  */
-const PENDING: Record<string, string> = {
-  // The sandbox stdlib is mirrored in the intelligence service's copy
-  // (skill-runtime-globals.test.ts); the fix moves with both.
-  "packages/api/src/services/skills/skill-stdlib.ts":
-    "mirrors the intelligence-service stdlib (`=+$`, `[^/]*$`)",
-};
+const PENDING: Record<string, string> = {};
 
 const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], {
   cwd: __dirname,

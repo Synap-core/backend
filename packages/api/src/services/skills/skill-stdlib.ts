@@ -149,7 +149,7 @@ export const SKILL_STDLIB_BOOTSTRAP = String.raw`
         if (input.charAt(0) === '/') { input = b.protocol + '//' + b.host + input; }
         else if (input.charAt(0) === '?') { input = b.protocol + '//' + b.host + b.pathname + input; }
         else if (input.charAt(0) === '#') { input = b.protocol + '//' + b.host + b.pathname + b.search + input; }
-        else { var basePath = b.pathname.replace(/[^\/]*$/, ''); input = b.protocol + '//' + b.host + basePath + input; }
+        else { var basePath = b.pathname.slice(0, b.pathname.lastIndexOf('/') + 1); input = b.protocol + '//' + b.host + basePath + input; }
         m = input.match(RE);
       }
       if (!m) throw new TypeError('Invalid URL: ' + input);
@@ -215,7 +215,7 @@ export const SKILL_STDLIB_BOOTSTRAP = String.raw`
     return out;
   };
   globalThis.atob = function atob(b64) {
-    b64 = String(b64).replace(/[ \t\n\f\r]/g, '').replace(/=+$/, '');
+    b64 = String(b64).replace(/[ \t\n\f\r]/g, '').replace(/(?<!=)=+$/, '');
     var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
     var out = '', bits = 0, acc = 0;
     for (var i = 0; i < b64.length; i++) {
