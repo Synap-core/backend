@@ -56524,6 +56524,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		applySetupOffers: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				capabilityId?: string | undefined;
 				offers: {
 					id?: string | undefined;
 					kind: "automation" | "package" | "playbook";
@@ -56999,6 +57000,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		setupOffers: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				capabilityId?: string | undefined;
 				provider?: string | undefined;
 				toolId?: string | undefined;
 			};
