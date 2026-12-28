@@ -29,7 +29,6 @@ export const en = {
     "Its codes stop confirming it’s you right away. You’re told everywhere you’re signed in.",
   "totp.remove.confirm": "Remove",
   "totp.failed": "Not changed.",
-  "totp.reauth": "Sign in again",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -56,5 +55,4 @@ export const fr: Catalog<typeof en> = {
     "Ses codes cessent aussitôt de confirmer que c’est vous. Vous en êtes informé partout où vous êtes connecté.",
   "totp.remove.confirm": "Retirer",
   "totp.failed": "Rien n’a changé.",
-  "totp.reauth": "Se reconnecter",
 };

@@ -31,6 +31,7 @@
  *   Where nothing can be saved, Save is absent, never disabled.
  */
 
+import { readLocalPackCellKey } from "@synap-core/types/renderables";
 import {
   viewConfigWithCellBinding,
   type RendererResolution,
@@ -90,9 +91,16 @@ export function pickKeyOf(subject: RendererSubject): string {
  * another host draws (the desktop's `entity-detail-task`) is not installed
  * here. Which of them may draw a VIEW is the one resolution's rule (a frame
  * cell only), applied by `candidateCellKeys` too.
+ *
+ * A local pack's cell (`local:<slug>:<key>`) runs here too and is never on
+ * the pod: only the overlay names one, after finding it in the pack
+ * (`overlayLocalPack`).
  */
 export function isInstalledCell(status: RenderersStatus, key: string): boolean {
-  return status.installed.some((c) => c.key === key);
+  return (
+    status.installed.some((c) => c.key === key) ||
+    readLocalPackCellKey(key) !== null
+  );
 }
 
 /**

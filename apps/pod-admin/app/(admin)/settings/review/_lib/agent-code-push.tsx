@@ -1,12 +1,12 @@
 "use client";
 
 /**
- * "GitHub pushes by your AIs" — the person's grant `agent_github_push` (0539,
+ * "GitHub pushes by your AIs" — the person's grant `agent_code_push` (0591,
  * design 2763e190 G2b; plan ee2121e6 C): whether their AIs' code runs may push
  * branches and open pull requests, and to which repositories, through a token
- * handed to one live run (`POST /focus-sessions/:id/github-pass`).
- * Read through `preferences.agentGithubPush`, written only through the
- * person-only door `preferences.setAgentGithubPush` (it refuses every key, an
+ * handed to one live run (`POST /focus-sessions/:id/code-pass`).
+ * Read through `preferences.agentCodePush`, written only through the
+ * person-only door `preferences.setAgentCodePush` (it refuses every key, an
  * agent's included).
  *
  * At rest: the current grant and its verbs. Not allowed: "Allow…" opens the
@@ -14,8 +14,8 @@
  * filled, and saving re-sends the whole list through the same door (no
  * withdraw in between, so live runs keep their pass); "Withdraw" sends null.
  * The field refuses more than `GITHUB_GRANT_MAX_REPOSITORIES` before sending.
- * `AgentGithubPushView` answers each state from props, so a render test pins
- * it; the reads and the write live in `AgentGithubPushCard`.
+ * `AgentCodePushView` answers each state from props, so a render test pins
+ * it; the reads and the write live in `AgentCodePushCard`.
  *
  * THE CODE-HOST PLACE (plan 388d5136 lane A4): the same card holds the
  * person's GitHub connection, through the Control Plane's verified flow
@@ -32,7 +32,10 @@
 import { useEffect, useState } from "react";
 import { Button, Input, addToast } from "@heroui/react";
 import { Check, HelpCircle, X } from "lucide-react";
-import { GITHUB_GRANT_MAX_REPOSITORIES } from "@synap-core/types/preferences/model";
+import {
+  GITHUB_GRANT_MAX_REPOSITORIES,
+  GITHUB_HOST,
+} from "@synap-core/types/preferences/model";
 import { TRPCClientError } from "@trpc/client";
 import { trpc } from "../../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
@@ -63,7 +66,7 @@ export function parseRepositories(text: string): string[] {
   return text.split(/[\s,]+/).filter(Boolean);
 }
 
-export type AgentGithubPushState =
+export type AgentCodePushState =
   | { kind: "loading" }
   | { kind: "failed"; onRetry: () => void }
   | {
@@ -287,11 +290,11 @@ function CodeHostSection({
   );
 }
 
-export function AgentGithubPushView({
+export function AgentCodePushView({
   state,
   codeHost,
 }: {
-  state: AgentGithubPushState;
+  state: AgentCodePushState;
   codeHost: CodeHostState;
 }) {
   const t = useT(CATALOGS);
@@ -427,7 +430,7 @@ export function AgentGithubPushView({
           <div
             id={GITHUB_PUSH_ANCHOR}
             className="scroll-mt-6"
-            data-testid="agent-github-push"
+            data-testid="agent-code-push"
           >
             {body}
           </div>
@@ -437,22 +440,22 @@ export function AgentGithubPushView({
   );
 }
 
-export function AgentGithubPushCard() {
+export function AgentCodePushCard() {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
-  const grant = trpc.preferences.agentGithubPush.useQuery(undefined, {
+  const grant = trpc.preferences.agentCodePush.useQuery(undefined, {
     staleTime: 30_000,
   });
   useEffect(() => {
     if (grant.error) redirectToLoginIfUnauthorized(grant.error);
   }, [grant.error]);
-  const set = trpc.preferences.setAgentGithubPush.useMutation({
+  const set = trpc.preferences.setAgentCodePush.useMutation({
     onSuccess: (res) => {
-      void utils.preferences.agentGithubPush.invalidate();
+      void utils.preferences.agentCodePush.invalidate();
       addToast({
         title: res.grant
           ? t("githubPush.allowed", {
-              repositories: res.grant.repositories.join(", "),
+              repositories: res.grant.repos.map((r) => r.repo).join(", "),
             })
           : t("githubPush.withdrawn"),
         color: "success",
@@ -494,16 +497,19 @@ export function AgentGithubPushCard() {
           onRetry: () => void connections.refetch(),
         };
 
-  const state: AgentGithubPushState = grant.isError
+  const state: AgentCodePushState = grant.isError
     ? { kind: "failed", onRetry: () => void grant.refetch() }
     : !grant.data
       ? { kind: "loading" }
       : {
           kind: "ready",
-          repositories: grant.data.grant?.repositories ?? null,
+          repositories: grant.data.grant?.repos.map((r) => r.repo) ?? null,
           pending: set.isPending,
-          onAllow: (repositories) => set.mutate({ repositories }),
-          onWithdraw: () => set.mutate({ repositories: null }),
+          onAllow: (repositories) =>
+            set.mutate({
+              repos: repositories.map((repo) => ({ host: GITHUB_HOST, repo })),
+            }),
+          onWithdraw: () => set.mutate({ repos: null }),
         };
-  return <AgentGithubPushView state={state} codeHost={codeHost} />;
+  return <AgentCodePushView state={state} codeHost={codeHost} />;
 }

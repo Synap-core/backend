@@ -226,6 +226,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_project.properties.phase.description": PROJECT_PARENT,
   "synap_update_project.properties.targetDate.description": PROJECT_PARENT,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
+  "synap_create_document.properties.whyNew":
+    "a new version of a document is an edit: the create door refuses a sibling unless `whyNew` says why it is another document, after the manifest was frozen",
   "synap_create_document.properties.workspaceId.type": DOCUMENT_HOME,
   "synap_create_document.properties.workspaceId.description": DOCUMENT_HOME,
   "synap_get_timeline.properties.goalId.description": TIMELINE_RANGE,

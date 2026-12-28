@@ -434,12 +434,22 @@ describe("toolsGrid — agents × tools, from the rows", () => {
     expect(grid.tools.find((t) => t.key === "gmail_send")?.toolId).toBeNull();
   });
 
-  it("a row that names no tool is not in the grid", () => {
+  it("a row that names no tool is not in the grid, only counted", () => {
     const grid = toolsGrid(
-      [row({ targetKind: "action", targetPattern: "entity.create" })],
+      [
+        row({ targetKind: "action", targetPattern: "entity.create" }),
+        row({
+          principalKind: "agent",
+          agentUserId: AGENT,
+          targetKind: "action",
+          targetPattern: "document.update",
+          verdict: "propose",
+        }),
+      ],
       index
     );
     expect(grid.principals).toEqual([]);
     expect(grid.tools).toEqual([]);
+    expect(grid.offTools).toBe(2);
   });
 });

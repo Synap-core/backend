@@ -81,7 +81,6 @@ The person says one sentence: look at what exists, then start it or show ONE pla
 | ------------------- | ----------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Space**           | workspace                                 | which main thing lives here?               | home of ONE main thing, its states and the records that serve it; never ends · a library (Brand) keeps what the others use · not a project, a client, a company function or an app                         |
 | **Project**         | project                                   | where does all the work on this live?      | see above · can use several spaces · a product, a book, a campaign · not a goal, a task, a method, a space over again, or the owner's company                                                              |
-| **Pillar**          | project-to-space link (`uses`) + purpose  | which space carries this project, and why? | a space the project uses, with a purpose; its health is derived from the goals that advance it · not a kind, not the Content OS `pillar` kind or Brand "content pillars" (editorial themes)                |
 | **Goal**            | project_tracks                            | what must be true, and what proves it?     | one sentence + 2 to 5 checks, in ONE project, never shared; the person closes it · "Ten clients have signed" · a standard to keep is one too · tools say "track"                                           |
 | **Step**            | stage                                     | where does this work stand?                | = the subject's status: move the thing, the step follows · legacy: steps of a goal started from a playbook with stages                                                                                     |
 | **Job**             | session (focus_session)                   | what happened this time?                   | see above · its one-line `goal` is its aim                                                                                                                                                                 |
@@ -105,7 +104,7 @@ The person says one sentence: look at what exists, then start it or show ONE pla
 | **Role**            | role profile + facet                      | which hat does it wear?                    | one role per name, pod-wide; spaces add properties by overlay; its entities show in all · client · never a twin                                                                                            |
 | **Thing**           | entity                                    | what is being worked on?                   | one kind, maybe roles · a post, a lead · never a twin for a hat                                                                                                                                            |
 | **Status**          | lifecycle                                 | where does it stand?                       | ONE list per kind or role, declared on its profile; category open·active·paused·done·lost · moved only through the door (`expectedStatus`)                                                                 |
-| **Health**          | derived read                              | is this pillar or project moving?          | worst-of its goals, with counts (moving · needs attention · not validated yet · stalled · no active goal); never typed in, never an average                                                                |
+| **Health**          | derived read                              | is this space or project moving?          | worst-of its goals, with counts (moving · needs attention · not validated yet · stalled · no active goal); never typed in, never an average                                                                |
 | **Pipeline**        | pipeline view                             | what is in each status?                    | computed from a lifecycle, never created · not an object                                                                                                                                                   |
 | **Flow**            | `flow.of`                                 | how does this kind of work run?            | one read of a kind or role: its statuses in order, the stage that owns each, the things in each with who works them and their next step · `synap_get_flow` · not a second status list, not an object       |
 | **Blocker**         | slot with `blocks`                        | what holds this thing up?                  | a slot on a session that names the thing it holds and the status it cannot reach yet; the thing stays in its status, marked, with whose move it is · never a status of its own                             |
@@ -142,7 +141,6 @@ A process is the life of a **thing**, not a script. A lead, a post or a feature 
 | Noun                | What it is                                                                                                                                          | Not                                          |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
 | **Project**         | the home of all the work on a big thing                                                                                                             | a method, a domain                           |
-| **Pillar**          | a space the project uses (the project-to-space link) with a purpose; its health is read from the goals that advance it                              | an entity kind; the Content OS `pillar` kind |
 | **Goal** (optional) | the state that must be reached and what proves it, in one project (a _track_ in tools); the workers it turns on; its judge closes it with a verdict | a list of stages                             |
 | **Thing**           | any entity: one kind, maybe roles, one status per kind or role                                                                                      | a second entity for a hat                    |
 | **Session**         | the unit of work that closes: goal, criteria, room; one thing or a batch                                                                            | a "run" because it follows a method          |
@@ -222,7 +220,7 @@ An agent is one connected AI program (its `agent_type` = which program). Its **a
 
 A goal is a _track_ in every tool and field name (`start_track`, `trackId`) — say "goal" to the person; a session's one-line `goal` is its **Aim**. A goal holds an owner, a direction, instructions, the workers it turns on, and what done means (criteria, or a number measured as transitions into `done`). It has no stages. A goal can stay open as long as it matters, or finish: a person closes it with a verdict once its criteria are met (`set_track_status` `completed` + `verdict`; dropped = `archived`, with a `verdict` saying why; every move sends `expectedStatus`, the status you read). Your close is a proposal; a closed goal comes back only as a new version. Pause it while nobody should work on it. Work in it = `start_session` + `trackId`. A thing may count for two goals. Solo users may never need one: workers can run space-wide. Goals have no stages: `start_stage_session` and `add_track_stage` only serve legacy goals started from a playbook with stages, never start a new one that way; never `advance_track` without the user.
 
-**Where a goal goes:** a project has ONE main goal (`update_project` `mainGoalId`, a live goal of that project; the person's call). Every other goal names the goal it serves (`parentGoalId` on `start_track` / `update_track`, a goal of the SAME project; the first parent is its main one) and the pillar(s) it advances (`pillars: [{workspaceId, primary?}]`: spaces the project already uses; one primary: the one you mark, else the first; on `update_track` the list is the goal's WHOLE set and replaces the old one). A goal counts fully toward its main pillar only; in the others it is listed. A pillar's health is DERIVED from its goals (worst-of, with counts); never type one in.
+**Where a goal goes:** a project has ONE main goal (`update_project` `mainGoalId`, a live goal of that project; the person's call). Every other goal names the goal it serves (`parentGoalId` on `start_track` / `update_track`, a goal of the SAME project; the first parent is its main one) and the space(s) it advances (`pillars: [{workspaceId, primary?}]`: spaces the project already uses; one primary: the one you mark, else the first; on `update_track` the list is the goal's WHOLE set and replaces the old one). A goal counts fully toward its main space only; in the others it is listed. For a project, each space's health is DERIVED from its goals (worst-of, with counts); never type one in.
 
 **Keep the pod current (every agent, every session)** — three rules, so the next agent picks your step up from the pod alone:
 
@@ -1736,6 +1734,9 @@ create, attach, edit and feed one (declared reads, context, brand): skill `surfa
 
 ### Update a document's content (a patch, reviewed)
 
+A new version of a document is this edit, never a new "v2" document (how versions
+work: `document-embeds.md`, "Editing a document").
+
 Change the part you mean, not the whole body. Read it first —
 `GET /api/hub/documents/{id}?userId={userId}` → `content`, `revision`,
 `sections` (id + owner) — then:
@@ -2147,6 +2148,13 @@ itself a JSON string). The sentence about the number sits in the prose after the
 embed, and the project is named with an inline marker.
 
 ### Editing a document (`update_document`)
+
+**A new version is an edit, never a new document.** `synap_update_document` makes a
+draft revision, the person validating it makes release N, and
+`synap_list_document_versions` lists both. `synap_create_document` refuses a title
+that is a version of a document the person has ("Plan v2", "… revised", "… final")
+and names that document: edit it. If yours really is another document, create it
+again with `whyNew`, one line saying why.
 
 Never rewrite a whole document to change part of it. Read it, then patch it:
 

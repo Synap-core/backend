@@ -51,6 +51,12 @@
  * page; no request frame around it, no Read · Source switch (the source
  * would be the document as it is, not as the change leaves it).
  *
+ * THE REVIEW IS A MODE OF THE EDITOR (founder, 27 Dec 2026; proposal
+ * 8bfbdfdb): when the bundle's editor can draw the waiting change
+ * (`useDrawsProposedEdit` + `editorDrawsChange`), the page opens on it by
+ * itself, in the editor's own place and size, the change marked on the text.
+ * The generic diff stays for what the editor cannot draw, opened by the chip.
+ *
  * A PAST VERSION (versions plan b24e4f1a, Track 2 slice 4): `?at=<ref>`
  * reads that version and `?compare=<ref>` compares two
  * (`_lib/object/time/version-reading.tsx`), in the body's place, READ-ONLY:
@@ -93,12 +99,13 @@ import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import {
   RenderedObject,
   useDrawsCell,
+  useDrawsProposedEdit,
 } from "../../_lib/object/content/rendered-object";
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { MakePageDoor } from "../../_lib/make-page/make-page-door";
 import { SourceChangedNote } from "../../_lib/make-page/source-changed-note";
 import { TimeDoor } from "../../_lib/object/time/time-panel";
-import { ReleaseBadge } from "../../_lib/object/time/release-badge";
+import { DocumentVersionLine } from "../../_lib/object/time/version-circles";
 import { useCanRelease } from "../../_lib/object/time/use-document-versions";
 import { useVersionAddress } from "../../_lib/object/time/use-version-address";
 import { isPastAddress } from "../../_lib/object/time/version-address";
@@ -119,6 +126,8 @@ import {
   type PendingChange,
 } from "../../_lib/object/proposed/proposed-changes-model";
 import { InlineDocumentEditProvider } from "../../_lib/object/proposed/inline-document-edit";
+import { editorDrawsChange } from "../../proposal/[id]/proposed-edit-model";
+import { liveDocument } from "../../proposal/[id]/place-regions";
 import { BounceView } from "./bounce-view";
 import { openT } from "../copy";
 import { readerLayout } from "../reader-model";
@@ -159,14 +168,22 @@ export function DocumentView({
     documentType: query.data?.document.type ?? "",
   };
   const editorDraws = useDrawsCell(editorSubject, workspaceId);
-  const proposed = useProposedChanges(id, {
-    onLanded: () => void query.refetch(),
-  });
-  // How the body shows: Read by default, Source from the bar's switch.
-  const [mode, setMode] = useState<DocumentMode>("read");
+  const editorDrawsEdits = useDrawsProposedEdit(editorSubject, workspaceId);
   // A past version named by the address (`?at=`, `?compare=`): read-only.
   const version = useVersionAddress();
   const past = isPastAddress(version.address);
+  // The waiting change is a mode of the editor when the editor can draw it.
+  const inEditor = (change: PendingChange) =>
+    editorDrawsEdits &&
+    !past &&
+    EDITABLE_DOCUMENT_TYPES.has(editorSubject.documentType) &&
+    editorDrawsChange(change, liveDocument(query));
+  const proposed = useProposedChanges(id, {
+    onLanded: () => void query.refetch(),
+    opensItself: inEditor,
+  });
+  // How the body shows: Read by default, Source from the bar's switch.
+  const [mode, setMode] = useState<DocumentMode>("read");
   // Make release on a past version: only who the pod lets release.
   const mayRelease = useCanRelease(past ? id : null);
 
@@ -233,11 +250,14 @@ export function DocumentView({
   // browser's document page, its measure and table of contents), and a
   // stored HTML page, run FULL SIZE by default (founder, 4 Dec 2026).
   const editorPage = editable && editorDraws && !past;
-  // A change shown on a text document is drawn in the reader's place, the
-  // document with its marks at the prose measure (the editor is not mounted
-  // while it waits on you), so the page reads as a document, not a fill.
+  // A change the editor draws keeps the editor's place and size. Any other
+  // is drawn in the reader's place, the document with its marks at the prose
+  // measure, so the page reads as a document, not a fill.
   const changeShown = proposed.open && !past;
-  const page = (editorPage && !changeShown) || content.kind === "page";
+  const changeInEditor =
+    changeShown && proposed.shown !== null && inEditor(proposed.shown);
+  const page =
+    (editorPage && (!changeShown || changeInEditor)) || content.kind === "page";
   const title = doc.title?.trim() || "Untitled document";
   // A waiting text edit is drawn INSIDE the bundle's editor (frame contract
   // 54, plan 8516bc85 slice 2) when this page's editor draws the document:
@@ -318,7 +338,6 @@ export function DocumentView({
                 <MakePageDoor documentId={id} title={title} />
               )}
             {!reader && <ShareMenu documentId={id} />}
-            <ReleaseBadge documentId={id} />
             <TimeDoor documentId={id} />
           </>
         ),
@@ -345,6 +364,11 @@ export function DocumentView({
         ],
       }}
     >
+      {/* Its versions, one line under the title, on a past version too (the
+          way to the next one). The full history is the Time door's. */}
+      <div className="pb-2">
+        <DocumentVersionLine documentId={id} />
+      </div>
       {past ? (
         <VersionReading
           documentId={id}

@@ -1,86 +1,72 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0590 — `api_keys.oauth_family_id`:
- * the pod app sign-in (refresh family) a key belongs to. Nullable, no
- * backfill (a key from before lives at most one hour). The migration is
- * idempotent, the baseline carries the column so both match the drizzle
- * schema, and the boot coherence list names it.
+ * REAL-POSTGRES (PGlite) test for migration 0590: `source_subscriptions.feed_id`
+ * is an opaque id, as the schema declares, not a foreign key to `feeds`.
+ *
+ * The table is built by the real migrations a pod runs (0007, 0008), not from
+ * the schema: the schema never had the key, which is why the router tests
+ * never saw "Add a source" for a feed fail on every real pod. Pinned: before
+ * 0590 a subscription with a fresh feed id is refused (non-vacuity); after it
+ * (run twice) it is stored, and a source config's delete still takes its
+ * subscriptions. NOT covered: the whole migration chain (CI's `migrate`).
  */
-import { describe, it, expect } from "vitest";
+
+import { describe, it, expect, beforeAll } from "vitest";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
-import { getTableConfig } from "drizzle-orm/pg-core";
-import { apiKeys } from "./schema/api-keys.js";
-import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
-  readFileSync(resolve(HERE, "../migrations", f), "utf8");
-const M0590 = read("0590_api_keys_oauth_family.sql");
-const BASELINE = read("0000_baseline_schema.sql");
+  readFileSync(resolve(HERE, `../migrations/${f}`), "utf8");
+const FILE = "0590_source_subscriptions_feed_id_opaque.sql";
+const FOREIGN_KEY = "23503";
 
-/** The baseline's api_keys section, plus the one column it adds further down. */
-const KEYS_BLOCK =
-  BASELINE.slice(
-    BASELINE.indexOf("-- ─── 37. api_keys"),
-    BASELINE.indexOf("-- ─── 38. provisioning_tokens")
-  ) +
-  `\nALTER TABLE "api_keys" ADD COLUMN IF NOT EXISTS "parent_key_id" uuid;\n`;
+let pg: PGlite;
+const CONFIG = randomUUID();
 
-const NEW_COLUMNS = ["oauth_family_id"];
+const stateOf = async (p: Promise<unknown>): Promise<string> => {
+  try {
+    await p;
+    return "OK";
+  } catch (err) {
+    return (err as { code?: string }).code ?? "unknown";
+  }
+};
 
-const columns = async (client: PGlite) =>
-  (
-    await client.query<{ column_name: string }>(
-      `SELECT column_name FROM information_schema.columns WHERE table_name = 'api_keys'`
-    )
-  ).rows.map((r) => r.column_name);
+/** What `followSource` writes when the caller has no feed of its own. */
+const follow = () =>
+  pg.query(
+    `insert into source_subscriptions (user_id, feed_id, source_config_id) values ('u-1', $1, $2)`,
+    [randomUUID(), CONFIG]
+  );
 
-describe("migration 0590 — api_keys.oauth_family_id", () => {
-  it("adds the nullable column, twice without error, keeping existing rows", async () => {
-    const pg = new PGlite();
-    // A pod before 0590: the baseline section WITHOUT the new column.
-    await pg.exec(
-      KEYS_BLOCK.split("\n")
-        .filter((l) => !NEW_COLUMNS.some((c) => l.includes(c)))
-        .join("\n")
-    );
-    for (const c of NEW_COLUMNS) expect(await columns(pg)).not.toContain(c);
-    await pg.exec(
-      `INSERT INTO api_keys (user_id, key_name, key_prefix, key_hash)
-       VALUES ('agent-a', 'a', 'synap_hub_live_', 'hash-a')`
-    );
+beforeAll(async () => {
+  pg = new PGlite();
+  for (const f of ["0007_feeds.sql", "0008_source_configs.sql"])
+    await pg.exec(read(f));
+  await pg.query(
+    `insert into source_configs (id, user_id, name, provider_type, config) values ($1, 'u-1', 'A feed', 'rss-direct', '{}')`,
+    [CONFIG]
+  );
+  // Non-vacuity: what a real pod has had since 0008.
+  expect(await stateOf(follow())).toBe(FOREIGN_KEY);
+  await pg.exec(read(FILE));
+  await pg.exec(read(FILE));
+}, 60_000);
 
-    await pg.exec(M0590);
-    await pg.exec(M0590);
-
-    const { rows } = await pg.query<Record<string, unknown>>(
-      `SELECT oauth_family_id FROM api_keys`
-    );
-    expect(rows).toEqual([{ oauth_family_id: null }]);
-    await pg.close();
+describe("migration 0590", () => {
+  it("stores a subscription whose feed id names no legacy feed", async () => {
+    expect(await stateOf(follow())).toBe("OK");
   });
 
-  it("the baseline and the migration both match every column the schema declares", async () => {
-    const declared = getTableConfig(apiKeys)
-      .columns.map((c) => c.name)
-      .sort();
-    for (const c of NEW_COLUMNS) expect(declared).toContain(c);
-
-    const base = new PGlite();
-    await base.exec(KEYS_BLOCK);
-    expect((await columns(base)).sort()).toEqual(declared);
-    await base.exec(M0590);
-    expect((await columns(base)).sort()).toEqual(declared);
-    await base.close();
-  });
-
-  it("the boot coherence list names it", () => {
-    expect(REQUIRED_COLUMNS).toContainEqual({
-      table: "api_keys",
-      column: "oauth_family_id",
-      addedBy: "0590_api_keys_oauth_family.sql",
-    });
+  it("keeps the key to source_configs: deleting a source takes its subscriptions", async () => {
+    await pg.query(`delete from source_configs where id = $1`, [CONFIG]);
+    const { rows } = await pg.query<{ n: number }>(
+      `select count(*)::int as n from source_subscriptions where source_config_id = $1`,
+      [CONFIG]
+    );
+    expect(rows[0]!.n).toBe(0);
   });
 });

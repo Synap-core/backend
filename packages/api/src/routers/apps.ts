@@ -397,7 +397,7 @@ export const appsRouter = router({
     ),
 
   /**
-   * The browsers signed in to a pod app (0590), the most recently active
+   * The browsers signed in to a pod app (0592), the most recently active
    * first. Signing in on one more browser ends none of the others, so this is
    * where a person sees a sign-in that is not theirs. The owner's own app only.
    */
