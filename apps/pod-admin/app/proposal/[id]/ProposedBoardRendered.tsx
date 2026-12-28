@@ -111,12 +111,12 @@ export function ProposedBoardRendered({
   const own = children ?? (
     <ul data-board-change-summary="" className="flex flex-col gap-1">
       {changed > 0 && (
-        <li className="text-[13px] text-foreground/90">
+        <li className="type-caption text-foreground/90">
           {t("board.changes", { n: changed })}
         </li>
       )}
       {removed > 0 && (
-        <li className="text-[13px] text-foreground/90">
+        <li className="type-caption text-foreground/90">
           {t("board.removes", { n: removed })}
         </li>
       )}
@@ -193,7 +193,7 @@ function BoardShapes({
         aria-expanded={open}
         aria-controls={listId}
         data-board-shapes-toggle=""
-        className="self-start px-2 text-[12.5px] text-foreground/80"
+        className="self-start px-2 type-meta text-foreground/80"
         endContent={
           <ChevronDown
             aria-hidden
@@ -211,7 +211,7 @@ function BoardShapes({
         <p
           role="status"
           data-board-shapes-none=""
-          className="text-[12.5px] text-foreground/80"
+          className="type-meta text-foreground/80"
         >
           {t("board.shapes.none")}
         </p>
@@ -226,7 +226,7 @@ function BoardShapes({
               key={row.ref}
               data-board-shape={row.ref}
               {...(row.leftOut ? { "data-left-out": "" } : {})}
-              className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-[13px]"
+              className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 type-caption"
             >
               <span
                 className={`min-w-0 flex-1 break-words ${
@@ -238,7 +238,7 @@ function BoardShapes({
                 <ShapeLine row={row} />
               </span>
               {row.leftOut && (
-                <span className="text-[12px] font-medium text-foreground/70">
+                <span className="type-meta font-medium text-foreground/70">
                   {t("board.shape.leftOut")}
                 </span>
               )}

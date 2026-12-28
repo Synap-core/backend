@@ -280,23 +280,23 @@ export const feedsProcedures = {
               ? previous
               : []
             : derivedQueries;
+        const params = {
+          feedType: input.archetype,
+          scheduleCron: input.scheduleCron ?? "*/15 * * * *",
+          agentConfig: {
+            feedType: input.archetype,
+            criteria: input.criteria ?? "",
+            minRelevanceScore: input.relevanceThreshold
+              ? input.relevanceThreshold / 100
+              : 0,
+          },
+          derivedQueries: keptDerivedQueries,
+        };
         await db
           .update(sourceSubscriptions)
           .set({
-            params: {
-              feedType: input.archetype,
-              scheduleCron: input.scheduleCron ?? "*/15 * * * *",
-              agentConfig: {
-                feedType: input.archetype,
-                criteria: input.criteria ?? "",
-                minRelevanceScore: input.relevanceThreshold
-                  ? input.relevanceThreshold / 100
-                  : 0,
-              },
-              ...(keptDerivedQueries.length > 0 && {
-                derivedQueries: keptDerivedQueries,
-              }),
-            },
+            // Over the stored ones: what the feed already handled stays there.
+            params: drizzleSql`${sourceSubscriptions.params} || ${JSON.stringify(params)}::jsonb`,
             updatedAt: new Date(),
           })
           .where(eq(sourceSubscriptions.id, existingSub.id));

@@ -51,7 +51,7 @@ const OUTPUT_STEP = join(
 );
 const CRON_SCHEDULER = join(
   BACKEND_ROOT,
-  "packages/jobs/src/workers/automation-cron-scheduler.ts"
+  "packages/jobs/src/workers/automation-schedule-waits.ts"
 );
 const COMPILER = join(
   BACKEND_ROOT,
@@ -209,7 +209,7 @@ describe("rule compiler emits only executor-true node types", () => {
 });
 
 describe("the compiler's cron gate names the key the scheduler reads", () => {
-  it("RUNTIME_CRON_KEY is the triggerConfig key automation-cron-scheduler.ts reads", () => {
+  it("RUNTIME_CRON_KEY is the triggerConfig key automation-schedule-waits.ts reads", () => {
     const scheduler = stripComments(read(CRON_SCHEDULER), "ts");
     const match = scheduler.match(/triggerConfig\??\.([a-zA-Z]+) as string/);
     expect(

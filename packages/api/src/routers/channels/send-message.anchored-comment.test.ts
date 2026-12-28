@@ -85,7 +85,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: vi.fn(),
   // The message's owed fan-out fact (W-b) is not under test here.
   oweEvent: vi.fn(async () => ({
@@ -210,6 +209,8 @@ describe("chat.sendMessage anchored comment", () => {
     expect(m.plan).toHaveBeenCalledWith({
       anchor,
       channelId: CHANNEL,
+      // Who comments: the AI is quoted no line they may not read.
+      userId: "user-1",
       comment: "this mixer position means a transition",
     });
     expect(m.trigger).toHaveBeenCalledTimes(1);

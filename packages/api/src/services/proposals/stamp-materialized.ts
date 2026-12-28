@@ -1705,6 +1705,14 @@ export async function stampMaterialized(args: {
   baseData?: Record<string, unknown> | null;
   dataPatch?: Record<string, unknown>;
   transition?: StampTransition;
+  /**
+   * What commits with the record's UPDATE or not at all: a fact this record is
+   * the write of. The two then share one transaction of the pod db, so a caller
+   * naming its own `database` runs its own.
+   */
+  alsoInTransaction?: (
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0]
+  ) => Promise<void>;
 }): Promise<CompleteMaterializedRecord> {
   const database = args.database ?? db;
   const currentData = (args.baseData ??
@@ -1724,17 +1732,28 @@ export async function stampMaterialized(args: {
     ...(args.dataPatch ?? {}),
     materialized: merged,
   };
-  if (args.transition) {
-    await transitionProposal(database, {
-      to: args.transition.to,
-      set: { ...(args.transition.set ?? {}), data: nextData },
-      where: eq(proposals.id, args.proposalId),
+  const write = async (on: StampDatabase) => {
+    if (args.transition) {
+      await transitionProposal(on, {
+        to: args.transition.to,
+        set: { ...(args.transition.set ?? {}), data: nextData },
+        where: eq(proposals.id, args.proposalId),
+      });
+    } else {
+      await on
+        .update(proposals)
+        .set({ data: nextData })
+        .where(eq(proposals.id, args.proposalId));
+    }
+  };
+  const alsoInTransaction = args.alsoInTransaction;
+  if (alsoInTransaction) {
+    await db.transaction(async (tx) => {
+      await write(tx);
+      await alsoInTransaction(tx);
     });
   } else {
-    await database
-      .update(proposals)
-      .set({ data: nextData })
-      .where(eq(proposals.id, args.proposalId));
+    await write(database);
   }
 
   const sourceDocumentIds = readSourceDocumentIds(nextData.sourceDocumentIds);

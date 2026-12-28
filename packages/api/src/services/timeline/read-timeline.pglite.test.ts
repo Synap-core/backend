@@ -124,7 +124,7 @@ async function devFact(
   );
 }
 
-/** A slot history row as the ask doors write it (`logEvent`, on the session). */
+/** A slot history row as the ask doors write it (on the session). */
 async function slotRow(
   sessionId: string,
   user: string,
@@ -199,6 +199,11 @@ beforeAll(async () => {
   await q(
     `insert into users (id, email, name, user_type) values ($1, $2, 'Antoine', 'human')`,
     [USER, `${USER}@test`]
+  );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
   );
 
   await session(S.mine, USER, [

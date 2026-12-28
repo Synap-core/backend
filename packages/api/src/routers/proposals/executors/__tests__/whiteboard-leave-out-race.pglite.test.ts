@@ -42,10 +42,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   h.db = drizzle(client, { schema });
   return { ...actual, db: h.db, getDb: async () => h.db };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: () => undefined,
-}));
 vi.mock("../../../../services/whiteboards/place-on-board.js", async (orig) => {
   const actual =
     await orig<

@@ -101,7 +101,6 @@ const subjectCategorySchema = z.enum([
   "external_message",
   "external_webhook",
   "messaging_account",
-  "inbox_item",
 ]);
 
 const cronFrequencySchema = z.enum([

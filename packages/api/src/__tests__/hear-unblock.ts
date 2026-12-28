@@ -1,9 +1,10 @@
 /**
- * What a close, a delivered thing or an answer does to what waited on it, for
- * suites that build the event by hand: the REAL built-in rules are matched
- * (`BUILT_IN_REACTIONS`) and their effect applied; a goal's end is still the
- * hand-wired reactor. The effect's `plan` (which only reads the target's
- * owner for the log) is not run here: the rule's own job is proven by
+ * What a close, a goal's end, a delivered thing or an answer does to what
+ * waited on it, for suites that build the event by hand: the REAL built-in
+ * rules are matched (`BUILT_IN_REACTIONS`) and their effect applied. The
+ * blocker ended at `endedAt`, else a minute ago. The effect's `plan` (which only reads
+ * the target's owner for the log) is not run here: the rule's own job is
+ * proven by
  * `services/reactions/__tests__/converted-notice-reactors.pglite.test.ts`.
  */
 import {
@@ -13,7 +14,6 @@ import {
   type ReactionDeclaration,
 } from "@synap/jobs/utils/reactions.js";
 import type { SideEffectPayload } from "@synap/events";
-import { sessionUnblockNotifyReactor } from "../notifications/session-unblock-reactor.js";
 import {
   recheckAnswerReactionEffect,
   tellUnblockedReactionEffect,
@@ -46,14 +46,13 @@ function rulesFor(ev: SideEffectPayload): ReactionDeclaration[] {
 }
 
 export function unblockHears(ev: SideEffectPayload): boolean {
-  return rulesFor(ev).length > 0 || !!sessionUnblockNotifyReactor.match!(ev);
+  return rulesFor(ev).length > 0;
 }
 
-export async function hearUnblock(ev: SideEffectPayload): Promise<void> {
-  if (sessionUnblockNotifyReactor.match!(ev)) {
-    await sessionUnblockNotifyReactor.handler(ev, {} as never);
-    return;
-  }
+export async function hearUnblock(
+  ev: SideEffectPayload,
+  endedAt: Date = new Date(Date.now() - 60_000)
+): Promise<void> {
   for (const rule of rulesFor(ev)) {
     await EFFECTS[rule.do.effect as keyof typeof EFFECTS].apply(
       {
@@ -66,7 +65,7 @@ export async function hearUnblock(ev: SideEffectPayload): Promise<void> {
         toCategory: "active",
         expectedFrom: null,
         ownerUserId: ev.userId!,
-        detail: { data: ev.data },
+        detail: { data: ev.data, endedAt: endedAt.toISOString() },
         say: { name: "it", applied: "" },
       },
       {} as never

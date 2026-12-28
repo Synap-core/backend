@@ -3,7 +3,7 @@
  * the REAL door (`recordObservation`), the REAL `oweEvent` / `dispatchOwed` /
  * sweeper, the REAL event outbox (migration 0502), the REAL
  * `EventRepository.append`, and the REAL reactors that hear an observation
- * (the trigger hop and the sweep, the holds', the Waits'), registered as
+ * (the trigger hop, the rules', the holds', the Waits'), registered as
  * every process role registers them:
  *
  *  (a) the fact is owed IN the door's transaction, with its fact key's claim
@@ -26,6 +26,9 @@
  *      anything is claimed or owed (review finding 1): a ref the event schema
  *      refuses as a subject id is hashed, and the row is delivered; a row the
  *      schema refuses anyway throws, owes nothing and holds no key;
+ *  (g) the rule that follows an outside fact: its job, delivered twice, moves
+ *      the work once; on a fact with only a shared secret behind it the same
+ *      rule asks ONE question and never acts, whatever its effect could do;
  *  (f) a row delivered late is still news for a change-feed cursor (review
  *      finding 2): the delivery stamps `ingestedAt`, which the feed reads.
  */
@@ -119,6 +122,12 @@ vi.mock("../../dev-loop/pr-session-resolver.js", () => ({
 import { dispatchDueOwedEvents } from "@synap/events";
 import { createWait, runWithGrant } from "@synap/database";
 import { registerHoldResumeReactor } from "@synap/jobs/workers/hold-resume.js";
+import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import {
+  handleReactions,
+  registerReactionsReactor,
+  REACTIONS_QUEUE,
+} from "@synap/jobs/workers/reactions.js";
 import {
   WAITS_QUEUE,
   handleWaits,
@@ -155,12 +164,7 @@ const GENERIC = [
   "automation-trigger-match",
 ];
 /** The reactors that opt in to observations. */
-const HEARS = [
-  "observation-trigger",
-  "observation-sweep",
-  "hold-resume",
-  "waits",
-];
+const HEARS = ["observation-trigger", "reactions", "hold-resume", "waits"];
 
 beforeAll(async () => {
   await h.init();
@@ -175,6 +179,7 @@ beforeAll(async () => {
   };
   registerObservationReactors();
   registerHoldResumeReactor();
+  registerReactionsReactor();
   registerWaitsReactor();
 }, 180_000);
 
@@ -304,7 +309,7 @@ describe("(a) the fact is owed in the door's transaction", () => {
 });
 
 describe("(b) each follow-up runs once, from its reactor, after the delivery", () => {
-  it("a merge: the trigger, the sweep (with the key's grant), the holds and the Waits, once; nothing generic", async () => {
+  it("a merge: the trigger, the rule's job (with the key's grant), the holds and the Waits, once; nothing generic", async () => {
     const agent = randomUUID();
     const grant = {
       scopes: [{ permissions: ["event.create"] }],
@@ -326,13 +331,14 @@ describe("(b) each follow-up runs once, from its reactor, after the delivery", (
     expect(hop[0]!.data.data.ingestedAt).toBeUndefined();
     expect(hop[0]!.data.data.eventId).toBeUndefined();
 
-    const sweep = sentTo("dev-loop-observation", id);
-    expect(sweep).toHaveLength(1);
-    expect(sweep[0]!.data).toMatchObject({
-      eventType: "dev.pr_merged",
-      userId: USER,
-      producerAgentUserId: agent,
+    // The rule's job re-reads the fact from its outbox row, grant included.
+    expect(sentTo(REACTIONS_QUEUE).map((s) => s.data)).toEqual([
+      { eventId: id },
+    ]);
+    expect((await owedRow(id))!.payload).toMatchObject({
+      agentUserId: agent,
       grant,
+      podActs: true,
     });
 
     expect(sentTo("hold-resume").map((s) => s.data)).toEqual([
@@ -606,5 +612,76 @@ describe("(f) a late delivery is still news for a change-feed cursor", () => {
     );
     const next = await read(cursor);
     expect(next.events.map((e) => e.event.id)).toEqual([`event:${id}`]);
+  });
+});
+
+describe("(g) the rule that follows an outside fact acts only on a trusted one", () => {
+  it("one job per fact; an unverified fact, or a trust the pod does not know, reaches the effect's question and never its act", async () => {
+    // An effect that would act on anything: only the engine holds it back.
+    const did: string[] = [];
+    registerReactionEffect({
+      key: "follow_outside_fact",
+      plan: async () => [],
+      planFact: async (fact) => [
+        {
+          kind: "act",
+          target: { subjectType: "observation", subjectId: fact.subjectId },
+          to: "follow_outside_fact",
+          toCategory: "active",
+          expectedFrom: null,
+          ownerUserId: fact.userId,
+          detail: {},
+          say: { name: "it", applied: "Did it." },
+        },
+      ],
+      apply: async (_write, ctx) => {
+        did.push(`acted:${ctx.transition.transitionId}`);
+        return { status: "applied", transitionIds: [] };
+      },
+      propose: async (_write, ctx) => {
+        did.push(`asked:${ctx.transition.transitionId}`);
+        return { status: "proposed", proposalId: randomUUID() };
+      },
+    });
+    const run = async (id: string) => {
+      const jobs = sentTo(REACTIONS_QUEUE, id);
+      expect(jobs).toHaveLength(1);
+      return handleReactions(jobs[0]!.data);
+    };
+
+    const keyed = await observe("dev.pr_merged", merged(80), {
+      agentUserId: randomUUID(),
+    });
+    expect(await run(keyed.id)).toMatchObject({ applied: 1, proposed: 0 });
+
+    // Nothing but a shared secret behind it. Its data says otherwise: the
+    // pod's own stamp on the row is what counts.
+    const forged = await observe("dev.pr_merged", {
+      ...merged(81),
+      trust: "system",
+    });
+    expect(await run(forged.id)).toMatchObject({ applied: 0, proposed: 1 });
+
+    const unknown = await observe("dev.pr_merged", merged(82), {
+      trust: "somebody-else" as never,
+    });
+    expect(await run(unknown.id)).toMatchObject({ applied: 0, proposed: 1 });
+
+    // Owed by the previous release: no stamp, the same act.
+    const older = await observe("dev.pr_closed", merged(83), {
+      agentUserId: randomUUID(),
+    });
+    await q(
+      `update event_outbox set payload = payload - 'podActs' where id = $1`,
+      [older.id]
+    );
+    expect(await run(older.id)).toMatchObject({ applied: 1, proposed: 0 });
+
+    expect(did).toEqual([
+      `acted:${keyed.id}`,
+      `asked:${forged.id}`,
+      `asked:${unknown.id}`,
+      `acted:${older.id}`,
+    ]);
   });
 });

@@ -131,7 +131,7 @@ export function DiskUseSection({ state }: { state: DiskUseState }) {
                   {diskName(d.label)}
                 </p>
                 {d.usedBytes !== null && d.availBytes !== null && (
-                  <p className="text-[12px] text-foreground/65">
+                  <p className="type-meta text-foreground/65">
                     {t("use.disk.line", {
                       used: bytes(d.usedBytes),
                       total: bytes(total),
@@ -172,7 +172,7 @@ export function DiskUseSection({ state }: { state: DiskUseState }) {
                         {r.name}
                       </span>
                       {r.sub && (
-                        <span className="text-[12px] text-foreground/65">
+                        <span className="type-meta text-foreground/65">
                           {r.sub}
                         </span>
                       )}

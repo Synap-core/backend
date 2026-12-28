@@ -60,6 +60,12 @@ vi.mock("@synap/database", async (importOriginal) => {
       })
     ),
     getDb: vi.fn(async () => ({
+      // The status door runs in a transaction.
+      transaction: async function (
+        fn: (tx: unknown) => Promise<unknown>
+      ): Promise<unknown> {
+        return fn(this);
+      },
       select: vi.fn(() => readChain),
       query: {
         automations: { findFirst: vi.fn(async () => h.existing) },

@@ -68,7 +68,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       },
     }),
     dispatchLifecycleTransition: vi.fn(async () => true),
-    emitSideEffects: vi.fn(async () => undefined),
     registerReactor: vi.fn(),
   };
 });

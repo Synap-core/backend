@@ -13,7 +13,7 @@
  * grow while nobody is looking, and shrinking it is a one-line edit here.
  *
  * Derived from source on both sides: the declared keys are parsed out of the
- * event catalog, and the carrying sites out of the `emitSideEffects(...)` calls
+ * event catalog, and the carrying sites out of the `oweEvent(...)` calls
  * themselves. Neither is a list maintained by hand.
  */
 
@@ -39,7 +39,6 @@ const ROOTS = [
 const KNOWN_MISSING = new Set([
   "packages/api/src/routers/proposals.ts",
   "packages/api/src/routers/hub-protocol/rest/projects.ts",
-  "packages/jobs/src/workers/steps/output.ts",
 ]);
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -53,14 +52,10 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/**
- * Balanced-paren slice of each `emitSideEffects(...)` and `oweEvent(s)(...)` call
- * in `src`: a door that moved to the durable door (W-d1/W-d2) still hands the
- * same fact to the same reactors, so it is read the same way.
- */
+/** Balanced-paren slice of each `oweEvent(s)(...)` call in `src`. */
 function emitCalls(src: string): string[] {
   const calls: string[] = [];
-  for (const m of src.matchAll(/\b(?:emitSideEffects|oweEvents?)\(/g)) {
+  for (const m of src.matchAll(/\boweEvents?\(/g)) {
     let depth = 0;
     const start = m.index! + m[0].length - 1;
     for (let i = start; i < Math.min(src.length, start + 3000); i++) {

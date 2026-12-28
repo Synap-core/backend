@@ -20,8 +20,16 @@ const h = vi.hoisted(() => ({
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   const insert = () => ({
-    values: () => ({ onConflictDoNothing: () => h.insert() }),
+    values: () => ({
+      onConflictDoNothing: () => ({
+        returning: async () => {
+          await h.insert();
+          return [{ id: "row" }];
+        },
+      }),
+    }),
   });
+  const update = () => ({ set: () => ({ where: async () => undefined }) });
   const found = { findFirst: async () => h.existing };
   return {
     ...actual,
@@ -29,6 +37,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: {
       ...(actual.db as object),
       insert,
+      transaction: (write: (tx: unknown) => unknown) =>
+        write({ insert, update }),
       query: {
         proposals: { findFirst: async () => h.proposal },
         entities: found,
@@ -39,13 +49,18 @@ vi.mock("@synap/database", async (importOriginal) => {
     },
   };
 });
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn(async () => {}) }));
+// The outbox itself: materialize-owed.pglite.test.ts.
+vi.mock("@synap/events", () => ({
+  oweEvent: vi.fn(async () => ({ id: "fact", at: new Date(), type: "t" })),
+  dispatchOwed: vi.fn(async () => 0),
+}));
 
 import {
   EventRepository,
   ProfileKindTwinError,
   ProfileRepository,
 } from "@synap/database";
+import { oweEvent } from "@synap/events";
 import { handleMaterialize } from "../materializer.js";
 import {
   registerAppliedApprovalFailureRecorder,
@@ -54,9 +69,9 @@ import {
 
 const recorded = vi.fn(async (_input: AppliedApprovalFailureInput) => true);
 registerAppliedApprovalFailureRecorder(recorded);
-const completed = vi
-  .spyOn(EventRepository.prototype, "append")
-  .mockResolvedValue({} as never);
+vi.spyOn(EventRepository.prototype, "append").mockResolvedValue({} as never);
+/** The facts owed with a write. */
+const completed = vi.mocked(oweEvent);
 const createKind = vi.spyOn(ProfileRepository.prototype, "create");
 
 const ENDS = { fromType: "entity", fromId: "a", toType: "entity", toId: "b" };

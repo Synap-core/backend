@@ -1,6 +1,6 @@
 /**
  * The trigger for the media-copy job: an entity's create / update side-effect
- * fan-out (`recordDomainMutation` → `emitSideEffects`), which only ever runs
+ * fan-out (its owed fact, `dispatchOwed`), which only ever runs
  * AFTER the write was applied — a direct auto-approved write, or the approval
  * of a proposal. A pending proposal emits `proposal.*`, never `entity.*`, so an
  * agent-supplied URL cannot make the pod fetch anything before consent.

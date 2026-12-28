@@ -39,7 +39,7 @@ import {
   MessageAuthorType,
 } from "@synap/database/schema";
 import type { ExpectedOutput } from "@synap/playbooks";
-import { emitSideEffects } from "@synap/events";
+import { oweEvent } from "@synap/events";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import { resolveAuthoredVaultRefs } from "../../utils/authored-vault-refs.js";
 import {
@@ -63,6 +63,7 @@ import {
   triggerIsUnverifiedSource,
 } from "../../utils/observation-door.js";
 import { deterministicUuidV5 } from "../../utils/deterministic-uuid.js";
+import { asDb, commitOwedWrite } from "../../utils/owed-write.js";
 import {
   assertAgentWakeBudget,
   resolveWakeAgentType,
@@ -174,6 +175,8 @@ export async function writeEntityFieldsGoverned(p: {
   doing: string;
   /** The step named in a denial ("entity_update"). */
   deniedLabel: string;
+  /** This step's place in its run (run, node, iteration): the same on a redelivery. */
+  stepKey?: string;
 }): Promise<
   { status: "proposed"; proposalId: string } | { status: "updated" }
 > {
@@ -207,6 +210,7 @@ export async function writeEntityFieldsGoverned(p: {
   const gate = await checkAutomationWriteOrPropose({
     ownerId,
     actorAgentUserId: automationContext.actorAgentUserId,
+    asksFirstWrites: automationContext.asksFirstWrites,
     workspaceId,
     subjectType: "entity",
     action: "update",
@@ -242,36 +246,47 @@ export async function writeEntityFieldsGoverned(p: {
 
   // Route through EntityRepository so validation, entity_property_index
   // reindex, and the workspace-scoped property lens (Phase 2) all run.
-  // `skipEvent: true` prevents double-emission — we emit our own
-  // automation-context event via emitSideEffects() below, which carries
-  // the automationContext metadata the repo doesn't know about.
-  const entityRepo = new EntityRepository(db, eventRepository);
+  // `skipEvent: true`: the fact owed below, with the automation's cause, is
+  // the write's one event.
   await writeKeepingDeclines(entityId, { properties, title }, () =>
-    entityRepo.update(
-      entityId,
-      {
-        properties,
-        ...(title !== undefined ? { title } : {}),
-        ...(description !== undefined ? { description } : {}),
+    commitOwedWrite(async (tx) => {
+      await new EntityRepository(asDb(tx), eventRepository).update(
+        entityId,
+        {
+          properties,
+          ...(title !== undefined ? { title } : {}),
+          ...(description !== undefined ? { description } : {}),
+          workspaceId,
+          skipEvent: true,
+        },
+        actingUserId
+      );
+      const owed = await oweEvent(tx, {
+        subjectType: "entity",
+        action: "update",
+        subjectId: entityId,
+        userId: ownerId,
         workspaceId,
-        skipEvent: true,
-      },
-      actingUserId
-    )
+        data: {
+          // The kind: what a rule about one kind of thing filters on.
+          ...(targetEntity?.type ? { profileSlug: targetEntity.type } : {}),
+          updatedProperties: Object.keys(properties),
+          ...(title !== undefined ? { titleChanged: true } : {}),
+        },
+        cause: causeOfAutomationChain(automationContext),
+        source: "automation",
+        // A redelivered run writes the same values again: one fact. Other
+        // values are another change.
+        dedupeKey: p.stepKey
+          ? `entity.update:${p.stepKey}:${deterministicUuidV5(
+              JSON.stringify([entityId, properties, title, description])
+            )}`
+          : null,
+        delivery: "full",
+      });
+      return { result: undefined, owed: [owed] };
+    })
   );
-
-  await emitSideEffects({
-    subjectType: "entity",
-    action: "update",
-    subjectId: entityId,
-    userId: ownerId,
-    workspaceId,
-    data: {
-      updatedProperties: Object.keys(properties),
-      ...(title !== undefined ? { titleChanged: true } : {}),
-    },
-    cause: causeOfAutomationChain(automationContext),
-  });
   return { status: "updated" };
 }
 
@@ -438,6 +453,7 @@ export async function executeOutputStep(
       const gate = await checkAutomationWriteOrPropose({
         ownerId,
         actorAgentUserId: automationContext.actorAgentUserId,
+        asksFirstWrites: automationContext.asksFirstWrites,
         workspaceId,
         subjectType: "entity",
         action: "create",
@@ -581,47 +597,45 @@ export async function executeOutputStep(
       }
 
       // materializeEntity wraps EntityRepository.create: profile resolution,
-      // pod-wide scoping, property indexing, event emission — plus provenance.
-      const { entity } = await materializeEntity(
-        {
-          ...(preMintedEntityId ? { id: preMintedEntityId } : {}),
-          profileSlug,
-          title,
-          properties: entityProperties,
-          ...(systemData ? { systemData } : {}),
-          ...(documentId ? { documentId } : {}),
-          workspaceId,
+      // pod-wide scoping, property indexing, plus provenance. The row it logs
+      // is the owed fact's own (`echo`), and the fact carries the run's chain
+      // as its `cause`: rules fire on what automations make, and the
+      // chain-depth guard still stops a create -> trigger -> create loop.
+      const echo = { id: randomUUID(), at: new Date(), workspaceId };
+      const entity = await commitOwedWrite(async (tx) => {
+        const { entity: made } = await materializeEntity(
+          {
+            ...(preMintedEntityId ? { id: preMintedEntityId } : {}),
+            profileSlug,
+            title,
+            properties: entityProperties,
+            ...(systemData ? { systemData } : {}),
+            ...(documentId ? { documentId } : {}),
+            workspaceId,
+            userId: ownerId,
+            skipValidation: true,
+          },
+          {
+            db: asDb(tx),
+            eventRepo: eventRepository,
+            provenance,
+            echo,
+          }
+        );
+        const owed = await oweEvent(tx, {
+          id: echo.id,
+          at: echo.at,
+          subjectType: "entity",
+          action: "create",
+          subjectId: made.id,
           userId: ownerId,
-          skipValidation: true,
-        },
-        {
-          db,
-          eventRepo: eventRepository,
-          provenance,
-        }
-      );
-
-      // REACTOR BUS (severance fix). `materializeEntity` → `EntityRepository.create`
-      // fires ONLY the FACT bus (`emitCompleted` → events/SSE/materialization);
-      // the reactor registry — search index, embeddings, and
-      // `automation-trigger-match` (THE rules-fire hop) — is NEVER reached from the
-      // fact bus (no event hook bridges the two). So an automation-CREATED entity
-      // used to be invisible to every rule: `entity_update` manually fires
-      // `emitSideEffects` (below), but `entity_create` did not, and rules never
-      // fired on the rows automations produced (the "bare bookmark" severance).
-      // Mirror the update branch: fire `emitSideEffects` with the run's chain
-      // as its `cause` so rules fire AND the chain-depth guard prevents a
-      // create→trigger→create loop. This does NOT double-fire the fact bus —
-      // `emitSideEffects` only drives reactors, never `eventRepo.append` (which
-      // `materializeEntity` already did once, above).
-      await emitSideEffects({
-        subjectType: "entity",
-        action: "create",
-        subjectId: entity.id,
-        userId: ownerId,
-        workspaceId,
-        data: { profileSlug, createdProperties: Object.keys(properties) },
-        cause: causeOfAutomationChain(automationContext),
+          workspaceId,
+          data: { profileSlug, createdProperties: Object.keys(properties) },
+          cause: causeOfAutomationChain(automationContext),
+          source: "automation",
+          delivery: "full",
+        });
+        return { result: made, owed: [owed] };
       });
 
       return {
@@ -734,6 +748,7 @@ export async function executeOutputStep(
         openRunSession,
         doing: "updating an entity",
         deniedLabel: "entity_update",
+        stepKey: outputIdemId("entity_update"),
       });
       if (write.status === "proposed") {
         // SAFETY: a proposal was created — do NOT direct-write. The change
@@ -786,6 +801,7 @@ export async function executeOutputStep(
             openRunSession,
             doing: "updating an entity",
             deniedLabel: "move_named",
+            stepKey: outputIdemId("move_named"),
           }),
       });
     }
@@ -1403,6 +1419,7 @@ export async function executeOutputStep(
       const gate = await checkAutomationWriteOrPropose({
         ownerId,
         actorAgentUserId: automationContext.actorAgentUserId,
+        asksFirstWrites: automationContext.asksFirstWrites,
         workspaceId,
         subjectType: "focus_session",
         action: "update",
@@ -1619,6 +1636,7 @@ export async function executeOutputStep(
       const gate = await checkAutomationWriteOrPropose({
         ownerId,
         actorAgentUserId: automationContext.actorAgentUserId,
+        asksFirstWrites: automationContext.asksFirstWrites,
         workspaceId,
         subjectType: "focus_session",
         action: "update",

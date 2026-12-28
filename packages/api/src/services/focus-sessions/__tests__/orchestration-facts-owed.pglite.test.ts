@@ -256,19 +256,16 @@ describe("a Wait's history is owed through the registered door (wait.*)", () => 
     expect(await owed(`wait:${waitId}`)).toEqual([]);
   });
 
-  it("with no door registered, the history row is appended to events in the same transaction, as before", async () => {
+  it("with no door registered, the Wait is refused and not written", async () => {
     registerWaitFactDoor(null);
+    const subject = randomUUID();
     try {
-      const made = await createWait(db(), waitInput(randomUUID()));
-      expect(made.status).toBe("created");
-      if (made.status !== "created") return;
-      expect(await owed(`wait:${made.wait.id}`)).toEqual([]);
+      await expect(createWait(db(), waitInput(subject))).rejects.toThrow(
+        /registerWaitFactDoor/
+      );
       expect(
-        await q<{ id: string; type: string }>(
-          `select id, type from events where subject_type = 'wait' and subject_id = $1`,
-          [made.wait.id]
-        )
-      ).toEqual([{ id: made.eventId, type: "wait.created" }]);
+        await q(`select id from waits where subject_id = $1`, [subject])
+      ).toEqual([]);
     } finally {
       registerWaitFactDoor(WAIT_FACT_DOOR);
     }

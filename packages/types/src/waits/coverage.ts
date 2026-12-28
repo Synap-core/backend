@@ -67,6 +67,9 @@ export const WAIT_COVERAGE: Record<OpenThingKind, WaitCoverage> = {
 /** The `origin` of every Wait the reconciler makes (`moot:` proposals, stale sessions). */
 export const RECONCILER_WAIT_ORIGIN = "reconciler";
 
+/** The `origin` of the Wait on an event's end, while a session is bound to it. */
+export const EVENT_END_WAIT_ORIGIN = "event_end";
+
 /**
  * The rollout mode of an open-thing kind: `off` for one declared without a
  * Wait. `coverage` is a seam for tests; production reads {@link WAIT_COVERAGE}.

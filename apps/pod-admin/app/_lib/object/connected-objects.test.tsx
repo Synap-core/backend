@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 type Read = { isLoading?: boolean; error?: unknown; data?: unknown };
 let graph: Read = {};
 let types: Read = {};
+let members: Read = {};
 let files: Record<string, Read> = {};
 let doc: Read = { isLoading: true, error: null };
 const filesAsked: string[] = [];
@@ -27,6 +28,16 @@ vi.mock("../../../lib/trpc", () => ({
       },
     },
     relations: {
+      // The members of a record (its own section): "Connected" asks the same
+      // first page to leave their link types out.
+      members: {
+        useQuery: () => ({
+          isLoading: false,
+          isError: Boolean(members.error),
+          refetch: vi.fn(),
+          ...members,
+        }),
+      },
       listTypes: {
         useQuery: () => ({
           isLoading: false,
@@ -107,6 +118,7 @@ const neighbor = (over: Record<string, unknown> & { id: string }) => ({
 beforeEach(() => {
   graph = { data: { neighbors: [] } };
   types = { data: { types: [] } };
+  members = { data: { types: [], members: [], total: 0 } };
   files = {};
   doc = { isLoading: true, error: null };
   filesAsked.length = 0;
@@ -133,6 +145,57 @@ describe("ConnectedObjects", () => {
     expect(html).toContain("Brand voice");
     expect(html).toContain(`href="/open/entity/${uid("d")}"`);
     expect(html).toContain("Related to");
+  });
+
+  it("leaves a member link type out for the edges that start here, and keeps the ones that point here", () => {
+    members = {
+      data: { types: ["contains_item"], members: [], total: 0 },
+    };
+    graph = {
+      data: {
+        neighbors: [
+          neighbor({
+            id: "song",
+            name: "A song inside it",
+            edgeType: "contains_item",
+            direction: "outgoing",
+          }),
+          neighbor({
+            id: "list",
+            name: "A list it is in",
+            edgeType: "contains_item",
+            direction: "incoming",
+          }),
+          neighbor({
+            id: "other",
+            name: "Another tie",
+            edgeType: "related_to",
+            direction: "outgoing",
+          }),
+        ],
+      },
+    };
+    const html = draw();
+    expect(html).not.toContain("A song inside it");
+    expect(html).toContain("A list it is in");
+    expect(html).toContain("Another tie");
+  });
+
+  it("draws every tie when the members could not be read (it cannot tell which to leave out)", () => {
+    members = { error: new Error("down") };
+    graph = {
+      data: {
+        neighbors: [
+          neighbor({
+            id: "song",
+            name: "A song inside it",
+            edgeType: "contains_item",
+            direction: "outgoing",
+          }),
+        ],
+      },
+    };
+    expect(draw()).toContain("A song inside it");
   });
 
   it("names an incoming group with the relation's inverse label", () => {

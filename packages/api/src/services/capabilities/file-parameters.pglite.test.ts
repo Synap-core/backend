@@ -107,7 +107,10 @@ vi.mock("@synap/storage", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
+  recordLogOnly: async (_on: unknown, record: Record<string, unknown>) => {
+    h.events.push(record);
+    return { id: globalThis.crypto.randomUUID(), at: new Date() };
+  },
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("@synap/ai-embeddings", () => ({
@@ -546,6 +549,7 @@ describe("after approval: the file is read again and the URL minted then", () =>
       executionMode: r.execution_mode,
       intent: null,
       inputMap: null,
+      liveSource: false,
     };
   };
   /** Replays an approved proposal the way the capability.run executor does. */
@@ -637,6 +641,7 @@ describe("files as bytes only reach a code verb", () => {
         executionMode: "sync",
         intent: null,
         inputMap: null,
+        liveSource: false,
       },
       { media: [ID.photo] },
       { userId: OWNER, workspaceId: null }

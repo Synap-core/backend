@@ -38,7 +38,10 @@ import {
 } from "@synap/database";
 import { apiKeys } from "@synap/database/schema";
 
-import { hubProtocolRouter } from "../index.js";
+// Type only: the value is loaded where it is used. A static import closed a
+// circle (its sub-routers reach this file), and the bundle then built the hub
+// router before `skills`, which was missing without a word (26 Dec 2026).
+import type { hubProtocolRouter } from "../index.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { userVisibleWhere } from "../../../utils/user-visible-where.js";
 import { authoredByUser } from "../../../services/agent-identity-service.js";
@@ -1154,5 +1157,6 @@ export async function getCaller(
     // provenance, never the session a question may be filed on.
     (c.get("sessionId") as string | undefined) ?? null
   );
+  const { hubProtocolRouter } = await import("../index.js");
   return hubProtocolRouter.createCaller(ctx as any);
 }

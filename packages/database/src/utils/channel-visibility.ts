@@ -109,7 +109,7 @@ import { channels, channelMembers, ChannelType } from "../schema/channels.js";
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
 import { users } from "../schema/users.js";
 import type { db as Db } from "../client-pg.js";
-import { podGuestWhere } from "./pod-membership.js";
+import { podGuestWhere, podSeatWhere } from "./pod-membership.js";
 import { membershipHolderIds } from "./owner-person.js";
 
 /** Shared-type channels that are visible to all members of their workspace. */
@@ -339,9 +339,11 @@ export function channelVisibilityWhere(userId: string | AnyColumn): SQL {
     //    SHARED channel is a genuine pod-wide global — mirrors how
     //    `userVisibleWhere` treats a NULL workspace as visible to everyone. The
     //    channelType gate keeps personal NULL-workspace channels (branch 1)
-    //    owner-only, so no personal thread leaks.
+    //    owner-only, so no personal thread leaks. Pod-level, so it asks for a
+    //    seat like every pod-level read (`podSeatWhere`).
     and(
       isNull(channels.workspaceId),
+      podSeatWhere(userId),
       inArray(channels.channelType, [...SHARED_CHANNEL_TYPES]),
       notSessionRoom(),
       notObjectRoom(),

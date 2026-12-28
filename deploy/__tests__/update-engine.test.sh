@@ -18,6 +18,8 @@
 #   restore-*   the operator's `synap restore <dump>`: confirm, fresh-db restore,
 #               failed/drifted/full/unreadable/locked restores change nothing
 #   prod        R1 → R2, canary ok, prod fails   → rollback, schema stays migrated
+#   split*      SYNAP_SPLIT_WORKERS: backend-worker stops before the swap and runs
+#               again on every way out (success, rollback, a failing service)
 #   hup         SIGHUP mid-migration             → rolled back like INT/TERM
 #   ledger*     unreadable ledger → refused before anything; lost after → schema:unknown
 #   minfrom*    minFrom compares the newest migration by NAME (byte order), of the
@@ -127,7 +129,15 @@ is_new() { case "$1" in *"$NEW_DIGEST"*|synap-dev/*) return 0;; esac; return 1; 
 case "$*" in
   "compose config --services"*|"compose --profile pod-agent config --services"*)
     printf '%s\n' postgres postgres-backup redis minio typesense kratos-migrate kratos backend-migrate backend realtime pod-admin caddy; exit 0 ;;
+  # The job workers' own container (SYNAP_SPLIT_WORKERS): $F/worker is "up <image>"
+  # or "down <image>", absent when the pod runs none.
+  "compose --profile workers config --services"*)
+    printf '%s\n' postgres redis minio typesense kratos-migrate kratos backend-migrate backend realtime backend-worker pod-admin caddy; exit 0 ;;
+  "compose --profile workers ps -a -q backend-worker"*) [ -s "$F/worker" ] && echo worker1; exit 0 ;;
+  "compose --profile workers stop backend-worker") sed -i.bak 's/^up/down/' "$F/worker"; exit 0 ;;
+  "compose --profile workers start backend-worker") sed -i.bak 's/^down/up/' "$F/worker"; exit 0 ;;
   "compose ps --status running --services"*)
+    grep -qs '^up' "$F/worker" && echo backend-worker
     printf '%s\n' postgres postgres-backup redis minio typesense kratos backend realtime pod-admin; [ -s "$F/caddy_up" ] && echo caddy; exit 0 ;;
   "compose ps -q backend"*) echo be1; exit 0 ;;
   "compose ps -q caddy"*) [ -s "$F/caddy_up" ] && echo caddy1; exit 0 ;;
@@ -163,6 +173,7 @@ case "$*" in
         { shasum -a 256 "$cf" 2>/dev/null || sha256sum "$cf"; } | cut -d' ' -f1 > "$F/caddy_loaded"
       fi;;
     esac
+    case " $* " in *" backend-worker "*) echo "up $(cur_image)" > "$F/worker" ;; esac
     exit 0 ;;
   "compose exec -T postgres psql"*) cat >/dev/null 2>&1; echo 1; exit 0 ;;
   "compose exec -T kratos wget"*) [ -n "${FAKE_KRATOS_DOWN:-}" ] && exit 1; exit 0 ;;
@@ -873,6 +884,35 @@ grep -q "compose --profile canary up -d backend-canary" "$FAKE/log" && ok "prod:
 [ "$(restores)" = 0 ] && [ "$(cat "$FAKE/level")" = "$NEW_LEVEL" ] && [ "$(last schema)" = migrated ] && ok "prod: level had moved → kept migrated, no restore" || bad "prod: restores=$(restores) schema=$(last schema)"
 [ "$(last status)" = rolled_back ] && notified rolled_back && ok "prod: rollback recorded + notified" || { bad "prod: record=$(last status)"; show; }
 
+# ── 4b. split workers: the old worker never meets the new API's jobs ─────────
+# Stopped before the swap, after the canary passed; back up on every way out.
+# RED when `split_workers_stop` leaves _swap_backend_canary (split), or when
+# neither the swap's failure nor _ue_rollback calls split_workers_resume
+# (splitcaddy: a failing service stops the compose up before the worker's turn).
+split_pod() { # <name>
+  setup "$1" r1; publish "$R2" 0012_new.sql
+  echo "SYNAP_SPLIT_WORKERS=1" >> "$DEPLOY/.env"; cp "$DEPLOY/.env" "$S/env.orig"
+  echo "up $(envpin SYNAP_IMAGE_BACKEND)" > "$FAKE/worker"
+}
+line_of() { grep -n -- "$1" "$FAKE/log" | head -1 | cut -d: -f1; }
+WORKER_STOP="^compose --profile workers stop backend-worker$"
+split_pod split; run_update --release "$R2"; rc=$?
+st="$(line_of "$WORKER_STOP")"; cn="$(line_of '^compose --profile canary up')"; sw="$(line_of '^compose up -d --force-recreate --remove-orphans backend realtime')"
+[ "$rc" = 0 ] && [ -n "$st" ] && [ "$cn" -lt "$st" ] && [ "$st" -lt "$sw" ] \
+  && ok "split: backend-worker stops after the canary passed and before the swap" || { bad "split: rc=$rc canary=$cn stop=$st swap=$sw"; show; }
+[ "$(cat "$FAKE/worker")" = "up ghcr.io/synap-core/backend@sha256:$NEW_DIGEST" ] \
+  && ok "split: it runs again, on the new release" || bad "split: worker is '$(cat "$FAKE/worker")'"
+split_pod splitprod; FAKE_PROD_BAD=1 run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(last status)" = rolled_back ] && grep -q "$WORKER_STOP" "$FAKE/log" \
+  && [ "$(cat "$FAKE/worker")" = "up $(envpin SYNAP_IMAGE_BACKEND)" ] \
+  && ok "splitprod: a rollback starts it again, on the previous release" || { bad "splitprod: rc=$rc status=$(last status) worker='$(cat "$FAKE/worker")'"; show; }
+split_pod splitcaddy; FAKE_PROD_BAD=1 FAKE_CADDY_FAIL=1 run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && grep -q '^up' "$FAKE/worker" \
+  && ok "splitcaddy: another service that fails in the rollback leaves the worker running" || { bad "splitcaddy: rc=$rc worker='$(cat "$FAKE/worker")'"; show; }
+split_pod splitcanary; FAKE_CANARY_BAD=1 run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && ! grep -q "$WORKER_STOP" "$FAKE/log" && grep -q '^up' "$FAKE/worker" \
+  && ok "splitcanary: a canary that fails never stops it" || { bad "splitcanary: rc=$rc worker='$(cat "$FAKE/worker")'"; show; }
+
 # ── 4a. a rollback restores the kratos.yml that was running ──────────────────
 # kratos.yml is generated by the update, not shipped in the bundle: a bad render
 # once outlived the rollback and left Kratos crash-looping (perso, 2026-10-14).
@@ -1352,6 +1392,19 @@ hold_case prevold 1 46800 pod-agent ',"automatic":true'
 hold_case prevnotlab 0 600 pod-agent ',"automatic":true'
 [ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] \
   && ok "preview: a pod that is not a lab ignores a preview file" || { bad "prevnotlab: rc=$rc current=$(cur_id)"; show; }
+# A preview console's record (--slot) holds the whole lab the same way.
+slot_case() { # <name> <preview age s>
+  setup "$1" r1; publish "$R2" 0012_new.sql; echo '{"bundle":"fake"}' > "$TMP/rel/$R2/release.json.sigstore.json"
+  echo "SYNAP_LAB_POD=1" >> "$DEPLOY/.env"; mkdir -p "$DEPLOY/state"
+  printf '{"previous":"","image":"ghcr.io/synap-core/pod-admin-preview:pr-2-abc1234","at":"%s"}\n' "$(ago "$2")" > "$DEPLOY/state/lab-preview-slot-3.json"
+  req_r2 pod-agent "req-$1" ',"automatic":true'
+  PATH="$TMP/cosignok:$PATH" run_update --unattended; rc=$?; }
+slot_case slothold 600
+[ "$rc" = 0 ] && [ "$(last status)" = noop ] && [ "$(cur_id)" = "$R1" ] && [ -f "$DEPLOY/state/lab-preview-slot-3.json" ] \
+  && ok "preview: an open preview console holds an automatic order" || { bad "slothold: rc=$rc current=$(cur_id)"; show; }
+slot_case slotold 46800
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ ! -f "$DEPLOY/state/lab-preview-slot-3.json" ] \
+  && ok "preview: a 13 h old preview console holds nothing, and the release removes it" || { bad "slotold: rc=$rc current=$(cur_id)"; show; }
 setup policy r1
 mkdir -p "$DEPLOY/state"; echo '{"auto": true, "window": "25:00-26:00"}' > "$DEPLOY/state/update-policy.json"
 run_update --unattended; rc=$?

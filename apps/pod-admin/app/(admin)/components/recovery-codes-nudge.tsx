@@ -124,7 +124,7 @@ export function SecurityNudge() {
   const setup = useContinueSetupLine();
   if (!nudgeMarks(asked, setup?.step ?? null)) return null;
   return (
-    <p className="mb-5 text-[13px] text-foreground/65">
+    <p className="mb-5 type-caption text-foreground/65">
       {t("nudge.line")}{" "}
       <Link
         href={keepAccessHref(role)}

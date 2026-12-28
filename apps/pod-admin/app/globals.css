@@ -326,3 +326,91 @@ body {
     animation-name: beside-fade-in;
   }
 }
+
+/* ----------------------------------------------------------------------
+ * The success step of "Add a source" (`sources/add/_lib/connect-success.tsx`,
+ * pod document 3cf15254). Named motion tokens only (`--synap-duration-*`,
+ * `--synap-ease-*`): the ring draws, the check draws after it, one halo
+ * expands and fades, the sections rise in with a stagger. Nothing loops but
+ * the waiting ring. Reduced motion: the final frame, no movement.
+ * ------------------------------------------------------------------- */
+.cs-mark .cs-ring {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+.cs-mark .cs-glyph {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+.cs-mark .cs-halo {
+  stroke: currentColor;
+  stroke-width: 1.5;
+  opacity: 0;
+  transform-origin: center;
+}
+.cs-mark[data-success-mark="success"] .cs-ring,
+.cs-mark[data-success-mark="needsYes"] .cs-ring,
+.cs-mark[data-success-mark="failed"] .cs-ring {
+  animation: cs-draw var(--synap-duration-draw) var(--synap-ease-enter) both;
+}
+.cs-mark .cs-glyph {
+  animation: cs-draw var(--synap-duration-slower) var(--synap-ease-enter)
+    var(--synap-duration-draw) both;
+}
+.cs-mark .cs-halo {
+  animation: cs-halo var(--synap-duration-slow) var(--synap-ease-exit)
+    var(--synap-duration-draw) 1 both;
+}
+/* Arriving: an open ring that turns while the pod answers. */
+.cs-mark[data-success-mark="arriving"] svg {
+  animation: cs-turn calc(var(--synap-duration-slower) * 4) linear infinite;
+}
+.cs-mark[data-success-mark="arriving"] .cs-ring {
+  stroke-dasharray: 0.28 0.72;
+}
+.cs-rise {
+  animation: cs-rise var(--synap-duration-rise) var(--synap-ease-enter)
+    var(--synap-duration-base) both;
+}
+@keyframes cs-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes cs-halo {
+  from {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.18);
+  }
+}
+@keyframes cs-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes cs-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cs-mark svg,
+  .cs-mark .cs-ring,
+  .cs-mark .cs-glyph,
+  .cs-mark .cs-halo,
+  .cs-rise {
+    animation: none !important;
+  }
+}

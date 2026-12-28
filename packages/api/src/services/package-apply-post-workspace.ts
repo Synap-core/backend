@@ -454,10 +454,13 @@ export const TOOLS_NOT_READY =
  * "x", which is not installed …`). Another fault, or a verb nobody has, is the
  * reason to read.
  */
-function refusedOnlyForVerbs(message: string, noTool: string[]): boolean {
+export function refusedOnlyForVerbs(
+  message: string,
+  noTool: string[]
+): boolean {
   const verbs: string[] = [];
   const rest = message.replace(
-    /(?:\[[^\]]*\] Capability node "[^"]*" references|names) verb "([^"]+)", which is not (?:in the capability catalog\.|installed)/g,
+    /(?:\[[^\][]*\] Capability node "[^"]*" references|names) verb "([^"]+)", which is not (?:in the capability catalog\.|installed)/g,
     (_said, verb: string) => {
       verbs.push(verb);
       return "";

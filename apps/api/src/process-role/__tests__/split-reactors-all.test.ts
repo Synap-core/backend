@@ -74,7 +74,10 @@ describe("SYNAP_PROCESS_ROLE=all", () => {
   it("registers every reactor the source defines, each once", async () => {
     const ids = await registeredReactorIds();
     const inSource = reactorIdsInSource();
-    expect(inSource.length).toBeGreaterThanOrEqual(20);
+    // Non-vacuity, low on purpose: each reactor that becomes a built-in rule
+    // takes one away.
+    expect(inSource.length).toBeGreaterThanOrEqual(10);
+    expect(inSource).toEqual(expect.arrayContaining([...JOBS_REACTORS]));
     expect(
       inSource.filter((id) => !ids.includes(id)),
       "reactors defined in packages/*/src but not registered in this role"

@@ -60,7 +60,6 @@ vi.mock("./audit-log.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: () => undefined,
   getBoss: () => ({ send: async () => undefined }),
 }));
 vi.mock("../services/agent-identity-service.js", async (importOriginal) => ({

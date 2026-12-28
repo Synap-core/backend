@@ -76,6 +76,26 @@ export const PROPOSALS_REACTIONS: readonly BuiltInReaction<"proposals">[] = [
     },
   },
   {
+    // A proposal of a space tells that space's people as it is filed; one of
+    // no space has nobody of its own. It reads the proposal as it stands: one
+    // already decided tells nobody.
+    id: "builtin:pod-wide-proposal-told",
+    title: "A proposal outside every space reaches the pod's owner and admins",
+    when: { on: "fact", type: [OperationalEventTypes.PROPOSAL_CREATED.type] },
+    via: { link: "subject" },
+    do: { effect: "tell_pod_admins" },
+    order: 98,
+    // Each person is told once per proposal, so it cannot loop. Capped, a
+    // proposal filed deep in a chain would wait with nobody told.
+    ...HEARS_EVERY_FACT,
+    alwaysOn: {
+      why: "Without it a proposal that belongs to no space waits for a decision and nobody is told.",
+    },
+    source: "built_in",
+    area: "proposals",
+    enabled: true,
+  },
+  {
     // A decided proposal (done: approved, auto-approved; lost: rejected,
     // expired, withdrawn, reverted) leaves the bell and its room hears it. A
     // receipt born `auto_approved` is no move: the effect plans nothing for it.

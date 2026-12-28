@@ -82,10 +82,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     dispatchMessageEvent: async () => undefined,
   };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   settleParentAutomationRunFromChild: async (p: Record<string, unknown>) => {
@@ -104,7 +100,7 @@ vi.mock(
   })
 );
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
+  logRequested: async () => "evt",
 }));
 vi.mock("../../../notifications/expo-push.js", () => ({
   sendExpoPush: async () => ({ sent: 1, revoked: 0, failed: 0 }),

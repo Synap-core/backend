@@ -10,6 +10,8 @@
  *             the pack" when one waits, or "Analyzing… · Open run" while the
  *             viewer's run is live): `AnalyzeHeader`, `podHealth.analysis`,
  *             `playbooks.run`. Omitted on a pod without the playbook.
+ *   delivery  whether what happened is being handled on time, and what waits
+ *             (`podHealth.delivery`, `DeliveryCard`): one sentence first.
  *   sections  Work and Reactions: the bundle's `health-section` cell in a
  *             frame (decision c91d26dc), never drawn here; a failed or absent
  *             placement says why in its place, never "all good".
@@ -36,6 +38,7 @@ import { bundleCellPlacement } from "../../_lib/bundle-cell/placement";
 import { PageHeader, PageShell } from "../components/page-header";
 import { AnalyzeHeader } from "./_lib/analyze-header";
 import { HEALTH_CATALOGS } from "./_lib/copy";
+import { DeliveryCard } from "./_lib/delivery";
 import {
   HEALTH_SECTION_CELL,
   machineState,
@@ -80,6 +83,7 @@ export default function PodHealthPage() {
         actions={<AnalyzeHeader />}
       />
       <div className="flex flex-col gap-4">
+        <DeliveryCard />
         <HealthSections
           region={sectionsRegion(
             bundleCellPlacement(status, HEALTH_SECTION_CELL)

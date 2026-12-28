@@ -14,8 +14,8 @@
  *
  * Stubbed, and why: the door's production dependencies (the kind's dated
  * fields, the owner's zone, the filings and `materializeEntity`) are replaced
- * by a create that inserts the row, as the door's own PGlite suite does; event
- * fan-out (`emitSideEffects`, CAPTURED: the announce is under test).
+ * by a create that inserts the row, as the door's own PGlite suite does. The
+ * announce is the fact owed with the item, read from `event_outbox`.
  *
  * NEGATIVE CONTROL (`negctl/` branch): with `hearsUnchained` honoured for no
  * write, "a close another rule made" fails (not_chained, no next item); with
@@ -113,14 +113,12 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
-import { emitSideEffects } from "@synap/events";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import {
   REPEAT_NEXT_REACTION_ID,
@@ -149,6 +147,16 @@ const q = <T>(sql: string, params?: unknown[]) =>
 
 const OWNER = randomUUID();
 const SPACE = randomUUID();
+
+/** How many `entity.create` facts are owed about this item. */
+const announced = async (id: string) =>
+  (
+    await q<{ n: number }>(
+      `select count(*)::int as n from event_outbox
+       where subject_key = $1 and type like 'entity.create%'`,
+      [`entity:${id}`]
+    )
+  ).rows[0]!.n;
 
 /** A task, closed (`done`) unless told otherwise. */
 async function task(opts: {
@@ -252,7 +260,6 @@ beforeAll(async () => {
 }, 120_000);
 
 beforeEach(async () => {
-  vi.mocked(emitSideEffects).mockClear();
   await q(`delete from events where subject_id = $1`, [
     REPEAT_NEXT_REACTION_ID,
   ]);
@@ -276,19 +283,14 @@ describe("a repeating thing closed makes its next one (built-in rule)", () => {
     const made = await nextItems(id);
     expect(made).toHaveLength(1);
     expect(made[0]!.status_category).toBe("open");
-    expect(vi.mocked(emitSideEffects)).toHaveBeenCalledWith(
-      expect.objectContaining({
-        subjectType: "entity",
-        action: "create",
-        subjectId: made[0]!.id,
-      })
-    );
+    expect(await announced(made[0]!.id)).toBe(1);
     expect(await logCodes()).toEqual(["applied"]);
 
     // Redelivered: the door answers `exists`, nothing new, nothing logged.
     const again = await handleReactions({ transitionId });
     expect(again.applied).toBe(0);
     expect(await nextItems(id)).toHaveLength(1);
+    expect(await announced(made[0]!.id)).toBe(1);
     expect(await logCodes()).toEqual(["applied"]);
   });
 

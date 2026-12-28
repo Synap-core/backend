@@ -404,6 +404,7 @@ describe("a door with a larger budget of its own keeps it", () => {
     ["/api/hub/media/transcribe", 32],
     ["/api/webhooks/mailgun/token-1", 40],
     ["/api/sync/receive", 20],
+    ["/api/sync/receive-file", 20],
     ["/api/code-host/events", 26],
     [
       "/api/hub-protocol/renderer-bundles/lab-preview",

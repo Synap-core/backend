@@ -87,6 +87,10 @@ export type {
   SourceProviderCapabilities,
   TestConnectionResult,
 } from "./providers/ISourceProvider.js";
+export {
+  SourceFetchError,
+  isLastingFetchFailure,
+} from "./providers/ISourceProvider.js";
 
 export {
   HTTPAPIProvider,

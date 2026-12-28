@@ -81,7 +81,11 @@ import {
 } from "./import/import-source-links.js";
 import { aiEnrichImportItems } from "../import/import-ai.js";
 import { applyGraphDispositions } from "../routers/proposals/graph-dispositions.js";
-import { EXCERPT_INSTRUCTION } from "../import/extracted-records.js";
+import {
+  DRAWN_FROM_NOTE_RELATION,
+  EXCERPT_INSTRUCTION,
+  namedRecordLinks,
+} from "../import/extracted-records.js";
 import {
   deepStructureImportItems,
   makeGraphResolver,
@@ -303,6 +307,36 @@ async function readNameMatchedText(
 }
 
 /**
+ * The file of a record drawn out of a note: its own entry in `fileOfRef`,
+ * else its note's (the one it is drawn from), else that note's title. Pure.
+ */
+function fileOfFoldedRecord(
+  ref: string,
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  fileOfRef: ReadonlyMap<string, string> | undefined
+): string {
+  const own = fileOfRef?.get(ref);
+  if (own !== undefined) return own;
+  const drawnFrom = operations.find(
+    (op) =>
+      op.op === "create_relation" &&
+      op.type === DRAWN_FROM_NOTE_RELATION &&
+      op.sourceRef === ref
+  );
+  const noteRef =
+    drawnFrom && drawnFrom.op === "create_relation"
+      ? drawnFrom.targetRef
+      : undefined;
+  if (noteRef === undefined) return "";
+  const noteFile = fileOfRef?.get(noteRef);
+  if (noteFile !== undefined) return noteFile;
+  const note = operations.find(
+    (op) => op.op === "create_entity" && op.ref === noteRef
+  );
+  return note && note.op === "create_entity" ? (note.title ?? "") : "";
+}
+
+/**
  * A run whose notes are linked to pod records, against what the pod holds
  * around them (`settleAgainstPod`): a record drawn before is linked, not made
  * again, and an edge it has is not filed again. Then one referring link per
@@ -311,10 +345,15 @@ async function readNameMatchedText(
  * Then each pod record gets one row (`foldSameRecordRows`); a dropped row
  * leaves the identity plan too, and `identities` is summed again. A record
  * folded into its note hands its section to the next record of it
- * (`runnersUp`), which then leaves the fold counts (`folds`), in place.
+ * (`runnersUp`), which then leaves the fold counts (`folds`), in place; the
+ * folded one joins them, listed with its file (`fileOfRef`: a record's or
+ * a note's ref → its file).
  * `rereadNotes` (note ref → file) are a re-run's notes the AI read: their
  * earlier records are read even when nothing is left to settle, and those no
  * row links are returned (`noLongerDrawn`).
+ * Last, with every record settled, a record whose passage names another
+ * record of the run `mentions` it (`namedRecordLinks`, round 32), counted as
+ * `mentionsByRule`.
  */
 async function settleAgainstMatchedRecords(
   userId: string,
@@ -326,23 +365,30 @@ async function settleAgainstMatchedRecords(
     identityPlan?: ImportIdentityPlan;
     runnersUp?: ReadonlyMap<string, SectionRunnerUp[]>;
     folds?: Omit<Parameters<typeof takePromotedFolds>[1], "changedBy">;
+    fileOfRef?: ReadonlyMap<string, string>;
   },
   rereadNotes: ReadonlyMap<string, string>
 ): Promise<{
   operations: CompositeProposalOperation[];
+  /** Rows folded into another row naming the same pod record (`foldSameRecordRows`). */
+  mergedRows: string[];
   noLongerDrawn?: ReimportRow[];
   stats: {
     drawnBeforeLinked?: number;
     /** Titles of the records folded into their note, not made. */
     drawnBeforeFolded?: string[];
     existingEdgesSkipped?: number;
+    /** Links a record's passage made to another record it names (`namedRecordLinks`). */
+    mentionsByRule?: number;
   };
   /** Set only when rows were folded. */
   identities?: ImportIdentitiesSummary;
 }> {
   const notes = new Set(noteRefs);
+  const mergedRows: string[] = [];
   const oneRowEach = (ops: CompositeProposalOperation[]) => {
     const { operations, folded } = foldSameRecordRows(ops, notes);
+    mergedRows.push(...folded.keys());
     for (const ref of folded.keys()) {
       delete made.changedBy?.[ref];
       delete made.identityResolutionByRef[ref];
@@ -369,10 +415,13 @@ async function settleAgainstMatchedRecords(
   ];
   if (entityIds.length === 0) {
     const rows = oneRowEach(mentionExisting(operations));
+    const linked = oneLinkPerPair(rows.operations).operations;
+    const named = namedRecordLinks(linked, [], notes);
     return {
       ...rows,
-      operations: oneLinkPerPair(rows.operations).operations,
-      stats: {},
+      operations: [...linked, ...named],
+      mergedRows,
+      stats: named.length > 0 ? { mentionsByRule: named.length } : {},
     };
   }
   const pod = await readMatchedRecordEdges({ userId, entityIds });
@@ -386,7 +435,7 @@ async function settleAgainstMatchedRecords(
     delete made.changedBy?.[ref];
     delete made.identityResolutionByRef[ref];
   }
-  if (made.folds)
+  if (made.folds) {
     takePromotedFolds(
       settled.promoted,
       {
@@ -395,6 +444,16 @@ async function settleAgainstMatchedRecords(
       },
       settled.linkedRefs
     );
+    // A record that only repeats an older copy of its note is listed with
+    // every other fold, its file named (round 29: it was only a title in the
+    // "folded-into-note" finding).
+    for (const [ref, title] of settled.folded)
+      made.folds.extractedFolded.push({
+        title,
+        file: fileOfFoldedRecord(ref, operations, made.fileOfRef),
+        reason: "older-copy",
+      });
+  }
   // Counted by older record: several drawn rows may be the same one.
   const drawnBeforeLinked = new Set(
     settled.operations.flatMap((o) =>
@@ -407,9 +466,11 @@ async function settleAgainstMatchedRecords(
   const links = oneLinkPerPair(rows.operations, pod.edges);
   const existingEdgesSkipped =
     settled.existingEdgesSkipped + links.existingEdgesSkipped;
+  const named = namedRecordLinks(links.operations, pod.edges, notes);
   return {
     ...rows,
-    operations: links.operations,
+    operations: [...links.operations, ...named],
+    mergedRows,
     noLongerDrawn: recordsNoLongerDrawn(settled.operations, pod, reread),
     stats: {
       ...(drawnBeforeLinked > 0 ? { drawnBeforeLinked } : {}),
@@ -417,6 +478,7 @@ async function settleAgainstMatchedRecords(
         ? { drawnBeforeFolded: [...settled.folded.values()] }
         : {}),
       ...(existingEdgesSkipped > 0 ? { existingEdgesSkipped } : {}),
+      ...(named.length > 0 ? { mentionsByRule: named.length } : {}),
     },
   };
 }
@@ -1214,6 +1276,8 @@ export class ImportOrchestrator {
     // The deep run's held-aside runners-up and the fold counts they leave.
     let sectionRunnersUp: Map<string, SectionRunnerUp[]> | undefined;
     let deepFolds: Parameters<typeof takePromotedFolds>[1] | undefined;
+    // The rows the deep run gave its drawn records (`accountDrawnRecords`).
+    let drawnRecordRefs: ReadonlySet<string> | undefined;
 
     if (isProse && input.aiStructure === true && items.length > 0) {
       // The pod's projects the model may file a note into. Read before the
@@ -1301,6 +1365,7 @@ export class ImportOrchestrator {
           // The same list and counts `stats` holds.
           sectionRunnersUp = deep.sectionRunnersUp;
           deepFolds = deep.stats;
+          drawnRecordRefs = deep.drawnRecordRefs;
         }
       } catch (e) {
         logger.warn(
@@ -1465,6 +1530,7 @@ export class ImportOrchestrator {
         identityPlan: runFolds?.plan,
         ...(sectionRunnersUp ? { runnersUp: sectionRunnersUp } : {}),
         ...(deepFolds ? { folds: deepFolds } : {}),
+        fileOfRef: recordFileByRef,
       },
       // Only the AI draws records: a run read without it kept none to compare.
       new Map(
@@ -1666,6 +1732,19 @@ export class ImportOrchestrator {
       aiStructured: input.aiStructure === true,
       integrity,
       fileRefs: new Set(itemRefs.filter(Boolean)),
+      // Every drawn record made, merged or listed; a run with nothing to file
+      // has no rows to count.
+      ...(drawnRecordRefs && !nothingChanged
+        ? {
+            drawn: {
+              refs: drawnRecordRefs,
+              mergedRows: [
+                ...(runFolds?.foldedInto.keys() ?? []),
+                ...matched.mergedRows,
+              ],
+            },
+          }
+        : {}),
     });
 
     // Dry-run / previewOnly: return the full graph + quality without filing a
@@ -2497,6 +2576,8 @@ export class ImportOrchestrator {
       "section-limit": 0,
     };
     const extractedFolded: ImportFoldedRecord[] = [];
+    let extractedDrawn = 0;
+    const drawnRecordRefs = new Set<string>();
     const sectionRunnersUp = new Map<string, SectionRunnerUp[]>();
     let sectionCopiesRemoved = 0;
     let extractedWithoutExcerpt = 0;
@@ -2553,6 +2634,8 @@ export class ImportOrchestrator {
         unanswered.add(`${prefix}${ref}`);
       for (const [ref, file] of deep.recordSourceFileByRef)
         recordFileByRef.set(`${prefix}${ref}`, file);
+      for (const ref of deep.drawnRecordRefs ?? [])
+        drawnRecordRefs.add(`${prefix}${ref}`);
       // Its held-aside runners-up, under the same namespace; each keeps its
       // fold entry, the one `extractedFolded` holds.
       for (const [ref, list] of deep.sectionRunnersUp ?? [])
@@ -2626,6 +2709,7 @@ export class ImportOrchestrator {
       for (const [r, n] of Object.entries(deep.stats.extractedDropped))
         extractedDropped[r as keyof typeof extractedDropped] += n;
       extractedFolded.push(...(deep.stats.extractedFolded ?? []));
+      extractedDrawn += deep.stats.extractedDrawn ?? 0;
       sectionCopiesRemoved += deep.stats.sectionCopiesRemoved;
       extractedWithoutExcerpt += deep.stats.extractedWithoutExcerpt ?? 0;
       extractedExcerptRejected += deep.stats.extractedExcerptRejected ?? 0;
@@ -2749,6 +2833,7 @@ export class ImportOrchestrator {
         identityPlan: ids.plan,
         runnersUp: sectionRunnersUp,
         folds: { extractedFolded, extractedDropped },
+        fileOfRef: recordFileByRef,
       },
       new Map([...fileByRef].filter(([ref]) => !unanswered.has(ref)))
     );
@@ -2831,6 +2916,7 @@ export class ImportOrchestrator {
       degradedByProfile,
       extractedDropped,
       extractedFolded,
+      extractedDrawn,
       sectionCopiesRemoved,
       extractedWithoutExcerpt,
       extractedExcerptRejected,
@@ -2919,6 +3005,15 @@ export class ImportOrchestrator {
       aiStructured: input.aiStructure === true,
       integrity,
       fileRefs: new Set(items.map((_, i) => refOfLargeItem(i))),
+      // Every drawn record made, merged or listed (see analyze()).
+      ...(nothingChanged || extractedDrawn === 0
+        ? {}
+        : {
+            drawn: {
+              refs: drawnRecordRefs,
+              mergedRows: [...ids.foldedInto.keys(), ...matched.mergedRows],
+            },
+          }),
     });
 
     let proposalId: string | null = null;

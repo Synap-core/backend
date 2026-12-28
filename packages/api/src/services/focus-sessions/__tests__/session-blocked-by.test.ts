@@ -76,10 +76,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   }),
   dispatchOwed: async () => 0,
 }));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: async () => null,
-}));
 
 // A drop RELEASES the row (L5): the release write runs for real in
 // links/__tests__/blocked-by-release.pglite; here it answers the queued rows.

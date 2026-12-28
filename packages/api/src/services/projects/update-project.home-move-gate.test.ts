@@ -19,7 +19,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
   // Durable events: a door owes its fact in its write; not under test here.
   oweEvent: async () => ({
     id: "owed-1",

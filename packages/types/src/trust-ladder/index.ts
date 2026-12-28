@@ -239,6 +239,9 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   // Rung 2.1: an agent releasing a blocker that is not its own (a person's,
   // a PR-armed one, or on a session it is not on) always asks, above the rules.
   RELEASES_BLOCKER_NOT_ITS_OWN: "floor",
+  // Rung 2.1: an agent rewriting a document's whole body always asks, above
+  // the rules.
+  WHOLE_REWRITE: "floor",
   // Rung 2.1: an agent changing what an approved skill or rule says, runs or
   // reaches always asks, above the rules.
   APPROVED_SKILL_EDIT: "floor",

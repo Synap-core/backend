@@ -17,10 +17,10 @@ import { fileURLToPath } from "url";
  *
  * Two guards:
  *
- *   Part A (runtime, real code path): `recordExternalAction` really calls the
- *     underlying `recordDomainMutation` door with `throwOnError: true` — the
- *     un-audited-send guarantee (a send can never be reported without its
- *     audit row landing; a failed append THROWS rather than swallowing).
+ *   Part A (runtime, real code path): `recordExternalAction` really owes the
+ *     act's fact in full (its delivery writes the row, then reaches webhooks),
+ *     and a failed owe THROWS: the un-audited-send guarantee (a send is never
+ *     reported without its record).
  *
  *   Part B (drift reachability): a NEW caller that resolves a connector and
  *     invokes its send method DIRECTLY — bypassing `sendExternalMessage`/
@@ -35,64 +35,81 @@ import { fileURLToPath } from "url";
 
 // ── Part A ───────────────────────────────────────────────────────────────────
 
-const recordDomainMutationMock = vi.fn().mockResolvedValue({ id: "evt" });
+const written: Array<Record<string, unknown>> = [];
+let insertFails = false;
 
-vi.mock("../utils/domain-mutation.js", () => ({
-  recordDomainMutation: (...args: unknown[]) =>
-    recordDomainMutationMock(...args),
+vi.mock("@synap/database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/database")>()),
+  db: {
+    transaction: async (write: (tx: unknown) => unknown) => write({}),
+  },
+  insertEventOutbox: async (
+    _tx: unknown,
+    rows: Array<Record<string, unknown> & { id: string; createdAt: Date }>
+  ) => {
+    if (insertFails) throw new Error("owe failed");
+    written.push(...rows);
+    return rows.map((r) => ({
+      id: r.id,
+      createdAt: r.createdAt,
+      duplicate: false,
+    }));
+  },
+  // Delivered by the outbox: not under test here.
+  claimOwedEvent: async () => null,
 }));
 
 const { recordExternalAction, EXTERNAL_DISPATCH_SOURCE } =
   await import("../connectors/external-dispatch.js");
 
-describe("guard: recordExternalAction fires the domain-mutation door (real code path)", () => {
+describe("guard: recordExternalAction writes the act's row (real code path)", () => {
   beforeEach(() => {
-    recordDomainMutationMock.mockClear();
+    written.length = 0;
+    insertFails = false;
   });
 
-  it("records a {channel}.{action}.completed audit event with throwOnError: true", async () => {
+  it("owes one {channel}.{action}.completed fact, with what its readers match on", async () => {
     await recordExternalAction({
       channel: "gmail",
       action: "send",
       userId: "u1",
       workspaceId: "w1",
+      agentUserId: "agent-1",
       correlationId: "corr-1",
       target: "thread-1",
       status: "sent",
       data: { accountId: "acc-1" },
     });
 
-    expect(recordDomainMutationMock).toHaveBeenCalledTimes(1);
-    const arg = recordDomainMutationMock.mock.calls[0][0] as Record<
-      string,
-      unknown
-    >;
-    expect(arg.subjectType).toBe("gmail");
-    expect(arg.action).toBe("send");
-    expect(arg.subjectId).toBe("corr-1");
-    expect(arg.correlationId).toBe("corr-1");
-    expect(arg.source).toBe(EXTERNAL_DISPATCH_SOURCE);
-    // The un-audited-send guarantee: a failed append must THROW, not swallow.
-    expect(arg.throwOnError).toBe(true);
-    expect(arg.data).toMatchObject({
-      target: "thread-1",
-      status: "sent",
-      accountId: "acc-1",
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({
+      type: "gmail.send.completed",
+      workspaceId: "w1",
+      payload: {
+        subjectType: "gmail",
+        action: "send",
+        subjectId: "corr-1",
+        delivery: "full",
+        columns: { correlationId: "corr-1", isAgent: true },
+        source: EXTERNAL_DISPATCH_SOURCE,
+        agentUserId: "agent-1",
+        data: { target: "thread-1", status: "sent", accountId: "acc-1" },
+      },
     });
   });
 
-  it("propagates a failed append as a throw (never a silent un-audited success)", async () => {
-    recordDomainMutationMock.mockRejectedValueOnce(new Error("append failed"));
+  it("propagates a failed owe as a throw (never a silent un-audited success)", async () => {
+    insertFails = true;
     await expect(
       recordExternalAction({
-        channel: "discord",
-        action: "message",
+        channel: "nango",
+        action: "action",
         userId: "u1",
         correlationId: "corr-2",
         target: "thread-2",
         status: "sent",
       })
-    ).rejects.toThrow("append failed");
+    ).rejects.toThrow("owe failed");
   });
 });
 
@@ -154,7 +171,7 @@ function tsFiles(dir: string, acc: string[] = []): string[] {
 describe("guard: no new caller bypasses the audited external-dispatch chokepoint", () => {
   it("every connector-send call site is the chokepoint or an allowlisted read", () => {
     // Resolve relative to THIS test file, not process.cwd() — mirrors
-    // domain-mutation-one-door.test.ts's cwd-independence fix.
+    // every tripwire's cwd-independence.
     const srcRoot = join(fileURLToPath(new URL(".", import.meta.url)), "..");
     const offenders = tsFiles(srcRoot)
       .filter((f) => {

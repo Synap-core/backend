@@ -92,7 +92,7 @@ import {
 } from "../../routers/workspaces/helpers.js";
 import { VISIBLE_TO } from "../../utils/project-scope.js";
 import { sharePageBase } from "../../utils/deep-links.js";
-import { isPublicCopyText } from "@synap-core/types/documents";
+import { isPublicCopyDrawn } from "@synap-core/types/documents";
 import { assertAnchorAdmin } from "./anchor-admin.js";
 import { isPublicationLive } from "./publication-live.js";
 import {
@@ -321,7 +321,7 @@ async function loadTarget(
 
 /**
  * Does pod admin's public copy page draw this entity's body (a text
- * document, `isPublicCopyText`)? What decides whether its page is handed out
+ * document or a web page, `isPublicCopyDrawn`)? What decides whether its page is handed out
  * as a publication's link when no showcase site is set (`sharePageBase`).
  */
 async function entityBodyDrawn(
@@ -334,7 +334,7 @@ async function entityBodyDrawn(
     .innerJoin(documents, eq(documents.id, entities.documentId))
     .where(eq(entities.id, entityId))
     .limit(1);
-  return isPublicCopyText(row?.type);
+  return isPublicCopyDrawn(row?.type);
 }
 
 async function loadAnchor(

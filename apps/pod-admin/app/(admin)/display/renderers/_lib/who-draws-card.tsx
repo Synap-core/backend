@@ -147,7 +147,7 @@ export function WhoDrawsBody({ state }: { state: WhoDrawsBodyState }) {
         />
       ) : state.kind === "invite" ? (
         <div className="flex flex-col items-start gap-3">
-          <p className="text-[12.5px] text-foreground/75">
+          <p className="type-meta text-foreground/75">
             {t("packs.who.invite")}
           </p>
           <Button
@@ -185,18 +185,16 @@ function Ready({
 
   if (view.groups.length === 0) {
     return (
-      <p className="text-[12.5px] text-foreground/75">
-        {t("packs.who.nothing")}
-      </p>
+      <p className="type-meta text-foreground/75">{t("packs.who.nothing")}</p>
     );
   }
 
   return (
     <div className="flex flex-col gap-3" aria-busy={pending || undefined}>
-      <p className="text-[12.5px] text-foreground/65">{t("packs.who.hint")}</p>
+      <p className="type-meta text-foreground/65">{t("packs.who.hint")}</p>
       {view.groups.map(({ group, rows }) => (
         <div key={group} className="flex flex-col gap-2">
-          <p className="text-[12px] font-medium text-foreground/70">
+          <p className="type-meta font-medium text-foreground/70">
             {tt(GROUP_KEYS[group])}
           </p>
           {rows.map((row) => (
@@ -239,9 +237,7 @@ function Ready({
       ))}
       <div className="flex items-center justify-end gap-3">
         {last?.kind === "saved" && !state.dirty && (
-          <p className="text-[12.5px] text-foreground/75">
-            {t("packs.who.saved")}
-          </p>
+          <p className="type-meta text-foreground/75">{t("packs.who.saved")}</p>
         )}
         <Button
           size="sm"

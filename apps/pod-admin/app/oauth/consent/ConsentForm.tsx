@@ -1672,9 +1672,7 @@ export function OfferUnread({
       <ResourceRowError
         message={t("readFailed.title")}
         hint={
-          <p className="text-[12px] text-foreground/65">
-            {t("readFailed.hint")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("readFailed.hint")}</p>
         }
         retrying={retrying}
         onRetry={onRetry}

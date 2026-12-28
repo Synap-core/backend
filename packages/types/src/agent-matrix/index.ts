@@ -99,6 +99,7 @@ export const GOVERNANCE_RUNGS = [
   "agent-set-off-automation",
   "withdraws-persons-ask",
   "releases-blocker-not-its-own",
+  "whole-rewrite",
   "approved-skill-edit",
   "criteria-change",
   "possible-duplicate",

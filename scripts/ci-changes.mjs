@@ -440,9 +440,14 @@ export const QUEUE_MAX_SHARDS = 12;
  * returns both (one per check suite). Requiring every one to pass made each
  * such PR re-run its suites in the queue though GitHub counted it green
  * (29 Oct: #485, a failure at 00:15 and a success at 01:58 on one head).
+ * Only runs created by GitHub Actions (`app.slug`) count: any other GitHub
+ * App with checks:write could post a run under a required name, and a queue
+ * entry would reuse its "verdict". Such a run is invisible (missing).
  */
 function decidingRun(checkRuns, name) {
-  const runs = checkRuns.filter((r) => r?.name === name);
+  const runs = checkRuns.filter(
+    (r) => r?.name === name && r.app?.slug === "github-actions"
+  );
   if (runs.length === 0) return null;
   return runs.reduce((a, b) => (Number(b.id) > Number(a.id) ? b : a));
 }
@@ -976,6 +981,15 @@ export function addedFiles(base, head, cwd = undefined) {
   }
 }
 
+/**
+ * A tier without the test files this checkout no longer holds: a change that
+ * deletes a test names it, and a deleted test cannot run (the judge would call
+ * it planned and never reported).
+ */
+export function withoutDeletedTests(t, exists) {
+  return { ...t, tests: t.tests.filter((f) => exists(f)) };
+}
+
 /** A file at a commit, or null (absent, or git cannot say). */
 function showAt(ref, path, cwd) {
   try {
@@ -1219,18 +1233,21 @@ function tierOfCheckout(baseSha, headSha) {
     const sides = sidesOf(baseSha, headSha);
     const added = addedFiles(baseSha, headSha).filter((f) => TEST_FILE.test(f));
     return (files, { queue = false, near = false } = {}) => {
-      const t = selectTier(
-        withSiblingPinReaders(files, {
-          root,
-          codeFiles: g.imports.files,
-          sides,
-        }),
-        g,
-        {
-          baseBaseline,
-          collectionInert: collectionInert(files, sides),
-          near,
-        }
+      const t = withoutDeletedTests(
+        selectTier(
+          withSiblingPinReaders(files, {
+            root,
+            codeFiles: g.imports.files,
+            sides,
+          }),
+          g,
+          {
+            baseBaseline,
+            collectionInert: collectionInert(files, sides),
+            near,
+          }
+        ),
+        (f) => existsSync(resolve(root, f))
       );
       return withPlan(queue ? queueFull(t) : t, {
         everyTest,

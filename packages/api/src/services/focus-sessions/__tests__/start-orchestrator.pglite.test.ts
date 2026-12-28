@@ -262,7 +262,6 @@ async function approve(data: Record<string, unknown>, approver = USER) {
     deps: {
       reportProposalOutcome: () => undefined,
       emitProposalReviewed: () => undefined,
-      emitSideEffects: () => undefined,
       notify: async () => undefined,
     },
   } as never) as unknown as Promise<Record<string, unknown>>;

@@ -111,11 +111,11 @@ export function YourAiTab() {
         actions={<StatusPill {...view.status} />}
       >
         <div className="flex flex-col gap-4">
-          <p className="text-[13px] text-foreground/80">{view.sentence}</p>
+          <p className="type-caption text-foreground/80">{view.sentence}</p>
 
           <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-[10rem_1fr]">
-            <dt className="text-[12px] text-foreground/65">Runs on</dt>
-            <dd className="text-[12.5px] text-foreground">
+            <dt className="type-meta text-foreground/65">Runs on</dt>
+            <dd className="type-meta text-foreground">
               {runsOn.isLoading ? (
                 <span className="text-foreground/65">Reading…</span>
               ) : runsOn.isError || !runsOn.data ? (
@@ -129,8 +129,8 @@ export function YourAiTab() {
               )}
             </dd>
 
-            <dt className="text-[12px] text-foreground/65">What it may read</dt>
-            <dd className="text-[12.5px] text-foreground">
+            <dt className="type-meta text-foreground/65">What it may read</dt>
+            <dd className="type-meta text-foreground">
               {read.lines.length === 0 ? (
                 <span className="text-foreground/65">
                   Nothing yet. Until you choose, apps cannot chat with it.

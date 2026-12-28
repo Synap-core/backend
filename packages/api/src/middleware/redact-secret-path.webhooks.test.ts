@@ -49,7 +49,7 @@ describe("redactSecretPath: inbound webhook tokens", () => {
     expect(PROVIDERS.length).toBeGreaterThanOrEqual(4);
     expect(PROVIDERS).toContain("fireflies");
     expect(STATIC_MOUNTS).toEqual(
-      expect.arrayContaining(["n8n", "kratos", "intelligence"])
+      expect.arrayContaining(["kratos", "intelligence"])
     );
   });
 

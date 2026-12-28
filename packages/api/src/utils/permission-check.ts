@@ -167,7 +167,7 @@ import { isDoNotContactSetWrite } from "../services/channels/do-not-contact-fiel
 import { stampWritingRunner } from "../services/focus-sessions/session-runners.js";
 import { assertRunNotFenced } from "../services/focus-sessions/run-fence.js";
 import { normalizeExpectedLabel } from "../services/focus-sessions/expected-label.js";
-import { logEvent } from "../lib/event-helpers.js";
+import { logRequested } from "../lib/event-helpers.js";
 import { AGENT_WRITE_EVENT_KIND } from "../lib/run-event-kinds.js";
 import { openLink, openPath } from "./deep-links.js";
 // TYPE-ONLY: the value import is deferred inside the cap refusal (that module
@@ -654,7 +654,7 @@ export async function resolveActingChannelId(
 export function requestedEventTypeFor(
   targetType: string,
   proposalType: string
-): string {
+): `${string}.requested` {
   const subject = targetType.endsWith("s")
     ? targetType.slice(0, -1)
     : targetType;
@@ -1310,7 +1310,11 @@ export interface PermissionCheckBaseOpts {
    * callers for scope/identity-bearing writes that must always be reviewed
    * (e.g. promoting an entity workspace→pod-wide, or changing its profile TYPE).
    * Honored only on the AI/agent governance paths — a trusted operator is the
-   * authority and is never forced to self-propose. RBAC/CBAC denials still take
+   * authority and is never forced to self-propose. (One exception lives
+   * OUTSIDE this gate: a run of an automation stamped
+   * `metadata.governance.forceProposeWrites` asks first even for its owner,
+   * judged by `decideAutomationWrite` and the capability gate; founder, 27 Dec
+   * 2026, session dacc0961. A person's direct writes stay never forced.) RBAC/CBAC denials still take
    * precedence over the forced proposal.
    */
   forcePropose?: boolean;
@@ -2420,6 +2424,10 @@ async function evaluatePermission(
     // A create the duplicate door found a possible twin of (B2c): an AI write
     // is filed anyway, as a proposal, and the reviewer decides. A person's own
     // create is never forced (B2e) — `isAiWrite` keeps the human path out.
+    // (The one exception to "never forced" is not here: a run of an automation
+    // stamped `forceProposeWrites` asks first even for its owner, decided in
+    // `decideAutomationWrite` and the capability gate; founder, 27 Dec 2026,
+    // session dacc0961. A person's direct writes stay never forced.)
     const isAgentPossibleDuplicate =
       isAiWrite && opts.possibleDuplicate === true;
 
@@ -5322,7 +5330,7 @@ async function createProposal(args: {
     async (tx) => {
       let reqEventId = requestedEventId;
       if (!reqEventId) {
-        reqEventId = await logEvent(
+        reqEventId = await logRequested(
           userId,
           requestedEventTypeFor(singularType, action),
           { targetId, ...(targetName ? { targetName } : {}), summary },

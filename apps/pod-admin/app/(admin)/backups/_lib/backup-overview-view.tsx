@@ -101,7 +101,7 @@ function BackupGridTable({ grid }: { grid: BackupGrid }) {
                   <div className="flex flex-col items-start gap-1">
                     <StatusPill kind={cell.mark.kind} label={cell.mark.label} />
                     {cell.line && (
-                      <span className="text-[12px] text-foreground/65">
+                      <span className="type-meta text-foreground/65">
                         {cell.line}
                       </span>
                     )}
@@ -163,7 +163,7 @@ export function BackupOverviewView({
         data-testid="backups-state"
       >
         <StatusPill kind={o.header.kind} label={o.header.label} />
-        <p className="min-w-0 flex-1 text-[15px] font-medium text-foreground">
+        <p className="min-w-0 flex-1 type-body font-medium text-foreground">
           {o.header.sentence}
         </p>
       </section>

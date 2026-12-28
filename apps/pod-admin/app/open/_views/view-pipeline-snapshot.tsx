@@ -63,7 +63,7 @@ export function ViewPipelineSnapshot({
           onRetry={() => void query.refetch()}
         />
       ) : snapshot.empty ? (
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("view.snapshot.empty")}
         </p>
       ) : (
@@ -72,7 +72,7 @@ export function ViewPipelineSnapshot({
             {snapshot.rows.map((row) => (
               <li key={row.key} className="flex flex-col gap-1 py-2">
                 <div className="flex items-baseline justify-between gap-3">
-                  <span className="text-[13px] text-foreground">
+                  <span className="type-caption text-foreground">
                     {row.label}
                     {row.windowDays !== null && (
                       <span className="text-foreground/65">
@@ -81,17 +81,17 @@ export function ViewPipelineSnapshot({
                       </span>
                     )}
                   </span>
-                  <span className="text-[13px] tabular-nums text-foreground/80">
+                  <span className="type-caption tabular-nums text-foreground/80">
                     {row.count}
                   </span>
                 </div>
                 {row.stuck !== null && (
-                  <span className="text-[12px] text-foreground/70">
+                  <span className="type-meta text-foreground/70">
                     {t("view.snapshot.stuck", { n: row.stuck })}
                   </span>
                 )}
                 {row.cards.length > 0 && (
-                  <p className="text-[12.5px] text-foreground/70">
+                  <p className="type-meta text-foreground/70">
                     {row.cards.map((card, i) => {
                       const href = objectPage("entity", card.id);
                       const name =
@@ -120,7 +120,7 @@ export function ViewPipelineSnapshot({
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-[12px] text-foreground/65">
+          <p className="mt-2 type-meta text-foreground/65">
             {t("view.snapshot.total", { n: snapshot.total })}
             {snapshot.unclassified > 0 && (
               <>

@@ -1,16 +1,16 @@
 /**
- * SECURITY REGRESSION — `trpc.events.log` must not accept a lifecycle phase.
+ * SECURITY REGRESSION: a client must never append a lifecycle phase.
  *
- * HISTORY: this file began as a probe that PROVED a reachable RCE. `events.log`
- * accepted an ARBITRARY `eventType`, and `setup-event-broadcasting`'s
+ * HISTORY: this file began as a probe that PROVED a reachable RCE. A tRPC door
+ * (`events.log`) accepted an ARBITRARY `eventType`, and `setup-event-broadcasting`'s
  * materialization hook fires on ANY type ending `.validated`, forwarding a
  * CALLER-SUPPLIED `data.workspaceId` and a caller-parsed `<subjectType>.<action>`
  * into the pg-boss "materialize" queue. The worker then ran
  * `execFileSync("/bin/sh", ["-c", data.command])` on the pod host.
  *
  * DEFENCE IS IN TWO INDEPENDENT LAYERS, and this file guards the first:
- *   1. HERE — the door rejects any client-asserted lifecycle phase, so a
- *      `.validated` event can no longer be appended by a caller at all.
+ *   1. HERE — no client door appends an event it names itself, so a caller
+ *      cannot write a `.validated` one at all.
  *   2. `handleMaterialize` — refuses any job without an APPROVED proposal, and
  *      derives workspaceId from the proposal row. Guarded by
  *      `packages/jobs/src/workers/__tests__/materialize-command-no-proposal-check.test.ts`.
@@ -23,6 +23,7 @@
 
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { eventsRouter } from "../routers/events.js";
+import { systemRouter } from "../routers/system.js";
 import { createSynapEvent } from "@synap-core/core";
 import { eventRepository, type EventHook } from "@synap/database";
 
@@ -55,46 +56,15 @@ const FORGED = {
   version: 1,
 };
 
-const inputSchema = () =>
-  (eventsRouter as any)._def.procedures.log._def.inputs[0];
-
-describe("events.log — reserved lifecycle phases are rejected", () => {
-  it("REJECTS a client-asserted .validated eventType (the original RCE entry point)", () => {
-    const result = inputSchema().safeParse(FORGED);
-    expect(
-      result.success,
-      "SECURITY REGRESSION: the door accepted a .validated eventType"
-    ).toBe(false);
-  });
-
-  it.each([".validated", ".completed", ".failed"])(
-    "REJECTS the reserved phase %s",
-    (phase) => {
-      const result = inputSchema().safeParse({
-        ...FORGED,
-        eventType: `entity.create${phase}`,
-      });
-      expect(result.success).toBe(false);
-    }
-  );
-
-  it("still ACCEPTS a legitimate intent event (.requested)", () => {
-    const result = inputSchema().safeParse({
-      ...FORGED,
-      eventType: "note.creation.requested",
-    });
-    expect(
-      result.success,
-      "the fix must not break legitimate intent logging"
-    ).toBe(true);
-  });
-
-  it("still ACCEPTS a plain domain event with no lifecycle phase", () => {
-    const result = inputSchema().safeParse({
-      ...FORGED,
-      eventType: "task.archived",
-    });
-    expect(result.success).toBe(true);
+describe("no client door writes an event of its own naming", () => {
+  // Negative control: bring `events.log` back and this goes red.
+  it("neither the events router nor the system router offers one", () => {
+    const mutations = [eventsRouter, systemRouter].flatMap((r) =>
+      Object.keys((r as any)._def.procedures)
+    );
+    expect(mutations).toContain("read");
+    expect(mutations).not.toContain("log");
+    expect(mutations).not.toContain("publishEvent");
   });
 });
 

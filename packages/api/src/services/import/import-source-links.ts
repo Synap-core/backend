@@ -21,6 +21,7 @@ import {
   isNull,
   or,
   drizzleSql,
+  liveRelationWhere,
   relations,
   entities,
   entityExternalLinks,
@@ -220,6 +221,7 @@ export async function readMatchedRecordEdges(
       .where(
         and(
           eq(relations.userId, args.userId),
+          liveRelationWhere(),
           or(
             inArray(relations.sourceEntityId, chunk),
             inArray(relations.targetEntityId, chunk)
