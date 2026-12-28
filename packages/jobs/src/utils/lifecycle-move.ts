@@ -20,7 +20,6 @@ import {
   and,
   eq,
   isNull,
-  or,
   entities,
   entityFacets,
   profiles,

@@ -13,6 +13,7 @@ import {
   runWriteSpace,
 } from "../../utils/run-space.js";
 import { createHash, randomUUID } from "crypto";
+import { requiredPermissionFor } from "@synap/governance-policy";
 import { automationProposedSentence } from "@synap-core/types/proposals";
 import {
   db,
@@ -39,6 +40,7 @@ import {
   insertChannelMessage,
   ChannelRepository,
   canonicalLifecycleOptionKey,
+  verifyPermission,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import {
