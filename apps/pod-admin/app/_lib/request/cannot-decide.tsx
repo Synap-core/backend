@@ -126,13 +126,14 @@ export function CannotDecideText({
     ? spaces.data?.find((s) => s.id === request.workspaceId)
     : undefined;
   const sentence = whyNotDecide(request, space?.name ?? null, t);
-  const at = space && linkSpace ? sentence.indexOf(space.name) : -1;
-  if (!space || at < 0) return <>{sentence}</>;
+  const href = space ? consolePath({ page: "space", id: space.id }) : null;
+  const at = space && linkSpace && href ? sentence.indexOf(space.name) : -1;
+  if (!space || !href || at < 0) return <>{sentence}</>;
   return (
     <>
       {sentence.slice(0, at)}
       <Link
-        href={consolePath({ page: "space", id: space.id })}
+        href={href}
         className="underline underline-offset-2 hover:text-foreground"
       >
         {space.name}
