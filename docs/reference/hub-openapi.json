@@ -62064,7 +62064,8 @@
                     "maxItems": 20
                   }
                 },
-                "required": ["process", "epoch"]
+                "required": ["process", "epoch"],
+                "additionalProperties": false
               }
             }
           }

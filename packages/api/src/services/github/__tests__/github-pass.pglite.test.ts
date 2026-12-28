@@ -204,7 +204,7 @@ function door(agent: string = AGENT, name = "github-pass") {
 }
 
 const on = (...repos: string[]) =>
-  repos.map((repo) => ({ host: "github.com", repo }));
+  repos.map((repo) => ({ host: "github.com" as const, repo }));
 const grant = (repos: string[] | null) =>
   setAgentCodePush({ userId: OWNER, repos: repos && on(...repos) });
 

@@ -5863,7 +5863,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
         return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
       }
-      const id = c.req.param("id");
+      const id = c.req.param("id") ?? "";
       if (!isUuid(id)) {
         return c.json(
           { error: `Focus session ${id} is not a session id.` },
