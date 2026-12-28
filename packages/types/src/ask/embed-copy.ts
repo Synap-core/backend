@@ -11,6 +11,14 @@ const en = {
   "section.label": "Question waiting for your answer",
   "loading.aria": "Loading the question…",
   "failed.line": "This question couldn’t be loaded.",
+  "failed.signed-out":
+    "You’re signed out, so this question couldn’t be loaded. Sign in, then try again.",
+  "failed.busy":
+    "Too much was loading at once, so this question couldn’t be loaded.",
+  "failed.unreachable":
+    "Your pod didn’t answer, so this question couldn’t be loaded. Check your connection, then try again.",
+  "failed.blocked":
+    "This page isn’t set up to read questions, so this one couldn’t be loaded.",
   "failed.retry": "Try again",
   "failed.retrying": "Retrying…",
   "hidden.line": "This question isn’t available.",
@@ -36,6 +44,14 @@ const fr: Catalog<typeof en> = {
   "section.label": "Question en attente de votre réponse",
   "loading.aria": "Chargement de la question…",
   "failed.line": "Impossible de charger cette question.",
+  "failed.signed-out":
+    "Vous êtes déconnecté : impossible de charger cette question. Reconnectez-vous, puis réessayez.",
+  "failed.busy":
+    "Trop de chargements en même temps : impossible de charger cette question.",
+  "failed.unreachable":
+    "Votre pod ne répond pas : impossible de charger cette question. Vérifiez votre connexion, puis réessayez.",
+  "failed.blocked":
+    "Cette page n’est pas prévue pour lire les questions : impossible de charger celle-ci.",
   "failed.retry": "Réessayer",
   "failed.retrying": "Nouvelle tentative…",
   "hidden.line": "Cette question n’est pas disponible.",

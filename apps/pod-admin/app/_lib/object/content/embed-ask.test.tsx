@@ -479,6 +479,17 @@ describe("every other state says what it is", () => {
     expect(text(html)).toContain(PROSE);
   });
 
+  it("a failed read that knows why says it, still with Try again", () => {
+    const { html } = draw({
+      state: "failed",
+      why: "unreachable",
+      retry: () => {},
+      retrying: false,
+    });
+    expect(text(html)).toContain("Your pod didn’t answer");
+    expect(html).toContain(">Try again<");
+  });
+
   it("a failed read being retried says 'Retrying…' instead of offering the button again", () => {
     const { html } = draw({ state: "failed", retry: () => {}, retrying: true });
     expect(text(html)).toContain("Retrying…");

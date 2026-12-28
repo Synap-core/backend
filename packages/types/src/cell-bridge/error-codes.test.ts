@@ -12,6 +12,9 @@
  *  - a FORBIDDEN carrying `reasonCode: FRAME_READ_UNDECLARED` arrives as
  *    FRAME_READ_UNDECLARED and the card FAILS, loudly (rules out "a missing
  *    declaration hides as not yours");
+ *  - signed out, too many at once and a pod that never answered are typed
+ *    (contract 64) and the card FAILS saying which (rules out one sentence
+ *    for every failure, and rules out hiding them);
  *  - a failure the door did not type (a 500, a plain Error) carries NO code
  *    (rules out a guessed code);
  *  - a write's typed denial keeps its code; an approved answer never
@@ -52,6 +55,13 @@ function serverError(message: string, code: string, reasonCode?: string) {
   });
 }
 
+/** tRPC's own client error when `fetch` itself failed: a cause, no `data`. */
+const offline = () =>
+  Object.assign(new Error("Failed to fetch"), {
+    name: "TRPCClientError",
+    cause: new TypeError("Failed to fetch"),
+  });
+
 describe("cellBridgeErrorCode: the code a refusal carries, or none", () => {
   it("reads a client error and a server error alike", () => {
     expect(cellBridgeErrorCode(clientError("x", { code: "NOT_FOUND" }))).toBe(
@@ -81,11 +91,30 @@ describe("cellBridgeErrorCode: the code a refusal carries, or none", () => {
     ).toBe(FRAME_READ_UNDECLARED);
   });
 
+  it("a failure a person can act on is typed: signed out, too many, no pod answered", () => {
+    for (const code of ["UNAUTHORIZED", "TOO_MANY_REQUESTS"] as const) {
+      expect(cellBridgeErrorCode(clientError("x", { code }))).toBe(code);
+      expect(cellBridgeErrorCode(serverError("x", code))).toBe(code);
+    }
+    expect(cellBridgeErrorCode(offline())).toBe("UNREACHABLE");
+    // Wrapped, but not the network's (a cancelled call): nothing is guessed.
+    const cancelled = Object.assign(new Error("aborted"), {
+      name: "TRPCClientError",
+      cause: Object.assign(new Error("aborted"), { name: "AbortError" }),
+    });
+    expect(cellBridgeErrorCode(cancelled)).toBeUndefined();
+    // The pod answered this one (a 500): it is not unreachable.
+    const answered = Object.assign(new Error("boom"), {
+      name: "TRPCClientError",
+      data: { code: "INTERNAL_SERVER_ERROR" },
+    });
+    expect(cellBridgeErrorCode(answered)).toBeUndefined();
+  });
+
   it("any other failure carries none", () => {
     for (const err of [
       new Error("connection refused"),
       clientError("boom", { code: "INTERNAL_SERVER_ERROR" }),
-      clientError("signed out", { code: "UNAUTHORIZED" }),
       clientError("x", { code: "CONFLICT" }),
       "a string",
       null,
@@ -230,7 +259,7 @@ const cardOf = (err: { data?: { code?: unknown } } | null) =>
     error: err as { data?: { code?: string | null } },
     data: undefined,
   }).state;
-const askCardOf = (err: { data?: { code?: unknown } } | null) =>
+const askReadOf = (err: { data?: { code?: unknown } } | null) =>
   askEmbedRead(
     {
       isLoading: false,
@@ -238,7 +267,14 @@ const askCardOf = (err: { data?: { code?: unknown } } | null) =>
       data: undefined,
     },
     { sessionId: "s1", slot: "budget" }
-  ).state;
+  );
+const askCardOf = (err: { data?: { code?: unknown } } | null) =>
+  askReadOf(err).state;
+/** Why the ask card says it failed. */
+const askWhyOf = (err: { data?: { code?: unknown } } | null) => {
+  const read = askReadOf(err);
+  return read.state === "failed" ? read.why : undefined;
+};
 
 describe("the code survives the bridge, host to card", () => {
   it("a NOT_FOUND read: the module host posts its code, both SDKs put it on the Error, the cards hide", async () => {
@@ -278,6 +314,27 @@ describe("the code survives the bridge, host to card", () => {
     for (const err of await frameSdksSettle(query!))
       expect(cardOf(err)).toBe("failed");
   });
+
+  it.each([
+    ["signed out", clientError("x", { code: "UNAUTHORIZED" }), "signed-out"],
+    ["too many", clientError("x", { code: "TOO_MANY_REQUESTS" }), "busy"],
+    ["no pod answered", offline(), "unreachable"],
+  ])(
+    "%s: the card fails and says why, from the host's own message",
+    async (_name, thrown, why) => {
+      const [query] = await moduleHostAnswers(thrown);
+      const errors = [
+        await pageSdkSettles(query!),
+        ...(await frameSdksSettle(query!)),
+      ];
+      expect(errors.length).toBeGreaterThanOrEqual(2);
+      for (const err of errors) {
+        expect(askCardOf(err)).toBe("failed");
+        expect(askWhyOf(err)).toBe(why);
+        expect(cardOf(err)).toBe("failed");
+      }
+    }
+  );
 
   it("a failure the door did not type carries no code: failed, with its words", async () => {
     const [query] = await moduleHostAnswers(new Error("connection refused"));

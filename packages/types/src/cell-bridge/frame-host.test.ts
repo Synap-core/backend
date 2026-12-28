@@ -425,6 +425,7 @@ describe("reads", () => {
         type: "synap:query:result",
         id: `q${CELL_BRIDGE_MAX_IN_FLIGHT}`,
         error: "Too many requests at once. Wait for the others to finish.",
+        code: "TOO_MANY_REQUESTS",
       },
     ]);
     pending.forEach((done) => done());
@@ -482,6 +483,7 @@ describe("reads", () => {
           type: "synap:query:result",
           id: "one-too-many",
           error: "Too many requests at once. Wait for the others to finish.",
+          code: "TOO_MANY_REQUESTS",
         },
       ]);
       slow.waiting.forEach((w) => w.resolve({ ok: true }));

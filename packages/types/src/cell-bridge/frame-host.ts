@@ -76,7 +76,11 @@ import {
   type CellBridgeEventLike,
   type CellBridgeTarget,
 } from "./host.js";
-import { cellBridgeErrorCode, isCellBridgeErrorCode } from "./error-codes.js";
+import {
+  cellBridgeErrorCode,
+  isCellBridgeErrorCode,
+  type CellBridgeErrorCode,
+} from "./error-codes.js";
 import { cellBridgeUnknownOp, type CellBridgeHostMessage } from "./protocol.js";
 import { acceptFrameHello, frameReplyTo } from "./frame-channel.js";
 import { frameExternalLink, type FrameExternalLink } from "./frame-links.js";
@@ -376,8 +380,13 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         post(await cellBridgeContextAnswer(msg.id, options.context));
         return;
       case "synap:query": {
-        const fail = (error: string) =>
-          post({ type: "synap:query:result", id: msg.id, error });
+        const fail = (error: string, code?: CellBridgeErrorCode) =>
+          post({
+            type: "synap:query:result",
+            id: msg.id,
+            error,
+            ...(code ? { code } : {}),
+          });
         if (!isCellBridgeReadOp(msg.operation)) {
           fail(cellBridgeUnknownOp(msg.operation));
           return;
@@ -404,7 +413,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         // A copy of a read that is running: the read in flight answers it.
         if (running.has(key)) return;
         if (inFlight >= CELL_BRIDGE_MAX_IN_FLIGHT) {
-          fail(BUSY);
+          fail(BUSY, "TOO_MANY_REQUESTS");
           return;
         }
         inFlight += 1;
@@ -431,12 +440,13 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         return;
       }
       case "synap:mutate": {
-        const deny = (error: string) =>
+        const deny = (error: string, code?: CellBridgeErrorCode) =>
           post({
             type: "synap:mutate:result",
             id: msg.id,
             status: "denied",
             error,
+            ...(code ? { code } : {}),
           });
         // A cell under review writes nothing, whatever it asks.
         if (review) {
@@ -472,7 +482,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
           return;
         }
         if (inFlight >= CELL_BRIDGE_MAX_IN_FLIGHT) {
-          deny(BUSY);
+          deny(BUSY, "TOO_MANY_REQUESTS");
           return;
         }
         const { typeKey, viewId } = options.identity;
