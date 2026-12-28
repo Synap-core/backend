@@ -9,7 +9,12 @@
  * (`projectWorkspaceSettings`). Throws on a failed read.
  */
 
-import { db, eq, workspaceMembers } from "@synap/database";
+import {
+  db,
+  inArray,
+  membershipHolderIds,
+  workspaceMembers,
+} from "@synap/database";
 import { podVisibleWorkspaceWhere } from "../../utils/user-visible-where.js";
 import { isHiddenAsArchived } from "../../utils/workspace-archived.js";
 
@@ -18,7 +23,8 @@ export async function listReadableWorkspaces(
   opts: { includeArchived?: boolean } = {}
 ) {
   const memberships = await db.query.workspaceMembers.findMany({
-    where: eq(workspaceMembers.userId, userId),
+    // An agent holds no seat: it lists the spaces of the person it acts for.
+    where: inArray(workspaceMembers.userId, membershipHolderIds(userId)),
     with: {
       workspace: true,
     },
