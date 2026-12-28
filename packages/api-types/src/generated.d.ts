@@ -37553,6 +37553,30 @@ export interface SpaceNeedCoverageResult {
 	/** The empty needs, in order. */
 	empty: string[];
 }
+/**
+ * Subset of the pod's `EffectiveProperty` (`@synap/database`) — what a
+ * renderer needs to drive schema-aware field widgets. Comes from
+ * `entities.get({ includeProfile })` / `profiles.get`.
+ */
+export interface EffectivePropertyDef {
+	id: string;
+	slug: string;
+	valueType: string;
+	constraints?: Record<string, unknown> | null;
+	uiHints?: Record<string, unknown> | null;
+	targetProfileId?: string | null;
+	required?: boolean;
+	defaultValue?: unknown;
+	displayOrder?: number;
+	/**
+	 * This property IS the profile's declared lifecycle (work model L1; the
+	 * pod's `EffectiveProperty.isLifecycle`). Absent = not declared here (an
+	 * older pod omits it) — never guessed.
+	 */
+	isLifecycle?: boolean;
+}
+/** A field's definition, as the shared planner and classifier read it. */
+export type MemberFieldDef = Pick<EffectivePropertyDef, "constraints" | "displayOrder" | "id" | "slug" | "uiHints" | "valueType">;
 export interface MemberRow {
 	relationId: string;
 	entityId: string;
@@ -37561,6 +37585,11 @@ export interface MemberRow {
 	kind: string;
 	/** Its place in the parent (0-based), null for a link nobody ordered. */
 	position: number | null;
+	/** The first of its kind's own fields that hold a value, in order (`fieldDefs`). */
+	fields: Array<{
+		slug: string;
+		value: unknown;
+	}>;
 }
 export interface MembersRead {
 	/** The link types this parent carries members under. */
@@ -37568,6 +37597,12 @@ export interface MembersRead {
 	members: MemberRow[];
 	/** Rows in all pages (a record at two positions counts twice). */
 	total: number;
+	/** What the service last said the parent holds; null when it never said. */
+	announced: number | null;
+	/** The members are still being read, or were never read yet. */
+	filling: boolean;
+	/** Kind → the definitions of the fields its rows carry. */
+	fieldDefs: Record<string, MemberFieldDef[]>;
 }
 /**
  * Shared shape and pure helpers for the entity-data half of the object graph.
@@ -40655,6 +40690,22 @@ declare const intakeRuleSchema: z.ZodObject<{
 	}, z.core.$strict>>;
 }, z.core.$strict>;
 export type IntakeRule = z.infer<typeof intakeRuleSchema>;
+/** Where a kind's members stand, as every status read shows it. */
+export interface MembersSummary {
+	/** Parents whose members are all read, of the parents known. */
+	parents: {
+		done: number;
+		known: number;
+	};
+	/** Member places read so far. */
+	read: number;
+	/** What the service says all the parents hold; null until it said so for each. */
+	announced: number | null;
+	/** Members are still missing (or none was ever read). */
+	filling: boolean;
+	/** Parents whose last read failed: they are tried again. */
+	failed: number;
+}
 /** Entities per profile slug — what a run FOUND, not what it read. */
 export type SyncProfileCounts = Record<string, {
 	created: number;
@@ -41128,6 +41179,14 @@ export interface SourceFeedKindSummary {
 		retryAt?: string;
 		setupUrl?: string;
 	} | null;
+	/**
+	 * The records inside this kind's records (its members): how far bringing
+	 * them in is, and why it stopped. Null: the kind read none.
+	 */
+	members: (MembersSummary & {
+		error: string | null;
+		failure: SourceFeedKindSummary["failure"];
+	}) | null;
 	/** The decision on the import this kind last waited on, once decided. */
 	lastImport?: {
 		decision: ImportDecision;
@@ -57332,6 +57391,23 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				lastRunAt?: string | undefined;
 				lastSyncedAt: Date | null;
+				members?: {
+					announced: number | null;
+					error?: string | undefined;
+					failed: number;
+					failure?: {
+						errorClass: "auth" | "conflict" | "do_not_contact" | "kind_missing" | "missing_field" | "no_connection" | "not_connected" | "permission" | "provider" | "provider_setup" | "rate_limited" | "space_choice" | "target_missing" | "transient" | "unknown" | "validation";
+						remedy?: "choose_space" | "our_bug" | "permission" | "provider_setup" | "rate_limit" | "reconnect" | "temporary" | undefined;
+						retryAt?: string | undefined;
+					} | undefined;
+					filling: boolean;
+					kind: string;
+					parents: {
+						done: number;
+						known: number;
+					};
+					read: number;
+				} | undefined;
 				mode?: "live" | undefined;
 				openableProfileSlugs: string[];
 				paused?: boolean | undefined;
@@ -78669,7 +78745,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				entityId: string;
 				limit?: number | undefined;
 				offset?: number | undefined;
-				type?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;

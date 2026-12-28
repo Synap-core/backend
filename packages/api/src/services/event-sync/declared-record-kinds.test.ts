@@ -23,7 +23,7 @@ import {
   digestOf,
   parseDigests,
   recordKindLookup,
-  recordKindsOfTool,
+  declaredRecordKeys,
   serializeDigests,
   syncKindsFor,
 } from "./declared-record-kinds.js";
@@ -928,14 +928,17 @@ describe("who brings which kind is read from the keys", () => {
         },
       },
     };
-    expect(recordKindsOfTool(meta)).toEqual(["playlist", "track"]);
-    expect(recordKindsOfTool({})).toEqual([]);
-    expect(recordKindsOfTool(null)).toEqual([]);
+    expect(declaredRecordKeys(meta)).toEqual([
+      "record.playlist",
+      "record.track",
+    ]);
+    expect(declaredRecordKeys({})).toEqual([]);
+    expect(declaredRecordKeys(null)).toEqual([]);
   });
 
   it("a key that names no safe kind is not a declared record", () => {
     expect(
-      recordKindsOfTool({ sync: { kinds: { "record.": {}, "record.A": {} } } })
+      declaredRecordKeys({ sync: { kinds: { "record.": {}, "record.A": {} } } })
     ).toEqual([]);
   });
 });
