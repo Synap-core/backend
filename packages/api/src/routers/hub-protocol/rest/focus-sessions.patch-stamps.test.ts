@@ -43,11 +43,15 @@ vi.mock("../../../utils/permission-check.js", async (orig) => ({
 
 const { registerFocusSessionsRoutes } = await import("./focus-sessions.js");
 
+/** Set = the request is an agent's. */
+let agent: string | undefined;
+
 function app(): HubHono {
   const a: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   a.use("/*", async (c, next) => {
     c.set("userId", USER_ID);
     c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+    if (agent) c.set("agentUserId", agent);
     await next();
   });
   registerFocusSessionsRoutes(a);
@@ -83,7 +87,33 @@ describe("Hub PATCH — a slot list is filed without stale stamps", () => {
         expectedOutputs: [OWED],
       } as never);
   });
-  afterEach(() => findFirstSpy.mockRestore());
+  afterEach(() => {
+    agent = undefined;
+    findFirstSpy.mockRestore();
+  });
+
+  const YES_NO = {
+    kind: "decision",
+    label: "May I read the health page?",
+    owner: "human",
+    blockedReason: "permission",
+    ask: { mode: "confirm", prompt: "May I?" },
+  };
+
+  it("an AGENT's yes/no permission question with no request is refused before the gate", async () => {
+    agent = OWED.askedBy;
+    const res = await patch({ expectedOutputs: [OWED, YES_NO] });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(
+      /blockerKey/
+    );
+    expect(h.gated).toEqual([]);
+  });
+
+  it("CONTROL: the person's own list is never refused for it", async () => {
+    await patch({ expectedOutputs: [OWED, YES_NO] });
+    expect(h.gated).toHaveLength(1);
+  });
 
   it("an outcome-only PATCH files the copied stored slot WITHOUT its stamps", async () => {
     await patch({

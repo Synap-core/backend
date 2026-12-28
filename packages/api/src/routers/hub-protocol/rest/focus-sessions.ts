@@ -249,6 +249,7 @@ import {
   postOwnCriteriaChangeNotice,
 } from "../../../services/focus-sessions/update-session.js";
 import { fileAskList } from "../../../services/focus-sessions/file-ask-list.js";
+import { barePermissionAskRefusal } from "../../../services/focus-sessions/bare-permission-ask.js";
 import {
   readSessionUndoSnapshot,
   stampSessionUpdate,
@@ -3010,6 +3011,25 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         patch.agentUserId !== undefined
           ? resolvedAgentUserId
           : await resolveCaptureActorUserId(c, resolvedAgentUserId);
+      // A PERMISSION QUESTION WITH NO REQUEST is refused to the agent that
+      // wrote it (`bare-permission-ask.ts`), before the membrane.
+      let permissionRequestId: string | undefined;
+      if (agentUserId && patch.expectedOutputs !== undefined) {
+        const stored = Array.isArray(existing.expectedOutputs)
+          ? (existing.expectedOutputs as ExpectedOutput[])
+          : [];
+        const permissionAsk = await barePermissionAskRefusal({
+          sessionId: id,
+          before: stored,
+          after: mergeExpectedOutputs(stored, patch.expectedOutputs, {
+            keepUnlisted: true,
+          }),
+        });
+        if (permissionAsk.refusal) {
+          return c.json({ error: permissionAsk.refusal }, 400);
+        }
+        permissionRequestId = permissionAsk.requestId;
+      }
       const goalCriteriaOfAdoption = async (
         pending: boolean
       ): Promise<{ goalCriteria?: string }> => {
@@ -3536,7 +3556,18 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           mergeExpectedOutputs(stored, patch.expectedOutputs, {
             keepUnlisted: !!agentUserId,
           }),
-          { door: "hub_patch", provenance: { askedBy: agentUserId ?? null } }
+          {
+            door: "hub_patch",
+            provenance: { askedBy: agentUserId ?? null },
+            ...(permissionRequestId
+              ? {
+                  context: {
+                    now: new Date(),
+                    openAccessRequestId: permissionRequestId,
+                  },
+                }
+              : {}),
+          }
         );
       }
       // Shallow-merge, exactly like the `metadata` bag below — `verificationReport`

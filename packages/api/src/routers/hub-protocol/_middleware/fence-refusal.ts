@@ -19,10 +19,16 @@
  * leaves the refusal naming what is missing, never a 500.
  */
 import type { KeyGrant } from "@synap/database";
+import { INTENT_SLUG_RE } from "@synap/database/schema";
+import { isUuid } from "@synap-core/types/property-render";
 import {
+  fencedRawVerbPermission,
   fenceRefusalCode,
+  GRANT_DOOR_UNSUPPORTED,
+  intentRunPermission,
   restDoorRefusal,
 } from "../../../access/grant-door-fence.js";
+import { PERF_READ_PERMISSION } from "@synap-core/types/grants";
 import { noteAccessRefusal } from "../../../services/access-requests/refusals.js";
 import {
   filedRequestSentence,
@@ -37,14 +43,67 @@ export interface FenceRefusalBody {
   readonly request?: RefusalRequest;
 }
 
+/** `POST /capabilities/execute`: the one refused door a delegated turn files for. */
+export const isCapabilityRun = (method: string, path: string): boolean =>
+  method.toUpperCase() === "POST" && /^\/capabilities\/execute\/?$/.test(path);
+
+/** What a refused run asked for, read off its body. */
+export interface RefusedRun {
+  readonly body: unknown;
+  /** `X-Session-Id` as sent; ownership is checked where the refusal is recorded. */
+  readonly sessionHeader?: string;
+  /** The person the key acts for. */
+  readonly userId: string;
+}
+
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+/**
+ * What a refused run needs: the NAMED verb's permission, or the intent's run.
+ * The door's own `capability.run` opens no raw verb for a limited key, so a
+ * verb outside the short list has no permission to ask for.
+ */
+function runNeed(body: unknown): { verbId: string; permission: string } | null {
+  if (typeof body !== "object" || body === null) return null;
+  const b = body as Record<string, unknown>;
+  const verbId = str(b.verbId);
+  if (verbId && !("actionId" in b || "skillId" in b || "toolId" in b)) {
+    const permission = fencedRawVerbPermission(verbId);
+    if (permission) return { verbId, permission };
+  }
+  const intent = str(b.intent);
+  return intent && INTENT_SLUG_RE.test(intent)
+    ? { verbId: intent, permission: intentRunPermission(intent) }
+    : null;
+}
+
 export async function keyFenceRefusal(args: {
   method: string;
   /** The path relative to /api/hub. */
   path: string;
   grant: KeyGrant;
-  /** The refused key (`api_keys.id`). */
-  keyId: string;
+  /** The refused key (`api_keys.id`); absent = the turn's bounding key. */
+  keyId?: string;
+  /** Set on a refused `POST /capabilities/execute`. */
+  run?: RefusedRun;
 }): Promise<FenceRefusalBody> {
+  const { run } = args;
+  const bodySession = str(
+    (run?.body as { sessionId?: unknown } | null | undefined)?.sessionId
+  );
+  const named = run?.sessionHeader?.trim() || bodySession;
+  const file = (permissions: readonly string[]) =>
+    noteAccessRefusal({
+      keyId: args.keyId,
+      permissions,
+      door: run
+        ? `${args.method.toUpperCase()} ${args.path} ${runNeed(run.body)?.verbId ?? ""}`.trim()
+        : `${args.method.toUpperCase()} ${args.path}`,
+      app: !!args.grant.clientId,
+      sessionId: named && isUuid(named) ? named : null,
+    });
+  if (run) return runRefusal(args.grant, run, file);
+
   const refusal = restDoorRefusal(args.method, args.path, args.grant);
   const base: FenceRefusalBody = {
     error: refusal.error,
@@ -52,18 +111,59 @@ export async function keyFenceRefusal(args: {
     ...(refusal.missing ? { missing: refusal.missing } : {}),
   };
   if (!refusal.missing || refusal.missing.length === 0) return base;
-  try {
-    const requestId = await noteAccessRefusal({
-      keyId: args.keyId,
-      permissions: refusal.missing,
-      door: `${args.method.toUpperCase()} ${args.path}`,
-      app: !!args.grant.clientId,
+  return withRequest(base, () => file(refusal.missing!));
+}
+
+async function runRefusal(
+  grant: KeyGrant,
+  run: RefusedRun,
+  file: (permissions: readonly string[]) => Promise<string | null>
+): Promise<FenceRefusalBody> {
+  const need = runNeed(run.body);
+  const unsupported: FenceRefusalBody = {
+    error: GRANT_DOOR_UNSUPPORTED,
+    code: fenceRefusalCode(null),
+  };
+  if (!need) return unsupported;
+  if (need.permission === PERF_READ_PERMISSION) {
+    // The read's own rule: asked only when granting it would open the report.
+    const { perfReadRefusal } =
+      await import("../../../services/perf/perf-report.js");
+    const refusal = await perfReadRefusal(run.userId, {
+      grant,
+      fileRequest: (p) => file([p]),
     });
+    if (!refusal?.permission)
+      return refusal ? { ...unsupported, error: refusal.message } : unsupported;
+    return {
+      error: refusal.message,
+      code: fenceRefusalCode([refusal.permission]),
+      missing: [refusal.permission],
+      ...(refusal.request ? { request: refusal.request } : {}),
+    };
+  }
+  return withRequest(
+    {
+      error: `This access does not let it run ${need.verbId}: it needs '${need.permission}'. Nothing was run: this is a refusal, not an empty answer.`,
+      code: fenceRefusalCode([need.permission]),
+      missing: [need.permission],
+    },
+    () => file([need.permission])
+  );
+}
+
+/** Best-effort: a filing that fails leaves the refusal naming what is missing. */
+async function withRequest(
+  base: FenceRefusalBody,
+  file: () => Promise<string | null>
+): Promise<FenceRefusalBody> {
+  try {
+    const requestId = await file();
     if (!requestId) return base;
     const request = refusalRequestOf(requestId);
     return {
       ...base,
-      error: `${refusal.error} ${filedRequestSentence(request)}`,
+      error: `${base.error} ${filedRequestSentence(request)}`,
       request,
     };
   } catch {
