@@ -187,7 +187,8 @@ export function planBoardRestore(
     const restorable =
       before.id === id &&
       (before.typeName === "binding" ||
-        (before.typeName === "shape" && isPendingPlacement(before)));
+        (before.typeName === "shape" &&
+          isPendingPlacement(before as { meta?: unknown })));
     const untouched =
       after === null
         ? current[id] === undefined
