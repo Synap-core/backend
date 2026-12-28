@@ -344,11 +344,31 @@ export async function fetchDeclaredPage(
   };
 }
 
-async function fetchListPage(
+/**
+ * One page of a mapping's list. `parentId` (a live read of one record's
+ * items): the mapping then carries the items' read, and `{id}` is the parent.
+ * A live mapping's verbs run as the live read (`liveRead`), the only run they
+ * allow (`live-verbs.ts`).
+ */
+export async function fetchListPage(
   ctx: SyncKindContext,
   req: SyncFetchRequest,
-  mapping: SyncKindMapping
+  mapping: SyncKindMapping,
+  parentId?: string
 ): Promise<SyncFetchPage> {
+  return (await fetchListPageWithResult(ctx, req, mapping, parentId)).page;
+}
+
+/**
+ * `fetchListPage`, and the verb's whole answer beside it: a reader that needs
+ * a field of the answer other than the collection (a list's announced total).
+ */
+export async function fetchListPageWithResult(
+  ctx: SyncKindContext,
+  req: SyncFetchRequest,
+  mapping: SyncKindMapping,
+  parentId?: string
+): Promise<{ page: SyncFetchPage; result: Record<string, unknown> }> {
   const read = mapping.read;
   const bySource = readUsesSources(read);
   // Unconfigured sources = one pass with NO source param (the provider default).
@@ -367,11 +387,12 @@ async function fetchListPage(
     source: sources[cursor.calendar] ?? null,
     ...(offset !== null ? { offset } : {}),
   });
-  const result = await readVerbPage(
-    ctx,
-    read.verb,
-    mappingParams(mapping, req, vars)
-  );
+  if (parentId !== undefined) vars.id = parentId;
+  const params = mappingParams(mapping, req, vars);
+  const result =
+    mapping.form === "declared" && mapping.mode === "live"
+      ? await readVerbPage(ctx, read.verb, params, { liveRead: true })
+      : await readVerbPage(ctx, read.verb, params);
   const items = readCollection(result, read.collection, read.verb);
   const rawNext = result[read.nextPageToken];
   const more = typeof rawNext === "string" && rawNext.length > 0;
@@ -387,7 +408,7 @@ async function fetchListPage(
         ? rawNext
         : null;
 
-  if (!bySource) return { items, nextPageToken: next };
+  if (!bySource) return { page: { items, nextPageToken: next }, result };
   // The cursor names the source as well as its page, byte-compatible with the
   // tokens checkpointed before mappings were declared.
   let nextPageToken: string | null = null;
@@ -399,7 +420,7 @@ async function fetchListPage(
       token: null,
     });
   }
-  return { items, nextPageToken };
+  return { page: { items, nextPageToken }, result };
 }
 
 // ── Write ───────────────────────────────────────────────────────────────────────

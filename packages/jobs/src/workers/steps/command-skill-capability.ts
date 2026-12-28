@@ -138,6 +138,8 @@ export async function executeSkillNode(
       sessionId: string;
       agentUserId: string | null;
       authorAgentUserId?: string | null;
+      /** The automation is stamped to ask first: a write verb proposes even for its owner (`automationAsksFirst`). */
+      asksFirst?: boolean;
     } | null;
   }
 ): Promise<unknown> {
@@ -325,6 +327,8 @@ export async function executeCapabilityNode(
       sessionId: string;
       agentUserId: string | null;
       authorAgentUserId?: string | null;
+      /** The automation is stamped to ask first: a write verb proposes even for its owner (`automationAsksFirst`). */
+      asksFirst?: boolean;
     } | null;
   }
 ): Promise<unknown> {
@@ -425,6 +429,8 @@ async function runVerbOnRouter(
       sessionId: string;
       agentUserId: string | null;
       authorAgentUserId?: string | null;
+      /** The automation is stamped to ask first: a write verb proposes even for its owner (`automationAsksFirst`). */
+      asksFirst?: boolean;
     } | null;
   }
 ): Promise<unknown> {

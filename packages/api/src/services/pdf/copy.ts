@@ -59,7 +59,7 @@ export const PDF_COPY_EN = {
   "pdf.refusal.document_not_readable":
     "The document {documentId} was not found, or it is not one you can read, so nothing was sent.",
   "pdf.refusal.not_a_text_document":
-    "“{document}” is a {type} document, not text: pdf.from_document prints Markdown or plain text. A stored file goes through pdf.to_pdf with its file id.",
+    "“{document}” is a {type} document, not text: pdf.from_document prints Markdown, plain text or a web page. A stored file goes through pdf.to_pdf with its file id.",
   "pdf.refusal.home_read_only":
     "You can read the source but can’t add to the space the result would be kept in, so nothing was sent to the PDF engine. Someone who can edit that space can run it.",
   "pdf.refusal.not_kept":

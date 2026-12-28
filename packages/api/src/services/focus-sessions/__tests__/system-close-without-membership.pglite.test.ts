@@ -52,11 +52,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
   dispatchOwed: async () => 0,
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,

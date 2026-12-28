@@ -57,6 +57,9 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import { createCapabilityFromDefinition } from "./create-from-definition.js";
+import { fetchCPCapabilityTemplate } from "./cp-template-client.js";
+import { CATALOG_SOURCE_KEY } from "./container-address.js";
+import { packNeedsSetup } from "./pack-needs-setup.js";
 import { isSetupRequiredLike } from "../proposals/setup-required-error.js";
 
 const UID = "22222222-2222-2222-2222-222222222222";
@@ -314,5 +317,80 @@ describe("a required provider connection must be live", () => {
   it("a vault-only template never reaches the provider check at all", async () => {
     await thrownBy(() => apply(VAULT_DEF, {}));
     expect(m.loadConnState).not.toHaveBeenCalled();
+  });
+});
+
+describe("a template's preview names what needs the person's own account", () => {
+  const FREE = {
+    ...VAULT_DEF,
+    key: "free",
+    name: "Free",
+    params: [],
+    vault: [],
+  };
+  const GOOGLE = {
+    ...FREE,
+    key: "google",
+    name: "Google Workspace",
+    tools: [{ name: "Calendar", credentialRef: "nango://google" }],
+  };
+  const needs = (...capabilities: unknown[]) =>
+    packNeedsSetup({ definition: { capabilities }, userId: UID });
+
+  it("a key that is missing, an account that is not connected; nothing for one that needs none", async () => {
+    expect(
+      await needs(
+        { definition: VAULT_DEF },
+        { definition: FREE },
+        { definition: GOOGLE }
+      )
+    ).toEqual({ accounts: ["Acme", "Google Workspace"], unread: [] });
+  });
+
+  it("nothing for a template with none", async () => {
+    const none = { accounts: [], unread: [] };
+    expect(await needs({ definition: FREE })).toEqual(none);
+    expect(await needs()).toEqual(none);
+  });
+
+  it("not one whose key is already there, sent with the template, or whose account is connected", async () => {
+    expect(
+      (await needs({ definition: VAULT_DEF, params: { apiKey: "k" } })).accounts
+    ).toEqual([]);
+    m.selectRows = [{ id: "secret-1" }];
+    m.loadConnState.mockResolvedValue({
+      ...EMPTY_CONN,
+      providerConn: new Map([["google", "conn-1"]]),
+    });
+    expect(
+      await needs({ definition: VAULT_DEF }, { definition: GOOGLE })
+    ).toEqual({ accounts: [], unread: [] });
+  });
+
+  // Its key is there too: "nothing is missing" would be the wrong answer.
+  it.each([
+    ["another space", { workspaceId: "ws-2", metadata: null }],
+    [
+      "another catalog",
+      { workspaceId: null, metadata: { [CATALOG_SOURCE_KEY]: "elsewhere" } },
+    ],
+  ])(
+    "one that %s has, so refused here, is not said to be ready",
+    async (_from, row) => {
+      m.selectRows = [row];
+      expect(await needs({ definition: VAULT_DEF })).toEqual({
+        accounts: [],
+        unread: ["Acme"],
+      });
+    }
+  );
+
+  it("read by its name from the catalog; one it does not give is said, never left out", async () => {
+    vi.mocked(fetchCPCapabilityTemplate).mockImplementation(
+      async (key) => (key === "acme" ? VAULT_DEF : null) as never
+    );
+    expect(
+      await needs({ templateKey: "acme" }, { templateKey: "gone" })
+    ).toEqual({ accounts: ["Acme"], unread: ["gone"] });
   });
 });

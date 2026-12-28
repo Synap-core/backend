@@ -5,7 +5,8 @@
  * space, owned by the caller) and its first fetch is queued; one that fails
  * its test, or cannot be followed, leaves nothing behind (config, key,
  * subscription); a refused queue keeps the subscription and says so.
- * `sourceSubscriptions.create` goes through the same subscription door.
+ * `sourceSubscriptions.create` goes through the same subscription door, and an
+ * update never touches what the feed workers keep in `params`.
  *
  * Stubbed: the pod-admin probe, `fetch` (the feed), the queue (`getBoss`).
  */
@@ -19,6 +20,12 @@ import {
   afterEach,
 } from "vitest";
 import { randomUUID } from "node:crypto";
+
+const guardedFeed = vi.hoisted(() => ({
+  fetch: vi.fn(async (..._args: unknown[]): Promise<Response> => {
+    throw new Error("no feed set for this test");
+  }),
+}));
 
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
@@ -66,6 +73,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, db: await h.init(), getDb: async () => h.init() };
 });
+// The feed is read through the pod's guarded fetch (outside addresses only),
+// which this suite stands in for: no network, no local server.
+vi.mock("@synap/shared-utils", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  safePublicFetch: (...args: unknown[]) => guardedFeed.fetch(...args),
+}));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getBoss: () => ({
@@ -130,9 +143,8 @@ const feedInput = (name: string) => ({
 const RSS = `<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
 <item><title>One</title><link>https://x.test/1</link><guid>1</guid></item></channel></rss>`;
 const feedAnswers = (status = 200, body = RSS) =>
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response(body, { status }))
+  guardedFeed.fetch.mockImplementation(
+    async () => new Response(body, { status })
   );
 
 const count = async (table: string) =>
@@ -155,7 +167,7 @@ afterAll(async () => {
 });
 
 afterEach(async () => {
-  vi.unstubAllGlobals();
+  guardedFeed.fetch.mockReset();
   h.sent.length = 0;
   h.queueDown = false;
   h.followDown = false;
@@ -263,5 +275,70 @@ describe("sourceSubscriptions.create shares the one subscription door", () => {
     await expect(
       subs(ADMIN).create({ feedId: randomUUID(), sourceConfigId: cfg.id })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});
+
+/**
+ * NEGATIVE CONTROL: set `params` to the caller's object in `update` and the
+ * first two cases fail; drop `callerParams` and the forged keys land.
+ */
+describe("a caller's params never touch the feed workers' own keys", () => {
+  const subs = sourceSubscriptionsRouter.createCaller(ctxOf(ADMIN));
+  const progress = {
+    seenUrls: ["https://a.test/1"],
+    pendingHighlights: [{ title: "One", url: "https://a.test/1", topics: [] }],
+    failedAttempts: { "https://a.test/2": 2 },
+    givenUpItems: [{ title: "Three", url: "https://a.test/3", reason: "x" }],
+    fetchFailures: { count: 3, at: "2026-12-01T05:00:00Z" },
+  };
+  const forged = { seenUrls: [], fetchFailures: null, givenUpItems: [] };
+
+  async function subscribed(status: string) {
+    const cfg = await caller(ADMIN).create({
+      providerType: "rss-direct",
+      name: "kept",
+      config: { url: "https://kept.example.test/feed.xml" },
+    });
+    const row = await subs.create({
+      feedId: randomUUID(),
+      sourceConfigId: cfg.id,
+      params: { query: "old", scheduleCron: "0 6 * * *", ...forged },
+    });
+    expect(row.params).toEqual({ query: "old", scheduleCron: "0 6 * * *" });
+    await q(
+      `update source_subscriptions set params = params || $2::jsonb, status = $3, error_message = 'why' where id = $1`,
+      [row.id, JSON.stringify(progress), status]
+    );
+    return row.id;
+  }
+
+  it("an update merges the caller's keys and keeps the rest", async () => {
+    const id = await subscribed("active");
+    const row = await subs.update({
+      id,
+      patch: { params: { query: "new", ...forged } },
+    });
+    expect(row).toMatchObject({ status: "active", errorMessage: "why" });
+    expect(row!.params).toEqual({
+      query: "new",
+      scheduleCron: "0 6 * * *",
+      ...progress,
+    });
+  });
+
+  it("switching a stopped source on starts its count afresh, and keeps what it handled", async () => {
+    const { fetchFailures: _f, givenUpItems: _g, ...handled } = progress;
+    const expected = { query: "old", scheduleCron: "0 6 * * *", ...handled };
+
+    const resumed = await subs.resume({ id: await subscribed("error") });
+    expect(resumed).toMatchObject({ status: "active", errorMessage: null });
+    expect(resumed!.params).toEqual(expected);
+
+    const updated = await subs.update({
+      id: await subscribed("error"),
+      patch: { status: "active", params: { query: "new" } },
+    });
+    expect(updated).toMatchObject({ status: "active", errorMessage: null });
+    expect(updated!.params).toEqual({ ...expected, query: "new" });
   });
 });

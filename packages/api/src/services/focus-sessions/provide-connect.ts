@@ -51,6 +51,8 @@ export interface ProvideConnectIntent {
   /** The broker integration key the session was started for. */
   provider: string;
   askFingerprint: string;
+  /** The version of the question the person saw, when the client named it. */
+  askVersion?: number;
   startedAt: string;
 }
 
@@ -185,11 +187,13 @@ export async function recordProvideConnectIntent(p: {
   label: string;
   provider: string;
   askFingerprint: string;
+  askVersion?: number;
 }): Promise<ProvideConnectIntent> {
   const intent: ProvideConnectIntent = {
     label: p.label,
     provider: p.provider,
     askFingerprint: p.askFingerprint,
+    ...(p.askVersion !== undefined ? { askVersion: p.askVersion } : {}),
     startedAt: new Date().toISOString(),
   };
   const key = normalizeExpectedLabel(p.label) ?? p.label;
@@ -282,6 +286,7 @@ export async function answerPendingProvideConnects(p: {
             ref: { kind: "connection", connectionId: p.connectionId },
           },
           askFingerprint: intent.askFingerprint,
+          askVersion: intent.askVersion,
         });
         if (result.status === "answered") {
           answered += 1;

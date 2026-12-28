@@ -5,7 +5,7 @@
  * OWE its fact (`oweEvent`, `delivery: "full"`) in ONE transaction, then
  * deliver it after the commit (`dispatchOwed`); the outbox sweeper delivers
  * what that misses. Before, the row committed first and its fact followed
- * fire-and-forget (`recordDomainMutation`): a crash or a queue outage lost
+ * fire-and-forget: a crash or a queue outage lost
  * the fact, and the automations, webhooks and search index never heard of
  * the write.
  *
@@ -96,6 +96,57 @@ export function owedOfReceipt(receipt: EchoReceipt): {
     agentUserId: receipt.agentUserId ?? null,
     sessionId: receipt.sessionId ?? null,
   };
+}
+
+/**
+ * The change an `entity.update` fact carries, flat, under the catalog's filter
+ * keys: `changedKeys`, `changed.<key>`, `previous.<key>` and the new values.
+ */
+export function changedPropertiesData(
+  before: Record<string, unknown>,
+  changed: Record<string, unknown>
+): Record<string, unknown> {
+  const keys = Object.keys(changed);
+  return {
+    changedKeys: keys,
+    ...Object.fromEntries(keys.map((k) => [`changed.${k}`, true])),
+    ...Object.fromEntries(
+      keys.map((k) => [`previous.${k}`, before[k] ?? null])
+    ),
+    ...changed,
+  };
+}
+
+/** The keys of `patch` whose value differs from what the record holds. */
+export function changedKeysOf(
+  before: Record<string, unknown>,
+  patch: Record<string, unknown>
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(patch).filter(
+      ([k, v]) => (before[k] ?? null) !== (v ?? null)
+    )
+  );
+}
+
+/**
+ * An event repository that appends the echo of `type` under the owed fact's id
+ * and time: for a repository whose write takes no receipt, so its echo is still
+ * the fact's one `events` row.
+ */
+export function echoAs(
+  target: EventRepository,
+  type: string,
+  fact: { id: string; at: Date }
+): EventRepository {
+  return {
+    append: (event: Parameters<EventRepository["append"]>[0]) =>
+      target.append(
+        event.type === type
+          ? { ...event, id: fact.id, timestamp: fact.at }
+          : event
+      ),
+  } as unknown as EventRepository;
 }
 
 /**

@@ -159,7 +159,7 @@ export async function documentDeleteRefusal(
   // not revoked: the pod refuses to unpin a live one (0276), so the delete
   // is refused here with the way out.
   const [share] = await db
-    .select({ id: resourceShares.id })
+    .select({ id: resourceShares.id, audience: resourceShares.audience })
     .from(resourceShares)
     .where(
       and(
@@ -181,6 +181,12 @@ export async function documentDeleteRefusal(
     )
     .limit(1);
   if (share) {
+    if (share.audience === "person") {
+      return {
+        code: "published",
+        message: `${nameOf(doc.title)} is shared with a person by name: stop sharing it first, then delete it. Nothing was deleted.`,
+      };
+    }
     return {
       code: "published",
       message: `${nameOf(doc.title)} is published: unpublish it first, then delete it. Nothing was deleted.`,

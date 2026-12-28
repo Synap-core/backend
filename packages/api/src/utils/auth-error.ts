@@ -55,6 +55,13 @@ export const OUTSIDE_USER_UNAVAILABLE = {
     "Who this request is for could not be checked. Nothing was done. Please try again.",
 } as const;
 
+/** The body of the 400 for an `X-External-User-Id` header with no id in it. */
+export const OUTSIDE_USER_BLANK = {
+  error: "outside_user_blank",
+  message:
+    "The X-External-User-Id header is empty. Nothing was done. Send the user's id, or leave the header out.",
+} as const;
+
 /** Default human-readable copy for each reason. Operators see this directly. */
 const DEFAULT_MESSAGES: Record<AuthErrorReason, string> = {
   no_auth:

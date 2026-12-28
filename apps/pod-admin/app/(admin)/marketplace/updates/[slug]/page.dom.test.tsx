@@ -168,6 +168,27 @@ const ticked = () =>
     .filter((l) => l.querySelector("input")!.checked)
     .map((l) => l.textContent);
 
+it("one space stopped and another waits for a key: both are said", async () => {
+  h.plan = {
+    ...plan([]),
+    unfinished: "Its last update stopped half way.",
+    waitsForSetup: ["Google"],
+  };
+  await draw();
+  expect(box.textContent).toContain("Its last update stopped half way.");
+  expect(box.textContent).toContain("Waits for: Google.");
+});
+
+it("a space that waits for a key says which, and is finished from here", async () => {
+  h.plan = { ...plan([]), waitsForSetup: ["Apify API token", "Google"] };
+  await draw();
+  expect(box.textContent).toContain(
+    "Waits for: Apify API token, Google. Once they are there, update here to finish."
+  );
+  await press(/^Update/);
+  expect(h.sent).toMatchObject([{ slug: "crm", expectedVersion: "h-2" }]);
+});
+
 describe.each([
   ["the whole space's page", undefined],
   ["its owner's page", "w"],

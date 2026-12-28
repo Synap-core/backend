@@ -170,7 +170,7 @@ export function FilterChip<K extends string>(props: FilterChipProps<K>) {
             radius="md"
             disableRipple
             aria-label={`${label}: ${spoken}`}
-            className="h-8 min-w-0 gap-1.5 bg-transparent px-2.5 text-[12.5px] font-medium tracking-tight data-[hover=true]:bg-transparent"
+            className="h-8 min-w-0 gap-1.5 bg-transparent px-2.5 type-meta font-medium tracking-tight data-[hover=true]:bg-transparent"
             endContent={
               <ChevronDown
                 className="h-3.5 w-3.5 text-foreground/55"
@@ -185,7 +185,7 @@ export function FilterChip<K extends string>(props: FilterChipProps<K>) {
               {face.text}
             </span>
             {face.count !== null && (
-              <span className="tabular text-[11px] text-foreground/65">
+              <span className="tabular type-label text-foreground/65">
                 {face.count}
               </span>
             )}
@@ -219,7 +219,7 @@ export function FilterChip<K extends string>(props: FilterChipProps<K>) {
                 startContent={<OptionMark {...item} />}
                 endContent={
                   item.count === null ? null : (
-                    <span className="tabular text-[11px] text-foreground/55">
+                    <span className="tabular type-label text-foreground/55">
                       {item.count}
                     </span>
                   )

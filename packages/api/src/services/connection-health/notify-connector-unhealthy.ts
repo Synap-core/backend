@@ -19,13 +19,19 @@ import {
   drizzleSql,
   ensureExternalChannel,
   insertChannelMessage,
-  eventRepository,
 } from "@synap/database";
-import { randomUUID } from "crypto";
+import {
+  dispatchOwed,
+  oweEvent,
+  type OwedEvent,
+  type OweExecutor,
+} from "@synap/events";
 import { recordChannelOrigin } from "../channels/channel-origin.js";
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import {
+  CONNECTOR_AUTH_EXPIRE_EVENT,
+  INTELLIGENCE_DEGRADE_EVENT,
   NOTIFICATION_EVENT_TYPE_MAP,
   NOTIFICATION_EVENT_SOURCE,
 } from "../../notifications/notification-event-map.js";
@@ -192,8 +198,15 @@ interface NotifyConnectorOpts {
  *
  * A failed claim (DB error) emits nothing: a nudge that cannot record itself
  * would repeat every tick, which is the storm this exists to stop.
+ *
+ * The occurrence's typed fact is owed with the claim, so the two commit
+ * together: a repeated probe inside the window owes nothing. `null` = not
+ * claimed; `owed: null` = claimed, and this notice maps to no typed fact.
  */
-async function claimNudgeWindow(opts: NotifyConnectorOpts): Promise<boolean> {
+async function claimNudgeWindow(
+  opts: NotifyConnectorOpts,
+  notificationType: string
+): Promise<{ owed: OwedEvent | null } | null> {
   const now = Date.now();
   const cutoff = now - NUDGE_COOLDOWN_MS;
   // The connector key is a bound array element, never interpolated into SQL.
@@ -213,35 +226,40 @@ async function claimNudgeWindow(opts: NotifyConnectorOpts): Promise<boolean> {
     drizzleSql`COALESCE((${column} #>> ${watermarkPath})::numeric, 0) < ${cutoff}::bigint`;
 
   try {
-    const claimed =
-      (opts.watermarkTable ?? "tools") === "intelligence_services"
-        ? await db
-            .update(intelligenceServices)
-            .set({
-              metadata: watermarkSql(intelligenceServices.metadata),
-              updatedAt: new Date(),
-            })
-            .where(
-              and(
-                eq(intelligenceServices.id, opts.watermarkToolId),
-                outsideCooldown(intelligenceServices.metadata)
+    const claim = await db.transaction(async (tx) => {
+      const claimed =
+        (opts.watermarkTable ?? "tools") === "intelligence_services"
+          ? await tx
+              .update(intelligenceServices)
+              .set({
+                metadata: watermarkSql(intelligenceServices.metadata),
+                updatedAt: new Date(),
+              })
+              .where(
+                and(
+                  eq(intelligenceServices.id, opts.watermarkToolId),
+                  outsideCooldown(intelligenceServices.metadata)
+                )
               )
-            )
-            .returning({ id: intelligenceServices.id })
-        : await db
-            .update(tools)
-            .set({
-              metadata: watermarkSql(tools.metadata),
-              updatedAt: new Date(),
-            })
-            .where(
-              and(
-                eq(tools.id, opts.watermarkToolId),
-                outsideCooldown(tools.metadata)
+              .returning({ id: intelligenceServices.id })
+          : await tx
+              .update(tools)
+              .set({
+                metadata: watermarkSql(tools.metadata),
+                updatedAt: new Date(),
+              })
+              .where(
+                and(
+                  eq(tools.id, opts.watermarkToolId),
+                  outsideCooldown(tools.metadata)
+                )
               )
-            )
-            .returning({ id: tools.id });
-    return claimed.length > 0;
+              .returning({ id: tools.id });
+      if (claimed.length === 0) return null;
+      return { owed: await oweOccurrence(tx, opts, notificationType) };
+    });
+    if (claim?.owed) await dispatchOwed(claim.owed);
+    return claim;
   } catch (err) {
     logger.error(
       {
@@ -251,8 +269,50 @@ async function claimNudgeWindow(opts: NotifyConnectorOpts): Promise<boolean> {
       },
       "connection-health: cooldown claim failed — nudge NOT emitted"
     );
-    return false;
+    return null;
   }
+}
+
+/**
+ * The domain-typed fact of this occurrence, beside the notification: the
+ * generic `notification.created` fact carries no domain type, so nothing that
+ * filters or projects BY event type could recognize it.
+ */
+async function oweOccurrence(
+  tx: OweExecutor,
+  opts: NotifyConnectorOpts,
+  notificationType: string
+): Promise<OwedEvent | null> {
+  const mapped = NOTIFICATION_EVENT_TYPE_MAP[notificationType];
+  const base = {
+    subjectId: opts.watermarkToolId,
+    userId: opts.userId,
+    data: { connectorName: opts.connectorName, ...opts.notificationData },
+    source: NOTIFICATION_EVENT_SOURCE,
+  };
+  const subjectType =
+    (opts.watermarkTable ?? "tools") === "intelligence_services"
+      ? "intelligence_service"
+      : "connector";
+  if (mapped === CONNECTOR_AUTH_EXPIRE_EVENT) {
+    return oweEvent(tx, {
+      ...base,
+      type: CONNECTOR_AUTH_EXPIRE_EVENT,
+      subjectType,
+      action: "auth_expire",
+      delivery: "log",
+    });
+  }
+  if (mapped === INTELLIGENCE_DEGRADE_EVENT) {
+    return oweEvent(tx, {
+      ...base,
+      type: INTELLIGENCE_DEGRADE_EVENT,
+      subjectType,
+      action: "degrade",
+      delivery: "log",
+    });
+  }
+  return null;
 }
 
 /**
@@ -265,11 +325,12 @@ export async function notifyConnectorUnhealthy(
   // Dedup: claim the cooldown window first; only the claim's winner emits.
   // Also false when no row has `watermarkToolId`: with nowhere to record the
   // nudge it could not be deduped, so it is not sent.
-  if (!(await claimNudgeWindow(opts))) return false;
-
-  // 1. In-app notification — `connector.auth.expired` by default, or the
-  //    caller's own registry type when the failure is a different thing.
+  // `connector.auth.expired` by default, or the caller's own registry type
+  // when the failure is a different thing.
   const notificationType = opts.notificationType ?? "connector.auth.expired";
+  if (!(await claimNudgeWindow(opts, notificationType))) return false;
+
+  // 1. In-app notification.
   // A connector's key IS its provider — the Connected page's ACCOUNT key
   // (`account:<provider>`). An intelligence service is no account.
   const isAccount = (opts.watermarkTable ?? "tools") === "tools";
@@ -291,34 +352,6 @@ export async function notifyConnectorUnhealthy(
   }).catch((err) =>
     logger.warn({ err }, "connection-health: in-app notification failed")
   );
-
-  // 1b. Domain-typed event alongside the notification — the generic
-  //     `notification.created` wrapper NotificationService.create() always
-  //     appends carries no domain-specific type, so nothing that filters or
-  //     projects BY event type can recognize this occurrence. Gated on the
-  //     SAME cooldown claim above (early-returned before this point), so a
-  //     repeated probe within the 6h window never appends a duplicate.
-  const mappedEventType = NOTIFICATION_EVENT_TYPE_MAP[notificationType];
-  if (mappedEventType) {
-    await eventRepository
-      .append({
-        id: randomUUID(),
-        version: "v1",
-        type: mappedEventType,
-        subjectType:
-          (opts.watermarkTable ?? "tools") === "intelligence_services"
-            ? "intelligence_service"
-            : "connector",
-        subjectId: opts.watermarkToolId,
-        data: { connectorName: opts.connectorName, ...opts.notificationData },
-        userId: opts.userId,
-        source: NOTIFICATION_EVENT_SOURCE,
-        timestamp: new Date(),
-      })
-      .catch((err) =>
-        logger.warn({ err }, "connection-health: event append failed")
-      );
-  }
 
   // 2. Discord team-channel nudge (firewall-safe — branchPurpose 'team' only),
   //    best-effort, only when the caller knows an internal channel to post to.

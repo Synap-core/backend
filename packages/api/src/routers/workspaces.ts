@@ -188,6 +188,13 @@ const coreProcedures = {
         packageSlug: null,
       });
 
+      const { spaceDoublesProject, placeDoubleReply } =
+        await import("../services/projects/place-double.js");
+      const doubles = await spaceDoublesProject(db, {
+        userId: ctx.userId,
+        name: input.name,
+      });
+
       // 1. Permission check (no workspaceId yet → auto-granted for personal)
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
@@ -208,6 +215,7 @@ const coreProcedures = {
           status: "proposed" as const,
           proposalId: perm.proposalId,
           message: "Workspace creation requires approval.",
+          ...placeDoubleReply(doubles),
         };
       }
 
@@ -316,6 +324,7 @@ const coreProcedures = {
         status: "created" as const,
         workspaceId: created.id,
         message: "Workspace created successfully.",
+        ...placeDoubleReply(doubles),
       };
     }),
 

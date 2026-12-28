@@ -425,13 +425,13 @@ describe("per-automation daily AI cap — on the cron path", () => {
     expect(rows.reduce((n, x) => n + Number(x.ai_dispatch_count), 0)).toBe(1);
   });
 
-  it("the cron scheduler enqueues runs to the executor queue this test drives", async () => {
+  it("a schedule enqueues runs to the executor queue this test drives", async () => {
     // The cap lives in the executor; this pins that the cron path reaches it,
     // through the one run-creation door and the one starter (reactions plan
     // R2), which sends to that queue.
     const source = (path: string) =>
       readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
-    expect(source("../automation-cron-scheduler.ts")).toMatch(
+    expect(source("../automation-schedule-waits.ts")).toMatch(
       /\bfireAutomationRun\(/
     );
     expect(source("../../utils/automation-fire.ts")).toMatch(
@@ -479,6 +479,14 @@ describe("a parent run settles from its children's outcomes", () => {
     expect(auto.failure_count).toBe(NEVER_WORKED_FAILURE_LIMIT);
     // The never-worked breaker fired on the CHILD's outcome.
     expect(auto.status).toBe("error");
+    // The move owes the fact its people are told from.
+    const owed = await q<{ type: string; user_id: string }>(
+      "select type, user_id from event_outbox where subject_key = $1",
+      [`automation:${a}`]
+    );
+    expect(owed.rows).toEqual([
+      { type: "automation.turned_off.completed", user_id: OWNER },
+    ]);
   });
 
   it("re-settling is idempotent: a second pass moves no counter", async () => {

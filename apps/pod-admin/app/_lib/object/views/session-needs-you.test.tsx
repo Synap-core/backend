@@ -621,6 +621,7 @@ describe("Needs you — the session's own asks, answered in place", () => {
           sessionId: SESSION_ID,
           expectedLabel: "Ship it on Friday?",
           askFingerprint: askFingerprint(slot.ask as unknown as Ask),
+          askVersion: 1,
           note: "Yes, but only on staging",
         },
       ],

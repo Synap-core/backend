@@ -214,7 +214,7 @@ beforeAll(async () => {
   for (const p of offered) idOf.set(p.name, await insertPlaybook(p));
   // A record of another kind, for a playbook that asks for one besides its own.
   await q(
-    `insert into entities (id, user_id, workspace_id, type, title, properties, created_at) values ($1, $2, $3, 'note', 'Another', '{}'::jsonb, now())`,
+    `insert into entities (id, user_id, workspace_id, type, title, properties, created_at) values ($1, $2, $3, 'another-kind', 'Another', '{}'::jsonb, now())`,
     [OTHER, OWNER, HOME]
   );
 }, 180_000);
@@ -357,6 +357,10 @@ describe("the call offered for a shipped playbook is one the start takes", () =>
         : `(synap_create_entity, profileSlug "${kind}", projectId ${projectId})`
     );
     expect(why).toContain(way);
+    // One from elsewhere goes into the goal's project too, or it never counts.
+    expect(way).toContain(
+      `filed into this project too (synap_file_into_project, projectId ${projectId})`
+    );
 
     // Made first, as it says: the same call is taken.
     const record = randomUUID();
@@ -373,6 +377,10 @@ describe("the call offered for a shipped playbook is one the start takes", () =>
     await q(
       `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, created_at) values ($1, $2, $3, $4, $5, 'belongs_to_project', now())`,
       [randomUUID(), OWNER, HOME, record, projectId]
+    );
+    // Another record is not one: refused, with the same way out.
+    await expect(start(filled(args, p.params ?? [], OTHER))).rejects.toThrow(
+      way.slice("Use ".length)
     );
     // The next reading lists it, with nothing to make any more.
     const again = await nextOf(trackId);

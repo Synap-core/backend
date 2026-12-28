@@ -69,6 +69,7 @@ import {
   PRODUCER_BACKED_TRIGGERS,
 } from "../proposals/automation-health-predicate.js";
 import { loadRunCounts } from "../proposals/automation-health.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 /** Idle this long, a session or a pending proposal is a loose end. */
 export const LOOSE_END_IDLE_DAYS = workClockIn("stuck", "days");
@@ -426,6 +427,7 @@ async function readLeftoverAsks(
 }
 
 async function readOldProposals(
+  userId: string,
   agentUserId: string,
   now: Date
 ): Promise<LooseEnds["proposals"]> {
@@ -450,7 +452,8 @@ async function readOldProposals(
         .from(proposals)
         .where(where)
         .orderBy(asc(proposals.createdAt))
-        .limit(LOOSE_ENDS_ITEMS),
+        .limit(LOOSE_ENDS_ITEMS)
+        .then((found) => leaveUnreadableRequestsUnnamed(found, { userId })),
     ]);
     const items = rows.map((r) => ({
       id: r.id,
@@ -622,7 +625,7 @@ export async function readLooseEnds(p: {
   ] = await Promise.all([
     readIdleSessions(p.userId, p.agentUserId, now),
     readLeftoverAsks(p.userId, p.agentUserId),
-    readOldProposals(p.agentUserId, now),
+    readOldProposals(p.userId, p.agentUserId, now),
     readNeverFiredAutomations(p.agentUserId, now),
     readSessionsReadyToClose({
       userId: p.userId,

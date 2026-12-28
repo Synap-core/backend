@@ -1130,6 +1130,9 @@ const OBJECT_NOUN_ROWS = {
   // `tool` subject (integrations), so a permission row needs the word the
   // detail page uses (`TOOL_KIND_PLURALS`): "Skills".
   agent_skill: "Skill",
+  // The `perf` grant subject (`perf.read`): what the pod measured of its own
+  // load. The request page shows a permission by its noun alone.
+  perf: "Performance report",
   // A reference whose kind the author did not write (`[[<id>|Ana]]`, the
   // `object` marker kind of markdown-core): until the lookup names it, an
   // unlabelled one reads as this noun. It humanized to "Object" before; the
@@ -1195,6 +1198,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   installation: "Installations",
   preference: "Preferences",
   agent_skill: "Skills",
+  perf: "Performance reports",
   object: "Objects",
 };
 
@@ -1226,6 +1230,22 @@ export function resolveObjectNoun(
     translatedWord(`kind.${slug}.one`, catalogLocaleOf(locale)) ??
     englishNoun(slug).one
   );
+}
+
+/**
+ * A name with the word for what it is, set apart so the two never read as one
+ * name: "Goal: Train twice a week", « Objectif : … ». For a row where a space,
+ * a project and a goal can stand in the same place.
+ */
+export function nameWithKind(
+  kind: string,
+  name: string,
+  locale?: Locale
+): string {
+  return sentences(catalogLocaleOf(locale))("vocabulary.nameWithKind", {
+    ...nounParams(resolveNoun(kind, locale)),
+    name,
+  });
 }
 
 /**
@@ -4724,6 +4744,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
     "releases-blocker-not-its-own": "Releasing someone else's wait",
+    "whole-rewrite": "Rewriting most of a document",
     "approved-skill-edit": "Changing a skill or rule you approved",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",

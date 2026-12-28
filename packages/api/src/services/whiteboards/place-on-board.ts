@@ -46,6 +46,7 @@ import {
   automations,
   getActingAgentUserId,
   ownerPrivateVisibleWhere,
+  latestPagePreview,
 } from "@synap/database";
 import { readHtmlPage } from "../document-patch/html-page-check.js";
 import {
@@ -60,6 +61,7 @@ import {
   EMBED_CELL_GRID_SIZE,
   HTML_CELL_KEY,
   URL_CELL_KEY,
+  assertBoardLinks,
   boardPlacementContext,
   buildPlacementRecords,
   planBoardApply,
@@ -105,6 +107,7 @@ import {
   checkBoardSvg,
   readBoardImageFile,
   readableBoardDocuments,
+  readableBoardPagePictures,
   svgDataUrl,
 } from "./board-pieces.js";
 
@@ -353,7 +356,11 @@ export async function materializeBoardResources(
       r.kind !== "cellInstance" &&
       r.kind !== "image" &&
       r.kind !== "document" &&
-      r.kind !== "board"
+      r.kind !== "board" &&
+      r.kind !== "note" &&
+      r.kind !== "text" &&
+      r.kind !== "section" &&
+      r.kind !== "arrow"
   );
   if (needsCell && !ctx.workspaceId) {
     throw new BoardPlaceError(
@@ -373,7 +380,11 @@ export async function materializeBoardResources(
       if (
         r.kind === "entity" ||
         r.kind === "view" ||
-        r.kind === "cellInstance"
+        r.kind === "cellInstance" ||
+        r.kind === "note" ||
+        r.kind === "text" ||
+        r.kind === "section" ||
+        r.kind === "arrow"
       ) {
         out.push(r);
       } else if (r.kind === "board") {
@@ -470,7 +481,8 @@ export async function materializeBoardResources(
           cellInstanceId: id,
           cellKey: URL_CELL_KEY,
           props,
-          title: r.title ?? r.url,
+          // Untitled: the card names the site itself.
+          title: r.title,
           defaultSize: { ...EMBED_CELL_GRID_SIZE },
         });
       } else {
@@ -794,11 +806,24 @@ export async function resolveBoardReferences(
           cellType: cellInstances.cellType,
           name: cellInstances.name,
           workspaceId: cellInstances.workspaceId,
+          sourceDocumentId: cellInstances.sourceDocumentId,
         })
         .from(cellInstances)
         .where(inArray(cellInstances.id, [...cellIds]))
     : [];
   const cellById = new Map(cellRows.map((r) => [r.id, r]));
+  // The pictures of the html pages those cells draw (a hint on the shape).
+  const pageIds = cellRows.flatMap((r) =>
+    r.cellType === HTML_CELL_KEY && r.sourceDocumentId
+      ? [r.sourceDocumentId]
+      : []
+  );
+  const previewByDocument = new Map(
+    (await readableBoardPagePictures(ctx.userId, pageIds)).map((d) => [
+      d.id,
+      latestPagePreview(d.metadata, d.contentRevision),
+    ])
+  );
   const automationRows = automationIds.size
     ? await db
         .select({ id: automations.id, workspaceId: automations.workspaceId })
@@ -897,8 +922,21 @@ export async function resolveBoardReferences(
       const row = cellById.get(r.cellInstanceId);
       if (!row || row.workspaceId !== ctx.boardWorkspaceId)
         throw notFound("Cell", r.cellInstanceId);
+      // `previewId` is the pod's word, never the caller's.
+      const { previewId: _claimed, ...props } = r.props ?? {};
+      const preview =
+        row.sourceDocumentId && props.sourceDocumentId === row.sourceDocumentId
+          ? previewByDocument.get(row.sourceDocumentId)
+          : null;
       return {
         ...r,
+        ...(r.props
+          ? {
+              props: preview
+                ? { ...props, previewId: preview.previewId }
+                : props,
+            }
+          : {}),
         cellKey: row.cellType,
         title: row.name ?? r.title ?? null,
       };
@@ -1181,6 +1219,18 @@ export async function placeOnBoard(
   const current = await readBoard(() =>
     loadBoardRecords(board.roomId, board.documentId)
   );
+  if (resources.length > 0) {
+    try {
+      assertBoardLinks(
+        resources,
+        boardPlacementContext(current.records).shapeType
+      );
+    } catch (err) {
+      if (err instanceof BoardBuildError)
+        throw new BoardPlaceError(err.reason, err.message);
+      throw err;
+    }
+  }
   const frameId = request.options?.frameId;
   if (frameId && resources.length > 0) {
     const ctx = boardPlacementContext(current.records);

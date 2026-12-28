@@ -162,14 +162,14 @@ export function AddSourcePanel({
             <Step label="2 · Check who signs it">
               <div className="flex flex-col gap-3 rounded-xl bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10">
                 <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06] text-[13px] font-medium text-foreground/70">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06] type-caption font-medium text-foreground/70">
                     {preview.name.slice(0, 1).toUpperCase()}
                   </span>
                   <div className="min-w-0">
-                    <p className="truncate text-[13px] font-medium text-foreground">
+                    <p className="truncate type-caption font-medium text-foreground">
                       {preview.name}
                     </p>
-                    <p className="truncate text-[11.5px] text-foreground/65">
+                    <p className="truncate type-meta text-foreground/65">
                       {preview.packageCount} package
                       {preview.packageCount === 1 ? "" : "s"} · id{" "}
                       <span className="font-mono">{preview.id}</span>
@@ -179,10 +179,10 @@ export function AddSourcePanel({
                 {preview.signed && fingerprint ? (
                   <>
                     <div>
-                      <p className="text-[11.5px] text-foreground/65">
+                      <p className="type-meta text-foreground/65">
                         Signing key fingerprint
                       </p>
-                      <p className="break-all font-mono text-[12.5px] text-foreground">
+                      <p className="break-all font-mono type-meta text-foreground">
                         ed25519 · {fingerprint}
                       </p>
                     </div>
@@ -191,11 +191,11 @@ export function AddSourcePanel({
                       isSelected={keyChecked}
                       onValueChange={setKeyChecked}
                     >
-                      <span className="text-[12.5px] text-foreground">
+                      <span className="type-meta text-foreground">
                         This key matches the one the publisher gave me.
                       </span>
                     </Checkbox>
-                    <p className="text-[11.5px] leading-relaxed text-foreground/65">
+                    <p className="type-meta leading-relaxed text-foreground/65">
                       Compare it with the fingerprint the publisher gave you.
                       Future updates must be signed by this same key — if it
                       changes, this pod stops installing from the source until
@@ -203,13 +203,13 @@ export function AddSourcePanel({
                     </p>
                   </>
                 ) : (
-                  <p className="text-[12.5px] leading-relaxed text-foreground/70">
+                  <p className="type-meta leading-relaxed text-foreground/70">
                     This source isn&apos;t signed, so it can only be a showcase:
                     its packages are listed, and nothing from it runs here.
                   </p>
                 )}
                 {keyNotice && (
-                  <p className="flex items-start gap-1.5 text-[12px] leading-relaxed text-foreground/80">
+                  <p className="flex items-start gap-1.5 type-meta leading-relaxed text-foreground/80">
                     <TriangleAlert
                       size={13}
                       className="mt-0.5 shrink-0 text-status-stale"
@@ -218,7 +218,7 @@ export function AddSourcePanel({
                   </p>
                 )}
                 {preview.conflict && (
-                  <p className="flex items-start gap-1.5 text-[12px] text-status-down">
+                  <p className="flex items-start gap-1.5 type-meta text-status-down">
                     <CircleAlert size={13} className="mt-0.5 shrink-0" />
                     {preview.conflict}
                   </p>
@@ -252,7 +252,7 @@ export function AddSourcePanel({
                   isSelected={agentsMayPropose}
                   onValueChange={setAgentsMayPropose}
                 >
-                  <span className="text-[12.5px] text-foreground">
+                  <span className="type-meta text-foreground">
                     Let agents propose installs from it — you still approve each
                     one in Review
                   </span>
@@ -262,7 +262,7 @@ export function AddSourcePanel({
           </>
         )}
 
-        <p className="flex items-start gap-2 rounded-lg bg-status-stale/10 p-3 text-[12px] leading-relaxed text-foreground/75">
+        <p className="flex items-start gap-2 rounded-lg bg-status-stale/10 p-3 type-meta leading-relaxed text-foreground/75">
           <TriangleAlert
             size={14}
             className="mt-0.5 shrink-0 text-status-stale"
@@ -318,7 +318,7 @@ export function AddSourcePanel({
 function Step({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-[11px] font-medium uppercase tracking-wide text-foreground/65">
+      <p className="type-label font-medium uppercase tracking-wide text-foreground/65">
         {label}
       </p>
       {children}

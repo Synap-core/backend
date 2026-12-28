@@ -117,6 +117,12 @@ export interface Context {
   appTurn?: boolean;
   /**
    * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+   * Hub app chat turn door when it has just made the conversation this turn is
+   * the first of: the AI service is told, and reads no history back.
+   */
+  newThread?: boolean;
+  /**
+   * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
    * Hub chat turn door, beside `appTurn`, when an OUTSIDE AI (an agent key)
    * started this Synap AI turn (founder decision 4, 19 Dec 2026). Its text is
    * persisted and sent fenced as untrusted data, and its grant
@@ -228,11 +234,17 @@ export interface Context {
   /**
    * `"sync"` when this request materializes a bulk mirror of an external source
    * (a connection sync, or the approval of its grouped import). Forwarded by the
-   * entity/relation doors to `recordDomainMutation`, so event automations skip
+   * entity/relation doors onto the fact they owe, so event automations skip
    * the fan-out unless they opted in (`triggerConfig.includeSyncOrigin`).
    * INTERNAL composite-caller channel — createContext never sets it from HTTP.
    */
   origin?: "sync";
+  /**
+   * INTERNAL CHANNEL, never from a request (`createContext` never sets it): the
+   * `source` key of the `entity.create` fact this door owes. `capture.execute`
+   * sets it, so a rule can fire on captured records only.
+   */
+  factSource?: "capture";
   /**
    * The enclosing session revert pass (`revertSession`), so each per-proposal
    * `proposals.revert` in that pass tolerates the pass's OWN `updated_at` bumps.

@@ -67,12 +67,9 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async (e: Record<string, unknown>) => {
-    h.emits.push(e);
-  }),
   // The durable event door (plan E2, FULL): the advance's `stage_changed`
   // is owed in its transaction and dispatched after it; the owed fact IS
-  // the event, recorded beside any other emit.
+  // the event.
   oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
     h.emits.push(fact);
     return {

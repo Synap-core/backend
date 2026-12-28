@@ -113,12 +113,12 @@ export function NetworkSection() {
         </div>
 
         {list.data && unread > 0 && (
-          <p className="mt-3 text-[12px] text-foreground/65">
+          <p className="mt-3 type-meta text-foreground/65">
             {t("network.unread", { n: unread })}
           </p>
         )}
         {list.data && !canManage && (
-          <p className="mt-3 text-[12px] text-foreground/65">
+          <p className="mt-3 type-meta text-foreground/65">
             {t("network.adminOnly")}
           </p>
         )}
@@ -195,7 +195,7 @@ function HostItem({
           ) : undefined
         }
       />
-      <div className="-mt-1 flex flex-col gap-0.5 px-3 pb-3 pl-10 text-[12px] text-foreground/65">
+      <div className="-mt-1 flex flex-col gap-0.5 px-3 pb-3 pl-10 type-meta text-foreground/65">
         {row.reason && <p>{t("network.why", { reason: row.reason })}</p>}
         <p>{used}</p>
       </div>

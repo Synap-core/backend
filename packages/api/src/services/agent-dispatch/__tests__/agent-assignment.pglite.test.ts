@@ -44,10 +44,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   dispatchOwed: async () => 0,
   dispatchLifecycleTransition: async () => undefined,
 }));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: async () => null,
-}));
 vi.mock("../../../utils/workspace-role.js", () => ({
   isPodAdmin: async () => h.admin,
 }));

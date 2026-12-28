@@ -174,7 +174,7 @@ export function CellVersionPreview({
 
 function PreviewCaption({ children }: { children: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5 text-[12px] text-foreground/65">
+    <span className="inline-flex items-center gap-1.5 type-meta text-foreground/65">
       <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
       {children}
     </span>
@@ -203,24 +203,22 @@ function PermissionsCard({
       aria-label={t("cells.preview.permissions.title", { n: version })}
       className="flex flex-col gap-2 rounded-xl border border-foreground/10 p-4"
     >
-      <h3 className="text-[13px] font-medium text-foreground">
+      <h3 className="type-caption font-medium text-foreground">
         {t("cells.preview.permissions.title", { n: version })}
       </h3>
-      <p className="text-[12px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {t("cells.preview.permissions.reads")}
       </p>
       {reads.kind === "ops" ? (
-        <ul className="flex list-disc flex-col gap-0.5 pl-5 text-[12.5px] text-foreground">
+        <ul className="flex list-disc flex-col gap-0.5 pl-5 type-meta text-foreground">
           {reads.lines.map((line) => (
             <li key={line}>{line}</li>
           ))}
         </ul>
       ) : (
-        <p className="text-[12.5px] text-foreground">
-          {open("cell.reads.any")}
-        </p>
+        <p className="type-meta text-foreground">{open("cell.reads.any")}</p>
       )}
-      <p className="text-[12px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {t("cells.preview.permissions.readOnly")}
       </p>
       <div className="flex flex-wrap items-center gap-2 pt-1">

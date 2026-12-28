@@ -79,8 +79,7 @@ export async function judgedAtAgentClose(
   // Read as open: a stage the session never entered has no work to grade.
   const ahead = await criteriaNotReached(
     { ...session, status: "active" },
-    left,
-    undefined
+    left
   );
   return left.map((c) => c.key).filter((key) => !ahead.has(key));
 }

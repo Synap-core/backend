@@ -45,7 +45,7 @@ function Mark({
   words: RailWords;
 }) {
   const base =
-    "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11.5px] font-medium tabular-nums";
+    "flex h-6 w-6 shrink-0 items-center justify-center rounded-full type-meta font-medium tabular-nums";
   switch (state) {
     case "done":
       return (
@@ -93,7 +93,7 @@ export function StepRail({
 }) {
   return (
     <nav aria-label={words.title} className="flex flex-col gap-4">
-      <p className="text-[12px] font-medium uppercase tracking-wide text-foreground/55">
+      <p className="type-meta font-medium uppercase tracking-wide text-foreground/55">
         {words.title}
       </p>
       <ol className="flex flex-col gap-3">
@@ -112,7 +112,7 @@ export function StepRail({
             <Mark state={step.state} n={i + 1} words={words} />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5">
               <span
-                className={`text-[13px] ${
+                className={`type-caption ${
                   step.state === "upcoming"
                     ? "text-foreground/60"
                     : "font-medium text-foreground"
@@ -121,14 +121,14 @@ export function StepRail({
                 {step.label}
               </span>
               {step.answer && (
-                <span className="flex flex-wrap items-center gap-x-1.5 text-[12px] text-foreground/65">
+                <span className="flex flex-wrap items-center gap-x-1.5 type-meta text-foreground/65">
                   <span className="min-w-0 break-words">{step.answer}</span>
                   {step.onChange && (
                     <Button
                       size="sm"
                       variant="light"
                       radius="sm"
-                      className="h-auto min-h-0 min-w-0 px-1 py-0 text-[12px] text-primary"
+                      className="h-auto min-h-0 min-w-0 px-1 py-0 type-meta text-primary"
                       onPress={step.onChange}
                     >
                       {words.change}
@@ -141,7 +141,7 @@ export function StepRail({
         ))}
       </ol>
       {words.reassure && (
-        <p className="border-t border-foreground/[0.07] pt-3 text-[12px] leading-relaxed text-foreground/60">
+        <p className="border-t border-foreground/[0.07] pt-3 type-meta leading-relaxed text-foreground/60">
           {words.reassure}
         </p>
       )}
@@ -151,5 +151,5 @@ export function StepRail({
 
 /** "Step 2 of 4: Review and add" — the rail in one line, on a narrow screen. */
 export function StepPosition({ text }: { text: string }) {
-  return <p className="text-[12px] text-foreground/60 lg:hidden">{text}</p>;
+  return <p className="type-meta text-foreground/60 lg:hidden">{text}</p>;
 }

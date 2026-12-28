@@ -132,7 +132,7 @@ function CodeHostLinksRow({ links }: { links: CodeHostLinks }) {
       role="group"
       aria-label={t("codeHost.needs")}
     >
-      <span className="text-[12.5px] text-foreground/65">
+      <span className="type-meta text-foreground/65">
         {t("codeHost.needs")}
       </span>
       {(["connection", "grant", "passes"] as const).map((link) => (
@@ -202,7 +202,7 @@ function CodeHostConnectionRow({
       className="flex flex-wrap items-start gap-3"
       data-installation={c.installationId}
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-[13px]">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 type-caption">
         <span className="text-foreground/80">
           {t("codeHost.connectedAs", {
             login: c.connectedAs,
@@ -210,12 +210,12 @@ function CodeHostConnectionRow({
           })}
           {as ? ` · ${as}` : ""}
         </span>
-        <span className="text-[12.5px] text-foreground/65">
+        <span className="type-meta text-foreground/65">
           {t("codeHost.verifiedAt", { date: formatDate(c.verifiedAt) })}
         </span>
         {covers && (
           <span
-            className="text-[12.5px] text-foreground/65"
+            className="type-meta text-foreground/65"
             data-testid="code-host-covers"
           >
             {covers}
@@ -260,7 +260,7 @@ function CodeHostSection({
   if (state.connections.length === 0) {
     return (
       <div className="flex min-h-12 flex-wrap items-center gap-3">
-        <span className="min-w-0 flex-1 text-[13px] text-foreground/80">
+        <span className="min-w-0 flex-1 type-caption text-foreground/80">
           {t("codeHost.notConnected")}
         </span>
         {/* Connecting is ONE place too: Sources. */}
@@ -328,7 +328,7 @@ export function AgentGithubPushView({
     body = (
       <div className="flex flex-col gap-3">
         <div className="flex min-h-12 flex-wrap items-center gap-3">
-          <span className="min-w-0 flex-1 text-[13px] text-foreground/80">
+          <span className="min-w-0 flex-1 type-caption text-foreground/80">
             {granted
               ? t("githubPush.on", { repositories: granted.join(", ") })
               : t("githubPush.off")}

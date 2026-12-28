@@ -37,14 +37,24 @@ provider is a new `ISourceProvider` registered in `src/index.ts`.
 ## Pipeline
 
 1. `feed-scheduler` (cron, every minute, `packages/jobs/src/workers/feed-scheduler.ts`)
-   enqueues `feed-source-execute` for each active subscription whose last fetch
-   is older than its poll cadence.
+   enqueues `feed-source-execute` for each active subscription that is due: the
+   next slot of its `scheduleCron` (read in `timezone`, UTC when absent) after
+   its last turn has passed, or 15 minutes have when it names no cron.
 2. `feed-source-executor` loads the subscription and its config, resolves
-   `vault://` references as the owner, calls the provider, saves the returned
-   cursor and timestamps, and marks the subscription `error` with a message on
-   failure (vault or provider).
-3. The items go to the `feed-source-items` queue, consumed by the
-   entity-extract worker.
+   `vault://` references as the owner, calls the provider, queues the items on
+   `feed-source-items`, then saves the returned cursor and timestamps. A crash
+   between the two fetches the same items again. A lasting failure (gone, not a
+   feed, credentials refused) marks the subscription `error` and stops it; a
+   temporary one keeps it `active` with the reason in `error_message`, tried
+   again at its next turn, and stops it after 96 in a row.
+3. `entity-extract-worker` consumes them. It marks a URL handled
+   (`params.seenUrls`) in the transaction that creates its entity, and keeps
+   its highlight (`params.pendingHighlights`) until the digest that shows it
+   commits. A job that could not finish fails and is retried; an item that
+   cannot be saved, or scored when the feed has a relevance threshold, is given
+   up on after 4 tries (`params.failedAttempts`) without holding back the
+   others. It is then named in `error_message` and `params.givenUpItems` until
+   the subscription is resumed.
 
 ## API
 

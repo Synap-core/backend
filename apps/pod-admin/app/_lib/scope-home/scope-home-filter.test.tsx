@@ -59,6 +59,8 @@ vi.mock("../../../lib/trpc", () => ({
           }),
       },
     },
+    // The map is listed pod-wide: its own row is never needed.
+    widgetDefinitions: { get: { useQuery: () => ok(undefined) } },
     profiles: {
       getEffectiveRenderers: {
         useQuery: () =>

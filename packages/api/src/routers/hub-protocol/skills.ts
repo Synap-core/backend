@@ -80,29 +80,12 @@ export const skillsRouter = router({
       // and run there. Every page is read, so dropping it after the page
       // cannot cost another row its place.
       const PAGE = 100;
-      const { workspaceId } = input;
-      const generatedSkill = async () =>
-        workspaceId && input.approved === true && input.status === "active"
-          ? readHowWeWorkHere(
-              {
-                userId: input.userId,
-                agentUserId: ctx.agentUserId ?? null,
-                isHubProtocol: true,
-              },
-              workspaceId,
-              // The IS races the WHOLE skills read (this door's paged queries
-              // and this wait) against 5 s (`SKILL_FETCH_TIMEOUT_MS`,
-              // dynamic-skill-loader.ts): a slow derivation must cost only this
-              // skill ("could not be read"), never every skill of the turn.
-              { timeoutMs: GENERATED_SKILL_WAIT_MS }
-            )
-          : null;
       type Row = {
         kind: string | null;
         createdAt: Date | string;
         [k: string]: unknown;
       };
-      const readKind = async (kind: "code" | "instruction"): Promise<Row[]> => {
+      const pagesOf = async (kind: "code" | "instruction"): Promise<Row[]> => {
         const rows: Row[] = [];
         for (let offset = 0; ; offset += PAGE) {
           const { skills: page } = await caller.list({
@@ -122,15 +105,34 @@ export const skillsRouter = router({
           if (page.length < PAGE) return rows;
         }
       };
-      // THE GENERATED ALWAYS-ON SKILL is read beside the two kinds (it never
-      // rejects, `readHowWeWorkHere`): every AI turn waits for this door.
-      const [code, instruction, how] = await Promise.all([
-        readKind("code"),
-        readKind("instruction"),
-        generatedSkill(),
+      // THE GENERATED ALWAYS-ON SKILL (see below) is read beside the two lists:
+      // every question of an AI turn waits for this whole door.
+      const generated =
+        input.workspaceId &&
+        input.approved === true &&
+        input.status === "active"
+          ? readHowWeWorkHere(
+              {
+                userId: input.userId,
+                agentUserId: ctx.agentUserId ?? null,
+                isHubProtocol: true,
+              },
+              input.workspaceId,
+              // The IS races the WHOLE skills read (this door's paged queries
+              // and this wait) against 5 s (`SKILL_FETCH_TIMEOUT_MS`,
+              // dynamic-skill-loader.ts): a slow derivation must cost only this
+              // skill ("could not be read"), never every skill of the turn.
+              { timeoutMs: GENERATED_SKILL_WAIT_MS }
+            )
+          : null;
+      const [code, instructions, how] = await Promise.all([
+        pagesOf("code"),
+        pagesOf("instruction"),
+        generated,
       ]);
+      const rows = [...code, ...instructions];
       // One list, newest first — the order the single query used to return.
-      const sorted = [...code, ...instruction].sort(
+      const sorted = rows.sort(
         (a: Row, b: Row) =>
           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
@@ -141,7 +143,7 @@ export const skillsRouter = router({
       // space works is appended HERE: derived from the space's declarations at
       // read time, never stored, never in a listing a person edits (only this
       // IS-only door adds it). `autoLoad` puts it in the IS's core tier.
-      if (how && input.workspaceId) {
+      if (how) {
         const at = new Date().toISOString();
         sorted.push({
           id: `generated:${how.slug}:${input.workspaceId}`,

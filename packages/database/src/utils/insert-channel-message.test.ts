@@ -32,7 +32,7 @@ vi.mock("./mirror-to-external.js", () => ({
     .mockResolvedValue({ mirrored: false, reason: "no-bound-external" }),
 }));
 
-const OWED = { door: "outbox", owed: "owed-1" };
+const OWED = { id: "owed-1" };
 const oweMessageEventMock = vi.fn().mockResolvedValue(OWED);
 const dispatchMessageEventMock = vi.fn().mockResolvedValue(undefined);
 vi.mock("./emit-message-event.js", () => ({
@@ -42,12 +42,16 @@ vi.mock("./emit-message-event.js", () => ({
 }));
 
 const { insertChannelMessage } = await import("./insert-channel-message.js");
+const { mirrorMessageToBoundExternal } =
+  await import("./mirror-to-external.js");
+const mirrorMock = vi.mocked(mirrorMessageToBoundExternal);
 
 beforeEach(() => {
   insertResult = [];
   capturedValues = null;
   oweMessageEventMock.mockClear();
   dispatchMessageEventMock.mockClear();
+  mirrorMock.mockClear();
 });
 
 describe("insertChannelMessage — keystone fact write", () => {
@@ -75,6 +79,9 @@ describe("insertChannelMessage — keystone fact write", () => {
       })
     );
     expect(dispatchMessageEventMock).toHaveBeenCalledWith(OWED);
+    // The outside copy is enqueued by the same transaction.
+    expect(mirrorMock).toHaveBeenCalledTimes(1);
+    expect(mirrorMock.mock.calls[0]![0].tx).toBe(fakeTx);
   });
 
   it("owes NOTHING when the insert conflicts (onConflictDoNothing no-op)", async () => {
@@ -89,6 +96,7 @@ describe("insertChannelMessage — keystone fact write", () => {
     expect(result.messageId).toBeUndefined();
     expect(result.mirrorReason).toBe("duplicate-insert-skipped");
     expect(oweMessageEventMock).not.toHaveBeenCalled();
+    expect(mirrorMock).not.toHaveBeenCalled();
     expect(dispatchMessageEventMock).toHaveBeenCalledWith(null);
   });
 });

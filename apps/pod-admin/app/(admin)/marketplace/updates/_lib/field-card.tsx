@@ -70,7 +70,7 @@ export function FieldCard({
       className="flex flex-col gap-3 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-[14px] font-medium tracking-tight text-foreground">
+        <h3 className="type-row-title font-medium tracking-tight text-foreground">
           {field.label}
         </h3>
         <UpdateMark
@@ -93,7 +93,7 @@ export function FieldCard({
         />
       )}
       {field.state === "yours" && !field.saidNo && (
-        <p className="text-[12.5px] text-foreground/65">{t("field.yours")}</p>
+        <p className="type-meta text-foreground/65">{t("field.yours")}</p>
       )}
 
       {field.state === "both" && (
@@ -157,9 +157,7 @@ function Lanes({
     <div
       className={`flex min-w-0 flex-col gap-1 rounded-md bg-foreground/[0.03] px-3 py-2 ${dim ? "opacity-75" : ""}`}
     >
-      <span className="text-[11px] font-medium text-foreground/60">
-        {label}
-      </span>
+      <span className="type-label font-medium text-foreground/60">{label}</span>
       <LaneValue value={value} shape={shape} t={t} />
     </div>
   );
@@ -194,19 +192,19 @@ function LaneValue({
   const text = valueText(value);
   if (!text) {
     return (
-      <em className="text-[13px] text-foreground/50">{t("lane.empty")}</em>
+      <em className="type-caption text-foreground/50">{t("lane.empty")}</em>
     );
   }
   // A long value is counted here; its words are in the readings below.
   if (shape !== "short") {
     return (
-      <span className="text-[13px] tabular-nums text-foreground/80">
+      <span className="type-caption tabular-nums text-foreground/80">
         {t("lane.chars", { n: text.length })}
       </span>
     );
   }
   return (
-    <span className="break-words text-[13px] leading-relaxed text-foreground/90">
+    <span className="break-words type-caption leading-relaxed text-foreground/90">
       {text}
     </span>
   );
@@ -292,7 +290,7 @@ function Readings({
             tab: "px-1 h-9",
             cursor: "bg-primary",
             tabContent:
-              "text-foreground/65 group-data-[selected=true]:text-foreground text-[12.5px] font-medium",
+              "text-foreground/65 group-data-[selected=true]:text-foreground type-meta font-medium",
           }}
         >
           {readings.map((r) => (
@@ -301,7 +299,7 @@ function Readings({
         </Tabs>
       )}
       {sameValue(shown.before, shown.after) ? (
-        <p className="text-[12.5px] text-foreground/65">{t("reading.same")}</p>
+        <p className="type-meta text-foreground/65">{t("reading.same")}</p>
       ) : (
         <TextDiff
           // A new reading is a new diff: its own reading switch starts fresh.
@@ -406,7 +404,7 @@ function Choices({
         onValueChange={(v) => onChoose(v as ChoiceId)}
         orientation="horizontal"
         classNames={{
-          label: "text-[13px] font-medium text-foreground",
+          label: "type-caption font-medium text-foreground",
           wrapper: "grid grid-cols-1 gap-2 sm:grid-cols-2",
         }}
       >
@@ -419,8 +417,8 @@ function Choices({
             classNames={{
               base: "m-0 max-w-none items-start gap-2 rounded-lg p-3 ring-1 ring-inset ring-foreground/10 data-[selected=true]:ring-2 data-[selected=true]:ring-primary/60 data-[disabled=true]:opacity-60",
               label:
-                "flex flex-wrap items-center gap-1.5 text-[13px] font-medium",
-              description: "text-[12px] leading-snug text-foreground/65",
+                "flex flex-wrap items-center gap-1.5 type-caption font-medium",
+              description: "type-meta leading-snug text-foreground/65",
             }}
           >
             {optionLabel(t, option.id)}
@@ -430,7 +428,7 @@ function Choices({
                 radius="sm"
                 variant="flat"
                 color="primary"
-                className="h-5 text-[11px]"
+                className="h-5 type-label"
               >
                 {t("choice.recommended")}
               </Chip>
@@ -442,7 +440,7 @@ function Choices({
       {choice && (
         <p
           aria-live="polite"
-          className="text-[12.5px] leading-relaxed text-foreground/80"
+          className="type-meta leading-relaxed text-foreground/80"
         >
           {consequenceOf(t, field, choice)}
         </p>
@@ -458,7 +456,7 @@ function Choices({
           minRows={6}
           maxRows={24}
           variant="bordered"
-          classNames={{ input: "font-mono text-[12.5px]" }}
+          classNames={{ input: "font-mono type-meta" }}
         />
       )}
     </div>

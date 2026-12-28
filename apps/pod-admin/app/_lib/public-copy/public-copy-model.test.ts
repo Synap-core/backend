@@ -86,6 +86,17 @@ describe("readPublicCopy: one public read, each answer a state", () => {
     });
   });
 
+  it("a file with no body keeps what it is; an unknown word is dropped", () => {
+    const bare = { ...COPY, body: null };
+    expect(parsePublicCopy({ ...bare, file: "pdf" })).toMatchObject({
+      body: null,
+      file: "pdf",
+    });
+    expect(parsePublicCopy({ ...bare, file: "exe" })).not.toHaveProperty(
+      "file"
+    );
+  });
+
   it("404 is the ONE missing state; a failure is never read as missing", async () => {
     const miss = fetchOf({ status: 404, body: { error: "Not found" } });
     expect(await readPublicCopy(miss.fetchImpl, "https://p", "t")).toEqual({

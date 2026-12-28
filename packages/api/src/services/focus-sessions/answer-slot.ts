@@ -74,6 +74,7 @@ import {
   isDeclinedValue,
 } from "@synap-core/types/ask";
 import { archivedAnswerHistory } from "./answer-history.js";
+import { askRevised } from "./ask-version.js";
 import {
   fileAnswerDecision,
   type DecisionFilingOutcome,
@@ -384,10 +385,7 @@ export async function answerExpectedOutput(
       ) {
         return { status: "no_pending_relay" };
       }
-      if (
-        params.askVersion !== undefined &&
-        (stored.askVersion ?? 1) !== params.askVersion
-      ) {
+      if (askRevised(stored, params.askVersion)) {
         return { status: "ask_revised" };
       }
       const shownAsk = params.value ? effectiveSlotAsk(stored) : stored.ask;

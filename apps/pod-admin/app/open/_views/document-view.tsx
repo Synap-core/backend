@@ -523,7 +523,7 @@ function UncreatedDocumentPage({
       <ProposedChangesDoor changes={proposed}>
         <p
           data-document-not-created={waiting ? "waiting" : "decided"}
-          className="text-[13.5px] text-foreground/75"
+          className="type-caption text-foreground/75"
         >
           {waiting
             ? t("document.notCreated.waiting")

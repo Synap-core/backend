@@ -40,6 +40,7 @@ function recording(answer: unknown | (() => never)) {
     focusSessions: {
       answerOutput: { mutate: door("focusSessions.answerOutput") },
       detachAgent: { mutate: door("focusSessions.detachAgent") },
+      attestOutput: { mutate: door("focusSessions.attestOutput") },
     },
     projects: { update: { mutate: door("projects.update") } },
     workspaces: {
@@ -354,6 +355,22 @@ describe("act: a block's action reaches the ONE door its action names (frame con
       ).toEqual([askVersion, askVersion]);
     }
   );
+
+  it("attest-ask carries the card's askVersion to the door", async () => {
+    const { client, calls } = recording({ ok: true });
+    await writeForFrame(
+      client,
+      req("act", {
+        action: "attest-ask",
+        subjectId: SESSION,
+        fingerprint: "room",
+        input: { slot: "budget-2", askVersion: 2 },
+      })
+    );
+    expect(
+      calls.map((c) => (c[1] as { askVersion?: number }).askVersion)
+    ).toEqual([2]);
+  });
 
   it("a typed answer rides as value; the door parses it", async () => {
     const { client, calls } = recording({ ok: true });

@@ -168,6 +168,7 @@ vi.mock(
 import { proposalExecRegistry } from "../../execution-registry.js";
 import type { ProposalExecutorArgs } from "../../execution-registry.js";
 import { registerCatchAllExecutor } from "../catch-all.js";
+import { noteHandoff } from "../../../../services/proposals/materialize-handoff.js";
 
 type Args = ProposalExecutorArgs;
 
@@ -302,6 +303,27 @@ describe("(3) materialized subject", () => {
     // The catch-all writes NOTHING itself. Anything that reads this as an
     // applied change is reading an enqueue as a write.
     expect(result.effect?.applied).not.toBe("verified");
+  });
+
+  it("a job that could not be queued fails the approval: the request does not read approved", async () => {
+    noteHandoff("evt-stub-1", Promise.reject(new Error("queue is down")));
+    await expect(catchAll().execute(args("link", "create"))).rejects.toThrow(
+      /could not be handed to the worker/
+    );
+    expect(dbUpdates).toHaveLength(0);
+    // The next yes, with the queue back.
+    noteHandoff("evt-stub-1", Promise.resolve("job-1"));
+    expect((await catchAll().execute(args("link", "create"))).success).toBe(
+      true
+    );
+    expect(dbUpdates).toHaveLength(1);
+  });
+
+  it("a yes that is only noted needs no worker", async () => {
+    noteHandoff("evt-stub-1", Promise.reject(new Error("queue is down")));
+    expect((await catchAll().execute(args("context", "link"))).success).toBe(
+      true
+    );
   });
 });
 
@@ -789,7 +811,7 @@ describe("(6) focus_session/create — the reference effect receipt", () => {
     // so the one-live-run conflict throws instead of reading as a replay; it
     // is still the statement's own `.returning()`.
     expect(writerSrc).toMatch(
-      /const \[kept\] = await \(\s*row\.oneLivePerSubject === true\s*\?\s*insert\.onConflictDoNothing\(\{ target: focusSessions\.id \}\)\s*:\s*insert\.onConflictDoNothing\(\)\s*\)\.returning\(\);\s*return kept \?\? null;/
+      /const \[kept\] = await \(\s*row\.oneLivePerSubject === true\s*\?\s*insert\.onConflictDoNothing\(\{ target: focusSessions\.id \}\)\s*:\s*insert\.onConflictDoNothing\(\)\s*\)\.returning\(\);\s*if \(kept\) await armSubjectEnd\(database, kept\);\s*return kept \?\? null;/
     );
   });
 

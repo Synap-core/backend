@@ -84,7 +84,7 @@ vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: resolveGovernanceMock,
 }));
 
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../realtime-broadcast.js", () => ({
   broadcastNotification: vi.fn(async () => undefined),
 }));
@@ -139,6 +139,7 @@ describe("automation auto-approve receipt", () => {
       targetType: "automation_run",
       targetId: "run-1",
       agentUserId: "agent-owner",
+      subjectUserId: "agent-owner",
       sessionId: "sess-1",
       stepRunId: "step-1",
       nodeId: "node-1",

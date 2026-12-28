@@ -39,10 +39,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   h.db = drizzle(client, { schema });
   return { ...actual, db: h.db, getDb: async () => h.db };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: () => Promise.resolve(),
-}));
 
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";

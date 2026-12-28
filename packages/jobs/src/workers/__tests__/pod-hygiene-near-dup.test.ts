@@ -98,9 +98,7 @@ vi.mock("@synap/database", async (importOriginal) =>
   )
 );
 
-vi.mock("@synap/events", () => ({
-  emitSideEffects: vi.fn().mockResolvedValue(undefined),
-}));
+vi.mock("@synap/events", () => ({}));
 
 vi.mock("@synap-core/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap-core/core")>()),

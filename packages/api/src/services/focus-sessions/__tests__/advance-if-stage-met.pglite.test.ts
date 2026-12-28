@@ -98,7 +98,6 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
@@ -117,7 +116,7 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,
@@ -142,10 +141,12 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { whileWritesFail } from "../../../__tests__/while-writes-fail.js";
 import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import { db as pgDb, setSessionStatus } from "@synap/database";
 import { updateFocusSession } from "../update-session.js";
 import { advanceSessionStage } from "../advance-stage.js";
+import { moveStatus } from "../../lifecycle/move-status.js";
 import {
   planStageWorkStep,
   stageMetAdvanceInput,
@@ -916,6 +917,162 @@ describe("one step per fact", () => {
     });
     await deliver(id);
     expect((await sessionOf(id)).current_stage).toBe("review");
+  });
+});
+
+describe("a step never leaves its subject behind", () => {
+  /** The Spec met, and the subject's own row cannot be written meanwhile. */
+  async function halfway(input: Parameters<typeof runAt>[0]) {
+    const post = await seedPost("Briefed");
+    const id = await runAt({ ...input, outputs: [spec()], subject: post });
+    await satisfyClaimsByEvidence({ sessionId: id, userId: USER });
+    await whileWritesFail(h.client, "entities", () =>
+      expect(react(id)).rejects.toThrow()
+    );
+    expect(await statusOf(post)).toBe("Briefed");
+    return { id, post };
+  }
+
+  /**
+   * RED when the advance does not throw a fault of the subject's write
+   * (`rethrowFault`), and when `planSubjectLeftBehind` answers null.
+   */
+  it("the subject's write failed after the step moved: the job fails, its retry brings the subject, once", async () => {
+    const { id, post } = await halfway({ stage: "build" });
+    expect((await sessionOf(id)).current_stage).toBe("review");
+    await react(id);
+    expect(await statusOf(post)).toBe("Scripted");
+    await react(id);
+    expect(await movesOf(post)).toEqual([
+      { to: "Scripted", sid: id, rid: STAGE_MET_REACTION_ID },
+    ]);
+    const s = await sessionOf(id);
+    expect(s.stage_history.map((e) => e.stageKey)).toEqual(["review"]);
+    expect((await logOf(id)).map((l) => l.data.code)).toEqual([
+      "failed",
+      "applied",
+    ]);
+  });
+
+  it("NEGATIVE: a subject somebody moved before the retry stays where they put it", async () => {
+    const { id, post } = await halfway({ stage: "build" });
+    const moved = await moveStatus({
+      entityId: post,
+      to: "approved",
+      actor: { kind: "human", userId: USER },
+    });
+    expect(moved.status).toBe("moved");
+    await react(id);
+    expect(await statusOf(post)).toBe("approved");
+  });
+
+  /** RED when the gate is released before the subject's write. */
+  it("a check gate whose subject could not be written stays held, and the retry does both", async () => {
+    const stages = [
+      STAGES[0]!,
+      {
+        key: "ship",
+        name: "Ship",
+        subjectStatus: "Scripted",
+        gate: { kind: "check" },
+      },
+    ];
+    const post = await seedPost("Briefed");
+    const id = await runAt({
+      stage: "build",
+      outputs: [spec()],
+      stages,
+      subject: post,
+    });
+    await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      currentStage: "ship",
+      expectedStage: "build",
+    });
+    expect((await sessionOf(id)).status).toBe("paused");
+    await satisfyClaimsByEvidence({ sessionId: id, userId: USER });
+    await whileWritesFail(h.client, "entities", () =>
+      expect(react(id)).rejects.toThrow()
+    );
+    expect((await sessionOf(id)).status).toBe("paused");
+    await react(id);
+    expect((await sessionOf(id)).status).toBe("active");
+    expect(await statusOf(post)).toBe("Scripted");
+  });
+
+  /** RED when `moveSubjectFirst` catches the fault: the step moves alone. */
+  it("a person's advance whose subject could not be written moves nothing", async () => {
+    const post = await seedPost("Briefed");
+    const id = await runAt({ stage: "build", subject: post });
+    const step = {
+      id,
+      currentStage: "build",
+      workspaceId: null,
+      projectId: null,
+      channelId: null,
+      playbookId: null,
+      subjectEntityId: post,
+    };
+    await whileWritesFail(h.client, "entities", () =>
+      expect(
+        advanceSessionStage({
+          session: step,
+          toStage: "review",
+          userId: USER,
+          stageWrite: "door",
+        })
+      ).rejects.toThrow()
+    );
+    expect((await sessionOf(id)).current_stage).toBe("build");
+  });
+});
+
+describe("a person's later word on the step wins", () => {
+  /** RED when `personSetSince` does not read the stage ledger. */
+  it("they sent it back after the outcome was met: a late retry does not move it on again", async () => {
+    const id = await runAt({ stage: "build", outputs: [spec()] });
+    await deliver(id);
+    expect((await sessionOf(id)).current_stage).toBe("review");
+    await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      currentStage: "build",
+      expectedStage: "review",
+    });
+    await react(id);
+    expect((await sessionOf(id)).current_stage).toBe("build");
+    expect((await logOf(id)).map((l) => l.data.code)).toEqual([
+      "applied",
+      "moved_meanwhile",
+    ]);
+  });
+
+  /** RED when the ledger entry does not say `bySystem`. */
+  it("a step that came by itself after the outcome was met is nobody's word", async () => {
+    const id = await runAt({
+      stage: "build",
+      outputs: [
+        spec(),
+        {
+          kind: "document",
+          label: "Notes",
+          status: "pending",
+          claimedDone: true,
+          ref: { url: "https://example.com/notes" },
+        },
+      ],
+      stages: [
+        ...STAGES.slice(0, 2),
+        { key: "after", name: "After" },
+        STAGES[2]!,
+      ],
+    });
+    // Both outcomes met at once: the first job enters Review by itself, the
+    // second, about Review's own outcome, goes on.
+    await deliver(id);
+    await react(id);
+    expect((await sessionOf(id)).current_stage).toBe("after");
   });
 });
 

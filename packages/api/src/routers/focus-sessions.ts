@@ -304,6 +304,11 @@ function slotOwnershipResult(
         code: "BAD_REQUEST",
         message: `"${input.expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired}: there is nothing left to attest`,
       });
+    case "ask_revised":
+      // "I did this" and "Not mine": the answer doors' own words.
+      throw new TRPCError(
+        describeAnswerRefusal(result, input.expectedLabel, input.sessionId)
+      );
     case "ask_changed":
       // Attestation only, when the caller bound it to a fingerprint (the
       // lock-screen "I did it"): the agent re-asked in between.
@@ -3768,6 +3773,8 @@ export const focusSessionsRouter = router({
       z.object({
         sessionId: z.string().uuid(),
         expectedLabel: z.string().min(1).max(500),
+        /** The `askVersion` of the card handed back (absent there = 1). */
+        askVersion: z.number().int().positive().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -3790,6 +3797,7 @@ export const focusSessionsRouter = router({
         sessionId: input.sessionId,
         userId: ctx.userId,
         expectedLabel: input.expectedLabel,
+        askVersion: input.askVersion,
       });
       return slotOwnershipResult(result, input);
     }),
@@ -3828,6 +3836,8 @@ export const focusSessionsRouter = router({
          * refused `ask_changed:` instead of attesting a different question.
          */
         askFingerprint: z.string().min(1).max(64).optional(),
+        /** The `askVersion` of the card marked done (absent there = 1). */
+        askVersion: z.number().int().positive().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -3849,6 +3859,7 @@ export const focusSessionsRouter = router({
         userId: requireUserId(ctx.userId),
         expectedLabel: input.expectedLabel,
         askFingerprint: input.askFingerprint,
+        askVersion: input.askVersion,
       });
       return slotOwnershipResult(result, input);
     }),
@@ -4061,6 +4072,8 @@ export const focusSessionsRouter = router({
         note: z.string().max(ASK_ABOUT_SLOT_NOTE_MAX).optional(),
         /** `askFingerprint(ask)` of the ask the person was looking at. */
         askFingerprint: z.string().min(1).max(64).optional(),
+        /** The `askVersion` of that ask (absent there = 1). */
+        askVersion: z.number().int().positive().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -4081,6 +4094,7 @@ export const focusSessionsRouter = router({
         expectedLabel: input.expectedLabel,
         note: input.note,
         askFingerprint: input.askFingerprint,
+        askVersion: input.askVersion,
       });
       if (result.status !== "asked") {
         throw new TRPCError(

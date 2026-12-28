@@ -160,13 +160,11 @@ function CategoriesSection({
               className="flex min-h-14 items-center gap-3 px-3 py-2"
             >
               <div className="flex min-w-0 flex-1 flex-col">
-                <span className="text-[13px] font-medium text-foreground">
+                <span className="type-caption font-medium text-foreground">
                   {c.name}
                 </span>
                 {c.hint && (
-                  <span className="text-[11.5px] text-foreground/65">
-                    {c.hint}
-                  </span>
+                  <span className="type-meta text-foreground/65">{c.hint}</span>
                 )}
               </div>
               <Switch
@@ -268,7 +266,7 @@ function PhonesSection({
                 }
               />
               {v.state !== "on" && (
-                <p className="px-3 pb-2.5 pl-10 text-[12px] leading-relaxed text-foreground/65">
+                <p className="px-3 pb-2.5 pl-10 type-meta leading-relaxed text-foreground/65">
                   {v.explain}
                 </p>
               )}

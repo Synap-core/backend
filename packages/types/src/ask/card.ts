@@ -27,6 +27,7 @@ import {
   resolveStatusLabel,
 } from "../vocabulary/index.js";
 import { declinedAnswerText } from "./declined.js";
+import { askAboutOf, type AskAbout, type SlotAnchor } from "./slot-anchor.js";
 import { askT } from "./copy.js";
 import { isLocale, type Locale } from "../i18n/locale.js";
 import { ambientCatalogLocale } from "../i18n/ambient.js";
@@ -1295,6 +1296,8 @@ export interface AskCardSlot {
    * names the asker from it when the caller passes no `askerName`.
    */
   askedByName?: string | null;
+  /** Where it was asked (`ExpectedOutput.anchor`). */
+  anchor?: SlotAnchor | null;
 }
 
 /**
@@ -1447,6 +1450,8 @@ export interface AskCardView {
   context: string | null;
   /** Who asked, as a named mark; `null` when nobody can be named. */
   asker: AskCardAsker | null;
+  /** The passage it was asked on, a link back; absent when asked nowhere in particular. */
+  about?: AskAbout;
   /**
    * Age + fate as ONE mark ("Asked 8d ago · Stays until you decide");
    * `spoken` is the same in full words, for a screen reader.
@@ -1608,6 +1613,7 @@ export function askCardView(
   const fate = askFate(slot, now);
   // A proposal's fate words and tone (`FATE_COPY`, `FATE_TONE`): an ask
   // ending with its session is a session-bound draft's fate, said alike.
+  const about = askAboutOf(slot.anchor);
   const fateWords =
     fate.kind === "review_later"
       ? FATE_COPY.reviewLater
@@ -1634,6 +1640,7 @@ export function askCardView(
     heading,
     context,
     asker,
+    ...(about ? { about } : {}),
     ageFate,
     due: askCardDue(ask?.answerBy, now),
     consequence: ask?.consequence?.trim() || null,
@@ -1717,6 +1724,7 @@ export interface AskCardSlotSource {
   askedByName?: string | null;
   /** A needs-you signal's named asker (`Signal.by`). */
   by?: { id?: string | null; label?: string | null } | null;
+  anchor?: SlotAnchor | null;
 }
 
 /**
@@ -1750,6 +1758,7 @@ export function askCardSlotOf(row: AskCardSlotSource): AskCardSlot {
     keptOwedAt: row.keptOwedAt ?? null,
     askedBy: row.askedBy ?? (signal ? (row.by?.id ?? null) : null),
     askedByName: row.askedByName ?? (signal ? (row.by?.label ?? null) : null),
+    ...(row.anchor ? { anchor: row.anchor } : {}),
   };
 }
 

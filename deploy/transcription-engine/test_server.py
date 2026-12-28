@@ -20,10 +20,12 @@ class FakeEngine:
 
     def __init__(self):
         self.calls = []
+        self.modes = []
         self.act = lambda client_gone: None
 
-    def transcribe(self, audio, language, client_gone):
+    def transcribe(self, audio, language, client_gone, mode="best"):
         self.calls.append((audio, language))
+        self.modes.append(mode)
         self.act(client_gone)
         return {"text": "Bonjour à tous", "durationMs": 1200, "model": self.name}
 
@@ -221,6 +223,12 @@ class ServerTest(unittest.TestCase):
         self.post(("file", b"a", "a.wav"), ("language", b"auto", None))
         self.assertEqual([call[1] for call in self.engine.calls], [None, None])
 
+    def test_mode_defaults_to_best_and_fast_is_passed_on(self):
+        self.post(("file", b"a", "a.wav"))
+        self.post(("file", b"a", "a.wav"), ("mode", b"", None))
+        self.post(("file", b"a", "a.wav"), ("mode", b"Fast", None))
+        self.assertEqual(self.engine.modes, ["best", "best", "fast"])
+
     def test_an_unsure_guess_is_french(self):
         self.assertEqual(server.choose_language("en", 0.9), "en")
         self.assertEqual(server.choose_language("cy", 0.3), "fr")
@@ -230,6 +238,7 @@ class ServerTest(unittest.TestCase):
             self.post(("language", b"fr", None)),
             self.post(("file", b"", "empty.wav")),
             self.post(("file", b"a", "a.wav"), ("language", b"zz", None)),
+            self.post(("file", b"a", "a.wav"), ("mode", b"turbo", None)),
             self.request("POST", "/transcribe", b"{}", "application/json"),
             self.request("POST", "/transcribe", b"raw"),
         ):

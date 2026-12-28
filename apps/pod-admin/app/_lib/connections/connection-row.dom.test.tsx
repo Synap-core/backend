@@ -60,6 +60,9 @@ const account = (id: string, label: string) => ({
   provider: "spotify",
   kind: "account" as const,
   name: "Spotify",
+  store: "connection",
+  ownerName: "Ada",
+  ownedByCaller: true,
   account: label,
   state: "live" as const,
 });
@@ -87,7 +90,7 @@ describe("ConnectionRow", () => {
     expect(hrefs).toEqual([
       "/sources/a1",
       "/sources/a2",
-      "/sources/add?step=service&service=spotify&return=%2Fopen%2Fcapability%2Fc1",
+      "/sources/add?step=service&service=spotify&add=1&return=%2Fopen%2Fcapability%2Fc1",
     ]);
     expect(host.textContent).toContain("me@x.test");
     expect(host.textContent).toContain("work@x.test");

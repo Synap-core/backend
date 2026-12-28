@@ -4,6 +4,12 @@
  * one of `from` that `AUTOMATION_TRANSITIONS` lets reach `to` move, so a
  * concurrent pause, archive or fix is never overwritten. A row is BORN with
  * its status (`statusAtCreate`), which is not a move.
+ *
+ * A schedule fires only from its slot's Wait, so a moved cron automation's
+ * Wait is re-synced here, in the move's own transaction: every door arms on
+ * the way to active and disarms on the way out. A restarted schedule waits for
+ * its NEXT slot: one that passed while it was off is dropped, never run late
+ * because someone switched it back on.
  */
 import { and, eq, inArray, is, SQL, sql as drizzleSql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
@@ -15,10 +21,10 @@ import {
 } from "@synap-core/types/units";
 import type * as schema from "../../schema/index.js";
 import { automations } from "../../schema/automations.js";
+import { syncScheduleWaits } from "../waits/schedule-waits.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
-export type AutomationStatusWriter = Pick<Db, "update"> | Pick<Tx, "update">;
 
 /** An automation's other columns, written in the same statement. */
 export type AutomationColumnsPatch = Omit<
@@ -64,6 +70,13 @@ function movedMetadata(input: SetAutomationStatusInput): SQL {
     : unmarked;
 }
 
+/**
+ * The slot a move to active keeps: none when it passed while the row was off
+ * (the re-sync then plans the next one). A row already active keeps an overdue
+ * slot: that one is late because the POD was off, and still runs once.
+ */
+const RESTARTED_SLOT = drizzleSql<Date | null>`case when ${automations.status} <> 'active' and ${automations.nextRunAt} <= now() then null else ${automations.nextRunAt} end`;
+
 /** A row the move wrote. */
 export interface MovedAutomation {
   id: string;
@@ -73,7 +86,7 @@ export interface MovedAutomation {
 
 /** Moves the matching rows; returns the rows it wrote (none when they moved meanwhile). */
 export async function setAutomationStatus(
-  db: AutomationStatusWriter,
+  db: Db | Tx,
   input: SetAutomationStatusInput
 ): Promise<MovedAutomation[]> {
   if (!input.id && !input.where) {
@@ -85,24 +98,33 @@ export async function setAutomationStatus(
     canTransition(AUTOMATION_TRANSITIONS, s, input.to)
   );
   if (from.length === 0) return [];
-  return (db as Pick<Db, "update">)
-    .update(automations)
-    .set({
-      updatedAt: new Date(),
-      ...input.set,
-      metadata: movedMetadata(input),
-      status: input.to,
-    })
-    .where(
-      and(
-        input.id ? eq(automations.id, input.id) : undefined,
-        input.where,
-        inArray(automations.status, from)
+  // A caller's transaction nests this one as a savepoint.
+  return (db as Db).transaction(async (tx) => {
+    const moved = await tx
+      .update(automations)
+      .set({
+        updatedAt: new Date(),
+        ...(input.to === "active" ? { nextRunAt: RESTARTED_SLOT } : {}),
+        ...input.set,
+        metadata: movedMetadata(input),
+        status: input.to,
+      })
+      .where(
+        and(
+          input.id ? eq(automations.id, input.id) : undefined,
+          input.where,
+          inArray(automations.status, from)
+        )
       )
-    )
-    .returning({
-      id: automations.id,
-      name: automations.name,
-      status: automations.status,
-    });
+      .returning({
+        id: automations.id,
+        name: automations.name,
+        status: automations.status,
+        triggerType: automations.triggerType,
+      });
+    for (const row of moved) {
+      if (row.triggerType === "cron") await syncScheduleWaits(tx, row.id);
+    }
+    return moved.map(({ id, name, status }) => ({ id, name, status }));
+  });
 }

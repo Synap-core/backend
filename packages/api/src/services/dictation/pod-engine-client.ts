@@ -12,8 +12,13 @@
  *               stored video (mp4, webm) whose audio track is written down.
  *               At most 25 MB (`SPEECH_CLIP_MAX_BYTES`, clip-limits.ts).
  *     language  optional ISO-639-1 ("fr"); absent = detect it.
- *     200 { text: string, language?: string, durationMs?: number, model: string }
- *         `text` is "" when nothing was said.
+ *     mode      optional "fast" (greedy decoding, the instant lane) or "best"
+ *               (beam search, the pack lane); absent = "best". An unknown
+ *               value is a 400.
+ *     200 { text: string, language?: string, durationMs?: number, model: string,
+ *           mode?: string, timingsMs?: { decode, voice, language, transcribe } }
+ *         `text` is "" when nothing was said. `mode` and `timingsMs` are only
+ *         logged here, never handed to callers.
  *     503 { code: "busy" }    another clip is being written down. Answered at
  *                             once: the server takes ONE clip at a time and
  *                             holds no queue the caller must wait in.
@@ -35,7 +40,10 @@
  * WHY PLAIN `fetch`: the engine IS a private address, which the public-fetch
  * door refuses by design. Its URL comes only from the operator's environment.
  */
+import { createLogger } from "@synap-core/core";
 import type { TranscribeOutcome } from "@synap/intelligence-client";
+
+const logger = createLogger({ module: "pod-engine-client" });
 
 /** One clip. Under the common 100 s proxy limit, with room for a fallback. */
 export const POD_TRANSCRIBE_TIMEOUT_MS = 60_000;
@@ -97,7 +105,12 @@ const down = () =>
  * company heard it.
  */
 export async function transcribeOnPod(
-  input: { content: string; mimeType: string; language?: string },
+  input: {
+    content: string;
+    mimeType: string;
+    language?: string;
+    mode?: "fast" | "best";
+  },
   options: { signal?: AbortSignal } = {}
 ): Promise<TranscribeOutcome> {
   const base = podEngineBaseUrl();
@@ -109,6 +122,7 @@ export async function transcribeOnPod(
     "clip"
   );
   if (input.language) form.append("language", input.language);
+  if (input.mode) form.append("mode", input.mode);
   const timeout = AbortSignal.timeout(POD_TRANSCRIBE_TIMEOUT_MS);
   try {
     const res = await fetch(`${base}/transcribe`, {
@@ -124,6 +138,15 @@ export async function transcribeOnPod(
       unknown
     > | null;
     if (res.ok && typeof body?.text === "string") {
+      // Timings only (never the audio or the text): to measure the engine.
+      logger.info(
+        {
+          mode: body.mode,
+          durationMs: body.durationMs,
+          timingsMs: body.timingsMs,
+        },
+        "pod engine timings"
+      );
       return {
         ok: true,
         text: body.text,

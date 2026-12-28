@@ -145,14 +145,18 @@ describe("release-gate-wait: the verdict for one read", () => {
   // a completed, green merge_group run of THIS sha with all 5 checks green.
   describe("a push run that took the merge queue's Full suite", () => {
     const SHA = "a".repeat(40);
-    const queueRun = (over: object = {}) => ({
+    // A queue run's checks are GitHub Actions' own (queueRunProblem ignores
+    // any other app's), so the sample data carries `app`, as the wire does.
+    const actions = (cs: Check[]) =>
+      cs.map((c) => ({ ...c, app: { slug: "github-actions" } }));
+    const queueRun = (over: { checks?: Check[] } & object = {}) => ({
       id: 777,
       event: "merge_group",
       head_sha: SHA,
       status: "completed",
       conclusion: "success",
-      checks: green(),
       ...over,
+      checks: actions(over.checks ?? green()),
     });
     const took = (q: object) => ({ ...run(green()), queue: q });
 

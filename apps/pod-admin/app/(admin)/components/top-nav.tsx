@@ -162,7 +162,7 @@ export function TopNav({
             group flex h-8 w-full items-center gap-2 rounded-md
             bg-content2/40 px-3
             ring-1 ring-inset ring-foreground/[0.06]
-            text-[12.5px] text-foreground/65
+            type-meta text-foreground/65
             transition-colors hover:bg-content2/60 hover:text-foreground/85
             focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40
           "
@@ -198,7 +198,7 @@ export function TopNav({
                 size="sm"
                 showFallback
                 fallback={
-                  <span className="text-[10px] font-medium">{initials}</span>
+                  <span className="type-label font-medium">{initials}</span>
                 }
                 className="h-6 w-6"
               />
@@ -208,10 +208,10 @@ export function TopNav({
             <div className="flex flex-col p-1">
               {operatorEmail && (
                 <div className="px-3 pb-2 pt-2">
-                  <p className="truncate text-[12px] font-medium text-foreground">
+                  <p className="truncate type-meta font-medium text-foreground">
                     {operatorEmail}
                   </p>
-                  <p className="text-[11px] text-foreground/65">
+                  <p className="type-label text-foreground/65">
                     {operations
                       ? t("role.owner")
                       : role === "admin"
@@ -221,7 +221,7 @@ export function TopNav({
                 </div>
               )}
               {podHost && (
-                <p className="px-3 pb-2 font-mono text-[11px] text-foreground/65">
+                <p className="px-3 pb-2 font-mono type-label text-foreground/65">
                   {tl("lens.signedIn", { host: podHost })}
                 </p>
               )}
@@ -235,11 +235,11 @@ export function TopNav({
                   the landing site because a pod cannot host its own billing. */}
               <a
                 href={marked ? keepAccessHref(role) : "/settings/security"}
-                className="flex items-center justify-between gap-2 rounded-md px-3 py-2 text-[12.5px] text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex items-center justify-between gap-2 rounded-md px-3 py-2 type-meta text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {t("user.security")}
                 {marked ? (
-                  <span className="text-[11px] text-foreground/60">
+                  <span className="type-label text-foreground/60">
                     {t("user.mark.keepAccess")}
                   </span>
                 ) : (
@@ -252,7 +252,7 @@ export function TopNav({
                 <a
                   key={href}
                   href={href}
-                  className="flex items-center rounded-md px-3 py-2 text-[12.5px] text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="flex items-center rounded-md px-3 py-2 type-meta text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   {t(label)}
                 </a>
@@ -265,7 +265,7 @@ export function TopNav({
                   href={openIn({ kind: "account", page }).href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center justify-between gap-2 rounded-md px-3 py-2 text-[12.5px] text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="flex items-center justify-between gap-2 rounded-md px-3 py-2 type-meta text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   {t(label)}
                   <ArrowUpRight
@@ -278,7 +278,7 @@ export function TopNav({
                 href={openIn({ kind: "guide", slug: "quickstart" }).href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between gap-2 rounded-md px-3 py-2 text-[12.5px] text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex items-center justify-between gap-2 rounded-md px-3 py-2 type-meta text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {t("user.docs")}
                 <ExternalLink className="h-3 w-3 text-foreground/40" />
@@ -290,7 +290,7 @@ export function TopNav({
                 onClick={handleSignOut}
                 className="
                   flex items-center gap-2 px-3 py-2 text-left
-                  text-[12.5px] text-foreground/85
+                  type-meta text-foreground/85
                   hover:bg-content2/60
                   rounded-md
                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40

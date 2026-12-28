@@ -294,13 +294,13 @@ export function SkillObject({
     : undefined;
   const instructionsSection = instruction && !wordsAreTitle && (
     <section className="flex flex-col gap-2">
-      <h2 className="text-[13px] font-medium text-foreground">
+      <h2 className="type-caption font-medium text-foreground">
         {knowhow ? k("object.words") : t("skill.instructions")}
       </h2>
       {body ? (
         <ContentBody prepared={prepareContent(body, "markdown")} />
       ) : skill.bodyDocumentId ? (
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("skill.inDocument")}{" "}
           <ExitLink
             exit={openIn({
@@ -312,7 +312,7 @@ export function SkillObject({
           />
         </p>
       ) : (
-        <p className="text-[12.5px] text-foreground/65">{t("skill.noBody")}</p>
+        <p className="type-meta text-foreground/65">{t("skill.noBody")}</p>
       )}
     </section>
   );
@@ -383,7 +383,7 @@ export function SkillObject({
                 {instructionsSection}
                 {/* Why a Tool has no history; a Know-how page draws none. */}
                 {!knowhow && (
-                  <p className="text-[12.5px] text-foreground/65">
+                  <p className="type-meta text-foreground/65">
                     {t("skill.silence")}
                   </p>
                 )}
@@ -400,7 +400,7 @@ export function SkillObject({
         ...(knowhow === "skill"
           ? { rail: <SkillRail skill={skill} /> }
           : knowhow === "rule"
-            ? { rail: <RuleRail skillId={skill.id} /> }
+            ? { rail: <RuleRail skill={skill} /> }
             : {}),
         advanced: {
           ids: [
@@ -450,7 +450,7 @@ export function SkillObject({
             />
           )}
         </div>
-        {refusal && <p className="text-[12.5px] text-status-down">{refusal}</p>}
+        {refusal && <p className="type-meta text-status-down">{refusal}</p>}
       </ConfirmModal>
     </>
   );

@@ -1,0 +1,187 @@
+{
+  "advance_stage": {
+    "file": "packages/api/src/services/focus-sessions/__tests__/advance-if-stage-met.pglite.test.ts",
+    "title": "a retried job and a next stage already met",
+    "delivers": ["deliver(", "react("]
+  },
+  "ask": {
+    "file": "packages/api/src/services/reactions/__tests__/answer-router.pglite.test.ts",
+    "title": "a redelivered move asks no second time, and keeps the answer given meanwhile",
+    "delivers": ["handleReactions("]
+  },
+  "ask_decision": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "decision: one an agent proposes asks its person once, and stops asking once decided",
+    "delivers": ["handleReactions("]
+  },
+  "bind_session": {
+    "file": "packages/api/src/services/focus-sessions/__tests__/standing-sessions.pglite.test.ts",
+    "title": "finishes; its rule's job, delivered twice, opens Pod care and binds it once",
+    "delivers": ["handleReactions("]
+  },
+  "close_ask": {
+    "file": "packages/api/src/services/reactions/__tests__/explicit-target-effects.pglite.test.ts",
+    "title": "a redelivered move closes the question once",
+    "delivers": ["handleReactions("]
+  },
+  "close_declined_import_run": {
+    "file": "packages/api/src/services/reactions/__tests__/proposal-rules-delivered-twice.pglite.test.ts",
+    "title": "each converted rule acts once when its job is delivered twice",
+    "delivers": ["deliverAndRunTwice("]
+  },
+  "converge_asks": {
+    "file": "packages/api/src/services/focus-sessions/__tests__/room-ask-card.pglite.test.ts",
+    "title": "one move's reactions job delivered twice posts one card",
+    "delivers": ["handleReactions("]
+  },
+  "count_goal": {
+    "file": "packages/api/src/services/tracks/__tests__/goal-count-across-spaces.pglite.test.ts",
+    "title": "a person approves what a run of the goal proposed",
+    "delivers": ["deliver(", "handleReactions("]
+  },
+  "create_next_occurrence": {
+    "file": "packages/api/src/services/reactions/__tests__/create-next-occurrence-effect.pglite.test.ts",
+    "title": "a redelivered move makes no second",
+    "delivers": ["handleReactions("]
+  },
+  "follow_outside_fact": {
+    "file": "packages/api/src/services/focus-sessions/__tests__/session-facts.pglite.test.ts",
+    "title": "a merge whose job is delivered again moves its outcome once",
+    "delivers": ["handleReactions("]
+  },
+  "grade_ended_run": {
+    "file": "packages/api/src/services/focus-sessions/__tests__/session-end-rules.pglite.test.ts",
+    "title": "graded once, by the rule its close named",
+    "delivers": ["handleReactions("]
+  },
+  "keep_connection_syncing": {
+    "file": "packages/api/src/services/reactions/__tests__/proposal-rules-delivered-twice.pglite.test.ts",
+    "title": "an approved connection import: ONE standing rule, by the rule; nothing before its job",
+    "delivers": ["deliverAndRunTwice("]
+  },
+  "lift_access_block": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "access: the decision's job lifts the block, once",
+    "delivers": ["handleReactions("]
+  },
+  "meet_outcomes": {
+    "file": "packages/api/src/services/reactions/__tests__/meet-outcomes.pglite.test.ts",
+    "title": "the recipe case",
+    "delivers": ["react("]
+  },
+  "note_interaction": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "last spoke to: a past meeting linked and an outreach sent each move the person's date, once",
+    "delivers": ["handleReactions("]
+  },
+  "notify": {
+    "file": "packages/api/src/notifications/__tests__/session-attention-notifications.pglite.test.ts",
+    "title": "a REDELIVERED close move writes no second row",
+    "delivers": ["closeAndReact(", "handleReactions("]
+  },
+  "pause_session": {
+    "file": "packages/jobs/src/workers/reactions.pglite.test.ts",
+    "title": "pauses the run's session, held on the person",
+    "delivers": ["handleReactions("]
+  },
+  "push_needs_you": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "needs-you: one push per raised fact, read or not",
+    "delivers": ["handleReactions("]
+  },
+  "reach_stage_status": {
+    "file": "packages/api/src/services/focus-sessions/__tests__/stage-on-approved.pglite.test.ts",
+    "title": "delivered again after a person moved it back, the status stays theirs",
+    "delivers": ["react("]
+  },
+  "recap_session": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "recap: a session moved to its last step queues one recap, once",
+    "delivers": ["handleReactions("]
+  },
+  "recheck_answer": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "the person's own check it named brings ONE card",
+    "delivers": ["handleReactions("]
+  },
+  "resume": {
+    "file": "packages/api/src/services/reactions/__tests__/explicit-target-effects.pglite.test.ts",
+    "title": "resumes the paused thing through its own door",
+    "delivers": ["handleReactions("]
+  },
+  "retire_moot": {
+    "file": "packages/api/src/services/reactions/__tests__/proposal-rules-delivered-twice.pglite.test.ts",
+    "title": "each converted rule acts once when its job is delivered twice",
+    "delivers": ["deliverAndRunTwice("]
+  },
+  "roll_up": {
+    "file": "packages/api/src/services/focus-sessions/lane-rollup.pglite.test.ts",
+    "title": "a retried close move changes nothing",
+    "delivers": ["closeAndReact(", "handleReactions("]
+  },
+  "route_answer": {
+    "file": "packages/api/src/services/reactions/__tests__/answer-router.pglite.test.ts",
+    "title": "a REAL kind that acted before a passing fault is safe on the retry",
+    "delivers": ["handleReactions("]
+  },
+  "run_flow": {
+    "file": "packages/api/src/services/reactions/__tests__/explicit-target-effects.pglite.test.ts",
+    "title": "opens one run through the run-creation door; a retried move starts nothing",
+    "delivers": ["handleReactions("]
+  },
+  "run_goal_loop": {
+    "file": "packages/api/src/services/tracks/__tests__/goal-loop.pglite.test.ts",
+    "title": "a run of the goal closing makes it propose its next run",
+    "delivers": ["runSessionRule("]
+  },
+  "settle_merged_asks": {
+    "file": "packages/api/src/services/focus-sessions/__tests__/merged-asks.pglite.test.ts",
+    "title": "the same moves delivered twice settle each merged ask once",
+    "delivers": ["react("]
+  },
+  "settle_proposal": {
+    "file": "packages/api/src/services/reactions/__tests__/proposal-rules-delivered-twice.pglite.test.ts",
+    "title": "each converted rule acts once when its job is delivered twice",
+    "delivers": ["deliverAndRunTwice("]
+  },
+  "start_playbook": {
+    "file": "packages/api/src/services/reactions/__tests__/start-playbook-delivered-twice.pglite.test.ts",
+    "title": "a move delivered again after its run ended starts no second session",
+    "delivers": ["handleReactions("]
+  },
+  "tell_automation_broken": {
+    "file": "packages/api/src/services/automations/scan-broken-automations.pglite.test.ts",
+    "title": "a redelivered fact tells nobody again",
+    "delivers": ["deliver("]
+  },
+  "tell_other_rooms": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "rooms: an edit is noted once in each other room that names it; one no room names, or a sync's, queues no job",
+    "delivers": ["handleReactions("]
+  },
+  "tell_pod_admins": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "pod-wide proposal: the pod's admin is told once; a space's or a decided one tells nobody",
+    "delivers": ["handleReactions("]
+  },
+  "tell_unblocked": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "unblock: a close tells the session that waited on it, once",
+    "delivers": ["handleReactions("]
+  },
+  "wake_session_news": {
+    "file": "packages/api/src/services/focus-sessions/__tests__/session-end-rules.pglite.test.ts",
+    "title": "a redelivery changes nothing",
+    "delivers": ["handleReactions("]
+  },
+  "welcome_import": {
+    "file": "packages/api/src/services/reactions/__tests__/converted-notice-reactors.pglite.test.ts",
+    "title": "import: a reviewed import is summed up in the person's chat, once, a few seconds later",
+    "delivers": ["handleReactions("]
+  },
+  "write_closing_report": {
+    "file": "packages/api/src/services/focus-sessions/__tests__/session-end-rules.pglite.test.ts",
+    "title": "a redelivery changes nothing",
+    "delivers": ["handleReactions("]
+  }
+}

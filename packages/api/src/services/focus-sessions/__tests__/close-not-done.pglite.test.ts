@@ -29,7 +29,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     close: () => Promise<void>;
   },
-  /** The close events emitted (`emitSideEffects`), for what a link reads. */
+  /** The close events owed, for what a link reads. */
   emitted: [] as Array<{ subjectId?: string; data?: Record<string, unknown> }>,
 }));
 
@@ -69,12 +69,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (f) => {
       h.emitted.push(f);
     }),
-    emitSideEffects: async (p: {
-      subjectId?: string;
-      data?: Record<string, unknown>;
-    }) => {
-      h.emitted.push(p);
-    },
   };
 });
 vi.mock("@synap/jobs", async (importOriginal) => ({
@@ -95,7 +89,7 @@ vi.mock("../../../utils/domain-event-bridge.js", () => ({
   emitHubRealtimeEvent: () => undefined,
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
+  logRequested: async () => "evt",
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
@@ -247,6 +241,82 @@ const hubComplete = (id: string, body: unknown) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+
+describe("billing a client: two checks listen to one proof", () => {
+  // The playbook's own pair: the payment that came when due, and the one that
+  // came after a reminder, in a step an invoice paid on time never enters.
+  const billed = async () => {
+    const id = await seed({
+      criteria: [
+        ["payment-matched", "due"],
+        ["late-payment-matched", "chase"],
+      ].map(([key, stageKey]) => ({
+        key,
+        stageKey,
+        statement: `The payment is matched (${stageKey})`,
+        check: { kind: "evidence", evidenceKey: "payment-reference" },
+      })),
+    });
+    await q(
+      `update focus_sessions set current_stage = 'due', stages = $2::jsonb where id = $1`,
+      [
+        id,
+        JSON.stringify([
+          { key: "due", name: "Due" },
+          { key: "chase", name: "Chase" },
+        ]),
+      ]
+    );
+    return id;
+  };
+  const post = async (id: string, evidence: Record<string, unknown>) => {
+    const res = await app().request(`/focus-sessions/${id}/evaluations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ evidence }),
+    });
+    expect(res.status).toBe(200);
+  };
+  const passed = async (id: string) =>
+    (
+      await q<{ criterion_key: string }>(
+        `select criterion_key from session_evaluations where session_id = $1 and verdict = 'pass' order by criterion_key`,
+        [id]
+      )
+    ).rows.map((r) => r.criterion_key);
+
+  it("paid on time: one post under the shared name grades both, and the run closes", async () => {
+    const id = await billed();
+    await post(id, { "payment-reference": { passed: true, detail: "INV-7" } });
+    expect(await passed(id)).toEqual([
+      "late-payment-matched",
+      "payment-matched",
+    ]);
+    expect((await mcpClose({ sessionId: id })).status).toBe("closed");
+  });
+
+  it("no post: neither, and the close is refused", async () => {
+    const id = await billed();
+    await post(id, {});
+    expect(await passed(id)).toEqual([]);
+    expect(await mcpClose({ sessionId: id })).toMatchObject({
+      reasonCode: "NOT_DONE",
+    });
+    expect((await rowOf(id)).status).toBe("active");
+  });
+
+  it("posted under one check's key: only that one, and the refusal names what the other takes", async () => {
+    const id = await billed();
+    await post(id, { "payment-matched": { passed: true } });
+    expect(await passed(id)).toEqual(["payment-matched"]);
+    const refusal = await mcpClose({ sessionId: id });
+    expect(String(refusal.error)).toContain(
+      'late-payment-matched (evidence: "payment-reference")'
+    );
+    await post(id, { "payment-reference": { passed: true } });
+    expect((await mcpClose({ sessionId: id })).status).toBe("closed");
+  });
+});
 
 describe("an agent's close is checked against what the session owes", () => {
   it("refuses `closed` while a required criterion was never graded, naming it", async () => {

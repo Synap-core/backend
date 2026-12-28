@@ -3,7 +3,7 @@
  *
  * Capture salvages a refused typed capture by checking the TYPE of the error
  * the entity door threw (`cause instanceof PropertyValidationError`) and
- * retrying the same kind with its properties dropped; any other error sends
+ * retrying the same kind without the refused one; any other error sends
  * the capture to the plain `note` kind. The door now adds a sentence ("an
  * update of this space adds this state") to that error: it must stay the same
  * error object, or a refused lead is saved as a plain note.
@@ -74,7 +74,7 @@ vi.mock("../../utils/intelligence-routing.js", async (importOriginal) => ({
           {
             profileSlug: "lead",
             title: "Booked lead",
-            properties: { stage: "booked" },
+            properties: { stage: "booked", budget: 1200 },
             confidence: 1,
           },
         ],
@@ -115,7 +115,14 @@ vi.mock("../entities.js", async () => {
               ],
               "p-lead",
               [{ field: "stage", rejected: ["booked"] }],
-              "0bbbbbbb-0000-4000-8000-000000000002"
+              "0bbbbbbb-0000-4000-8000-000000000002",
+              [
+                {
+                  key: "stage",
+                  message:
+                    "Property 'stage': Value 'booked' not in enum: lead, won",
+                },
+              ]
             );
             throw e;
           }
@@ -139,7 +146,7 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("capture of a lead with a state that waits", () => {
-  it("keeps the kind (properties dropped) and is not saved as a plain note", async () => {
+  it("keeps the kind and its other fields, and is not saved as a plain note", async () => {
     const caller = captureRouter.createCaller({
       authenticated: true,
       userId: USER,
@@ -159,6 +166,8 @@ describe("capture of a lead with a state that waits", () => {
     expect(out.propertiesDropped).toBe(true);
     expect(out.degradedFrom).toBeUndefined();
     expect(h.creates.map((c) => c.profileSlug)).toEqual(["lead", "lead"]);
+    expect(h.creates[1]!.properties).toMatchObject({ budget: 1200 });
+    expect(h.creates[1]!.properties).not.toHaveProperty("stage");
     expect(h.creates.map((c) => c.profileSlug)).not.toContain("note");
   });
 });

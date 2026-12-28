@@ -427,13 +427,13 @@ export function CellConsole({
           errorMessage={
             problems.source ? t("cells.form.required.source") : undefined
           }
-          classNames={{ input: "font-mono text-[12px] leading-5" }}
+          classNames={{ input: "font-mono type-meta leading-5" }}
           spellCheck="false"
         />
       ) : (
         <pre
           aria-label={t("cells.view.code")}
-          className="max-h-[70vh] overflow-auto whitespace-pre rounded-lg bg-foreground/[0.04] p-4 font-mono text-[12px] leading-5 text-foreground"
+          className="max-h-[70vh] overflow-auto whitespace-pre rounded-lg bg-foreground/[0.04] p-4 font-mono type-meta leading-5 text-foreground"
         >
           {form.source}
         </pre>
@@ -472,7 +472,7 @@ export function CellConsole({
     return (
       <div className="flex flex-col gap-3">
         {dirty && (
-          <p className="text-[12px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("cells.form.unsavedPreview", { n: versions.selected ?? 0 })}
           </p>
         )}
@@ -636,7 +636,7 @@ export function CellConsole({
                   {spaceName(row.workspaceId)}
                 </InspectorFact>
                 <InspectorFact label={t("cells.settings.key")}>
-                  <code className="break-all font-mono text-[11.5px]">
+                  <code className="break-all font-mono type-meta">
                     {row.key}
                   </code>
                 </InspectorFact>
@@ -658,7 +658,7 @@ export function CellConsole({
             ) : (
               <>
                 <InspectorSection title={open("cell.reads")} defaultOpen>
-                  <div className="text-[12.5px] text-foreground">
+                  <div className="type-meta text-foreground">
                     {builtIn
                       ? open(
                           builtInReads(builtIn) === "live"
@@ -672,7 +672,7 @@ export function CellConsole({
                 </InspectorSection>
                 {custom && (
                   <InspectorSection title={open("cell.writes")}>
-                    <div className="text-[12.5px] text-foreground">
+                    <div className="type-meta text-foreground">
                       {readWords(declaredWords(definition?.writes))}
                     </div>
                   </InspectorSection>
@@ -682,7 +682,7 @@ export function CellConsole({
                     title={t("cells.props.props")}
                     count={propsList.length}
                   >
-                    <ul className="flex flex-col gap-0.5 text-[12.5px] text-foreground">
+                    <ul className="flex flex-col gap-0.5 type-meta text-foreground">
                       {propsList.map((p) => (
                         <li key={p}>{humanizeToken(p)}</li>
                       ))}

@@ -121,6 +121,7 @@ describe("connect words and calls", () => {
         sessionId: "s1",
         expectedLabel: "Connect Stripe",
         askFingerprint: "fp",
+        askVersion: 2,
       })
     ).toEqual({
       providerId: "stripe",
@@ -128,6 +129,7 @@ describe("connect words and calls", () => {
         sessionId: "s1",
         expectedLabel: "Connect Stripe",
         askFingerprint: "fp",
+        askVersion: 2,
       },
     });
   });

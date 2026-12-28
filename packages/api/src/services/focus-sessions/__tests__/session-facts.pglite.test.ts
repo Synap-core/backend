@@ -2,7 +2,7 @@
  * A CHECK MET BY A FACT THE POD RECORDED CLOSES BY ITSELF, and nothing an
  * agent types can do the same (plan 54c5b2d0 §1). One PGlite, end to end: the
  * REAL observation door under a REAL key grant, the REAL outbox delivery and
- * sweep reactor, the job it queues run by the REAL `runDevLoopObservation`,
+ * rules engine, the job it queues run by the REAL effect that follows the fact,
  * the REAL readers and the REAL grading door. Stubbed: only pg-boss (the job
  * is captured, then run) and the session room's posts.
  */
@@ -72,10 +72,16 @@ vi.mock("../../messaging/post-message.js", async (importOriginal) => ({
 
 import { recordSessionSpawn, runWithGrant } from "@synap/database";
 import {
+  followOutsideFactReactionEffect,
   recordObservation,
   registerObservationReactors,
 } from "../../observations/record-observation.js";
-import { runDevLoopObservation } from "../../dev-loop/run-observation.js";
+import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import {
+  handleReactions,
+  registerReactionsReactor,
+  REACTIONS_QUEUE,
+} from "@synap/jobs/workers/reactions.js";
 import { evaluateSession } from "../evaluations/evaluate.js";
 import { recordSessionEvaluation } from "../evaluations/record.js";
 import { sessionCriterionSchema } from "../../../schemas/session-criteria.js";
@@ -123,6 +129,8 @@ beforeAll(async () => {
     },
   };
   registerObservationReactors();
+  registerReactionsReactor();
+  registerReactionEffect(followOutsideFactReactionEffect);
 }, 180_000);
 
 beforeEach(async () => {
@@ -183,8 +191,8 @@ async function post(
       ...(opts.trust ? { trust: opts.trust } : {}),
     })
   );
-  const jobs = h.sent.filter((s) => s.name === "dev-loop-observation");
-  for (const j of jobs) await runDevLoopObservation(j.data);
+  const jobs = h.sent.filter((s) => s.name === REACTIONS_QUEUE);
+  for (const j of jobs) await handleReactions(j.data);
   return jobs.length;
 }
 
@@ -788,6 +796,32 @@ describe("the other facts", () => {
       [id]
     );
     expect(passed.map((r) => r.criterion_key)).toEqual(["live", "proof"]);
+  });
+
+  it("a merge whose job is delivered again moves its outcome once", async () => {
+    const id = await seed([], [PR_SLOT(9)]);
+    await post(
+      "dev.pr_merged",
+      pull(9, id, sha("a"), { base: "main", intoDefault: true })
+    );
+    const slotOf = async () =>
+      (
+        await q<{ slot: Record<string, unknown> }>(
+          `select expected_outputs -> 0 as slot from focus_sessions where id = $1`,
+          [id]
+        )
+      )[0]!.slot;
+    const delivered = await slotOf();
+    expect(delivered.status).toBe("done");
+
+    const again = h.sent.find((s) => s.name === REACTIONS_QUEUE)!.data;
+    expect((await handleReactions(again)).applied).toBe(0);
+    expect((await handleReactions(again)).applied).toBe(0);
+    expect(await slotOf()).toEqual(delivered);
+    const logged = await q(
+      `select id from events where type = 'reaction.applied' and subject_id = 'builtin:outside-fact-moves-its-work'`
+    );
+    expect(logged).toHaveLength(1);
   });
 
   it("links: a child session counts, one that was called off does not", async () => {

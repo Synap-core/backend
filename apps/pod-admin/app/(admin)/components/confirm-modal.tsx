@@ -126,10 +126,10 @@ export function ConfirmModal({
     >
       <ModalContent>
         <ModalHeader className="flex flex-col gap-1 pb-2">
-          <h2 className="text-[15px] font-medium text-foreground">{title}</h2>
+          <h2 className="type-body font-medium text-foreground">{title}</h2>
         </ModalHeader>
         <ModalBody className="pb-2">
-          <div className="text-[12.5px] leading-relaxed text-foreground/65">
+          <div className="type-meta leading-relaxed text-foreground/65">
             {consequence}
           </div>
           {children ? <div className="mt-3">{children}</div> : null}

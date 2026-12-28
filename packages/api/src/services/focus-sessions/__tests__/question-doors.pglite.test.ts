@@ -57,7 +57,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...actual,
     getBoss: () => ({ send: async () => "job" }),
     dispatchLifecycleTransition: vi.fn(async () => true),
-    emitSideEffects: vi.fn(async () => undefined),
     registerReactor: vi.fn(),
   };
 });
