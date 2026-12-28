@@ -18,11 +18,17 @@ export const en = {
   "approve.already": "Already approved: nothing changed",
   // An approved share: what is known of the invitation's email.
   "approve.mail.no_mailer":
-    "The person invited hasn’t been told: this pod can’t send email. For a link to send yourself, stop sharing with them, then invite them again.",
+    "The person invited hasn’t been told: this pod can’t send email.",
   "approve.mail.no_answer":
-    "The invitation email may still arrive, but nothing confirmed it. For a link to send yourself, stop sharing with them, then invite them again.",
+    "The invitation email may still arrive, but nothing confirmed it.",
   "approve.mail.not_sent":
-    "The person invited hasn’t been told: the invitation email didn’t go. For a link to send yourself, stop sharing with them, then invite them again.",
+    "The person invited hasn’t been told: the invitation email didn’t go.",
+  // Where a link comes from. A project share has no stop here yet, and an open
+  // invitation is never made twice: said as it is, no button is named.
+  "approve.link.page":
+    "For a link to send yourself, stop sharing the page with them, then invite them again.",
+  "approve.link.project":
+    "There is no link to copy for this invitation. It ends in 7 days; inviting them again after that gives a new link.",
   // A capture that filed part of itself: what landed and what needs the
   // person, never "nothing changed" (founder, 3 Dec 2026).
   "approve.partialApply": "{filed} of {total} filed",
@@ -82,11 +88,15 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# élément n’a pas été appliqué.} other {# éléments n’ont pas été appliqués.}}",
   "approve.already": "Déjà approuvée : rien n’a changé",
   "approve.mail.no_mailer":
-    "La personne invitée n’est pas prévenue : ce pod ne peut pas envoyer d’e-mail. Pour un lien à envoyer vous-même, arrêtez le partage avec elle, puis invitez-la à nouveau.",
+    "La personne invitée n’est pas prévenue : ce pod ne peut pas envoyer d’e-mail.",
   "approve.mail.no_answer":
-    "L’e-mail d’invitation peut encore arriver, mais rien ne le confirme. Pour un lien à envoyer vous-même, arrêtez le partage avec la personne, puis invitez-la à nouveau.",
+    "L’e-mail d’invitation peut encore arriver, mais rien ne le confirme.",
   "approve.mail.not_sent":
-    "La personne invitée n’est pas prévenue : l’e-mail d’invitation n’est pas parti. Pour un lien à envoyer vous-même, arrêtez le partage avec elle, puis invitez-la à nouveau.",
+    "La personne invitée n’est pas prévenue : l’e-mail d’invitation n’est pas parti.",
+  "approve.link.page":
+    "Pour un lien à envoyer vous-même, arrêtez le partage de la page avec cette personne, puis invitez-la à nouveau.",
+  "approve.link.project":
+    "Il n’y a pas de lien à copier pour cette invitation. Elle prend fin dans 7 jours ; inviter à nouveau la personne ensuite donne un nouveau lien.",
   "approve.partialApply": "{filed} sur {total} classés",
   "approve.needsYou":
     "{n, plural, one {# attend votre action} other {# attendent votre action}} : ouvrez la demande pour corriger.",

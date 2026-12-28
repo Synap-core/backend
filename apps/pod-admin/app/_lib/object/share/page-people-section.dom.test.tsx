@@ -346,13 +346,26 @@ describe("inviting one person", () => {
     }
   );
 
-  it("an email that went is said, with no link to copy", async () => {
-    h.person = { status: "invited", emailSent: true, emailIssue: null };
+  it("an email that went is said, and its link waits in the person's menu", async () => {
+    const copied: string[] = [];
+    vi.stubGlobal("navigator", {
+      clipboard: { writeText: async (s: string) => void copied.push(s) },
+    });
+    h.person = {
+      status: "invited",
+      emailSent: true,
+      emailIssue: null,
+      token: "tok/1",
+    };
     await opened();
     await typeEmail("ana@x.io");
     await click("Invite");
     expect(text()).toContain("Invitation sent to ana@x.io.");
     expect(named("Copy invite link")).toBeUndefined();
+    // Nobody is told they still have to copy it.
+    expect(row("ana@x.io")).not.toContain("Link not copied yet");
+    await click("Copy their invite link");
+    expect(copied).toEqual([`${window.location.origin}/invite/tok%2F1`]);
   });
 
   it("sends the page's NEWEST version, says no email went, and hands the link over", async () => {

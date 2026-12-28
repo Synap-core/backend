@@ -119,7 +119,9 @@ describe("what an invitation came to", () => {
       token: "tok",
       until: null,
     });
-    expect(pageInviteOf(result({ emailSent: true }), "a").kind).toBe("emailed");
+    expect(
+      pageInviteOf(result({ emailSent: true, token: "tok" }), "a@x.io")
+    ).toEqual({ kind: "emailed", email: "a@x.io", token: "tok" });
   });
 
   it("already invited, already in, or waiting for approval", () => {

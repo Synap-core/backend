@@ -70,6 +70,21 @@ describe("readApproveAnswer: what the pod answered an approve", () => {
     }
   );
 
+  it("names the way to a link that exists for what was shared, and none it doesn't know", () => {
+    const said = (on?: "page" | "project") =>
+      decisionReceipt(
+        readApproveAnswer({
+          success: true,
+          invitation: { on, emailSent: false, emailIssue: "not_sent" },
+        })
+      ).description;
+    expect(said("page")).toMatch(/stop sharing the page with them/);
+    // A project share has no stop in the panel (`person-section.tsx`).
+    expect(said("project")).toMatch(/no link to copy/);
+    expect(said("project")).not.toMatch(/stop sharing/);
+    expect(said()).not.toMatch(/link/);
+  });
+
   it("a batch says how many invitations may not have been emailed", () => {
     const unmailed = unmailedIn([
       { invitation: { emailSent: false, emailIssue: "not_sent" } },

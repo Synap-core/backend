@@ -98,7 +98,8 @@ export type InviteMailIssue = NonNullable<PersonInvite["emailIssue"]>;
 
 /** What the last invitation, or the last new version sent, came to. */
 export type PageInvite =
-  | { kind: "emailed"; email: string }
+  /** The email went. The link stays reachable: an email can land in spam. */
+  | { kind: "emailed"; email: string; token: string | null }
   /**
    * No email is known to have gone: the link is here, once. `issue`: this pod
    * can't send, nobody answered (it may still arrive), or it did not go.
@@ -129,7 +130,11 @@ export function pageInviteOf(
       return { kind: "alreadyInvited", email: result.email };
     case "invited":
       return person.emailSent
-        ? { kind: "emailed", email: result.email }
+        ? {
+            kind: "emailed",
+            email: result.email,
+            token: person.token ?? null,
+          }
         : {
             kind: "copyLink",
             issue: person.emailIssue ?? "not_sent",

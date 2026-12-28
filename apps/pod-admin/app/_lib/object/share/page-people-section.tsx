@@ -9,8 +9,9 @@
  * What it says plainly, because the person would otherwise assume the reverse:
  *   - whether the invitation was emailed, as the pod answered it. When it
  *     can't say so (it has no way to send, nobody answered, it did not go) the
- *     invite link is here, ONCE, to send by hand (kept per address while the
- *     page is open, in that person's ⋯);
+ *     invite link is here, ONCE, to send by hand;
+ *   - emailed or not, the link is kept per address while the page is open, in
+ *     that person's ⋯ (an email can land in spam);
  *   - only who joined can open it: an invited person is said to be invited;
  *   - a page made again changes nothing for them until it is sent;
  *   - stopping closes the page for them, and a copy already open in their
@@ -66,6 +67,8 @@ interface HeldLink {
   email: string;
   url: string;
   copied: boolean;
+  /** Its email went: the link is only there in case, and nobody is asked to copy it. */
+  emailed: boolean;
 }
 
 export interface PagePeople {
@@ -208,7 +211,10 @@ export function usePagePeople(
     sent: boolean
   ): { words: string; show: () => void } => {
     const words = outcomeWords(invite, sent);
-    if (invite.kind === "copyLink" && invite.token) {
+    if (
+      (invite.kind === "copyLink" || invite.kind === "emailed") &&
+      invite.token
+    ) {
       const url = new URL(
         inviteLinkPath(invite.token),
         window.location.origin
@@ -218,7 +224,13 @@ export function usePagePeople(
         ...all.filter(
           (l) => l.documentId !== documentId || l.email !== invite.email
         ),
-        { documentId, email: invite.email, url, copied: false },
+        {
+          documentId,
+          email: invite.email,
+          url,
+          copied: false,
+          emailed: invite.kind === "emailed",
+        },
       ]);
     }
     return {
@@ -609,7 +621,11 @@ function Outcome({ people }: { people: PagePeople }) {
   const t = exportT();
   const { outcome } = people;
   if (!outcome || people.stopping || people.email.trim() !== "") return null;
-  const link = people.links.find((l) => l.email === outcome.email);
+  // Emailed: the link waits in that person's ⋯.
+  const link =
+    outcome.kind === "emailed"
+      ? undefined
+      : people.links.find((l) => l.email === outcome.email);
   return (
     <div
       className="flex w-full flex-col items-start gap-2"
@@ -720,7 +736,9 @@ function PersonLine({
       ? [t("share.page.status.until", { date: onDay(person.expiresAt) })]
       : []),
     ...(behind ? [t("share.page.status.behind")] : []),
-    ...(link && !link.copied ? [t("share.page.status.linkNotCopied")] : []),
+    ...(link && !link.copied && !link.emailed
+      ? [t("share.page.status.linkNotCopied")]
+      : []),
   ];
   return (
     <div className="type-meta flex items-center gap-2">

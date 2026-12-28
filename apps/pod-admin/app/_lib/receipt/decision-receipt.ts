@@ -48,7 +48,12 @@ export type InviteMailIssue = "no_mailer" | "no_answer" | "not_sent";
 export type DecisionOutcome =
   | { state: "applied"; verb: DecisionVerb }
   /** An applied share whose invitation is not known to have been emailed. */
-  | { state: "unmailed"; verb: "approve"; issue: InviteMailIssue }
+  | {
+      state: "unmailed";
+      verb: "approve";
+      issue: InviteMailIssue;
+      on?: "page" | "project";
+    }
   | {
       state: "partial_apply";
       verb: "approve";
@@ -62,6 +67,8 @@ export type DecisionOutcome =
   | { state: "failed"; verb: DecisionVerb; detail?: string };
 
 export interface InvitationAnswer {
+  /** What it invites to: only a page's share can be stopped and made again. */
+  on?: "page" | "project";
   emailSent: boolean;
   emailIssue: InviteMailIssue | null;
 }
@@ -135,6 +142,7 @@ export function readApproveAnswer(answer: ApproveAnswer): DecisionOutcome {
       state: "unmailed",
       verb: "approve",
       issue: answer.invitation.emailIssue ?? "not_sent",
+      ...(answer.invitation.on ? { on: answer.invitation.on } : {}),
     };
   }
   return { state: "applied", verb: "approve" };
@@ -217,7 +225,10 @@ export function decisionReceipt(
     case "unmailed":
       return {
         title: t("approve.applied"),
-        description: t(`approve.mail.${outcome.issue}`),
+        description: [
+          t(`approve.mail.${outcome.issue}`),
+          ...(outcome.on ? [t(`approve.link.${outcome.on}`)] : []),
+        ].join(" "),
         tone: "default",
         undo: revertable === true,
       };
