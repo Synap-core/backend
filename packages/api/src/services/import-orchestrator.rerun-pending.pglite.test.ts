@@ -123,7 +123,6 @@ vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
 vi.mock("@synap/events", () => ({
-  emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../utils/intelligence-routing.js", () => ({

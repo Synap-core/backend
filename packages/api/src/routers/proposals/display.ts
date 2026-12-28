@@ -89,6 +89,8 @@ import {
   sessionReadableWhere,
 } from "../../access/session-visibility.js";
 import { redactUnreadableSessionTargets } from "../../services/proposals/session-content-redaction.js";
+import { placeDoublesOfPage } from "../../services/projects/place-double.js";
+import type { PlaceDouble } from "@synap-core/types/proposals";
 import {
   flowReach,
   readRequiredToolNames,
@@ -144,6 +146,7 @@ import {
   GOVERNANCE_POLICY_SENTENCES,
   defaultAskSentence,
   updateOperationTargetId,
+  planDocumentHomeLine,
 } from "@synap-core/types/proposals";
 import {
   buildRunSessionStartTitle,
@@ -370,6 +373,11 @@ export function toProposalTrack(group: RunGroup | undefined): ProposalTrack {
 type DisplayEnrichedProposal = ProposalRow &
   ProposalClassFields & {
     request: UpdateRequest;
+    /**
+     * What it is the twin of, for THIS reader (`placeDoublesOfPage`): asked with
+     * their rights, never read off the request. Absent when there is none.
+     */
+    placeDoubles?: PlaceDouble[];
     /**
      * LEGACY, and a COALESCE: `agentUserId ?? createdBy ?? sourceId`. It answers
      * "a name to show" and deliberately cannot say WHICH role that name plays.
@@ -919,6 +927,8 @@ export async function enrichProposalsForDisplay(
             // Drift (update: live `documentId` vs snapshot) + removal (delete:
             // "a document" and its door).
             documentId: entities.documentId,
+            // The review's before for a change of home space.
+            homeWorkspaceId: entities.homeWorkspaceId,
           })
           .from(entities)
           // The entity `VisibilityRule` (access/registry.ts: owner-gated NULL
@@ -1637,12 +1647,19 @@ export async function enrichProposalsForDisplay(
   const objectRefsByRow = await resolveObjectRefs(
     rows.map((row, idx) => {
       const data = requests[idx]!.data;
+      const payload =
+        data && typeof data === "object" && !Array.isArray(data)
+          ? (data as Record<string, unknown>)
+          : undefined;
       return {
         workspaceId: row.workspaceId ?? null,
-        payload:
-          data && typeof data === "object" && !Array.isArray(data)
-            ? (data as Record<string, unknown>)
-            : undefined,
+        payload: withPreviousPointers(
+          payload,
+          (row.data as ProposalPreviousDataCarrier | null)?.previousData,
+          isLiveProposalStatus(row.status)
+            ? entityById.get(requests[idx]!.targetId)
+            : undefined
+        ),
       };
     }),
     { userId, roster: opts.roster ?? false }
@@ -1726,6 +1743,7 @@ export async function enrichProposalsForDisplay(
     }),
     { userId, roster: opts.roster ?? false }
   );
+  const doublesByRow = await placeDoublesOfPage(db, rows, userId);
 
   return rows.map((row, idx) => {
     // Legacy "Run entity.delete" rows re-derive to the action on the object,
@@ -1768,8 +1786,10 @@ export async function enrichProposalsForDisplay(
         }
       : undefined;
     // A deletion is named by what its approval removes, as it is now, never
-    // by the name stored on the request (which may be another record's).
+    // by the name stored on the request (which may be another record's). A row
+    // withheld above (its record is not the viewer's to read) gets no name.
     const deletedName =
+      rows[idx] !== inputRows[idx] ||
       !(isDeleteProposal(row, request) || isDeletion(row)) ||
       !deletesItsTarget(row)
         ? undefined
@@ -2068,6 +2088,7 @@ export async function enrichProposalsForDisplay(
           preview?: string | null;
           type?: string | null;
           documentId?: string | null;
+          homeWorkspaceId?: string | null;
           properties?: unknown;
         }
       | undefined = entityMeta;
@@ -2221,6 +2242,9 @@ export async function enrichProposalsForDisplay(
       // `proposals.get`, the Hub REST `GET /proposals/:id` answer).
       // See `failure-projection.ts`.
       ...projectProposalRowForViewer(row),
+      ...(doublesByRow[idx]!.length > 0
+        ? { placeDoubles: doublesByRow[idx] }
+        : {}),
       revisionHistory: redactRevisionHistory(
         row.revisionHistory,
         toolRunSecretKeys
@@ -2609,6 +2633,7 @@ function buildProposalReviewModel(params: {
     preview?: string | null;
     type?: string | null;
     documentId?: string | null;
+    homeWorkspaceId?: string | null;
     properties?: unknown;
   };
   /** Delete proposals only: what the removal takes with it. */
@@ -3497,6 +3522,7 @@ function buildPlanReviewGraph(
           ...(op.sessionRef ? { sessionRef: op.sessionRef } : {}),
           ...(op.sessionId ? { sessionId: op.sessionId } : {}),
           ...(op.expectedLabel ? { expectedLabel: op.expectedLabel } : {}),
+          ...(op.home ? { storedIn: planDocumentHomeLine(op.home)! } : {}),
         });
         return;
       case "create_link":
@@ -3655,10 +3681,37 @@ export interface ProposalPreviousData {
   profileSlug?: string | null;
   documentId?: string | null;
   properties?: Record<string, unknown>;
+  homeWorkspaceId?: string | null;
 }
 /** Local read-shape so the persisted snapshot is accessible against the published
  * @synap-core/types dist before it rebuilds with the new field. */
 type ProposalPreviousDataCarrier = { previousData?: ProposalPreviousData };
+
+/**
+ * The payload with what a repointed column held before, so the same floored
+ * read names it (`previousHomeWorkspaceId`, `previousDocumentId`).
+ */
+function withPreviousPointers(
+  payload: Record<string, unknown> | undefined,
+  previous: ProposalPreviousData | undefined,
+  live: { homeWorkspaceId?: string | null } | undefined
+): Record<string, unknown> | undefined {
+  if (!payload) return payload;
+  return {
+    ...payload,
+    ...("homeWorkspaceId" in payload
+      ? {
+          previousHomeWorkspaceId:
+            previous?.homeWorkspaceId !== undefined
+              ? previous.homeWorkspaceId
+              : live?.homeWorkspaceId,
+        }
+      : {}),
+    ...("documentId" in payload
+      ? { previousDocumentId: previous?.documentId }
+      : {}),
+  };
+}
 
 /**
  * Per-subjectType override for which flat payload field names the proposal card.

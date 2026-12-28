@@ -60,6 +60,10 @@ import {
   isAgentTypeAllowedToCreateWorkspaces,
   WORKSPACE_CREATE_AGENT_TYPE_ALLOWLIST,
 } from "../../../services/workspace-creation-service.js";
+import {
+  placeDoubleReply,
+  spaceDoublesProject,
+} from "../../../services/projects/place-double.js";
 import { applyTemplate } from "../../../services/template-apply/index.js";
 import { appliedPackageVersion } from "../../../services/applied-package-version.js";
 import {
@@ -1034,6 +1038,15 @@ export function registerWorkspacesRoutes(app: HubHono): void {
         409
       );
     }
+    // A space with a project's name (a template keeps its own): an agent's
+    // waits for the person, who reads why.
+    const doubles =
+      packageSlug || !workspaceName
+        ? null
+        : await spaceDoublesProject(await getDb(), {
+            userId: ownerId,
+            name: workspaceName,
+          });
     const declaredSlugs = (
       (definition as { profiles?: Array<{ slug?: unknown }> }).profiles ?? []
     )
@@ -1055,7 +1068,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
       workspaceId: null,
       subjectType: "workspace",
       action: "create",
-      forcePropose: mintsKind,
+      forcePropose: mintsKind || (!!agentUserId && !!doubles),
       data: {
         name: workspaceName ?? templateName ?? "untitled",
         definition,
@@ -1081,6 +1094,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
       return jsonGoverned(c, {
         status: "proposed",
         proposalId: perm.proposalId,
+        ...placeDoubleReply(doubles),
       });
     }
 
@@ -1113,6 +1127,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
           workspaceId: applied.workspaceId,
           created: applied.materializeStatus === "created",
           outcome: applied.outcome,
+          ...placeDoubleReply(doubles),
           ...(applied.layer2.status === "failed"
             ? {
                 layer2: {

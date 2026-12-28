@@ -39,6 +39,9 @@ const BRIEF_READ =
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
+const DOCUMENT_HOME =
+  "an AI's document is stored in the space of its work; null keeps it for the person (decision 05edbb30), after the manifest was frozen";
+
 const NEEDS_YOU_PAGING =
   "synap_needs_you pages one fold (fold, offset, detail: lean; findings 40df8ee6, c918009d), after the manifest was frozen";
 
@@ -77,6 +80,9 @@ const DOCUMENT_DOORS_HONEST =
 
 const BOARD_TOOLS_HONEST =
   "the board tools say what they do (whiteboard report 42c47956, #4 #17): place takes image and document pieces and says x/y are the centre; update_view_content's version is the format (always 1) and a required baseContentVersion refuses a board changed since it was read, after the manifest was frozen";
+const EVERY_QUESTION_ASKS =
+  "a question with no slotLabel is its own ask (one ask path, D2): synap_post_message's kind and slotLabel say so, after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -181,6 +187,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,
+  "synap_post_message.properties.kind.description": EVERY_QUESTION_ASKS,
+  "synap_post_message.properties.slotLabel.description": EVERY_QUESTION_ASKS,
   "synap_update_session.properties.reason": RETIRE_REASON,
   "synap_update_session.properties.retireOutput.description": RETIRE_REASON,
   "synap_post_message.properties.intent.enum": REPLY_WAKES_ASKER,
@@ -218,6 +226,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_project.properties.phase.description": PROJECT_PARENT,
   "synap_update_project.properties.targetDate.description": PROJECT_PARENT,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
+  "synap_create_document.properties.workspaceId.type": DOCUMENT_HOME,
+  "synap_create_document.properties.workspaceId.description": DOCUMENT_HOME,
   "synap_get_timeline.properties.goalId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.sessionId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.pr.description": TIMELINE_RANGE,

@@ -131,6 +131,10 @@ export function isSelfService(path: string): boolean {
     // need a valid Kratos session here — requiring pod_admin would 403 every
     // non-admin reviewer landing from an AI-sent /open/<id> link.
     path.startsWith("/proposal/") ||
+    // A page shared with this person by name (`/shared/<id>`).
+    // `shares.openPage` answers only the account the share names; requiring
+    // pod_admin would 403 every person a page was sent to.
+    /^\/shared\/[^/]+$/.test(path) ||
     // Signed-in `/open` is the compact web host for one entity or view.
     // `entities.get` / `views.get` re-check access server-side; requiring
     // pod_admin would 403 every non-admin operator landing from a share link.
@@ -175,11 +179,10 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // `visibleSkillsWhere`, agents by the roster floor (`queryAgentUsers`),
   // personal rows named to their person only, exceptions counted through
   // `userVisibleWhere` (what `governanceRules.listAll` lists). No write.
-  // Know-how › Skills, read-only: the instruction skills they can see, the
-  // reads Tools makes (`skills.list {allSpaces}`, floored by
-  // `visibleSkillsWhere`; `workspaces.list`, their memberships). The page
-  // makes no write; a member's row opens `/open/skill/<id>`, which
-  // re-checks. So it grants no reach.
+  // Know-how › Skills, read-only: the instruction skills they can see, from
+  // `knowhow.overview` (floored as above; `workspaces.list`, their
+  // memberships, names the spaces). The page makes no write; a member's row
+  // opens `/open/skill/<id>`, which re-checks. So it grants no reach.
   "/knowhow/skills",
   // Know-how › Rules, read-only: the rules that apply to their work.
   // `skills.list {allSpaces}` is floored by `visibleSkillsWhere` (pod rules,
@@ -192,7 +195,7 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // reads `workspaces.overview`, floored on the caller (`userVisibleWhere`
   // spaces, entities they may read, projects they may see), never the pod
   // admin's `adminOverview`. A member's card opens `/open/workspace/<id>`
-  // (the space's map, user-floored), and create / archive / delete are not
+  // (the space's Home, its map a tab away, user-floored), and create / archive / delete are not
   // drawn for them (each is re-checked server-side anyway). No reach.
   "/workspaces",
   // Projects, as a member's grid: `projects.cards`, floored like
@@ -347,6 +350,7 @@ const BANNED_ADMIN_PREFIXES = [
   "d/",
   "open/",
   "proposal/",
+  "shared/",
   "connect",
   "connection-requests/",
   "device",

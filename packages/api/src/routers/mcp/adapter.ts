@@ -338,7 +338,12 @@ async function executeToolCall(
   // at every door, not only the doors that forward `ctx.sessionId` (4bc6b9f4).
   const routed = () =>
     session?.attribution === "derived"
-      ? runWithDerivedSession(session.sessionId, invokeHandler, session.receipt)
+      ? runWithDerivedSession(
+          session.sessionId,
+          invokeHandler,
+          session.receipt,
+          session.run === true
+        )
       : session?.attribution === "explicit"
         ? runWithNamedSession(session.sessionId, invokeHandler)
         : invokeHandler();

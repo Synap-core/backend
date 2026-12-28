@@ -40,23 +40,21 @@ export function RoleCard({
           <Link
             href={href}
             data-card-door=""
-            className="min-w-0 truncate text-[14px] font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-2xl"
+            className="min-w-0 truncate type-row-title font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-2xl"
           >
             {name}
           </Link>
         ) : (
-          <span className="min-w-0 truncate text-[14px] font-medium text-foreground">
+          <span className="min-w-0 truncate type-row-title font-medium text-foreground">
             {name}
           </span>
         )}
         {tag ? (
-          <span className="shrink-0 text-[11.5px] text-foreground/55">
-            {tag}
-          </span>
+          <span className="shrink-0 type-meta text-foreground/55">{tag}</span>
         ) : null}
       </div>
-      <p className="text-[12.5px] leading-5 text-foreground/70">{line}</p>
-      <div className="mt-auto flex items-center gap-2 text-[12px] text-foreground/65">
+      <p className="type-meta leading-5 text-foreground/70">{line}</p>
+      <div className="mt-auto flex items-center gap-2 type-meta text-foreground/65">
         {holders}
       </div>
     </div>

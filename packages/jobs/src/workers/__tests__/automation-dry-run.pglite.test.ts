@@ -67,12 +67,15 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
+  const actual = await importOriginal<typeof import("@synap/events")>();
   return {
     ...actual,
-    emitSideEffects: async () => {
+    // The real owe, counted; its delivery is events' own suite.
+    oweEvent: async (...args: Parameters<typeof actual.oweEvent>) => {
       h.calls.sideEffects += 1;
+      return actual.oweEvent(...args);
     },
+    dispatchOwed: async () => 0,
     dispatchLifecycleTransition: async () => undefined,
     getBoss: () => {
       h.calls.boss += 1;
@@ -456,6 +459,10 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value as PgTable));
   }
+  // What an owed fact's key is deduped on (0502).
+  await h.client!.exec(
+    `create unique index event_outbox_dedupe on event_outbox (dedupe_key) where dedupe_key is not null`
+  );
 }, 180_000);
 
 beforeEach(async () => {

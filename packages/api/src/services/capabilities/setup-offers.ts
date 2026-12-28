@@ -1,0 +1,402 @@
+/**
+ * `connectors.setupOffers`: after a person connects a tool, what could be set
+ * up FOR them with it: the automations and playbooks that use it.
+ *
+ *   in_pod_off   already on the pod, not on: an automation or playbook that
+ *                calls one of the tool's verbs (or a playbook that requires the
+ *                tool's capability key), whose status is draft, paused or off.
+ *                One that is already `on` is never offered (`alreadyOn` names it).
+ *   installable  from the catalog, not on the pod: a package whose definition
+ *                declares a `{kind: capability, relation: require}` dependency
+ *                on the tool's capability slug.
+ *
+ * Rules held here:
+ *   - The in-pod level is ONE derivation with the capability update
+ *     (`findProcessUsers`), narrowed to what the caller can see.
+ *   - Each level is read on its own: a failed catalog read is `{ ok: false,
+ *     reason }`, never an empty list, and never hides the in-pod level.
+ *   - Catalog list rows carry no definition (automations and workspace
+ *     templates arrive without their body): they cannot be matched, and are
+ *     COUNTED in `unmatchable` so "nothing declared" is not read as "nothing
+ *     to see".
+ */
+
+import { z } from "zod";
+import {
+  db,
+  and,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  liveLinkWhere,
+  drizzleSql,
+} from "@synap/database";
+import {
+  automations,
+  capabilities,
+  links,
+  playbooks,
+  tools,
+} from "@synap/database/schema";
+import { createLogger } from "@synap-core/core";
+import {
+  normalizeServiceId,
+  resolveServiceIdFor,
+} from "@synap-core/types/service-marks";
+import { AccessContext, scopedDb } from "../../access/index.js";
+import type { Context } from "../../types/context.js";
+import { queryCatalogCache } from "./catalog-cache-query.js";
+import { findProcessUsers, type ProcessUserVia } from "./process-users.js";
+
+const logger = createLogger({ module: "setup-offers" });
+
+export const SetupOffersInputSchema = z
+  .object({
+    toolId: z.string().uuid().optional(),
+    provider: z.string().min(1).max(100).optional(),
+    /**
+     * A package's capability id (what a key package is saved against): its
+     * tools are the ones linked `member_of` that capability.
+     */
+    capabilityId: z.string().uuid().optional(),
+  })
+  .refine(
+    (v) => [v.toolId, v.provider, v.capabilityId].filter(Boolean).length === 1,
+    { message: "Give exactly one of toolId, provider or capabilityId" }
+  );
+export type SetupOffersInput = z.infer<typeof SetupOffersInputSchema>;
+
+export type SetupOfferState = "off" | "draft" | "paused";
+
+export interface SetupOffer {
+  kind: "automation" | "playbook" | "package";
+  /** The row id of an in-pod offer. */
+  id?: string;
+  /** The catalog slug of an installable offer. */
+  slug?: string;
+  name: string;
+  description: string | null;
+  level: "in_pod_off" | "installable";
+  /** In-pod offers only: why it is not running. */
+  state?: SetupOfferState;
+  /** The catalog kind of an installable offer (what the install door takes). */
+  catalogKind?: string;
+  /**
+   * TRUE only when every verb it is known to call is one of THIS tool's verbs
+   * declared `kind: "read"`, and nothing in it is unclassifiable. False for
+   * anything that calls another tool's verb, an unknown verb, or a step this
+   * reader cannot classify; false for every catalog package (its body is not
+   * read here). Never a guess: false is the safe answer.
+   */
+  readOnly: boolean;
+  /** What links it to the tool: a verb it calls, a key it requires, a dependency it declares. */
+  why: { type: ProcessUserVia["type"] | "dependency"; value: string };
+}
+
+/** True only when it calls at least one verb and every one is a read verb of the tool. */
+export function callsOnlyReads(
+  calls: { verbs: string[]; opaque: boolean },
+  readVerbs: ReadonlySet<string>
+): boolean {
+  return (
+    !calls.opaque &&
+    calls.verbs.length > 0 &&
+    calls.verbs.every((v) => readVerbs.has(v))
+  );
+}
+
+export type SetupOffersLevel<T> =
+  { ok: true; offers: T[] } | { ok: false; reason: string };
+
+export interface SetupOffersResult {
+  tool: { verbs: string[]; capabilityKeys: string[] };
+  inPod: SetupOffersLevel<SetupOffer> & {
+    alreadyOn?: Array<{
+      kind: "automation" | "playbook";
+      id: string;
+      name: string;
+    }>;
+  };
+  catalog: SetupOffersLevel<SetupOffer> & { unmatchable?: number };
+}
+
+const NOT_ON_STATE: Record<string, SetupOfferState> = {
+  draft: "draft",
+  paused: "paused",
+};
+
+interface ToolFacts {
+  verbs: string[];
+  capabilityKeys: string[];
+  /** The verbs of these tools declared `kind: "read"`. */
+  readVerbs: string[];
+}
+
+/** The verbs and capability keys of the tool(s) asked for, as the caller sees them. */
+async function resolveTool(
+  ctx: Context,
+  input: SetupOffersInput
+): Promise<ToolFacts | "not_found"> {
+  const visible = scopedDb(AccessContext.from(ctx)).predicate(tools);
+  // A capability's tools: the live `member_of` links that point at it.
+  const memberToolIds = input.capabilityId
+    ? (
+        await db
+          .select({ id: links.fromId })
+          .from(links)
+          .where(
+            and(
+              eq(links.fromType, "tool"),
+              eq(links.toType, "capability"),
+              eq(links.linkType, "member_of"),
+              liveLinkWhere(),
+              eq(links.toId, input.capabilityId)
+            )
+          )
+      ).map((l) => l.id)
+    : null;
+  const byRow = memberToolIds
+    ? memberToolIds.length > 0
+      ? and(visible, inArray(tools.id, memberToolIds))
+      : null
+    : null;
+  if (memberToolIds && !byRow) return "not_found";
+  const rows = await db
+    .select({
+      id: tools.id,
+      name: tools.name,
+      credentialRef: tools.credentialRef,
+      verbs: tools.capabilities,
+      service: tools.metadata,
+    })
+    .from(tools)
+    .where(
+      byRow ??
+        (input.toolId ? and(visible, eq(tools.id, input.toolId)) : visible)
+    );
+
+  const wanted = normalizeServiceId(input.provider);
+  const matched =
+    input.toolId || input.capabilityId
+      ? rows
+      : rows.filter((t) => {
+          const service = (t.service as { service?: unknown } | null)?.service;
+          const id =
+            normalizeServiceId(typeof service === "string" ? service : null) ??
+            resolveServiceIdFor({
+              provider: t.name,
+              credentialRef: t.credentialRef ?? null,
+            });
+          return wanted
+            ? id === wanted
+            : t.name.toLowerCase() === input.provider!.toLowerCase();
+        });
+  if ((input.toolId || input.capabilityId) && matched.length === 0)
+    return "not_found";
+
+  const verbs = matched.flatMap((t) =>
+    (t.verbs ?? []).map((v) => v.id).filter((id): id is string => !!id)
+  );
+  // A verb id may be declared by two matched tools: it is read only when no
+  // declaration of it says otherwise.
+  const declared = matched.flatMap((t) => t.verbs ?? []).filter((v) => !!v.id);
+  const readVerbs = [
+    ...new Set(
+      declared
+        .filter(
+          (v) =>
+            v.kind === "read" &&
+            declared.every((d) => d.id !== v.id || d.kind === "read")
+        )
+        .map((v) => v.id)
+    ),
+  ];
+  // The capability keys: the template key of every container a matched tool is a
+  // live member of, plus (by provider) the service id itself.
+  const toolIds = matched.map((t) => t.id);
+  const keys = new Set<string>(wanted ? [wanted] : []);
+  if (toolIds.length > 0) {
+    const containers = await db
+      .select({ key: capabilities.metadata })
+      .from(links)
+      // `links.to_id` is text, `capabilities.id` a uuid: compare as text.
+      .innerJoin(
+        capabilities,
+        eq(drizzleSql`${capabilities.id}::text`, links.toId)
+      )
+      .where(
+        and(
+          eq(links.fromType, "tool"),
+          eq(links.toType, "capability"),
+          eq(links.linkType, "member_of"),
+          liveLinkWhere(),
+          inArray(links.fromId, toolIds)
+        )
+      );
+    for (const c of containers) {
+      const key = (c.key as { templateKey?: unknown } | null)?.templateKey;
+      if (typeof key === "string" && key) keys.add(key);
+    }
+  }
+  return { verbs: [...new Set(verbs)], capabilityKeys: [...keys], readVerbs };
+}
+
+async function readInPod(
+  ctx: Context,
+  tool: ToolFacts
+): Promise<{
+  offers: SetupOffer[];
+  alreadyOn: NonNullable<SetupOffersResult["inPod"]["alreadyOn"]>;
+}> {
+  const access = AccessContext.from(ctx);
+  const users = await findProcessUsers({
+    verbs: tool.verbs,
+    capabilityKeys: tool.capabilityKeys,
+    floor: {
+      automations: scopedDb(access).predicate(automations),
+      playbooks: scopedDb(access).predicate(playbooks),
+    },
+  });
+  // A pod-wide playbook is system-managed: `playbooks.update` refuses it for
+  // everyone (`assertWorkspaceWrite`, no owner given), so it could never be
+  // switched on from here. It is not offered (offering it would always fail).
+  const playbookIds = users
+    .filter((u) => u.kind === "playbook" && u.status !== "active")
+    .map((u) => u.id);
+  const podWide = new Set(
+    playbookIds.length === 0
+      ? []
+      : (
+          await db
+            .select({ id: playbooks.id })
+            .from(playbooks)
+            .where(
+              and(
+                inArray(playbooks.id, playbookIds),
+                isNull(playbooks.workspaceId)
+              )
+            )
+        ).map((r) => r.id)
+  );
+  const readVerbs = new Set(tool.readVerbs);
+  const offers: SetupOffer[] = [];
+  const alreadyOn: NonNullable<SetupOffersResult["inPod"]["alreadyOn"]> = [];
+  for (const u of users) {
+    if (u.status === "active") {
+      alreadyOn.push({ kind: u.kind, id: u.id, name: u.name });
+      continue;
+    }
+    if (u.kind === "playbook" && podWide.has(u.id)) continue;
+    offers.push({
+      kind: u.kind,
+      id: u.id,
+      name: u.name,
+      description: u.description,
+      level: "in_pod_off",
+      state: NOT_ON_STATE[u.status] ?? "off",
+      readOnly: callsOnlyReads(u.calls, readVerbs),
+      why: u.via[0]!,
+    });
+  }
+  return { offers, alreadyOn };
+}
+
+async function readCatalog(
+  ctx: Context,
+  tool: ToolFacts
+): Promise<{ offers: SetupOffer[]; unmatchable: number }> {
+  const slugs = new Set(tool.capabilityKeys);
+  const rows = (await queryCatalogCache()).filter(
+    (r) => r.kind !== "capability"
+  );
+
+  // Not already on the pod: matched by name, the signal the catalog views use.
+  const access = AccessContext.from(ctx);
+  const [haveAutos, havePlaybooks] = await Promise.all([
+    db
+      .select({ name: automations.name })
+      .from(automations)
+      .where(
+        and(
+          scopedDb(access).predicate(automations),
+          ne(automations.status, "archived")
+        )
+      ),
+    db
+      .select({ name: playbooks.name })
+      .from(playbooks)
+      .where(
+        and(
+          scopedDb(access).predicate(playbooks),
+          ne(playbooks.status, "archived")
+        )
+      ),
+  ]);
+  const have = new Set(
+    [...haveAutos, ...havePlaybooks].map((r) => r.name.toLowerCase())
+  );
+
+  let unmatchable = 0;
+  const offers: SetupOffer[] = [];
+  for (const row of rows) {
+    if (!row.definition) {
+      unmatchable += 1;
+      continue;
+    }
+    const deps = (row.definition as { dependencies?: unknown }).dependencies;
+    const hit = (Array.isArray(deps) ? deps : []).find(
+      (d): d is { slug: string } =>
+        !!d &&
+        typeof d === "object" &&
+        (d as { kind?: unknown }).kind === "capability" &&
+        ((d as { relation?: unknown }).relation ?? "require") === "require" &&
+        slugs.has((d as { slug?: unknown }).slug as string)
+    );
+    if (!hit || have.has(row.name.toLowerCase())) continue;
+    offers.push({
+      kind: row.kind === "automation" ? "automation" : "package",
+      slug: row.slug,
+      name: row.name,
+      description: row.description,
+      level: "installable",
+      catalogKind: row.kind,
+      readOnly: false,
+      why: { type: "dependency", value: hit.slug },
+    });
+  }
+  return { offers, unmatchable };
+}
+
+export async function listSetupOffers(
+  ctx: Context,
+  input: SetupOffersInput
+): Promise<SetupOffersResult | "not_found"> {
+  const tool = await resolveTool(ctx, input);
+  if (tool === "not_found") return "not_found";
+
+  const [inPod, catalog] = await Promise.all([
+    readInPod(ctx, tool).then(
+      (r): SetupOffersResult["inPod"] => ({ ok: true, ...r }),
+      (err): SetupOffersResult["inPod"] => {
+        logger.warn({ err }, "setup offers: in-pod read failed");
+        return {
+          ok: false,
+          reason: "The pod's automations and playbooks could not be read.",
+        };
+      }
+    ),
+    readCatalog(ctx, tool).then(
+      (r): SetupOffersResult["catalog"] => ({ ok: true, ...r }),
+      (err): SetupOffersResult["catalog"] => {
+        logger.warn({ err }, "setup offers: catalog read failed");
+        return { ok: false, reason: "The catalog could not be read." };
+      }
+    ),
+  ]);
+  return {
+    tool: { verbs: tool.verbs, capabilityKeys: tool.capabilityKeys },
+    inPod,
+    catalog,
+  };
+}

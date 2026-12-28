@@ -495,5 +495,27 @@
  *      typed `ANSWER_TOO_LARGE` (`CELL_BRIDGE_ERROR_CODES`). A bundle that reads either needs
  *      60; an older pod refuses them, so it holds the bundle. (Renumbered
  *      from 57: 57, 58 and 59 landed first.)
+ *  61  the relation types in a frame: the read `relations.types` (no params:
+ *      `relations.listTypes`' answer), what a board's frame offers when an
+ *      arrow between two records is saved as a relation. A bundle that reads
+ *      it needs 61; a pod on 60 refuses it, so it holds the bundle.
+ *  62  a live source in a frame (`source-reads.ts`): the reads `source.live`
+ *      (`provider`, `kind`, `parentId`, `cursor`: the viewer's own list of a
+ *      service that may only be shown live) and `source.image` (`provider`,
+ *      `kind`, `parentId`, `id`: one listed item's picture, as bytes), both
+ *      answered for a signed-in person only
+ *      (`CELL_BRIDGE_PERSON_ONLY_READ_OPS`); and the open target
+ *      `connect-source` (`parseFrameConnectSource`): the host opens its page
+ *      to connect a service and brings the person back. A bundle that reads
+ *      one or asks to connect needs 62; a pod on 61 refuses the reads and
+ *      drops the ask, so it holds the bundle. From 62 the shape also holds
+ *      the person-only reads and that target.
+ *  63  `sessions.openAsks`: a project's (or space's) open questions for the
+ *      viewer, lean rows a list cell draws with `sessions.ask`
+ *      (`session-open-asks.ts`; `limit`: the owed slots of the sessions
+ *      they own that carry an ask, drafts left out, oldest first). Read once
+ *      over a project (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a
+ *      project filter, read only by Synap's own cells. A bundle that reads
+ *      it needs 63; a pod on 62 refuses it, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 60;
+export const CELL_BRIDGE_CONTRACT_VERSION = 63;

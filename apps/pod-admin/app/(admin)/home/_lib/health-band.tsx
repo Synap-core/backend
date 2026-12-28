@@ -152,15 +152,15 @@ export function NeedsYouBand({ isAdmin }: { isAdmin: boolean }) {
         ) : line ? (
           <>
             <StatusPill {...HEALTH_PILL[line.tone]} />
-            <p className="text-[13px] text-foreground">{line.sentence}</p>
+            <p className="type-caption text-foreground">{line.sentence}</p>
           </>
         ) : (
-          <p className="text-[13px] text-foreground/65">
+          <p className="type-caption text-foreground/65">
             {t("health.unknown")}
           </p>
         )}
         {!diagnose.isLoading && (
-          <p className="flex items-center gap-1.5 text-[12.5px] text-foreground/65 sm:ml-auto">
+          <p className="flex items-center gap-1.5 type-meta text-foreground/65 sm:ml-auto">
             {diagnose.dataUpdatedAt > 0 && (
               <>
                 <span>
@@ -179,7 +179,7 @@ export function NeedsYouBand({ isAdmin }: { isAdmin: boolean }) {
               radius="md"
               isLoading={checking}
               onPress={checkAgain}
-              className="h-8 min-w-0 px-2 text-[12.5px] text-foreground/80"
+              className="h-8 min-w-0 px-2 type-meta text-foreground/80"
             >
               {t("health.checkAgain")}
             </Button>
@@ -199,7 +199,7 @@ export function NeedsYouBand({ isAdmin }: { isAdmin: boolean }) {
                   strokeWidth={2}
                   aria-hidden
                 />
-                <p className="text-[12.5px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t("needsYou.none")}
                 </p>
               </div>
@@ -238,7 +238,7 @@ function HiddenRows({ rows }: { rows: NeedsYouRow[] }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-1 text-[12.5px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-1 type-meta text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         {t("needsYou.more", { n: rows.length })}
         <ChevronDown
@@ -271,7 +271,7 @@ function PassingChecks({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-1 text-[12.5px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-1 type-meta text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         <CircleCheck
           className="h-3.5 w-3.5 text-status-healthy"
@@ -287,7 +287,7 @@ function PassingChecks({
       {open && (
         <ul className="mt-1 flex flex-col gap-1 px-1 pb-1">
           {passing.map((p) => (
-            <li key={p.key} className="text-[12.5px] text-foreground/65">
+            <li key={p.key} className="type-meta text-foreground/65">
               {p.headline}
             </li>
           ))}

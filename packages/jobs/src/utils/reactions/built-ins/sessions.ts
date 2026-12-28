@@ -40,11 +40,10 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     area: "sessions",
     enabled: true,
   },
-  // The three below are the durable halves of what frees a waiting session (a
-  // goal's end is still the hand-wired `session-unblock-reactor`, until its
-  // `track.update` is owed). The first two are not under the chain cap: each
-  // finishes a DECLARED wait, one finite link up, and a close deep in a causal
-  // chain must still free what waited on it.
+  // The three below free a waiting session (a goal's end is their sibling in
+  // `goals`, `builtin:ended-goal-tells-waiting`). The first two are not under
+  // the chain cap: each finishes a DECLARED wait, one finite link up, and a
+  // close deep in a causal chain must still free what waited on it.
   {
     id: "builtin:closed-session-unblocks-waiting",
     title: "A session that closes frees what waited only on it",
@@ -165,6 +164,97 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     via: { link: "subject" },
     do: { effect: "notify", notification: "session.closed.criteria_unmet" },
     order: 50,
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
+    // An automation's run that starts nothing because the thing it fired for
+    // cannot be used in the playbook's space. The notice re-reads the run
+    // (api `run-subject-refused-notice.ts`).
+    id: "builtin:run-without-its-subject-told",
+    title: "A playbook that cannot start for its record tells you",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.AUTOMATION_RUN_SUBJECT_REFUSED.type],
+    },
+    via: { link: "subject" },
+    do: { effect: "notify", notification: "automation.notification" },
+    // It tells and moves nothing, so it cannot extend a chain; and a run
+    // refused at the cap is one its owner must hear of.
+    underChainGuard: false,
+    order: 55,
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
+    // Owed with the move to `error` (`turnAutomationOff`): a rule that failed
+    // too often, or whose schedule cannot be read.
+    id: "builtin:turned-off-automation-told",
+    title: "An automation the pod turns off is announced",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.AUTOMATION_TURNED_OFF.type],
+    },
+    via: { link: "subject" },
+    do: { effect: "tell_automation_broken" },
+    order: 56,
+    // One notice per breakage, which cannot loop. Capped, an automation that
+    // broke deep in a chain would stop in silence.
+    ...HEARS_EVERY_FACT,
+    alwaysOn: {
+      why: "Without it an automation that keeps failing is turned off and nobody is told.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
+    // `post` is the step a session bound to an event moves to once the event
+    // is over (api `event-end/run-event-end.ts`), whoever moves it there.
+    id: "builtin:ended-event-gets-its-recap",
+    title: "A session whose event is over gets its recap",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.FOCUS_SESSION_STAGE_CHANGED.type],
+      where: { toStage: ["post"] },
+    },
+    via: { link: "subject" },
+    do: { effect: "recap_session" },
+    order: 57,
+    // It queues one recap per move, so it cannot loop. Capped, a session
+    // moved deep in a chain would get none.
+    ...HEARS_EVERY_FACT,
+    alwaysOn: {
+      why: "Without it an event ends with no recap and no follow-ups proposed.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
+    // The families, not each type: which outside facts the pod acts on is its
+    // writer's to say (`podActs`), so no domain is named here. One from a source
+    // the pod does not trust only asks (`decideDispatch`).
+    id: "builtin:outside-fact-moves-its-work",
+    title: "What is reported from outside moves the work it is about",
+    when: {
+      on: "fact",
+      type: [
+        OperationalEventTypes.OBSERVATION_DEV.type,
+        OperationalEventTypes.OBSERVATION_CI.type,
+      ],
+      podActs: true,
+    },
+    via: { link: "subject" },
+    do: { effect: "follow_outside_fact" },
+    order: 58,
+    // Only the world makes such a fact, never a rule, so it cannot loop.
+    ...HEARS_EVERY_FACT,
+    alwaysOn: {
+      why: "Without it work that was finished elsewhere stays open here, and nothing says it is done.",
+    },
     source: "built_in",
     area: "sessions",
     enabled: true,

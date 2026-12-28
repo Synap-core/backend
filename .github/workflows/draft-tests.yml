@@ -31,8 +31,8 @@ name: Draft tests
 #     CI): the label trigger lives HERE only;
 #   - comment on a PR, or write anything: `contents: read`;
 #   - hold a pod secret (SYNAP_POD_URL, SYNAP_OBS_KEY): see `permissions:`.
-# A draft's CI run is unchanged: "Full suite" and "API e2e" stay red ("suites
-# not run: draft"), so nothing here makes a draft mergeable.
+# A draft's CI run reports no "Full suite" and no "API e2e" (ci.yml gives those
+# jobs other names on a draft), so nothing here makes a draft mergeable.
 
 on:
   pull_request:

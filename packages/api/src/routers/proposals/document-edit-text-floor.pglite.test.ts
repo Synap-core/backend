@@ -6,23 +6,22 @@
  * through the REAL door (`suggestDocumentPatch` → `createEventBackedProposal`
  * → `createPendingProposal`, on PGlite with every @synap/database table). The
  * proposal is filed with no space and carries the edit text (`ops`, the
- * before/after `preview`). The list floor (`proposalUserFloor`) admits a
- * no-space row to every pod reader, so a member of any space listed it,
- * text included. The REAL `proposals.list` (the display enrichment that
+ * before/after `preview`). A row in no space is listed to its own people only
+ * (`unplacedRequestVisibleWhere`); the same edit filed in a space is listed to
+ * that space's viewers, who may not read the document. The REAL `proposals.list` (the display enrichment that
  * `proposals.get` and Hub `GET /proposals/:id` share) and the shared
  * redaction the Hub `listProposals` and MCP `synap_list_proposals` doors call
  * on raw rows are driven here.
  *
  * Rows rule out:
- *  - MEMBER (editor of another space, a pod reader who cannot read the
- *    document): the row is listed (counts and cards still work), its text is
- *    not. Red before the fix.
+ *  - MEMBER (editor of the space, cannot read the document): the row in no
+ *    space is not listed to them.
  *  - VIEWER of the space an edit is filed in (an edit filed in a session takes
  *    the session's space, whatever the document's): text withheld too. The
  *    row is built by hand from the real one, with only its space changed.
  *  - OWNER (the author, who reads the document): text kept.
  *  - ADMIN (pod admin: may review a pod-wide proposal, cannot read the
- *    document): text kept, so a reviewer never approves blind.
+ *    document): the row without the text.
  *
  * Only the event append and side effects are stubbed, and storage is an
  * in-memory map. Cannot see: production Postgres (no FKs, NOT NULL, enums).
@@ -100,7 +99,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("@synap/storage", () => ({
@@ -119,9 +117,6 @@ vi.mock("@synap/storage", () => ({
 vi.mock("../../utils/audit-log.js", () => ({
   auditLog: vi.fn(async () => ({ id: globalThis.crypto.randomUUID() })),
 }));
-vi.mock("../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => undefined),
-}));
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
@@ -130,6 +125,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { db } from "@synap/database";
 import { proposalsRouter } from "../proposals.js";
+import { completeProposalApproval } from "./apply-approval.js";
 import { suggestDocumentPatch } from "../../services/document-patch/apply-document-patch.js";
 import { redactUnreadableSessionTargets } from "../../services/proposals/session-content-redaction.js";
 
@@ -267,14 +263,11 @@ describe("a document edit's text, through the proposal list doors", () => {
     expect(JSON.stringify(row!.data)).toContain(BEFORE);
   });
 
-  it("a pod reader who cannot read the document lists the row, never its text (tRPC list)", async () => {
-    const items = await list(MEMBER);
-    const row = items.find((r) => r.id === proposalId);
-    expect(row, "the row stays listed").toBeDefined();
-    expect(row!.targetType).toBe("document");
-    expect(row!.status).toBe("pending");
-    expect(JSON.stringify(row)).not.toContain(SECRET);
-    expect(JSON.stringify(row)).not.toContain(BEFORE);
+  it("the row in no space is listed to its own people only (tRPC list)", async () => {
+    for (const other of [MEMBER, VIEWER]) {
+      const items = await list(other);
+      expect(items.map((r) => r.id)).toEqual([IN_TEAM]);
+    }
   });
 
   it("the shared redaction the Hub and MCP list doors call withholds it from raw rows", async () => {
@@ -293,6 +286,8 @@ describe("a document edit's text, through the proposal list doors", () => {
     const items = await list(VIEWER);
     const row = items.find((r) => r.id === IN_TEAM);
     expect(row, "listed through the space lens").toBeDefined();
+    expect(row!.targetType).toBe("document");
+    expect(row!.status).toBe("pending");
     expect(JSON.stringify(row)).not.toContain(SECRET);
     expect(JSON.stringify(row)).not.toContain(BEFORE);
   });
@@ -302,28 +297,157 @@ describe("a document edit's text, through the proposal list doors", () => {
     expect(JSON.stringify(row)).toContain(SECRET);
   });
 
-  it("a pod admin, who may review a pod-wide proposal, keeps the text", async () => {
+  it("a pod admin, who may not read the document, gets the row without the text", async () => {
     const row = (await list(ADMIN)).find((r) => r.id === proposalId);
     expect(row).toBeDefined();
-    expect(JSON.stringify(row)).toContain(SECRET);
+    expect(JSON.stringify(row)).not.toContain(SECRET);
+    expect(JSON.stringify(row)).not.toContain(BEFORE);
+  });
+});
+
+// Filing and applying an edit both ask the document's own edit floor, and the
+// text follows the reader's read of the document as it is now. MEMBER edits a
+// team document, then loses their seat.
+describe("a person without a seat in the document's space", () => {
+  const TEAM_DOC = randomUUID();
+  const TEAM_BEFORE = "The payroll run is on the 28th.";
+  const TEAM_AFTER = "TEAM-EDIT-MARKER";
+  const key = `docs/${TEAM_DOC}.md`;
+  const STRANGER = randomUUID();
+  let filedId = "";
+  const caller = (userId: string) =>
+    proposalsRouter.createCaller({
+      db,
+      authenticated: true,
+      userId,
+    } as never);
+
+  beforeAll(async () => {
+    await q(
+      `insert into users (id, email, user_type) values ($1, 'stranger@test', 'human')`,
+      [STRANGER]
+    );
+    h.blobs.set(key, `# Pay\n\n${TEAM_BEFORE}\n`);
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, storage_key, size, mime_type, current_version, last_saved_version, content_revision)
+       values ($1, $2, $3, 'Pay', 'markdown', $4, 40, 'text/markdown', 1, 0, 1)`,
+      [TEAM_DOC, OWNER, TEAM, key]
+    );
+    const filed = await suggestDocumentPatch({
+      userId: MEMBER,
+      documentId: TEAM_DOC,
+      ops: [{ op: "replace_text", old: "the 28th", new: TEAM_AFTER }] as never,
+    });
+    filedId = filed.proposalId;
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+      [TEAM, MEMBER]
+    );
+  });
+
+  it("cannot file a change to a document there", async () => {
+    await expect(
+      caller(STRANGER).submit({
+        targetType: "document",
+        targetId: TEAM_DOC,
+        changeType: "update",
+        data: {
+          workspaceId: TEAM,
+          ops: [{ op: "replace_all", content: "harmless" }],
+          baseRevision: 1,
+        },
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // Naming no space does not get round the document's own floor.
+    await expect(
+      caller(STRANGER).submit({
+        targetType: "document",
+        targetId: TEAM_DOC,
+        changeType: "update",
+        data: { ops: [], baseRevision: 1 },
+      })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const { rows } = await q(`select id from proposals where created_by = $1`, [
+      STRANGER,
+    ]);
+    expect(rows).toHaveLength(0);
+  });
+
+  it("still sees the request they filed, without the document's text", async () => {
+    const row = (await list(MEMBER)).find((r) => r.id === filedId);
+    expect(row, "the maker still lists their request").toBeDefined();
+    expect(JSON.stringify(row)).not.toContain(TEAM_AFTER);
+    expect(JSON.stringify(row)).not.toContain(TEAM_BEFORE);
+  });
+
+  it("cannot apply it: the approver's own edit right is asked", async () => {
+    await expect(
+      caller(MEMBER).approve({ proposalId: filedId })
+    ).rejects.toThrow();
+    expect(h.blobs.get(key)).toContain(TEAM_BEFORE);
+    expect(h.blobs.get(key)).not.toContain(TEAM_AFTER);
+  });
+
+  it("cannot apply a whole-content edit either, a pod admin included", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by, subject_user_id, created_at, updated_at)
+       values ($1, null, 'document', $2, 'update', 'pending', $3::jsonb, $4, $4, now(), now())`,
+      [
+        id,
+        TEAM_DOC,
+        JSON.stringify({
+          targetType: "document",
+          changeType: "update",
+          proposedContent: TEAM_AFTER,
+        }),
+        ADMIN,
+      ]
+    );
+    await expect(caller(ADMIN).approve({ proposalId: id })).rejects.toThrow();
+    expect(h.blobs.get(key)).toContain(TEAM_BEFORE);
+    expect(h.blobs.get(key)).not.toContain(TEAM_AFTER);
+  });
+
+  it("applies an edit the document's owner approved, run without a request as the apply job does", async () => {
+    const filed = await suggestDocumentPatch({
+      userId: OWNER,
+      documentId: TEAM_DOC,
+      ops: [{ op: "replace_text", old: "the 28th", new: "the 27th" }] as never,
+    });
+    const proposal = await db.query.proposals.findFirst({
+      where: (p, { eq: is }) => is(p.id, filed.proposalId),
+    });
+    const result = await completeProposalApproval(
+      {
+        proposal: proposal as never,
+        userId: OWNER,
+        input: { proposalId: filed.proposalId },
+        ctx: { db, authenticated: true, userId: OWNER } as never,
+      },
+      null
+    );
+    expect(result.success).toBe(true);
+    expect(h.blobs.get(key)).toContain("the 27th");
   });
 });
 
 // Documents are hard-deleted. The proposal row keeps the text it copied, so a
 // rule that only withheld an EXISTING document's edit would hand it back to
-// every pod reader the moment the document is gone. This describe runs last:
+// every reader of the row the moment the document is gone. This describe runs last:
 // it deletes the document the cases above read.
 describe("after the document is hard-deleted", () => {
-  it("a pod reader still gets the row, never the old edit text", async () => {
+  it("a viewer of the space still gets the row there, never the old edit text", async () => {
     await q(`delete from documents where id = $1`, [DOC]);
-    const row = (await list(MEMBER)).find((r) => r.id === proposalId);
+    const row = (await list(VIEWER)).find((r) => r.id === IN_TEAM);
     expect(row, "the row stays listed").toBeDefined();
     expect(JSON.stringify(row)).not.toContain(SECRET);
     expect(JSON.stringify(row)).not.toContain(BEFORE);
   });
 
-  it("the proposer, whom the by-id gate admits, keeps the text", async () => {
+  it("nobody gets the old edit text back, the proposer included", async () => {
     const row = (await list(OWNER)).find((r) => r.id === proposalId);
-    expect(JSON.stringify(row)).toContain(SECRET);
+    expect(row).toBeDefined();
+    expect(JSON.stringify(row)).not.toContain(SECRET);
   });
 });

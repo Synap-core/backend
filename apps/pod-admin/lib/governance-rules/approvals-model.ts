@@ -229,6 +229,68 @@ export function filterValues(
   return [...byId.values()];
 }
 
+// ─── Rows that say the same thing, folded ──────────────────────────────
+
+/** The fewest rows sharing one "who · where · from" line that fold into one. */
+export const APPROVAL_GROUP_MIN = 4;
+
+/**
+ * One item of the List view: a row, or the rows folded into one group, whose
+ * first row (`row`) stands for the line they share.
+ */
+export type ApprovalListItem<R extends ApprovalRowLike> =
+  { kind: "row"; row: R } | { kind: "group"; key: string; row: R; rows: R[] };
+
+/**
+ * The List view's items. Rows with the same who (`approvalAgentKey`), where
+ * (`approvalSpaceKey`), verdict and origin (`approvalOrigin`) say the same
+ * "who · where · from" line and differ only by their action: one agent's
+ * posture written for every action reads as hundreds of near-identical rows.
+ * {@link APPROVAL_GROUP_MIN} or more of them fold into one group; fewer stay
+ * rows. The rows' order is kept: a group stands where its first row was.
+ */
+export function groupApprovals<R extends ApprovalRowLike>(
+  rows: readonly R[],
+  hrefs: ApprovalHrefs
+): ApprovalListItem<R>[] {
+  const keyOf = (row: R) =>
+    JSON.stringify([
+      approvalAgentKey(row),
+      approvalSpaceKey(row),
+      row.verdict,
+      approvalOrigin(row, hrefs).key,
+    ]);
+  const byKey = new Map<string, R[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const same = byKey.get(key);
+    if (same) same.push(row);
+    else byKey.set(key, [row]);
+  }
+  const items: ApprovalListItem<R>[] = [];
+  const placed = new Set<string>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const same = byKey.get(key) ?? [row];
+    if (same.length < APPROVAL_GROUP_MIN) items.push({ kind: "row", row });
+    else if (!placed.has(key)) {
+      placed.add(key);
+      items.push({ kind: "group", key, row, rows: same });
+    }
+  }
+  return items;
+}
+
+/** How many rows a list of items holds (a group counts each of its rows). */
+export function approvalRowCount(
+  items: ReadonlyArray<ApprovalListItem<ApprovalRowLike>>
+): number {
+  return items.reduce(
+    (n, item) => n + (item.kind === "row" ? 1 : item.rows.length),
+    0
+  );
+}
+
 // ─── What a row covers, in words ────────────────────────────────────────
 
 /** The capability catalog fields that name a tool (`capabilities.catalog`). */

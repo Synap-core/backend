@@ -68,6 +68,7 @@ vi.mock("../../middleware/ai-rate-limit.js", async (importOriginal) => {
       typeof import("../../middleware/ai-rate-limit.js")
     >()),
     aiRateLimitMiddleware: t.middleware(({ next }) => next()),
+    aiChatRateLimitMiddleware: t.middleware(({ next }) => next()),
   };
 });
 vi.mock("@synap/database", async (importOriginal) => {
@@ -107,7 +108,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: vi.fn(),
   // The message's owed fan-out fact (W-b) is not under test here.
   oweEvent: vi.fn(async () => ({

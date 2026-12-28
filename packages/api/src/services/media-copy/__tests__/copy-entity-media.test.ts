@@ -94,7 +94,7 @@ vi.mock("../../../routers/file-upload.js", async (importOriginal) => ({
 // the one it must: the realtime bridge for direct writes.
 const pipes = vi.hoisted(() => ({
   realtime: vi.fn(),
-  sideEffects: vi.fn(async (_payload: unknown) => undefined),
+  owe: vi.fn(async (_tx: unknown, _fact: unknown) => undefined),
   auditLog: vi.fn(async () => null),
   bossSend: vi.fn(async () => "job"),
 }));
@@ -103,7 +103,7 @@ vi.mock("../../../utils/domain-event-bridge.js", () => ({
 }));
 vi.mock("@synap/events", () => ({
   registerReactor: vi.fn(),
-  emitSideEffects: pipes.sideEffects,
+  oweEvent: pipes.owe,
   getBoss: () => ({ send: pipes.bossSend }),
 }));
 vi.mock("../../../utils/audit-log.js", () => ({ auditLog: pipes.auditLog }));
@@ -178,7 +178,7 @@ beforeEach(() => {
   state.dead = new Set();
   resetStorageUnavailableForTests();
   pipes.realtime.mockClear();
-  pipes.sideEffects.mockClear();
+  pipes.owe.mockClear();
   pipes.auditLog.mockClear();
 });
 
@@ -410,11 +410,11 @@ describe("after a copy: clients refetch, the reactor never re-fires", () => {
     // (whose `.completed` rows feed automations and the timeline). The stored
     // copy's own `document.create.completed` is NOT covered here (the store is
     // injected): it is emitted on purpose, see media-copy-documents.ts.
-    const reachedReactor = pipes.sideEffects.mock.calls.some(([payload]) =>
-      entityMediaCopyReactor.match!(payload as never)
+    const reachedReactor = pipes.owe.mock.calls.some(([, fact]) =>
+      entityMediaCopyReactor.match!(fact as never)
     );
     expect(reachedReactor).toBe(false);
-    expect(pipes.sideEffects).not.toHaveBeenCalled();
+    expect(pipes.owe).not.toHaveBeenCalled();
     expect(pipes.auditLog).not.toHaveBeenCalled();
   });
 

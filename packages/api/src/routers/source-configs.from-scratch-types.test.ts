@@ -16,6 +16,13 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { sourceProviderRegistry, parseFeed } from "@synap/feed-service";
 
+// A feed is read through the pod's guarded fetch (outside addresses only);
+// here it answers from the same stand-in `fetch` as the other providers.
+vi.mock("@synap/shared-utils", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  safePublicFetch: (url: string, init?: RequestInit) => fetch(url, init),
+}));
+
 const RSS = `<?xml version="1.0"?>
 <rss version="2.0"><channel><title>Blog</title>
   <item><title>First</title><link>https://blog.test/1</link>

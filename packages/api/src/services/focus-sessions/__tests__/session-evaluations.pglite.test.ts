@@ -10,7 +10,7 @@
  * `completeFocusSession`, the owed-slot doors (`updateExpectedOutputsLocked`,
  * `attestExpectedOutput`). Stubbed, and why: `checkPermissionOrPropose` (grants),
  * `executeCapability` + the IS judge (no sandbox / no IS in unit tests), the
- * close event's `emitSideEffects` / `logEvent` (captured, to assert the payload),
+ * close event's owed fact / `logRequested` (captured, to assert the payload),
  * `expireSessionEphemerals` (own proposal sweep, not under test).
  */
 
@@ -82,9 +82,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (f) => {
       h.emitted.push(f);
     }),
-    emitSideEffects: async (e: Record<string, unknown>) => {
-      h.emitted.push(e);
-    },
   };
 });
 // The tRPC mutation middleware's split-brain check reads a table this harness
@@ -116,7 +113,7 @@ vi.mock("../participants.js", async (importOriginal) => {
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,
@@ -180,7 +177,10 @@ import {
   MAX_CLIPPED_JUDGE_VERDICTS,
   MAX_NON_HUMAN_ATTEMPTS,
 } from "../evaluations/record.js";
-import { evaluateSession } from "../evaluations/evaluate.js";
+import {
+  evaluateSession,
+  gradeCriterionAsOwner,
+} from "../evaluations/evaluate.js";
 import { loadOpenRequiredWork } from "../close-not-done.js";
 import { completeFocusSession } from "../complete-session.js";
 import { FOCUS_SESSION_CLOSE_ACTION } from "../close-event.js";
@@ -738,6 +738,166 @@ describe("session evaluations", () => {
       agentUserId: AGENT,
     });
     expect(judge.status).toBe("refused");
+  });
+
+  describe("the owner grades AGAIN (founder, 28 Dec 2026)", () => {
+    /** A spent check, its run held at the check gate that reads it. */
+    async function heldOnSpent(): Promise<string> {
+      const id = await seed({
+        criteria: [{ ...CRITERIA[0], stageKey: "build" }],
+        metadata: {
+          checkGate: {
+            stageKey: "ship",
+            fromStage: "build",
+            failing: ["typecheck"],
+          },
+        },
+      });
+      await q(
+        `update focus_sessions set current_stage = 'ship' where id = $1`,
+        [id]
+      );
+      await holdOnCheckGate(id, "ship");
+      for (let i = 0; i < MAX_NON_HUMAN_ATTEMPTS; i++) {
+        await recordSessionEvaluation({
+          sessionId: id,
+          userId: USER,
+          criterionKey: "typecheck",
+          verdict: "fail",
+          evaluatorKind: "evidence",
+        });
+      }
+      return id;
+    }
+    const byOwner = (id: string, verdict: "pass" | "fail") =>
+      gradeCriterionAsOwner({
+        sessionId: id,
+        userId: USER,
+        criterionKey: "typecheck",
+        verdict,
+      });
+    /** The criterion as each session read says it now. */
+    async function readEverywhere(id: string) {
+      const session = {
+        id,
+        userId: USER,
+        criteria: [{ ...CRITERIA[0], stageKey: "build" }] as never,
+      };
+      const { summary, spent } = await loadSessionEvaluation(session);
+      const [listed] = await attachSessionVerdicts([session]);
+      const open = await loadOpenRequiredWork({
+        ...session,
+        expectedOutputs: [] as never,
+      });
+      return {
+        packet: summary.evaluations.map((e) => [e.evaluatorKind, e.verdict]),
+        verdict: summary.verdict.state,
+        list: listed!.verdict?.state,
+        spent,
+        heldByPerson: open.owedByPerson.length + open.criteria.length > 0,
+      };
+    }
+
+    it("Fail to Pass: the new grade wins in every read, the old one is kept, and the check gate lets go", async () => {
+      const id = await heldOnSpent();
+      const first = await byOwner(id, "fail");
+      expect(first).toMatchObject({
+        out: { status: "recorded" },
+        resumed: false,
+      });
+      expect((await sessionRow(id)).status).toBe("paused");
+      expect(await readEverywhere(id)).toMatchObject({
+        packet: [["human", "fail"]],
+        verdict: "failing",
+        list: "failing",
+      });
+
+      subjectWrites.length = 0;
+      const second = await byOwner(id, "pass");
+      expect(second).toMatchObject({
+        out: { status: "recorded" },
+        resumed: true,
+      });
+      const row = await sessionRow(id);
+      expect(row.status).toBe("active");
+      expect(row.metadata).not.toHaveProperty("checkGate");
+      // What a first Pass owes: the gated stage's status is written.
+      expect(subjectWrites).toEqual([
+        expect.objectContaining({ toStage: "ship" }),
+      ]);
+      expect(await readEverywhere(id)).toEqual({
+        packet: [["human", "pass"]],
+        verdict: "passing",
+        list: "passing",
+        spent: [],
+        heldByPerson: false,
+      });
+      // History: both of the person's grades, and the checks before them.
+      expect(
+        (await rowsFor(id)).map((r) => [r.evaluator_kind, r.verdict])
+      ).toEqual([
+        ["evidence", "fail"],
+        ["evidence", "fail"],
+        ["human", "fail"],
+        ["human", "pass"],
+      ]);
+    });
+
+    it("Pass to Fail: the verdict falls, and work that moved on stays where it is", async () => {
+      const id = await heldOnSpent();
+      await byOwner(id, "pass");
+      expect((await sessionRow(id)).status).toBe("active");
+      expect(await byOwner(id, "fail")).toMatchObject({ resumed: false });
+      expect(await readEverywhere(id)).toMatchObject({
+        packet: [["human", "fail"]],
+        verdict: "failing",
+        list: "failing",
+      });
+      const row = await sessionRow(id);
+      expect(row.status).toBe("active");
+      expect(row.metadata).not.toHaveProperty("checkGate");
+      const { rows } = await q<{ current_stage: string }>(
+        `select current_stage from focus_sessions where id = $1`,
+        [id]
+      );
+      expect(rows[0]!.current_stage).toBe("ship");
+    });
+
+    it("nobody else changes it: another person, an agent as the person, or any machine check", async () => {
+      const id = await heldOnSpent();
+      await byOwner(id, "fail");
+      const pass = {
+        sessionId: id,
+        userId: USER,
+        criterionKey: "typecheck",
+        verdict: "pass" as const,
+      };
+      const stranger = await gradeCriterionAsOwner({
+        ...pass,
+        userId: "user-2",
+      });
+      expect(stranger.out.status).toBe("not_found");
+      expect(
+        await recordSessionEvaluation({
+          ...pass,
+          evaluatorKind: "human",
+          agentUserId: AGENT,
+        })
+      ).toMatchObject({ status: "refused" });
+      for (const evaluatorKind of ["evidence", "capability", "judge"] as const)
+        expect(
+          await recordSessionEvaluation({
+            ...pass,
+            evaluatorKind,
+            evaluatorId: "model-z",
+          })
+        ).toMatchObject({
+          status: "refused",
+          reason: expect.stringContaining("graded by a person"),
+        });
+      expect(await rowsFor(id)).toHaveLength(MAX_NON_HUMAN_ATTEMPTS + 1);
+      expect((await sessionRow(id)).status).toBe("paused");
+    });
   });
 
   it("a judge verdict from the agent that worked the session is refused", async () => {

@@ -105,13 +105,23 @@ import { RequestUnreadable } from "../../../../proposal/[id]/RequestUnreadable";
 import { DECISION_BAR_PIN } from "../../../../_lib/request/decision-footer";
 import { serviceHref } from "../../_lib/source-list-model";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
-import { KEY_USE_CATALOGS, keyUseLine, type KeyUseLine } from "./key-use";
+import { ConnectSuccess } from "./connect-success";
+import { addressWithoutKeyOf } from "./connect-success-model";
+import {
+  clearCodeHostPressed,
+  codeHostPressed,
+  codeHostRefusalKey,
+  connectAdvance,
+  readCodeHostResult,
+} from "./connect-success-model";
+import { keyUseLine, type KeyUseLine } from "./key-use";
 import {
   afterConnectHref,
   connectStepView,
   connectTargetOf,
   installProposalOf,
   readConnectParams,
+  withReturn,
   type InstallRead,
   backHref,
   capRows,
@@ -328,11 +338,14 @@ function IntakeChips({
 /** Follow an offer's door; the Marketplace modal for a package. */
 function useFollowDoor() {
   const router = useRouter();
+  const { returnTo } = readConnectParams(useSearchParams());
   const market = useMarketplaceModal();
   const offersKey = getQueryKey(trpc.connectors.intakeOffers, {});
   const follow = (door: OfferDoor): void => {
     if (door.kind !== "market") {
-      router.push(door.href);
+      router.push(
+        door.kind === "step" ? withReturn(door.href, returnTo) : door.href
+      );
       return;
     }
     // No modal (signed out): the Marketplace page keeps the way in.
@@ -975,9 +988,17 @@ function Refusal({ title, detail }: { title: string; detail?: string }) {
  * saves it through `capabilities.credentials.add`, tied to the package.
  * The key is held in the field until that call, never in the address.
  */
-function VaultStep({ flow, offerKey }: { flow: FlowState; offerKey: string }) {
+export function VaultStep({
+  flow,
+  offerKey,
+}: {
+  flow: FlowState;
+  offerKey: string;
+}) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
+  // Set once the key is saved: the step then ends on the success step.
+  const [saved, setSaved] = useState<SavedKey | null>(null);
   const read = trpc.connectors.intakeOffers.useQuery(
     {},
     { retry: false, staleTime: 30_000 }
@@ -991,6 +1012,21 @@ function VaultStep({ flow, offerKey }: { flow: FlowState; offerKey: string }) {
   );
   const name =
     view.state === "ready" ? view.offer.name : resolveServiceName(offerKey);
+  if (saved) {
+    return (
+      <ConnectSuccess
+        service={offerKey}
+        name={saved.name}
+        href={saved.href}
+        head={(title) => <StepHead step="done" title={title} />}
+        proof={{
+          name: saved.name,
+          capabilityId: saved.capabilityId,
+          keyUse: saved.line,
+        }}
+      />
+    );
+  }
   return (
     <>
       <StepHead step="vault" title={t("connect.title", { service: name })} />
@@ -1027,6 +1063,7 @@ function VaultStep({ flow, offerKey }: { flow: FlowState; offerKey: string }) {
       {view.state === "ready" ? (
         <VaultKeyForm
           offer={view.offer}
+          onSaved={setSaved}
           onBack={() => router.push(backHref(flow))}
         />
       ) : (
@@ -1036,16 +1073,24 @@ function VaultStep({ flow, offerKey }: { flow: FlowState; offerKey: string }) {
   );
 }
 
+/** A key that was saved: where the success step lands and what saving did. */
+interface SavedKey {
+  href: string;
+  name: string;
+  capabilityId: string;
+  line: KeyUseLine | null;
+}
+
 function VaultKeyForm({
   offer,
+  onSaved,
   onBack,
 }: {
   offer: VaultOffer;
+  onSaved: (saved: SavedKey) => void;
   onBack: () => void;
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
-  const tk = useT(KEY_USE_CATALOGS);
-  const router = useRouter();
   const utils = trpc.useUtils();
   const refusalWords = useRefusalWords();
   // The package's own word for its key and how to get one (the same card
@@ -1063,45 +1108,24 @@ function VaultKeyForm({
   );
   const [key, setKey] = useState("");
   const [tried, setTried] = useState(false);
-  // What saving the key did to the service's tools, said before moving on.
-  const [saved, setSaved] = useState<{ line: KeyUseLine; href: string } | null>(
-    null
-  );
   const add = trpc.capabilities.credentials.add.useMutation({
     onSuccess: (made) => {
       setKey("");
       void utils.connectors.intakeOffers.invalidate();
       void utils.connectors.sources.invalidate();
       void utils.capabilities.catalog.invalidate();
-      const href = doneHref({ kind: "source", sourceId: made.id });
-      const line = keyUseLine(made.keyUse);
-      if (line) setSaved({ line, href });
-      else router.push(href);
+      onSaved({
+        href: doneHref({ kind: "source", sourceId: made.id }),
+        name: offer.name,
+        capabilityId: offer.capabilityId,
+        line: keyUseLine(made.keyUse),
+      });
     },
     onError: (err) => void redirectToLoginIfUnauthorized(err),
   });
   const call = vaultKeyCall(offer, key);
   const refusal = add.error ? createRefusalOf(add.error.data?.code) : null;
   const label = param?.label ?? t("vault.key");
-  if (saved) {
-    return (
-      <>
-        <p role="status" className="type-caption text-foreground/80">
-          {tk(`keyUse.${saved.line}`, { service: offer.name })}
-        </p>
-        <div>
-          <Button
-            color="primary"
-            radius="md"
-            className="min-h-11"
-            onPress={() => router.push(saved.href)}
-          >
-            {tk("keyUse.continue")}
-          </Button>
-        </div>
-      </>
-    );
-  }
   return (
     <>
       {param?.obtain && (
@@ -1415,7 +1439,12 @@ function ServiceStep({ flow, service }: { flow: FlowState; service: string }) {
   const toGrid = !waiting && target === null;
   useEffect(() => {
     if (toGrid) {
-      router.replace(flowHref({ step: "grid", intent: flow.intent, service }));
+      router.replace(
+        withReturn(
+          flowHref({ step: "grid", intent: flow.intent, service }),
+          link.returnTo
+        )
+      );
     }
     // The router and the address's own values.
   }, [toGrid]);
@@ -1441,14 +1470,12 @@ export function ConnectStep({
   // approve, a page to go back to (a path this console serves).
   const link = readConnectParams(search);
   // Replace, not push: Back from the next step must not land on a step that
-  // moves on again by itself.
-  const next = () =>
-    router.replace(
-      // A reconnect: the service's page, where the new account is listed.
-      link.replaces && !link.returnTo
-        ? serviceDoneHref(service)
-        : afterConnectHref(flow, service, link.returnTo)
-    );
+  // moves on again by itself. Every connect, a reconnect too, lands on the
+  // success step (or the page the link asked to go back to).
+  const next = () => {
+    clearCodeHostPressed();
+    router.replace(afterConnectHref(flow, service, link.returnTo));
+  };
   const connect = useProviderConnect(service, {
     onChange: next,
     answerFor: link.ask,
@@ -1458,10 +1485,18 @@ export function ConnectStep({
   const connected = connect?.view.kind === "connected";
   // Adding or replacing an account: already connected is where it starts.
   const fresh = Boolean(flow.add || link.replaces);
+  // What the Control Plane said on the way back (GitHub's sign-in is a
+  // full-page trip; the pod's bounce forwards `codeHost` / `codeHostError`),
+  // and whether this browser pressed Connect for it (the page that pressed it
+  // is gone). Read once: the mark is cleared when the step moves on.
+  const result = readCodeHostResult(search);
+  const [pressed] = useState(() => codeHostPressed());
+  const advance = connectAdvance({ connected, fresh, result, pressed });
   useEffect(() => {
-    if (connected && !fresh) next();
+    if (advance) next();
     // `next` only reads the router and the link.
-  }, [connected]);
+  }, [advance]);
+  const refusal = result?.kind === "error" ? result : null;
   // The install followed: the link's, else the one the account's row names
   // while it waits, remembered once seen (a decided install is no longer
   // named by the row, and a declined one must still read declined).
@@ -1485,6 +1520,12 @@ export function ConnectStep({
   return (
     <>
       <StepHead step="service" title={t("connect.title", { service: name })} />
+      {refusal && (
+        <Refusal
+          title={t("connect.codeHost.failed", { service: name })}
+          detail={t(codeHostRefusalKey(refusal.code), { service: name })}
+        />
+      )}
       {view.kind === "approve" && (
         <>
           {isAdmin ? (
@@ -1683,8 +1724,21 @@ function MintedValue({
 
 function MintedStep({ minted }: { minted: Minted }) {
   const t = useT(ADD_SOURCE_CATALOGS);
-  const router = useRouter();
   const [copied, setCopied] = useState<boolean | null>(null);
+  // After the secret was shown once, the step goes on to its waiting form;
+  // the secret is not drawn again.
+  const [ready, setReady] = useState(false);
+  if (ready) {
+    return (
+      <ConnectSuccess
+        service={minted.service ?? "webhook"}
+        name={minted.name}
+        href={doneHref({ kind: "webhook", sourceId: minted.id })}
+        head={(title) => <StepHead step="done" title={title} />}
+        proof={{ kind: "hook", sourceId: minted.id }}
+      />
+    );
+  }
   return (
     <>
       <StepHead
@@ -1741,11 +1795,9 @@ function MintedStep({ minted }: { minted: Minted }) {
           color="primary"
           radius="md"
           className="min-h-11"
-          onPress={() =>
-            router.push(doneHref({ kind: "webhook", sourceId: minted.id }))
-          }
+          onPress={() => setReady(true)}
         >
-          {t("done.button")}
+          {t("minted.continue")}
         </Button>
       </div>
     </>
@@ -1762,8 +1814,6 @@ function MintedStep({ minted }: { minted: Minted }) {
  */
 function SyncedStep({ sourceId }: { sourceId: string }) {
   const t = useT(ADD_SOURCE_CATALOGS);
-  const locale = useConsoleLocale();
-  const router = useRouter();
   const read = trpc.sourceSubscriptions.listBySourceConfig.useQuery(
     { sourceConfigId: sourceId },
     {
@@ -1781,55 +1831,44 @@ function SyncedStep({ sourceId }: { sourceId: string }) {
         ),
     }
   );
+  // The source's own name and address (never its key) for the success step.
+  const configs = trpc.sourceConfigs.list.useQuery(undefined, {
+    retry: false,
+    staleTime: 30_000,
+  });
+  useEffect(() => {
+    if (configs.error) redirectToLoginIfUnauthorized(configs.error);
+  }, [configs.error]);
   const view = firstSyncView(
     { isLoading: read.isLoading, isError: read.isError, data: read.data },
     new Date()
   );
+  const row = (
+    (configs.data ?? []) as Array<{
+      id: string;
+      name: string;
+      config?: Record<string, unknown> | null;
+    }>
+  ).find((c) => c.id === sourceId);
+  const endpoint = row?.config?.endpoint;
   return (
-    <>
-      <StepHead step="synced" title={t("synced.title")} />
-      <div data-first-sync={view.state} className="flex flex-col gap-1">
-        {view.state === "loading" || view.state === "running" ? (
-          <p className="type-caption text-foreground/70" role="status">
-            {t("synced.checking")}
-          </p>
-        ) : view.state === "readFailed" ? (
-          <ResourceRowError
-            message={t("synced.readFailed")}
-            retrying={read.isFetching}
-            onRetry={() => void read.refetch()}
-          />
-        ) : view.state === "failed" ? (
-          <Refusal
-            title={t("synced.failed")}
-            detail={readableError(view.detail)}
-          />
-        ) : view.state === "synced" ? (
-          <p className="type-caption text-foreground/70">
-            {t("synced.ran", {
-              time: view.at.toLocaleTimeString(locale, {
-                hour: "2-digit",
-                minute: "2-digit",
-              }),
-            })}
-          </p>
-        ) : (
-          <p className="type-caption text-foreground/70">
-            {t(`synced.${view.state}`)}
-          </p>
-        )}
-      </div>
-      <div>
-        <Button
-          color="primary"
-          radius="md"
-          className="min-h-11"
-          onPress={() => router.push(doneHref({ kind: "source", sourceId }))}
-        >
-          {t("synced.open")}
-        </Button>
-      </div>
-    </>
+    <ConnectSuccess
+      service={sourceId}
+      name={row?.name ?? t("synced.fallbackName")}
+      href={doneHref({ kind: "source", sourceId })}
+      head={(title) => <StepHead step="synced" title={title} />}
+      proof={{
+        kind: "feed",
+        address: addressWithoutKeyOf(
+          typeof endpoint === "string" ? endpoint : null
+        ),
+        addressFailed: configs.isError,
+        onRetryAddress: () => void configs.refetch(),
+        sync: view,
+        syncRetrying: read.isFetching,
+        onRetrySync: () => void read.refetch(),
+      }}
+    />
   );
 }
 
@@ -1843,48 +1882,28 @@ function serviceDoneHref(service: string): string {
 
 export function DoneStep({ service, add }: { service: string; add?: boolean }) {
   const t = useT(ADD_SOURCE_CATALOGS);
-  const router = useRouter();
-  const { q, entries } = useServices();
-  const connect = useProviderConnect(service);
+  const { entries } = useServices();
   const names = useIntakeNames();
   const entry: ServiceEntry | undefined = entries.find((e) => e.id === service);
-  const connectionId =
-    connect?.disconnect.connectionId ?? entry?.connectionId ?? null;
   // The service's page, first connect or another account: it lists each
-  // account by its own row. `connectionId` is the broker's, which the
-  // connection page does not look up; it only says a connection exists.
+  // account by its own row. Never a redirect: the success step is the moment.
   const href = serviceDoneHref(service);
-  // What comes in is known only when the service declares it; with nothing
-  // declared this step has nothing to say, so the flow lands on the page.
-  const read = Boolean(entry) && !q.isLoading;
   const declared = (entry?.intakes.length ?? 0) > 0;
-  useEffect(() => {
-    if (read && !declared && (add || connectionId)) router.replace(href);
-  }, [read, declared, add, connectionId, href, router]);
   return (
-    <>
-      <StepHead
-        step="done"
-        title={t(add ? "done.titleAnother" : "done.title", {
-          service: entry?.name ?? resolveServiceName(service),
-        })}
-      />
-      {declared && entry && (
-        <div className="flex flex-col gap-2">
-          <p className="type-caption text-foreground/70">{t("done.line")}</p>
-          <IntakeChips intakes={entry.intakes} names={names} />
-        </div>
-      )}
-      <div>
-        <Button
-          color="primary"
-          radius="md"
-          className="min-h-11"
-          onPress={() => router.push(href)}
-        >
-          {t("done.button")}
-        </Button>
-      </div>
-    </>
+    <ConnectSuccess
+      service={service}
+      name={entry?.name ?? resolveServiceName(service)}
+      add={add}
+      href={href}
+      head={(title) => <StepHead step="done" title={title} />}
+      comesIn={
+        declared && entry ? (
+          <div className="cs-rise flex flex-col gap-2">
+            <p className="type-caption text-foreground/70">{t("done.line")}</p>
+            <IntakeChips intakes={entry.intakes} names={names} />
+          </div>
+        ) : null
+      }
+    />
   );
 }

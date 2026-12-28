@@ -12,8 +12,10 @@
  *  - `@synap/storage` — an in-memory blob map.
  *  - `getActingAgentUserId` — `h.agent`, the ambient attribution.
  *  - `ProfileResolutionService` — `h.defs`, the entity's effective property defs.
- *  - `recordDomainMutation`, `PropertyIndexService`, the event log — recorded /
- *    no-op (fan-out, not the move).
+ *  - `auditLog`, the delivery after commit, `PropertyIndexService`, the event
+ *    log: recorded / no-op (the fan-out, not the move). The fact is owed for
+ *    real in the move's transaction (`event_outbox`): a failed owe leaves the
+ *    text where it was. Owe after the commit instead and that case goes red.
  */
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
@@ -28,7 +30,9 @@ const h = vi.hoisted(() => ({
   writers: new Set<string>(),
   agent: undefined as string | undefined,
   defs: [] as Array<{ slug: string; uiHints?: Record<string, unknown> }>,
+  /** The log rows of the entity updates. */
   mutations: [] as Array<Record<string, unknown>>,
+  failOwe: null as string | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -111,8 +115,19 @@ vi.mock("../../utils/workspace-write-access.js", () => ({
   },
 }));
 
-vi.mock("../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async (opts: Record<string, unknown>) => {
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, () => undefined, {
+      failType: () => h.failOwe,
+    }),
+    dispatchOwed: async () => 0,
+  };
+});
+vi.mock("../../utils/audit-log.js", () => ({
+  auditLog: async (opts: Record<string, unknown>) => {
     h.mutations.push(opts);
     return null;
   },
@@ -120,6 +135,7 @@ vi.mock("../../utils/domain-mutation.js", () => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { entities, documents, documentVersions } from "@synap/database/schema";
+import { eventOutbox } from "@synap/database";
 import {
   promotePropertyToBody,
   undoPromotePropertyToBody,
@@ -204,7 +220,7 @@ const count = async (table: string) =>
   );
 
 beforeAll(async () => {
-  for (const t of [entities, documents, documentVersions])
+  for (const t of [entities, documents, documentVersions, eventOutbox])
     await h.client!.exec(ddlFor(t as PgTable));
 });
 
@@ -213,6 +229,7 @@ beforeEach(async () => {
   h.agent = undefined;
   h.defs = [];
   h.mutations = [];
+  h.failOwe = null;
 });
 
 describe("promotePropertyToBody", () => {
@@ -242,7 +259,36 @@ describe("promotePropertyToBody", () => {
       [res.documentId]
     );
     expect(rows).toEqual([{ author: "user", author_id: OWNER }]);
-    expect(h.mutations).toHaveLength(1);
+    // ONE fact, owed in the move's transaction; its log row takes its id.
+    const owed = (
+      await q<{ id: string; type: string }>(
+        `select id, type from event_outbox where subject_key = $1`,
+        [`entity:${id}`]
+      )
+    ).rows;
+    expect(owed.map((o) => o.type)).toEqual(["entity.update.completed"]);
+    expect(h.mutations.map((m) => m.id)).toEqual([owed[0]!.id]);
+  });
+
+  it("a failed owe moves nothing: the text stays in the property, no document", async () => {
+    h.failOwe = "entity.update.completed";
+    const id = await newEntity({ content: PROSE });
+    const docsBefore = await count("documents");
+    await expect(
+      promotePropertyToBody({
+        userId: OWNER,
+        entityId: id,
+        propertySlug: "content",
+      })
+    ).rejects.toThrow("owe failed");
+    expect(await entityRow(id)).toEqual({
+      document_id: null,
+      properties: { content: PROSE },
+    });
+    expect(await count("documents")).toBe(docsBefore);
+    expect(
+      await count("event_outbox where payload->>'subjectId' = '" + id + "'")
+    ).toBe(0);
   });
 
   it("promotes a property that declares displayAs: body", async () => {

@@ -45,7 +45,7 @@ export function subjectEntityIdFromPayload(
  * The subject of an event-triggered run, derived from the matched event.
  *
  * `eventType` is `${subjectType}.${action}.completed` by construction
- * (`emitSideEffects` builds it that way in `@synap/events`), so both parts are
+ * (the fan-out builds it that way in `@synap/events`), so both parts are
  * read straight off it.
  */
 export function deriveEventSubjectEntityId(

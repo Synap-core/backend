@@ -863,6 +863,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.title.noVerb": "Demande\u00a0: {obj}",
   "vocabulary.title.noVerb.named": "Demande\u00a0: {obj} «\u00a0{name}\u00a0»",
   "vocabulary.title.lead": "{verb}\u00a0: {name}",
+  "vocabulary.nameWithKind": "{Obj}\u00a0: {name}",
   "vocabulary.title.onComputer": "{verb} «\u00a0{name}\u00a0» sur {computer}",
   "vocabulary.title.fromComputer": "{verb} «\u00a0{name}\u00a0» de {computer}",
   "vocabulary.title.addAndInstallOn":
@@ -977,6 +978,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.packageNoun.template.other": "Modèles",
   "vocabulary.packageNoun.pack.one": "Pack",
   "vocabulary.packageNoun.pack.other": "Packs",
+  "vocabulary.place.wholeCompany": "Toute votre entreprise",
   "vocabulary.grant.packageInstall":
     "Ajouter des packs et des modèles à votre pod",
   "vocabulary.needsYou.count.uncurated":
@@ -1051,6 +1053,14 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.documentFormat.pdf": "PDF",
   "vocabulary.documentFormat.docx": "Document Word",
   "vocabulary.documentFormat.other": "Fichier",
+  // What a space template's heading is called (`space-heading-words.ts`).
+  "vocabulary.spaceHeading.getClients": "Trouver des clients",
+  "vocabulary.spaceHeading.make": "Fabriquer",
+  "vocabulary.spaceHeading.deliver": "Livrer",
+  "vocabulary.spaceHeading.run": "Piloter",
+  "vocabulary.spaceHeading.learn": "Apprendre",
+  "vocabulary.spaceHeading.forYou": "Pour vous",
+  "vocabulary.spaceHeading.crafts": "Savoir-faire",
   "vocabulary.place.in": "dans {where}",
   "vocabulary.place.count": "{n} {nouns}",
   "vocabulary.place.projects.someOne": "un {noun}",

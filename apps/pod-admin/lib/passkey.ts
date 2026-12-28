@@ -45,7 +45,7 @@ export function bufferToBase64Url(buffer: ArrayBuffer | Uint8Array): string {
   return btoa(binary)
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
-    .replace(/=+$/, "");
+    .replace(/(?<!=)=+$/, "");
 }
 
 /** This browser exposes WebAuthn (the passkey way is offered only then). */

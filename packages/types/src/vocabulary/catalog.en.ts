@@ -106,6 +106,8 @@ export const vocabularySentencesEn = {
   "vocabulary.title.noVerb": "Request: {Obj}",
   "vocabulary.title.noVerb.named": 'Request: {Obj} "{name}"',
   "vocabulary.title.lead": "{verb}: {name}",
+  // A name that alone does not say what it is ("Goal: Train twice a week").
+  "vocabulary.nameWithKind": "{Obj}: {name}",
   // A capability asked for one of the person's computers
   // (`buildInstallationTitle`): what, and on which computer.
   "vocabulary.title.onComputer": '{verb} "{name}" on {computer}',
@@ -238,6 +240,9 @@ export const vocabularySentencesEn = {
   "vocabulary.packageNoun.template.other": "Templates",
   "vocabulary.packageNoun.pack.one": "Pack",
   "vocabulary.packageNoun.pack.other": "Packs",
+  // `resolveWholeCompanyLabel`: where something lands when no one space holds
+  // it, in a member's word for the pod (founder G1).
+  "vocabulary.place.wholeCompany": "Your whole company",
   // `resolveGrantPermissionSentence`: a permission the person reads as its
   // act, not as a verb and a subject.
   "vocabulary.grant.packageInstall": "Add packs and templates to your pod",
@@ -342,6 +347,14 @@ export const vocabularySentencesEn = {
   "vocabulary.documentFormat.pdf": "PDF",
   "vocabulary.documentFormat.docx": "Word document",
   "vocabulary.documentFormat.other": "File",
+  // What a space template's heading is called (`space-heading-words.ts`).
+  "vocabulary.spaceHeading.getClients": "Get clients",
+  "vocabulary.spaceHeading.make": "Make",
+  "vocabulary.spaceHeading.deliver": "Deliver",
+  "vocabulary.spaceHeading.run": "Run",
+  "vocabulary.spaceHeading.learn": "Learn",
+  "vocabulary.spaceHeading.forYou": "For you",
+  "vocabulary.spaceHeading.crafts": "Crafts",
   "vocabulary.place.count": "{n} {nouns}",
   "vocabulary.place.projects.someOne": "a {noun}",
   "vocabulary.place.projects.named": "{noun} {names}",

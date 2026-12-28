@@ -95,7 +95,9 @@ async function call(outsideUser?: string) {
   const res = await app.request("/api/hub/probe", {
     headers: {
       authorization: "Bearer synap_test",
-      ...(outsideUser ? { "x-external-user-id": outsideUser } : {}),
+      ...(outsideUser !== undefined
+        ? { "x-external-user-id": outsideUser }
+        : {}),
     },
   });
   return {
@@ -196,6 +198,18 @@ describe("a call with X-External-User-Id", () => {
     expect(ranAs).not.toContain(OWNER);
     expect(await accounts()).toHaveLength(2);
   });
+
+  it.each(["", "   "])(
+    "with no id in it (%j): 400, and nothing runs",
+    async (id) => {
+      expect(await call(id)).toMatchObject({
+        status: 400,
+        body: { error: "outside_user_blank" },
+      });
+      expect(ranAs).toEqual([]);
+      expect(await accounts()).toEqual([OWNER]);
+    }
+  );
 
   it("without the header nothing is looked up: the key's owner, as before", async () => {
     await lookupFails();

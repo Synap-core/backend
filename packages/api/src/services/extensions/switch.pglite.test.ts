@@ -104,7 +104,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
   // Owed for real (`event_outbox`); the after-commit delivery is not run.
   dispatchOwed: async () => 0,
@@ -134,6 +133,7 @@ import { extensionOffInCause } from "../extension-off.js";
 import { applyExtensionSwitch, planExtensionSwitch } from "./switch.js";
 import { searchObjectCatalogs } from "../capabilities/find-objects.js";
 import { withKindRelevance } from "../profiles/space-relevance.js";
+import { userPrincipal } from "../../access/door.js";
 import { withoutUnlistableEntityHits } from "../retrieval/listable-search-hits.js";
 import { surfacesForObject } from "../surfaces/for-object.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
@@ -324,6 +324,7 @@ async function seed() {
     "links",
     "focus_sessions",
     "proposals",
+    "waits",
   ])
     await q(`delete from ${t}`);
   await q(
@@ -644,6 +645,25 @@ describe("on", () => {
     await turn(true);
     expect((await slot("scan"))!.getTime()).toBeGreaterThan(Date.now());
     expect((await slot("trigger"))!.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("a resumed clock waits for its next slot; off again, nothing is left to fire", async () => {
+    const waiting = async () =>
+      (
+        await q<{ slot: string }>(
+          `select "then"->'params'->>'slot' as slot from waits where subject_id = $1 and state = 'waiting'`,
+          [id.scan]
+        )
+      ).map((w) => w.slot);
+    await turn(false);
+    await turn(true);
+    const [row] = await q<{ next_run_at: Date }>(
+      `select next_run_at from automations where id = $1`,
+      [id.scan]
+    );
+    expect(await waiting()).toEqual([row!.next_run_at.toISOString()]);
+    await turn(false);
+    expect(await waiting()).toEqual([]);
   });
 
   it("skips what was deleted or changed while it was off, and says so", async () => {
@@ -1248,14 +1268,17 @@ describe("hiding", () => {
       ).rows.map((r) => r.id),
     "search hits": async () =>
       (
-        await withoutUnlistableEntityHits({
-          results: [id.board, id.suppliers].map((v) => ({
-            id: v!,
-            collection: "views",
-            document: { id: v },
-          })),
-          found: 2,
-        })
+        await withoutUnlistableEntityHits(
+          {
+            results: [id.board, id.suppliers].map((v) => ({
+              id: v!,
+              collection: "views",
+              document: { id: v },
+            })),
+            found: 2,
+          },
+          userPrincipal(OWNER)
+        )
       ).results.map((r) => r.id),
   };
   const CTX = () =>

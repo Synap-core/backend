@@ -171,7 +171,7 @@ export function MakeRelease({
               data-release-failure={
                 conflict ? "conflict" : refused ? "refused" : "failed"
               }
-              className="flex flex-col gap-1 text-[12.5px]"
+              className="flex flex-col gap-1 type-meta"
             >
               <p className="font-medium text-foreground">{failure.headline}</p>
               {failure.detail && (

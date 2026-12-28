@@ -24,6 +24,7 @@ import {
   messages,
   channels,
   users,
+  podMembers,
   tools,
   capabilities,
   links,
@@ -82,6 +83,7 @@ async function cleanup() {
   await db.delete(links).where(eq(links.fromId, TOOL));
   await db.delete(capabilities).where(eq(capabilities.id, CAP));
   await db.delete(tools).where(eq(tools.id, TOOL));
+  await db.delete(podMembers).where(eq(podMembers.userId, USER));
   await db.delete(users).where(eq(users.id, USER));
 }
 
@@ -99,6 +101,11 @@ describe.skipIf(!dbAvailable)(
       await db
         .insert(users)
         .values({ id: USER, email: "cap-lens@test.synap", userType: "human" })
+        .onConflictDoNothing();
+      // Pod-wide tools and capabilities are read by a person with a seat.
+      await db
+        .insert(podMembers)
+        .values({ userId: USER, podRole: "member" })
         .onConflictDoNothing();
       // Pod-wide provider tool named for the provider slug.
       await db.insert(tools).values({

@@ -14,6 +14,7 @@ import {
   inviteTitle,
   isOwnershipSubject,
   joinedHeadline,
+  readerLanding,
   sharedRecordHref,
 } from "./invite-outcome";
 
@@ -79,6 +80,22 @@ describe("a record shared by email (project invite)", () => {
     expect(inviteLine(untitled)).toBe(
       "Alice shared something with you. You can read it; you can’t change it."
     );
+  });
+
+  it("one page shared by name reads the same, and lands on that page only", () => {
+    const page = {
+      type: "page" as const,
+      inviterName: "Alice",
+      role: "guest",
+      resourceTitle: "Q3 plan",
+      shareId: "s 1",
+    };
+    expect(inviteTitle(page)).toBe("Open Q3 plan");
+    expect(inviteLine(page)).toBe(inviteLine(SHARED));
+    expect(acceptLabel(page)).toBe("Accept and open");
+    expect(readerLanding(page)).toBe("/shared/s%201");
+    expect(readerLanding(SHARED)).toBe("/open/document/d%201");
+    expect(readerLanding(SPACE)).toBeNull();
   });
 
   it("lands on the signed-in object page, id escaped", () => {

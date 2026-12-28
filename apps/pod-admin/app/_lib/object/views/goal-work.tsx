@@ -119,7 +119,7 @@ function ShowAll({
     <button
       type="button"
       onClick={onToggle}
-      className="self-start text-[12.5px] text-foreground/75 underline decoration-foreground/30 underline-offset-2 hover:text-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="self-start type-meta text-foreground/75 underline decoration-foreground/30 underline-offset-2 hover:text-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       {all ? t("goal.work.showLess") : t("goal.work.showAll", { n })}
     </button>
@@ -146,7 +146,7 @@ export function GoalNeedsYou({
   const shown = all ? needsYou : needsYou.slice(0, GOAL_ASKS_CAP);
   return (
     <section className="flex flex-col gap-2" data-testid="goal-needs-you">
-      <h2 className="text-[13px] font-medium text-foreground">
+      <h2 className="type-caption font-medium text-foreground">
         {t("goal.needs.title")}
       </h2>
       <div className="-mx-2 divide-y divide-foreground/[0.05]">
@@ -175,9 +175,7 @@ export function GoalNeedsYou({
                       {verb}
                     </Button>
                   ) : (
-                    <span className="text-[12px] text-foreground/65">
-                      {verb}
-                    </span>
+                    <span className="type-meta text-foreground/65">{verb}</span>
                   )
                 ) : undefined
               }
@@ -206,7 +204,7 @@ function WaitChip({
   const [all, ...waits] = choices;
   return (
     <div className="flex items-center gap-2" data-testid="goal-wait-chip">
-      <span className="text-[12.5px] text-foreground/65">
+      <span className="type-meta text-foreground/65">
         {t("goal.wait.label")}
       </span>
       <FilterChip
@@ -226,12 +224,15 @@ export function GoalMoving({
   sessions,
   onOpen,
   nothingWaits,
+  empty = "none",
   aside = false,
 }: {
   sessions: GoalSessions;
   onOpen: (sessionId: string) => void;
   /** Say "Nothing waits on you" (REASSURE) when the goal moves and no ask is open. */
   nothingWaits: boolean;
+  /** Why there is nothing here to list, when the goal's state says more than "none filed". */
+  empty?: "none" | "paused" | "waits" | "pausedWaits";
   /** A start form is open: the filter waits, unless it is filtering. */
   aside?: boolean;
 }) {
@@ -241,7 +242,7 @@ export function GoalMoving({
   return (
     <section className="flex flex-col gap-2" data-testid="goal-moving">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-[13px] font-medium text-foreground">
+        <h2 className="type-caption font-medium text-foreground">
           {t("goal.moving.title")}
         </h2>
         {sessions.status === "ready" &&
@@ -260,12 +261,22 @@ export function GoalMoving({
       {sessions.status === "ready" && (
         <>
           {nothingWaits && (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("goal.nothingWaits")}
             </p>
           )}
           {sessions.work.movingRows.length === 0 ? (
-            <ResourceRowEmpty message={t("goal.work.empty")} />
+            <ResourceRowEmpty
+              message={t(
+                empty === "none"
+                  ? "goal.work.empty"
+                  : empty === "paused"
+                    ? "goal.work.emptyPaused"
+                    : empty === "waits"
+                      ? "goal.work.emptyWaits"
+                      : "goal.work.emptyPausedWaits"
+              )}
+            />
           ) : (
             <MovingRows
               sessions={sessions}
@@ -276,7 +287,7 @@ export function GoalMoving({
             />
           )}
           {sessions.truncated && (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("goal.work.truncated", { n: GOAL_WORK_READ_LIMIT })}
             </p>
           )}

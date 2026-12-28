@@ -120,6 +120,11 @@ export interface TurnPersonalityBody {
 export interface IntelligenceHubRequest {
   query: string;
   threadId: string;
+  /**
+   * The pod made this conversation for this very question: the IS does not
+   * read back a history that is empty. An older IS ignores it and reads.
+   */
+  newThread?: boolean;
   userId: string;
   agentId?: string;
   agentType?: string;
@@ -219,6 +224,11 @@ export interface IntelligenceHubRequest {
   focusSessionId?: string;
   /** Abort the in-flight Pod → Intelligence Service request (never serialized). */
   signal?: AbortSignal;
+  /**
+   * Timing only (never serialized): called with `"sent"` right before the streaming request leaves and with
+   * `"headers"` when the service's response headers are back, answered or refused. An error it throws is ignored.
+   */
+  onPhase?: (phase: "sent" | "headers") => void;
 }
 
 // ── Bulk CSV-mapping analysis types ─────────────────────────────────────────
@@ -301,6 +311,7 @@ export function buildChatRequestBody(
   return {
     query: request.query,
     threadId: request.threadId,
+    ...(request.newThread ? { newThread: true } : {}),
     userId: request.userId,
     agentId: request.agentId || "orchestrator",
     agentType: request.agentType,
@@ -490,6 +501,82 @@ export type TranscribeOutcome =
       error: string;
     };
 
+// ── Import labels ────────────────────────────────────────────────────────────
+
+/**
+ * `POST /api/import/label` (plan 4ad38d8f "segment first, the AI labels",
+ * founder decision 7 of 27 Dec 2026): a note's units, cut by the pod, each
+ * labelled once. At most 40 units per call; the caller batches.
+ */
+export interface ImportLabelRequest {
+  note: { path: string; title: string };
+  units: Array<{
+    n: number;
+    text: string;
+    headingPath: string[];
+    /** At most 200 characters of the unit before and after it. */
+    prev?: string;
+    next?: string;
+  }>;
+  kinds: Array<{
+    slug: string;
+    label: string;
+    description?: string;
+    fields: Array<{ key: string; type: string }>;
+  }>;
+  spaces?: Array<{ id: string; name: string }>;
+  projects?: Array<{ id: string; name: string }>;
+  /** The model to pin (the first batch's `meta.model`). */
+  model?: string;
+}
+
+/** One unit's label: kept as a record of `kind`, or skipped with a reason. */
+export interface ImportUnitLabel {
+  n: number;
+  keep: boolean;
+  /** Always set when `keep` is false. */
+  reason?: string;
+  kind?: string;
+  title?: string;
+  /** A verbatim span of the unit's text. */
+  claim?: string;
+  properties?: Record<string, unknown>;
+  names?: Array<{ name: string; kind: string }>;
+}
+
+export interface ImportLabelAnswer {
+  units: ImportUnitLabel[];
+  note?: {
+    targetWorkspaceId?: string | null;
+    targetProjectId?: string | null;
+  };
+  meta?: {
+    model: string | null;
+    provider: string | null;
+    promptVersion: string;
+    timings?: { modelMs?: number };
+  };
+}
+
+/**
+ * An answer, or the IS's refusal as a value. `is_route_missing`: an IS that
+ * has no label route (404 with no code of its own), told apart from a failure
+ * so the import can read the run with its other engine and say so.
+ * `is_unreachable`: no answer at all (network, timeout). Rejected
+ * credentials throw (`IntelligenceAuthError`), as every call of this client.
+ */
+export type ImportLabelOutcome =
+  | { ok: true; answer: ImportLabelAnswer }
+  | {
+      ok: false;
+      /** The IS's HTTP status; 0 when nothing answered. */
+      status: number;
+      /** e.g. is_route_missing, is_unreachable, MODEL_UNAVAILABLE,
+       *  is_invalid_response, or the IS's own code. */
+      code: string;
+      error: string;
+    };
+
 // ── Fetch helper ─────────────────────────────────────────────────────────────
 
 const FETCH_TIMEOUT_MS = 30_000;
@@ -525,6 +612,18 @@ async function fetchWithTimeout(
   } finally {
     clearTimeout(timer);
     externalSignal?.removeEventListener("abort", abortFromCaller);
+  }
+}
+
+/** Tells a request's timing hook where the call is; the hook never affects the call. */
+function notifyPhase(
+  request: IntelligenceHubRequest,
+  phase: "sent" | "headers"
+): void {
+  try {
+    request.onPhase?.(phase);
+  } catch {
+    // timing only
   }
 }
 
@@ -847,6 +946,7 @@ export class IntelligenceHubClient {
     const delegation = this.turnDelegationHeaders(request);
     let response: Response;
     try {
+      notifyPhase(request, "sent");
       response = await fetchWithTimeout(
         `${this.baseUrl}/api/chat/stream`,
         {
@@ -876,6 +976,7 @@ export class IntelligenceHubClient {
       );
       throw error;
     }
+    notifyPhase(request, "headers");
 
     if (!response.ok) {
       const responseBody = await response.text().catch(() => "<unreadable>");
@@ -1913,6 +2014,62 @@ export class IntelligenceHubClient {
               response.status === 413
               ? "audio_too_large"
               : "is_invalid_response",
+      error:
+        typeof body?.error === "string"
+          ? body.error
+          : `Intelligence Service answered HTTP ${response.status}`,
+    };
+  }
+
+  /**
+   * Label a note's units for an import, `POST /api/import/label`
+   * (`ImportLabelRequest`). Every answer is returned as a value; an IS without
+   * the route answers `code: "is_route_missing"`. Only rejected credentials
+   * throw.
+   */
+  async importLabel(
+    input: ImportLabelRequest,
+    options: { timeoutMs?: number } = {}
+  ): Promise<ImportLabelOutcome> {
+    let response: Response;
+    try {
+      response = await fetchWithTimeout(
+        `${this.baseUrl}/api/import/label`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-API-Key": this.apiKey,
+          },
+          body: JSON.stringify(input),
+        },
+        options.timeoutMs ?? 60_000
+      );
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        code: "is_unreachable",
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+    if (isAuthStatus(response.status)) {
+      throw new IntelligenceAuthError(response.status);
+    }
+    const body = (await response.json().catch(() => null)) as Record<
+      string,
+      unknown
+    > | null;
+    const code = typeof body?.code === "string" ? body.code : undefined;
+    if (response.ok && body && Array.isArray(body.units)) {
+      return { ok: true, answer: body as unknown as ImportLabelAnswer };
+    }
+    return {
+      ok: false,
+      status: response.status,
+      code:
+        code ??
+        (response.status === 404 ? "is_route_missing" : "is_invalid_response"),
       error:
         typeof body?.error === "string"
           ? body.error

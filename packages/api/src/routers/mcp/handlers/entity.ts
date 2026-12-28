@@ -31,6 +31,7 @@ import {
   extractIdentitySignals,
   signalsFromExplicit,
   UnknownIdentitySignalKeyError,
+  getConnectionSpaceId,
   type IdentitySignal,
 } from "@synap/database";
 import { accessScopeWhere } from "../../../utils/project-scope.js";
@@ -653,13 +654,26 @@ export const entityHandlers = {
           { keyType: ctx.keyType, keyWorkspaceId: ctx.keyWorkspaceId }
         )
       : undefined;
+    // The connection's own space, filled in for a call that named none, is a
+    // focus: the space of the work comes first (`document-home.ts`).
+    const keyBound = ctx.keyType === "service" && !!ctx.keyWorkspaceId;
+    const filledIn =
+      !keyBound &&
+      ctx.confinedWorkspaceId !== undefined &&
+      ctx.confinedWorkspaceId === getConnectionSpaceId();
+    const named = filledIn ? undefined : ctx.confinedWorkspaceId;
     const result = await caller.documents.createDocument({
       userId,
       // Idempotency: a retry with the same key/content returns the prior doc.
       idempotencyKey: args.idempotencyKey,
       // Confined workspace (service-key clamp) — not the raw model-supplied id;
       // a body takes its entity's space instead (`bodyPlacementFor`).
-      workspaceId: placement ? placement.workspaceId : requestedWorkspaceId,
+      workspaceId: placement
+        ? placement.workspaceId
+        : (named ?? (args.workspaceId === null ? null : undefined)),
+      ...(requestedWorkspaceId
+        ? { focusWorkspaceId: requestedWorkspaceId }
+        : {}),
       title: args.title,
       content: args.content ?? "",
       // The same door diagnoses an html page and puts what will not run in

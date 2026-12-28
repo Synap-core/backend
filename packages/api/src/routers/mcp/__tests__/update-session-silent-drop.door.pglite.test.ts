@@ -48,12 +48,8 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
     checkPermissionOrPropose: async () => ({ granted: true }),
   };
 });
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
-});
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../../services/focus-sessions/session-nudges.js", () => ({
   loadSessionNudges: async () => undefined,

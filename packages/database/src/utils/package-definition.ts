@@ -276,6 +276,16 @@ export interface PackageDefinition {
    */
   rules?: WorkspaceSpaceTemplateRule[];
   /**
+   * Personalities this template brings (founder, 26 Dec 2026, option A):
+   * written POD-WIDE by a marketplace install that a person clicked or
+   * approved, the approval card showing each one's full words; an install by a
+   * key alone never writes one. A slug the pod already holds (a person's, a
+   * pod-wide one, an archived one) is left as it is and reported on the
+   * install. Applied by `installPackagePersonalities`
+   * (`services/personalities/personalities.ts`), never by layer 2.
+   */
+  personalities?: PackagePersonality[];
+  /**
    * Template-composition dependencies — other templates this package needs. The
    * install resolver installs missing built-in `workspace` dependencies first
    * and, for a `compose` dependency, layers this package additively onto the
@@ -299,6 +309,24 @@ export interface PackageDefinition {
    * PACKAGE_TYPE. Browser ProjectDetail reads it; Relay ignores workbench layout.
    */
   projectSurface?: WorkspaceDefinitionInput["layoutConfig"];
+}
+
+// ─── Personalities ────────────────────────────────────────────────────────
+
+/**
+ * A personality a package carries: the fields of a person's own write
+ * (`PersonalityUpsertInputSchema`, `services/personalities/personalities.ts`)
+ * that travel between pods — its slug, its name, its words and the skills
+ * (and rules) it loads by slug. Ids (`contextRefs`) are pod-local and stay
+ * out. Parsed by `PackagePersonalitySchema`, a `pick` of that same schema.
+ */
+export interface PackagePersonality {
+  slug: string;
+  name: string;
+  /** Its words: what the turn's prompt wears. */
+  instructions?: string;
+  /** Skill (and rule) slugs it loads. */
+  skills?: string[];
 }
 
 // ─── Card (frame-cell) definitions ────────────────────────────────────────

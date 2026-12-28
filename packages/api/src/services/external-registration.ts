@@ -27,7 +27,7 @@ export function toRegistrationTrace(
  * Mint the key and immediately verify it can be authenticated by hub key middleware.
  */
 export async function createAndVerifyHubInboundKey(
-  apiKeyRepo: ApiKeyRepository,
+  apiKeyRepo: Pick<ApiKeyRepository, "create">,
   input: Omit<CreateApiKeyInput, "key" | "keyPrefix"> & {
     keyPrefix?: string;
     plainKey?: string;

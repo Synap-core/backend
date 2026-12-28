@@ -38,7 +38,7 @@ const GOT = {
 } as const;
 
 const CHIP =
-  "inline-flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-foreground";
+  "inline-flex min-w-0 items-center gap-1.5 type-caption font-medium text-foreground";
 
 function Origin({
   from,
@@ -151,20 +151,17 @@ function Destination({ to }: { to: Flow["to"] }) {
       {/* The service is named once: in the chip when no one receives it,
           here beside the place otherwise. */}
       {(recipient || to.place) && (
-        <span className="text-[12.5px] text-foreground/70">
+        <span className="type-meta text-foreground/70">
           {[recipient ? to.name : null, to.place].filter(Boolean).join(" · ")}
         </span>
       )}
       {account && (
-        <span
-          data-outbound-account=""
-          className="text-[12.5px] text-foreground/70"
-        >
+        <span data-outbound-account="" className="type-meta text-foreground/70">
           {account}
         </span>
       )}
       {to.host && (
-        <span className="break-all font-mono text-[12px] text-foreground/60">
+        <span className="break-all font-mono type-meta text-foreground/60">
           {to.host}
         </span>
       )}
@@ -177,7 +174,7 @@ function Carries({ label }: { label: string }) {
   return (
     <span
       data-outbound-sends=""
-      className="flex min-w-0 shrink-0 items-center gap-1.5 text-[12.5px] text-foreground/65 sm:flex-1 sm:justify-center"
+      className="flex min-w-0 shrink-0 items-center gap-1.5 type-meta text-foreground/65 sm:flex-1 sm:justify-center"
     >
       <span
         aria-hidden
@@ -198,7 +195,7 @@ function Returns({ returns }: { returns: Flow["returns"] }) {
   return (
     <p
       data-outbound-returns={got ? got.status : "expect"}
-      className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] text-foreground/70"
+      className="flex flex-wrap items-center gap-x-1.5 gap-y-1 type-meta text-foreground/70"
     >
       <ArrowLeft aria-hidden className="h-3.5 w-3.5" />
       {got ? (
@@ -245,7 +242,7 @@ export function OutboundFlowView({
     >
       <p
         data-outbound-sentence=""
-        className="text-[13px] font-medium text-foreground"
+        className="type-caption font-medium text-foreground"
       >
         {flow.sentence}
       </p>
@@ -257,7 +254,7 @@ export function OutboundFlowView({
       {text && (
         <div
           data-outbound-text=""
-          className="flex flex-col gap-1 rounded-md bg-background px-3 py-2.5 text-[13px] leading-relaxed text-foreground/90 ring-1 ring-inset ring-foreground/10"
+          className="flex flex-col gap-1 rounded-md bg-background px-3 py-2.5 type-caption leading-relaxed text-foreground/90 ring-1 ring-inset ring-foreground/10"
         >
           {flow.sends.subject && (
             <span className="font-medium">{flow.sends.subject}</span>
@@ -268,7 +265,7 @@ export function OutboundFlowView({
       {lines.length > 0 && (
         <ul
           data-outbound-lines=""
-          className="flex flex-col gap-0.5 font-mono text-[12.5px] text-foreground/80"
+          className="flex flex-col gap-0.5 font-mono type-meta text-foreground/80"
         >
           {lines.map((line) => (
             <li key={line} className="break-all">
@@ -281,7 +278,7 @@ export function OutboundFlowView({
       {flow.reversible === false && !flow.returns.got && (
         <p
           data-outbound-irreversible=""
-          className="text-[12.5px] text-foreground/70"
+          className="type-meta text-foreground/70"
         >
           {flow.type === "message"
             ? t("outbound.unsendable")

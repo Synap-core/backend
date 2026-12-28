@@ -73,11 +73,11 @@ export function MorningBriefCard() {
         />
       ) : brief ? (
         <div className="flex flex-col gap-1 px-1 py-1">
-          <p className="text-[14px] font-medium text-foreground">
+          <p className="type-row-title font-medium text-foreground">
             {brief.title}
           </p>
           {brief.body && (
-            <p className="whitespace-pre-line text-[13px] leading-5 text-foreground/80">
+            <p className="whitespace-pre-line type-caption leading-5 text-foreground/80">
               {brief.body}
             </p>
           )}

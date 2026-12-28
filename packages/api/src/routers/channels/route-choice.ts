@@ -8,13 +8,13 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { eq, channels } from "@synap/database";
 import { protectedProcedure } from "../../trpc.js";
-import { aiRateLimitMiddleware } from "../../middleware/ai-rate-limit.js";
+import { aiChatRateLimitMiddleware } from "../../middleware/ai-rate-limit.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { answerRoomChoice } from "../../services/agent-dispatch/route-room.js";
 
 export const answerRouteChoiceProcedure = protectedProcedure
   // A tap starts an AI turn: the same limit as sending a message.
-  .use(aiRateLimitMiddleware)
+  .use(aiChatRateLimitMiddleware)
   .input(
     z.object({
       channelId: z.string().uuid(),

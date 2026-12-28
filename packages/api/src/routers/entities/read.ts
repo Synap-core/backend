@@ -23,6 +23,7 @@ import {
   gte,
   lt,
   inArray,
+  subjectsFromElsewhereWhere,
   getDb,
   ProfileResolutionService,
   eventRepository,
@@ -107,6 +108,12 @@ const entityListInput = paginatedInput.extend({
    * backwards compatibility; `null` returns the caller's pod-wide rows.
    */
   workspaceId: z.string().uuid().nullable().optional(),
+  /**
+   * With a space lens: also the records kept in ANOTHER space that a run in
+   * this one can be about (`subjectsFromElsewhereWhere`), for a form that
+   * chooses a run's subject.
+   */
+  forRunHere: z.boolean().optional(),
   /**
    * Project LENS (project-centric-scope) — narrow to one project's data.
    * In the INPUT (not a header) so it lands in the React Query key and the
@@ -321,6 +328,18 @@ async function entityListConditions(
     workspaceScopeCondition = entityLensWhere(ctx.userId, lensWorkspaceId, {
       includePodWide: includePodWideEffective,
     });
+    if (input.forRunHere) {
+      const elsewhere = await subjectsFromElsewhereWhere(
+        await getDb(),
+        lensWorkspaceId,
+        ctx.userId
+      );
+      if (elsewhere)
+        workspaceScopeCondition = or(
+          workspaceScopeCondition,
+          and(entityReadVisibleWhere(ctx.userId), elsewhere)
+        );
+    }
   } else {
     workspaceScopeCondition = entityReadVisibleWhere(ctx.userId);
   }

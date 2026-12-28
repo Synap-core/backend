@@ -8,8 +8,9 @@
  * exactly one `is_default`, and — for a Nango 1-of-N account — an `account_hint`.
  * `secrets.name` is the human label.
  *
- * This module NEVER hand-rolls crypto and NEVER returns a decrypted value: it
- * reuses the SAME `encryptServerSide` path the `POST /vault/secrets` route and the
+ * This module NEVER hand-rolls crypto, and its doors NEVER return a decrypted
+ * value (`readHandedOverKey` hands one to the approve executor, server-side
+ * only). It reuses the SAME `encryptServerSide` path the `POST /vault/secrets` route and the
  * capability-template applier (`create-from-definition.ts:createVaultSecret`) use.
  * Every function is OWNER-GATED — mirrors `tools.ts:bindCredential`
  * (`secret.userId === actorUserId`, with a pod-admin fallback).
@@ -741,12 +742,7 @@ export async function rotateCapabilityKeyFromSecret(input: {
   if (!source || source.userId !== actorUserId) {
     throw new Error("The new key's secret was not found in your vault.");
   }
-  const [sourceTool] = await db
-    .select({ id: tools.id })
-    .from(tools)
-    .where(eq(tools.credentialRef, makeVaultReference(sourceSecretId)))
-    .limit(1);
-  if (source.capabilityId || sourceTool) {
+  if (await secretIsAnyKey(source)) {
     throw new Error(
       "That secret is already the key of another capability or tool; hand over the new key as its own secret."
     );
@@ -792,6 +788,100 @@ export async function rotateCapabilityKeyFromSecret(input: {
     value,
   });
 
+  await consumeCopiedSecret({
+    secretId: source.id,
+    actorUserId,
+    capabilityId,
+    copiedInto: targetId,
+  });
+
+  return { status: "rotated", credential };
+}
+
+// ── a key handed over on a proposal ────────────────────────────────────────────
+
+/**
+ * The value of the key a person added on an agent's credential request, for
+ * the approve executor to write through the doors above. Null unless the secret
+ * is live, theirs, and readable by the pod. The executor first checks that the
+ * person added it themselves (`handedOverBy`).
+ */
+export async function readHandedOverKey(input: {
+  secretId: string;
+  ownerUserId: string;
+}): Promise<{ id: string; value: string } | null> {
+  const [source] = await db
+    .select()
+    .from(secrets)
+    .where(and(eq(secrets.id, input.secretId), isNull(secrets.deletedAt)))
+    .limit(1);
+  if (
+    !source ||
+    source.userId !== input.ownerUserId ||
+    source.encryptionMode !== "server"
+  ) {
+    return null;
+  }
+  return {
+    id: source.id,
+    value: decryptServerSide(
+      {
+        encryptedData: source.encryptedData,
+        iv: source.iv,
+        authTag: source.authTag,
+      },
+      { column: "secrets.encrypted_data", rowId: source.id }
+    ),
+  };
+}
+
+/**
+ * Is this secret already some capability's credential or some tool's key? Such
+ * a secret is in use where it stands: a hand-over copies from a secret that is
+ * none of those, and retires only that one.
+ */
+async function secretIsAnyKey(secret: {
+  id: string;
+  capabilityId: string | null;
+}): Promise<boolean> {
+  if (secret.capabilityId) return true;
+  const [tool] = await db
+    .select({ id: tools.id })
+    .from(tools)
+    .where(eq(tools.credentialRef, makeVaultReference(secret.id)))
+    .limit(1);
+  return !!tool;
+}
+
+/**
+ * Soft-delete a secret whose value now lives on a capability's credential, so
+ * one key leaves one secret. Only the actor's own live secret that is no
+ * capability's or tool's key is retired; any other is left as it is. Returns
+ * whether it was retired.
+ */
+export async function consumeCopiedSecret(input: {
+  secretId: string;
+  actorUserId: string;
+  capabilityId: string;
+  copiedInto: string;
+}): Promise<boolean> {
+  const { secretId, actorUserId, capabilityId, copiedInto } = input;
+  const [secret] = await db
+    .select({
+      id: secrets.id,
+      userId: secrets.userId,
+      capabilityId: secrets.capabilityId,
+    })
+    .from(secrets)
+    .where(and(eq(secrets.id, secretId), isNull(secrets.deletedAt)))
+    .limit(1);
+  if (
+    !secret ||
+    secret.userId !== actorUserId ||
+    (await secretIsAnyKey(secret))
+  ) {
+    return false;
+  }
   await db
     .update(secrets)
     .set({
@@ -799,19 +889,14 @@ export async function rotateCapabilityKeyFromSecret(input: {
       deletedBy: actorUserId,
       updatedAt: new Date(),
     })
-    .where(eq(secrets.id, source.id));
+    .where(and(eq(secrets.id, secretId), eq(secrets.userId, actorUserId)));
   await db.insert(secretAuditLog).values({
-    secretId: source.id,
+    secretId,
     userId: actorUserId,
     action: "deleted",
-    metadata: {
-      via: "capability-connections",
-      capabilityId,
-      copiedInto: targetId,
-    },
+    metadata: { via: "capability-connections", capabilityId, copiedInto },
   });
-
-  return { status: "rotated", credential };
+  return true;
 }
 
 // ── remove ─────────────────────────────────────────────────────────────────────

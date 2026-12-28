@@ -7,6 +7,7 @@
  * what is pinned here is WHAT reaches it, and every skip (incl. the loop guard).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { TRPCError } from "@trpc/server";
 
 const h = vi.hoisted(() => ({
   proc: null as null | {
@@ -820,6 +821,45 @@ describe("REACHED ON APPROVAL (decision D2): a stage's onApproved", () => {
       reason: "stage_has_no_on_approved",
     });
     expect(h.move).not.toHaveBeenCalled();
+  });
+
+  /**
+   * RED when `writeSubjectStatusValue` answers `failed` for any error (the
+   * fault is then a refusal), and when `reachAtGatePass` lets it through.
+   */
+  it("a fault is thrown, a refusal is said, and a gate's pass stands on either", async () => {
+    h.target.mockResolvedValue({ ok: true, target: { current: "Briefed" } });
+    const reach = () =>
+      writeStageReachedStatus({
+        session: SESSION,
+        stageKey: "script",
+        signal: "output_approved",
+        approver: { kind: "person", userId: "approver-1" },
+      });
+    const fault = new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      cause: new Error("Connection terminated unexpectedly"),
+    });
+    h.move.mockRejectedValueOnce(fault);
+    await expect(reach()).rejects.toBe(fault);
+
+    h.move.mockRejectedValueOnce(
+      new TRPCError({ code: "FORBIDDEN", message: "Not yours to move" })
+    );
+    expect(await reach()).toEqual({
+      status: "failed",
+      reason: "Not yours to move",
+    });
+
+    h.move.mockRejectedValueOnce(fault);
+    const pass = await writeGatePassStatuses({
+      session: SESSION,
+      gatedStage: "draft",
+      fromStage: "script",
+      userId: "approver-1",
+    });
+    expect(pass.reached).toMatchObject({ status: "failed" });
+    expect(pass.entered).toMatchObject({ status: "written" });
   });
 
   it("a GATE PASS writes the stage left's reached status, THEN the entered one, expecting the first", async () => {

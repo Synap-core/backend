@@ -151,6 +151,11 @@ beforeAll(async () => {
       ($3, 'member@x.test', 'Member', 'human')`,
     [ME, OTHER, MEMBER]
   );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member'), (gen_random_uuid(), $2, 'member'), (gen_random_uuid(), $3, 'member')`,
+    [ME, OTHER, MEMBER]
+  );
   h.admins.add(ME);
   h.admins.add(OTHER);
 });

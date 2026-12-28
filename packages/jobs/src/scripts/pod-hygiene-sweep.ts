@@ -24,11 +24,11 @@
  *     (`entity_vectors`, `entity_facets`, `entity_property_index`,
  *     `entity_identity_signals`, `entity_centrality`, `enrichments`,
  *     `entity_external_links`, signal links — all `onDelete: "cascade"`).
- *   - Typesense: the soft-delete path fires a `search-index` delete job via
- *     `emitSideEffects`. A raw hard delete does not, so we enqueue the SAME
+ *   - Typesense: the soft-delete path fires a `search-index` delete job through
+ *     its owed fact. A raw hard delete does not, so we enqueue the SAME
  *     `search-index` delete job directly through pg-boss for each removed
  *     entity + document. We deliberately do NOT route through the full
- *     `emitSideEffects` chain — that would also fire webhooks, cross-thread
+ *     fan-out — that would also fire webhooks, cross-thread
  *     notifications and AI-correction feedback signals, none of which are
  *     wanted for a bulk one-time purge. If pg-boss is unreachable this step is
  *     skipped (recorded in the report); the periodic full search-reindex cron
@@ -49,7 +49,7 @@
  *   pnpm --filter @synap/jobs pod-hygiene-sweep -- --superwhisper
  */
 
-import { sql } from "@synap/database";
+import { sql, pagePreviewKeys } from "@synap/database";
 import { getBoss, startBoss, stopBoss } from "@synap/events";
 import { storage } from "@synap/storage";
 
@@ -332,19 +332,33 @@ async function fetchFixtureCandidates(
   return rows.filter((r) => matchers.some((m) => fixtureMatches(r, m)));
 }
 
+type SweptDocument = {
+  id: string;
+  storage_key: string | null;
+  metadata: unknown;
+};
+
+/** Every object a swept document row names: its body and its page pictures. */
+export function documentBlobKeys(doc: SweptDocument): string[] {
+  return [
+    ...(doc.storage_key ? [doc.storage_key] : []),
+    ...pagePreviewKeys(doc.metadata),
+  ];
+}
+
 /**
  * Resolve the documents (id + storage_key) linked to a set of entity rows,
  * so we know which blobs to delete and which document rows to purge.
  */
 async function resolveDocuments(
   rows: CandidateRow[]
-): Promise<Map<string, { id: string; storage_key: string | null }>> {
+): Promise<Map<string, SweptDocument>> {
   const allDocIds = [...new Set(rows.flatMap(docIdsFor))];
-  const byId = new Map<string, { id: string; storage_key: string | null }>();
+  const byId = new Map<string, SweptDocument>();
   if (allDocIds.length === 0) return byId;
   const docs = (await sql`
-    SELECT id, storage_key FROM documents WHERE id = ANY(${allDocIds})
-  `) as unknown as Array<{ id: string; storage_key: string | null }>;
+    SELECT id, storage_key, metadata FROM documents WHERE id = ANY(${allDocIds})
+  `) as unknown as SweptDocument[];
   for (const d of docs) byId.set(d.id, d);
   return byId;
 }
@@ -487,7 +501,7 @@ async function main(): Promise<void> {
     const docIds = docIdsFor(row);
     const docs = docIds
       .map((id) => docMap.get(id))
-      .filter((d): d is { id: string; storage_key: string | null } => !!d);
+      .filter((d): d is SweptDocument => !!d);
 
     // 4a. Atomic DB deletes (relations → documents → entity+cascades).
     try {
@@ -513,10 +527,9 @@ async function main(): Promise<void> {
     report.documentsDeleted += docs.length;
 
     // 4b. Best-effort blob deletes (a missing blob must not abort the sweep).
-    for (const d of docs) {
-      if (!d.storage_key) continue;
+    for (const key of docs.flatMap(documentBlobKeys)) {
       try {
-        await storage.delete(d.storage_key);
+        await storage.delete(key);
         report.blobsDeleted++;
       } catch {
         report.blobFailures++;

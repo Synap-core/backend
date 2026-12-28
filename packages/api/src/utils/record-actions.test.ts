@@ -2,7 +2,8 @@
  * The one table of what a role may do with a record. The answers below are the
  * ones the gates gave when each wrote its own role list; the table moved them
  * to one place and changed nobody's rights. A change of a default is a change
- * of this list, on purpose.
+ * of this list, on purpose: since then, leads and clients are corrected and
+ * moved in the spaces that use them (founder, 25 Dec 2026).
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -26,12 +27,13 @@ const EDITS = "owner admin editor";
 
 const BEFORE: Record<RecordAction, Partial<Record<RolePlace, string>>> = {
   "record.change": {},
+  "record.correct": { space: EDITS },
   "record.delete": { pod: MANAGES },
   "record.restore": { pod: MANAGES },
   "record.move": { pod: MANAGES },
   "record.look": { pod: MANAGES },
   "record.undo": { pod: MANAGES },
-  "record.status": { project: EDITS },
+  "record.status": { space: EDITS, project: EDITS },
   "record.write_result": { space: EDITS, project: EDITS },
   "record.opt_out": { space: EDITS, project: EDITS },
   "record.opt_out_lift": {},

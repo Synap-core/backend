@@ -16,6 +16,8 @@
 export type RecordAction =
   /** Its fields, name, body, kind or home. */
   | "record.change"
+  /** Its name, description and fields, while it is worked on in a space. */
+  | "record.correct"
   | "record.delete"
   | "record.restore"
   | "record.move"
@@ -50,12 +52,14 @@ export const RECORD_ACTION_DEFAULTS: Readonly<
   Record<RecordAction, Readonly<Partial<Record<RolePlace, readonly string[]>>>>
 > = {
   "record.change": { pod: [] },
+  // A lead or a client, in a space that uses it (`spaceToWorkFrom`).
+  "record.correct": { space: EDITORS },
   "record.delete": { pod: MANAGERS },
   "record.restore": { pod: MANAGERS },
   "record.move": { pod: MANAGERS },
   "record.look": { pod: MANAGERS },
   "record.undo": { pod: MANAGERS },
-  "record.status": { project: EDITORS },
+  "record.status": { space: EDITORS, project: EDITORS },
   "record.write_result": { space: EDITORS, project: EDITORS },
   "record.opt_out": { space: EDITORS, project: EDITORS },
   "record.opt_out_lift": { pod: [] },

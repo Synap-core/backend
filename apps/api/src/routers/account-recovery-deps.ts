@@ -8,13 +8,16 @@
  * carries a one-time code.
  */
 
+import { randomUUID } from "node:crypto";
 import { courierStatus, kratosIdentityHasPodHeldCredential } from "@synap/auth";
 import {
   appSessionMiddleware,
   assertPresenceForRequest,
+  describeFault,
   hasProofFactor,
   isPodAdmin,
   kratosCredentialTime,
+  recordServerFault,
   refuseGuestSession,
   runAsBrowserPerson,
 } from "@synap/api";
@@ -195,7 +198,13 @@ async function countCloudOnlyOwners(): Promise<number> {
   return cloudOnly;
 }
 
-/** `users.update.completed` with `data.change` — visible in pod-admin Audit. */
+/**
+ * `users.update.completed` with `data.change` — visible in pod-admin Audit.
+ * Never throws: most of these acts already happened outside the pod's tables
+ * (a recovery link issued, a kit downloaded), and failing the answer would burn
+ * a used code. A row that could not be written is a server fault instead, which
+ * the pod's admins read in "Server errors".
+ */
 export async function audit(entry: {
   userId: string;
   change: string;
@@ -224,13 +233,21 @@ export async function audit(entry: {
       timestamp: event.timestamp,
     });
   } catch (err) {
-    logger.warn(
+    logger.error(
       {
         err: err instanceof Error ? err.message : String(err),
         change: entry.change,
       },
       "[account-recovery] audit append failed"
     );
+    await recordServerFault({
+      errorId: randomUUID(),
+      door: "rest",
+      path: `/audit/${entry.change}`,
+      status: 500,
+      userId: entry.userId,
+      fault: describeFault(err),
+    });
   }
 }
 

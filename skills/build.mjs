@@ -28,7 +28,7 @@ function assemblePackage(pkgDir) {
   if (!fs.existsSync(orderPath) || !fs.existsSync(yamlPath)) return null;
 
   const frontmatter =
-    fs.readFileSync(yamlPath, "utf8").replace(/\s*$/, "") + "\n";
+    fs.readFileSync(yamlPath, "utf8").replace(/(?<!\s)\s*$/, "") + "\n";
   const order = fs
     .readFileSync(orderPath, "utf8")
     .split("\n")
@@ -43,7 +43,7 @@ function assemblePackage(pkgDir) {
       );
     }
     // normalize: strip trailing whitespace so the joiner controls spacing
-    return fs.readFileSync(p, "utf8").replace(/\s*$/, "");
+    return fs.readFileSync(p, "utf8").replace(/(?<!\s)\s*$/, "");
   });
 
   const assembled =

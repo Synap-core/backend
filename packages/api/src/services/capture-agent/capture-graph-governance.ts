@@ -139,6 +139,32 @@ export async function captureGraphMemberVerdict(
       };
     }
   }
+  // A document that goes to a space of its own is judged there too, as the
+  // document door judges it.
+  const homes = new Set(
+    input.operations.flatMap((op) =>
+      op.op === "create_document" && op.home?.workspaceId
+        ? [op.home.workspaceId]
+        : []
+    )
+  );
+  for (const workspaceId of homes) {
+    const gov = await resolveAgentGovernanceDecision({
+      db,
+      agentUserId: input.agentUserId,
+      workspaceId,
+      subjectType: "document",
+      action: "create",
+      preferAgentMetadataAutoApproveFor: true,
+    });
+    if (gov.decision !== "execute") {
+      return {
+        proposes: true,
+        reasonCode:
+          gov.decision === "propose" ? (gov.reasonCode ?? null) : null,
+      };
+    }
+  }
   return { proposes: false, reasonCode: null };
 }
 

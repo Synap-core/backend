@@ -49,7 +49,6 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
 // delivery is not run.
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => {},
   dispatchOwed: async () => 0,
 }));
 

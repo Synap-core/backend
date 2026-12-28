@@ -25,21 +25,22 @@
  * row (`ops`, `preview` before/after per section, the undo receipt
  * `materialized.documentEdit`, the title), and the row's own floor is not the
  * document's: an edit of a document with no space is filed with no space, and
- * the list floor (`proposalUserFloor`) admits every pod reader to such a row;
+ * the list floor (`proposalUserFloor`) admits its maker and every pod admin;
  * an edit filed in a session is filed in the SESSION's space, whatever the
  * document's own. "May read the document" is the documents rule
- * (`loadReadableDocumentTitles`, the access layer's read floor). A viewer the
- * by-id proposal gate admits (`visibleProposalIds`: the proposer, the owner of
- * the acting agent, a pod admin, an editor+ of the row's space) keeps the
- * text. Whoever may decide the proposal is among them, so a row is never
- * redacted-but-decidable; the set is WIDER than the deciders (under the
- * default policy an editor keeps the text without deciding), and a pod admin
- * sees the text of every no-space edit. Both are product decisions, not
- * something this redaction settles.
+ * (`loadReadableDocumentTitles`, the access layer's read floor), asked NOW.
+ * The row's own floor (who may see or decide it) never gives the text: a person
+ * who may not read the document gets the envelope, even the proposer or an
+ * admin (who then cannot approve it either: applying an edit needs their edit
+ * right on the document).
  *
- * A document that no longer exists, or does not exist yet, is unreadable too:
- * its row still holds the text (a hard-deleted document's old edit, a create's
- * body), so it is withheld from everyone the gate does not admit.
+ * A document that no longer exists is unreadable too: its row still holds the
+ * text (a hard-deleted document's old edit), so it is withheld from everyone.
+ * Only a create still waiting for a decision is shown to whoever the by-id
+ * gate admits, since its document does not exist yet.
+ *
+ * A change to a ROLE's fields is withheld from who may not read the role now
+ * (`role-content-redaction.ts`): its receipt holds the words before and after.
  *
  * A PROJECT proposal that names a parent the viewer may not see keeps all but
  * the parent's id (`withoutHiddenParents`, `services/projects/project-parent.ts`).
@@ -54,10 +55,21 @@
  * `get_proposal`), `proposals.groups`, Hub `listProposals`, MCP
  * `list_proposals`.
  */
-import { db, and, inArray, drizzleSql } from "@synap/database";
+import {
+  db,
+  and,
+  inArray,
+  drizzleSql,
+  UNDECIDED_PROPOSAL_STATUSES,
+} from "@synap/database";
 import { documents, focusSessions } from "@synap/database/schema";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import { resolvePrivateObjectLabel } from "@synap-core/types/vocabulary";
+import {
+  UNOPENABLE_RECORD,
+  withoutHiddenRecords,
+  withoutReviewWords,
+} from "./record-references.js";
 import { HELD_WRITES_PROPOSAL_TYPE } from "../../utils/held-writes-pack.js";
 import {
   sessionDecidableWhere,
@@ -69,6 +81,13 @@ const SESSION_TARGET_TYPES = new Set(["focus_session", "session"]);
 
 /** The target type a proposal uses for a document. */
 const DOCUMENT_TARGET_TYPE = "document";
+
+/** A request about a record its reader may not open: neutral words only. */
+export const RECORD_REQUEST_WAITS =
+  "A request about a record you cannot open waits for its owner, or for somebody who may open it.";
+const RECORD_REQUEST_DECIDED = "A request about a record you cannot open.";
+
+type WithheldKind = "session" | "document" | "record";
 
 /** Envelope keys that name the REQUEST, never the session's content. */
 const ENVELOPE_KEEP = [
@@ -93,6 +112,8 @@ interface RedactableRow {
   targetId: string | null;
   data: unknown;
   revisionHistory?: unknown;
+  proposalType?: string | null;
+  status?: string | null;
 }
 
 function pick(
@@ -106,7 +127,8 @@ function pick(
 
 function redactData(
   raw: unknown,
-  kind: "session" | "document"
+  kind: WithheldKind,
+  waits = false
 ): Record<string, unknown> {
   const record =
     raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -117,7 +139,12 @@ function redactData(
   const out = pick(record, ENVELOPE_KEEP);
   if (inner) out.data = pick(inner, ["id"]);
   else if ("id" in record) out.id = record.id;
-  out.targetName = resolvePrivateObjectLabel(kind);
+  if (kind === "record") {
+    out.targetName = UNOPENABLE_RECORD;
+    out.summary = waits ? RECORD_REQUEST_WAITS : RECORD_REQUEST_DECIDED;
+  } else {
+    out.targetName = resolvePrivateObjectLabel(kind);
+  }
   return out;
 }
 
@@ -260,11 +287,13 @@ export async function proposalSessionGate(
 }
 
 /**
- * Of `rows`, those that target a document `userId` may not read (one that no
- * longer exists counts as unreadable) and that the by-id proposal gate does not
- * admit `userId` to (see the module doc). A fixed handful of batched reads per
- * page, never one per row, and none for a page with no document target. A
- * failed read throws: it is never "nothing to withhold".
+ * Of `rows`, those that target a document `userId` may not read NOW (one that
+ * no longer exists counts as unreadable): the row's own floor does not give
+ * the text. The one exception is a create still waiting for a decision, whose
+ * document does not exist yet: whoever the by-id gate admits reads what they
+ * are asked to decide. A fixed handful of batched reads per page, never one
+ * per row, and none for a page with no document target. A failed read throws:
+ * it is never "nothing to withhold".
  *
  * The two gates are imported where they are used: `proposal-visibility.ts`
  * imports this module, and the document read floor brings the whole access
@@ -285,9 +314,7 @@ async function withheldDocumentTargetRows<R extends RedactableRow>(
   // Existence first, so only the documents that exist are put to the read
   // floor (a page of creates costs one read). A document that does NOT exist
   // is unreadable too, and its row still holds the text: documents are
-  // hard-deleted, and a proposal to create one carries its body. Failing open
-  // there would hand a deleted document's old edit text back to every pod
-  // reader of a no-space row.
+  // hard-deleted.
   const existing = await db
     .select({ id: documents.id })
     .from(documents)
@@ -301,21 +328,29 @@ async function withheldDocumentTargetRows<R extends RedactableRow>(
   }
   const unreadable = candidates.filter((r) => !readable.has(r.targetId!));
   if (unreadable.length === 0) return new Set();
-  const proposalIds = unreadable.flatMap((r) => (r.id ? [r.id] : []));
-  const { visibleProposalIds } =
-    await import("../../utils/proposal-visibility.js");
-  const admitted =
-    proposalIds.length > 0
-      ? await visibleProposalIds(proposalIds, userId)
-      : new Set<string>();
+  const waitingCreates = unreadable.flatMap((r) =>
+    r.id &&
+    !exists.has(r.targetId!) &&
+    r.proposalType === "create" &&
+    (UNDECIDED_PROPOSAL_STATUSES as readonly unknown[]).includes(r.status)
+      ? [r.id]
+      : []
+  );
+  let admitted = new Set<string>();
+  if (waitingCreates.length > 0) {
+    const { visibleProposalIds } =
+      await import("../../utils/proposal-visibility.js");
+    admitted = await visibleProposalIds(waitingCreates, userId);
+  }
   return new Set(unreadable.filter((r) => !(r.id && admitted.has(r.id))));
 }
 
 /**
  * Rows unchanged, except those targeting a session `reader` may not read,
  * whose session content is withheld, and those targeting a document `reader`
- * may not read, whose document content is withheld (see module doc). Order
- * preserved.
+ * may not read, whose document content is withheld (see module doc), and those
+ * naming a record `reader` may not read (`record-gate.ts`), which keep neutral
+ * words only. Order preserved.
  */
 export async function redactUnreadableSessionTargets<R extends RedactableRow>(
   inputRows: R[],
@@ -334,14 +369,47 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
     const { goalMovesInWords } = await import("../tracks/goal-move-words.js");
     rows = await goalMovesInWords(rows, reader.userId);
   }
-  const [hidden, hiddenDocumentRows] = await Promise.all([
-    unreadableTargetSessionIds(rows, reader),
-    withheldDocumentTargetRows(rows, reader.userId),
-  ]);
-  if (hidden.size === 0 && hiddenDocumentRows.size === 0) return rows;
-  const redact = (row: R, kind: "session" | "document"): R => ({
+  // Loaded here, as the document floor: it brings the access layer.
+  const { recordGate } = await import("./record-gate.js");
+  const roles = rows.some(
+    (r) => r.targetType === "facet" || r.targetType === "entity_facet"
+  )
+    ? await import("./role-content-redaction.js")
+    : null;
+  const [hidden, hiddenDocumentRows, records, hiddenRoleRows] =
+    await Promise.all([
+      unreadableTargetSessionIds(rows, reader),
+      withheldDocumentTargetRows(rows, reader.userId),
+      recordGate(rows, reader.userId),
+      roles?.rowsOfUnreadableRoles(rows, reader.userId) ?? new Set<R>(),
+    ]);
+  if (
+    hidden.size === 0 &&
+    hiddenDocumentRows.size === 0 &&
+    records.withheld.size === 0 &&
+    records.partly.size === 0 &&
+    hiddenRoleRows.size === 0
+  )
+    return rows;
+  const redact = (row: R, kind: WithheldKind): R => ({
     ...row,
-    data: redactData(row.data, kind),
+    data: redactData(
+      row.data,
+      kind,
+      (UNDECIDED_PROPOSAL_STATUSES as readonly unknown[]).includes(row.status)
+    ),
+    ...("revisionHistory" in row
+      ? { revisionHistory: redactHistory(row.revisionHistory) }
+      : {}),
+    // What reviewers wrote about a record is about the record.
+    ...(kind === "record" ? withoutReviewWords(row) : {}),
+  });
+  // It creates things and points at a record the reader may not open: that
+  // record alone is left unnamed.
+  const withoutNaming = (row: R, ids: ReadonlySet<string>): R => ({
+    ...row,
+    data: withoutHiddenRecords(row.data, ids),
+    ...withoutReviewWords(row),
     ...("revisionHistory" in row
       ? { revisionHistory: redactHistory(row.revisionHistory) }
       : {}),
@@ -351,6 +419,21 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
       ? redact(row, "session")
       : hiddenDocumentRows.has(row)
         ? redact(row, "document")
-        : row
+        : records.withheld.has(row)
+          ? redact(row, "record")
+          : roles && hiddenRoleRows.has(row)
+            ? {
+                ...row,
+                data: roles.withoutRoleWords(row.data, (r) =>
+                  pick(r, ENVELOPE_KEEP)
+                ),
+                ...withoutReviewWords(row),
+                ...("revisionHistory" in row
+                  ? { revisionHistory: redactHistory(row.revisionHistory) }
+                  : {}),
+              }
+            : records.partly.has(row)
+              ? withoutNaming(row, records.partly.get(row)!)
+              : row
   );
 }

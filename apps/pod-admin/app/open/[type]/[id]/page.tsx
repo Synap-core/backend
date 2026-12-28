@@ -13,9 +13,9 @@
  * re-gated by its own door. A document's body and a conversation's latest
  * messages read here too. Authoring and replying are not on this page.
  * Known bounce kinds (proposal, settings, …)
- * never pretend to render here; a space draws its map for a member
- * (decision 2fc8b713), with the link's `?layer=` focus, and a project opens
- * on its Home (lane G2).
+ * never pretend to render here; a space opens on its Home for a member
+ * (decision 0aff1d8a), its map a tab away (the link's `?layer=` opens on
+ * it), and a project opens on its Home too (lane G2).
  *
  * `?flowType=` addresses a run (`{flowType, id}`); the public route forwards
  * it and the run page falls back to the resolver without it. `?surface=`
@@ -85,7 +85,7 @@ export default async function OpenPage({
   // here for two things: the Synap mark leads Home only for a member or an
   // admin (`opensHome`), and the role-aware kinds (a space's, a project's
   // and an agent's console pages are pod-admin only, so a member stays on
-  // `/open`: a space's map, a project's Home, an agent's receiver page,
+  // `/open`: a space's or a project's Home, an agent's receiver page,
   // `openRedirect`).
   const role = await podAdminRole(h);
   const viewerIsPodAdmin =

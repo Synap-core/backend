@@ -60,30 +60,22 @@ function catalogEventTypes(): string[] {
  * Every literal `(subjectType, action)` pair at a fan-out door's call site, as
  * the pattern the REACTOR builds from it.
  *
- * This is the half that actually fires. TWO doors reach the automation
- * matcher: the older `emitSideEffects(...)` and the durable owe door
- * (`oweEvent(tx, fact)`, `oweEvents(tx, [fact, …])`, `oweAndDispatch(fact)`,
- * `@synap/events` owed-events.ts), whose delivery builds the same
- * `${subjectType}.${action}.completed` (`owedEventType`). W-d1/W-d2 moved most
- * doors from the first to the second; a scan of `emitSideEffects` alone went
- * blind to every converted door while still reporting green (its pair count
- * fell to the floor). Both doors are read, so the floors below hold on what
- * still fires, not on which door fires it.
+ * This is the half that actually fires: the durable owe door
+ * (`oweEvent(tx, fact)`, `oweEvents(tx, [fact, …])`, `@synap/events`
+ * owed-events.ts), whose delivery builds `${subjectType}.${action}.completed`
+ * (`owedEventType`).
  *
- * Scoped to those doors on purpose: a looser scan that just paired nearby
+ * Scoped to that door on purpose: a looser scan that just paired nearby
  * `subjectType:` / `action:` keys swept in the GOVERNANCE vocabulary
  * (`checkPermissionOrPropose`'s own subject/action pairs, a different namespace
  * entirely) and reported four times as many gaps as exist. Read the call, not
  * the neighbourhood.
  */
-const FAN_OUT_DOORS = /\b(?:emitSideEffects|oweEvents?|oweAndDispatch)\(/g;
+const FAN_OUT_DOORS = /\boweEvents?\(/g;
 function emittedPatterns(): string[] {
-  // EVERY root that emits, not the three I happened to think of. `apps` holds 4
-  // emitting files — `apps/api/src/webhooks/{n8n,intelligence}.ts` emit
-  // `inbox_item.received` / `.analyzed` — and `packages/events/src` 3 more. Both
-  // validate today, so omitting them was green over a blind spot: the next
-  // webhook emit with a new subject would have gone unnoticed. Under-coverage
-  // that reports green is the exact failure this file's own header warns about.
+  // EVERY root that emits: `apps` does too (`webhooks/intelligence.ts` owes
+  // `inbox_item.analyzed`), and so does `packages/events/src`. A root left out
+  // is green over a blind spot: its next emit with a new subject goes unnoticed.
   const roots = [
     "apps",
     "packages/api/src",
@@ -156,7 +148,7 @@ function emittedPatterns(): string[] {
   // A parse that finds no call sites at all must FAIL, not pass an empty set.
   expect(
     sites,
-    "no emitSideEffects / oweEvent call sites found — the fan-out doors have moved"
+    "no oweEvent call sites found — the fan-out doors have moved"
   ).toBeGreaterThan(20);
   return [...pairs].sort();
 }
@@ -165,10 +157,7 @@ describe("every EMITTED (subjectType, action) is authorable as a trigger", () =>
   const emitted = emittedPatterns();
 
   it("parsed a non-empty set of emit sites", () => {
-    // 50 distinct patterns across both doors today (38 at main from
-    // emitSideEffects alone; 20 once W-d2 moved its doors to oweEvent). The
-    // floor counts the pair set of BOTH doors, so a door moving from one to
-    // the other leaves it unchanged; only a scan going blind drops it.
+    // Well over 50 distinct patterns today: only a scan going blind drops it.
     expect(emitted.length).toBeGreaterThan(40);
   });
 
@@ -177,7 +166,7 @@ describe("every EMITTED (subjectType, action) is authorable as a trigger", () =>
     (pattern) => {
       expect(
         () => validateEventPattern(pattern),
-        `"${pattern}" is built by the reactor from a real emitSideEffects call (side-effects.ts constructs \`\${subjectType}.\${action}.completed\`) but the authoring gate rejects it — so no automation or rule can trigger on it. Teach DOMAIN_SUBJECT_TYPES / SUBJECT_EXTRA_ACTIONS in events/unified.ts.`
+        `"${pattern}" is built by the reactor from a real oweEvent call (side-effects.ts constructs \`\${subjectType}.\${action}.completed\`) but the authoring gate rejects it — so no automation or rule can trigger on it. Teach DOMAIN_SUBJECT_TYPES / SUBJECT_EXTRA_ACTIONS in events/unified.ts.`
       ).not.toThrow();
     }
   );

@@ -75,6 +75,8 @@ export interface EntityLinkIdempotency {
       url?: string | null;
       connectionId?: string | null;
       syncHash?: string | null;
+      /** Universal codes the record carries, as identity-signal values (`same-as.ts`). */
+      sameAs?: string[];
     }
   ) => Promise<void>;
   /**
@@ -281,6 +283,21 @@ export function makeExternalLinkIdempotency(
           "entity-link-idempotency: external_id identity-signal write failed — the external link exists but is invisible to resolveIdentity"
         );
       });
+      // The universal codes the record carries (`same-as.ts`): a code another
+      // record already holds is left with it (never moved, never merged).
+      if (link?.sameAs?.length) {
+        await registerIdentitySignals(
+          database,
+          entityId,
+          link.sameAs.map((value) => ({ type: "external_id", value })),
+          "import"
+        ).catch((error) => {
+          logger.warn(
+            { err: error, entityId, provider: p, externalId },
+            "entity-link-idempotency: same-as identity-signal write failed — a record of another service with this code will not land on this one"
+          );
+        });
+      }
     },
     relationExists: async (sourceEntityId, targetEntityId, type) => {
       const existing = await database.query.relations.findFirst({

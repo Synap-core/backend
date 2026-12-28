@@ -128,7 +128,7 @@ export function readableMarkdown(
     if (breakPending) {
       if (piece.trim() === "") return;
       piece = piece.replace(/^\n+/, "");
-      if (out !== "") out = out.replace(/\n*$/, "\n\n");
+      if (out !== "") out = out.replace(/(?<!\n)\n*$/, "\n\n");
       breakPending = false;
     }
     out += piece;

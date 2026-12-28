@@ -97,7 +97,6 @@ vi.mock("@synap/storage", () => ({
 // The write owes its `document.update` fact in its transaction; this PGlite
 // has no `event_outbox` (`documents.doors-owe-facts` reads the real rows).
 vi.mock("@synap/events", () => ({
-  emitSideEffects: async () => undefined,
   oweEvent: async () => ({
     id: "owed-1",
     at: new Date(),
@@ -193,6 +192,7 @@ const DOCUMENT_UPDATE = {
   executionMode: null,
   intent: null,
   inputMap: null,
+  liveSource: false,
 };
 
 const BASIC =

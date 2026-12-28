@@ -85,6 +85,10 @@ import {
   assertPresenceForApproval,
   type ApprovalSetProof,
 } from "../../services/presence/gate.js";
+import {
+  decidesAsRecordOwner,
+  stampDecidedAsRecordOwner,
+} from "../../services/proposals/record-gate.js";
 import type { PresenceProof } from "@synap-core/types/presence";
 import {
   redactDeepForStorage,
@@ -92,6 +96,7 @@ import {
 } from "../../utils/redact-secrets.js";
 import { registerApproveExecutors } from "./approve-executors.js";
 import { assertAppSignInMayApprove } from "../../services/app-sign-in-policy.js";
+import { liveKindsOfImport } from "../../services/capabilities/connection-live.js";
 import {
   assertMayDecideProposal,
   assertMayDecideProposalAt,
@@ -689,6 +694,8 @@ export async function applyProposalApproval(args: {
   // Before it, approving a rejected, withdrawn, expired or reverted proposal
   // re-ran its executor and flipped it to approved.
   assertProposalMayBeApproved(args.proposal);
+  // A source switched to live after this import was filed keeps nothing.
+  await assertImportNotLive(args.proposal);
   // Proof of presence (W3): a sensitive approval needs the person's fresh
   // signature over a challenge naming THIS proposal — before anything applies,
   // and before a large graph is handed to the background job.
@@ -736,6 +743,21 @@ export async function applyProposalApproval(args: {
   return completeProposalApproval(args, viaApp);
 }
 
+/**
+ * Refuse the approval of a connection's import for a kind the source now reads
+ * live: nothing of a live source is copied into the pod, so the person rejects
+ * the request instead (PRECONDITION_FAILED).
+ */
+async function assertImportNotLive(proposal: { data: unknown }): Promise<void> {
+  const live = await liveKindsOfImport(proposal.data);
+  if (live.length === 0) return;
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message:
+      "This source is read live now, so what it found earlier is not kept in the pod. Reject this request.",
+  });
+}
+
 /** {@link applyProposalApproval}'s args, the row without `data.autoApply`. */
 async function withoutKeptApproval<
   A extends { proposal: { id: string; data: unknown } },
@@ -762,6 +784,8 @@ export async function completeProposalApproval(
   viaApp: { publicId: string; name: string } | null,
   options?: { onProgress?: MaterializeOptions["onProgress"] }
 ): Promise<ProposalExecutorResult> {
+  // Read before it applies: a delete takes the record this right hangs on.
+  const asRecordOwner = await decidesAsRecordOwner(args.proposal, args.userId);
   const result = await applyProposalApprovalInner(args, options?.onProgress);
 
   // THE POSTCONDITION: an approval that applied leaves the proposal approved
@@ -770,6 +794,10 @@ export async function completeProposalApproval(
   if (result.success && !result.queued) {
     await assertApprovalLanded(args.proposal, args.userId);
     await stampLanded(args.proposal.id, result);
+  }
+
+  if (asRecordOwner && result.success && !result.alreadyApproved) {
+    await stampDecidedAsRecordOwner(args.proposal.id);
   }
 
   // VISIBLE: an approval made inside an app is recorded as such on the
@@ -1878,6 +1906,11 @@ async function applyProposalApprovalInner(
     isDocumentContentProposalData(payload)
   ) {
     const { documents } = await import("@synap/database/schema");
+    // The approver writes the document: their own edit floor on it, as the
+    // patch path asks.
+    const { loadEditableDocument } =
+      await import("../../utils/document-edit-access.js");
+    await loadEditableDocument(userId, proposal.targetId);
 
     const document = await db.query.documents.findFirst({
       columns: { workingState: false },

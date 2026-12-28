@@ -9,7 +9,7 @@ import type { ReactionArea } from "@synap/jobs/utils/reactions.js";
 import { IMPORTS_REACTION_EFFECTS } from "./imports.js";
 import type { ReactionNoticeDeclaration } from "../notify-effect.js";
 import { ACCESS_REACTION_EFFECTS } from "./access.js";
-import { GOALS_REACTION_NOTICES } from "./goals.js";
+import { GOALS_REACTION_EFFECTS, GOALS_REACTION_NOTICES } from "./goals.js";
 import { PROPOSALS_REACTION_EFFECTS } from "./proposals.js";
 import { QUESTIONS_REACTION_EFFECTS } from "./questions.js";
 import {
@@ -23,6 +23,7 @@ export const REACTION_EFFECTS_BY_AREA: {
   readonly [A in ReactionArea | "shared"]?: readonly ReactionEffect[];
 } = {
   proposals: PROPOSALS_REACTION_EFFECTS,
+  goals: GOALS_REACTION_EFFECTS,
   sessions: SESSIONS_REACTION_EFFECTS,
   questions: QUESTIONS_REACTION_EFFECTS,
   things: THINGS_REACTION_EFFECTS,

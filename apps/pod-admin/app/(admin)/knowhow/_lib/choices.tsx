@@ -33,7 +33,7 @@ function DescribedChoice<K extends string>({
     <RadioGroup
       label={label}
       size="sm"
-      classNames={{ label: "text-[12.5px] text-foreground" }}
+      classNames={{ label: "type-meta text-foreground" }}
       value={value}
       onValueChange={(v) => onChange(v as K)}
     >

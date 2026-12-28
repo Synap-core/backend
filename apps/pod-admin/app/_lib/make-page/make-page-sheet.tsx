@@ -26,6 +26,7 @@ import {
   Radio,
   RadioGroup,
 } from "@heroui/react";
+import { PAGE_LOOKS, type PageLook } from "@synap-core/types/documents";
 import {
   resolveActionLabel,
   resolveObjectNoun,
@@ -33,7 +34,7 @@ import {
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { ErrorNote } from "../copy-button";
 import { MAKE_PAGE_CATALOGS } from "./copy";
-import { PAGE_LOOKS, useMakePage, type PageLook } from "./use-make-page";
+import { useMakePage } from "./use-make-page";
 
 export function MakePageSheet({
   isOpen,

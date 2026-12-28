@@ -18,7 +18,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     insert: () => ({
       values: (v: Record<string, unknown>) => {
         h.inserted.push(v);
-        return { onConflictDoNothing: async () => undefined };
+        return {
+          onConflictDoNothing: () => ({ returning: async () => [{ id: "r" }] }),
+        };
       },
     }),
   };
@@ -27,6 +29,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     getDb: async () => fakeDb,
     db: {
       ...(actual.db as object),
+      transaction: (write: (tx: unknown) => unknown) => write(fakeDb),
       query: {
         proposals: {
           findFirst: vi.fn(async () => ({
@@ -41,7 +44,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn(async () => {}) }));
+// The outbox itself: materialize-owed.pglite.test.ts.
+vi.mock("@synap/events", () => ({
+  oweEvent: vi.fn(async () => ({ id: "fact", at: new Date(), type: "t" })),
+  dispatchOwed: vi.fn(async () => 0),
+}));
 
 import { EventRepository } from "@synap/database";
 import { handleMaterialize } from "../materializer.js";

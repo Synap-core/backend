@@ -37,6 +37,8 @@ export interface EnqueueChannelEgressInput {
   payload: Record<string, unknown>;
   /** Optional — for audit / scoping only. */
   workspaceId?: string | null;
+  /** The transaction that writes what is being sent: the two commit together. */
+  tx?: Pick<Awaited<ReturnType<typeof getDb>>, "insert">;
 }
 
 /**
@@ -45,7 +47,7 @@ export interface EnqueueChannelEgressInput {
 export async function enqueueChannelEgress(
   input: EnqueueChannelEgressInput
 ): Promise<{ id: string }> {
-  const database = await getDb();
+  const database = input.tx ?? (await getDb());
 
   const [row] = await database
     .insert(channelEgress)

@@ -64,12 +64,11 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -92,7 +91,10 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
-import { readHeldGrade } from "@synap-core/types/focus-sessions";
+import {
+  HELD_GRADE_METADATA_KEY,
+  readHeldGrade,
+} from "@synap-core/types/focus-sessions";
 import { recordPodAiAvailability } from "@synap/database";
 import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
 import {
@@ -334,6 +336,33 @@ describe("it is graded again", () => {
     asked = 0;
     expect(await due(id, HELD_GRADE_RETRY_MS + 1000)).toBe("superseded");
     expect(asked).toBe(0);
+  });
+
+  it("so does their changed grade: a Fail made a Pass ends the wait too", async () => {
+    const id = await session();
+    const byOwner = (verdict: "pass" | "fail") =>
+      gradeCriterionAsOwner({
+        sessionId: id,
+        userId: USER,
+        criterionKey: "audit",
+        verdict,
+      });
+    await grade(id);
+    const waiting = await held(id);
+    expect(waiting).not.toBeNull();
+    await byOwner("fail");
+    // The record a retry racing the first grade put back.
+    await q(
+      `update focus_sessions set metadata = jsonb_set(metadata, '{${HELD_GRADE_METADATA_KEY}}', $2::jsonb) where id = $1`,
+      [id, JSON.stringify(waiting)]
+    );
+    expect(await held(id)).not.toBeNull();
+    await byOwner("pass");
+    expect(await held(id)).toBeNull();
+    expect(await grades(id)).toEqual([
+      { verdict: "fail" },
+      { verdict: "pass" },
+    ]);
   });
 
   it("a criterion withdrawn meanwhile ends it, with no call", async () => {

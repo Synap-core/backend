@@ -128,7 +128,7 @@ import {
 import { AccessContext } from "../access/index.js";
 import { readSpaceStats } from "../services/workspace-stats.js";
 import { readAdminSpaceOverview } from "../services/workspace-admin-overview.js";
-import { isHiddenAsArchived } from "../utils/workspace-archived.js";
+import { listReadableWorkspaces } from "../services/workspaces/readable-workspaces.js";
 
 export { isPodReadableWorkspace } from "./workspaces/helpers.js";
 
@@ -188,6 +188,13 @@ const coreProcedures = {
         packageSlug: null,
       });
 
+      const { spaceDoublesProject, placeDoubleReply } =
+        await import("../services/projects/place-double.js");
+      const doubles = await spaceDoublesProject(db, {
+        userId: ctx.userId,
+        name: input.name,
+      });
+
       // 1. Permission check (no workspaceId yet → auto-granted for personal)
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
@@ -208,6 +215,7 @@ const coreProcedures = {
           status: "proposed" as const,
           proposalId: perm.proposalId,
           message: "Workspace creation requires approval.",
+          ...placeDoubleReply(doubles),
         };
       }
 
@@ -316,6 +324,7 @@ const coreProcedures = {
         status: "created" as const,
         workspaceId: created.id,
         message: "Workspace created successfully.",
+        ...placeDoubleReply(doubles),
       };
     }),
 
@@ -336,69 +345,37 @@ const coreProcedures = {
         .optional()
     )
     .query(async ({ ctx, input }) => {
-      const memberships = await db.query.workspaceMembers.findMany({
-        where: eq(workspaceMembers.userId, ctx.userId),
-        with: {
-          workspace: true,
-        },
+      // THE listing (members + pod-visible, archived left out): shared with
+      // the ⌘K space rows, so both name the same spaces.
+      const listed = await listReadableWorkspaces(ctx.userId, {
+        includeArchived: input?.includeArchived === true,
       });
-
-      const includeArchived = input?.includeArchived === true;
       const appIdFilter = input?.appId;
-      type WorkspaceListItem = NonNullable<
-        (typeof memberships)[number]["workspace"]
-      > & {
-        role?: string;
-        joinedAt?: Date;
-        accessKind?: "member" | "pod_visible";
-      };
-      const byId = new Map<string, WorkspaceListItem>();
 
-      for (const m of memberships) {
-        const workspace = m.workspace;
-        if (!workspace) continue;
-        if (isHiddenAsArchived(workspace, { includeArchived })) continue;
-        if (appIdFilter) {
-          const s = (workspace.settings ?? {}) as Record<string, unknown>;
-          if (s.appId !== appIdFilter) continue;
-        }
-        byId.set(workspace.id, {
-          // `with: { workspace: true }` hydrates EVERY column — project the
-          // settings blob down to the client-safe allowlist before it ships.
-          ...projectWorkspaceSettings(workspace),
-          role: m.role,
-          joinedAt: m.joinedAt,
-          accessKind: "member",
-        });
-      }
-
-      const podReadable = await db.query.workspaces.findMany({
-        // The ONE pod-visible door: a guest (Sites W2) lists no pod-visible
-        // workspace it is not a member of.
-        where: podVisibleWorkspaceWhere(ctx.userId),
-      });
-
-      for (const workspace of podReadable) {
-        if (byId.has(workspace.id)) continue;
-        if (isHiddenAsArchived(workspace, { includeArchived })) continue;
-        if (appIdFilter) {
-          const s = (workspace.settings ?? {}) as Record<string, unknown>;
-          if (s.appId !== appIdFilter) continue;
-        }
-        byId.set(workspace.id, {
-          // Pod-visible path: the caller is a NON-MEMBER. This query has no
-          // `columns:` filter, so without the projection a stranger got the
-          // whole settings blob (credentials included) plus role "viewer".
-          ...projectWorkspaceSettings(workspace),
-          role: "viewer",
-          joinedAt: undefined,
-          accessKind: "pod_visible",
-        });
-      }
-
-      return Array.from(byId.values()).sort((a, b) =>
-        a.name.localeCompare(b.name)
-      );
+      return listed
+        .filter(
+          ({ workspace }) =>
+            !appIdFilter ||
+            ((workspace.settings ?? {}) as Record<string, unknown>).appId ===
+              appIdFilter
+        )
+        .map(
+          ({
+            workspace,
+            ...seat
+          }): typeof workspace & {
+            role?: string;
+            joinedAt?: Date;
+            accessKind?: "member" | "pod_visible";
+          } => ({
+            // Every row hydrates EVERY column, and a pod-visible row is read by
+            // a NON-MEMBER: project the settings blob down to the client-safe
+            // allowlist before it ships (credentials included otherwise).
+            ...projectWorkspaceSettings(workspace),
+            ...seat,
+          })
+        )
+        .sort((a, b) => a.name.localeCompare(b.name));
     }),
 
   /**

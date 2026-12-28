@@ -82,7 +82,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, ({ eventId: _id, ...fact }) =>
       h.effects.push(fact)
     ),
-    emitSideEffects: vi.fn(async () => undefined),
     dispatchOwed: async () => 0,
   };
 });

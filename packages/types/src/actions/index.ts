@@ -113,7 +113,7 @@ export type BlockActionResult = (typeof BLOCK_ACTION_RESULTS)[number];
  *
  *   attest-ask → `focusSessions.attestOutput`, on a session (frame contract
  *     45): an `act` ask's "I did this", the person's own word that they did
- *     the step (`slot`, bound by the read). Sent with `askFingerprint` like
+ *     the step (`slot`, bound by the read; `askVersion` as on `answer-ask`). Sent with `askFingerprint` like
  *     `answer-ask`: a question changed meanwhile is refused (stale). Offered
  *     by {@link blockActions} beside `answer-ask` only for an open `act` ask.
  *
@@ -212,7 +212,7 @@ export const BLOCK_ACTIONS = {
   "attest-ask": {
     door: "focusSessions.attestOutput",
     subjectKind: "session",
-    input: { slot: "string!" },
+    input: { slot: "string!", askVersion: "posint" },
     confirm: false,
     destructive: false,
   },

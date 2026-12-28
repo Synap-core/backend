@@ -13,6 +13,8 @@ describe("resolveServiceIdFor", () => {
     expect(resolveServiceIdFor({ provider: "hetzner_cloud" })).toBe("hetzner");
     expect(resolveServiceIdFor({ provider: "Cal.com" })).toBe("calcom");
     expect(resolveServiceIdFor({ provider: "stalwart" })).toBe("email");
+    // The catalog's Spotify source (app-bases #231) is named by its mark.
+    expect(resolveServiceIdFor({ provider: "spotify" })).toBe("spotify");
   });
 
   it("a connection's credential names its service; a secret's reference names none", () => {

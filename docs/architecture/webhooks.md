@@ -18,7 +18,6 @@ All inbound webhooks are mounted under `/api/webhooks` in `apps/api/src/index.ts
 | `POST /fireflies/:token`        | Fireflies                    | `:token`; plus `x-hub-signature` HMAC when a signing secret is configured                                                     | same file                                      |
 | `POST /mailgun/:token`          | Mailgun                      | `:token`; Mailgun signature (HMAC of timestamp + nonce)                                                                       | same file                                      |
 | `POST /postiz/:token`           | Postiz                       | `:token` only (Postiz sends no signature)                                                                                     | same file                                      |
-| `POST /n8n/inbox`               | n8n                          | `X-Webhook-Secret`                                                                                                            | `apps/api/src/webhooks/n8n.ts`                 |
 | `POST /kratos`                  | Ory Kratos                   | `X-Webhook-Secret`                                                                                                            | `apps/api/src/webhooks/kratos.ts`              |
 | `POST /intelligence/callback`   | Intelligence Service         | `Authorization: Bearer`; required, never fails open                                                                           | `apps/api/src/webhooks/intelligence.ts`        |
 
@@ -57,48 +56,40 @@ deliveryId? }`, so an automation can trigger on it
   Delivered rows are kept 14 days. Not covered: a run that fails after it
   started is not re-run (its earlier steps may have written), and an
   automation that was paused when the delivery came is not replayed.
-- **n8n inbox is stored before it is answered too** (0500, durable-events
-  plan 0cd0e3bc decision E7). Each valid item is a row of
-  `inbound_deliveries` with `source = 'n8n'` and no subscription (n8n
-  authenticates with its own secret, and an inbound source is a credential
-  only a person mints). Its delivery id is
-  `provider:account:workspaceId:externalId`, unique per person and space, so
-  an item resent to the same space is stored and fired once, and the same item
-  posted to two spaces fires in both. The row fans
-  out `inbox_item.received` (`n8nInboxItemSideEffect`), retried by the same
-  sweeper. The door answers 500 when an item could not be stored, 400 when an
-  item was invalid (the valid ones are stored), else 200.
-- **Kratos `identity.updated`** answers 500 when the sync fails, or when
-  the sync landed but its fan-out had no queue (the sync is an upsert, so a
-  repeat is safe) (`apps/api/src/webhooks/kratos-identity-sync.ts`). Kratos
-  itself does not retry a webhook on 5xx, and no Kratos hook calls this route
-  today (it is not wired in `generate_kratos_config`): the 500 reports the
-  failure to whatever calls it; it does not by itself cause a retry.
-- **n8n payload retention (privacy).** An n8n item is kept in
-  `inbound_deliveries` for 14 days once delivered, and its payload is
-  readable through a source grant.
-- **Rolling back 0500:** settle the pending `source = 'n8n'` rows first
-  (let the sweeper deliver them, or delete the ones you accept losing). The
-  rollback makes `subscription_id` NOT NULL again, which those rows cannot
-  satisfy.
+- **Kratos `identity.updated`** copies the identity into `users` and owes
+  `user.updated` in the same transaction (`syncUserFromKratos`), then answers 200. It answers 500 when that fails; the sync is an upsert, so a repeat is
+  safe (`apps/api/src/webhooks/kratos-identity-sync.ts`). Kratos itself does
+  not retry a webhook on 5xx, and no Kratos hook calls this route today (it is
+  not wired in `generate_kratos_config`): the 500 reports the failure, it does
+  not by itself cause a retry.
+- **Provider deliveries are stored before they are answered** (Cal.com,
+  Fireflies, Mailgun, Postiz, Unipile). Once the sender is verified,
+  `storeThenAct` writes the delivery to `inbound_deliveries` (named by its
+  `source`) and answers 200; 500 = not stored, send it again; a delivery
+  already stored is answered `{ received: true, deduped: true }`. The act is the
+  handler registered for that source (`registerInboundWebhookHandlers`, at boot
+  in every process role), run from the stored row at once and again by the
+  sweeper when it throws.
+- **Stored rows of a door that no longer exists** (`source` with no registered
+  handler, such as the former n8n inbox) are retried like any owed row, then
+  given up with that reason in `last_error`; pod health counts them. Settle
+  the rows with a `source` before rolling back 0500: it makes
+  `subscription_id` NOT NULL again.
 - **Token-path providers** (`:token`): the token selects the provider's config on
   its tool (`metadata.<provider>.webhook`); an unknown token is a 404. Cal.com
-  and Fireflies dedup on their own ids, and a backfill poller recovers events a
-  webhook missed. Fireflies acknowledges first and fetches the transcript in a
-  `fireflies-ingest` job; when that job cannot be queued it answers 503, never
-  200 "queued".
-- **Messaging** answers 200 to a request that is not a signed event it
-  handles (unsigned, mis-signed, unparsable), so the provider does not retry
-  a payload it will never accept. Every Unipile endpoint secret must be
-  non-empty to verify anything. A signed event whose handling FAILED answers
-  500, so Unipile retries it (`recordInboundMessage` is idempotent on its
-  seed).
-- Writes go through service functions that call `emitSideEffects()`
-  (`MessagingAccountService` for messaging accounts, `syncUserFromKratos` for
-  Kratos), never through a bare insert. The resulting events
-  (`external_message.received`, `messaging_account.*`, `inbox_item.received`,
-  `inbox_item.analyzed`, `user.updated`, ...) are listed in
-  `OperationalEventTypes`.
+  and Fireflies also skip what a backfill poller already recovered. The
+  Fireflies act queues a `fireflies-ingest` job that fetches the transcript; a
+  queue that is down leaves the row owed.
+- **Messaging** answers 401 to a delivery whose signature does not verify, 503
+  when the connector is not configured or the signing secrets cannot be read,
+  else it is stored and answered as above. A signed event the pod does not use
+  is stored, with the reason on its row. Acting twice is safe
+  (`recordInboundMessage` is idempotent on its seed).
+- **An act writes through a service that owes the fact in its write**
+  (`oweEvent(tx, …)`, then `dispatchOwed`): `MessagingAccountService` for
+  messaging accounts, `recordInboundMessage` for messages. The resulting events
+  (`external_message.received`, `messaging_account.*`, `inbox_item.analyzed`,
+  `user.updated`, ...) are listed in `OperationalEventTypes`.
 
 **Connector sync is not a webhook here.** The connector broker's webhook lands on
 the control plane, which then calls the pod's
@@ -111,14 +102,44 @@ connection to its installation: `POST /api/code-host/events`
 SHA-256, stored in `inbound_deliveries` (`source = 'github-app'`) and mapped to
 dev-loop facts by one table (`services/github/code-host-event-map.ts`).
 
+### Connecting n8n
+
+n8n posts to the generic door like any service. One source per connection: it
+has its own secret, one owner and one space.
+
+1. A pod admin creates the source in the Pod Console (Sources, add a source,
+   webhook), with a name and a space (`integrations.adminCreateInboundSource`).
+   The address `https://<pod>/api/webhooks/inbound/<source id>` and the secret
+   are shown; the secret is shown once. Replacing it stops the old one.
+2. In the n8n workflow, build the JSON body as ONE string and sign that exact
+   string: HMAC-SHA256 with the source's secret, hex output (a Crypto node).
+3. Send that same string as the raw body of a `POST` (an HTTP Request node, raw
+   body, `application/json`, at most 1 MB) with the headers:
+   - `X-Synap-Signature: sha256=<hex>` (required; anything else is a 401);
+   - `X-Synap-Delivery-Id: <a stable id of the item>`, so a resend is stored
+     and fired once;
+   - `X-Synap-Event: <event name>`, which an automation can filter on. Not
+     `ping`: a signed `ping` is answered 200 and fires nothing.
+4. In the same space, create an automation with the `webhook` trigger:
+   `webhookSource: { name: "<the source's name>" }` and
+   `webhookEvents: ["<event name>"]`. The body is at `trigger.payload.body`.
+
+A 200 means stored; a 500 means not stored, so let n8n retry. One request is one
+delivery: send one item per request. The former address
+`/api/webhooks/n8n/inbox` answers 410 and names this door.
+
 ### Adding an inbound provider
 
 1. Add a route to `webhooks-inbound.ts` (or a router in `apps/api/src/webhooks/`
    mounted under `/api/webhooks/<provider>`), static paths before parameterised
    ones.
 2. Verify authentication first, timing-safe.
-3. Parse the payload with a Zod schema.
-4. Write through a service that calls `emitSideEffects()` with the workspace.
+3. Store the delivery and answer with `storeThenAct`: add the provider to
+   `INBOUND_DELIVERY_SOURCES`, and give it a delivery id that is the same when
+   the sender sends it again.
+4. Register its act in `registerInboundWebhookHandlers`: parse the stored body
+   with a Zod schema, then write through a service that owes the fact in its own
+   transaction. It runs again after a failure, so it must be safe twice.
 5. Add any new event type to `OperationalEventTypes`
    (`packages/events/src/event-types.ts`).
 
@@ -135,8 +156,8 @@ sees only its own subscriptions).
 Every outbound POST is sent by one worker, the `webhook-delivery` queue
 (`packages/jobs/src/workers/webhook-worker.ts`). Two producers feed it:
 
-1. the domain-event reactor in `emitSideEffects` (every event except
-   sync-origin writes), wire format `event.v1`: body
+1. the `webhook-delivery` reactor, on every delivered fact except
+   sync-origin writes, wire format `event.v1`: body
    `{ type, subjectId, userId, data, timestamp }`, headers
    `X-Synap-Event-Type`, `X-Synap-Event-Id`, `X-Synap-Signature: <hex>`;
 2. `dispatchWebhooksForEvent` (`packages/api/src/utils/webhook-delivery.ts`, chat

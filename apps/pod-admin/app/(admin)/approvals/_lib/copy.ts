@@ -57,6 +57,8 @@ export const en = {
     "No exceptions yet. Answering “Always approve…” or “Never” on a request adds one here, or add one yourself.",
   "list.emptyFiltered": "No exception matches these filters.",
   "list.more": "Show {count} more",
+  // Rows saying the same who · where · from, folded (`groupApprovals`).
+  "group.actions": "{n, plural, one {# action} other {# actions}}",
   "row.fromLabel": "From:",
   "origin.request": "A request you answered",
   "origin.playbook": "A playbook pre-approval",
@@ -139,6 +141,7 @@ export const fr: Catalog<typeof en> = {
     "Aucune exception pour l’instant. Répondre « Toujours approuver… » ou « Jamais » sur une demande en ajoute une ici, ou ajoutez-en une vous-même.",
   "list.emptyFiltered": "Aucune exception ne correspond à ces filtres.",
   "list.more": "Afficher {count} de plus",
+  "group.actions": "{n, plural, one {# action} other {# actions}}",
   "row.fromLabel": "Origine :",
   "origin.request": "Une demande à laquelle vous avez répondu",
   "origin.playbook": "Une pré-approbation de playbook",

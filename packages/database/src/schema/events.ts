@@ -122,8 +122,7 @@ export const events = pgTable(
     // ─── Temporal spine (0241) ──────────────────────────────────────────────
     // The focus session this write belongs to — the ONLY handle on the spine
     // that carries an INTENT (`focus_sessions.goal` is NOT NULL). NULL when the
-    // write happened outside any session. `recordDomainMutation` has always had
-    // this value in scope; before 0241 it reached only the automation matcher.
+    // write happened outside any session.
     // No FK — events are append-only history, sessions are deletable.
     sessionId: uuid("session_id"),
 

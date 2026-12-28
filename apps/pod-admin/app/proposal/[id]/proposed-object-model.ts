@@ -84,6 +84,14 @@ export function proposedFrameState(input: {
 }): CellFrameProposed | null {
   if (input.target?.state !== "entity") return null;
   if (input.op === "create") return null;
+  // Where a record is filed, or which document is its body, is not something
+  // its own renderer draws: the field list says it.
+  if (
+    input.changes?.some(
+      (c) => c.path === "homeWorkspaceId" || c.path === "documentId"
+    )
+  )
+    return null;
   // A move's diff is its request's own keys (`to`): the move is the change.
   const changes = input.op === "move" ? [] : (input.changes ?? []);
   const fields: CellFrameProposedField[] = changes.map((change) => {

@@ -68,7 +68,7 @@ function SelectedEntity({ id, onClose }: { id: string; onClose: () => void }) {
         <h2
           tabIndex={-1}
           data-panel-heading
-          className="min-w-0 break-words text-[15px] font-semibold text-foreground outline-none"
+          className="min-w-0 break-words type-body font-semibold text-foreground outline-none"
         >
           {entity.data
             ? entity.data.title || t("graph.untitled")
@@ -88,7 +88,7 @@ function SelectedEntity({ id, onClose }: { id: string; onClose: () => void }) {
         </Button>
       </div>
       {entity.data && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12.5px]">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 type-meta">
           <dt className="text-foreground/65">{t("graph.kind")}</dt>
           <dd className="font-mono text-foreground">{entity.data.type}</dd>
           <dt className="text-foreground/65">{t("graph.space")}</dt>
@@ -98,9 +98,7 @@ function SelectedEntity({ id, onClose }: { id: string; onClose: () => void }) {
         </dl>
       )}
       {entity.isError && (
-        <p className="text-[12.5px] text-foreground/65">
-          {t("graph.goneBody")}
-        </p>
+        <p className="type-meta text-foreground/65">{t("graph.goneBody")}</p>
       )}
       {!entity.isError && (
         <Button

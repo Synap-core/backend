@@ -172,6 +172,7 @@ describe("within a section, a point with signal beats a longer quote", () => {
         title: "Storage nodes moved to a new rack",
         file: "Hashguard.md",
         reason: "section-limit",
+        keptTitle: "Two copies of every file",
       },
     ]);
     // A part of the note is not the note: its description is not the note's.
@@ -186,14 +187,16 @@ describe("within a section, a point with signal beats a longer quote", () => {
     const finding = report.findings.find((f) => f.id === "folded-records");
     expect(finding?.metric).toBe(1);
     expect(finding?.message).toContain(
-      '"Storage nodes moved to a new rack" (Hashguard.md: another record of its section was kept, or its section is too short)'
+      '"Storage nodes moved to a new rack" (Hashguard.md: its section gives one record, and "Two copies of every file" was kept)'
     );
   });
 });
 
-describe("at the note's cap, a point with signal beats a merely equal one", () => {
+describe("a note's limit follows its sections: six sections give six records", () => {
   // Six sections of three plain sentences; the last carries a need. The
-  // note is short: its cap is MIN_DRAWN_RECORDS_PER_NOTE (5).
+  // note is short (word limit 5) but has six sections, so its limit is 6.
+  // Which record survives a binding limit is tested on `recordsOverCap`
+  // (extracted-records-note-limit-sections.test.ts).
   const plain = (n: number) =>
     `Section ${n} says the team met again about part ${n} of the work.`;
   const sections = Array.from({ length: 6 }, (_, k) => [
@@ -204,7 +207,7 @@ describe("at the note's cap, a point with signal beats a merely equal one", () =
   ]).flat();
   const body = sections.join("\n");
 
-  it("the sixth record, with a need, is kept; the fifth plain one is past the cap and named", async () => {
+  it("the sixth record, with a need, is kept with the five plain ones; none is past the limit", async () => {
     const { made, stats } = await run(
       "Parts",
       body,
@@ -219,11 +222,10 @@ describe("at the note's cap, a point with signal beats a merely equal one", () =
       "Part 1",
       "Part 2",
       "Part 3",
+      "Part 4",
       "Paymaster needed",
     ]);
-    const folded: DeepStructureStats["extractedFolded"] = [
-      { title: "Part 4", file: "Parts.md", reason: "over-note-cap" },
-    ];
+    const folded: DeepStructureStats["extractedFolded"] = [];
     expect(stats.extractedFolded).toEqual(folded);
   });
 });

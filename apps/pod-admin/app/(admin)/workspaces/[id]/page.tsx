@@ -74,6 +74,7 @@ import {
   selectedProject,
   withProjectParam,
 } from "../../../_lib/space-project-filter/model";
+import { IdentityMarkSkeleton } from "../../../_lib/identity-mark/identity-mark";
 import { settingsIdentity } from "../../../_lib/identity-mark/identity-mark-model";
 import {
   SPACE_TABS,
@@ -326,13 +327,13 @@ function WorkspaceDetailInner() {
               }}
             />
           ) : (
-            <div className="h-10 w-10 shrink-0 rounded-xl bg-foreground/[0.08] shimmer-pulse" />
+            <IdentityMarkSkeleton kind="workspace" />
           )}
           <div className="flex flex-col gap-0.5 min-w-0">
             {ws ? (
               <>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground leading-tight">
+                  <h1 className="font-heading type-title font-medium tracking-tight text-foreground leading-tight">
                     {ws.name}
                   </h1>
                   {status ? (
@@ -355,7 +356,7 @@ function WorkspaceDetailInner() {
 
         {ws ? (
           <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-            <span className="text-[11.5px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               {t("space.updated", {
                 when: formatRelative(ws.updatedAt, Date.now(), { locale }),
               })}

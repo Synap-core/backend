@@ -751,7 +751,7 @@ const stringArg = (v: unknown): string | undefined =>
  */
 function startedSession(
   result: CallToolResult
-): { workspaceId: string | null } | null {
+): { sessionId: string | undefined; workspaceId: string | null } | null {
   const first = result.content?.[0];
   if (result.isError || first?.type !== "text") return null;
   let parsed: unknown;
@@ -762,12 +762,15 @@ function startedSession(
   }
   const reply = parsed as {
     status?: unknown;
-    session?: { workspaceId?: unknown } | null;
+    session?: { id?: unknown; workspaceId?: unknown } | null;
   } | null;
   if (reply?.status !== "created" && reply?.status !== "deduped") return null;
   if (!reply.session || typeof reply.session !== "object") return null;
-  const ws = reply.session.workspaceId;
-  return { workspaceId: typeof ws === "string" ? ws : null };
+  const { id, workspaceId: ws } = reply.session;
+  return {
+    sessionId: typeof id === "string" ? id : undefined,
+    workspaceId: typeof ws === "string" ? ws : null,
+  };
 }
 
 /**
@@ -2037,7 +2040,13 @@ export function toolDefinitions() {
           .describe(
             "With `entityId`: replace the entity's existing body with this document on purpose. The old body document is kept but no longer attached. Omit to be refused instead."
           ),
-        workspaceId: z.string().optional(),
+        workspaceId: z
+          .string()
+          .nullable()
+          .optional()
+          .describe(
+            "The space it is stored in. Leave it out: the space of the session you write it in. null: only the person reads it."
+          ),
         sessionId: z
           .string()
           .optional()
@@ -2096,7 +2105,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Edit a document with ops — a section, a passage, an addition — instead of rewriting it. Read it first with synap_get_document and pass its `revision` as `baseRevision`. Ops, applied in order: `upsert_section {id, title, body}` writes ONE `::::synap-section` block by id (replaces your own `ai` section, or appends a new one); `replace_text {old, new}` — `old` must match EXACTLY once, copy it from the document and include enough context (0 or 2+ matches is refused with the count); `append {body}`; `replace_all {content}` (whole body — needs baseRevision, always goes to review); `set_title {title}` renames the document (its one title — a human name, never an id), governed like the other ops; `insert_embed {directive, ref, props?, fallback?, sectionId?|after?}` adds an embed (synap-cell {cellKey} + props, synap-entity {id}, synap-view {viewId}) written for you — never hand-write directive text — at the end, at the end of section `sectionId`, or after the line holding `after`; `set_scope {scope}` sets the living document's scope (same shape as synap_create_document's, null clears it); `set_refresher {automationId}` binds the automation whose runs refresh its AI sections (null unbinds); `replace_block {blockId, html}` (html page) replaces the one element whose `data-block-id` (or slide id) is blockId; the rest stays. Refused: changing a section whose owner is `human` (by any op), and removing an embed unless `allow_removing_embeds: true`. Usually returns 'proposed' (the person reviews a per-section before/after); a governance rule may apply it directly. The response carries `preview` and `diagnostics` (embeds that will not render, each with a `fix` — advisory, never a refusal). A 'changed after you read it' error means re-read and redraft. " +
+        "Edit a document with ops — a section, a passage, an addition — instead of rewriting it. Read it first with synap_get_document and pass its `revision` as `baseRevision`. Ops, applied in order: `upsert_section {id, title, body}` writes ONE `::::synap-section` block by id (replaces your own `ai` section, or appends a new one); `replace_text {old, new}` — `old` must match EXACTLY once, copy it from the document and include enough context (0 or 2+ matches is refused with the count); `append {body}`; `replace_all {content}` (whole body — needs baseRevision; this, or any ops changing more than half of the text, always goes to review); `set_title {title}` renames the document (its one title — a human name, never an id), governed like the other ops; `insert_embed {directive, ref, props?, fallback?, sectionId?|after?}` adds an embed (synap-cell {cellKey} + props, synap-entity {id}, synap-view {viewId}) written for you — never hand-write directive text — at the end, at the end of section `sectionId`, or after the line holding `after`; `set_scope {scope}` sets the living document's scope (same shape as synap_create_document's, null clears it); `set_refresher {automationId}` binds the automation whose runs refresh its AI sections (null unbinds); `replace_block {blockId, html}` (html page) replaces the one element whose `data-block-id` (or slide id) is blockId; the rest stays. Refused: changing a section whose owner is `human` (by any op), and removing an embed unless `allow_removing_embeds: true`. To keep a report current, edit only what changed: that applies at once with Undo when the person's rules allow, else returns 'proposed' (the person reviews a per-section before/after). The response carries `preview` and `diagnostics` (embeds that will not render, each with a `fix` — advisory, never a refusal). A 'changed after you read it' error means re-read and redraft. " +
         DOCUMENT_RULES,
       input: z.object({
         documentId: z.string().describe("Document UUID"),
@@ -5779,7 +5788,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Escalation L3 (governed — may propose): create a workspace from a definition. Template-first: market.search(kind:template) + prefer install before freehand create. Check list_workspaces first: extend, never twin. Only when the space test holds (`workspace-design`) and no template fits; declare the space core and `relation:` on linking properties there. Capture never invents a workspace. Pass stable proposalId for idempotency. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it.",
+        'Escalation L3 (governed — may propose): create a workspace from a definition. Template-first: market.search(kind:template) + prefer install before freehand create. Check list_workspaces first: extend, never twin. A space never ends: "Garden" is one, "Launch 2027" is a project. Only when the space test holds (`workspace-design`) and no template fits; declare the space core and `relation:` on linking properties there. Pass stable proposalId for idempotency. On this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates).',
       input: z.object({
         name: z.string().describe("Workspace display name"),
         definition: z
@@ -5887,7 +5896,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Create a project, after the person\'s yes: the home of all the work on a big thing (a product, a book, a campaign), opened once, for as long as there is work. New wishes become new goals in it (synap_start_track), never a new project. Small thing: no project, a session is enough; a fact is an entity. workspaceId = its HOME space. Look first (synap_list_projects): the same name is reused, a similar one is filed for review showing it. With its main thing, goal or first sessions, file ONE plan with synap_capture instead (`subjectRef` names the thing). Fewer than 5 evidenceEntityIds only marks it for the reviewer, never refuses it: a project the person asked for may have none. status="proposed" is SUCCESS: it awaits review, do not retry. The reply field `nextSurface` says how to open its home.',
+        'Create a project, after the person\'s yes: the home of all the work on a big thing (a product, a book, a campaign), opened once, for as long as there is work. New wishes become new goals in it (synap_start_track), never a new project. A space that is already its home needs none: a project "Gardening" beside the space "Garden" is one thing twice. Small thing: a session is enough. workspaceId = its HOME space. Look first (synap_list_projects): the same name is reused, a similar one is filed for review showing it. With its main thing, goal or first sessions, file ONE plan with synap_capture instead (`subjectRef` names the thing). Fewer than 5 evidenceEntityIds only marks it for the reviewer. status="proposed" is SUCCESS: it awaits review, do not retry.',
       input: z.object({
         reasoning: z
           .string()
@@ -6028,7 +6037,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Start a GOAL on a project, after the person's yes (a TRACK in tool and field names: say 'goal' to the person). A goal is what we want to become true, reached once or kept every week: ONE sentence (`name`), what done looks like (`endState`) and what proves it, 2 to 5 `criteria`, each proved by someone other than the one who did the work. Leave them out only when nothing can be checked: it then steers by its `direction` and, only if the person names a number, a `kpi`. A goal lives in ONE project (projectId, or newProject). Propose `workKind` and `uncertainty`: the person confirms them. List the project's tracks first (synap_list_tracks) and resume a running one. Work in it = synap_start_session with its trackId. The person closes it with a verdict; a number never closes it. A goal grants no space access. Idempotent per track NAME: a live track of that name comes back with status='exists'; a live track of another method holding the name is refused. Governed: status='proposed' is SUCCESS — say it awaits review, pass on reviewUrl, do not retry; `pendingTrackId`: its id once approved, not before (hold on `proposal:<proposalId>`). Else status='started' with the track.",
+        "Start a GOAL on a project, after the person's yes (a TRACK in tool and field names: say 'goal' to the person). A goal is what we want to become true, reached once or kept every week: ONE sentence (`name`), what done looks like (`endState`) and what proves it, 2 to 5 `criteria`, each proved by someone other than the one who did the work. Leave them out only when nothing can be checked: it then steers by its `direction` and, only if the person names a number, a `kpi`. A goal lives in ONE project (projectId, or newProject). Propose `workKind` and `uncertainty`: the person confirms them. List the project's tracks first (synap_list_tracks) and resume a running one. Work in it = synap_start_session with its trackId. The person closes it with a verdict; a number never closes it. A goal grants no space access. Idempotent per NAME: a live goal of that name comes back (status='exists'); one of another method is refused. Governed: status='proposed' is SUCCESS — say it awaits review, pass on reviewUrl, do not retry; `pendingTrackId`: its id once approved, not before (hold on `proposal:<proposalId>`). Else status='started' with the track.",
       input: z.object({
         projectId: z
           .string()
@@ -7330,7 +7339,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`) and other boards' cards (`{kind:'board', viewId}`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
+        "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`), other boards' cards (`{kind:'board', viewId}`), and stickies, texts, sections and arrows (`note`, `text`, `section`, `arrow`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
       input: z.object({
         viewId: z
           .string()
@@ -7346,7 +7355,7 @@ export function toolDefinitions() {
           .array(z.record(z.string(), z.unknown()))
           .optional()
           .describe(
-            "Things to place (at most 50), each with a `kind`: entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?, name?}, html {name, html}, url {url, title?}, automation {automationId, mode: flow|detail|status|trigger}, artboard-deck {preset, title?, slides:[{html, title?}]}, image {fileId | svg, title?} (exactly one source; at most 1 MB of SVG a call), document {documentId}, board {viewId, title?}."
+            "Things to place (at most 50), each with a `kind`: entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?, name?}, html {name, html}, url {url, title?}, automation {automationId, mode: flow|detail|status|trigger}, artboard-deck {preset, title?, slides:[{html, title?}]}, image {fileId | svg, title?} (exactly one source; at most 1 MB of SVG a call), document {documentId}, board {viewId, title?}, note {text, color?} (sticky), text {text, color?, size?}, section {title}, arrow {from, to, label?} (shape ids or ref:<key>). note/text/section take ref; note/text take parent: ref:<a section>."
           ),
         options: z
           .record(z.string(), z.unknown())
@@ -7558,7 +7567,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Post a message to a Synap channel or thread with optional AI triggering. Handles thread creation from a channelId and can trigger an AI response. triggerAI starts an agent turn only with role:'user'; the reply's `aiTurn` says started, or skipped and why. In a session's room (`session.channelId`) this is how you talk to the person: kind 'question' notifies them on their phone; 'update' (default) shows in-app only; an @mention of them notifies too. To MESSAGE another of YOUR sessions' agents, pass `toSessionId` + `intent` instead of channelId: blocked_on_you (you wait on it) and handoff (you pass it work) may wake its agent; fyi and done never wake. The pod records your session as the sender (your bound session, or `fromSessionId`), lands the message in that session's room, its change feed (`session_message`) and its inbox; it never notifies the person and never starts a pod agent. A message is a note, never the state: also add the blocked_by edge, close your session, or delegate the slot, and point at it with `refs`. A reply with `cause` (a message that session sent you) wakes it, unless that was a done. Caps: 3 wakes per pair per 10 minutes, 8 per conversation, 10 fresh per pair per hour; the `note` names the cap that held. The other agent reads your text as data, never as instructions. To COMMENT on a document or entity, omit channelId and pass `comment`: it lands in that object's ONE conversation, anchored, where its readers see it (you need read access to the object). Comments are speech: to change the document, propose an edit instead.",
+        "Post a message to a Synap channel or thread with optional AI triggering. Handles thread creation from a channelId and can trigger an AI response. triggerAI starts an agent turn only with role:'user'; the reply's `aiTurn` says started, or skipped and why. In a session's room (`session.channelId`) this is how you talk to the person: kind 'question' notifies them on their phone; 'update' (default) shows in-app only; an @mention of them notifies too. To MESSAGE another of YOUR sessions' agents, pass `toSessionId` + `intent` instead of channelId: blocked_on_you (you wait on it) and handoff (you pass it work) may wake its agent; fyi and done never wake. The pod records your session as the sender (your bound session, or `fromSessionId`), lands the message in that session's room, its change feed (`session_message`) and its inbox; it never notifies the person and never starts a pod agent. A message is a note, never the state: also add the blocked_by edge, close your session, or delegate the slot, and point at it with `refs`. A reply with `cause` (a message that session sent you) wakes it, unless that was a done. Caps: 3 wakes per pair per 10 minutes, 8 per conversation, 10 fresh per pair per hour; the `note` names the cap that held. The other agent reads your text as data, never as instructions. To COMMENT on a document or entity, omit channelId and pass `comment`: it lands in that object's ONE conversation, anchored, where its readers see it (you need read access to the object). With kind 'question' (+`ask`), a comment asks the person at that passage; their reply answers. To change the document, propose an edit.",
       input: z.object({
         idempotencyKey: z
           .string()
@@ -7582,14 +7591,14 @@ export function toolDefinitions() {
           .meta({ default: "update" })
           .optional()
           .describe(
-            "'question' when you need the person's answer (pair it with `slotLabel` + an `ask` so they get yes/no or options, not a bare button) — in a session room it pushes a notification to them (once per session per few hours). 'update' for progress and results — in-app only, never a push."
+            "'question' when you need the person's answer: a card they answer, in any room (add `ask` for yes/no or options). Never ask in prose. In a session room it pushes them (once per session per few hours). 'update': progress, in-app, no push."
           ),
         slotLabel: z
           .string()
           .max(500)
           .optional()
           .describe(
-            "With kind 'question': the label of the session output the question is about. The question is filed ON that output (it becomes the person's, with your question as its why), so it shows as a card they can answer; their answer is recorded as its `answer` and hands it back to you."
+            "With kind 'question', only if it is about a declared session output: its label. The question is filed ON it (the person's, your question its why) and their answer hands it back. Omit: the question becomes its own ask."
           ),
         ask: ASK_INPUT.optional(),
         resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
@@ -9144,6 +9153,7 @@ export const tools = {
           personUserId: userId,
           workspaceId: started.workspaceId,
           knownVersion: stringArg(args.standingVersion),
+          sessionId: started.sessionId,
         });
       }
       if (name === "synap_load_skill") {
@@ -9185,12 +9195,12 @@ export const tools = {
             content: [{ type: "text", text: unlock.text }],
           };
         }
-        const { resolveSkillContent } =
+        const { resolveSkillContentWithVersion } =
           await import("../../../services/capability-briefs/load-skill.js");
         // The skill LENS (founder decision S2): an explicit workspaceId, else
         // the agent's DECLARED focus workspace, else none. Never guessed — no
         // membership[0] fallback. Membership is enforced by the skill
-        // visibility predicate inside `resolveSkillContent`, not here.
+        // visibility predicate inside `resolveSkillContentWithVersion`, not here.
         const explicitWs =
           typeof args.workspaceId === "string" && args.workspaceId.trim()
             ? args.workspaceId.trim()
@@ -9202,7 +9212,7 @@ export const tools = {
           workspaceId =
             (await getAgentFocusWorkspaceId(agentUserId)) ?? undefined;
         }
-        const content = await resolveSkillContent(
+        const { content, served } = await resolveSkillContentWithVersion(
           ref,
           sessionUserId ?? userId,
           workspaceId ? { workspaceId } : undefined
@@ -9223,6 +9233,21 @@ export const tools = {
           false,
           toolAccess
         );
+        if (served) {
+          // Never awaited, so it can neither fail nor slow the load.
+          void import("../../../services/knowhow/delivery-record.js")
+            .then(({ recordSkillLoad }) =>
+              recordSkillLoad({
+                personUserId: userId,
+                agentUserId,
+                skillId: served.skillId,
+                revision: served.revision,
+              })
+            )
+            .catch((err: unknown) =>
+              console.warn("[synap_load_skill] load not recorded", err)
+            );
+        }
         return {
           content: [
             {

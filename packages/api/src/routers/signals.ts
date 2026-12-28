@@ -244,7 +244,8 @@ const NOTIFICATION_SCAN_LIMIT = 100;
  * count is counted in SQL over every owed ask (`readNeedsYouOwed`, decision
  * a93a7086), and the page holds the headline's asks first.
  */
-const OWED_SCAN_LIMIT = 100;
+// A cap on the page, not the count: asks past it are still counted and are reported as `paging.unlisted` (counted minus listed, not reachable by `offset`), with `owedTruncated` set.
+const OWED_SCAN_LIMIT = 500;
 
 /** Most clusters any read pulls (the `proposals.groups` maximum). */
 const CLUSTER_PAGE_LIMIT = 100;

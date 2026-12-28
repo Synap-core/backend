@@ -1,4 +1,4 @@
-FROM node:20-alpine AS base
+FROM node:22.23-alpine AS base
 RUN corepack enable pnpm
 WORKDIR /app
 
@@ -24,7 +24,7 @@ RUN pnpm deploy --filter=api --prod --legacy /app/deploy
 # ============================================================================
 # Runner: Minimal production image
 # ============================================================================
-FROM node:20-alpine AS runner
+FROM node:22.23-alpine AS runner
 
 # Install runtime dependencies
 RUN apk add --no-cache postgresql-client dumb-init

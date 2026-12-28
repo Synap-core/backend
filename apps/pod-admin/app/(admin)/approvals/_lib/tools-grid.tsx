@@ -44,7 +44,7 @@ function PrincipalName({
   return (
     <Link
       href={p.agentUserId ? agentHref(p.agentUserId) : listHref(p.key)}
-      className="text-[12.5px] font-medium text-foreground underline-offset-2 hover:underline"
+      className="type-meta font-medium text-foreground underline-offset-2 hover:underline"
     >
       {name}
     </Link>
@@ -66,7 +66,7 @@ export function ToolsGridView({
     return (
       <p
         data-tools-grid-empty=""
-        className="px-1 py-6 text-[12.5px] text-foreground/65"
+        className="px-1 py-6 type-meta text-foreground/65"
       >
         {t("toolsGrid.empty")}
       </p>
@@ -74,7 +74,7 @@ export function ToolsGridView({
   }
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-[12px] text-foreground/65">{t("toolsGrid.why")}</p>
+      <p className="type-meta text-foreground/65">{t("toolsGrid.why")}</p>
       <div className="-mx-1 overflow-x-auto">
         <table
           data-tools-grid=""
@@ -84,7 +84,7 @@ export function ToolsGridView({
             <tr>
               <th
                 scope="col"
-                className="sticky left-0 z-10 bg-background px-2 py-2 text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65"
+                className="sticky left-0 z-10 bg-background px-2 py-2 type-label font-medium uppercase tracking-[0.04em] text-foreground/65"
               >
                 {t("toolsGrid.who")}
               </th>
@@ -95,7 +95,7 @@ export function ToolsGridView({
                   <th
                     key={tool.key}
                     scope="col"
-                    className="min-w-[132px] px-2 py-2 align-bottom text-[12px] font-medium text-foreground"
+                    className="min-w-[132px] px-2 py-2 align-bottom type-meta font-medium text-foreground"
                   >
                     {tool.toolId ? (
                       <Link
@@ -129,7 +129,7 @@ export function ToolsGridView({
                     <VerdictMark mode={cell.mark} />
                   ) : (
                     <span
-                      className="text-[12px] text-foreground/45"
+                      className="type-meta text-foreground/45"
                       aria-label={t("toolsGrid.follows")}
                       title={t("toolsGrid.follows")}
                     >

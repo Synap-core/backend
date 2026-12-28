@@ -267,14 +267,14 @@ export function IssuersSection() {
               onClick={() => toggleFilter(f)}
               className={[
                 "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1",
-                "text-[12px] font-medium tracking-tight transition-colors",
+                "type-meta font-medium tracking-tight transition-colors",
                 active
                   ? "bg-foreground/[0.08] text-foreground ring-1 ring-inset ring-foreground/15"
                   : "text-foreground/65 hover:bg-content2/50 hover:text-foreground",
               ].join(" ")}
             >
               {filterLabel(f)}
-              <span className="tabular text-[11px] text-foreground/65">
+              <span className="tabular type-label text-foreground/65">
                 {counts[f]}
               </span>
             </button>
@@ -284,7 +284,7 @@ export function IssuersSection() {
           <button
             type="button"
             onClick={() => setActiveFilters(new Set())}
-            className="text-[11.5px] text-foreground/65 hover:text-foreground transition-colors"
+            className="type-meta text-foreground/65 hover:text-foreground transition-colors"
           >
             Show all
           </button>
@@ -402,7 +402,7 @@ function IssuerRow({
               </Button>
             )}
             {issuer.isBuiltIn && (
-              <span className="inline-flex items-center gap-1 px-2 text-[11px] text-foreground/65">
+              <span className="inline-flex items-center gap-1 px-2 type-label text-foreground/65">
                 <Lock className="h-3 w-3" />
                 System
               </span>
@@ -418,7 +418,7 @@ function IssuerRow({
               size="sm"
               radius="sm"
               variant="flat"
-              className="bg-foreground/[0.06] text-[11px] text-foreground/65"
+              className="bg-foreground/[0.06] type-label text-foreground/65"
             >
               {s}
             </Chip>
@@ -460,11 +460,11 @@ function RevokeModal({
           <span className="font-medium">Revoke access</span>
         </ModalHeader>
         <ModalBody className="gap-2 pb-2">
-          <p className="text-[12.5px] text-foreground/85">
+          <p className="type-meta text-foreground/85">
             Revoke access for{" "}
             <span className="font-medium">{issuer.displayName}</span>?
           </p>
-          <p className="text-[11.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             Signed JWTs from this issuer will no longer be accepted. Linked
             integration keys will be revoked at the same time. This cannot be
             undone without re-approving.

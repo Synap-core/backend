@@ -172,7 +172,7 @@ export type EventPhase = (typeof EVENT_PHASES)[number];
  * with a CRUD action — or null.
  *
  * `completed` is the ONE phase a finished domain mutation writes
- * (`recordDomainMutation`); `requested` / `validated` / `denied` are the
+ * (`oweEvent`); `requested` / `validated` / `denied` are the
  * governance phases of the same change (the activity ledger already tells
  * those), and a connector family (`external_message.received`, …) is not a
  * record change. Reading only `completed` is what keeps one change ONE
@@ -273,7 +273,7 @@ export type EventPattern =
  *
  * Guarded by `packages/types/src/events/catalog-parity.tripwire.test.ts`, which
  * runs BOTH the declared catalog AND every literal `(subjectType, action)` pair
- * at an `emitSideEffects(...)` call site through this validator — so a new event
+ * at an `oweEvent(...)` call site through this validator — so a new event
  * turns that test red instead of silently becoming unauthorable.
  *
  * ⚠️ The CATALOG and the RUNTIME are two different things, and only the second
@@ -289,6 +289,14 @@ export const DOMAIN_SUBJECT_TYPES = [
   // A person's decision on an access request
   // (`services/access-requests/requests.ts`): `access_request.decided`.
   "access_request",
+  // An automation's run that could not start for its record
+  // (`automation-executor.ts`): `automation_run.subject_refused`.
+  "automation_run",
+  // An undo put one back (`revert-creations.ts`): `automation.update`,
+  // `playbook.update`. The pod turned one off (`turnAutomationOff`):
+  // `automation.turned_off`.
+  "automation",
+  "playbook",
   "command",
   "external_channel",
   "external_webhook",
@@ -309,7 +317,7 @@ export const DOMAIN_SUBJECT_TYPES = [
   "track",
   // A ROLE attached / updated / detached on an entity (Kind + Facets): the
   // facet doors emit `entity_facet.attach|update|detach` with a workspace
-  // (`routers/entities/helpers.ts` `emitFacetSideEffects`). A role's `created`
+  // (`routers/entities/helpers.ts` `oweFacetFacts`). A role's `created`
   // activator compiles to the attach (R1, `buildEventPattern`); its actions
   // are domain verbs, not CRUD, hence this list.
   "entity_facet",
@@ -319,6 +327,11 @@ export const DOMAIN_SUBJECT_TYPES = [
   // An owed slot's derived status moved (the slot doors):
   // `slot.transition.completed`, subject `<session id>/<slot key>`.
   "slot",
+  // A kind, a relation type and a cell, when an approved request made or
+  // changed them (`jobs/workers/materialize-commit.ts`).
+  "profile",
+  "relation_def",
+  "cell",
 ] as const;
 
 export type DomainSubjectType = (typeof DOMAIN_SUBJECT_TYPES)[number];

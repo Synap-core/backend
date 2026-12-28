@@ -59,7 +59,7 @@ export function PersonalityRequest({
   return (
     <div data-personality-request={request.act} className="flex flex-col gap-3">
       {request.act === "archive" ? (
-        <p className="flex min-w-0 items-center gap-2 text-[14px] font-medium text-foreground">
+        <p className="flex min-w-0 items-center gap-2 type-row-title font-medium text-foreground">
           <Archive
             aria-hidden
             className="h-4 w-4 shrink-0 text-foreground/70"
@@ -69,7 +69,7 @@ export function PersonalityRequest({
       ) : (
         <PersonalityObject request={request} framed={framed} />
       )}
-      <p className="flex items-center gap-2 text-[12.5px] text-foreground/80">
+      <p className="flex items-center gap-2 type-meta text-foreground/80">
         <Lock aria-hidden className="h-3.5 w-3.5 shrink-0 text-foreground/55" />
         {t("personality.lock")}
       </p>
