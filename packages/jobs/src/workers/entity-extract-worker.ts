@@ -41,7 +41,7 @@ import {
   sourceConfigs,
 } from "@synap/database/schema";
 import { createLogger, ServiceUnavailableError } from "@synap-core/core";
-import { oweEvent } from "@synap/events";
+import { oweEvent, type OwedEvent } from "@synap/events";
 import { asDb, commitOwedWrite } from "../utils/owed-write.js";
 import { deterministicUuidV5 } from "../utils/deterministic-uuid.js";
 import { withRetry, FEED_RETRY_OPTIONS } from "@synap/shared-utils";
@@ -515,7 +515,7 @@ async function createEntityFromItem(
   eventRepo: EventRepository,
   targetProfileSlug: string,
   urlAsWebsite: boolean
-): Promise<string> {
+): Promise<{ id: string; owed: OwedEvent[] }> {
   const props: Record<string, unknown> = {
     url: item.url,
     source: sourceConfigId,
@@ -555,7 +555,17 @@ async function createEntityFromItem(
     profileSlug: targetProfileSlug,
     sourceWorkspaceId: workspaceId ?? null,
   });
-  const { entity } = await materializeEntity(
+  // Its `entity.create` fact, owed in the caller's transaction. `origin: "sync"`:
+  // a feed brings many at once, so only an automation that asked for synced
+  // things starts on them (the matcher's own rule). A reused row owes nothing.
+  const factWorkspaceId =
+    placement.workspaceId ?? placement.homeWorkspaceId ?? null;
+  const echo = {
+    id: randomUUID(),
+    at: new Date(),
+    workspaceId: factWorkspaceId,
+  };
+  const { entity, reused } = await materializeEntity(
     {
       profileSlug: targetProfileSlug,
       title: item.title.slice(0, 500),
@@ -568,6 +578,7 @@ async function createEntityFromItem(
     {
       db: database,
       eventRepo,
+      echo,
       provenance: { createdByKind: "system" },
       // Identity-signal dedup: reuse an existing entity when this item carries a
       // strong signal (author email, canonical website, …) that already resolves
@@ -576,8 +587,21 @@ async function createEntityFromItem(
       dedup: "identity-signal",
     }
   );
-
-  return entity.id;
+  if (reused) return { id: entity.id, owed: [] };
+  const owed = await oweEvent(database, {
+    id: echo.id,
+    at: echo.at,
+    subjectType: "entity",
+    action: "create",
+    subjectId: entity.id,
+    userId,
+    workspaceId: factWorkspaceId,
+    data: { profileSlug: targetProfileSlug, title: item.title.slice(0, 500) },
+    origin: "sync",
+    source: "system",
+    delivery: "full",
+  });
+  return { id: entity.id, owed: [owed] };
 }
 
 // ── Proactive Feed Posting ───────────────────────────────────────────────────
@@ -905,7 +929,7 @@ export async function handleEntityExtract(job: {
         // The record and the fact that this feed brought it, together.
         const entityId = await commitOwedWrite(async (tx) => {
           await claimItem(tx, subscriptionId, jobRunId, item, classification);
-          const id = await createEntityFromItem(
+          const { id, owed: created } = await createEntityFromItem(
             item,
             feedConfig.feedType,
             userId,
@@ -940,7 +964,7 @@ export async function handleEntityExtract(job: {
             )}`,
             delivery: "log",
           });
-          return { result: id, owed: [owed] };
+          return { result: id, owed: [...created, owed] };
         });
         result.itemsCreated++;
 

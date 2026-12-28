@@ -188,7 +188,7 @@ const NAMED: Record<string, { count: number; why: string }> = {
   },
   "packages/database/src/services/entity-body-service.ts": {
     count: 4,
-    why: `${R.BACKING} KNOWN GAP to fix: callers routers/file-upload.ts and routers/file-upload-presign.ts store a standalone document and owe no document.create; the other callers (entities.create, template-door, capture, hub entities) have a parent that owes.`,
+    why: `${R.BACKING} its callers (entities.create, template-door, capture, hub entities) and the thing an upload becomes (routers/file-upload.ts) owe the parent fact; bytes stored with no thing are not a page a person wrote.`,
   },
   "packages/database/src/services/entity-merge-service.ts": {
     count: 3,
@@ -204,7 +204,7 @@ const NAMED: Record<string, { count: number; why: string }> = {
   },
   "packages/database/src/utils/materialize-entity.ts": {
     count: 1,
-    why: `${R.BACKING} KNOWN GAP to fix: callers routers/file-upload.ts, jobs entity-extract-worker.ts, routers/devplane.ts (a provisioning seed) and repeat-deps.ts owe no entity.create; the materializer job, automation output and sync callers go through a door that owes.`,
+    why: `${R.BACKING} its callers owe entity.create (uploads, feed items, repeats, automation output, the materializer job); routers/devplane.ts is a provisioning seed.`,
   },
   "packages/database/src/utils/reconcile-workspace-from-definition.ts": {
     count: 7,
