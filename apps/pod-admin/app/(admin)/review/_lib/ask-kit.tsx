@@ -20,7 +20,7 @@ export type DoorError = {
 };
 
 /** The label over a group of controls, in sentence case (no small caps). */
-export const SECTION_LABEL = "text-[12.5px] font-medium text-foreground/75";
+export const SECTION_LABEL = "type-meta font-medium text-foreground/75";
 
 export interface ControlsProps {
   slot: AskSlot;

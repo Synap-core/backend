@@ -1044,6 +1044,24 @@ export async function resumeCheckGateIfMet(params: {
     gate.fromStage
   );
   if (failing.length > 0) return false;
+  // The gate PASSED: the stage it judged (`fromStage`) reached its
+  // `onApproved`, then the gated stage's `subjectStatus` is written now — the
+  // advance door held both while the check failed (decision D2). Only while
+  // the run still stands on that stage. BEFORE the release: a fault leaves the
+  // gate held, so the next evaluation or the rule's retry does both; a write
+  // the status door refuses never holds the run.
+  const onGatedStage = session.currentStage === gate.stageKey;
+  if (onGatedStage) {
+    const { writeGatePassStatuses } =
+      await import("../stage-subject-status.js");
+    await writeGatePassStatuses({
+      session,
+      gatedStage: gate.stageKey,
+      fromStage: gate.fromStage,
+      userId: params.userId,
+      rethrowFault: true,
+    });
+  }
   // The check gate's own release: the system's move.
   const { rows: resumed } = await setSessionStatus(db, {
     sessionId: session.id,
@@ -1061,22 +1079,7 @@ export async function resumeCheckGateIfMet(params: {
     const { reviveStaleRuns } = await import("../revive-stale-session.js");
     await reviveStaleRuns(session.id);
   }
-  // The gate PASSED: the stage it judged (`fromStage`) reached its
-  // `onApproved`, then the gated stage's `subjectStatus` is written now — the
-  // advance door held both while the check failed (decision D2). Only while
-  // the run still stands on that stage; a skip/failure never un-resumes.
-  if (
-    typeof gate.stageKey === "string" &&
-    session.currentStage === gate.stageKey
-  ) {
-    const { writeGatePassStatuses } =
-      await import("../stage-subject-status.js");
-    await writeGatePassStatuses({
-      session,
-      gatedStage: gate.stageKey,
-      fromStage: gate.fromStage,
-      userId: params.userId,
-    });
+  if (onGatedStage) {
     // The gate passed: the stage now RUNS (`enterStage`, never throws).
     const { enterStage } = await import("../../playbooks/stage-runner.js");
     await enterStage({

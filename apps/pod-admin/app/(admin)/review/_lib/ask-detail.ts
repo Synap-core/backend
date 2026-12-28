@@ -528,6 +528,7 @@ export interface SlotCall {
   sessionId: string;
   expectedLabel: string;
   askFingerprint: string;
+  askVersion: number;
 }
 
 export type AnswerCallResult =
@@ -663,6 +664,18 @@ export function slotCall(slot: AskSlot): SlotCall {
     sessionId: slot.sessionId,
     expectedLabel: slotRefOf(slot),
     askFingerprint: askFingerprint(slot.ask),
+    ...seenVersion(slot),
+  };
+}
+
+/** `unblockOutput` input ("Not mine"): the slot, at the version the reader saw. */
+export function handBackCall(
+  slot: AskSlot
+): Pick<SlotCall, "sessionId" | "expectedLabel" | "askVersion"> {
+  return {
+    sessionId: slot.sessionId,
+    expectedLabel: slotRefOf(slot),
+    ...seenVersion(slot),
   };
 }
 

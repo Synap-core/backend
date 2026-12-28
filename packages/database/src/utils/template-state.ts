@@ -402,9 +402,13 @@ export function withPack(
 ): TemplatePackEntry[] {
   const list = packs ?? [];
   const existing = list.find((p) => p.slug === pack.slug);
+  const kept = existing?.notAdded;
   const notAdded =
     pack.notAdded === undefined && !pack.version
-      ? existing?.notAdded
+      ? // An apply that starts again has not brought that version whole.
+        kept && pack.started
+        ? { at: kept.at, by: kept.by, items: kept.items }
+        : kept
       : pack.notAdded;
   const entry: TemplatePackEntry = {
     slug: pack.slug,

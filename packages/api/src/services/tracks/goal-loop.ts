@@ -12,8 +12,8 @@
  * WHEN it runs — only from seams that already exist, never a scheduler of its
  * own:
  *   · a run filed into the goal closes (`focus_session.closed`) and the goal
- *     changes status or has its loop switched on (`track.update`) — the
- *     reactor `goal-loop-reactor.ts`;
+ *     changes status or has its loop switched on (`track.update`): two
+ *     built-in rules, one effect (`reactions/goal-loop-effect.ts`);
  *   · the hourly focus-session reaper tick (@synap/jobs, through the
  *     `registerGoalLoopSweeper` slot) — {@link sweepGoalLoops}, for the goals
  *     whose budget or a pending proposal held them, and for a criterion the
@@ -461,6 +461,14 @@ export async function sweepGoalLoops(
   } catch (err) {
     failed++;
     logger.error({ err }, "goal re-check failed; the next tick tries again");
+  }
+  // A run carries a counted check nobody graded: its first count is the pod's.
+  try {
+    const { countUngradedChecks } = await import("./goal-first-count.js");
+    failed += (await countUngradedChecks()).failed;
+  } catch (err) {
+    failed++;
+    logger.error({ err }, "goal first count failed; the next tick tries again");
   }
   // Goals graded while a goal's check counted one space only: counted again,
   // once each.

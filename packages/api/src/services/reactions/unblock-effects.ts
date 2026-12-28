@@ -1,7 +1,6 @@
 /**
- * The `tell_unblocked` and `recheck_answer` effects: the durable
- * halves of what frees a waiting session (a goal's end is the hand-wired
- * `session-unblock-notify` reactor). The work stays in
+ * The `tell_unblocked` and `recheck_answer` effects: what frees or warns
+ * whoever waited on a session, a goal or a thing. The work stays in
  * `notifications/session-unblock-reactor.ts`, which re-derives everything
  * from the rows, wakes through the status door, and tells once per
  * (dependent, blocker). Both are acts: a second delivery finds it done.
@@ -15,6 +14,7 @@ import {
   recheckAnsweredTarget,
   unblockAfterClose,
   unblockAfterEntityDelivered,
+  unblockAfterGoalEnded,
 } from "../../notifications/session-unblock-reactor.js";
 import { readEffectTarget } from "./effect-targets.js";
 
@@ -54,26 +54,38 @@ export const tellUnblockedReactionEffect: ReactionEffect = {
     return actOn(
       { subjectType: "entity", subjectId: t.subjectId },
       "tell_unblocked",
-      {},
+      // When it was recorded: a backdated move released its links only now.
+      { endedAt: t.recordedAt ?? t.occurredAt },
       freedWords
     );
   },
-  // A session closed (the owed fact).
+  // A session closed, or a goal ended (the owed facts).
   async planFact(fact) {
+    if (fact.subjectType === "track") {
+      return actOn(
+        { subjectType: "track", subjectId: fact.subjectId },
+        "tell_unblocked",
+        { endedAt: fact.occurredAt },
+        (name) => `Told what was waiting on “${name}” that it ended.`
+      );
+    }
     if (fact.subjectType !== "focus_session") return [];
     return actOn(
       { subjectType: "focus_session", subjectId: fact.subjectId },
       "tell_unblocked",
-      {},
+      { endedAt: fact.occurredAt },
       freedWords
     );
   },
   async apply(write) {
     const { subjectType, subjectId } = write.target;
+    const endedAt = new Date(String(write.detail.endedAt));
     const freed =
       subjectType === "entity"
-        ? await unblockAfterEntityDelivered(subjectId)
-        : await unblockAfterClose(subjectId);
+        ? await unblockAfterEntityDelivered(subjectId, endedAt)
+        : subjectType === "track"
+          ? await unblockAfterGoalEnded(subjectId, endedAt)
+          : await unblockAfterClose(subjectId, endedAt);
     return freed > 0 ? DONE : NOTHING;
   },
 };

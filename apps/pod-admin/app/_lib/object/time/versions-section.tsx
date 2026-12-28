@@ -107,7 +107,7 @@ function OpenRow({
       aria-label={openRowName(label, name, t)}
       aria-current={current ? "page" : undefined}
       onClick={onOpen}
-      className="self-start rounded-sm text-left text-[13px] font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-[current=page]:underline"
+      className="self-start rounded-sm text-left type-caption font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-[current=page]:underline"
     >
       {label}
     </button>
@@ -163,7 +163,7 @@ export function VersionsSection(props: VersionsSectionProps) {
       <section
         data-versions="failed"
         role="alert"
-        className="flex flex-wrap items-center gap-2 text-[12.5px] text-status-stale"
+        className="flex flex-wrap items-center gap-2 type-meta text-status-stale"
       >
         <span>{t("versions.failed")}</span>
         {model.retry && (
@@ -200,7 +200,7 @@ export function VersionsSection(props: VersionsSectionProps) {
       aria-labelledby={headingId}
       className="flex flex-col gap-1"
     >
-      <h3 id={headingId} className="pb-1 text-[12px] text-foreground/60">
+      <h3 id={headingId} className="pb-1 type-meta text-foreground/60">
         {t("versions.title")}
       </h3>
 
@@ -208,7 +208,7 @@ export function VersionsSection(props: VersionsSectionProps) {
         <div
           data-versions-part="stale"
           role="status"
-          className="flex flex-wrap items-center gap-2 pb-2 text-[12.5px] text-status-stale"
+          className="flex flex-wrap items-center gap-2 pb-2 type-meta text-status-stale"
         >
           <span>{t("versions.stale")}</span>
           {model.retry && (
@@ -242,11 +242,11 @@ export function VersionsSection(props: VersionsSectionProps) {
                 onOpen={() => props.onOpen(WORKING_COPY)}
                 t={t}
               />
-              <span className="rounded-full border border-foreground/15 px-1.5 text-[11.5px] text-foreground/70">
+              <span className="rounded-full border border-foreground/15 px-1.5 type-meta text-foreground/70">
                 {t("versions.working.mark")}
               </span>
             </div>
-            <span className="text-[12px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               {model.lastSaved
                 ? t("versions.working.saved", { when: lastSavedWhen })
                 : t("versions.working.unsaved")}
@@ -254,7 +254,7 @@ export function VersionsSection(props: VersionsSectionProps) {
             {props.canRelease && model.lastSaved && savedRelease && (
               <span
                 data-release-already={savedRelease.id}
-                className="text-[12px] text-foreground/65"
+                className="type-meta text-foreground/65"
               >
                 {t("release.already.reason", { n: savedRelease.number })}
               </span>
@@ -295,10 +295,10 @@ export function VersionsSection(props: VersionsSectionProps) {
 
       {model.releases.length === 0 && (
         <div data-versions-part="no-release" className="flex flex-col gap-1">
-          <p className="text-[13px] font-medium text-foreground">
+          <p className="type-caption font-medium text-foreground">
             {t("versions.none.title")}
           </p>
-          <p className="text-[12.5px] text-foreground/70">
+          <p className="type-meta text-foreground/70">
             {t("versions.none.body")}
           </p>
         </div>
@@ -384,13 +384,13 @@ function ReleaseRow({
         {r.current && (
           <span
             data-release-current=""
-            className="rounded-full border border-success/50 px-1.5 text-[11.5px] text-foreground/80"
+            className="rounded-full border border-success/50 px-1.5 type-meta text-foreground/80"
           >
             {t("versions.release.current")}
           </span>
         )}
       </div>
-      <span className="text-[12px] text-foreground/65">
+      <span className="type-meta text-foreground/65">
         {t("versions.release.by", { who: actorName(r.by, t, "object") })}
       </span>
       <div>
@@ -466,7 +466,7 @@ function DraftLine({
         t={t}
       />
       {draft.message && (
-        <span className="text-[12px] text-foreground/65">{draft.message}</span>
+        <span className="type-meta text-foreground/65">{draft.message}</span>
       )}
     </div>
   );
@@ -489,7 +489,7 @@ function RunLine({
   const who = actorName(run.actor, t, "object");
   return (
     <div data-version-row="run" className="flex flex-col gap-1">
-      <span className="text-[13px] text-foreground/90">
+      <span className="type-caption text-foreground/90">
         {t("versions.run", { n: run.drafts.length, who })}
       </span>
       <div>
@@ -549,7 +549,7 @@ function Revisions({
     return (
       <p
         data-versions-part="no-revisions"
-        className="py-1 text-[12.5px] text-foreground/70"
+        className="py-1 type-meta text-foreground/70"
       >
         {t("versions.revisions.none")}
       </p>

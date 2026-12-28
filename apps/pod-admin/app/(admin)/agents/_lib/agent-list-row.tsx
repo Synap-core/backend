@@ -95,10 +95,10 @@ export function OwnerFace({ owner }: { owner: AgentOwnerFace }) {
   if (!owner) return null;
   if (owner.kind === "pod")
     return (
-      <span className="text-[12px] text-foreground/65">{t("owner.pod")}</span>
+      <span className="type-meta text-foreground/65">{t("owner.pod")}</span>
     );
   const face = (
-    <span className="inline-flex items-center gap-1.5 text-[12px] text-foreground/80">
+    <span className="inline-flex items-center gap-1.5 type-meta text-foreground/80">
       <PersonAvatar name={owner.name} />
       {owner.label ?? owner.name}
     </span>
@@ -143,13 +143,13 @@ export function AgentStateMark({
   );
   const body = mark.word ? (
     <span
-      className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${toneTextClass(mark.tone)}`}
+      className={`inline-flex items-center gap-1.5 type-meta font-medium ${toneTextClass(mark.tone)}`}
     >
       {dot}
       {mark.word}
     </span>
   ) : (
-    <span className="inline-flex items-center gap-1.5 text-[12px] tabular text-foreground/60">
+    <span className="inline-flex items-center gap-1.5 type-meta tabular text-foreground/60">
       {dot}
       {mark.seenAt ? formatRelative(mark.seenAt) : null}
     </span>

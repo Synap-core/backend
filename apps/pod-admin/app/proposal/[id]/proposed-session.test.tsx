@@ -53,6 +53,10 @@ vi.mock("../../_lib/object/surfaces-section", () => ({
 vi.mock("../../_lib/object/connected-objects", () => ({
   ConnectedObjects: () => null,
 }));
+// The members section reads `relations.members`: not this suite's subject.
+vi.mock("../../_lib/object/members-section", () => ({
+  MembersSection: () => null,
+}));
 vi.mock("../../_lib/object/content/rendered-object", () => ({
   RenderedObject: (props: { subject: { slot: string }; fallback: unknown }) =>
     createElement(

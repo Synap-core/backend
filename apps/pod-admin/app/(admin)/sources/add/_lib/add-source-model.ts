@@ -591,6 +591,12 @@ export function flowHref(flow: {
   return s ? `/sources/add?${s}` : "/sources/add";
 }
 
+/** The same step, keeping where the flow goes back to once connected. */
+export function withReturn(href: string, returnTo: string | null): string {
+  if (!returnTo) return href;
+  return `${href}${href.includes("?") ? "&" : "?"}${new URLSearchParams({ return: returnTo })}`;
+}
+
 // ─── The connect step's link: an ask to answer, an approval, a way back ──
 
 /**
@@ -1042,6 +1048,10 @@ export function firstSyncView(
   if (sub.status === "paused") return { state: "paused" };
   if (sub.lastFetchedAt) {
     return { state: "synced", at: new Date(sub.lastFetchedAt) };
+  }
+  // Still followed: a temporary failure, tried again at its next turn.
+  if (sub.errorMessage?.trim()) {
+    return { state: "failed", detail: sub.errorMessage.trim() };
   }
   const age = now.getTime() - new Date(sub.createdAt).getTime();
   return { state: age > FIRST_SYNC_LATE_MS ? "late" : "running" };

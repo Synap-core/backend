@@ -14,11 +14,11 @@ import {
   generateHubAccessToken,
   validateHubToken,
   logHubAccess,
+  recordInsightAction,
   type HubTokenPayload,
 } from "./hub-utils.js";
 import { transformInsightToEvents } from "./hub-transform.js";
 import { validateHubInsight, type HubInsight } from "@synap-core/hub-protocol";
-import { getEventRepository } from "@synap/database";
 import { db, entities } from "@synap/database";
 import { eq, and, desc, gte, lte } from "@synap/database";
 // SQL type no longer needed — queryEntities uses collect-then-spread pattern
@@ -368,11 +368,9 @@ export const hubRouter = router({
             userId,
             requestId
           );
-          const eventRepo = getEventRepository();
           for (const event of events) {
             try {
-              await eventRepo.append(event);
-              eventIds.push(event.id);
+              eventIds.push(await recordInsightAction(event));
             } catch (error) {
               errors.push({
                 actionIndex: events.indexOf(event),

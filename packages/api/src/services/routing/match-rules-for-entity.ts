@@ -19,9 +19,9 @@
  * disagree. Only PROPOSE rules are returned (`ruleActMode`): an auto rule needs
  * no suggestion, it ran.
  *
- * The event is the one `capture.execute` emits per created entity
- * (`emitSideEffects({ subjectType: "entity", action: "create", data: { source:
- * "capture", profileSlug } })`) — reconstructed, not re-invented.
+ * The event is the `entity.create` fact the entity door owes for each record a
+ * capture creates (`data: { source: "capture", profileSlug, title }`),
+ * reconstructed by the keys a rule filters on.
  *
  * Also returns the playbook ids a visible propose rule already targets, so the
  * "Always propose this" offer on a playbook chip is withheld when a standing
@@ -50,7 +50,7 @@ import {
 } from "@synap-core/types/automations";
 import { AccessContext, scopedDb } from "../../access/index.js";
 
-/** The event `capture.execute` emits for each entity it creates. */
+/** The fact owed for each entity `capture.execute` creates. */
 export const CAPTURE_ENTITY_EVENT = "entity.create.completed";
 
 export interface RuleCandidateRow {

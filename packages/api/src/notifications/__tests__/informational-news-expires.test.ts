@@ -65,7 +65,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn().mockResolvedValue(undefined),
   // The row's fact is owed in its transaction, then delivered: stubbed here.
   oweEvent: vi.fn(async () => ({
     id: "owed-fact",

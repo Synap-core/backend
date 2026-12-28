@@ -45,6 +45,10 @@ export type PackageUpdateUnreadable =
 export type SpaceToName =
   import("@synap-core/types/package-updates").SpaceToName;
 
+/** A space that waits only for its person's setup. */
+export type SpaceToSetUp =
+  import("@synap-core/types/package-updates").SpaceToSetUp;
+
 /** The key a choice is filed under: one field of one row. */
 export function choiceKey(rowId: string, field: string): string {
   return `${rowId}:${field}`;

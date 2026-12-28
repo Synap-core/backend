@@ -184,6 +184,29 @@ export function linksUniqueEdgeDdl(): string {
   return m[0];
 }
 
+const CHANNEL_MEMBERS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0036_channel_members.sql"
+);
+
+/**
+ * The migration's `channel_members_channel_member_unique` statement (one seat
+ * per member of a room), as written there: seating somebody names it in its ON
+ * CONFLICT. Throws when the migration no longer has it.
+ */
+export function channelMembersUniqueDdl(): string {
+  const sql = readFileSync(CHANNEL_MEMBERS_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "channel_members_channel_member_unique"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${CHANNEL_MEMBERS_MIGRATION} has no channel_members_channel_member_unique index statement.`
+    );
+  }
+  return m[0];
+}
+
 const VIEWS_SCOPED_SURFACE_MIGRATION = join(
   dirname(fileURLToPath(import.meta.url)),
   "../../../database/migrations/0573_views_scoped_surface_per_person_pod.sql"
@@ -282,6 +305,29 @@ export function sessionBlocksOpenIndexDdl(): string {
   return m[0];
 }
 
+const EXTERNAL_LINKS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0261_entity_external_links_unique_per_connection.sql"
+);
+
+/**
+ * The migration's one-row-per-outside-id index: a capture notes under which key
+ * it made each record with an upsert on it (`makeExternalLinkIdempotency`).
+ * Throws when the migration no longer has it.
+ */
+export function externalLinksUniqueIndexDdl(): string {
+  const sql = readFileSync(EXTERNAL_LINKS_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "entity_external_links_provider_external_id_connection_idx"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${EXTERNAL_LINKS_MIGRATION} has no entity_external_links_provider_external_id_connection_idx index statement.`
+    );
+  }
+  return m[0];
+}
+
 /** A table's DDL, plus its index when the fixture must carry one. */
 function tableWithIndexDdl(table: PgTable, ddl: string): string {
   if (table === schema.waits) return `${ddl}\n${waitsUniqueIndexDdl()}`;
@@ -343,6 +389,33 @@ export function pgliteWaitsDdl(): string {
       )
     )
     .join("\n");
+}
+
+/**
+ * What asking "may this person read the record a request names" reads
+ * (`services/proposals/record-gate.ts`): every door that lists, shows or
+ * decides requests asks it. Each table only if it is not there yet: run it
+ * AFTER the suite's own tables.
+ */
+const RECORD_RULE_TABLES: readonly PgTable[] = [
+  schema.entities,
+  schema.entityFacets,
+  schema.profiles,
+  schema.users,
+  schema.workspaces,
+  schema.workspaceMembers,
+  schema.podMembers,
+  schema.projects,
+  schema.projectMembers,
+  schema.relations,
+  schema.links,
+  schema.spaceAccess,
+];
+
+export function pgliteRecordRuleDdl(): string {
+  return RECORD_RULE_TABLES.map((t) =>
+    pgliteTableDdl(t).replace(/^create table /, "create table if not exists ")
+  ).join("\n");
 }
 
 /**

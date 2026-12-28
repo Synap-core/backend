@@ -1,9 +1,10 @@
 import { db, users, inArray } from "@synap/database";
+import { displayNameForUser } from "../routers/proposals/helper-functions.js";
 
 /**
- * Resolve display names for a batch of user IDs (agents + humans): the user's
- * name, else an agent's type / description, else the email. An id with none
- * of these is absent from the map — the caller says "an agent" / "someone",
+ * Resolve display names for a batch of user IDs (agents + humans), by the one
+ * rule (`displayNameForUser`). An id with no users row, or an agent with
+ * nothing to name it by, is absent from the map — the caller says "an agent" / "someone",
  * never the id. Shared by the activity feed and the document version rail.
  */
 export async function resolveActorNames(
@@ -24,14 +25,9 @@ export async function resolveActorNames(
 
   const map = new Map<string, string>();
   for (const row of rows) {
-    let label: string | undefined = row.name ?? undefined;
-    if (!label && row.userType === "agent") {
-      label =
-        row.agentMetadata?.agentType ??
-        row.agentMetadata?.description ??
-        undefined;
-    }
-    if (!label) label = row.email ?? undefined;
+    const label = displayNameForUser(
+      row as Parameters<typeof displayNameForUser>[0]
+    );
     if (label) map.set(row.id, label);
   }
   return map;

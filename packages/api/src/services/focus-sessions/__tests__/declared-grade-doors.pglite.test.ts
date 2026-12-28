@@ -15,7 +15,7 @@
  *      verdict is written for them.
  *
  * Stubbed, and why: the governance gate (granted; grants are not under test),
- * the side-effect fan-out (`emitSideEffects` needs pg-boss: the payload is
+ * the side-effect fan-out (it needs pg-boss: the owed fact is
  * captured and handed to the reactor by hand, the one hop not run), the push
  * itself (`notifySessionNeedsYou`: its arguments are recorded), the event
  * history row, the draft acceptance and the
@@ -77,13 +77,10 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (f) => {
       h.emitted.push(f);
     }),
-    emitSideEffects: async (p: Record<string, unknown>) => {
-      h.emitted.push(p);
-    },
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../notify-needs-you.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();

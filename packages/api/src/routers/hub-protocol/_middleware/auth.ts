@@ -88,6 +88,7 @@ import {
 } from "../../../services/external-user-mapping.js";
 import {
   authErrorResponse,
+  OUTSIDE_USER_BLANK,
   OUTSIDE_USER_UNAVAILABLE,
   shortenKeyId,
 } from "../../../utils/auth-error.js";
@@ -636,6 +637,9 @@ export const hubAuthMiddleware = async (
       keyRecord.keyType !== APP_PERSON_KEY_TYPE
     ) {
       const externalUserId = c.req.header("x-external-user-id");
+      if (externalUserId !== undefined && !externalUserId.trim()) {
+        return c.json(OUTSIDE_USER_BLANK, 400);
+      }
       if (externalUserId) {
         // The source label is optional metadata (best-effort hint for the
         // auto-created user). We don't fetch the parent agent's type here —
@@ -648,6 +652,7 @@ export const hubAuthMiddleware = async (
           externalUserId,
           {
             parentOwnerUserId: keyRecord.userId,
+            seatWorkspaceId: keyRecord.workspaceId,
           }
         );
         if (mapping) {

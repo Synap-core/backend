@@ -38,7 +38,10 @@ import {
 } from "@synap/database";
 import { apiKeys } from "@synap/database/schema";
 
-import { hubProtocolRouter } from "../index.js";
+// Type only: the value is loaded where it is used. A static import closed a
+// circle (its sub-routers reach this file), and the bundle then built the hub
+// router before `skills`, which was missing without a word (26 Dec 2026).
+import type { hubProtocolRouter } from "../index.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { userVisibleWhere } from "../../../utils/user-visible-where.js";
 import { authoredByUser } from "../../../services/agent-identity-service.js";
@@ -632,6 +635,18 @@ function isOwnAgentPrincipal(
 }
 
 /**
+ * The agent the caller's KEY proves, or the one the pod signed for this turn of
+ * the AI service; none under an outside end-user.
+ */
+export function provenAgentOf(c: {
+  get: (k: string) => unknown;
+}): string | null {
+  const agentUserId = c.get("agentUserId") as string | undefined;
+  if (c.get("externalUserId")) return null;
+  return agentUserId ?? getDelegatedTurnAgent()?.agentUserId ?? null;
+}
+
+/**
  * The ONE rule for whether a hub REST caller may NAME `requestedUserId`
  * (a body/query `userId`). A caller may always name an identity it HOLDS:
  *   - no `requestedUserId`, or the authenticated user itself → allowed;
@@ -1142,5 +1157,6 @@ export async function getCaller(
     // provenance, never the session a question may be filed on.
     (c.get("sessionId") as string | undefined) ?? null
   );
+  const { hubProtocolRouter } = await import("../index.js");
   return hubProtocolRouter.createCaller(ctx as any);
 }

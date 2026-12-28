@@ -59,7 +59,8 @@ const WRITER_CALLS: Record<string, RegExp> = {
   createDocumentWithContent: /(?<!function\s)\bcreateDocumentWithContent\s*\(/g,
   materializeApprovedDocument:
     /(?<!function\s)\bmaterializeApprovedDocument\s*\(/g,
-  "setBody(text)": /\.setBody\s*\(/g,
+  // `setBodyOwingFact(` is the same door, its fact owed with the write.
+  "setBody(text)": /(?:\.setBody|(?<!function\s)\bsetBodyOwingFact)\s*\(/g,
 };
 
 const GUARD_MARK =
@@ -215,6 +216,9 @@ describe("an agent's question definition is filed or refused at every write door
     ).toEqual([]);
     expect(
       writersCalled("svc.setBody({\n  entityId,\n  text: input.content,\n})")
+    ).toEqual(["setBody(text)"]);
+    expect(
+      writersCalled("await setBodyOwingFact(db, { entityId, text: words })")
     ).toEqual(["setBody(text)"]);
     expect(
       writersCalled("svc.setBody({ entityId, bytes: buf, mimeType })")

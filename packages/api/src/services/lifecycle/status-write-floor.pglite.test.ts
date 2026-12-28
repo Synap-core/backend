@@ -39,7 +39,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
-  emitSideEffects: vi.fn(async () => undefined),
 }));
 vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -250,7 +249,9 @@ describe("a status move needs the WRITE floor, not the read floor", () => {
   it("the member cannot move it through moveStatus", async () => {
     expect(await move(MEMBER, HOMED, "decided")).toMatchObject({
       status: "refused",
-      code: "NOT_FOUND",
+      // They read it (the precondition), so they are told that, not "not found".
+      code: "READ_ONLY",
+      reason: "You can read this record but not change its status.",
     });
     expect(await statusOf(HOMED)).toBe("open");
   });
@@ -273,7 +274,7 @@ describe("a status move needs the WRITE floor, not the read floor", () => {
   it("in no space, a viewer of its project does not move it and an editor does", async () => {
     expect(await move(PROJECT_VIEWER, UNPLACED, "decided")).toMatchObject({
       status: "refused",
-      code: "NOT_FOUND",
+      code: "READ_ONLY",
     });
     expect(await statusOf(UNPLACED)).toBe("open");
     expect((await move(PROJECT_EDITOR, UNPLACED, "decided")).status).toBe(

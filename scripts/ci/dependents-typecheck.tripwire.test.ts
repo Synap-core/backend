@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   TARGETS,
+  commandOf,
   decide,
   newErrors,
   parseTscErrors,
@@ -138,11 +139,23 @@ describe("dependents-typecheck", () => {
     ).toBe("missing");
   });
 
-  it("checks app-bases (headless, hooks, web), browser and relay-app", () => {
+  it("runs react's typecheck under either name, and never skips it", () => {
+    const react = TARGETS.find(
+      (t: { key: string }) => t.key === "app-bases-react"
+    );
+    expect(commandOf(react, { typecheck: "tsc" })?.at(-1)).toBe("typecheck");
+    expect(
+      commandOf(react, { "type-check": "tsc", typecheck: "old" })?.at(-1)
+    ).toBe("type-check");
+    expect(commandOf(react, { build: "tsup" })).toBeNull();
+  });
+
+  it("checks app-bases (headless, hooks, web, react), browser and relay-app", () => {
     expect(TARGETS.map((t: { key: string }) => t.key)).toEqual([
       "app-bases-headless",
       "app-bases-hooks",
       "app-bases-web",
+      "app-bases-react",
       "browser",
       "relay-app",
     ]);

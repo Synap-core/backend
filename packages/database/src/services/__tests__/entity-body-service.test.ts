@@ -445,7 +445,13 @@ describe("EntityBodyService", () => {
   describe("deleteBody", () => {
     it("deletes the row + the current-content object + every version object", async () => {
       // doc select, then versions select (documentId path).
-      selectQueue.push([{ storageKey: "main-obj", userId: "user-1" }]);
+      selectQueue.push([
+        {
+          storageKey: "main-obj",
+          userId: "user-1",
+          metadata: { pagePreviews: { "sha256:a": { key: "preview-obj" } } },
+        },
+      ]);
       selectQueue.push([
         { storageKey: "v1-obj" },
         { storageKey: "v2-obj" },
@@ -461,6 +467,7 @@ describe("EntityBodyService", () => {
       expect(deleted).toContain("main-obj");
       expect(deleted).toContain("v1-obj");
       expect(deleted).toContain("v2-obj");
+      expect(deleted).toContain("preview-obj");
       expect(deleted).not.toContain(null);
     });
 

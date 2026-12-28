@@ -79,6 +79,8 @@ vi.mock("../utils/notification-creator.js", () => ({
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { messageSpeakerIds } from "@synap-core/types/activity";
+import { registerMessageFactDoor } from "@synap/database";
+import { silentMessageFactDoor } from "@synap/database/testing/fact-doors";
 import { handleA2AIResponseTrigger } from "./a2ai-response-trigger.js";
 
 const BASIC =
@@ -117,6 +119,8 @@ function ddlFor(table: PgTable): string {
 }
 
 beforeAll(async () => {
+  // Nothing here loads @synap/events, whose door a message fact needs.
+  registerMessageFactDoor(silentMessageFactDoor);
   await h.init();
   for (const value of Object.values(schema)) {
     if (value instanceof PgTable) {

@@ -8,7 +8,7 @@
  * Google connection) checked the cooldown against the SAME metadata snapshot
  * its caller read before the run, so all of them passed before any wrote the
  * watermark. Driven here on PGlite through the real `tools` /
- * `intelligence_services` rows; the notification, event and Discord doors are
+ * `intelligence_services` rows; the notification and Discord doors are
  * counted, not exercised (their own tests pin them).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -21,7 +21,6 @@ const h = vi.hoisted(() => ({
   },
   db: null as unknown,
   createNotification: vi.fn(async (_input: Record<string, unknown>) => "n-1"),
-  appendEvent: vi.fn(async (_event: Record<string, unknown>) => {}),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -36,9 +35,13 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: h.db,
     getDb: async () => h.db,
-    eventRepository: { append: h.appendEvent },
   };
 });
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The fact is owed for real (`event_outbox`); its delivery has its own suite.
+  dispatchOwed: async () => 0,
+}));
 vi.mock("../../notifications/NotificationService.js", () => ({
   NotificationService: { create: h.createNotification },
 }));
@@ -47,7 +50,12 @@ vi.mock("../channels/channel-origin.js", () => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { tools, intelligenceServices } from "@synap/database/schema";
+import {
+  eventOutbox,
+  intelligenceServices,
+  tools,
+} from "@synap/database/schema";
+import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import { notifyConnectorUnhealthy } from "./notify-connector-unhealthy.js";
 
 const BASIC =
@@ -101,9 +109,18 @@ async function watermarkOf(
   return rows[0]!.metadata;
 }
 
+const owedAbout = async (id: string) =>
+  (
+    await q<{ type: string }>(
+      `select type from event_outbox where subject_key like '%' || $1`,
+      [id]
+    )
+  ).rows.map((r) => r.type);
+
 beforeAll(async () => {
   await h.client!.exec(ddlFor(tools));
   await h.client!.exec(ddlFor(intelligenceServices));
+  await h.client!.exec(pgliteTableDdl(eventOutbox as unknown as PgTable));
 });
 
 beforeEach(async () => {
@@ -136,7 +153,9 @@ describe("notifyConnectorUnhealthy — the cooldown is one claim in the database
 
     expect(results.filter(Boolean)).toHaveLength(1);
     expect(h.createNotification).toHaveBeenCalledTimes(1);
-    expect(h.appendEvent).toHaveBeenCalledTimes(1);
+    expect(await owedAbout(toolId)).toEqual([
+      "connector.auth_expire.completed",
+    ]);
 
     const meta = await watermarkOf("tools", toolId);
     const health = meta.connectionHealth as Record<
@@ -147,6 +166,24 @@ describe("notifyConnectorUnhealthy — the cooldown is one claim in the database
     // The rest of the row is untouched.
     expect(health.cal_com).toEqual({ lastNotifiedMs: 123 });
     expect(meta.sync).toEqual({ enabled: true });
+  });
+
+  // Negative control: owe on `db`, or after the claim's transaction, and the
+  // watermark stays advanced with nothing recorded.
+  it("a fact that cannot be owed gives the window back", async () => {
+    await h.client!.exec(`alter table event_outbox rename to event_outbox_off`);
+    try {
+      expect(await notifyConnectorUnhealthy(opts())).toBe(false);
+    } finally {
+      await h.client!.exec(
+        `alter table event_outbox_off rename to event_outbox`
+      );
+    }
+    const meta = await watermarkOf("tools", toolId);
+    expect(meta.connectionHealth).toEqual({ cal_com: { lastNotifiedMs: 123 } });
+    expect(h.createNotification).not.toHaveBeenCalled();
+    expect(await notifyConnectorUnhealthy(opts())).toBe(true);
+    expect(await owedAbout(toolId)).toHaveLength(1);
   });
 
   it("a later run inside the cooldown emits nothing; one after it emits again", async () => {

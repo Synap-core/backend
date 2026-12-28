@@ -136,7 +136,10 @@ vi.mock("@synap/database", async (importOriginal) => {
     and: () => ({}),
     isNull: () => ({}),
     sql: {},
-    drizzleSql: Object.assign(() => ({}), { raw: () => ({}) }),
+    drizzleSql: Object.assign(() => ({}), {
+      raw: () => ({}),
+      join: () => ({}),
+    }),
     getWorkspaceMembership: async (_db: unknown, wsId: string | null) => {
       membershipCalls.push(wsId);
       return membership;
@@ -173,7 +176,6 @@ vi.mock("@synap/database/schema", async (importOriginal) => ({
 
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: () => {},
   // Durable events: a door owes its fact in its write; not under test here.
   oweEvent: async () => ({
     id: "owed-1",

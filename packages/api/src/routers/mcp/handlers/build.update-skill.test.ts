@@ -65,7 +65,6 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
 vi.mock("../../../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: () => undefined,
   // Durable events: the owed fact is not under test here.
   oweEvent: async () => ({
     id: "owed-1",

@@ -38,6 +38,12 @@ export interface DecisionAskSlotLite<A = Ask> {
  * credential-named param whose value is set on the run, and a yes/no there
  * would write a boolean into that param.
  *
+ * A slot of kind `ask` with no ask is exempt too: it is a FREE-TEXT question
+ * (`synap_ask_person` always files an ask; a posted question may not), and
+ * Yes / No does not answer "which region?". Held here, so a door that later
+ * stamps `decision` on it (a re-ask by label, a corrected relay) cannot turn
+ * it into one.
+ *
  * `null` when the slot is not such a slot (or already carries an ask).
  */
 export function deriveDecisionAsk(
@@ -45,7 +51,7 @@ export function deriveDecisionAsk(
 ): Ask | null {
   if (slot.ask) return null;
   if (slot.owner !== "human" || slot.blockedReason !== "decision") return null;
-  if (slot.kind === PARAM_SLOT_KIND) return null;
+  if (slot.kind === PARAM_SLOT_KIND || slot.kind === "ask") return null;
   return { mode: "confirm" };
 }
 

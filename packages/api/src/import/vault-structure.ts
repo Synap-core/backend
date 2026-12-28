@@ -74,7 +74,10 @@ import {
   type VaultViewProposal,
 } from "@synap-core/types/imports";
 import type { CorpusFolderEntry, CorpusMap } from "./corpus-map.js";
-import { IMPORT_SOURCE_PROPERTY } from "./import-stable-identity.js";
+import {
+  IMPORT_SOURCE_PROPERTY,
+  REFERENCE_LINK_RANK,
+} from "./import-stable-identity.js";
 import { DRAWN_FROM_NOTE_RELATION } from "./extracted-records.js";
 
 /** A folder needs this many notes to become a proposed project. */
@@ -459,11 +462,14 @@ export function planVaultStructure(
       members.push(n.ref);
       claimed.add(n.ref);
       if (!hubSameTitle || hub === n.ref) continue;
+      // The hub's own link to the note already says it, the other way round.
       const held = ops.some(
         (o) =>
           o.op === "create_relation" &&
-          o.sourceRef === n.ref &&
-          o.targetRef === hub
+          ((o.sourceRef === n.ref && o.targetRef === hub) ||
+            (REFERENCE_LINK_RANK.has(o.type) &&
+              o.sourceRef === hub &&
+              o.targetRef === n.ref))
       );
       if (!held)
         hubLinks.push({

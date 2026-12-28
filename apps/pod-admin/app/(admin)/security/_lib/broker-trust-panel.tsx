@@ -207,14 +207,12 @@ function Shell({
       <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-foreground/55" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[12.5px] font-medium text-foreground">
-            {title}
-          </span>
+          <span className="type-meta font-medium text-foreground">{title}</span>
           {status.kind !== "healthy" && (
             <StatusPill kind={status.kind} label={status.label} />
           )}
         </div>
-        <p className="text-[11.5px] text-foreground/65">{body}</p>
+        <p className="type-meta text-foreground/65">{body}</p>
       </div>
       <div className="flex items-center gap-1.5">
         {action}

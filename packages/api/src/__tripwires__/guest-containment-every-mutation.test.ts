@@ -43,6 +43,7 @@ import { AccessContext } from "../access/context.js";
 import {
   GUEST_MUTATION_ALLOWLIST,
   GUEST_REFUSED_MESSAGE,
+  NO_SEAT_REFUSED_MESSAGE,
 } from "../access/guest-containment.js";
 
 const GUEST = "0b9d6f3e-1c2a-4e5f-8a7b-9c0d1e2f3a4b";
@@ -145,6 +146,26 @@ describe("tripwire: guest containment covers every tRPC mutation", () => {
       if (got !== "GUEST_REFUSED") escaped.push(`${path} → ${got}`);
     }
     expect(escaped).toEqual([]);
+  });
+
+  it("every non-allowlisted mutation refuses a person with NO SEAT too", async () => {
+    audienceSpy.mockResolvedValue("unknown");
+    try {
+      const outsider = coreRouter.createCaller(
+        (await servedContextFor(GUEST)) as never
+      ) as unknown as Record<string, unknown>;
+      const escaped: string[] = [];
+      for (const path of mutations) {
+        const got = await outcome(path, outsider);
+        const refused =
+          got === `FORBIDDEN: ${NO_SEAT_REFUSED_MESSAGE.slice(0, 80)}`;
+        if (refused === GUEST_MUTATION_ALLOWLIST.includes(path))
+          escaped.push(`${path} → ${got}`);
+      }
+      expect(escaped).toEqual([]);
+    } finally {
+      audienceSpy.mockResolvedValue("guest");
+    }
   });
 
   it("every allowlist entry is a registered mutation that the guard lets through", async () => {

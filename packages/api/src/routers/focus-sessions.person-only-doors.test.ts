@@ -47,7 +47,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(),
   // The durable event door (plan E2): faked, nothing is owed or delivered here.
   oweEvent: vi.fn(async () => ({
     id: "owed-1",
@@ -55,7 +54,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
     duplicate: false,
   })),
   dispatchOwed: vi.fn(async () => 0),
-  oweAndDispatch: vi.fn(async () => null),
 }));
 vi.mock("../services/focus-sessions/evaluations/evaluate.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),

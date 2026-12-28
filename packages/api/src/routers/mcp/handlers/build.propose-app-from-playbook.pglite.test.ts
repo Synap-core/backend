@@ -103,7 +103,6 @@ vi.mock("../../../services/agent-identity-service.js", async (orig) => ({
 }));
 vi.mock("@synap/events", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../../utils/audit-log.js", async (orig) => ({

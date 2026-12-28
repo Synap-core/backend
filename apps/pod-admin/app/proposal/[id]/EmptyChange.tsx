@@ -6,8 +6,10 @@
  * change view, so the person approved blind). In place of the change and
  * the bar: one sentence, the fields it changes by name (the pod's own
  * `review.changes` labels), and one door to the request's own page, where
- * it is read whole. Never the verbs over nothing, on the object or on the
- * request's own page (`onItsPage`: no door back to the page it is on).
+ * it is read whole. Never Approve over nothing, on the object or on the
+ * request's own page (`onItsPage`: no door back to the page it is on). That
+ * page offers Reject alone beside it (`DecisionBar`'s `rejectOnly`): turning
+ * down what nobody can read is safe, and nothing waits with no way out.
  */
 
 import Link from "next/link";

@@ -58,6 +58,7 @@ import {
 import { tokenize } from "../services/retrieval/understand-query.js";
 import { openLink } from "./deep-links.js";
 import { IMPORT_SOURCE_DOCUMENT_PROPERTY } from "../import/import-stable-identity.js";
+import { leaveUnreadableRequestsUnnamed } from "../services/proposals/record-gate.js";
 
 /** The create-graph proposal types whose operations[] we can scan in v1. */
 const CAPTURE_GRAPH_PROPOSAL_TYPES = IMPORT_GRAPH_PROPOSAL_TYPES;
@@ -283,7 +284,10 @@ export async function findPendingTextMatches(
     // Newest first: a fixed scan window over the owner-floored pending queue,
     // then rank the window by relevance and cap the returned block below.
     .orderBy(desc(proposals.createdAt))
-    .limit(50);
+    .limit(50)
+    .then((found) =>
+      leaveUnreadableRequestsUnnamed(found, { userId: params.userId })
+    );
 
   const matches: PendingTextMatch[] = [];
   for (const row of rows) {

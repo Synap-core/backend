@@ -77,10 +77,6 @@ vi.mock("../skills/skill-write-authority.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   assertMayChangeSkill: async () => undefined,
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => {},
-}));
 vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   lookupCatalogEntry: async (_kind: string, slug: string) =>

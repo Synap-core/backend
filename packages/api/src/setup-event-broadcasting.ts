@@ -19,8 +19,9 @@ import { createLogger } from "@synap-core/core";
 import { emitDomainEventToRealtime } from "./utils/domain-event-bridge.js";
 import { syncRealtimeHook } from "./utils/sync-realtime-hook.js";
 import { statusRealtimeHook } from "./services/status/status-realtime.js";
-import { registerFacetAttachEmitter } from "./routers/entities/helpers.js";
+import { registerRoleAttachFacts } from "./routers/entities/helpers.js";
 import { registerChannelSearchIndex } from "./utils/channel-search-index-hook.js";
+import { noteHandoff } from "./services/proposals/materialize-handoff.js";
 import { publishEventToStream } from "./utils/event-stream-relay.js";
 
 const logger = createLogger({ module: "event-broadcasting" });
@@ -49,10 +50,10 @@ export function setupEventBroadcasting(
     return;
   }
 
-  // The facet door's attach announcement (R1): every NEW role attach, from
-  // any path, fans out as `entity_facet.attach` once. Process-global, like
-  // the hooks below — this process also runs every pg-boss worker.
-  registerFacetAttachEmitter();
+  // The role fact door (R1): every NEW role attach, from any path, owes
+  // `entity_facet.attach` once. Process-global, like the hooks below: this
+  // process also runs every pg-boss worker.
+  registerRoleAttachFacts();
 
   // Hook 1: SSE broadcast — stream all events to connected clients
   const broadcastHook: EventHook =
@@ -80,17 +81,21 @@ export function setupEventBroadcasting(
 
         const [subjectType, action] = parts;
 
-        await getBoss().send("materialize", {
-          eventId: event.id,
-          eventType: event.eventType,
-          subjectType,
-          action,
-          subjectId: event.subjectId,
-          userId: event.userId,
-          workspaceId: event.data?.workspaceId,
-          correlationId: event.correlationId,
-          data: event.data,
-        });
+        // Called at once, so the approval that wrote this event finds it.
+        const job = (async () =>
+          getBoss().send("materialize", {
+            eventId: event.id,
+            eventType: event.eventType,
+            subjectType,
+            action,
+            subjectId: event.subjectId,
+            userId: event.userId,
+            workspaceId: event.data?.workspaceId,
+            correlationId: event.correlationId,
+            data: event.data,
+          }))();
+        if (event.data?.sourceProposalId) noteHandoff(event.id, job);
+        await job;
 
         logger.debug(
           { eventType: event.eventType, subjectId: event.subjectId },

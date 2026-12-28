@@ -1,7 +1,7 @@
 /**
- * The api-side runner of the dev-loop job (`@synap/jobs` `dev-loop-worker.ts`,
- * slot filled at boot by apps/api): one recorded fact the pod acts on → the
- * consumer that moves the work it is about.
+ * What the pod does with an outside fact it acts on: the fact → the consumer
+ * that moves the work it is about. Called by the `follow_outside_fact` effect
+ * (`observations/record-observation.ts`), in the rule's own job.
  *
  * Today: `dev.pr_merged` → the PR outcome is completed, `dev.pr_closed` → it
  * is withdrawn (`merge-sweeper.ts`). Every other dev-loop type fires
@@ -15,13 +15,12 @@
  * (`isPodRecordedFact`), and outside the posting key's grant: the pod grades
  * its own record, and that key may do nothing but post.
  *
- * TRUST (connected sources, slice 2): a fact whose trust is `asserted` (a
- * shared secret and nothing else) does not sweep: it files a proposal for the
- * person (`propose-asserted-pr.ts`). Keyed and system facts act as above.
+ * TRUST: the rules engine picks which of the two functions here runs. A fact
+ * from a source with only a shared secret (`asserted`) is never swept: it asks
+ * the person (`askAboutUnverifiedFact`). Keyed and system facts act.
  *
  * GRANT (founder F1): the sweep runs inside the grant of the key that posted
- * the fact, carried in the job (`DevLoopObservationJobData.grant`, as a
- * deferred write carries its grant). The request that recorded the fact is
+ * the fact, recorded on its outbox row. The request that recorded the fact is
  * gone by the time the job runs, so without it `checkPermissionOrPropose`
  * would see "no grant" (a legacy key) and a key allowed only `event.create`
  * could complete any outcome it names a PR of.
@@ -53,16 +52,36 @@ import {
   runWithGrant,
   type KeyGrant,
 } from "@synap/database";
-import type { DevLoopObservationJobData } from "@synap/jobs/workers/dev-loop-worker.js";
 import {
   sweepClosedPullRequest,
   sweepMergedPullRequest,
   type MergeSweepOutcome,
 } from "./merge-sweeper.js";
-import { actsOnTrust } from "../observations/accept-unverified-fact.js";
 import { proposeAssertedFact } from "./propose-asserted-pr.js";
 import { postSweepNotices } from "./sweep-notice.js";
 import { recheckFactsOf } from "./recheck-criteria.js";
+
+/** A recorded outside fact, as what follows it reads it. */
+export interface FollowedFact {
+  /** Its type (`dev.pr_merged`). */
+  eventType: string;
+  /** Its data, the pod's own stamps included. */
+  data: Record<string, unknown>;
+  /** The person whose key posted it: every session door's owner floor. */
+  userId: string;
+  /** The agent that posted it, when one did: the governed actor. */
+  producerAgentUserId: string | null;
+  /** Its event row. */
+  eventId: string;
+  /** The grant that bounded the posting key; null for a key with none. */
+  grant: { scopes: unknown[]; clientId: string | null } | null;
+  /** The fact's key, when it has one: the question's idempotency key. */
+  factKey?: string | null;
+  /** What recording the same fact again as a verified one needs. */
+  subjectType?: string | null;
+  workspaceId?: string | null;
+  occurredAt?: string | null;
+}
 
 export type DevLoopRunResult =
   | { status: "swept"; outcomes: MergeSweepOutcome[] }
@@ -83,76 +102,93 @@ const SWEEPS = {
   },
 } as const;
 
+const sweepOf = (type: string) =>
+  Object.hasOwn(SWEEPS, type) ? SWEEPS[type as keyof typeof SWEEPS] : null;
+
+/** Act on a fact the pod trusts. The engine never hands an unverified one here. */
 export async function runDevLoopObservation(
-  job: DevLoopObservationJobData
+  fact: FollowedFact
 ): Promise<DevLoopRunResult> {
-  const entry = SWEEPS[job.eventType as keyof typeof SWEEPS];
-  // A fact the pod does not act on (`asserted`: a shared secret and nothing
-  // else): it files ONE proposal for the person when a reaction WOULD have
-  // acted on it, and sweeps nothing (`propose-asserted-pr.ts`). Read from the
-  // job's stamp (the pod's own reading of how the fact arrived), never from
-  // the payload; a job with no stamp (sent before it existed) is `keyed`.
-  const unverified = !actsOnTrust(job.trust);
-  const podRecorded = isPodRecordedFact(job.data as Record<string, unknown>);
+  const entry = sweepOf(fact.eventType);
+  const podRecorded = isPodRecordedFact(fact.data);
   if (podRecorded) {
-    const sessionIds = await recheckFactsOf(job);
+    const sessionIds = await recheckFactsOf(fact);
     if (sessionIds) return { status: "rechecked", sessionIds };
   }
-  if (!entry && !unverified)
-    return { status: "ignored", eventType: job.eventType };
-  const parsed = entry ? pullRequestEventSchema.safeParse(job.data) : null;
-  if (parsed && !parsed.success) {
+  if (!entry) return { status: "ignored", eventType: fact.eventType };
+  const parsed = pullRequestEventSchema.safeParse(fact.data);
+  if (!parsed.success) {
     return {
       status: "invalid",
       error: parsed.error.issues.map((i) => i.message).join("; "),
     };
   }
-  const event = parsed?.success ? parsed.data : null;
-  const outcomes = unverified
-    ? await proposeAssertedFact({
-        kind: entry?.kind ?? null,
-        userId: job.userId,
-        producerAgentUserId: job.producerAgentUserId,
+  const event = parsed.data;
+  const outcomes = await runWithGrant(
+    fact.grant as unknown as KeyGrant | null,
+    () =>
+      entry.sweep({
+        userId: fact.userId,
+        producerAgentUserId: fact.producerAgentUserId,
         event,
-        fact: {
-          type: job.eventType,
-          data: job.data,
-          eventId: job.eventId,
-          factKey: job.factKey ?? null,
-          subjectType: job.subjectType ?? null,
-          workspaceId: job.workspaceId ?? null,
-          occurredAt: job.occurredAt ?? null,
-        },
       })
-    : await runWithGrant(
-        job.grant as unknown as KeyGrant | null | undefined,
-        () =>
-          entry!.sweep({
-            userId: job.userId,
-            producerAgentUserId: job.producerAgentUserId,
-            event: event!,
-          })
-      );
+  );
   // Outside the grant: the pod reports what it did; the key writes nothing.
-  if (entry && event) {
-    await postSweepNotices({
-      kind: entry.kind,
-      event,
-      eventId: job.eventId,
-      outcomes,
-      ...(unverified ? { unverified: true as const } : {}),
-    });
-  }
+  await postSweepNotices({
+    kind: entry.kind,
+    event,
+    eventId: fact.eventId,
+    outcomes,
+  });
   const failed = outcomes.filter((o) => o.result === "failed");
   if (failed.length > 0) {
     throw new Error(
-      `dev-loop sweep of ${job.eventType} (event ${job.eventId}) failed for ${failed
+      `dev-loop sweep of ${fact.eventType} (event ${fact.eventId}) failed for ${failed
         .map((o) => `${o.sessionId}/${o.slotKey}: ${o.reason ?? "unknown"}`)
         .join("; ")}`
     );
   }
   if (podRecorded) {
-    await recheckFactsOf(job, [...new Set(outcomes.map((o) => o.sessionId))]);
+    await recheckFactsOf(fact, [...new Set(outcomes.map((o) => o.sessionId))]);
   }
   return { status: "swept", outcomes };
+}
+
+/**
+ * A fact from a source the pod does not trust: ONE proposal for the person when
+ * something WOULD have acted on it, and nothing moves (`propose-asserted-pr.ts`).
+ */
+export async function askAboutUnverifiedFact(fact: FollowedFact): Promise<{
+  outcomes: MergeSweepOutcome[];
+  proposal: { id: string; created: boolean } | null;
+}> {
+  const entry = sweepOf(fact.eventType);
+  const parsed = entry ? pullRequestEventSchema.safeParse(fact.data) : null;
+  if (parsed && !parsed.success) return { outcomes: [], proposal: null };
+  const event = parsed?.data ?? null;
+  const asked = await proposeAssertedFact({
+    kind: entry?.kind ?? null,
+    userId: fact.userId,
+    producerAgentUserId: fact.producerAgentUserId,
+    event,
+    fact: {
+      type: fact.eventType,
+      data: fact.data,
+      eventId: fact.eventId,
+      factKey: fact.factKey ?? null,
+      subjectType: fact.subjectType ?? null,
+      workspaceId: fact.workspaceId ?? null,
+      occurredAt: fact.occurredAt ?? null,
+    },
+  });
+  if (entry && event) {
+    await postSweepNotices({
+      kind: entry.kind,
+      event,
+      eventId: fact.eventId,
+      outcomes: asked.outcomes,
+      unverified: true,
+    });
+  }
+  return asked;
 }

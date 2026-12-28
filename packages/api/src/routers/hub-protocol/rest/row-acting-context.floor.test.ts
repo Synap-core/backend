@@ -246,6 +246,14 @@ const DOORS: Door[] = [
   },
 ];
 
+/** What was used, the session's room, an output, how the run ended. */
+const ASKS_FOR_A_PART = new Set([
+  "createLinks",
+  "channel",
+  "outputs",
+  "runLookup",
+]);
+
 /**
  * Serve ONE row from every table a door loads. A run's owner is its session's
  * owner, so the run row points at a session row carrying `owner`.
@@ -357,7 +365,16 @@ describe("load-then-authorize hub doors floor a pod-personal row on its owner", 
       it("a workspace row the caller is a member of → reached (membership, unchanged)", async () => {
         // The row is owned by someone else: membership, not ownership, decides.
         restore = serveRow(THEM, MEMBER_WS);
-        await send(door);
+        const res = await send(door);
+        // These follow who takes part in the session (`mayWriteInSession`,
+        // whose own reads the run lookup's probe sees).
+        if (ASKS_FOR_A_PART.has(door.step)) {
+          expect(res.status).toBe(404);
+          expect(await res.json()).toEqual({ error: door.notFound });
+          if (door.step !== "runLookup")
+            expect(h.reached).not.toContain(door.step);
+          return;
+        }
         expect(h.reached).toContain(door.step);
       });
 

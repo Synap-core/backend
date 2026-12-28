@@ -26,6 +26,10 @@ vi.mock(
     stageCaptureSources: h.stage,
   })
 );
+vi.mock("../../../utils/workspace-membership.js", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  listMemberWorkspaces: async () => [{ id: "ws-mine", name: "Mine" }],
+}));
 vi.mock("../../../services/tracks/goal-placement.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   readGoalPlacements: async () => new Map(),
@@ -62,13 +66,15 @@ const goal = (id: string, name: string) => ({
 
 async function call(
   tool: "synap_start_track" | "synap_list_tracks",
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  ctx: Record<string, unknown> = {}
 ) {
   const res = await trackHandlers[tool]!({
     toolName: tool,
     args: { projectId: PROJECT, ...args },
     userId: "u",
     apiKeyScopes: ["mcp.read", "mcp.write"],
+    ...ctx,
   } as unknown as McpToolContext);
   return JSON.parse((res.content[0] as { text: string }).text) as Record<
     string,
@@ -235,6 +241,41 @@ describe("synap_start_track with newProject", () => {
       status: "proposed",
       sourceErrors: ["source text: down"],
     });
+  });
+
+  it("checks the space like capture does: a space the caller is not in gets nothing staged or filed", async () => {
+    h.submit.mockClear();
+    h.stage.mockClear();
+    const out = await call(
+      "synap_start_track",
+      {
+        projectId: undefined,
+        newProject: { name: "Dog walking" },
+        name: "First 3",
+        reasoning: "Some words.",
+      },
+      { requestedWorkspaceId: "ws-other", workspaceAccessible: false }
+    );
+    expect(out.error).toMatch(/no access to workspace ws-other/);
+    expect(out.availableWorkspaces).toEqual([{ id: "ws-mine", name: "Mine" }]);
+    expect(h.stage).not.toHaveBeenCalled();
+    expect(h.submit).not.toHaveBeenCalled();
+    // A space the caller is in goes on as before.
+    h.submit.mockResolvedValue({
+      proposalId: "p9",
+      writeReceipt: { state: "pending" },
+    });
+    expect(
+      await call(
+        "synap_start_track",
+        {
+          projectId: undefined,
+          newProject: { name: "Dog walking" },
+          name: "X",
+        },
+        { requestedWorkspaceId: "ws-mine", workspaceAccessible: true }
+      )
+    ).toMatchObject({ status: "proposed" });
   });
 
   it("a malformed field is refused to its author, and nothing is filed", async () => {

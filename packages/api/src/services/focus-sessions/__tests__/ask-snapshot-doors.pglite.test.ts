@@ -61,13 +61,14 @@ vi.mock("@synap/events", async (importOriginal) => {
       },
       { failType: () => h.failOwe }
     ),
-    emitSideEffects: async (p: Record<string, unknown>) => {
-      h.effects.push(p);
-    },
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async (_u: string, type: string, data: Record<string, unknown>) => {
+  logRequested: async (
+    _u: string,
+    type: string,
+    data: Record<string, unknown>
+  ) => {
     h.events.push({ type, data });
     return "evt";
   },

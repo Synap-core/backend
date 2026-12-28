@@ -22,6 +22,13 @@
  *    edited since the approval, asked for by an agent, fired by an agent's
  *    event): the AGENT's ladder, exactly as before 0466.
  *
+ * ONE EXCEPTION to "a person's own automation: the owner, as today" (founder,
+ * 27 Dec 2026, session dacc0961): an automation stamped
+ * `metadata.governance.forceProposeWrites: true` (`automationAsksFirst`) asks
+ * first even for its owner. The stamp changes no principal here; the two doors
+ * that judge a run's writes read it (`decideAutomationWrite`, the capability
+ * gate's owner bypass). Absent or false: exactly as before.
+ *
  * Every reader of an automation's agent for governance goes through here
  * (tripwire `automation-principal-one-door`), so a run cannot be judged two
  * ways. A failed read throws: it never folds into "the owner".
@@ -212,4 +219,17 @@ export async function resolveAutomationPrincipal(
     producerAgentUserId: producer,
     basis: "owner-approved",
   };
+}
+
+/**
+ * The ONE reader of the stamp that makes an automation's writes ask first even
+ * for its owner (founder, 27 Dec 2026, session dacc0961): the same key the
+ * playbook run stamps onto its session (`metadata.governance.forceProposeWrites`).
+ * Only a real `true` counts. Read by `decideAutomationWrite` (entity writes) and
+ * handed to the capability gate through the run (`automationRun.asksFirst`).
+ */
+export function automationAsksFirst(metadata: unknown): boolean {
+  const governance = (metadata as { governance?: unknown } | null | undefined)
+    ?.governance as { forceProposeWrites?: unknown } | null | undefined;
+  return governance?.forceProposeWrites === true;
 }

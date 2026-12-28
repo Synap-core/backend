@@ -30,6 +30,7 @@ import { openT } from "../../open/copy";
 import { kindIcon, kindLabel } from "./kind-icon";
 import { MediaView } from "../media/media-view";
 import { objectPage } from "./content/markdown-model";
+import { omittedTypesOf, useFirstMembers } from "./members-model";
 import { HtmlPagePreview } from "./content/html-preview";
 import { DocumentContentSection } from "./content/content-block";
 import { useDocumentContent } from "./content/use-document-content";
@@ -46,7 +47,7 @@ const MEDIA_READS = 4;
 const THUMB = "h-40 w-full max-w-[16rem]";
 
 const DOOR =
-  "inline-flex min-w-0 items-center gap-1.5 rounded-sm text-[13px] [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "inline-flex min-w-0 items-center gap-1.5 rounded-sm type-caption [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 type Preview =
   | { state: "pending" }
@@ -100,12 +101,12 @@ function Door({
           {name}
         </ObjectPageLink>
       ) : (
-        <span className="text-[13px] text-foreground/60 [overflow-wrap:anywhere]">
+        <span className="type-caption text-foreground/60 [overflow-wrap:anywhere]">
           {name}
         </span>
       )}
       {showKind && !hidden && (
-        <span className="shrink-0 text-[12px] text-foreground/50">
+        <span className="shrink-0 type-meta text-foreground/50">
           {kindLabel(item.kind)}
         </span>
       )}
@@ -136,7 +137,7 @@ function Group({
   const rows = items.filter((i) => !isFigure(i));
   return (
     <div data-group={group.key}>
-      <h4 className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-foreground/65">
+      <h4 className="mb-1.5 flex items-center gap-1.5 type-meta font-medium text-foreground/65">
         {group.reversed && (
           <ArrowLeft
             role="img"
@@ -281,13 +282,34 @@ export function ConnectedObjects({
     staleTime: 5 * 60_000,
   });
 
+  // What the record holds INSIDE it (its members, in order) is drawn by its
+  // own section: its link types leave this list, for the edges that start
+  // here. Asked with the section's own first page (one request).
+  const members = useFirstMembers(entityId);
+  const omitted = omittedTypesOf(members);
+  const membersPending = members.isLoading;
+
   const read = connectionsState(graph);
   // The vocabulary is for the WORDS of each group: wait for it (no slug
   // flash); if it fails every tie still shows, named plainly.
   const typesPending = types.data === undefined && !types.isError;
-  const neighbors = (
+  const allNeighbors = (
     graph.data as { neighbors?: readonly WireGraphNeighbor[] } | undefined
   )?.neighbors;
+  const neighbors = useMemo(
+    () =>
+      omitted && omitted.length > 0
+        ? allNeighbors?.filter(
+            (n) =>
+              !(
+                n.direction === "outgoing" &&
+                n.edgeType != null &&
+                omitted.includes(n.edgeType)
+              )
+          )
+        : allNeighbors,
+    [allNeighbors, omitted]
+  );
   const typeRows = types.data?.types as readonly WireRelationType[] | undefined;
   const grouped = useMemo(
     () =>
@@ -315,7 +337,10 @@ export function ConnectedObjects({
       : [];
   })[0];
 
-  if (read.state === "loading" || (read.state === "ready" && typesPending)) {
+  if (
+    read.state === "loading" ||
+    (read.state === "ready" && (typesPending || membersPending))
+  ) {
     return (
       <SectionCard variant="flat" title={t("connected.title")}>
         <div
@@ -350,7 +375,7 @@ export function ConnectedObjects({
     if (suggestions.length === 0) return null;
     return (
       <SectionCard variant="flat" title={t("connected.title")}>
-        <div className="flex flex-wrap items-center gap-1.5 text-[13px] text-foreground/65">
+        <div className="flex flex-wrap items-center gap-1.5 type-caption text-foreground/65">
           <span>{t("connected.empty")}</span>
           {suggestions.map((s) => (
             <Chip

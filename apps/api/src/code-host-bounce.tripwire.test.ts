@@ -66,6 +66,40 @@ describe("GET /admin/code-host (pod host)", () => {
     );
   });
 
+  it("forwards the CP's result (connected) onto the console URL", async () => {
+    const res = await app().request("/admin/code-host?codeHost=connected");
+    expect(res.headers.get("location")).toBe(
+      "https://console.example.org/sources?codeHost=connected"
+    );
+  });
+
+  it("forwards a refusal with its code, next to the returnTo query", async () => {
+    const res = await app().request(
+      "/admin/code-host?codeHost=error&codeHostError=INSTALL_NOT_VERIFIED&returnTo=" +
+        encodeURIComponent("/marketplace/capability/github?tab=connect")
+    );
+    expect(res.headers.get("location")).toBe(
+      "https://console.example.org/marketplace/capability/github?tab=connect&codeHost=error&codeHostError=INSTALL_NOT_VERIFIED"
+    );
+  });
+
+  it.each([
+    "codeHost=weird",
+    "codeHost=error&codeHostError=lower_case",
+    "codeHost=error&codeHostError=" + "A".repeat(65),
+    "codeHost=error&codeHostError=A%20B",
+    "codeHostError=ORPHAN",
+  ])("refuses to forward %s", async (q) => {
+    const res = await app().request("/admin/code-host?" + q);
+    const loc = res.headers.get("location") ?? "";
+    expect(loc).not.toContain("codeHost=weird");
+    expect(loc).not.toContain("lower_case");
+    expect(loc).not.toContain("ORPHAN");
+    expect(loc).not.toMatch(/codeHostError=A{65}/);
+    expect(loc).not.toContain("A+B");
+    expect(loc).not.toContain("A%20B");
+  });
+
   it("returns to the page the connect was started from", async () => {
     const res = await app().request(
       "/admin/code-host?returnTo=" +

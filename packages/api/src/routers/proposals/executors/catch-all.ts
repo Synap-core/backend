@@ -20,7 +20,9 @@ import {
   isWorkLinkType,
   normaliseDependencyRelation,
 } from "@synap-core/types/connections";
+import { handoffOf } from "../../../services/proposals/materialize-handoff.js";
 import {
+  attachFailureMeta,
   registerProposalExecutor,
   type ProposalEffect,
   type ProposalExecutor,
@@ -558,6 +560,23 @@ export function registerCatchAllExecutor(): void {
               `Approval for '${doorKey}' could not record its .validated event, ` +
               `so no write was handed off. Nothing was applied.`,
           });
+        }
+
+        // Queued before the request reads approved: a job nobody could queue is
+        // a write nobody will make.
+        try {
+          await handoffOf(validatedEvent.id);
+        } catch (err) {
+          // A yes that is only noted needs no worker.
+          if (acknowledgedNoopReason === undefined)
+            throw attachFailureMeta(
+              new TRPCError({
+                code: "INTERNAL_SERVER_ERROR",
+                message: `Approval for '${doorKey}' could not be handed to the worker that makes the change. Nothing was applied.`,
+                cause: err,
+              }),
+              { errorClass: "transient" }
+            );
         }
 
         effect =

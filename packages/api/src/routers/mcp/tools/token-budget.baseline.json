@@ -89,7 +89,7 @@
     "synap_organize_library": {"chars": 2006},
     "synap_orient": {"chars": 3355, "entry": 3355},
     "synap_pause_worker": {"chars": 1341},
-    "synap_place_on_board": {"chars": 3740},
+    "synap_place_on_board": {"chars": 4003},
     "synap_post_message": {"chars": 7268, "entry": 7268},
     "synap_project_use_workspace": {"chars": 1348},
     "synap_promote_cell_to_renderer": {"chars": 2349},

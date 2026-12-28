@@ -23,6 +23,10 @@ import {
   type PackageUpdatePlan,
   type PackageUpdateSummary,
 } from "./contract";
+import {
+  packageHasUpdate,
+  type SetupAccount,
+} from "@synap-core/types/package-updates";
 
 // ─── The Updates list ────────────────────────────────────────────────────────
 
@@ -620,6 +624,58 @@ export function hasNews(
     stateCounts(plan.counts).length > 0
   );
 }
+
+/** Nothing new: it has all of this version but what waits for a key or an account. */
+export const onlyWaitsForSetup = (
+  plan: Pick<
+    PackageUpdatePlan,
+    "waitsForSetup" | "unfinished" | "installedVersion" | "latestVersion"
+  >
+): boolean =>
+  !!plan.waitsForSetup &&
+  !plan.unfinished &&
+  !packageHasUpdate(plan.installedVersion, plan.latestVersion);
+
+/**
+ * What it still waits for. `missing`: the pod looked, and it is not there; the
+ * first is the next move, on its add-on's own page. `unchecked`: the pod could
+ * not look, so it is not called missing. `others`: named, with no page known.
+ */
+export function setupLeft(
+  plan: Pick<PackageUpdatePlan, "setup" | "waitsForSetup">
+): { missing: SetupAccount[]; unchecked: SetupAccount[]; others: string[] } {
+  const setup = plan.setup ?? [];
+  return {
+    missing: setup.filter((a) => a.ready === false),
+    unchecked: setup.filter((a) => a.ready === undefined),
+    others: (plan.waitsForSetup ?? []).filter(
+      (need) => !setup.some((a) => a.need === need)
+    ),
+  };
+}
+
+/** It waited, and the pod sees all of it there now: only the update is left. */
+export const setupIsThere = (plan: PackageUpdatePlan): boolean =>
+  onlyWaitsForSetup(plan) &&
+  Object.values(setupLeft(plan)).every((left) => left.length === 0);
+
+/** A space's box is drawn for a change, a box, or boxes that were not read. */
+export const spacesToShow = (plan: Pick<PackageUpdatePlan, "spaces">) =>
+  (plan.spaces ?? []).filter(
+    (s) => s.changes.length > 0 || s.choices?.length !== 0
+  );
+
+/**
+ * It only waits, and updating it now touches nothing else: no record, no
+ * listed change, and no box. What could not be read is not "nothing".
+ */
+export const nothingButSetup = (plan: PackageUpdatePlan): boolean =>
+  onlyWaitsForSetup(plan) &&
+  !plan.dataChanges &&
+  !plan.forAdmin?.length &&
+  !plan.waitingForOthers &&
+  !!plan.spaces &&
+  spacesToShow(plan).length === 0;
 
 /** The rows whose content the update writes over a person's edit. */
 const REPLACED_ROWS = [

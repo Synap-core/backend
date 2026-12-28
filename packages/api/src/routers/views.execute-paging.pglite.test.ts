@@ -51,7 +51,6 @@ vi.mock("../utils/split-brain-service.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => {},
   // Durable events: a door owes its fact in its write; not under test here.
   oweEvent: async () => ({
     id: "owed-1",
@@ -61,13 +60,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   }),
   dispatchOwed: async () => 1,
 }));
-vi.mock("../lib/event-helpers.js", () => ({
-  ViewEvents: new Proxy(
-    {},
-    { get: (_t, k) => (k === "then" ? undefined : async () => undefined) }
-  ),
-}));
-
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { viewsRouter } from "./views.js";
