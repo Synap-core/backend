@@ -32,6 +32,85 @@ export const en = {
     "Synap Cloud sign-in is turned off on this pod by its admin. Use {passkey, select, yes {a passkey or a password} other {a password}} instead.",
   "cloud.off.sign_in_unavailable":
     "Synap Cloud sign-in isn’t working on this pod right now. Use {passkey, select, yes {a passkey or a password} other {a password}} instead.",
+  // The invite, before it is accepted (`invite-outcome.ts`).
+  "invite.something": "something",
+  "invite.quoted": "“{title}”",
+  "invite.open.title": "Open {title}",
+  "invite.open.untitled": "Open what was shared with you",
+  "invite.join.title": "Join {name}",
+  "invite.join.thisPod": "Join this pod",
+  "invite.open.line":
+    "{inviter} shared {what} with you. You can read it; you can’t change it.",
+  "invite.join.spaceLine":
+    "{inviter} invited you to the {obj} {name} as {role}.",
+  "invite.join.podLine": "{inviter} invited you to this pod as {role}.",
+  "invite.spaces.some": "You get into: {names}.",
+  "invite.spaces.none":
+    "You join the pod first; its people then invite you to their spaces.",
+  "invite.joined.read": "You can now read {what}",
+  "invite.joined.space": "You joined {name} on {where}",
+  "invite.joined.pod": "You joined {where}",
+  "invite.accept.open": "Accept and open",
+  "invite.accept.join": "Accept and join",
+  "invite.expires": "Expires {when} · {date}",
+  "invite.expired": "Expired {when} · {date}",
+  "invite.underAMinute": "in under a minute",
+  // What failed, in words (`invite-outcome.ts`, `join-ways.ts`).
+  "refusal.generic":
+    "We could not accept the invitation just now. Try again in a moment.",
+  "refusal.unreachable":
+    "We could not reach this pod. Check your connection and try again.",
+  "refusal.createFailed":
+    "We could not create your account just now. Try again in a moment.",
+  "refusal.signInUnreachable":
+    "We could not reach this pod’s sign-in. Check your connection and try again.",
+  "refusal.signInFailed":
+    "Signing in did not work. Check your password and try again.",
+  "refusal.signInAgain": "Please sign in again.",
+  "join.failed": "Joining did not work. Try again, or choose another way.",
+  "join.passkeyUnavailable":
+    "This pod can’t create a passkey right now. Choose another way.",
+  // The form.
+  "form.howToJoin": "How to join",
+  "form.email": "Email",
+  "form.name": "Your name",
+  "form.namePlaceholder": "Jane Smith",
+  "form.nameWhy": "Your colleagues see this name.",
+  "form.password": "Password",
+  "form.passwordMin": "At least {n} characters.",
+  "form.creating": "Creating account…",
+  "form.signingIn": "Signing in…",
+  "form.joining": "Joining…",
+  "form.signInAndJoin": "Sign in and join",
+  "form.copyDetails": "Copy details",
+  "form.passkeyNoReason":
+    "The passkey prompt ended without a passkey and gave no reason. Browser: {browser}",
+  "form.switchToSignIn": "Already have an account on this pod? Sign in",
+  "form.switchToJoin": "No account here yet? Join instead",
+  "form.accountExists":
+    "This pod already has an account for this email. Sign in with it to join. Forgot the password?",
+  "form.resetIt": "Reset it",
+  "form.cloudUse": "Use the Synap Cloud account for {email}.",
+  "form.cloudLast":
+    "Last step: link your {cloud} account, so this pod shows in it.",
+  "form.cloudLink": "Link {cloud}",
+  "form.podAddressAsk": "If the mobile app asks for this pod’s address:",
+  "form.copy": "Copy",
+  "form.copyAddress": "Copy this pod’s address",
+  // The states that replace the form.
+  "state.loadFailed": "We could not load this invitation",
+  "state.loadFailedHint":
+    "This pod did not answer. Check your connection and try again.",
+  "state.notFound.title": "This invitation is no longer valid",
+  "state.notFound.body":
+    "It was already used or withdrawn. Ask the person who invited you to send a new one.",
+  "state.expired.title": "This invitation has expired",
+  "state.expired.body": "Ask the person who invited you to send a new one.",
+  "wrong.title": "This invitation is for {email}",
+  "wrong.signedInAs": "You are signed in as {email}.",
+  "wrong.signOutTo": "Sign out to join as {email}.",
+  "wrong.signOut": "Sign out and continue",
+  "wrong.signOutFailed": "We could not sign you out. Try again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -56,6 +135,84 @@ export const fr: Catalog<typeof en> = {
     "La connexion Synap Cloud est désactivée sur ce pod par son administrateur. Utilisez à la place {passkey, select, yes {une clé d’accès ou un mot de passe} other {un mot de passe}}.",
   "cloud.off.sign_in_unavailable":
     "La connexion Synap Cloud ne fonctionne pas sur ce pod pour le moment. Utilisez à la place {passkey, select, yes {une clé d’accès ou un mot de passe} other {un mot de passe}}.",
+  "invite.something": "quelque chose",
+  "invite.quoted": "« {title} »",
+  "invite.open.title": "Ouvrir {title}",
+  "invite.open.untitled": "Ouvrir ce qui a été partagé avec vous",
+  "invite.join.title": "Rejoindre {name}",
+  "invite.join.thisPod": "Rejoindre ce pod",
+  "invite.open.line":
+    "{inviter} a partagé {what} avec vous. Vous pouvez le lire, mais pas le modifier.",
+  "invite.join.spaceLine":
+    "{inviter} vous invite dans {objV, select, yes {l’{obj}} other {{objG, select, f {la {obj}} other {le {obj}}}}} {name} avec le rôle {role}.",
+  "invite.join.podLine":
+    "{inviter} vous invite sur ce pod avec le rôle {role}.",
+  "invite.spaces.some": "Vous aurez accès à : {names}.",
+  "invite.spaces.none":
+    "Vous rejoignez d’abord le pod ; ses membres vous inviteront ensuite dans leurs espaces.",
+  "invite.joined.read": "Vous pouvez maintenant lire {what}",
+  "invite.joined.space": "Vous avez rejoint {name} sur {where}",
+  "invite.joined.pod": "Vous avez rejoint {where}",
+  "invite.accept.open": "Accepter et ouvrir",
+  "invite.accept.join": "Accepter et rejoindre",
+  "invite.expires": "Expire {when} · {date}",
+  "invite.expired": "Expirée {when} · {date}",
+  "invite.underAMinute": "dans moins d’une minute",
+  "refusal.generic":
+    "Nous n’avons pas pu accepter l’invitation pour le moment. Réessayez dans un instant.",
+  "refusal.unreachable":
+    "Nous n’avons pas pu joindre ce pod. Vérifiez votre connexion et réessayez.",
+  "refusal.createFailed":
+    "Nous n’avons pas pu créer votre compte pour le moment. Réessayez dans un instant.",
+  "refusal.signInUnreachable":
+    "Nous n’avons pas pu joindre la connexion de ce pod. Vérifiez votre connexion et réessayez.",
+  "refusal.signInFailed":
+    "La connexion n’a pas abouti. Vérifiez votre mot de passe et réessayez.",
+  "refusal.signInAgain": "Veuillez vous reconnecter.",
+  "join.failed":
+    "Vous n’avez pas pu rejoindre. Réessayez, ou choisissez une autre méthode.",
+  "join.passkeyUnavailable":
+    "Ce pod ne peut pas créer de clé d’accès pour le moment. Choisissez une autre méthode.",
+  "form.howToJoin": "Comment rejoindre",
+  "form.email": "Adresse e-mail",
+  "form.name": "Votre nom",
+  "form.namePlaceholder": "Marie Dupont",
+  "form.nameWhy": "Vos collègues verront ce nom.",
+  "form.password": "Mot de passe",
+  "form.passwordMin": "Au moins {n} caractères.",
+  "form.creating": "Création du compte…",
+  "form.signingIn": "Connexion…",
+  "form.joining": "Vous rejoignez…",
+  "form.signInAndJoin": "Se connecter et rejoindre",
+  "form.copyDetails": "Copier les détails",
+  "form.passkeyNoReason":
+    "La fenêtre de la clé d’accès s’est fermée sans clé et sans raison donnée. Navigateur : {browser}",
+  "form.switchToSignIn": "Vous avez déjà un compte sur ce pod ? Connectez-vous",
+  "form.switchToJoin": "Pas encore de compte ici ? Rejoignez plutôt",
+  "form.accountExists":
+    "Ce pod a déjà un compte pour cette adresse. Connectez-vous avec pour rejoindre. Mot de passe oublié ?",
+  "form.resetIt": "Le réinitialiser",
+  "form.cloudUse": "Utilisez le compte Synap Cloud de {email}.",
+  "form.cloudLast":
+    "Dernière étape : liez votre compte {cloud}, pour que ce pod y apparaisse.",
+  "form.cloudLink": "Lier {cloud}",
+  "form.podAddressAsk": "Si l’application mobile demande l’adresse de ce pod :",
+  "form.copy": "Copier",
+  "form.copyAddress": "Copier l’adresse de ce pod",
+  "state.loadFailed": "Nous n’avons pas pu charger cette invitation",
+  "state.loadFailedHint":
+    "Ce pod n’a pas répondu. Vérifiez votre connexion et réessayez.",
+  "state.notFound.title": "Cette invitation n’est plus valable",
+  "state.notFound.body":
+    "Elle a déjà été utilisée ou retirée. Demandez à la personne qui vous a invité de vous en envoyer une nouvelle.",
+  "state.expired.title": "Cette invitation a expiré",
+  "state.expired.body":
+    "Demandez à la personne qui vous a invité de vous en envoyer une nouvelle.",
+  "wrong.title": "Cette invitation est pour {email}",
+  "wrong.signedInAs": "Session ouverte avec {email}.",
+  "wrong.signOutTo": "Déconnectez-vous pour rejoindre avec {email}.",
+  "wrong.signOut": "Se déconnecter et continuer",
+  "wrong.signOutFailed": "Nous n’avons pas pu vous déconnecter. Réessayez.",
 };
 
 /** The invite page's translator, in the ambient catalog locale. */

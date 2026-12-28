@@ -37,18 +37,34 @@ import {
   type TFunction,
 } from "@synap-core/types/i18n";
 import { trpc } from "../trpc";
-import { consoleLocaleOf } from "./locale";
+import { usePathname } from "next/navigation";
+import { consoleLocaleOf, speaksReaderLocale } from "./locale";
 
 const LocaleContext = createContext<Locale>(DEFAULT_LOCALE);
 
-export function ConsoleLocaleProvider({ children }: { children: ReactNode }) {
+export function ConsoleLocaleProvider({
+  children,
+  readerLocale = DEFAULT_LOCALE,
+}: {
+  children: ReactNode;
+  /**
+   * The language of the reader's browser (`Accept-Language`, read by the
+   * server): spoken only on the pages a stranger opens (the invite), where no
+   * saved language exists.
+   */
+  readerLocale?: Locale;
+}) {
+  const pathname = usePathname();
   // A public page (sign-in, invite) has no session: the read fails once and
   // the console stays English, never retried.
   const me = trpc.users.me.useQuery(undefined, {
     staleTime: 300_000,
     retry: false,
   });
-  const locale = consoleLocaleOf(me.data);
+  const locale = consoleLocaleOf(
+    me.data,
+    speaksReaderLocale(pathname) ? readerLocale : DEFAULT_LOCALE
+  );
   // Before the pages below render: they read the ambient locale as they draw.
   setAmbientCatalogLocale(locale);
 

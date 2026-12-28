@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createT, type Catalog } from "@synap-core/types/i18n";
-import { consoleLocaleOf } from "./locale";
+import { consoleLocaleOf, speaksReaderLocale } from "./locale";
 
 describe("consoleLocaleOf", () => {
   it("speaks the person's language from users.me", () => {
@@ -14,6 +14,27 @@ describe("consoleLocaleOf", () => {
     expect(consoleLocaleOf(null)).toBe("en");
     expect(consoleLocaleOf({ locale: null })).toBe("en");
     expect(consoleLocaleOf({ locale: "de" })).toBe("en");
+  });
+});
+
+describe("a stranger's language (the invite page)", () => {
+  it("speaks the reader's browser language when no saved language exists", () => {
+    expect(consoleLocaleOf(undefined, "fr")).toBe("fr");
+    expect(consoleLocaleOf(null, "fr")).toBe("fr");
+    expect(consoleLocaleOf({ locale: null }, "fr")).toBe("fr");
+  });
+
+  it("a saved language always wins over the browser's", () => {
+    expect(consoleLocaleOf({ locale: "en" }, "fr")).toBe("en");
+  });
+
+  it("only the invite is a stranger's page", () => {
+    expect(speaksReaderLocale("/invite/abc123")).toBe(true);
+    expect(speaksReaderLocale("/invite/abc123/")).toBe(true);
+    expect(speaksReaderLocale("/invite")).toBe(false);
+    expect(speaksReaderLocale("/invite/a/b")).toBe(false);
+    expect(speaksReaderLocale("/settings")).toBe(false);
+    expect(speaksReaderLocale(null)).toBe(false);
   });
 });
 
