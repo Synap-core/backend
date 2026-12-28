@@ -1450,6 +1450,7 @@ export async function createFocusSession(
   // A PERMISSION QUESTION WITH NO REQUEST is refused to the agent that wrote it
   // (`bare-permission-ask.ts`). One it names is filed here, and joined below.
   let permissionRequestId: string | undefined;
+  let keepOwnCard: ReadonlySet<string> | undefined;
   if (agentUserId && expectedOutputs.length > 0) {
     const permissionAsk = await barePermissionAskRefusal({
       sessionId: null,
@@ -1462,6 +1463,7 @@ export async function createFocusSession(
       });
     }
     permissionRequestId = permissionAsk.requestId;
+    keepOwnCard = permissionAsk.keepOwnCard;
   }
 
   const perm = await checkPermissionOrPropose({
@@ -1638,6 +1640,7 @@ export async function createFocusSession(
             context: {
               now: new Date(),
               openAccessRequestId: permissionRequestId,
+              keepOwnCard,
             },
           }
         : {}),

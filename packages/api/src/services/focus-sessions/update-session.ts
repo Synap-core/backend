@@ -3672,6 +3672,7 @@ const applySessionUpdate = async (
     }
     if (permissionAsk.requestId) {
       askContext.openAccessRequestId = permissionAsk.requestId;
+      askContext.keepOwnCard = permissionAsk.keepOwnCard;
     }
   }
 

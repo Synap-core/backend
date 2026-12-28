@@ -85,6 +85,7 @@ import {
   runWithBoundingKey,
   runWithGrant,
 } from "@synap/database";
+import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import {
   noteAccessRefusal,
   resetRefusalWindow,
@@ -303,6 +304,29 @@ describe("a hosted agent's turn", () => {
     expect(await rowsOf("access_requests")).toMatchObject([
       { api_key_id: AI_KEY, permissions: ["health.read"] },
     ]);
+  });
+
+  it("an intent the registry does not know asks for nothing", async () => {
+    const r = await call("POST", "/capabilities/execute", turn(), {
+      intent: "junk_intent_zzz",
+    });
+    expect(r.status).toBe(403);
+    expect(r.body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+    expect(await rowsOf("access_requests")).toEqual([]);
+  });
+
+  it("a refused READ check inside the turn files nothing; a write does", async () => {
+    const check = (action: string) =>
+      runWithBoundingKey({ keyId: AI_KEY, permissions: [] }, () =>
+        grantWriteDenial(
+          { subjectType: "document", action },
+          { clientId: "synap-ai", scopes: [scope(["entity.read"])] }
+        )
+      );
+    expect(await check("read")).toBeTruthy();
+    expect(await rowsOf("access_refusals")).toEqual([]);
+    expect(await check("create")).toBeTruthy();
+    expect(await rowsOf("access_refusals")).toHaveLength(1);
   });
 
   it("a dry run of the write gate records nothing", async () => {

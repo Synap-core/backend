@@ -20,6 +20,7 @@
  */
 import type { KeyGrant } from "@synap/database";
 import { INTENT_SLUG_RE } from "@synap/database/schema";
+import { isKnownIntent } from "../../../services/capabilities/intent-registry.js";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   fencedRawVerbPermission,
@@ -61,9 +62,12 @@ const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 /**
  * What a refused run needs: the NAMED verb's permission, or the intent's run.
  * The door's own `capability.run` opens no raw verb for a limited key, so a
- * verb outside the short list has no permission to ask for.
+ * verb outside the short list has no permission to ask for, and neither has an
+ * intent the registry does not know (the route's own rule).
  */
-function runNeed(body: unknown): { verbId: string; permission: string } | null {
+async function runNeed(
+  body: unknown
+): Promise<{ verbId: string; permission: string } | null> {
   if (typeof body !== "object" || body === null) return null;
   const b = body as Record<string, unknown>;
   const verbId = str(b.verbId);
@@ -72,7 +76,7 @@ function runNeed(body: unknown): { verbId: string; permission: string } | null {
     if (permission) return { verbId, permission };
   }
   const intent = str(b.intent);
-  return intent && INTENT_SLUG_RE.test(intent)
+  return intent && INTENT_SLUG_RE.test(intent) && (await isKnownIntent(intent))
     ? { verbId: intent, permission: intentRunPermission(intent) }
     : null;
 }
@@ -92,17 +96,16 @@ export async function keyFenceRefusal(args: {
     (run?.body as { sessionId?: unknown } | null | undefined)?.sessionId
   );
   const named = run?.sessionHeader?.trim() || bodySession;
+  const need = run ? await runNeed(run.body) : null;
   const file = (permissions: readonly string[]) =>
     noteAccessRefusal({
       keyId: args.keyId,
       permissions,
-      door: run
-        ? `${args.method.toUpperCase()} ${args.path} ${runNeed(run.body)?.verbId ?? ""}`.trim()
-        : `${args.method.toUpperCase()} ${args.path}`,
+      door: `${args.method.toUpperCase()} ${args.path} ${need?.verbId ?? ""}`.trim(),
       app: !!args.grant.clientId,
       sessionId: named && isUuid(named) ? named : null,
     });
-  if (run) return runRefusal(args.grant, run, file);
+  if (run) return runRefusal(args.grant, run, need, file);
 
   const refusal = restDoorRefusal(args.method, args.path, args.grant);
   const base: FenceRefusalBody = {
@@ -117,9 +120,9 @@ export async function keyFenceRefusal(args: {
 async function runRefusal(
   grant: KeyGrant,
   run: RefusedRun,
+  need: Awaited<ReturnType<typeof runNeed>>,
   file: (permissions: readonly string[]) => Promise<string | null>
 ): Promise<FenceRefusalBody> {
-  const need = runNeed(run.body);
   const unsupported: FenceRefusalBody = {
     error: GRANT_DOOR_UNSUPPORTED,
     code: fenceRefusalCode(null),

@@ -118,12 +118,17 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
-import { GrantRepository, runWithCallingKey } from "@synap/database";
+import {
+  GrantRepository,
+  runWithCallingKey,
+  runWithHeldWritesApproved,
+} from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { updateFocusSession } from "../update-session.js";
 import { createFocusSession } from "../create-session.js";
 import { fileAsk } from "../file-ask.js";
 import { accessRequestFoldedInto } from "../file-ask-list.js";
+import { checkRoomQuestionSlot } from "../room-question-slot.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -319,5 +324,85 @@ describe("start_session", () => {
       `select expected_outputs from focus_sessions where goal = 'named start'`
     );
     expect(accessRequestFoldedInto(rows[0]!.expected_outputs[0])).toBeTruthy();
+  });
+});
+
+describe("the replay of a start a person approved", () => {
+  it("is not judged again: no key rides it, and the session must be born", async () => {
+    await runWithHeldWritesApproved(randomUUID(), () =>
+      createFocusSession({
+        userId: USER,
+        agentUserId: AGENT,
+        goal: "replayed start",
+        expectedOutputs: [question({ blockerKey: "health.read" })],
+        forceCreate: true,
+      })
+    );
+    const { rows } = await q(
+      `select 1 from focus_sessions where goal = 'replayed start'`
+    );
+    expect(rows).toHaveLength(1);
+  });
+
+  it("CONTROL: with no key and no approval, the refusal offers a decision, not a request", async () => {
+    await expect(
+      createFocusSession({
+        userId: USER,
+        agentUserId: AGENT,
+        goal: "keyless start",
+        expectedOutputs: [question()],
+        forceCreate: true,
+      })
+    ).rejects.toThrow(/blockedReason "decision"/);
+  });
+});
+
+describe("a write that mixes questions", () => {
+  it("a named one is filed beside a deed that keeps its own card", async () => {
+    const id = await session();
+    const deed = question({
+      label: "Grant it on GitHub",
+      ask: { mode: "act", steps: ["Grant it"] },
+    });
+    const result = await runWithCallingKey(KEY, () =>
+      updateFocusSession({
+        sessionId: id,
+        userId: USER,
+        agentUserId: AGENT,
+        expectedOutputs: [question({ blockerKey: "health.read" }), deed],
+      })
+    );
+    expect(result.status).toBe("updated");
+    const [named, own] = await slotsOf(id);
+    expect(accessRequestFoldedInto(named)).toBeTruthy();
+    expect(accessRequestFoldedInto(own)).toBeNull();
+    expect(own!.retiredAt).toBeUndefined();
+  });
+});
+
+describe("a room post", () => {
+  it("is refused BEFORE it is posted, with the reason", async () => {
+    const id = await session([
+      question({
+        key: "gh",
+        ask: { mode: "act", steps: ["Grant it on GitHub"] },
+      }),
+    ]);
+    const channelId = randomUUID();
+    await q(`update focus_sessions set channel_id = $1 where id = $2`, [
+      channelId,
+      id,
+    ]);
+    const check = await runWithCallingKey(KEY, () =>
+      checkRoomQuestionSlot({
+        channelId,
+        slotLabel: LABEL,
+        userId: USER,
+        agentUserId: AGENT,
+        ask: { mode: "confirm", prompt: LABEL },
+      })
+    );
+    expect(check).toMatchObject({ status: "stopped" });
+    expect((check as { reason: string }).reason).toMatch(REFUSED);
   });
 });

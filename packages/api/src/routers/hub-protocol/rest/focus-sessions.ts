@@ -3014,6 +3014,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // A PERMISSION QUESTION WITH NO REQUEST is refused to the agent that
       // wrote it (`bare-permission-ask.ts`), before the membrane.
       let permissionRequestId: string | undefined;
+      let keepOwnCard: ReadonlySet<string> | undefined;
       if (agentUserId && patch.expectedOutputs !== undefined) {
         const stored = Array.isArray(existing.expectedOutputs)
           ? (existing.expectedOutputs as ExpectedOutput[])
@@ -3029,6 +3030,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           return c.json({ error: permissionAsk.refusal }, 400);
         }
         permissionRequestId = permissionAsk.requestId;
+        keepOwnCard = permissionAsk.keepOwnCard;
       }
       const goalCriteriaOfAdoption = async (
         pending: boolean
@@ -3564,6 +3566,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
                   context: {
                     now: new Date(),
                     openAccessRequestId: permissionRequestId,
+                    keepOwnCard,
                   },
                 }
               : {}),
