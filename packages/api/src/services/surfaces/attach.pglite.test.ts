@@ -324,6 +324,7 @@ describe("surfaces.create (one act: the body and its edge)", () => {
     expect(none.rows).toHaveLength(0);
 
     const made = await applyCreateSurface({
+      sessionId: null,
       ownerUserId: ALICE,
       agentUserId: AGENT,
       data,
@@ -335,6 +336,7 @@ describe("surfaces.create (one act: the body and its edge)", () => {
     });
     // A second approval finds the same body and the same edge.
     const twice = await applyCreateSurface({
+      sessionId: null,
       ownerUserId: ALICE,
       agentUserId: AGENT,
       data,

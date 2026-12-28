@@ -551,6 +551,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
           content,
           userId,
           workspaceId: storedIn,
+          sessionId: sessionId ?? ctx.proposal.sessionId ?? null,
           sourceProposalId: ctx.proposal.id,
           // The plan's author: a plan filed before `submitCaptureGraph`
           // refused question definitions is refused here, not stored raw.
