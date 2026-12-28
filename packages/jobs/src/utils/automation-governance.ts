@@ -505,6 +505,7 @@ export async function checkAutomationWriteOrPropose(
     return { denied: true, reason: decision.reason };
   }
 
+  const { ownerId } = opts;
   // Where the request and receipt are filed: see `privateRecord`.
   const filedIn = opts.privateRecord ? null : workspaceId;
 
@@ -513,7 +514,7 @@ export async function checkAutomationWriteOrPropose(
       ...decision.propose,
       // `sourceId` is the person it is for: the review ladder's owner rung.
       ...(opts.privateRecord
-        ? { subjectUserId: opts.ownerId, sourceId: opts.ownerId }
+        ? { subjectUserId: ownerId, sourceId: ownerId }
         : {}),
       workspaceId: filedIn,
       subjectType,

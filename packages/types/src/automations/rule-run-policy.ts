@@ -33,6 +33,7 @@
 
 import type { PlaybookRunNodeDef } from "./flow.js";
 import { WORKER_SKIP_REASONS } from "../workers/index.js";
+import { isUuid } from "../property-render/structured-value.js";
 
 // ── 1. Mode ─────────────────────────────────────────────────────────────────
 
@@ -250,9 +251,6 @@ export const AUTOMATION_SAVE_SPACE_KEY = "saveWorkspaceId" as const;
 export type AutomationSaveSpaceRead =
   { ok: true; value: string | null } | { ok: false; error: string };
 
-const SPACE_ID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** Read + validate `triggerConfig.saveWorkspaceId`. Absent / null ⇒ none. */
 export function readAutomationSaveSpace(
   triggerConfig: unknown
@@ -261,7 +259,7 @@ export function readAutomationSaveSpace(
     AUTOMATION_SAVE_SPACE_KEY
   ];
   if (raw === undefined || raw === null) return { ok: true, value: null };
-  if (typeof raw !== "string" || !SPACE_ID.test(raw)) {
+  if (typeof raw !== "string" || !isUuid(raw)) {
     return {
       ok: false,
       error: `triggerConfig.${AUTOMATION_SAVE_SPACE_KEY} must be a space id (got ${JSON.stringify(raw)}).`,
