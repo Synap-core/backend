@@ -11,7 +11,7 @@
  * the doors write exists.
  *
  * Stubbed, and why:
- *  - `emitSideEffects` — realtime/notification fan-out with its own suites
+ *  - the delivery of an owed fact — a fan-out with its own suites
  *    (importOriginal + spread, never a total mock).
  *  - `isPodReadOnly` — the split-brain guard every mutation passes; it reads the
  *    sync-generation table, which is not modelled here. Pinned to "writable".
@@ -49,7 +49,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   // The filed proposal owes its fact for real (`event_outbox`); the
   // after-commit delivery is not run.
   dispatchOwed: async () => 0,
@@ -355,12 +354,11 @@ describe("guidelines.recordCorrection — make a correction a rule", () => {
   });
 
   it("a VIEWER's agent cannot file a workspace rule the owner floor would refuse", async () => {
-    // LIMIT, measured: today the visibility floor refuses first — a workspace
-    // proposal needs owner/admin/editor to be SEEN, the same set the approve
-    // floor requires — so this outcome holds with or without the explicit
-    // `assertCanApproveStructureGuideline` on the agent path (negative control
-    // stayed green). That call is kept so the agent path does not depend on
-    // visibility staying as strict as authority.
+    // The proposal's maker sees its page (in a space too), so the visibility
+    // floor no longer hides it from a viewer who made it: it is the explicit
+    // `assertCanApproveStructureGuideline` on the agent path that refuses,
+    // with FORBIDDEN. A proposal made by someone else stays NOT_FOUND (the
+    // test below).
     await member(USER, "viewer");
     const id = await proposal({ sourceId: USER, workspaceId: WS });
 
@@ -370,7 +368,7 @@ describe("guidelines.recordCorrection — make a correction a rule", () => {
         text: "Invoices are documents, not tasks.",
         scope: "workspace",
       })
-    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await countProposals("governance.structure_guideline")).toBe(0);
     expect(await guidelineRows()).toEqual([]);
   });

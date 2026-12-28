@@ -314,9 +314,9 @@ export type MintPodAppPersonTokenResult =
  * consented to on the pod's screen. The token: held by the person, no linked
  * user, type `app_person`, the connection's key slot, `expiresAt`, grant =
  * that approval ∩ the person's reach now (`appSignInReach`), `client_id` =
- * the connection's public id. One live key per SIGN-IN (0587): the earlier key
+ * the connection's public id. One live key per SIGN-IN (0590): the earlier key
  * of the same refresh family (`familyId`, one browser) is revoked first, and
- * another browser's never is. A key from before 0587 names no family: it goes
+ * another browser's never is. A key from before 0590 names no family: it goes
  * at a refresh, not at a new sign-in (`isNewSignIn`). So do the keys of the
  * agent of a connection made before its app was verified. `plainKey` is the refresh
  * grant's re-derivable key (`successorAccessToken`, refresh.ts), so the

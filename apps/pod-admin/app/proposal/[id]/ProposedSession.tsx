@@ -99,7 +99,7 @@ export function UnchangedFold({
   return (
     <li className="list-none">
       <details data-unchanged-fold="" className="group min-w-0">
-        <summary className="min-h-8 cursor-pointer select-none py-1 pl-6 text-[12px] text-foreground/60">
+        <summary className="min-h-8 cursor-pointer select-none py-1 pl-6 type-meta text-foreground/60">
           {words}
         </summary>
         <ul className="flex flex-col gap-1.5 pt-1">{children}</ul>
@@ -140,7 +140,7 @@ function CriterionRow({ row }: { row: SessionCriterionLayerRow }) {
     <li
       data-session-criterion={row.key}
       data-layer-mark={row.mark}
-      className="flex min-w-0 items-start gap-2 text-[13px]"
+      className="flex min-w-0 items-start gap-2 type-caption"
     >
       {row.mark === "same" ? (
         <Icon
@@ -171,7 +171,7 @@ function CriterionRow({ row }: { row: SessionCriterionLayerRow }) {
         {row.was && (
           <del
             data-layer-before=""
-            className={`break-words text-[12px] ${DEL_CLASS}`}
+            className={`break-words type-meta ${DEL_CLASS}`}
           >
             <span className="sr-only">{t("object.markBefore")} </span>
             {row.was}
@@ -179,7 +179,7 @@ function CriterionRow({ row }: { row: SessionCriterionLayerRow }) {
         )}
       </span>
       {row.mark === "same" && (
-        <span className="shrink-0 text-[12px] text-foreground/65">
+        <span className="shrink-0 type-meta text-foreground/65">
           {resolveStatusLabel(row.verdict ?? "pending")}
         </span>
       )}
@@ -221,7 +221,7 @@ function OutputRow({ row }: { row: SessionOutputLayerRow }) {
       data-session-output={row.key}
       data-layer-mark={row.mark}
       data-output-act={row.act ?? undefined}
-      className="flex min-w-0 items-start gap-2 text-[13px]"
+      className="flex min-w-0 items-start gap-2 type-caption"
     >
       {row.act === "complete" ? (
         <Check
@@ -249,7 +249,7 @@ function OutputRow({ row }: { row: SessionOutputLayerRow }) {
         {row.was && (
           <del
             data-layer-before=""
-            className={`break-words text-[12px] ${DEL_CLASS}`}
+            className={`break-words type-meta ${DEL_CLASS}`}
           >
             <span className="sr-only">{t("object.markBefore")} </span>
             {row.was}
@@ -258,7 +258,7 @@ function OutputRow({ row }: { row: SessionOutputLayerRow }) {
       </span>
       {row.act ? (
         <span
-          className={`inline-flex h-6 shrink-0 items-center rounded-full px-2 text-[11.5px] ring-1 ring-inset ${toneMarkClass(
+          className={`inline-flex h-6 shrink-0 items-center rounded-full px-2 type-meta ring-1 ring-inset ${toneMarkClass(
             row.act === "complete" ? "success" : "textMuted"
           )}`}
         >
@@ -267,7 +267,7 @@ function OutputRow({ row }: { row: SessionOutputLayerRow }) {
           )}
         </span>
       ) : row.mark === "same" ? (
-        <span className="shrink-0 text-[12px] text-foreground/65">
+        <span className="shrink-0 type-meta text-foreground/65">
           {resolveStatusLabel(row.done ? "done" : "pending")}
         </span>
       ) : null}
@@ -278,7 +278,7 @@ function OutputRow({ row }: { row: SessionOutputLayerRow }) {
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
     <section aria-label={label} className="flex flex-col gap-1.5">
-      <h3 className="text-[12.5px] font-medium text-foreground/70">{label}</h3>
+      <h3 className="type-meta font-medium text-foreground/70">{label}</h3>
       <ul className="flex flex-col gap-1.5">{children}</ul>
     </section>
   );
@@ -287,9 +287,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
 function Line({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-      <span className="text-[12.5px] font-medium text-foreground/70">
-        {label}
-      </span>
+      <span className="type-meta font-medium text-foreground/70">{label}</span>
       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
         {children}
       </span>
@@ -309,7 +307,7 @@ export function SessionLayer({ layer }: { layer: SessionLayerView }) {
           <Line label={t("session.step")}>
             {layer.step.from && (
               <>
-                <del className={`text-[13px] ${DEL_CLASS}`}>
+                <del className={`type-caption ${DEL_CLASS}`}>
                   <span className="sr-only">{t("object.markBefore")} </span>
                   {layer.step.from}
                 </del>
@@ -320,7 +318,7 @@ export function SessionLayer({ layer }: { layer: SessionLayerView }) {
               </>
             )}
             <ins
-              className={`inline-flex h-7 items-center rounded-full px-2.5 text-[12.5px] ring-1 ring-inset ${toneMarkClass("primary")} ${INS_CLASS}`}
+              className={`inline-flex h-7 items-center rounded-full px-2.5 type-meta ring-1 ring-inset ${toneMarkClass("primary")} ${INS_CLASS}`}
             >
               <span className="sr-only">{t("object.markAfter")} </span>
               {layer.step.to}
@@ -330,12 +328,12 @@ export function SessionLayer({ layer }: { layer: SessionLayerView }) {
       )}
       {layer.goal && (
         <Line label={t("session.goal")}>
-          <ins className={`text-[13px] ${INS_CLASS}`}>{layer.goal}</ins>
+          <ins className={`type-caption ${INS_CLASS}`}>{layer.goal}</ins>
         </Line>
       )}
       {layer.progress !== null && (
         <Line label={t("session.progress")}>
-          <ins className={`text-[13px] tabular-nums ${INS_CLASS}`}>
+          <ins className={`type-caption tabular-nums ${INS_CLASS}`}>
             {t("session.progressValue", { n: layer.progress })}
           </ins>
         </Line>
@@ -350,12 +348,12 @@ export function SessionLayer({ layer }: { layer: SessionLayerView }) {
             )}
           >
             {layer.roster.change === "added" ? (
-              <ins className={`text-[13px] ${INS_CLASS}`}>
+              <ins className={`type-caption ${INS_CLASS}`}>
                 <MarkWords mark="add" />
                 {layer.roster.agentName ?? resolveObjectNoun("agent")}
               </ins>
             ) : (
-              <del className={`text-[13px] ${DEL_CLASS}`}>
+              <del className={`type-caption ${DEL_CLASS}`}>
                 <MarkWords mark="remove" />
                 {layer.roster.agentName ?? resolveObjectNoun("agent")}
               </del>
@@ -450,14 +448,14 @@ export function ProposedSession({
       >
         {state === "loading" && (
           <>
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("session.loading")}
             </p>
             <ResourceRowSkeleton count={2} />
           </>
         )}
         {state === "hidden" && (
-          <p data-layer-floor="" className="text-[12.5px] text-foreground/65">
+          <p data-layer-floor="" className="type-meta text-foreground/65">
             {t("object.hidden", obj)}
           </p>
         )}

@@ -217,7 +217,7 @@ export function FeedSourcePage({
           isPending={remove.isPending}
         />
         {row.description ? (
-          <p className="text-[12.5px] leading-relaxed text-foreground/65">
+          <p className="type-meta leading-relaxed text-foreground/65">
             {row.description}
           </p>
         ) : null}
@@ -238,7 +238,7 @@ export function FeedSourcePage({
               <p
                 role="status"
                 className={[
-                  "flex items-start gap-2 text-[12.5px] leading-relaxed",
+                  "flex items-start gap-2 type-meta leading-relaxed",
                   outcome.kind === "ok"
                     ? "text-status-healthy"
                     : "text-status-down",

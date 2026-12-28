@@ -66,6 +66,7 @@ const NOT_A_READ_INPUT: Record<string, string> = {
   getOpenSupersedes: "the failed proposal a filing replaces",
   getHeldWritesApprovedBy: "the replay of an approved held-writes pack",
   sendOrHoldNotice: "notices held until a write commits",
+  holdsNotices: "notices held until a write commits",
 };
 
 /** Exported non-`run…` functions of the store module that read the store. */

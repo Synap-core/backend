@@ -132,7 +132,7 @@ const PROPOSALS_SHOWN = 5;
 const UNDER_TILE = "pl-10";
 
 const DOOR =
-  "rounded-sm text-[12.5px] text-foreground/70 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "rounded-sm type-meta text-foreground/70 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 const BOX =
   "rounded-lg bg-foreground/[0.02] ring-1 ring-inset ring-foreground/10";
 
@@ -680,7 +680,7 @@ function OwedRow({
 }
 
 function ActLine({ text }: { text: string }) {
-  return <p className="text-[12.5px] text-foreground/70">{text}</p>;
+  return <p className="type-meta text-foreground/70">{text}</p>;
 }
 
 /** The work's next move, the header's own (`sessionMoves`). */
@@ -762,10 +762,10 @@ function RoomReply({
         />
       ) : question ? (
         <div className="flex flex-col gap-0.5">
-          <span className="text-[12px] text-foreground/65">
+          <span className="type-meta text-foreground/65">
             {t("act.reply.asked")}
           </span>
-          <p className="whitespace-pre-wrap break-words text-[13px] text-foreground/85">
+          <p className="whitespace-pre-wrap break-words type-caption text-foreground/85">
             {question.content}
           </p>
         </div>
@@ -975,7 +975,7 @@ export function ProposedChangesSection({
   const gone = set && list.data ? set.length - items.length : 0;
   const goneLine =
     gone > 0 ? (
-      <p className="text-[12.5px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {t("sweep.gone", { n: gone })}
       </p>
     ) : null;
@@ -1038,12 +1038,12 @@ export function ProposedChangesSection({
       {goneLine}
       {failures.length > 0 && (
         <div role="alert" className="flex flex-col gap-1">
-          <span className="text-[12.5px] font-medium text-foreground">
+          <span className="type-meta font-medium text-foreground">
             {t("sweep.failed")}
           </span>
           <ul className="flex flex-col gap-0.5">
             {failures.map((f, i) => (
-              <li key={i} className="text-[12px] text-status-down">
+              <li key={i} className="type-meta text-status-down">
                 {f.title}: {personError({ message: f.error })}
               </li>
             ))}
@@ -1148,16 +1148,16 @@ function ProposedRow({
         {href ? (
           <Link
             href={href}
-            className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="break-words rounded-sm type-caption text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             {heading}
           </Link>
         ) : (
-          <span className="break-words text-[13px] text-foreground/85">
+          <span className="break-words type-caption text-foreground/85">
             {heading}
           </span>
         )}
-        <span className="text-[12px] text-foreground/65">
+        <span className="type-meta text-foreground/65">
           {[
             kindLabel(kind),
             proposalRequester(p, { viewerUserId }),
@@ -1169,7 +1169,7 @@ function ProposedRow({
         </span>
       </div>
       {failed && (
-        <span className="shrink-0 text-[12px] text-warning">
+        <span className="shrink-0 type-meta text-warning">
           {resolveStatusLabel(p.status)}
         </span>
       )}

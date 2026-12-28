@@ -116,6 +116,8 @@ export const en = {
     "Each one is applied on its own. One that fails, or changed since you saw it, is refused alone and stays on this page.",
   "sweep.confirm.stays":
     "{n, plural, one {# stays here: it needs your answer or a look from you.} other {# stay here: they need your answer or a look from you.}}",
+  "sweep.confirm.unread":
+    "{n, plural, one {# could not be read, so it is left out. Reload the page to try again.} other {# could not be read, so they are left out. Reload the page to try again.}}",
   "sweep.confirm.nothing": "Nothing here can be approved in one press.",
   "release.records": "Records your yes; nothing runs.",
   "release.gatePassed": "Gate passed",
@@ -237,6 +239,8 @@ export const fr: Catalog<typeof en> = {
     "Chacune est appliquée séparément. Une qui échoue, ou qui a changé depuis que vous l’avez vue, est refusée seule et reste sur cette page.",
   "sweep.confirm.stays":
     "{n, plural, one {# reste ici : elle attend votre réponse ou un regard de votre part.} other {# restent ici : elles attendent votre réponse ou un regard de votre part.}}",
+  "sweep.confirm.unread":
+    "{n, plural, one {# n’a pas pu être lue et n’est donc pas comprise. Rechargez la page pour réessayer.} other {# n’ont pas pu être lues et ne sont donc pas comprises. Rechargez la page pour réessayer.}}",
   "sweep.confirm.nothing": "Rien ici ne peut être approuvé d’un seul geste.",
   "release.records": "Enregistre votre accord ; rien ne se lance.",
   "release.gatePassed": "Contrôle réussi",

@@ -295,7 +295,6 @@ vi.mock("../../utils/split-brain-service.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: async () => {},
   // Owed for real, in the write's transaction; delivery is the outbox's.
   dispatchOwed: async () => 0,
 }));

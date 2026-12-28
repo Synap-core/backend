@@ -318,6 +318,8 @@ export const en = {
   // An install request's own two rows (`install-request-model.ts`).
   "install.what": "What it is",
   "install.appliesTo": "Applies to",
+  // A personality the template adds pod-wide, its full words beneath.
+  "install.personality": "Adds the personality {name}",
   // A waiting deletion, from what the pod measured of it (`RemovalView`).
   "removal.goes": "Goes with it: {parts}",
   "removal.fields":
@@ -687,6 +689,7 @@ export const fr: Catalog<typeof en> = {
   "emptyChange.door": "Voir la demande",
   "install.what": "Ce que c’est",
   "install.appliesTo": "S’applique à",
+  "install.personality": "Ajoute la personnalité {name}",
   "removal.goes": "Disparaît aussi : {parts}",
   "removal.fields":
     "{n, plural, =0 {aucun champ rempli} one {# champ rempli} other {# champs remplis}}",

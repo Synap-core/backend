@@ -110,7 +110,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 // The sign-in proof's mode, from the env: `enforce` only where a test says so.
@@ -125,15 +124,11 @@ vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
 }));
 vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logEvent: vi.fn(async () => undefined),
+  logRequested: vi.fn(async () => undefined),
 }));
 vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitHubRealtimeEvent: vi.fn(),
-}));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async () => null),
 }));
 vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -1083,19 +1078,9 @@ describe("the record's owner, with no seat in the request's space", () => {
       expect(row.viewerCanReview, kind).toBe(false);
       const seen = {
         list: row,
-        // The page asks for a seat in the request's space, which they do not
-        // hold: it is refused, and the refusal names nothing.
-        page: await as(KEEPER)
-          .get({ proposalId: id })
-          .then(
-            () => {
-              throw new Error(`${kind}: the page opened`);
-            },
-            (err: { code?: string; message?: string }) => {
-              expect(err.code, kind).toBe("FORBIDDEN");
-              return err.message;
-            }
-          ),
+        // Their own agent asked: its page opens to them as the list does,
+        // with what they may not read left out.
+        page: await as(KEEPER).get({ proposalId: id }),
         groups: await as(KEEPER).groups({ status: "pending" } as never),
         short: await leaveUnreadableRequestsUnnamed(
           [

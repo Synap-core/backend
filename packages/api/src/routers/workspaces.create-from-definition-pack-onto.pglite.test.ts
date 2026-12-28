@@ -109,7 +109,6 @@ vi.mock("../services/workspace-composition.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: () => undefined,
   getBoss: () => ({ send: async () => undefined }),
 }));
 vi.mock("../utils/chat-realtime-broadcast.js", () => ({

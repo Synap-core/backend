@@ -210,7 +210,7 @@ export function ProviderPage({ providerId }: { providerId: string }) {
         description:
           "Its models stop being offered to apps and the AI service.",
         consequence: (
-          <p className="text-[12.5px] text-foreground/75">
+          <p className="type-meta text-foreground/75">
             {p.name} is removed from this pod with its key and its list of
             models, and the AI service is told at once. Apps stop offering its
             models.
@@ -236,7 +236,7 @@ export function ProbeResult({ probe }: { probe: Probe }) {
   return probe.ok ? (
     <p
       role="status"
-      className="rounded-medium bg-status-healthy/[0.08] px-3 py-2.5 text-[12.5px] text-status-healthy ring-1 ring-inset ring-status-healthy/25"
+      className="rounded-medium bg-status-healthy/[0.08] px-3 py-2.5 type-meta text-status-healthy ring-1 ring-inset ring-status-healthy/25"
     >
       It answered in {probe.latencyMs} ms and offers{" "}
       {modelCount(probe.models.length).toLowerCase()}.
@@ -277,7 +277,7 @@ export function ModelsCard({
       count={declared.length}
     >
       {declared.length === 0 ? (
-        <p className="py-2 text-[12.5px] text-foreground/65">
+        <p className="py-2 type-meta text-foreground/65">
           None listed yet. Check the connection to see what it offers, then add
           them here.
         </p>
@@ -289,7 +289,7 @@ export function ModelsCard({
         >
           <div
             role="row"
-            className="grid grid-cols-[1fr_6rem_7rem_4rem] gap-3 border-b border-foreground/[0.06] pb-1.5 text-[11px] text-foreground/65"
+            className="grid grid-cols-[1fr_6rem_7rem_4rem] gap-3 border-b border-foreground/[0.06] pb-1.5 type-label text-foreground/65"
           >
             <span role="columnheader">Model</span>
             <span role="columnheader">Tier</span>
@@ -302,7 +302,7 @@ export function ModelsCard({
             <div
               key={m.id}
               role="row"
-              className="grid grid-cols-[1fr_6rem_7rem_4rem] gap-3 border-b border-foreground/[0.04] py-1.5 text-[12.5px] last:border-b-0"
+              className="grid grid-cols-[1fr_6rem_7rem_4rem] gap-3 border-b border-foreground/[0.04] py-1.5 type-meta last:border-b-0"
             >
               <span role="cell" className="truncate font-mono text-foreground">
                 {m.id}
@@ -327,7 +327,7 @@ export function ModelsCard({
       {found.length > 0 && (
         <div className="mt-4 flex flex-col gap-2 border-t border-foreground/[0.06] pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[12.5px] font-medium text-foreground">
+            <span className="type-meta font-medium text-foreground">
               Found by the check, not listed yet ({found.length})
             </span>
             <Button
@@ -347,7 +347,7 @@ export function ModelsCard({
                 key={id}
                 className="flex items-center justify-between gap-3 py-1"
               >
-                <span className="truncate font-mono text-[12px] text-foreground/80">
+                <span className="truncate font-mono type-meta text-foreground/80">
                   {id}
                 </span>
                 <Button

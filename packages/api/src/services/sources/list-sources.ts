@@ -696,6 +696,7 @@ export const readSourceConfigs: SourceReader = async (scope) => {
     .select({
       id: sourceSubscriptions.sourceConfigId,
       at: drizzleSql<Date | null>`max(${sourceSubscriptions.lastFetchedAt})`,
+      stopped: drizzleSql<boolean>`bool_or(${sourceSubscriptions.status} = 'error')`,
     })
     .from(sourceSubscriptions)
     .where(
@@ -706,12 +707,14 @@ export const readSourceConfigs: SourceReader = async (scope) => {
     )
     .groupBy(sourceSubscriptions.sourceConfigId);
   const lastFetched = new Map(fetched.map((f) => [f.id, f.at]));
+  // A failed fetch that will not mend itself (`feed-source-executor.ts`).
+  const stopped = new Set(fetched.filter((f) => f.stopped).map((f) => f.id));
   return rows.map((r): SourceRow => {
     // A healthy feed poller is not yet a catalog provider: it needs moving
     // (Sources draft D4, re-home it), unless something louder is true.
     const state: SourceState = !r.enabled
       ? "paused"
-      : r.lastTestStatus === "error"
+      : r.lastTestStatus === "error" || stopped.has(r.id)
         ? "failing"
         : "needs_moving";
     return {
@@ -858,6 +861,7 @@ export async function listSources(
       ({
         keyToolIds,
         accountHint,
+        accountLabel,
         capabilityId,
         packageName,
         groupProvider,
@@ -888,8 +892,21 @@ async function readOwnerNames(
   );
 }
 
-/** An email-shaped hint (a label a person recognises), not a broker's id. */
-const EMAIL_SHAPED = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** The longest address a hint is read as (RFC 5321 path limit). */
+const EMAIL_HINT_MAX = 320;
+
+/**
+ * An email-shaped hint (a label a person recognises), not a broker's id: one
+ * "@", no whitespace, a name before it and a dot inside the domain with text
+ * on both sides. Read in one pass over a bounded length.
+ */
+export function isEmailShaped(hint: string): boolean {
+  if (hint.length > EMAIL_HINT_MAX || /\s/.test(hint)) return false;
+  const at = hint.indexOf("@");
+  if (at < 1 || hint.indexOf("@", at + 1) !== -1) return false;
+  const dot = hint.indexOf(".", at + 2);
+  return dot !== -1 && dot < hint.length - 1;
+}
 
 /**
  * The account a connection signs in as, for a person to read. A code host's
@@ -908,7 +925,7 @@ function accountLabelOf(row: ReadRow, scope: SourcesScope): string | null {
   const hint = row.accountHint?.trim();
   if (!hint) return null;
   if (row.store === "code_host") return hint;
-  return row.store === "connection" && EMAIL_SHAPED.test(hint) ? hint : null;
+  return row.store === "connection" && isEmailShaped(hint) ? hint : null;
 }
 
 const connectionKindOf = (row: ReadRow): ConnectionKind =>

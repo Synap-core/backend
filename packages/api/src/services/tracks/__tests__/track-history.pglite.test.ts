@@ -114,20 +114,21 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
 vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  // The asks a write owed (none here) are delivered after its commit.
-  dispatchOwed: async () => 0,
-  // The goal's facts are OWED and delivered (durable-events E2, FULL):
-  // `oweAndDispatch` is the door they reach, recorded as the emit was.
-  oweAndDispatch: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-    return null;
-  },
-  emitSideEffects: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-  },
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@synap/events")>();
+  return {
+    ...actual,
+    // The asks a write owed (none here) are delivered after its commit.
+    dispatchOwed: async () => 0,
+    // The goal's facts are owed for real, and recorded as the emit was.
+    oweEvent: async (...args: Parameters<typeof actual.oweEvent>) => {
+      if (args[1].subjectType === "track") {
+        h.emits.push(args[1] as unknown as Record<string, unknown>);
+      }
+      return actual.oweEvent(...args);
+    },
+  };
+});
 vi.mock("../../focus-sessions/ensure-session-channel.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   ensureSessionChannel: async () => null,

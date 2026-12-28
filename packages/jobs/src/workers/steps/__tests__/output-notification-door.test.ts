@@ -48,7 +48,7 @@ vi.mock("@synap/database/agent-governance", () => ({
     decision: "not-agent" as const,
   })),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../../../utils/vault-resolver.js", () => ({
   resolveVaultReferences: vi.fn(async (h: unknown) => h),
   isVaultReference: vi.fn(() => false),

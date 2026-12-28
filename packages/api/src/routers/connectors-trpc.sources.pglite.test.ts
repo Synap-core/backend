@@ -270,6 +270,25 @@ describe("connectors.sources — everyone (pod admin)", () => {
     expect(wire).not.toContain("sek");
     expect(wire).not.toContain("vault://");
   });
+
+  it("a feed whose fetching stopped is failing, not waiting to be moved", async () => {
+    h.admins.add(ADMIN);
+    const stateOfFeed = async () =>
+      (await caller(ADMIN).sources({ whose: "everyone" })).sources.find(
+        (r) => r.store === "source_config"
+      )!.state;
+    const sub = randomUUID();
+    await q(
+      `insert into source_subscriptions (id, user_id, feed_id, source_config_id, status) values ($1, $2, $3, $4, 'active')`,
+      [sub, ADMIN, randomUUID(), CFG]
+    );
+    expect(await stateOfFeed()).toBe("needs_moving");
+    await q(`update source_subscriptions set status = 'error' where id = $1`, [
+      sub,
+    ]);
+    expect(await stateOfFeed()).toBe("failing");
+    await q(`delete from source_subscriptions where id = $1`, [sub]);
+  });
 });
 
 describe("listSources — the service refuses `everyone` itself", () => {
@@ -410,6 +429,26 @@ describe("connectors.sources — intakes and failures", () => {
       expect(JSON.stringify(await caller(OTHER).sources({}))).not.toContain(
         "me@acme.test"
       );
+    } finally {
+      await q(`update secrets set account_label = null where id = $1`, [S1]);
+    }
+  });
+
+  it("a key reading `everyone` gets the account name nowhere in the answer, rows included", async () => {
+    await q(`update secrets set account_label = $2 where id = $1`, [
+      S1,
+      "me@acme.test",
+    ]);
+    try {
+      h.admins.add(ADMIN);
+      const res = await listSources({
+        userId: ADMIN,
+        signedInPerson: false,
+        access: {} as never,
+        whose: "everyone",
+      });
+      expect(res.sources.length).toBeGreaterThan(0);
+      expect(JSON.stringify(res)).not.toContain("me@acme.test");
     } finally {
       await q(`update secrets set account_label = null where id = $1`, [S1]);
     }

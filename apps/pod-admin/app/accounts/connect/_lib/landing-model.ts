@@ -107,6 +107,7 @@ export const SERVED_ROOTS: ReadonlySet<string> = new Set([
   "sessions",
   "settings",
   "setup",
+  "shared",
   "sources",
   "start",
   "status",

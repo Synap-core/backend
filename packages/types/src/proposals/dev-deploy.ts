@@ -81,9 +81,30 @@ export function devDeployStepOf(command: string): DevDeployStep | null {
   return null;
 }
 
+/**
+ * `Synap-core/app-bases (synap-app, apps/devplane)` → `Synap-core/app-bases`:
+ * drops a closing note, the `(…)` that ends the label on one line, with the
+ * space before it. Same result as `/\s*\(.*\)\s*$/`, one pass over the text.
+ */
+export function withoutRepoNote(repo: string): string {
+  let end = repo.length;
+  while (end > 0 && /\s/.test(repo[end - 1]!)) end--;
+  if (end === 0 || repo[end - 1] !== ")") return repo;
+  const close = end - 1;
+  // `.` does not cross a line break: the note sits on the closing line.
+  let lineStart = close;
+  while (lineStart > 0 && !/[\n\r\u2028\u2029]/.test(repo[lineStart - 1]!))
+    lineStart--;
+  const open = repo.indexOf("(", lineStart);
+  if (open < 0 || open > close) return repo;
+  let start = open;
+  while (start > 0 && /\s/.test(repo[start - 1]!)) start--;
+  return repo.slice(0, start);
+}
+
 /** `Synap-core/app-bases (synap-app, apps/devplane)` → `Synap-core/app-bases`; a local path → its folder. */
 function repoLabel(repo: string): string {
-  const bare = repo.replace(/\s*\(.*\)\s*$/, "").trim() || repo;
+  const bare = withoutRepoNote(repo).trim() || repo;
   return /^[/~]/.test(bare)
     ? (bare
         .replace(/(?<!\/)\/+$/, "")

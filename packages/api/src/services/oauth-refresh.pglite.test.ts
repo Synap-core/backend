@@ -14,8 +14,8 @@
  * revoked, R3 concurrent redeem ⇒ no family revoke, R4 revoked app
  * ⇒ invalid_grant, R5 narrowed approval ⇒ narrower key, R6 30-day idle
  * expiry; plus /revoke with a refresh token, one live family per signed-in
- * browser (0587: a refresh, a reuse and a sign-out touch one browser only; the
- * cap; a key from before 0587), the GC bound, and the token's plaintext living only in the response.
+ * browser (0590: a refresh, a reuse and a sign-out touch one browser only; the
+ * cap; a key from before 0590), the GC bound, and the token's plaintext living only in the response.
  * PB3b: the reuse grace (a replay by the same client within 30 s gets the
  * same pair; past it, a used successor, another client, a revoked app: no).
  *
@@ -229,7 +229,7 @@ beforeAll(async () => {
   );
 }, 120_000);
 
-// The file shares one connection, and since 0587 a sign-in no longer ends the
+// The file shares one connection, and since 0590 a sign-in no longer ends the
 // earlier ones: each test starts signed in nowhere (grants go with their keys).
 beforeEach(async () => {
   await q(`delete from oauth_refresh_tokens`);
@@ -805,7 +805,7 @@ describe("/revoke (RFC 7009) accepts a refresh token", () => {
   });
 });
 
-describe("one live family, and one live key, per signed-in browser (0587)", () => {
+describe("one live family, and one live key, per signed-in browser (0590)", () => {
   it("two browsers refresh in turn: neither cuts the other off", async () => {
     let a = await connect();
     let b = await connect();
@@ -864,7 +864,7 @@ describe("one live family, and one live key, per signed-in browser (0587)", () =
     }
   });
 
-  it("a key from before 0587 (no family): another browser's sign-in keeps it, its own refresh replaces it", async () => {
+  it("a key from before 0590 (no family): another browser's sign-in keeps it, its own refresh replaces it", async () => {
     const old = await connect();
     await q(
       `update api_keys set oauth_family_id = null where instance_id = $1`,
@@ -886,7 +886,7 @@ describe("one live family, and one live key, per signed-in browser (0587)", () =
     expect(marked.rows.every((k) => k.oauth_family_id !== null)).toBe(true);
   });
 
-  it("a key from before 0587 dies with its own sign-out", async () => {
+  it("a key from before 0590 dies with its own sign-out", async () => {
     const old = await connect();
     await q(
       `update api_keys set oauth_family_id = null where instance_id = $1`,

@@ -240,7 +240,7 @@ function Line({ children, data }: { children: ReactNode; data?: string }) {
   return (
     <p
       role={moves ? "status" : undefined}
-      className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-foreground/80"
+      className="flex flex-wrap items-center gap-x-1.5 gap-y-1 type-caption text-foreground/80"
       {...(data ? { "data-run": data } : {})}
     >
       {children}
@@ -361,12 +361,10 @@ function SinceHanded({
 }) {
   const t = objectViewsT();
   if (!view.lastRun)
-    return (
-      <p className="text-[12.5px] text-foreground/65">{t("run.nobody")}</p>
-    );
+    return <p className="type-meta text-foreground/65">{t("run.nobody")}</p>;
   return (
     <p
-      className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] text-foreground/65"
+      className="flex flex-wrap items-center gap-x-1.5 gap-y-1 type-meta text-foreground/65"
       data-run="last-run"
     >
       <LastRunWords run={view.lastRun} locale={locale} />
@@ -384,7 +382,7 @@ function EndedRun({
 }) {
   const t = objectViewsT();
   return (
-    <details className="text-[12.5px] text-foreground/65" data-run="ended">
+    <details className="type-meta text-foreground/65" data-run="ended">
       <summary className="flex cursor-pointer select-none flex-wrap items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
         <LastRunWords run={view} locale={locale} />
       </summary>
@@ -404,7 +402,7 @@ function EndedRun({
             <summary className="w-fit cursor-pointer select-none rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
               {t("run.details")}
             </summary>
-            <p className="mt-1 font-mono text-[12px]">
+            <p className="mt-1 font-mono type-meta">
               {t("run.exitCode", { code: view.exitCode })}
             </p>
           </details>
@@ -430,7 +428,7 @@ function TookOver({
   const time = formatDateTime(took.stoppedAt, Date.now(), { locale });
   return (
     <details
-      className="mt-1.5 text-[12.5px] text-foreground/65"
+      className="mt-1.5 type-meta text-foreground/65"
       data-run="took-over"
     >
       <summary className="w-fit cursor-pointer select-none rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
@@ -749,8 +747,8 @@ function NotRunning({
       <div className="flex flex-col items-start gap-2" data-run="explain">
         <NotRunningLine view={view} why={why} locale={locale} />
         {view.lastRun && <SinceHanded view={view} locale={locale} />}
-        {fix && <p className="text-[12.5px] text-foreground/65">{fix}</p>}
-        <p className="text-[12.5px] text-foreground/75">
+        {fix && <p className="type-meta text-foreground/65">{fix}</p>}
+        <p className="type-meta text-foreground/75">
           {t("run.noTaker", {
             work: resolveWorkProtocolLabel(work, { locale }),
           })}
@@ -781,7 +779,7 @@ function NotRunning({
       <NotRunningLine view={view} why={why} locale={locale} />
       {/* What ran, then what to do; "nothing picked it up" only without a fix. */}
       {(view.lastRun || !fix) && <SinceHanded view={view} locale={locale} />}
-      {fix && <p className="text-[12.5px] text-foreground/65">{fix}</p>}
+      {fix && <p className="type-meta text-foreground/65">{fix}</p>}
       {refusalNode}
       <div className="flex flex-wrap items-center gap-2">
         {act(acts.primary, !quiet)}
@@ -875,9 +873,7 @@ function Unhanded({
     >
       <SectionCard variant="flat" title={t("run.title")}>
         <div className="flex flex-col items-start gap-2" data-run="unhanded">
-          <p className="text-[12.5px] text-foreground/75">
-            {t("run.unhanded")}
-          </p>
+          <p className="type-meta text-foreground/75">{t("run.unhanded")}</p>
           {refusal && (
             <WriteRefusal title={refusal.title} detail={refusal.detail} />
           )}
@@ -1090,7 +1086,7 @@ export function NotRunningReason({
         className="flex flex-wrap items-center gap-x-2 gap-y-1.5"
         data-not-running=""
       >
-        <p className="flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-foreground/75">
+        <p className="flex flex-wrap items-center gap-x-1.5 type-meta text-foreground/75">
           <span
             className={`font-medium ${toneTextClass("warning")}`}
             data-run="cannot-run"
@@ -1126,7 +1122,7 @@ export function NotRunningReason({
       className="flex flex-wrap items-center gap-x-2 gap-y-1.5"
       data-not-running=""
     >
-      <p className="flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-foreground/75">
+      <p className="flex flex-wrap items-center gap-x-1.5 type-meta text-foreground/75">
         {fix?.why && (
           <>
             <span className={`font-medium ${toneTextClass("warning")}`}>

@@ -43,7 +43,7 @@ export function PodDefaultLine() {
     );
   }
   return (
-    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-foreground/70">
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 type-meta text-foreground/70">
       {read.isError || !read.data ? (
         <ResourceRowError
           compact

@@ -26,7 +26,6 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
   "DELETE /agent-skills/:id",
   "DELETE /agent-users/:agentUserId/presets/:presetKey",
   "DELETE /ai-providers/:id",
-  "DELETE /ai-providers/credentials/:providerId",
   "DELETE /apps/:id",
   "DELETE /capabilities/containers/:id",
   "DELETE /keys/requested/:keyId",
@@ -36,7 +35,6 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
   "DELETE /tracks/:id/participants/:pid",
   "DELETE /webhooks/:id",
   "PATCH /agent-skills/:slug",
-  "PATCH /ai-providers/credentials",
   "PATCH /tools/:id",
   "PATCH /tracks/:id",
   "PATCH /tracks/:id/direction",
@@ -150,4 +148,4 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
 ];
 
 /** Lower it when the list shrinks; never raise it. */
-export const UNCLASSIFIED_WRITE_ROUTES_CAP = 124;
+export const UNCLASSIFIED_WRITE_ROUTES_CAP = 122;

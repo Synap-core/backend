@@ -607,12 +607,14 @@ export {
   settleTransitionOutbox,
   listDueTransitions,
   listUndeliveredTransitionsOf,
+  readTransitionOutboxBacklog,
   type ClaimedTransition,
 } from "./services/lifecycle/transition-outbox.js";
 export {
   EVENT_OUTBOX_MAX_ATTEMPTS,
   insertEventOutbox,
   foldEventOutboxSignal,
+  releaseOwedEvent,
   claimOwedEvent,
   settleOwedEvent,
   listDueOwedEvents,
@@ -623,6 +625,8 @@ export {
   undeliveredOwedData,
   pruneOwedEvents,
   countParkedEvents,
+  readEventOutboxBacklog,
+  putBackParkedEvents,
   summarizeParkedEventTypes,
   owedEventLogged,
   type ParkedEventTypeSummary,
@@ -640,11 +644,17 @@ export {
   settleInboundDelivery,
   listDueInboundDeliveries,
   pruneInboundDeliveries,
+  readInboundDeliveryBacklog,
+  putBackGivenUpInboundDeliveries,
   INBOUND_DELIVERY_MAX_ATTEMPTS,
   INBOUND_DELIVERY_SOURCES,
   type InboundDeliverySource,
   type RecordInboundDeliveryInput,
 } from "./services/inbound-delivery-outbox.js";
+export {
+  OUTBOX_SWEEP_GRACE_SECONDS,
+  type OutboxBacklog,
+} from "./services/outbox/engine.js";
 export {
   claimObservationKey,
   settleObservationKey,
@@ -717,6 +727,9 @@ export {
   isLate,
   repeatKindFields,
   defaultRepeatNextDeps,
+  registerNextItemFactDoor,
+  type NextItemFact,
+  type NextItemFactDoor,
   type CreateNextOccurrenceInput,
   type CreateNextOccurrenceResult,
   type RepeatNextDeps,
@@ -756,7 +769,6 @@ export {
   PAUSED_WITH_PLAYBOOK,
   setAutomationStatus,
   type AutomationColumnsPatch,
-  type AutomationStatusWriter,
   type SetAutomationStatusInput,
 } from "./services/lifecycle/automation-status.js";
 export {
@@ -765,6 +777,8 @@ export {
   listReactionOutcomes,
   reactionLogEventType,
   recordReactionOutcomes,
+  withoutLoggedSkips,
+  reactionsLeftBy,
   type ReactionLogEntry,
   type ReactionLogRow,
   type ReactionOutcome,
@@ -844,6 +858,8 @@ export {
   type ScheduleWaitSlot,
   type WaitingScheduleWait,
 } from "./services/waits/schedule-waits.js";
+// An event's end is a Wait while a session is bound to it; api moves the session.
+export { armEventEndWait } from "./services/waits/event-end-waits.js";
 // A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
 // slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
 // what @synap/jobs' evaluator reads is exported.
@@ -876,6 +892,7 @@ export {
   assertHoldWaitRefOwned,
   listHolds,
   listSubjectMoves,
+  personSetSince,
   type CurrentHold,
   type HoldFilter,
   type HoldSubjectRef,

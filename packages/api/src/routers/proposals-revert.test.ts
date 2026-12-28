@@ -107,7 +107,6 @@ const { oweEventSpy } = vi.hoisted(() => ({
   ),
 }));
 vi.mock("@synap/events", () => ({
-  emitSideEffects: vi.fn(),
   oweEvent: oweEventSpy,
   dispatchOwed: vi.fn(async () => 1),
 }));

@@ -42,14 +42,14 @@ export function TrialLine({
         {t("in.try")}
       </Button>
       {error ? (
-        <div role="alert" className="text-[12px] text-status-down">
+        <div role="alert" className="type-meta text-status-down">
           <p>{t("in.tryFailed")}</p>
           {readableError(error) && (
             <p className="text-foreground/65">{readableError(error)}</p>
           )}
         </div>
       ) : view ? (
-        <p className="text-[12px] text-foreground/85" aria-live="polite">
+        <p className="type-meta text-foreground/85" aria-live="polite">
           {t("trial.line", {
             read: view.read,
             comeIn: view.comeIn,

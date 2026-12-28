@@ -18,12 +18,18 @@ import {
   getDb,
   EntityUpsertService,
   extractSignalsFromProperties,
+  DIRECT_IMPORT_CONNECTION_ID,
+  and,
+  entityExternalLinks,
+  eq,
   eventRepository,
+  inArray,
   resolveImportEntityPlacement,
   type EntityCreatePlacement,
 } from "@synap/database";
 import { randomUUID } from "crypto";
-import { emitSideEffects } from "@synap/events";
+import { oweEvent } from "@synap/events";
+import { commitOwedWrite } from "../utils/owed-write.js";
 
 const logger = createLogger({ module: "linkedin-bulk-import" });
 
@@ -86,6 +92,8 @@ export async function handleLinkedInBulkImport(
     return resolved;
   };
 
+  /** The records this run landed. */
+  const imported = new Set<string>();
   let created = 0;
   let updated = 0;
   let matched = 0;
@@ -130,6 +138,7 @@ export async function handleLinkedInBulkImport(
           batchId,
         });
 
+        imported.add(result.entity.id);
         if (result.action === "created") created++;
         else if (result.action === "updated") updated++;
         else matched++;
@@ -170,37 +179,42 @@ export async function handleLinkedInBulkImport(
     "Import run telemetry"
   );
 
-  // Emit connector_sync event — enables automation triggers + event log audit trail
-  const syncEventId = randomUUID();
-  const syncData = {
-    provider: "linkedin",
-    workspaceId,
-    entitiesCreated: created,
-    entitiesUpdated: updated,
-    entitiesMatched: matched,
-    failed,
-    syncStatus: failed === contacts.length ? "error" : "success",
-  };
-
-  emitSideEffects({
-    subjectType: "connector_sync",
-    action: "complete",
-    subjectId: syncEventId,
-    userId,
-    workspaceId,
-    data: syncData,
-  }).catch(() => {});
-
-  eventRepository
-    .append({
-      id: syncEventId,
-      version: "v1",
-      type: "connector_sync.complete.completed",
+  // The run's end: its links are synced as of now, and the fact that says so
+  // (activity, rules on a sync, webhooks). Keyed on the job, so a job delivered
+  // again is one run.
+  await commitOwedWrite(async (tx) => {
+    await tx
+      .update(entityExternalLinks)
+      .set({ lastSyncedAt: new Date() })
+      .where(
+        and(
+          eq(entityExternalLinks.provider, "linkedin"),
+          eq(
+            entityExternalLinks.nangoConnectionId,
+            DIRECT_IMPORT_CONNECTION_ID
+          ),
+          inArray(entityExternalLinks.entityId, [...imported])
+        )
+      );
+    const owed = await oweEvent(tx, {
       subjectType: "connector_sync",
-      data: syncData,
+      action: "complete",
+      subjectId: job.id,
       userId,
+      workspaceId,
+      data: {
+        provider: "linkedin",
+        workspaceId,
+        entitiesCreated: created,
+        entitiesUpdated: updated,
+        entitiesMatched: matched,
+        failed,
+        syncStatus: failed === contacts.length ? "error" : "success",
+      },
       source: "system",
-      timestamp: new Date(),
-    })
-    .catch(() => {});
+      dedupeKey: `connector_sync.complete:linkedin:${job.id}`,
+      delivery: "full",
+    });
+    return { result: undefined, owed: [owed] };
+  });
 }

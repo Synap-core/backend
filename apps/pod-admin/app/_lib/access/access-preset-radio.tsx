@@ -161,7 +161,7 @@ export function AgentPresetsLine() {
   ).map((p) => name(p.id));
   return (
     <span
-      className="text-[11.5px] text-foreground/65"
+      className="type-meta text-foreground/65"
       data-testid="agent-presets-line"
     >
       {t("keyCard.presets", {

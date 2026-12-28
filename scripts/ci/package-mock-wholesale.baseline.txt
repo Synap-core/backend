@@ -16,7 +16,6 @@
 @synap-core/core packages/database/src/services/team-person-bridge.test.ts
 @synap-core/core packages/database/src/services/user-provisioning.test.ts
 @synap-core/core packages/events/src/__tests__/lifecycle-transition.test.ts
-@synap-core/core packages/events/src/__tests__/side-effects.interaction-note.test.ts
 @synap-core/core packages/events/src/__tests__/side-effects.pod-wide-role.test.ts
 @synap-core/core packages/events/src/__tests__/side-effects.sync-origin.test.ts
 @synap-core/core packages/jobs/src/workers/__tests__/fireflies-worker.test.ts

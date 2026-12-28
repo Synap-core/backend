@@ -835,7 +835,7 @@ const LARGER_BODY_LIMITS_MB: ReadonlyArray<readonly [RegExp, number]> = [
   [/^\/api\/(?:hub|hub-protocol)\/media\/transcribe\/?$/, 32],
   // An email with its files (`MAX_MAILGUN_INBOUND_BODY`).
   [/^\/api\/webhooks\/mailgun\/[^/]+\/?$/, 40],
-  // A peer's batch of events (`MAX_BODY_SIZE`, routers/sync.ts).
+  // A peer's batch of events (routers/sync.ts; this is its only bound).
   [/^\/api\/sync\//, 20],
   // A GitHub delivery forwarded by the CP: GitHub's 25MB, the door's own
   // refusal at 26MB, read only after its token is checked

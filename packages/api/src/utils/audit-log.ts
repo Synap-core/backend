@@ -117,7 +117,7 @@ export async function auditLog(
     // through it silently fails to enqueue materialization (the proposal flips to
     // APPROVED but is never written). Other phases keep the fresh instance to
     // avoid double-firing the broadcast/sync hooks (those are driven separately
-    // via emitSideEffects / the repositories).
+    // by the owed fact's delivery / the repositories).
     const eventRepo =
       opts.phase === "validated" ? eventRepository : new EventRepository(sql);
 

@@ -25,14 +25,14 @@ export function SectionTitle({
   const label =
     typeof count === "string" ? count : sectionCountLabel(count ?? null);
   return (
-    <Tag className="flex min-w-0 items-baseline gap-1.5 text-[14px] font-medium tracking-tight text-foreground">
+    <Tag className="flex min-w-0 items-baseline gap-1.5 type-row-title font-medium tracking-tight text-foreground">
       {mark ?? (
         <span className={truncate ? "min-w-0 truncate" : "min-w-0"}>
           {title}
         </span>
       )}
       {label ? (
-        <span className="shrink-0 text-[13px] tabular-nums text-foreground/45">
+        <span className="shrink-0 type-caption tabular-nums text-foreground/45">
           {label}
         </span>
       ) : null}

@@ -441,6 +441,12 @@ services:
     restart: "no"
     environment:
       <<: *backend-env
+      # The API only: it runs BESIDE the older backend on the same job queues.
+      # With its own workers and dispatcher the two would share the work: the
+      # canary would queue jobs only the new version understands (the older one
+      # takes them, finds no rule and calls them done) and delete the queues the
+      # older one still sends to.
+      SYNAP_PROCESS_ROLE: api
       DATABASE_URL: postgresql://synap:${POSTGRES_PASSWORD}@postgres:5432/synap?application_name=backend-canary
       # The canary only has to boot and pass a health check, but it runs
       # BESIDE the production backend on the same Postgres. With the shared
@@ -1359,7 +1365,7 @@ services:
   # ============================================================================
   transcription:
     logging: *default-logging
-    image: ghcr.io/synap-core/transcription-engine:1.0.0-small@sha256:c8736c030c628ec7c925e51d4f261a4526c5a6c0f9499b08a5beccd7546f135b
+    image: ghcr.io/synap-core/transcription-engine:1.1.0-small@sha256:d934e16886064911a5ac85980a5f3249e00328915fadcc41985b787d3238dded
     container_name: ${COMPOSE_PROJECT_NAME:-synap}-transcription
     restart: unless-stopped
     read_only: true

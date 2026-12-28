@@ -68,11 +68,11 @@ export function SettingsForm({
   }
   if (!editable) {
     return (
-      <div className="flex flex-col gap-2 text-[12.5px] text-foreground">
+      <div className="flex flex-col gap-2 type-meta text-foreground">
         <p className="whitespace-pre-wrap">
           {form.description || t("cells.noDescription")}
         </p>
-        <p className="text-[12px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("cells.form.readOnly")}
         </p>
       </div>
@@ -99,7 +99,7 @@ export function SettingsForm({
         errorMessage={problems.name ? t("cells.form.required.name") : undefined}
         autoComplete="off"
       />
-      <p className="text-[12px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {selected !== null
           ? t("cells.form.fromVersion", { n: selected })
           : t("cells.form.first")}
@@ -149,7 +149,7 @@ export function JsonField({
             ? t("cells.form.object")
             : undefined
       }
-      classNames={{ input: "font-mono text-[12px] leading-5" }}
+      classNames={{ input: "font-mono type-meta leading-5" }}
     />
   );
 }
@@ -187,15 +187,13 @@ export function VersionList({
   }
   if (versions.rows.length === 0) {
     return (
-      <p className="text-[12px] text-foreground/65">
-        {t("cells.versions.none")}
-      </p>
+      <p className="type-meta text-foreground/65">{t("cells.versions.none")}</p>
     );
   }
   return (
     <div className="flex flex-col gap-2">
       {dirty && (
-        <p className="text-[12px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("cells.versions.unsaved")}
         </p>
       )}
@@ -218,7 +216,7 @@ export function VersionList({
                   kind={mark.kind}
                   label={t(mark.key, { n: r.version })}
                 />
-                <span className="truncate text-[11.5px] text-foreground/60">
+                <span className="truncate type-meta text-foreground/60">
                   {formatRelative(r.createdAt, Date.now(), { locale })}
                 </span>
               </Button>

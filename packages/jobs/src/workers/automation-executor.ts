@@ -54,6 +54,7 @@ import {
   AUTOMATION_OWNER_LEFT_SPACE,
   setAutomationStatus,
   resolveAutomationPrincipal,
+  automationAsksFirst,
   runInsideAutomationRun,
 } from "@synap/database";
 import type {
@@ -121,7 +122,7 @@ import {
   LIST_TOOL,
   type QueryStepData,
 } from "./steps/query.js";
-import { READ_ONLY_NODE_TYPES } from "./node-effects.js";
+import { READ_ONLY_NODE_TYPES, unverifiedHoldOutput } from "./node-effects.js";
 import { NOT_LISTED_KEY } from "../utils/not-listed.js";
 import {
   executeEntityReadStep,
@@ -426,6 +427,9 @@ async function executeAutomationFlow(params: {
     ...payloadAutomationContext,
     actorAgentUserId: principal.governedAgentUserId,
     authorAgentUserId: principal.authorAgentUserId,
+    asksFirstWrites:
+      automationAsksFirst(automation.metadata) ||
+      payloadAutomationContext.asksFirstWrites === true,
   };
   const producerAgentUserId = principal.producerAgentUserId;
   // The connection this automation runs its capability steps against, when its
@@ -591,6 +595,7 @@ async function executeAutomationFlow(params: {
           sessionId,
           agentUserId: principal.governedAgentUserId,
           authorAgentUserId: principal.authorAgentUserId,
+          ...(automationContext.asksFirstWrites ? { asksFirst: true } : {}),
         }
       : null;
   let automationRun = automationRunOf(runSessionId);
@@ -1187,6 +1192,16 @@ async function executeAutomationFlow(params: {
             break; // Exit retry loop
           }
 
+          // UNVERIFIED RUN: a step that writes or reaches outside is held, and
+          // records why (decision bc17d17f). Read-only steps run below.
+          const held = unverifiedHoldOutput(runContext, node);
+          if (held) {
+            output = held;
+            succeeded = true;
+            lastError = undefined;
+            break; // Exit retry loop
+          }
+
           switch (node.type) {
             case "command": {
               // Normalize the LEGACY authored field names (`prompt` / `input`)
@@ -1519,6 +1534,25 @@ async function executeAutomationFlow(params: {
                       context.steps[childNode.id] = {
                         output: previewed.output,
                       };
+                      continue;
+                    }
+
+                    // UNVERIFIED RUN: a body step that writes is held, as in
+                    // the main pass.
+                    const childHeld = unverifiedHoldOutput(
+                      runContext,
+                      childNode
+                    );
+                    if (childHeld) {
+                      iterationResults.push({
+                        iteration: i,
+                        nodeId: childNode.id,
+                        output: childHeld,
+                      });
+                      context.steps[`${childNode.id}_iter${i}`] = {
+                        output: childHeld,
+                      };
+                      context.steps[childNode.id] = { output: childHeld };
                       continue;
                     }
 

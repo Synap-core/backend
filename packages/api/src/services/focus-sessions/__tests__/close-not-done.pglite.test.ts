@@ -29,7 +29,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     close: () => Promise<void>;
   },
-  /** The close events emitted (`emitSideEffects`), for what a link reads. */
+  /** The close events owed, for what a link reads. */
   emitted: [] as Array<{ subjectId?: string; data?: Record<string, unknown> }>,
 }));
 
@@ -69,12 +69,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (f) => {
       h.emitted.push(f);
     }),
-    emitSideEffects: async (p: {
-      subjectId?: string;
-      data?: Record<string, unknown>;
-    }) => {
-      h.emitted.push(p);
-    },
   };
 });
 vi.mock("@synap/jobs", async (importOriginal) => ({
@@ -95,7 +89,7 @@ vi.mock("../../../utils/domain-event-bridge.js", () => ({
   emitHubRealtimeEvent: () => undefined,
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
+  logRequested: async () => "evt",
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";

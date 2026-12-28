@@ -6,8 +6,8 @@
  * isolation:
  *
  *   1. the WRITER calls `notifyPodWideProposal` directly, and
- *   2. the `pod-wide-proposal-notify` reactor lands in the SAME helper off the
- *      writer's `proposal.created` fact (that reactor exists so a writer
+ *   2. the `builtin:pod-wide-proposal-told` rule lands in the SAME helper off
+ *      the writer's `proposal.created` fact (that rule exists so a writer
  *      in `@synap/jobs`, which cannot import this package, is notified at all).
  *
  * `notifyPodWideProposal` carries a durable idempotency guard keyed on
@@ -18,7 +18,7 @@
  * `dev.plan_approval` and again on a peer's.
  *
  * The fix is sequencing, not a new guard: run the direct fan-out to COMPLETION
- * first, then deliver the owed fact, so the reactor has a row to find. The
+ * first, then deliver the owed fact, so the rule has a row to find. The
  * durable guard is still what makes it safe; this only stops the arms racing.
  *
  * The fact itself is OWED by `insertPendingProposal`, in the insert's
@@ -58,7 +58,7 @@ export async function notifyProposalCreatedOrdered(opts: {
   /**
    * The pod-wide fan-out, or `null` when there is nothing to fan out: a
    * WORKSPACE-scoped proposal (its attention is `NotificationService.from
-   * Proposal`, and the reactor explicitly bails on those), or a dedup hit whose
+   * Proposal`, and the rule plans nothing for those), or a dedup hit whose
    * row already notified when it was first filed.
    */
   podWide: PodWideProposalNotification | null;

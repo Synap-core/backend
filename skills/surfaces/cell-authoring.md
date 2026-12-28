@@ -127,7 +127,8 @@ synap cell define \
 
 # Document operations
 synap doc create --title "Q2 Report" --file ./report.md
-synap doc update <docId> --file ./updated-report.md
+synap doc update <docId> --replace "ships Friday" --with "ships Monday"  # one passage
+synap doc update <docId> --file ./updated-report.md   # whole rewrite: an agent's is reviewed
 
 # Arrange cells on an existing bento view
 echo '[{"key":"generated:my-chart","x":0,"y":0,"w":8,"h":6}]' | synap view arrange <viewId>
@@ -173,7 +174,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 62. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 63. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -192,6 +193,7 @@ Frame contract 62. Every op a frame may declare in `reads` and ask with `window.
 - `lens.page`: `since`
 - `sessions.get`: `id`
 - `sessions.ask`: `id`, `slot`
+- `sessions.openAsks`: `limit`
 - `proposals.get`: `id`
 - `playbook.process`: `playbookId`, `playbookIds`
 - `playbook.scorecard`: `playbookId`

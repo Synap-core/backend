@@ -510,5 +510,12 @@
  *      one or asks to connect needs 62; a pod on 61 refuses the reads and
  *      drops the ask, so it holds the bundle. From 62 the shape also holds
  *      the person-only reads and that target.
+ *  63  `sessions.openAsks`: a project's (or space's) open questions for the
+ *      viewer, lean rows a list cell draws with `sessions.ask`
+ *      (`session-open-asks.ts`; `limit`: the owed slots of the sessions
+ *      they own that carry an ask, drafts left out, oldest first). Read once
+ *      over a project (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a
+ *      project filter, read only by Synap's own cells. A bundle that reads
+ *      it needs 63; a pod on 62 refuses it, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 62;
+export const CELL_BRIDGE_CONTRACT_VERSION = 63;

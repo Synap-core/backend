@@ -110,8 +110,8 @@ export interface InsertChannelMessageResult {
 }
 
 /**
- * Insert a channel message + mirror to Discord if bound. Never throws on the
- * mirror path (a delivery failure must not fail the insert).
+ * Insert a channel message + mirror to Discord if bound. The message and its
+ * egress row commit together; delivering it is the bridge's own, later step.
  */
 export async function insertChannelMessage<T = undefined>(
   params: InsertChannelMessageParams & {
@@ -146,7 +146,7 @@ export async function insertChannelMessage<T = undefined>(
   // entityId unless the caller passes it: this writer doesn't load the
   // channel's contextObjectType, and that lookup would be a new query for
   // every producer post — an honest absence beats a per-write lookup.
-  const { msg, existing, owed, alsoOwed } = await database.transaction(
+  const { msg, existing, owed, alsoOwed, mirror } = await database.transaction(
     async (tx) => {
       const [row] = await tx
         .insert(messages)
@@ -201,7 +201,20 @@ export async function insertChannelMessage<T = undefined>(
         const alsoOwed = params.alsoOwe
           ? await params.alsoOwe(tx, row.id)
           : undefined;
-        return { msg: row, existing: undefined, owed, alsoOwed };
+        // Mirror ONLY a row this call inserted: a replayed deterministic id
+        // was mirrored with its first insert. In this transaction, because a
+        // replay is the only retry there is: an egress row lost after the
+        // commit would never be written.
+        const mirror = params.alreadyDelivered
+          ? { mirrored: false, reason: "already-delivered" }
+          : await mirrorMessageToBoundExternal({
+              channel,
+              channelId,
+              content,
+              authorType,
+              tx,
+            });
+        return { msg: row, existing: undefined, owed, alsoOwed, mirror };
       }
 
       // The provider's echo of this external message landed first: one row per
@@ -212,6 +225,7 @@ export async function insertChannelMessage<T = undefined>(
         existing: undefined,
         owed: null,
         alsoOwed: undefined,
+        mirror: { mirrored: false, reason: "duplicate-insert-skipped" },
       };
       if (!params.externalMessageId) return none;
       const [existing] = params.mergeMetadataOnConflict
@@ -252,23 +266,6 @@ export async function insertChannelMessage<T = undefined>(
       inserted: false,
     };
   }
-
-  // Mirror ONLY when this call actually inserted the row. `msg === undefined`
-  // means the PK conflicted — a redelivered producer re-sent a deterministic
-  // id whose row (and mirror enqueue) already happened on the prior delivery;
-  // mirroring again would double-post to the bound external (Discord). The
-  // egress enqueue itself has no idempotency key, so this gate is the dedup.
-  // After commit: the egress never carries a message that rolled back.
-  const mirror = !msg
-    ? { mirrored: false, reason: "duplicate-insert-skipped" as const }
-    : params.alreadyDelivered
-      ? { mirrored: false, reason: "already-delivered" as const }
-      : await mirrorMessageToBoundExternal({
-          channel,
-          channelId,
-          content,
-          authorType,
-        });
 
   return {
     messageId: msg?.id,

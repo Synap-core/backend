@@ -88,7 +88,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...actual,
     ...captureOwedFacts(actual, (f) => h.facts.push(f)),
     dispatchOwed: vi.fn(async () => undefined),
-    emitSideEffects: vi.fn(async () => undefined),
     dispatchLifecycleTransition: vi.fn(async () => undefined),
     getBoss: () => ({
       send: async (
@@ -106,7 +105,7 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
   checkPermissionOrPropose: async () => ({ granted: true }),
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../evaluations/judge-material.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

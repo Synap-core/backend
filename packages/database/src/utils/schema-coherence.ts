@@ -47,6 +47,7 @@ import { agentTemplates } from "../schema/agent-templates.js";
 import { agentDuties } from "../schema/agent-duties.js";
 import { focusSessions } from "../schema/focus-sessions.js";
 import { links } from "../schema/links.js";
+import { relations } from "../schema/relations.js";
 import { waits } from "../schema/waits.js";
 import { eventOutbox } from "../schema/event-outbox.js";
 import { writeReceipts } from "../schema/write-receipts.js";
@@ -180,6 +181,39 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "relations",
     column: "correlation_id",
     addedBy: "0107_provenance_columns.sql",
+  },
+  // relations — history (0565). Every reader that asks "linked now" filters on
+  // `state` (`liveRelationWhere`) from W2 on, so a pod missing it would fail
+  // those reads outright.
+  {
+    table: "relations",
+    column: "state",
+    addedBy: "0565_relations_state_and_history.sql",
+  },
+  {
+    table: "relations",
+    column: "updated_at",
+    addedBy: "0565_relations_state_and_history.sql",
+  },
+  {
+    table: "relations",
+    column: "released_at",
+    addedBy: "0565_relations_state_and_history.sql",
+  },
+  {
+    table: "relations",
+    column: "released_by",
+    addedBy: "0565_relations_state_and_history.sql",
+  },
+  {
+    table: "relations",
+    column: "release_reason",
+    addedBy: "0565_relations_state_and_history.sql",
+  },
+  {
+    table: "relations",
+    column: "replaced_by_link_id",
+    addedBy: "0565_relations_state_and_history.sql",
   },
 
   // proposals — session_id FK (0119_add_session_id_to_proposals.sql)
@@ -688,12 +722,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "origin",
     addedBy: "0400_synap_account_key_origin.sql",
   },
-  // Which signed-in browser a pod app's key belongs to (0587): every mint,
+  // Which signed-in browser a pod app's key belongs to (0590): every mint,
   // refresh and sign-out of a pod app reads it.
   {
     table: "api_keys",
     column: "oauth_family_id",
-    addedBy: "0587_api_keys_oauth_family.sql",
+    addedBy: "0590_api_keys_oauth_family.sql",
   },
 
   // api_key_external_users — sub-token mappings (0018)
@@ -1267,6 +1301,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "resource_shares",
     column: "published_collection",
     addedBy: "0336_site_collections.sql",
+  },
+  // A page shared with one person (0588). The guest probe of every signed-in
+  // write reads `grantee_user_id`, so without it every write 500s.
+  {
+    table: "resource_shares",
+    column: "grantee_user_id",
+    addedBy: "0588_person_page_shares.sql",
+  },
+  {
+    table: "resource_shares",
+    column: "grantee_email",
+    addedBy: "0588_person_page_shares.sql",
   },
 
   // A session's OWN phases (0270). Every session read selects `stages`, so a
@@ -2629,8 +2675,8 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "claimed_until",
     addedBy: "0372_inbound_deliveries_and_observation_keys.sql",
   },
-  // The door of a row with no inbound source (0500, the n8n inbox). Absence
-  // means every n8n item fails to store, and its door answers 500.
+  // The door of a row with no inbound source (0500). Absence means every
+  // delivery of a provider's own door fails to store, and it answers 500.
   {
     table: "inbound_deliveries",
     column: "source",
@@ -4118,6 +4164,9 @@ const REQUIRED_INDEX_TABLES = [
   // every idempotent link insert conflicts on it. Partial since 0535; see
   // `LINK_UNIQUE_EDGE_CONFLICT`.
   links,
+  // Relations history (0565): `idx_relations_replaced_by` is what the foreign
+  // key's ON DELETE SET NULL reads, so a delete of a relation does not scan.
+  relations,
   // Waits (0499): `uq_waits_waiting` IS "one waiting Wait per subject, part
   // and until"; the door's create conflicts on it (ON CONFLICT DO NOTHING).
   // The partial ref, due-date and lapse indexes are what fires a Wait.

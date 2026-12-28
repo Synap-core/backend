@@ -38,13 +38,11 @@ import { CopyButton, ErrorNote } from "../copy-button";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { CellByKey, RenderedObject } from "../object/content/rendered-object";
 import { RendererSkeleton } from "../object/content/module-frame";
-import type { DrawFailure } from "../object/content/draw-failure";
+import { readFailure, type DrawFailure } from "../object/content/draw-failure";
+import { HIDDEN_CODES } from "../object/content/markdown-model";
 import { DocumentContentSection } from "../object/content/content-block";
 import { useDocumentContent } from "../object/content/use-document-content";
-import {
-  readRenderersStatus,
-  useObjectRenderer,
-} from "../object/content/use-object-renderer";
+import { useObjectRenderer } from "../object/content/use-object-renderer";
 import { spaceMapPlacement } from "../space-map/model";
 import {
   PickerBody,
@@ -87,9 +85,12 @@ import {
   preselectedCandidate,
   declaredCellRow,
   DECLARED_KEY,
-  isDrawableHomeCell,
+  cellRunsHere,
+  homeCellToRead,
+  type HomeCellRead,
   viewKey,
   visibleHomeViews,
+  homeReadSpace,
   WHITEBOARD_KEY,
   type HomeChoice,
   type HomePageChoice,
@@ -109,6 +110,12 @@ export interface HomeScope {
   name: string;
   /** The space it reads in: the space itself, the project's own space (a goal's project's), or a kind's home space (the one its views are listed in). */
   workspaceId: string | null;
+  /**
+   * Where the DRAWN Home reads, when that is not `workspaceId` (`homeReadSpace`):
+   * `null` = the whole pod. A kind's Home counts the kind pod-wide, as its
+   * Records tab does (founder, 27 Dec 2026). Omitted = `workspaceId`.
+   */
+  readsIn?: string | null;
 }
 
 /** The word the Home's copy uses for what owns it (`track` reads as "goal"). */
@@ -124,11 +131,31 @@ function homeAnchor(scope: HomeScope) {
 
 /** The Home's state, read through the one resolution. */
 export function useHomeState(scope: HomeScope): HomeState {
-  return homeState(
-    useObjectRenderer(homeSubject(scope.of, scope.id), {
-      workspaceId: scope.workspaceId,
-    })
+  const read = useObjectRenderer(homeSubject(scope.of, scope.id), {
+    workspaceId: scope.workspaceId,
+  });
+  return homeState(read, useHomeCellRead(homeCellToRead(read)));
+}
+
+/** One cell's own row, wherever it is installed (`CellByKey` reads the same). */
+function useHomeCellRead(cellKey: string | null): HomeCellRead | undefined {
+  const query = trpc.widgetDefinitions.get.useQuery(
+    { typeKey: cellKey ?? "" },
+    { enabled: cellKey !== null, retry: false }
   );
+  if (cellKey === null) return undefined;
+  if (query.error) {
+    const code = query.error.data?.code;
+    // Not this reader's to see, or gone: it cannot be shown here.
+    if (code && HIDDEN_CODES.has(code)) return { state: "ok", row: null };
+    return {
+      state: "failed",
+      failure: readFailure("cell", query.error),
+      retry: () => void query.refetch(),
+    };
+  }
+  if (query.isLoading) return { state: "loading" };
+  return { state: "ok", row: query.data };
 }
 
 /**
@@ -301,7 +328,7 @@ function DrawnHome({
                 }
               : {}),
           }}
-          workspaceId={scope.workspaceId}
+          workspaceId={homeReadSpace(scope)}
           title={scope.name}
           fill
           fallback={
@@ -326,11 +353,7 @@ function DrawnHome({
     case "surface":
       if (home.surface.type === "view") {
         return (
-          <HomeView
-            viewId={home.surface.id}
-            title={home.title}
-            workspaceId={scope.workspaceId}
-          />
+          <HomeView viewId={home.surface.id} title={home.title} scope={scope} />
         );
       }
       if (home.surface.type === "document") {
@@ -408,7 +431,7 @@ function Invitation({
 }
 
 /**
- * A Home pod admin cannot draw (`isDrawableHomeCell`): EXPLAIN, naming the
+ * A Home pod admin cannot run (`cellRunsHere`): EXPLAIN, naming the
  * current Home when it is known (its title, else "The current Home"), with ONE
  * act to choose another (lane H3, finding 5d0bc7be). Never a dead block, and
  * never another surface drawn in its place: the Home stays what was set
@@ -521,11 +544,11 @@ function HomeReadFailed({
 function HomeView({
   viewId,
   title,
-  workspaceId,
+  scope,
 }: {
   viewId: string;
   title: string | null;
-  workspaceId: string | null;
+  scope: Pick<HomeScope, "workspaceId" | "readsIn">;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const query = trpc.views.get.useQuery({ id: viewId }, { retry: false });
@@ -568,7 +591,7 @@ function HomeView({
         viewType: view.type?.trim() ?? "",
         render: viewBindingRender(view.config),
       }}
-      workspaceId={view.workspaceId ?? workspaceId}
+      workspaceId={homeReadSpace(scope, view.workspaceId)}
       title={name}
       fill
       fallback={door}
@@ -898,10 +921,14 @@ function HomePickerBody({
   // The row the Home is now: the pick starts there, and it cannot be set again.
   const currentKey = currentHomeKey(home, mapCellKey);
   const declared = scope.of === "workspace" ? (declaredHome ?? null) : null;
-  const declaredCellKey = declaredCellRow(declared, mapCellKey, (key) => {
-    const read = readRenderersStatus(status.data);
-    return !!read && isDrawableHomeCell(read, key);
-  });
+  const declaredRead = useHomeCellRead(
+    declared?.kind === "cell" ? declared.cellKey : null
+  );
+  const declaredCellKey = declaredCellRow(
+    declared,
+    mapCellKey,
+    () => declaredRead?.state === "ok" && cellRunsHere(declaredRead.row)
+  );
   const startKey = preselectedCandidate({
     declaredCellKey,
     of: scope.of,
@@ -1088,7 +1115,7 @@ function HomePickerBody({
             <HomeView
               viewId={selectedView.id}
               title={selectedView.name || null}
-              workspaceId={scope.workspaceId}
+              scope={scope}
             />
           </PickerPreviewFrame>
         </PickerPreview>

@@ -415,6 +415,10 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "forms.update": "FOUNDER: a form whose public link posts into the pod",
     "shares.share":
       "FOUNDER: shares the person's own content; revocable; no key or rule over the pod",
+    "shares.sharePage":
+      "one frozen page to one named person, as shares.share: they get no seat; revocable",
+    "shares.updatePage":
+      "another version to somebody the page is already shared with; revocable",
     "shares.rotateLink": "replaces a share link (the old one stops)",
     "shares.publish": "FOUNDER: publishes the person's own content; revocable",
     "shares.configureSite": "FOUNDER: a public site of the person's content",

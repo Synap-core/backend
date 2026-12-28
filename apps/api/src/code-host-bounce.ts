@@ -11,15 +11,37 @@
  * console through `configuredPodAdminBase`, sends the browser on. Of the query
  * only `returnTo` is read, and only when it is an allow-listed pod admin path
  * (`safeCodeHostReturnTo`, the rule `preferences.connectCodeHost` checked
- * first); nothing else the hop sends is forwarded.
+ * first). The CP's RESULT is forwarded too, validated: `codeHost`
+ * (`connected` | `error`) and `codeHostError` (an uppercase code), so the page
+ * can move on at once or name the refusal; nothing else the hop sends is
+ * forwarded.
  */
 
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import {
   CODE_HOST_DEFAULT_RETURN_TO,
   safeCodeHostReturnTo,
 } from "@synap-core/types/service-marks";
 import { configuredPodAdminBase } from "./pod-admin-config.js";
+
+const CODE_HOST_RESULTS = new Set(["connected", "error"]);
+const CODE_HOST_ERROR_CODE = /^[A-Z0-9_]{1,64}$/;
+
+/** The CP's result params that survive the hop, each validated. */
+function forwardedResult(
+  c: Context
+): Array<readonly [name: string, value: string]> {
+  const out: Array<readonly [string, string]> = [];
+  const result = c.req.query("codeHost");
+  if (result !== undefined && CODE_HOST_RESULTS.has(result)) {
+    out.push(["codeHost", result]);
+    const code = c.req.query("codeHostError");
+    if (code !== undefined && CODE_HOST_ERROR_CODE.test(code)) {
+      out.push(["codeHostError", code]);
+    }
+  }
+  return out;
+}
 
 export function registerCodeHostBounce(app: Hono): void {
   app.get("/admin/code-host", (c) => {
@@ -38,6 +60,10 @@ export function registerCodeHostBounce(app: Hono): void {
     const to =
       safeCodeHostReturnTo(c.req.query("returnTo")) ??
       CODE_HOST_DEFAULT_RETURN_TO;
-    return c.redirect(new URL(to, admin.base).toString(), 302);
+    const target = new URL(to, admin.base);
+    for (const [name, value] of forwardedResult(c)) {
+      target.searchParams.set(name, value);
+    }
+    return c.redirect(target.toString(), 302);
   });
 }

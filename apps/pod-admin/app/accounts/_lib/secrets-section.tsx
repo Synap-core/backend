@@ -170,10 +170,10 @@ export function SecretsSection() {
               data-secrets-empty=""
               className="flex flex-col gap-1 px-3 py-6"
             >
-              <p className="text-[13.5px] text-foreground">
+              <p className="type-caption text-foreground">
                 {t("secrets.empty")}
               </p>
-              <p className="text-[12.5px] text-foreground/65">
+              <p className="type-meta text-foreground/65">
                 {t("secrets.emptyWhy")}
               </p>
             </div>
@@ -224,7 +224,7 @@ export function SecretsSection() {
                     strokeWidth={2}
                     aria-hidden
                   />
-                  <p className="text-[12.5px] leading-relaxed text-foreground/80">
+                  <p className="type-meta leading-relaxed text-foreground/80">
                     {t(`attention.${a.key}` as const, { n: a.n })}
                   </p>
                 </li>

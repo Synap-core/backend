@@ -37,6 +37,7 @@
  * (`review-rows.ts`).
  */
 
+import { keepPreviousData } from "@tanstack/react-query";
 import { useViewerId } from "../../../../lib/viewer-id";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -84,6 +85,7 @@ import {
   reviewFilterOf,
   reviewRows,
   NEEDS_YOU_PAGE_LIMIT,
+  unreadProposalIds,
   reviewSessionOf,
   rejectedRows,
   rowsInView,
@@ -135,6 +137,9 @@ import {
 import { showReceipt } from "../../../_lib/receipt/decision-receipt-toast";
 
 const CATALOGS = { en, fr };
+
+/** The most one `proposals.list` read answers, by page or by id. */
+const LIST_READ_MAX = 100;
 
 /**
  * What is waiting, or what was decided. The packages replaced the old
@@ -225,9 +230,48 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   // drawer reads the whole request (`proposals.get`). One pending document
   // edit carried 1.3 MB of body here (finding 9b2f9d5f).
   const pending = trpc.proposals.list.useQuery(
-    { status: "pending", limit: 100, detail: "summary", ...scope },
+    { status: "pending", limit: LIST_READ_MAX, detail: "summary", ...scope },
     { staleTime: 15_000 }
   );
+  // That read stops at its newest page while a row may be an older request:
+  // the ones on screen it did not carry are read by id, so every listed
+  // request has its verdict and "Approve everything" can take it.
+  const unread = useMemo(
+    () =>
+      pending.data
+        ? unreadProposalIds(
+            signals.data?.page?.blocking.rows ?? [],
+            new Set(pending.data.items.map((p) => p.id)),
+            LIST_READ_MAX
+          )
+        : [],
+    [pending.data, signals.data]
+  );
+  const older = trpc.proposals.list.useQuery(
+    {
+      status: "pending",
+      limit: LIST_READ_MAX,
+      detail: "summary",
+      proposalIds: unread,
+      ...scope,
+    },
+    {
+      enabled: unread.length > 0,
+      staleTime: 15_000,
+      // The set changes as requests are decided: rows keep their verdict and
+      // their project while the next set is read.
+      placeholderData: keepPreviousData,
+    }
+  );
+  const pendingItems = useMemo(() => {
+    const first = pending.data?.items ?? [];
+    if (unread.length === 0) return first;
+    const seen = new Set(first.map((p) => p.id));
+    return [
+      ...first,
+      ...(older.data?.items ?? []).filter((p) => !seen.has(p.id)),
+    ];
+  }, [pending.data, older.data, unread]);
 
   useEffect(() => {
     if (signals.isError) redirectToLoginIfUnauthorized(signals.error);
@@ -235,7 +279,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
 
   const facts = useMemo(() => {
     const map = new Map<string, ProposalFacts>();
-    for (const p of pending.data?.items ?? []) {
+    for (const p of pendingItems) {
       map.set(p.id, {
         id: p.id,
         proposalType: p.proposalType,
@@ -247,6 +291,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         viewerCanReviewReason: p.viewerCanReviewReason,
         workspaceId: p.workspaceId,
         sessionId: p.sessionId,
+        projectId: p.projectId,
         appName: p.appName,
         agentName: p.agentName,
         authorName: p.authorName,
@@ -276,7 +321,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       });
     }
     return map;
-  }, [pending.data]);
+  }, [pendingItems]);
 
   const viewerUserId = useViewerId();
   const rows = useMemo(
@@ -434,7 +479,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       batchApprove.mutateAsync(input);
     const results = confirmed
       ? await runConfirmed(confirmed, send)
-      : await runSweepOf(picked, pending.data?.items ?? [], sensitivity, send);
+      : await runSweepOf(picked, pendingItems, sensitivity, send);
     if (results.length === 0) return;
     const outcome = summarizeBatch(picked, results);
     setFailures(outcome.failures);
@@ -471,7 +516,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   } | null>(null);
   function askToSweep(picked: ReviewRow[], scope: SweepScope) {
     setConfirmFor({
-      confirm: sweepConfirmOf(picked, pending.data?.items ?? [], sensitivity),
+      confirm: sweepConfirmOf(picked, pendingItems, sensitivity),
       scope,
     });
   }
@@ -633,7 +678,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         actions={
           filter !== "history" && (
             <>
-              <span className="text-[12px] font-medium text-foreground/65">
+              <span className="type-meta font-medium text-foreground/65">
                 {t("groupBy")}
               </span>
               <SegmentedChoice
@@ -705,7 +750,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                   tab: "h-9 px-1",
                   cursor: "bg-primary",
                   tabContent:
-                    "text-[12.5px] font-medium text-foreground/65 group-data-[selected=true]:text-foreground",
+                    "type-meta font-medium text-foreground/65 group-data-[selected=true]:text-foreground",
                 }}
               >
                 {VIEWS.map((v) => (
@@ -715,7 +760,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                       <span className="inline-flex items-center gap-1.5">
                         {t(v.label)}
                         {v.key === "all" && signals.data && (
-                          <span className="tabular text-[11px] text-foreground/65">
+                          <span className="tabular type-label text-foreground/65">
                             {counts.all}
                           </span>
                         )}
@@ -728,7 +773,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           />
 
           {offerLayout && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 px-1 text-[12.5px] text-foreground/65">
+            <div className="mb-3 flex flex-wrap items-center gap-2 px-1 type-meta text-foreground/65">
               <span className="flex-1">{t("layout.note")}</span>
               <Button
                 size="sm"
@@ -799,7 +844,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
               aria-label="Batch actions"
               className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10"
             >
-              <span className="text-[12.5px] text-foreground/85">
+              <span className="type-meta text-foreground/85">
                 {batch.rows.length} changes selected
                 <span className="text-foreground/65">
                   {" "}
@@ -807,7 +852,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                 </span>
               </span>
               {batch.tooMany && (
-                <span className="text-[12px] text-status-down">
+                <span className="type-meta text-status-down">
                   At most 50 proposals in one batch.
                 </span>
               )}
@@ -854,7 +899,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
             >
               <ul className="flex flex-col gap-0.5">
                 {failures.map((f) => (
-                  <li key={f.title} className="text-[12.5px]">
+                  <li key={f.title} className="type-meta">
                     <span className="font-medium">{f.title}</span> — {f.error}
                   </li>
                 ))}
@@ -946,7 +991,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           )}
 
           {filter !== "history" && shownOfTotal && (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-foreground/65">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 type-meta text-foreground/65">
               <span>{shownOfTotal}</span>
             </div>
           )}

@@ -1,139 +1,172 @@
 /**
- * Event End — flip event-mode focus sessions into their `post` stage.
+ * Event end: a session bound to an event (event mode) moves to its `post` step
+ * when the event is over.
  *
- * The autonomous counterpart of `run-event-sync`. On a 5-minute cron the jobs
- * `event-end-cron` worker invokes this in-process via the `registerEventEndRunner`
- * IoC slot (jobs can't import @synap/api).
+ * "Event mode" time-boxes a capture channel to an event through a focus session
+ * whose `subjectEntityId` is the event; captures during the window link to it
+ * through the `session --produced--> entity` edge. The end is a Wait
+ * (`armEventEndWait`, @synap/database), and its effect here moves the session:
+ *   updateFocusSession({ currentStage: 'post' })  →
+ *   `focus_session.stage_changed`  →  the built-in rule
+ *   `builtin:ended-event-gets-its-recap` enqueues the `session-recap` worker.
  *
- * UNIFIED "event mode": event mode is not a separate channel — it time-boxes the
- * existing capture channel to an event via a focus session whose
- * `subjectEntityId` is the event entity. Captures during the window auto-link to
- * the event through the `session --produced--> entity` edge. When the event's
- * `endDate` crosses `now`, THIS runner advances that session to the `post` stage:
- *   updateFocusSession({ currentStage: 'post' })  →  emits
- *   `focus_session.stage_changed.post`  →  the session-recap reactor
- *   (@synap/events side-effects) enqueues the `session-recap` worker.
- *
- * We flip the stage as the SESSION OWNER (no agentUserId) so it auto-applies —
- * the stage flip is a system mechanic, not an agent write; governance lives on
- * the recap's follow-up proposal, not here.
- *
- * Idempotency is migration-free: a `systemData.eventEndFired` boolean stamp on
- * the event entity (jsonb_set), mirroring event-sync's watermark technique. An
- * already-fired event is filtered out of the query, so this stays cheap after the
- * first pass and never re-fires a recap.
+ * It moves as the SESSION OWNER (no agentUserId) so it auto-applies: a system
+ * mechanic, not an agent write; governance lives on the recap's follow-up
+ * proposal, not here.
  */
 
 import {
-  db,
-  entities,
-  focusSessions,
-  eq,
   and,
+  armEventEndWait,
+  db,
   drizzleSql,
+  entities,
+  eq,
+  focusSessions,
+  inArray,
+  isNull,
+  waits,
 } from "@synap/database";
+import { judgeWaitNow } from "@synap/jobs/workers/waits-wake.js";
+import type { WaitEffectOutside } from "@synap/jobs/workers/waits.js";
 import { createLogger } from "@synap-core/core";
+import { calendarDayIn, DAY_MS } from "@synap-core/types/time";
+import { EVENT_END_WAIT_ORIGIN } from "@synap-core/types/waits";
 import { updateFocusSession } from "../focus-sessions/update-session.js";
 
 const logger = createLogger({ module: "event-end" });
 
+const POST_STAGE = "post";
+
+/** How long one move holds its Wait; a runner that died is re-sent after it. */
+const LEASE_SECONDS = 120;
+
 /**
- * Only consider events whose endDate crossed within this look-back window. The
- * `eventEndFired` stamp already makes the query cheap after the first pass; this
- * bound keeps the FIRST pass (on a pod with historical events) from scanning an
- * unbounded backlog and only recaps freshly-ended events (a still-open session
- * for an event that ended long ago is a stale-session edge case).
+ * How long after its end an event is still caught up by the coverage pass (the
+ * pod was off): an older one is left alone, its session is a stale one.
  */
 const LOOKBACK_DAYS = 7;
 
-export interface RunEventEndResult {
-  scanned: number;
-  flipped: number;
-  stamped: number;
-}
+/** Built on call: an import-time column read breaks suites that stub the db. */
+const endDateOf = () =>
+  drizzleSql<string | null>`${entities.properties}->>'endDate'`;
 
-/** Stamp `systemData.eventEndFired = true` on the event (atomic single-leaf). */
-async function stampFired(eventId: string): Promise<void> {
-  await db
-    .update(entities)
-    .set({
-      systemData: drizzleSql`jsonb_set(COALESCE(${entities.systemData}, '{}'::jsonb), '{eventEndFired}', 'true'::jsonb, true)`,
-      updatedAt: new Date(),
-    })
-    .where(eq(entities.id, eventId));
-}
+/**
+ * The stamp the previous release put on an event whose end it had handled, in
+ * place of a fired Wait. Goes with `PREVIOUS_RELEASE_QUEUES` (@synap/jobs
+ * `previous-release.ts`), once no event of that time is within the lookback.
+ */
+const endAlreadyFired = () =>
+  drizzleSql<boolean>`coalesce(${entities.systemData}->>'eventEndFired', 'false') = 'true'`;
 
-export async function runEventEnd(): Promise<RunEventEndResult> {
-  const now = new Date();
-  const lookbackStart = new Date(
-    now.getTime() - LOOKBACK_DAYS * 24 * 3_600_000
-  );
+/** The `advance_stage` effect of an event's end (`registerWaitEffect`, apps/api). */
+export const eventEndWaitEffect: WaitEffectOutside = {
+  origins: [EVENT_END_WAIT_ORIGIN],
+  leaseSeconds: LEASE_SECONDS,
+  async run({ wait, effect, now }) {
+    const eventId = wait.subjectId;
+    const [event] = await db
+      .select({ endDate: endDateOf() })
+      .from(entities)
+      .where(and(eq(entities.id, eventId), isNull(entities.deletedAt)))
+      .limit(1);
+    if (!event) return { status: "lost", outcomeCode: "event_gone" };
+    if (event.endDate !== effect.params?.endDate) {
+      await armEventEndWait(db, eventId, now, now);
+      return { status: "lost", outcomeCode: "end_moved" };
+    }
 
-  // Event entities whose endDate has crossed `now` (within the look-back window)
-  // and that haven't been fired yet.
-  const rows = await db.query.entities.findMany({
-    where: and(
-      eq(entities.type, "event"),
-      drizzleSql`${entities.properties}->>'endDate' IS NOT NULL`,
-      drizzleSql`(${entities.properties}->>'endDate')::timestamptz <= ${now.toISOString()}`,
-      drizzleSql`(${entities.properties}->>'endDate')::timestamptz >= ${lookbackStart.toISOString()}`,
-      drizzleSql`COALESCE(${entities.systemData}->>'eventEndFired', 'false') <> 'true'`
-    ),
-    columns: { id: true, userId: true, workspaceId: true },
-  });
-
-  let flipped = 0;
-  let stamped = 0;
-
-  for (const event of rows) {
-    // Find the ACTIVE focus session bound to this event (event mode).
     const session = await db.query.focusSessions.findFirst({
       where: and(
-        eq(focusSessions.subjectEntityId, event.id),
+        eq(focusSessions.subjectEntityId, eventId),
         eq(focusSessions.status, "active")
       ),
       columns: { id: true, userId: true, currentStage: true },
     });
-
-    if (session && session.currentStage !== "post") {
-      // Flip as the session owner (no agentUserId) so it auto-applies and emits
-      // `focus_session.stage_changed.post`. updateFocusSession is idempotent on
-      // an unchanged stage (it only emits on an actual change).
-      try {
-        const res = await updateFocusSession({
-          sessionId: session.id,
-          userId: session.userId,
-          currentStage: "post",
-        });
-        if (res.status === "updated") {
-          flipped += 1;
-        } else {
-          logger.warn(
-            { sessionId: session.id, status: res.status },
-            "event-end: session stage flip did not apply"
-          );
-        }
-      } catch (err) {
-        logger.warn(
-          { err, sessionId: session.id, eventId: event.id },
-          "event-end: session stage flip failed — leaving unstamped for retry"
-        );
-        // Do NOT stamp on failure so the next tick retries.
-        continue;
-      }
+    if (!session) return { status: "applied", outcomeCode: "no_session" };
+    if (session.currentStage === POST_STAGE) {
+      return { status: "applied", outcomeCode: "already_there" };
     }
-
-    // Stamp fired (whether or not there was a session) so we never rescan it.
-    await stampFired(event.id).catch((err) =>
-      logger.warn({ err, eventId: event.id }, "event-end: fired stamp failed")
+    // A throw leaves the Wait waiting: tried again once the claim ran out.
+    const res = await updateFocusSession({
+      sessionId: session.id,
+      userId: session.userId,
+      currentStage: POST_STAGE,
+    });
+    if (res.status === "updated") return { status: "applied" };
+    logger.warn(
+      { sessionId: session.id, status: res.status },
+      "event-end: session stage move did not apply"
     );
-    stamped += 1;
-  }
+    return { status: "lost", outcomeCode: "not_moved" };
+  },
+};
 
-  logger.info(
-    { scanned: rows.length, flipped, stamped },
-    "event-end run complete"
+/**
+ * THE `event_end` COVERAGE PASS (the waits tick, every 5 minutes), the net
+ * under an end that moved or a lost Wait: every event an active session is bound
+ * to, not in its `post` step, gets the Wait of the end it has now, unless that
+ * end already has one waiting or fired. An end that passed since the session
+ * was opened is judged at once. Reads active sessions, never the events.
+ */
+export async function coverEventEndWaits(
+  now: Date = new Date()
+): Promise<{ checked: number; armed: number }> {
+  // Compared as text: a value that is no date is skipped, never cast.
+  const from = calendarDayIn(now.getTime() - LOOKBACK_DAYS * DAY_MS, "UTC");
+  const bound = await db
+    .selectDistinctOn([entities.id], {
+      eventId: entities.id,
+      endDate: endDateOf(),
+      boundAt: focusSessions.createdAt,
+      alreadyFired: endAlreadyFired(),
+    })
+    .from(focusSessions)
+    .innerJoin(entities, eq(entities.id, focusSessions.subjectEntityId))
+    .where(
+      and(
+        eq(focusSessions.status, "active"),
+        drizzleSql`${focusSessions.currentStage} IS DISTINCT FROM ${POST_STAGE}`,
+        eq(entities.type, "event"),
+        isNull(entities.deletedAt),
+        drizzleSql`${endDateOf()} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'`,
+        drizzleSql`left(${endDateOf()}, 10) >= ${from}`
+      )
+    )
+    .orderBy(entities.id, focusSessions.createdAt);
+  if (bound.length === 0) return { checked: 0, armed: 0 };
+
+  const known = await db
+    .select({ eventId: waits.subjectId, then: waits.then })
+    .from(waits)
+    .where(
+      and(
+        eq(waits.subjectType, "entity"),
+        inArray(
+          waits.subjectId,
+          bound.map((b) => b.eventId)
+        ),
+        eq(waits.origin, EVENT_END_WAIT_ORIGIN),
+        inArray(waits.state, ["waiting", "fired"])
+      )
+    );
+  const has = new Set(
+    known.map((w) => `${w.eventId} ${String(w.then.params?.endDate)}`)
   );
-
-  return { scanned: rows.length, flipped, stamped };
+  let armed = 0;
+  for (const b of bound) {
+    if (has.has(`${b.eventId} ${b.endDate}`)) continue;
+    // Its session was moved then: one a person took back stays where it is. An
+    // end moved to a later date is a new one.
+    if (b.alreadyFired && Date.parse(String(b.endDate)) <= now.getTime()) {
+      continue;
+    }
+    const r = await armEventEndWait(db, b.eventId, b.boundAt, now);
+    if (r?.status !== "created") continue;
+    armed += 1;
+    if (r.wait.untilAt && r.wait.untilAt.getTime() <= now.getTime()) {
+      await judgeWaitNow(r.wait.id);
+    }
+  }
+  return { checked: bound.length, armed };
 }

@@ -11,6 +11,9 @@
  *     back: the row reads as before the call, nothing is owed or logged, and
  *     an update's new body is never uploaded (the owe precedes the claim).
  *
+ * The body door (`setBodyOwingFact`) and a rename-only patch are held to the
+ * same two cases.
+ *
  * NEGATIVE CONTROLS: owe after the commit (outside the door's transaction)
  * and the rollback cases go red (the write stays); owe after the content
  * claim and "never uploaded" goes red; drop `id: owed.id` from the audit row
@@ -90,7 +93,13 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { db } from "@synap/database";
 import { documentsRouter } from "./documents.js";
+import { setBodyOwingFact } from "../services/entity-body/create-document-fact.js";
+import {
+  writePatch,
+  type PatchDocumentRow,
+} from "../services/document-patch/apply-document-patch.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0502 = readFileSync(
@@ -209,6 +218,80 @@ describe("documents.update owes its fact in the update's transaction", () => {
     expect(h.blobs.get(doc.key)).toBe(body);
     expect(await owedOf(doc.id)).toEqual([]);
     expect(completedAudits("update")).toEqual([]);
+  });
+});
+
+describe("a new body document owes its create in the create's transaction", () => {
+  const write = (title: string) =>
+    setBodyOwingFact(db, {
+      entityId: randomUUID(),
+      userId: USER,
+      workspaceId: WS,
+      title,
+      provenance: { createdByKind: "human", createdByUserId: USER },
+      text: "A long enough body.",
+      forceDocument: true,
+    });
+  const titled = async (title: string) =>
+    q<{ id: string }>(`select id from documents where title = $1`, [title]);
+
+  it("one owed row", async () => {
+    const made = await write("Body kept");
+    expect((await titled("Body kept")).map((r) => r.id)).toEqual([
+      made.documentId,
+    ]);
+    expect((await owedOf(made.documentId!)).map((o) => o.type)).toEqual([
+      "document.create.completed",
+    ]);
+  });
+
+  it("a failed owe leaves no document", async () => {
+    h.failOwe = "document.create.completed";
+    await expect(write("Body refused")).rejects.toThrow("owe failed");
+    expect(await titled("Body refused")).toEqual([]);
+  });
+});
+
+describe("a rename-only patch owes its fact in the rename's transaction", () => {
+  const rename = (id: string, key: string) =>
+    writePatch({
+      doc: {
+        id,
+        title: "Seeded",
+        type: "markdown",
+        mimeType: "text/markdown",
+        workspaceId: WS,
+        userId: USER,
+        storageKey: key,
+        metadata: {},
+      } as unknown as PatchDocumentRow,
+      base: { revision: 1 },
+      baseContent: "# Seeded",
+      newContent: "# Seeded",
+      author: { kind: "user", id: USER },
+      message: "Rename",
+      diagnostics: { items: [] },
+      rename: { before: "Seeded", after: "Renamed" },
+    });
+
+  it("one owed row", async () => {
+    const doc = await seedDocument();
+    await rename(doc.id, doc.key);
+    expect((await owedOf(doc.id)).map((o) => o.type)).toEqual([
+      "document.update.completed",
+    ]);
+  });
+
+  it("a failed owe rolls the rename back, nothing owed", async () => {
+    const doc = await seedDocument();
+    h.failOwe = "document.update.completed";
+    await expect(rename(doc.id, doc.key)).rejects.toThrow();
+    const [row] = await q<{ title: string }>(
+      `select title from documents where id = $1`,
+      [doc.id]
+    );
+    expect(row!.title).toBe("Seeded");
+    expect(await owedOf(doc.id)).toEqual([]);
   });
 });
 

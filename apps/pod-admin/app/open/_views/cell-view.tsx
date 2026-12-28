@@ -232,7 +232,7 @@ function ManageInBlocks({ cellKey }: { cellKey: string }) {
   return (
     <Link
       href={consoleItemHref("cells", cellKey)}
-      className="rounded-sm text-[12.5px] font-medium text-foreground/70 underline decoration-foreground/30 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+      className="rounded-sm type-meta font-medium text-foreground/70 underline decoration-foreground/30 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
     >
       {t("cell.manageInBlocks")}
     </Link>
@@ -353,7 +353,7 @@ export function CellPlacements({
       ) : (
         <>
           {placed.items.length === 0 ? (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("cell.placed.none")}
             </p>
           ) : (
@@ -361,7 +361,7 @@ export function CellPlacements({
               {placed.items.map((item) => (
                 <li
                   key={item.key}
-                  className="flex items-baseline justify-between gap-3 py-2 text-[13px]"
+                  className="flex items-baseline justify-between gap-3 py-2 type-caption"
                 >
                   {item.href ? (
                     <Link
@@ -376,7 +376,7 @@ export function CellPlacements({
                       {item.name}
                     </span>
                   )}
-                  <span className="shrink-0 text-[11.5px] text-foreground/65">
+                  <span className="shrink-0 type-meta text-foreground/65">
                     {what[item.what]}
                   </span>
                 </li>
@@ -384,7 +384,7 @@ export function CellPlacements({
             </ul>
           )}
           {placed.partial && (
-            <p className="mt-2 text-[12px] text-foreground/65" role="status">
+            <p className="mt-2 type-meta text-foreground/65" role="status">
               {t("cell.placed.partial")}
             </p>
           )}

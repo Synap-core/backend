@@ -119,6 +119,10 @@ import { dispatchDueOwedEvents } from "@synap/events";
 import { createWait, runWithGrant, setSessionStatus } from "@synap/database";
 import { registerHoldResumeReactor } from "@synap/jobs/workers/hold-resume.js";
 import {
+  registerReactionsReactor,
+  REACTIONS_QUEUE,
+} from "@synap/jobs/workers/reactions.js";
+import {
   WAITS_QUEUE,
   handleWaits,
   registerWaitEffect,
@@ -172,6 +176,7 @@ beforeAll(async () => {
   };
   registerObservationReactors();
   registerHoldResumeReactor();
+  registerReactionsReactor();
   registerWaitsReactor();
 }, 180_000);
 
@@ -309,7 +314,7 @@ describe("(a) a weaker claim, then a stronger copy", () => {
     );
     expect(weak.duplicate).toBeUndefined();
     expect((await keyRow(timed(900)))!.trust).toBe("asserted");
-    expect(sentTo("dev-loop-observation", weak.id)).toHaveLength(1);
+    expect(sentTo(REACTIONS_QUEUE, weak.id)).toHaveLength(1);
 
     const agent = randomUUID();
     const strong = await keyed(
@@ -364,12 +369,12 @@ describe("(a) a weaker claim, then a stronger copy", () => {
     // Wait fan-out), the weak one never again; nothing is sent for either on
     // another sweep of the outbox.
     for (const id of [weak.id, strong.id]) {
-      expect(sentTo("dev-loop-observation", id)).toHaveLength(1);
+      expect(sentTo(REACTIONS_QUEUE, id)).toHaveLength(1);
       expect(sentTo("automation-trigger-match", id)).toHaveLength(1);
     }
-    expect(sentTo("dev-loop-observation", strong.id)[0]!.data).toMatchObject({
-      eventType: "dev.pr_merged",
-      producerAgentUserId: agent,
+    expect((await owedRow(strong.id))!.payload).toMatchObject({
+      agentUserId: agent,
+      trust: "keyed",
     });
     // The automations: the supersede claims the SAME fingerprint as the weak
     // claim, though their payloads differ, so a rule fires once for the fact.
@@ -384,9 +389,7 @@ describe("(a) a weaker claim, then a stronger copy", () => {
     await dispatchDueOwedEvents();
     expect(h.sent).toHaveLength(before);
     expect(
-      (await owedRow(weak.id))!.delivered!.filter(
-        (r) => r === "observation-sweep"
-      )
+      (await owedRow(weak.id))!.delivered!.filter((r) => r === "reactions")
     ).toHaveLength(1);
   });
 });
@@ -594,7 +597,7 @@ describe("(e) a forged merge posted ahead of the real one no longer blocks it", 
     expect((await eventsOfKey(9999)).map((r) => r.id).sort()).toEqual(
       [forged.id, real.id].sort()
     );
-    expect(sentTo("dev-loop-observation", real.id)).toHaveLength(1);
+    expect(sentTo(REACTIONS_QUEUE, real.id)).toHaveLength(1);
   });
 });
 
@@ -664,7 +667,7 @@ describe("(h) an untimed merge post cannot pre-claim the real timed merge", () =
       event_id: real.id,
       trust: "keyed",
     });
-    expect(sentTo("dev-loop-observation", real.id)).toHaveLength(1);
+    expect(sentTo(REACTIONS_QUEUE, real.id)).toHaveLength(1);
     // A redelivery of the real merge is a duplicate of ITS key.
     expect(await keyed(merged(930), { occurredAt: AT })).toEqual({
       id: real.id,

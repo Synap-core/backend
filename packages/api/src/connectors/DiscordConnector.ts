@@ -95,6 +95,10 @@ export class DiscordConnector implements MessagingConnector {
     // No-op: inbound Discord events arrive via the bot process, not webhooks.
   }
 
+  async verifyWebhook(): Promise<boolean> {
+    return false;
+  }
+
   async parseWebhook(): Promise<WebhookEvent | null> {
     return null;
   }

@@ -11,7 +11,7 @@
  * `openBlockerIds` after the close; the dropped blocker is still in it, so the
  * reactor stays silent. A DELIVERED (closed) blocker still announces.
  *
- * Real: the reactor, `getSessionEdgesFor`, `replacedBlockerDependents`,
+ * Real: the reactor, `waitingWhenItEnded`, `replacedBlockerDependents`,
  * `openBlockerIds` → `readDependencyState` → `deriveOpenBlockers`. The db is a
  * queue-fed chainable stub (every builder returns one thenable that resolves
  * to the next queued result), so the queue below IS the reactor's read order.
@@ -52,8 +52,8 @@ const CLOSED = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const DEPENDENT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 function feed(blockerStatus: string) {
-  // getSessionEdgesFor(CLOSED): DEPENDENT --blocked_by--> CLOSED
-  h.queue.push([{ fromId: DEPENDENT, toId: CLOSED }]);
+  // waitingWhenItEnded(CLOSED): DEPENDENT --blocked_by--> CLOSED
+  h.queue.push([{ fromType: "session", fromId: DEPENDENT }]);
   // the closed session's row
   h.queue.push([{ id: CLOSED, title: "Price the plans", userId: "u" }]);
   // replacedBlockerDependents(CLOSED): it replaces nothing
@@ -97,7 +97,7 @@ beforeEach(() => {
   h.create.mockClear();
 });
 
-describe("session-unblock-notify — a dropped blocker is not an unblocking", () => {
+describe("the unblock rules: a dropped blocker is not an unblocking", () => {
   it.each(["cancelled", "failed"])(
     "stays SILENT when the last blocker ended %s without delivering",
     async (status) => {

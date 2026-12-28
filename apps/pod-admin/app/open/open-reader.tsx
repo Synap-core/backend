@@ -162,12 +162,12 @@ function ReaderFrame({
                   {crumb.href ? (
                     <Link
                       href={crumb.href}
-                      className="min-w-0 truncate rounded-sm text-[13px] text-foreground/65 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                      className="min-w-0 truncate rounded-sm type-caption text-foreground/65 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                     >
                       {crumb.label}
                     </Link>
                   ) : (
-                    <span className="min-w-0 truncate text-[13px] text-foreground/65">
+                    <span className="min-w-0 truncate type-caption text-foreground/65">
                       {crumb.label}
                     </span>
                   )}
@@ -183,12 +183,12 @@ function ReaderFrame({
               technology (truncation is visual) and on hover. */}
           <h1
             title={header.title}
-            className="min-w-16 truncate text-[14px] font-medium text-foreground"
+            className="min-w-16 truncate type-row-title font-medium text-foreground"
           >
             {header.title}
           </h1>
           {header.title !== noun && (
-            <span className="hidden shrink-0 text-[12.5px] text-foreground/60 sm:inline">
+            <span className="hidden shrink-0 type-meta text-foreground/60 sm:inline">
               {noun}
             </span>
           )}
@@ -233,7 +233,7 @@ function ReaderFrame({
                 {doors}
               </div>
               {header.summary && (
-                <p className="text-[13px] leading-relaxed text-foreground/70">
+                <p className="type-caption leading-relaxed text-foreground/70">
                   {header.summary}
                 </p>
               )}
@@ -241,7 +241,7 @@ function ReaderFrame({
                 <FactsGrid facts={facts} columns={2} />
               )}
               {(podHost || identity) && (
-                <div className="flex flex-col gap-1 border-t border-foreground/[0.06] pt-3 text-[12px] text-foreground/65">
+                <div className="flex flex-col gap-1 border-t border-foreground/[0.06] pt-3 type-meta text-foreground/65">
                   {podHost && <HostName host={podHost} />}
                   {identity && (
                     <span className="truncate">

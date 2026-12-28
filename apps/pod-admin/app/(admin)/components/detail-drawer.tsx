@@ -116,12 +116,12 @@ export function DetailDrawer({
                         titleLines === 2
                           ? "line-clamp-2 break-words"
                           : "truncate"
-                      } text-[15px] font-medium text-foreground`}
+                      } type-body font-medium text-foreground`}
                     >
                       {title}
                     </span>
                     {subtitle && (
-                      <span className="truncate text-[11.5px] text-foreground/65">
+                      <span className="truncate type-meta text-foreground/65">
                         {subtitle}
                       </span>
                     )}

@@ -251,9 +251,7 @@ function CreateForm({ kind, onClose }: { kind: NewKind; onClose: () => void }) {
         autoFocus={kind === "rule"}
       />
       <div className="flex flex-col gap-1.5">
-        <span className="text-[12.5px] text-foreground">
-          {t("create.where")}
-        </span>
+        <span className="type-meta text-foreground">{t("create.where")}</span>
         <SegmentedChoice
           radio
           ariaLabel={t("create.where")}

@@ -99,7 +99,7 @@ function PodLens() {
       className="inline-flex shrink-0 items-center gap-2 rounded-md hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       <SynapMark size={18} className="shrink-0 select-none" />
-      <span className="whitespace-nowrap text-[13px] font-medium tracking-tight text-foreground">
+      <span className="whitespace-nowrap type-caption font-medium tracking-tight text-foreground">
         {t("lens.pod")}
       </span>
     </Link>
@@ -235,9 +235,13 @@ function PlaceDoor({
       data-lens-place={kind}
       className="inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1 hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
-      <IdentityMark place={place} size="xs" />
+      <IdentityMark
+        kind={kind === "space" ? "workspace" : "project"}
+        place={place}
+        size="xs"
+      />
       <span
-        className={`truncate text-[13px] font-medium text-foreground ${
+        className={`truncate type-caption font-medium text-foreground ${
           narrow
             ? "max-w-[7ch] sm:max-w-[22ch]"
             : "max-w-[18ch] sm:max-w-[28ch]"
@@ -295,7 +299,7 @@ function LensMenu({
     pair && (home.state === "surface" || home.state === "undrawable");
   const leaveName = (project ?? space)?.name ?? "";
   const row =
-    "flex min-h-9 w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-[12.5px] text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+    "flex min-h-9 w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left type-meta text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
   return (
     <>
@@ -355,7 +359,7 @@ function LensMenu({
             {unnarrowed && project && space && (
               <p
                 role="note"
-                className="px-3 pb-2 pt-1 text-[11.5px] leading-snug text-foreground/65"
+                className="px-3 pb-2 pt-1 type-meta leading-snug text-foreground/65"
               >
                 {t("lens.unfiltered", {
                   project: project.name,

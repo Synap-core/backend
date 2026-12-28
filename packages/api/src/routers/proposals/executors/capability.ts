@@ -646,6 +646,16 @@ export function registerCapabilityExecutors(): void {
         // presence for its READS only (founder 13 Dec 2026, card
         // tools-on-by-default on session 97983dfa); writes stay off.
         enableOnInstall: "reads",
+        // A template's personalities: only the words its card showed are
+        // written (founder, 26 Dec 2026, option A). A request filed before
+        // the card showed them writes none.
+        ...(kind === "template"
+          ? {
+              shownPersonalities: Array.isArray(data.personalities)
+                ? (data.personalities as unknown[])
+                : [],
+            }
+          : {}),
         // Approver is human authority — projectName mint is allowed here.
         projectId:
           typeof data.projectId === "string" ? data.projectId : undefined,
@@ -1002,7 +1012,7 @@ export function registerCapabilityExecutors(): void {
   // capability. It now carries the full insert shape.
   //
   // NO PROCEDURE TO REPLAY: the direct path is a single `resolveOrCreateContainer`
-  // with NO side effects — no `emitSideEffects`, no `recordDomainMutation`, no
+  // with NO side effects — no owed fact, no log row, no
   // grant seeding (unlike `tool/create`, which seeds one). Mirroring the insert
   // is therefore complete, not a shortcut. Deliberately NOT adding an emit here
   // that the direct path does not fire: an approval must reproduce the direct
