@@ -48,6 +48,11 @@ export async function handHubKeyToIntelligence(
     fetchImpl?: typeof fetch;
     sleep?: (ms: number) => Promise<void>;
     delaysMs?: readonly number[];
+    /**
+     * Asked before every attempt: false once a later registration replaced this
+     * key. Handing a dead key over would leave the IS holding a revoked key.
+     */
+    stillLive?: () => Promise<boolean>;
   } = {}
 ): Promise<HubKeyHandoverResult> {
   const doFetch = opts.fetchImpl ?? fetch;
@@ -59,6 +64,17 @@ export async function handHubKeyToIntelligence(
   let reason = "not attempted";
   for (let attempt = 1; attempt <= delays.length + 1; attempt++) {
     try {
+      if (opts.stillLive && !(await opts.stillLive())) {
+        logger.warn(
+          { serviceUrl: params.serviceUrl, attempt },
+          "Hub key replaced by a newer registration — hand-over dropped"
+        );
+        return {
+          delivered: false,
+          attempts: attempt - 1,
+          reason: "superseded",
+        };
+      }
       const res = await doFetch(url, {
         method: "POST",
         headers: {
