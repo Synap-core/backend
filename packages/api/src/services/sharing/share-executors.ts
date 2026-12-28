@@ -6,10 +6,19 @@ import {
   type ProposalExecutorResult,
 } from "../../routers/proposals/execution-registry.js";
 import { reportApproved } from "../../routers/proposals/executors/shared.js";
-import { applyShare, planShare, SHARE_AUDIENCES } from "./share-service.js";
+import {
+  applyShare,
+  planShare,
+  SHARE_AUDIENCES,
+  type PersonInvite,
+} from "./share-service.js";
 import { SHARE_KINDS } from "./exposure-policy.js";
 import { applyPublish, planPublish } from "./publish-service.js";
-import { applyPageShare, planPageShare } from "./page-share.js";
+import {
+  applyPageShare,
+  planPageShare,
+  type PagePersonInvite,
+} from "./page-share.js";
 import {
   applyConfigureSite,
   applySitePublish,
@@ -48,13 +57,11 @@ let registered = false;
 
 /** Whether a NEW invitation's email went, for the approver; else nothing. */
 function invitationOf(
-  person:
-    | { status: string; emailSent: boolean; emailError: string | null }
-    | undefined
+  person: PagePersonInvite | PersonInvite | undefined
 ): Pick<ProposalExecutorResult, "invitation"> {
   if (person?.status !== "invited") return {};
-  const { emailSent, emailError } = person;
-  return { invitation: { emailSent, emailError } };
+  const { emailSent, emailError, emailIssue } = person;
+  return { invitation: { emailSent, emailError, emailIssue } };
 }
 
 export function registerShareExecutors(): void {

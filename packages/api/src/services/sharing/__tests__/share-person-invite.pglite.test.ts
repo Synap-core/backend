@@ -621,7 +621,11 @@ describe("no email went: the invite still exists and its link works", () => {
     (config.server as { controlPlaneUrl?: string }).controlPlaneUrl = undefined;
     const res = await shareDocWith("no.cp@example.test");
     if (res.status === "proposed") throw new Error("unreachable");
-    expect(res.invite).toMatchObject({ status: "invited", emailSent: false });
+    expect(res.invite).toMatchObject({
+      status: "invited",
+      emailSent: false,
+      emailIssue: "no_mailer",
+    });
     expect(res.invite!.emailError).toMatch(/not connected to a Control Plane/);
     expect(cp.calls).toHaveLength(0);
   });

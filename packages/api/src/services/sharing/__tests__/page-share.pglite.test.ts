@@ -1217,6 +1217,7 @@ describe("an agent", () => {
       invitation: {
         emailSent: false,
         emailError: expect.stringMatching(/did not send/),
+        emailIssue: "not_sent",
       },
     });
     // Approved again with the invite still open: no email was due, none claimed.
