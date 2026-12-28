@@ -14,7 +14,9 @@
  *                 tool, verdict, space (`approvals-model.ts`);
  *   ?view=grid    the agents × tools grid, read from the same rows (lane
  *                 W3, `tools-grid.tsx`): who × each tool those rows name,
- *                 narrowed by the same filter row;
+ *                 narrowed by the same filter row; a row on the pod's own
+ *                 actions names no tool, so it is counted there with a door
+ *                 back to this list;
  *   ?view=work    the agent × work matrix (each space's processes; it was
  *                 Governance › Agents & work, `/governance/agents`
  *                 redirects here), `?agent=` narrowing it to one agent's row.
@@ -329,6 +331,13 @@ function ApprovalsInner() {
     () => (view === "grid" && gridReady ? toolsGrid(shown, index) : null),
     [view, gridReady, shown, index]
   );
+  // The List with the same filters: where the rows naming no tool are.
+  const listHere = useMemo(() => {
+    const next = new URLSearchParams(params.toString());
+    next.delete("view");
+    const query = next.toString();
+    return query ? `${BASE}?${query}` : BASE;
+  }, [params]);
   const gridWaits = namesTools && (catalog.isLoading || compositions.isLoading);
   const gridFailed = namesTools && (catalog.isError || compositions.isError);
 
@@ -430,6 +439,7 @@ function ApprovalsInner() {
               grid={grid}
               toolName={toolName}
               listHref={(agent) => `${BASE}?agent=${encodeURIComponent(agent)}`}
+              listHere={listHere}
             />
           )}
         </ListCard>

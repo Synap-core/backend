@@ -13,6 +13,11 @@
  * rows are set and taken back), a cell to the same tool page. It narrows with
  * the page's one filter row (the rows it is given are already filtered).
  * The work grid (agents × each space's processes) is `?view=work`.
+ *
+ * TOOLS ONLY, by design: a row on the pod's own actions (an agent's posture,
+ * a document edit) names no tool, so it has no column. The view says so, with
+ * how many such rows there are and a door to them in the List
+ * (`ToolsGrid.offTools`), so "only Every AI has approvals" is never the read.
  */
 
 import Link from "next/link";
@@ -51,30 +56,52 @@ function PrincipalName({
   );
 }
 
+/** The rows on the pod's own actions: how many, and a door to them in the List. */
+function OffTools({ count, listHere }: { count: number; listHere: string }) {
+  const t = useT(CATALOGS);
+  if (count === 0) return null;
+  return (
+    <p data-tools-grid-off="" className="type-meta text-foreground/65">
+      {t("toolsGrid.offTools", { n: count })}{" "}
+      <Link
+        href={listHere}
+        className="font-medium text-foreground underline-offset-2 hover:underline"
+      >
+        {t("toolsGrid.offToolsOpen", { n: count })}
+      </Link>
+    </p>
+  );
+}
+
 export function ToolsGridView({
   grid,
   toolName,
   listHref,
+  listHere,
 }: {
   grid: ToolsGrid;
   toolName: (pattern: string) => string | null;
   /** The list narrowed to one who (`?agent=`). */
   listHref: (agentKey: string) => string;
+  /** The List, with the page's filters as they are. */
+  listHere: string;
 }) {
   const t = useT(CATALOGS);
+  const offTools = <OffTools count={grid.offTools} listHere={listHere} />;
   if (grid.principals.length === 0 || grid.tools.length === 0) {
     return (
-      <p
-        data-tools-grid-empty=""
-        className="px-1 py-6 type-meta text-foreground/65"
-      >
-        {t("toolsGrid.empty")}
-      </p>
+      <div className="flex flex-col gap-2 px-1 py-6">
+        <p data-tools-grid-empty="" className="type-meta text-foreground/65">
+          {t("toolsGrid.empty")}
+        </p>
+        {offTools}
+      </div>
     );
   }
   return (
     <div className="flex flex-col gap-2">
       <p className="type-meta text-foreground/65">{t("toolsGrid.why")}</p>
+      {offTools}
       <div className="-mx-1 overflow-x-auto">
         <table
           data-tools-grid=""
