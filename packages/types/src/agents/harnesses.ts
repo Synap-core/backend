@@ -137,6 +137,11 @@ export interface AgentHarness {
    * writes no config for it.
    */
   cliTarget: string | null;
+  /**
+   * A program a person writes code with: its template carries the catalog's
+   * `coding` tag. Absent = not one (read it through {@link writesCode}).
+   */
+  coding?: true;
 }
 
 export const AGENT_HARNESSES = [
@@ -158,6 +163,7 @@ export const AGENT_HARNESSES = [
     launch: { program: "claude", modelFlag: "--model" },
     doors: ["account", "pod"],
     cliTarget: "claude-code",
+    coding: true,
   },
   {
     slug: "claude-desktop",
@@ -172,6 +178,7 @@ export const AGENT_HARNESSES = [
     surface: true,
     doors: ["account", "pod"],
     cliTarget: "cursor",
+    coding: true,
   },
   {
     slug: "raycast",
@@ -187,6 +194,7 @@ export const AGENT_HARNESSES = [
     launch: { program: "codex", modelFlag: "--model" },
     doors: ["pod"],
     cliTarget: "codex",
+    coding: true,
   },
   {
     slug: "openwebui",
@@ -234,6 +242,7 @@ export const AGENT_HARNESSES = [
     surface: true,
     doors: ["pod"],
     cliTarget: "opencode",
+    coding: true,
   },
   {
     slug: "windsurf",
@@ -241,6 +250,7 @@ export const AGENT_HARNESSES = [
     surface: true,
     doors: ["pod"],
     cliTarget: "windsurf",
+    coding: true,
   },
   {
     slug: "goose",
@@ -255,6 +265,7 @@ export const AGENT_HARNESSES = [
     surface: true,
     doors: ["pod"],
     cliTarget: "zed",
+    coding: true,
   },
   {
     slug: "vscode",
@@ -262,6 +273,7 @@ export const AGENT_HARNESSES = [
     surface: true,
     doors: ["pod"],
     cliTarget: "vscode",
+    coding: true,
   },
   {
     slug: "grok",
@@ -380,4 +392,20 @@ export function resolveHarnessFacts(
     ...pair,
     doors: template?.doors?.length ? template.doors : (floor?.doors ?? ["pod"]),
   };
+}
+
+/**
+ * Does the program an `agentType` names write code? Resolved as every harness
+ * fact is ({@link resolveHarnessFacts}: an installed template's harness or
+ * alias, then the floor). NULL = it cannot be told, which is never "no": the
+ * type names no program we know (`claude-web-direct`, which any client that
+ * signs in to the pod by itself is stored as), or only the `generic` bucket
+ * (Codex through the Synap account).
+ */
+export function writesCode(
+  agentType: string | null | undefined,
+  installed: readonly HarnessTemplate[] = []
+): boolean | null {
+  const row = resolveHarness(resolveHarnessFacts(agentType, installed)?.slug);
+  return !row || row.slug === "generic" ? null : row.coding === true;
 }
