@@ -4,7 +4,6 @@
  * the SAME session, and says so when it drops one. The REAL `updateFocusSession`
  * on PGlite (the harness of `update-session-silent-drop.pglite`).
  */
- */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
