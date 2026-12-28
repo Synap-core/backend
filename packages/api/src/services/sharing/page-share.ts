@@ -22,10 +22,11 @@
  * release" guessed here: they send what they previewed. Making the page again
  * changes nothing for the person until the owner sends the new version.
  *
- * JOINING. The person is invited by one `page` invite (`invites`, 7 days,
- * its link copied by the sharer) and accepts through the one accept door. That
- * writes `grantee_user_id` on the row and nothing else: no space, pod or
- * project seat.
+ * JOINING. The person is invited by one `page` invite (`invites`, 7 days),
+ * emailed ONCE, when it is made, by the pod's one mailer (`emailInvite`); when
+ * no email went the sharer copies its link. Sharing again while it is open
+ * emails nobody. They accept through the one accept door, which writes
+ * `grantee_user_id` on the row and nothing else: no space, pod or project seat.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -56,7 +57,10 @@ import {
   inviteTokenColumns,
   newInviteToken,
 } from "../../routers/workspaces/invite-token.js";
-import { INVITE_TTL_MS } from "../../routers/workspaces/helpers.js";
+import {
+  emailInvite,
+  INVITE_TTL_MS,
+} from "../../routers/workspaces/helpers.js";
 import { isFramePage } from "../surfaces/frame-read.js";
 import {
   assertMaySharePage,
@@ -94,14 +98,6 @@ const badRequest = (message: string) =>
 
 const shareNotFound = () =>
   new TRPCError({ code: "NOT_FOUND", message: "Share not found" });
-
-/**
- * No email goes yet: the Control Plane's mailer does not know a `page` invite,
- * and it is not sent an address and a live link only to refuse them. When it
- * does, this is `emailInvite({ type: "page", … })` (`helpers.ts`).
- */
-export const PAGE_INVITE_NOT_EMAILED =
-  "Emailing a page invite is not available yet. Copy the link and send it yourself.";
 
 /** The most people one page's list returns. */
 export const PAGE_SHARE_LIST_CAP = 100;
@@ -272,6 +268,11 @@ export interface PagePersonInvite {
   emailSent: boolean;
   /** Why the email of a NEW invite did not go; the link is then copied. */
   emailError: string | null;
+  /**
+   * This pod has nothing to send email with, so sharing again will not send
+   * one either. False when an email went, was tried, or was not due.
+   */
+  noMailer: boolean;
   /** The invite link's token: ONCE, to a signed-in person's fresh invite only. */
   token?: string;
 }
@@ -505,6 +506,22 @@ export async function applyPageShare(
     },
   });
 
+  // After the commit: a failed email never undoes the share, and its link is
+  // still handed over below. The title is the frozen one, as the link shows.
+  const mail = fresh
+    ? await emailInvite({
+        type: "page",
+        email: plan.email,
+        role: "guest",
+        inviteToken: token,
+        inviterUserId: opts.userId,
+        resourceTitle: publicTitleAndProperties(
+          frozen?.publishedProperties ?? live?.snapshot
+        ).title,
+        accessEndsAt: expiresAt,
+      })
+    : null;
+
   return {
     status,
     shareId: written.shareId,
@@ -515,8 +532,9 @@ export async function applyPageShare(
       status: written.status,
       inviteId: written.invite?.id ?? null,
       expiresAt: written.invite?.expiresAt ?? null,
-      emailSent: false,
-      emailError: fresh ? PAGE_INVITE_NOT_EMAILED : null,
+      emailSent: mail?.sent ?? false,
+      emailError: mail && !mail.sent ? mail.reason : null,
+      noMailer: !!mail && !mail.sent && mail.noMailer === true,
       ...(fresh && opts.mintToken ? { token } : {}),
     },
     frozen: payload && {
@@ -540,6 +558,7 @@ async function loadLiveShare(database: Db, pageId: string, email: string) {
       versionId: resourceShares.publishedDocumentVersionId,
       expiresAt: resourceShares.expiresAt,
       granteeUserId: resourceShares.granteeUserId,
+      snapshot: resourceShares.publishedProperties,
     })
     .from(resourceShares)
     .where(liveShareWhere(pageId, email))

@@ -40,6 +40,7 @@ const h = vi.hoisted(() => ({
   onIdentity: null as null | (() => Promise<unknown>),
   deletedIdentities: [] as string[],
   owner: "",
+  noCredential: false,
   frozenBy: [] as Array<{ userId: unknown; op: string }>,
 }));
 
@@ -57,11 +58,14 @@ vi.mock("@synap/database", async (importOriginal) => {
     db,
     getDb: async () => db,
     eventRepository: { append: async () => undefined },
-    podCpAuthHeaders: async () => ({
-      via: "pod-jwt",
-      headers: { Authorization: "Bearer pod-signed" },
-      bearer: "pod-signed",
-    }),
+    podCpAuthHeaders: async () =>
+      h.noCredential
+        ? null
+        : {
+            via: "pod-jwt",
+            headers: { Authorization: "Bearer pod-signed" },
+            bearer: "pod-signed",
+          },
     recordInviteAcceptance: (invite: unknown, userId: string, conn: unknown) =>
       (actual.recordInviteAcceptance as (...a: unknown[]) => Promise<boolean>)(
         invite,
@@ -156,7 +160,6 @@ import { loadReadableDocument } from "../../../utils/document-edit-access.js";
 import { documentDeleteRefusal } from "../../document-delete/delete-document.js";
 import { frameRead } from "../../surfaces/frame-read.js";
 import { readPublishedShare } from "../public-read.js";
-import { PAGE_INVITE_NOT_EMAILED } from "../page-share.js";
 import { revokePageSharesOf } from "../page-share-rows.js";
 
 const A = randomUUID(); // owns W, the page and its source
@@ -266,6 +269,8 @@ async function addVersion(n: number, text: string): Promise<string> {
 }
 
 const cpCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+/** What the Control Plane answers; a test may change it. */
+let cpAnswer: () => Response;
 
 beforeAll(async () => {
   h.owner = A;
@@ -376,6 +381,9 @@ beforeEach(() => {
   (config.server as { controlPlaneUrl?: string }).controlPlaneUrl =
     "https://cp.test";
   cpCalls.length = 0;
+  h.noCredential = false;
+  cpAnswer = () =>
+    new Response(JSON.stringify({ sent: true }), { status: 200 });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: { body?: string }) => {
@@ -383,7 +391,7 @@ beforeEach(() => {
         path: new URL(url).pathname,
         body: JSON.parse(init?.body ?? "{}"),
       });
-      return new Response(JSON.stringify({ sent: true }), { status: 200 });
+      return cpAnswer();
     })
   );
 });
@@ -392,7 +400,7 @@ describe("one person, one page, from the invite to the page", () => {
   let token = "";
   let shareId = "";
 
-  it("writes ONE frozen row and ONE page invite, and tells the Control Plane nothing", async () => {
+  it("writes ONE frozen row and ONE page invite, and emails it once", async () => {
     const res = await sharePage(` ${G_EMAIL.toUpperCase()} `);
     expect(res).toMatchObject({
       status: "created",
@@ -402,8 +410,9 @@ describe("one person, one page, from the invite to the page", () => {
       frozen: { reads: 1, failed: 0 },
       person: {
         status: "invited",
-        emailSent: false,
-        emailError: PAGE_INVITE_NOT_EMAILED,
+        emailSent: true,
+        emailError: null,
+        noMailer: false,
       },
     });
     token = res.person.token!;
@@ -427,8 +436,19 @@ describe("one person, one page, from the invite to the page", () => {
     ]);
     // The data was read as the sharer, once.
     expect(h.frozenBy).toEqual([{ userId: A, op: "entities.list" }]);
-    // Its mailer refuses this type: it is sent no address and no live link.
-    expect(cpCalls).toEqual([]);
+    // The mailer gets who, the title and the link's token: nothing else.
+    expect(cpCalls.map((c) => c.path)).toEqual(["/internal/invite-email"]);
+    const { backendOrigin: _o, podSubdomain: _s, ...sent } = cpCalls[0]!.body;
+    expect(sent).toEqual({
+      type: "page",
+      email: G_EMAIL,
+      inviterName: "Ada Owner",
+      role: "guest",
+      inviteToken: token,
+      clientHint: "auto",
+      orchestration: "pod_local",
+      resourceTitle: "Quarterly update",
+    });
   });
 
   it("the audit line members read carries neither the address nor the token", () => {
@@ -863,6 +883,112 @@ describe("a new account", () => {
   });
 });
 
+describe("the invite's email", () => {
+  const fresh = () => `mail-${randomUUID()}@example.test`;
+
+  it("carries the end date, and the frozen title when the page was renamed since", async () => {
+    const email = fresh();
+    const expiresAt = new Date(Date.now() + 3 * 86_400_000);
+    await sharePage(email, { expiresAt });
+    expect(cpCalls[0]!.body.accessEndsAt).toBe(expiresAt.toISOString());
+
+    // The invite ran out; the same version is shared again after a rename.
+    await q(
+      `update invites set expires_at = now() - interval '1 day' where email=$1`,
+      [email]
+    );
+    await q(`update documents set title='Renamed in private' where id=$1`, [
+      PAGE,
+    ]);
+    try {
+      const again = await sharePage(email, { expiresAt });
+      expect(again.person).toMatchObject({ status: "invited" });
+    } finally {
+      await q(`update documents set title='Quarterly update' where id=$1`, [
+        PAGE,
+      ]);
+    }
+    expect(cpCalls).toHaveLength(2);
+    expect(cpCalls[1]!.body.resourceTitle).toBe("Quarterly update");
+  });
+
+  it.each([
+    [
+      "refuses the type (an older Control Plane)",
+      () =>
+        new Response(JSON.stringify({ error: "bad type" }), { status: 400 }),
+      /refused the invite email \(400\): bad type/,
+    ],
+    [
+      "is over its limit",
+      () => new Response(JSON.stringify({ error: "limit" }), { status: 429 }),
+      /\(429\): limit/,
+    ],
+    [
+      "answers that nothing went",
+      () => new Response(JSON.stringify({ sent: false }), { status: 200 }),
+      /did not send/,
+    ],
+    [
+      "cannot be reached",
+      () => {
+        throw new Error("connect ECONNREFUSED");
+      },
+      /could not be reached/,
+    ],
+  ])(
+    "when the Control Plane %s: shared, not said to be emailed, the link handed over",
+    async (_what, answer, why) => {
+      cpAnswer = answer;
+      const email = fresh();
+      const { person } = await sharePage(email);
+      expect(cpCalls).toHaveLength(1);
+      expect(person).toMatchObject({
+        status: "invited",
+        emailSent: false,
+        emailError: expect.stringMatching(why),
+        noMailer: false,
+      });
+      expect(person.token).toMatch(/^[0-9a-f]{64}$/);
+      expect(person.emailError).not.toContain(person.token!);
+      expect(JSON.stringify(h.audits)).not.toContain(person.token!);
+      expect(
+        await count(`resource_shares where grantee_email=$1`, [email])
+      ).toBe(1);
+    }
+  );
+
+  it.each([
+    [
+      "no Control Plane",
+      () => {
+        (config.server as { controlPlaneUrl?: string }).controlPlaneUrl =
+          undefined;
+      },
+    ],
+    [
+      "no credential for it",
+      () => {
+        h.noCredential = true;
+      },
+    ],
+  ])(
+    "a pod with %s says it has nothing to send with, and hands over the link",
+    async (_what, setUp) => {
+      setUp();
+      const { person } = await sharePage(fresh());
+      expect(person).toMatchObject({
+        status: "invited",
+        emailSent: false,
+        noMailer: true,
+      });
+      expect(person.emailError).toBeTruthy();
+      expect(person.token).toMatch(/^[0-9a-f]{64}$/);
+      expect(cpCalls).toEqual([]);
+    }
+  );
+});
+
 describe("who may share, and what", () => {
   it("an editor who may write the page cannot bring an outsider in; an admin can", async () => {
     const before = await count(`resource_shares`);
@@ -969,7 +1095,10 @@ describe("an agent", () => {
     expect(await count(`resource_shares where grantee_email=$1`, [email])).toBe(
       1
     );
-    expect(cpCalls).toEqual([]);
+    // Emailed now, in the owner's name, never the agent's.
+    expect(cpCalls.map((c) => c.body)).toEqual([
+      expect.objectContaining({ email, inviterName: "Ada Owner" }),
+    ]);
   });
 
   it("the request names the address, so it is read by who it is for, not by the space", async () => {

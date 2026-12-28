@@ -240,8 +240,13 @@ async function cpErrorText(res: Response): Promise<string> {
   return text.slice(0, 200) || res.statusText || "no detail";
 }
 
+/**
+ * `noMailer`: this pod has nothing to send WITH (no Control Plane, or no
+ * credential for it), so no retry can help. Absent = an email was tried and
+ * did not go.
+ */
 export type CpInviteEmailResult =
-  { sent: true } | { sent: false; reason: string };
+  { sent: true } | { sent: false; reason: string; noMailer?: true };
 
 /**
  * Ask the CP to email an invite, and report what actually happened. A
@@ -263,6 +268,7 @@ export async function sendCpInviteEmail(
     if (!auth) {
       return {
         sent: false,
+        noMailer: true,
         reason:
           "This pod holds no Control Plane credential, so no invite email was sent.",
       };
@@ -271,6 +277,8 @@ export async function sendCpInviteEmail(
       method: "POST",
       headers: { "Content-Type": "application/json", ...auth.headers },
       body: JSON.stringify({ ...body, ...podSubdomainClaim() }),
+      // The inviter waits for this answer, and the invite's link comes with it.
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
       const reason = `The Control Plane refused the invite email (${res.status}): ${await cpErrorText(res)}`;
@@ -304,10 +312,10 @@ export const INVITE_TTL_MS = 7 * DAY_MS;
 
 /**
  * Email ONE invite through the Control Plane: the one body builder behind
- * `workspaces.createInvite` and the share door's person invite
- * (`share-service.ts`, type `project`). The CP links the email to this pod's
- * console invite page (`<console>/invite/<token>`), from its own row for this
- * pod. Never throws: no CP, no credential, a refusal (a CP that does not know
+ * `workspaces.createInvite` and the share doors' person invites
+ * (`share-service.ts`, type `project`; `page-share.ts`, type `page`). The CP
+ * links the email to this pod's console invite page
+ * (`<console>/invite/<token>`), from its own row for this pod. Never throws: no CP, no credential, a refusal (a CP that does not know
  * the type answers non-2xx) and an unreachable CP each come back as
  * `sent: false` WITH the reason, and the invite (already written) stays
  * copyable.
@@ -322,13 +330,16 @@ export async function emailInvite(input: {
   workspaceName?: string | null;
   /** A project invite: the project the guest seat is on. */
   projectName?: string | null;
-  /** A project invite: the title of the record shared. */
+  /** A project or page invite: the title of what is shared. */
   resourceTitle?: string | null;
+  /** A page invite: when the share itself ends, if it does. */
+  accessEndsAt?: Date | null;
 }): Promise<CpInviteEmailResult> {
   const cpUrl = config.server.controlPlaneUrl;
   if (!cpUrl) {
     return {
       sent: false,
+      noMailer: true,
       reason:
         "This pod is not connected to a Control Plane, so no invite email was sent.",
     };
@@ -355,6 +366,7 @@ export async function emailInvite(input: {
   if (input.workspaceName) body.workspaceName = input.workspaceName;
   if (input.projectName) body.projectName = input.projectName;
   if (input.resourceTitle) body.resourceTitle = input.resourceTitle;
+  if (input.accessEndsAt) body.accessEndsAt = input.accessEndsAt.toISOString();
   return sendCpInviteEmail(cpUrl, body);
 }
 
