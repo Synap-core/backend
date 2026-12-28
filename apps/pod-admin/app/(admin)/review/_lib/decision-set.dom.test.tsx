@@ -173,10 +173,10 @@ const press = (label: string) =>
     b!.click();
   });
 
-/** "Accept all N" now asks once: the press, then Confirm. */
+/** "Accept all N" asks once: the press, then the button that says "Accept N". */
 const acceptAll = async (label: string) => {
   await press(label);
-  await press("Confirm");
+  await press(`Accept ${label.match(/\d+$/)![0]}`);
 };
 
 describe("/review?decisions=: accept a set in one press", () => {
@@ -260,16 +260,44 @@ describe("/review?decisions=: the press asks, explains and receipts", () => {
     await press("Accept all 2");
     expect(h.sent).toEqual([]);
     expect(host.textContent).toContain(
-      "2 decisions will be marked accepted. You can’t undo this from this page."
+      "2 decisions will be marked accepted. This page has no undo: open a decision to change it afterwards."
     );
+    expect(host.textContent).not.toContain("not shown");
     // The press was swapped, not kept beside the question.
     expect(button("Accept all 2")).toBeUndefined();
     expect(
       [...host.querySelectorAll("button")].map((b) => b.textContent)
-    ).toEqual(["Confirm", "Cancel"]);
+    ).toEqual(["Accept 2", "Cancel"]);
     await press("Cancel");
     expect(h.sent).toEqual([]);
     expect(button("Accept all 2")).toBeTruthy();
+  });
+
+  it("the confirm names how many are not shown and the button carries the count", async () => {
+    const all = Array.from({ length: 28 }, (_, i) => i + 1);
+    open(Object.fromEntries(all.map((n) => [id(n), entity(n)])));
+    await press("Accept all 28");
+    expect(host.textContent).toContain(
+      "28 decisions will be marked accepted."
+    );
+    expect(host.textContent).toContain("20 more not shown.");
+    expect(button("Accept 28")).toBeTruthy();
+    await press("Cancel");
+    await press("Show all 28");
+    await press("Accept all 28");
+    expect(host.textContent).not.toContain("not shown");
+  });
+
+  it("with some decisions unread, Accept all is not offered (it would leave them out)", async () => {
+    open({
+      [id(1)]: entity(1),
+      [id(2)]: {
+        error: { data: { code: "INTERNAL_SERVER_ERROR" }, message: "boom" },
+      },
+    });
+    expect(host.textContent).toContain("couldn’t be read");
+    expect(host.textContent).toContain("Decision 1");
+    expect(button("Accept")).toBeUndefined();
   });
 
   it("with no human-only accept option it says why, instead of hiding the button", () => {
@@ -296,9 +324,11 @@ describe("/review?decisions=: the press asks, explains and receipts", () => {
     );
     expect(host.textContent).not.toContain("Nothing in this set waits");
     expect(host.textContent).not.toContain("no longer wait");
+    // The count heading would say "0 decisions waiting" beside the receipt.
+    expect(host.textContent).not.toContain("0 decisions waiting");
   });
 
-  it("a failure list stays through a retry that errors, until a result replaces it", async () => {
+  it("a failure list from an earlier press is cleared when a retry throws", async () => {
     h.answer = {
       applied: [id(1)],
       denied: [],
@@ -310,12 +340,15 @@ describe("/review?decisions=: the press asks, explains and receipts", () => {
       "Decision 2"
     );
     h.throwNext = true;
-    await acceptAll("Accept");
-    expect(host.querySelector("[role=alert]")?.textContent).toContain(
-      "Decision 2"
+    await acceptAll("Accept all 2");
+    // The old list described the earlier press, not this one: the toast says
+    // it failed and the re-read lists what still waits.
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    expect(h.receipts.at(-1)).toEqual(
+      expect.objectContaining({ title: "Couldn’t accept these decisions" })
     );
     h.answer = undefined;
-    await acceptAll("Accept");
+    await acceptAll("Accept all 2");
     expect(host.querySelector("[role=alert]")).toBeNull();
   });
 });

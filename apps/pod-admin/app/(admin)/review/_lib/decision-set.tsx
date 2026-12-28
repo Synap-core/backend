@@ -166,7 +166,9 @@ function DecisionSet({ ids }: { ids: readonly string[] }) {
     } catch (err) {
       if (err instanceof TRPCClientError && redirectToLoginIfUnauthorized(err))
         return;
-      // Some may be written already: never "nothing changed".
+      // The old list no longer describes this press; the re-read below lists
+      // what still waits. Some may be written already: never "nothing changed".
+      setFailures([]);
       showReceipt({
         title: t("decisions.failed"),
         description: personError(err, t("decisions.failedHint")),
@@ -183,13 +185,20 @@ function DecisionSet({ ids }: { ids: readonly string[] }) {
   const shown = all ? waiting : waiting.slice(0, ROW_CAP);
   const receiptShown =
     receipt !== null && waiting.length === 0 && failures.length === 0;
+  // Accept all acts on every decision named; with some unread it would
+  // silently leave them out, so it is not offered until all are read.
+  const canAccept = waiting.length > 0 && !!accepted && !readError;
   return (
     <SectionCard
       variant="flat"
-      title={t("decisions.heading", { n: waiting.length })}
+      title={
+        receiptShown
+          ? t("decisions.title")
+          : t("decisions.heading", { n: waiting.length })
+      }
+      hideTitle={receiptShown}
       actions={
-        waiting.length > 0 &&
-        accepted &&
+        canAccept &&
         !confirming && (
           <Button
             size="sm"
@@ -214,7 +223,7 @@ function DecisionSet({ ids }: { ids: readonly string[] }) {
           }}
         />
       )}
-      {confirming && waiting.length > 0 && (
+      {confirming && canAccept && (
         <div
           role="group"
           aria-label={t("decisions.accept", { n: waiting.length })}
@@ -222,6 +231,8 @@ function DecisionSet({ ids }: { ids: readonly string[] }) {
         >
           <p className="type-caption text-foreground">
             {t("decisions.confirm", { n: waiting.length })}
+            {waiting.length > shown.length &&
+              ` ${t("decisions.unseen", { n: waiting.length - shown.length })}`}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -232,7 +243,7 @@ function DecisionSet({ ids }: { ids: readonly string[] }) {
               isLoading={accept.isPending}
               onPress={() => void acceptAll()}
             >
-              {t("decisions.confirmYes")}
+              {t("decisions.confirmYes", { n: waiting.length })}
             </Button>
             <Button
               size="sm"

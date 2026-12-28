@@ -23,6 +23,11 @@ import { createRoot, type Root } from "react-dom/client";
 
 const h = vi.hoisted(() => ({
   sent: [] as unknown[],
+  answered: [] as unknown[],
+  /** The needs-you read: its signals, and whether it failed. */
+  signals: [] as unknown[],
+  failed: false,
+  refetched: 0,
   receipts: [] as Array<{ title: string; tone: string }>,
 }));
 
@@ -55,18 +60,20 @@ vi.mock("../../../../lib/trpc", () => {
       signals: {
         list: {
           useQuery: () => ({
-            data: { signals: [] },
+            data: h.failed ? undefined : { signals: h.signals },
             isLoading: false,
-            error: null,
+            error: h.failed ? new Error("pod unreachable") : null,
             dataUpdatedAt: 1,
-            refetch() {},
+            refetch() {
+              h.refetched += 1;
+            },
           }),
         },
       },
       focusSessions: {
         grade: mutation((i) => h.sent.push(i)),
         evaluate: mutation(),
-        answerOutput: mutation(),
+        answerOutput: mutation((i) => h.answered.push(i)),
       },
     },
   };
@@ -82,6 +89,10 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   h.sent.length = 0;
+  h.answered.length = 0;
+  h.signals = [];
+  h.failed = false;
+  h.refetched = 0;
   h.receipts.length = 0;
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -169,5 +180,80 @@ describe("the owner's own grade of a spent check", () => {
     expect(h.receipts.map((r) => r.title)).toEqual([
       "Graded Pass. You can change it.",
     ]);
+  });
+});
+
+describe("Change grade can be left without grading", () => {
+  it("the opened control has a Cancel that closes it and sends nothing", async () => {
+    await press("Pass");
+    await press("Change grade");
+    expect(labels()).toEqual(["Pass", "Fail", "Add a note", "Cancel"]);
+    await press("Cancel");
+    expect(h.sent).toHaveLength(1);
+    expect(labels()).toEqual(["Change grade"]);
+  });
+});
+
+const rail = () =>
+  act(() =>
+    root.render(<CriterionGrade sessionId="s1" criterionKey="relay-approve" />)
+  );
+
+describe("the rail's grade, where a grade ask waits", () => {
+  beforeEach(() => {
+    h.signals = [
+      {
+        id: "owed:criterion",
+        kind: "owed-slot",
+        title: "Check: Relay offers the same turn-on doors",
+        blockedReason: "decision",
+        slotKind: "criterion",
+        criterionKey: "relay-approve",
+        count: 1,
+        groupKey: null,
+        ageBucket: "recent",
+        repeatCount: 1,
+        occurredAt: "2026-10-24T09:00:00.000Z",
+        category: "ai",
+        ask: {
+          mode: "choose",
+          options: [
+            { label: "Pass", value: "pass" },
+            { label: "Fail", value: "fail" },
+          ],
+        },
+        target: { kind: "session", id: "s1" },
+      },
+    ];
+    rail();
+  });
+
+  it("Fail asks first here too, Cancel sends nothing, Confirm Fail sends once", async () => {
+    await press("Fail");
+    expect(h.answered).toEqual([]);
+    expect(host.textContent).toContain("this check is not met");
+    expect(labels()).toEqual(["Confirm Fail", "Cancel"]);
+    await press("Cancel");
+    expect(h.answered).toEqual([]);
+    expect(labels()).toEqual(["Pass", "Fail", "Add a note"]);
+    await press("Fail");
+    await press("Confirm Fail");
+    expect(h.answered).toHaveLength(1);
+  });
+
+  it("Pass is still one press", async () => {
+    await press("Pass");
+    expect(h.answered).toHaveLength(1);
+  });
+});
+
+describe("a failed read of the criteria card", () => {
+  it("says so with a retry, never drawn as 'no ask waits'", async () => {
+    h.failed = true;
+    rail();
+    expect(host.textContent).toContain("couldn’t be read");
+    expect(labels()).toEqual(["Try again"]);
+    await press("Try again");
+    expect(h.refetched).toBe(1);
   });
 });
