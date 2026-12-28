@@ -76,7 +76,7 @@ export interface MoveNamedOutcome {
 export interface MoveNamedDeps {
   ownerId: string;
   actingUserId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   automationContext: RunChainContext;
   attribution?: { nodeId?: string; stepRunId?: string };
   producerAgentUserId?: string | null;

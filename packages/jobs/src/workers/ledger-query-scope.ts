@@ -1,5 +1,6 @@
 import {
   eq,
+  isNull,
   automationRuns,
   proposals,
   userVisibleWhere,
@@ -43,22 +44,26 @@ import type { SQL } from "drizzle-orm";
  * throw on — the workspace narrow is always a valid, non-leaking answer.)
  */
 export function runsQueryVisibilityWhere(args: {
-  workspaceId: string;
+  workspaceId: string | null;
   ownerId?: string;
 }): SQL {
   const { workspaceId, ownerId } = args;
   return ownerId
     ? userVisibleWhere(automationRuns.workspaceId, ownerId)
-    : eq(automationRuns.workspaceId, workspaceId);
+    : workspaceId
+      ? eq(automationRuns.workspaceId, workspaceId)
+      : isNull(automationRuns.workspaceId);
 }
 
 /** The `proposals` twin of {@link runsQueryVisibilityWhere}. Same contract. */
 export function proposalsQueryVisibilityWhere(args: {
-  workspaceId: string;
+  workspaceId: string | null;
   ownerId?: string;
 }): SQL {
   const { workspaceId, ownerId } = args;
   return ownerId
     ? userVisibleWhere(proposals.workspaceId, ownerId)
-    : eq(proposals.workspaceId, workspaceId);
+    : workspaceId
+      ? eq(proposals.workspaceId, workspaceId)
+      : isNull(proposals.workspaceId);
 }

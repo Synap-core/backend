@@ -8376,6 +8376,11 @@ export interface AutomationTriggerConfig {
 	 * reader: `readAutomationAudience` (./rule-run-policy.ts), decision 782c862e.
 	 */
 	audience?: "everyone" | "me";
+	/**
+	 * The space a POD-WIDE automation saves to when its run is in no space.
+	 * Grammar and reader: `readAutomationSaveSpace` (./rule-run-policy.ts).
+	 */
+	saveWorkspaceId?: string;
 	/** Cron expression (e.g. "0 9 * * MON") */
 	expression?: string;
 	/** Webhook subscription ID to listen on */

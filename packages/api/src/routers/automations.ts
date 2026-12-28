@@ -74,6 +74,7 @@ import {
   actionPhrase,
   eventPatternWhenText,
   readAutomationAudience,
+  readAutomationSaveSpace,
   readMaxAiDispatchesPerDay,
   readMaxRunsPerDay,
   readWebhookFilter,
@@ -121,7 +122,9 @@ import {
   syncScheduleWaits,
   withCronTimezone,
   syncPlaybookRunStarters,
+  verifyPermission,
 } from "@synap/database";
+import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
   AutomationColumnsPatch,
   InsertedAutomation,
@@ -759,13 +762,58 @@ function assertValidDailyCap(triggerConfig: unknown): void {
  * goes through `gateAgentAutomationChange`; nothing here bypasses either.
  */
 const TRIGGER_CONFIG_DESCRIPTION =
-  "Trigger settings. audience: whose events a POD-WIDE automation answers to — 'me' (default; the person's own events and their agents') or 'everyone' (any member's, in a space the person can see).";
+  "Trigger settings. audience: whose events a POD-WIDE automation answers to — 'me' (default; the person's own events and their agents') or 'everyone' (any member's, in a space the person can see). saveWorkspaceId: the space a POD-WIDE automation saves to when its run is in no space; without it such a run changes no record.";
 
 function assertValidAudience(triggerConfig: unknown): void {
   const result = readAutomationAudience(triggerConfig);
   if (!result.ok) {
     throw new TRPCError({ code: "BAD_REQUEST", message: result.error });
   }
+}
+
+/**
+ * CREATE/UPDATE-DOOR GATE for `triggerConfig.saveWorkspaceId`: only on an
+ * automation that covers all spaces, naming a space the caller may write in.
+ * The run asks again for the owner (`decideAutomationWrite`): this only keeps
+ * a choice that could never work from being stored.
+ */
+async function assertValidSaveSpace(
+  database: AutomationDatabase,
+  triggerConfig: unknown,
+  automationWorkspaceId: string | null | undefined,
+  userId: string
+): Promise<void> {
+  const read = readAutomationSaveSpace(triggerConfig);
+  if (!read.ok) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: read.error });
+  }
+  if (read.value === null) return;
+  if (automationWorkspaceId) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "triggerConfig.saveWorkspaceId is only for an automation that covers all spaces: this one belongs to a space and saves there.",
+    });
+  }
+  const access = await verifyPermission({
+    db: database,
+    userId,
+    workspace: { id: read.value },
+    requiredPermission: requiredPermissionFor("create"),
+  });
+  if (!access.allowed) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "You cannot save to that space: it does not exist, or you may not write in it.",
+    });
+  }
+  // A key limited to some spaces points an automation at no other.
+  await assertKeyMayWrite({
+    subjectType: "entity",
+    action: "create",
+    workspaceId: read.value,
+  });
 }
 
 /**
@@ -895,6 +943,12 @@ async function checkAutomationDefinition(
   }
   assertValidDailyCap(input.triggerConfig);
   assertValidAudience(input.triggerConfig);
+  await assertValidSaveSpace(
+    database,
+    input.triggerConfig,
+    input.workspaceId,
+    createdBy
+  );
   assertValidCronTimezone(input.triggerType, input.triggerConfig);
   assertValidWebhookFilter(input.triggerType, input.triggerConfig);
 
@@ -961,7 +1015,16 @@ async function prepareAutomationForMaterialization(
       adopt: true,
     }
   );
-  if (placed.adopted) input.workspaceId = placed.workspaceId;
+  if (placed.adopted) {
+    input.workspaceId = placed.workspaceId;
+    // Now a space's automation: a save space no longer applies.
+    await assertValidSaveSpace(
+      database,
+      input.triggerConfig,
+      input.workspaceId,
+      createdBy
+    );
+  }
 
   // Normalize template-friendly skill names before either proposal storage or
   // final materialization, so every persisted flow dispatches by stable id.
@@ -3047,9 +3110,6 @@ export const automationsRouter = router({
       } else if (input.workspaceId) {
         // Operator direct write — enforce workspace RBAC (deny if not permitted),
         // but never propose. Pod-wide (no workspaceId) is owner-implicit.
-        const { verifyPermission } = await import("@synap/database");
-        const { requiredPermissionFor } =
-          await import("@synap/governance-policy");
         const result = await verifyPermission({
           db: database,
           userId: ctx.userId!,
@@ -3290,6 +3350,12 @@ export const automationsRouter = router({
         }
         assertValidDailyCap(input.triggerConfig);
         assertValidAudience(input.triggerConfig);
+        await assertValidSaveSpace(
+          database,
+          input.triggerConfig,
+          existing.workspaceId,
+          ctx.userId!
+        );
         assertValidCronTimezone(
           effectiveTriggerType,
           input.triggerConfig as Record<string, unknown>
