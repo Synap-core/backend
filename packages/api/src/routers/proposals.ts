@@ -162,6 +162,7 @@ import {
   suggestDocumentPatch,
 } from "../services/document-patch/apply-document-patch.js";
 import { loadEditableDocument } from "../utils/document-edit-access.js";
+import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
   buildProposalScopeConditions,
   proposalIdsFilterSchema,
@@ -5216,6 +5217,14 @@ export const proposalsRouter = router({
 
       const workspaceId = (input.data.workspaceId as string) || null;
       const targetId = input.targetId || randomUUID();
+      // Filing is a write ask: the filer writes in the space it names, and a
+      // change to a document needs their edit floor on that document.
+      if (workspaceId) {
+        await assertWorkspaceWrite(db, userId, { workspaceId });
+      }
+      if (input.targetType === "document" && input.changeType !== "create") {
+        await loadEditableDocument(userId, targetId);
+      }
       const { proposal } = await createEventBackedProposal({
         userId,
         workspaceId,

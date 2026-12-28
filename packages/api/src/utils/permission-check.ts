@@ -780,6 +780,7 @@ type EntityPreviousData = {
   description?: string | null;
   profileSlug?: string | null;
   documentId?: string | null;
+  homeWorkspaceId?: string | null;
   properties?: Record<string, unknown>;
 };
 
@@ -5766,6 +5767,7 @@ export async function captureEntityPreviousData(
         preview: entities.preview,
         type: entities.type,
         documentId: entities.documentId,
+        homeWorkspaceId: entities.homeWorkspaceId,
         properties: entities.properties,
       })
       .from(entities)
@@ -5781,6 +5783,8 @@ export async function captureEntityPreviousData(
       snapshot.profileSlug = entity.type ?? null;
     if (data.documentId !== undefined)
       snapshot.documentId = entity.documentId ?? null;
+    if (data.homeWorkspaceId !== undefined)
+      snapshot.homeWorkspaceId = entity.homeWorkspaceId ?? null;
 
     // Snapshot only the property keys the proposal sets or deletes, so the
     // before-map stays scoped to what actually changes.

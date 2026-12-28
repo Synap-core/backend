@@ -30,6 +30,7 @@ import {
   transcribeSpeech,
   type RoutedTranscription,
 } from "./route.js";
+import type { SpeechLane } from "./speech-queue.js";
 
 const logger = createLogger({ module: "media-transcribe" });
 
@@ -180,6 +181,24 @@ export async function answerTranscription(c: Context, userId: string) {
       ? languageRaw.trim()
       : undefined;
 
+  // Where the clip waits for the pod's engine: `instant` (the default: a short
+  // wait, fast decoding, for words a person is waiting on) or `pack` (a long
+  // wait in a deeper line, careful decoding, for a long recording cut in
+  // pieces). Anything else is refused, never guessed.
+  const laneRaw = body?.["lane"];
+  const laneText =
+    typeof laneRaw === "string" && laneRaw.trim() ? laneRaw.trim() : undefined;
+  if (laneText !== undefined && laneText !== "instant" && laneText !== "pack") {
+    return c.json(
+      {
+        code: "invalid_request",
+        error: "lane must be `instant` or `pack`",
+      },
+      400
+    );
+  }
+  const lane: SpeechLane | undefined = laneText;
+
   const content = Buffer.from(await file.arrayBuffer()).toString("base64");
 
   let outcome: RoutedTranscription;
@@ -187,7 +206,7 @@ export async function answerTranscription(c: Context, userId: string) {
     outcome = await transcribeSpeech(
       { userId },
       { content, mimeType, ...(language ? { language } : {}) },
-      { signal: c.req.raw.signal }
+      { signal: c.req.raw.signal, ...(lane ? { lane } : {}) }
     );
   } catch (err) {
     return unreachable(c, err);

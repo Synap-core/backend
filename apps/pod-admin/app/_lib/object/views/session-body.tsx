@@ -435,6 +435,12 @@ export function SessionBody({
           .map((e) => e.criterionKey)
       : []
   );
+  // The grades the owner gave: each keeps a door to change it.
+  const givenGrades = new Map<string, "pass" | "fail">();
+  if (evaluation.status === "ok")
+    for (const e of evaluation.evaluations)
+      if (e.evaluatorKind === "human" && e.verdict !== "unmeasured")
+        givenGrades.set(e.criterionKey, e.verdict);
   const deliverables = deliverableRows(session.expectedOutputs);
   const project =
     session.continuation.project.status === "ok"
@@ -606,6 +612,7 @@ export function SessionBody({
           gradeIn={owner ? id : null}
           graded={railGraded}
           spent={spentChecks}
+          given={givenGrades}
         />
         <DeliverablesSection
           rows={deliverables}
@@ -1458,6 +1465,7 @@ const VERDICT_MARK: Record<
  * For the owner (`gradeIn`), a criterion handed to them to grade is graded
  * right under it (`CriterionGrade`), and Needs you leaves it out. So is one
  * the AI's automatic checks are spent on (`spent`), which nobody asks them.
+ * One they graded (`given`), pass or fail, keeps a door to change the grade.
  */
 export function CriteriaSection({
   rows,
@@ -1467,6 +1475,7 @@ export function CriteriaSection({
   gradeIn,
   graded,
   spent,
+  given,
 }: {
   rows: CriterionRow[];
   /** The ONE verdict mark (`criteriaVerdictMark`) — the strip and the list draw it too. */
@@ -1479,6 +1488,8 @@ export function CriteriaSection({
   graded: ReadonlySet<string>;
   /** The criteria whose automatic checks are spent (`checksSpent`). */
   spent: ReadonlySet<string>;
+  /** The grades the owner gave, by criterion. */
+  given: ReadonlyMap<string, "pass" | "fail">;
 }) {
   if (failed) {
     return (
@@ -1535,13 +1546,15 @@ export function CriteriaSection({
                   <p className="type-meta text-foreground/65">{word}</p>
                 )}
                 {gradeIn &&
-                  (graded.has(r.key) || spent.has(r.key)) &&
-                  r.verdict !== "pass" && (
+                  (given.has(r.key) ||
+                    ((graded.has(r.key) || spent.has(r.key)) &&
+                      r.verdict !== "pass")) && (
                     <CriterionGrade
                       sessionId={gradeIn}
                       criterionKey={r.key}
                       held={r.held}
                       spent={spent.has(r.key)}
+                      given={given.get(r.key)}
                     />
                   )}
               </div>

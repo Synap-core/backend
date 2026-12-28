@@ -68,6 +68,15 @@ export const en = {
   "decisions.done":
     "{n, plural, one {Accepted # decision} other {Accepted # decisions}}",
   "decisions.some": "Accepted {n} of {sent} decisions",
+  "decisions.confirm":
+    "{n, plural, one {# decision will be marked accepted.} other {# decisions will be marked accepted.}} You can’t undo this from this page.",
+  "decisions.confirmYes": "Confirm",
+  "decisions.cancel": "Cancel",
+  "decisions.noAccept":
+    "These can’t be accepted in one press: this kind’s lifecycle has no accepted step reserved for a person. Open one to decide it.",
+  "decisions.receipt":
+    "{n, plural, one {# decision accepted.} other {# decisions accepted.}}",
+  "decisions.back": "Back to Review",
   "decisions.none": "Nothing accepted",
   "decisions.failed": "Couldn’t accept these decisions",
   "decisions.failedHint": "What still waits is listed on the page. Try again.",
@@ -189,6 +198,15 @@ export const fr: Catalog<typeof en> = {
   "decisions.done":
     "{n, plural, one {# décision acceptée} other {# décisions acceptées}}",
   "decisions.some": "{n} décisions acceptées sur {sent}",
+  "decisions.confirm":
+    "{n, plural, one {# décision sera marquée acceptée.} other {# décisions seront marquées acceptées.}} Vous ne pourrez pas l’annuler depuis cette page.",
+  "decisions.confirmYes": "Confirmer",
+  "decisions.cancel": "Annuler",
+  "decisions.noAccept":
+    "Impossible de les accepter d’une seule pression : le cycle de vie de ce type n’a pas d’étape « acceptée » réservée à une personne. Ouvrez-en une pour la décider.",
+  "decisions.receipt":
+    "{n, plural, one {# décision acceptée.} other {# décisions acceptées.}}",
+  "decisions.back": "Retour à la revue",
   "decisions.none": "Aucune décision acceptée",
   "decisions.failed": "Impossible d’accepter ces décisions",
   "decisions.failedHint":

@@ -639,6 +639,13 @@ export function needsYouSlotClassSql(
       -- Folded under a head still asked (A5, \`isFoldedHidden\`): no card.
       WHEN ${foldedHiddenSql(col(s, "expected_outputs"))} THEN NULL
       WHEN NOT ${realAskerSql()} THEN 'from_system'
+      -- The person's own Later wins until its time (\`isSetAside\`). Only the
+      -- stamp every server door writes (toISOString) is read; any other string
+      -- is no Later, like an unreadable stamp in the rule. A NULL or failed
+      -- match is not true, so the WHEN falls through.
+      WHEN slot->>'laterUntil' ~ ${ISO_STAMP_PATTERN}
+        AND (slot->>'laterUntil') COLLATE "C" > (${now.toISOString()}::text COLLATE "C")
+        THEN 'review_later'
       WHEN ${session} = 'stopped' AND ${SLOT_ENDS_WITH_SESSION_SQL}
         AND NOT coalesce(${blocksOpenPr}, false) THEN 'stopped'
       -- An ask on ENDED work is never the headline (decision a93a7086),

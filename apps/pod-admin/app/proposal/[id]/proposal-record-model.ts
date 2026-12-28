@@ -57,6 +57,7 @@ import {
   type PreparedContent,
 } from "../../_lib/object/content/markdown-model";
 import type { ProposalChangeInput } from "./proposal-review-model";
+import { proposalPageT } from "./copy";
 import { objectTextPath } from "@synap-core/types/proposals/readings";
 import { textPairOf } from "./document-layer-model";
 import { reviewShowsImportField } from "@synap-core/types/imports";
@@ -548,6 +549,57 @@ function linkRecord(
 }
 
 /**
+ * A change of which object the record points at, by one of its own columns:
+ * the space it is filed for, the document that is its body. The key is a
+ * machine key, so without this an unnamed or cleared side drew NOTHING and the
+ * request could only be rejected. Each side is the object the pod named, else
+ * "another item", else (recorded `null`) the empty reading. Never the id.
+ */
+function pointerField(
+  change: ProposalChangeInput,
+  op: RecordField["op"],
+  objectRefs: Readonly<Record<string, ResolvedRef>> | undefined
+): RecordField | null {
+  const pointer =
+    change.path === "homeWorkspaceId"
+      ? {
+          // The pod resolves the space the record is in now under this key.
+          beforeKey: "previousHomeWorkspaceId",
+          label: proposalPageT()("record.filedIn"),
+          empty: proposalPageT()("record.noSpace"),
+        }
+      : change.path === "documentId" && op === "change"
+        ? {
+            beforeKey: "previousDocumentId",
+            label: resolveObjectNoun("document"),
+            empty: proposalPageT()("record.noDocument"),
+          }
+        : null;
+  if (!pointer) return null;
+  if (op === "change" && sameValue(change.before, change.after)) return null;
+  const side = (value: unknown, refKey: string): RecordValue | undefined => {
+    if (value === null) return textValue(pointer.empty);
+    if (typeof value !== "string") return undefined;
+    const ref = objectRefs?.[refKey];
+    return ref
+      ? (recordValue("text", value, ref) ?? { kind: "unnamed" })
+      : { kind: "unnamed" };
+  };
+  const after = side(change.after, change.path);
+  // Nothing filed, filed nowhere: a create with no space has no fact to show.
+  if (!after || (op === "add" && change.after === null)) return null;
+  return {
+    key: change.path,
+    label: pointer.label,
+    op,
+    before: op === "add" ? undefined : side(change.before, pointer.beforeKey),
+    after,
+    stale: change.drift === "changed_since",
+    wide: false,
+  };
+}
+
+/**
  * One proposal's diff as the record it creates, changes or removes. `null`
  * when the diff has nothing a reviewer can read — the raw request is still in
  * Advanced.
@@ -617,6 +669,20 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
       }
     }
 
+    if (change.path === "homeWorkspaceId" || change.path === "documentId") {
+      const field = pointerField(
+        change,
+        change.operation === "update" ? "change" : "add",
+        input.objectRefs
+      );
+      if (field) {
+        fields.push(field);
+        continue;
+      }
+      // A home that is the same, or none, is no row.
+      if (change.path === "homeWorkspaceId") continue;
+    }
+
     const def = isProperty ? defs.get(key) : undefined;
     const resolved = input.objectRefs?.[change.path];
     // Machine keys: a door when the pod resolved the object, else nothing.
@@ -670,7 +736,11 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
     // real side; a removal needs the thing it removes.
     if (fieldOp === "add" && !after) continue;
     if (fieldOp === "change" && !after && !before) continue;
-    if (fieldOp === "remove" && !before) continue;
+    // A removed property nothing recorded a value for still says it goes (the
+    // card draws "removed"); one RECORDED empty changes nothing.
+    const unknownRemoval =
+      op === "update" && isProperty && change.before === undefined;
+    if (fieldOp === "remove" && !before && !unknownRemoval) continue;
 
     const wide = [after, before].some(
       (v) =>
