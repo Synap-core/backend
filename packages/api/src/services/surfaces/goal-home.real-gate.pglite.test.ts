@@ -627,6 +627,7 @@ describe("a project in no space: only who can edit it changes a Home", () => {
           proposalId: randomUUID(),
         }),
         await applyCreateSurface({
+          sessionId: null,
           ownerUserId: GUEST,
           data: {
             anchor,
