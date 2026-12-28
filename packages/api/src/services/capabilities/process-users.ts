@@ -180,7 +180,10 @@ export async function findProcessUsers(input: {
         via,
         calls: {
           verbs: [
-            ...new Set([...tools, ...stages.flatMap((s) => stringsOf(s?.tools))]),
+            ...new Set([
+              ...tools,
+              ...stages.flatMap((s) => stringsOf(s?.tools)),
+            ]),
           ],
           opaque: false,
         },

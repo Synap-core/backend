@@ -26,7 +26,13 @@ import { Button, Switch } from "@heroui/react";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { Check, Clock, Lock, X, Zap } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { trpc } from "../../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import {

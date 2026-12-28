@@ -193,11 +193,11 @@ export const en = {
   "success.offers.failed": "It didn’t switch on.",
   "success.offers.modeNotSet":
     "Whether it asks you first couldn’t be set for this one.",
-  "success.offers.readFailed": "What else could be switched on couldn’t be read.",
+  "success.offers.readFailed":
+    "What else could be switched on couldn’t be read.",
   "success.offers.inPodFailed":
     "Your own setups that could be switched on couldn’t be read.",
-  "success.offers.catalogFailed":
-    "The catalog’s setups couldn’t be read.",
+  "success.offers.catalogFailed": "The catalog’s setups couldn’t be read.",
   "success.offers.applyFailed": "Switching on didn’t go through.",
   "success.verbsFailed": "What it can do couldn’t be read.",
   "success.skip": "Skip for now",

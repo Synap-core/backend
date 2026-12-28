@@ -31,8 +31,7 @@ export interface OfferLike {
 }
 
 type Level =
-  | { ok: true; offers: readonly OfferLike[] }
-  | { ok: false; reason?: string };
+  { ok: true; offers: readonly OfferLike[] } | { ok: false; reason?: string };
 
 export interface OffersRead {
   inPod: Level;
@@ -133,7 +132,9 @@ export function applyOffersOf(
     ...(r.installable ? { slug: r.slug } : { id: r.id }),
     ...(r.readOnly
       ? {}
-      : { writes: auto.has(r.key) ? ("auto" as const) : ("ask_first" as const) }),
+      : {
+          writes: auto.has(r.key) ? ("auto" as const) : ("ask_first" as const),
+        }),
   }));
 }
 

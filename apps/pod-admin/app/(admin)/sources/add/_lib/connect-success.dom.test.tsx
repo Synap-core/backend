@@ -312,7 +312,10 @@ const settle = () => act(async () => {});
 describe("setup offers", () => {
   it("draws each offer with its switch ON, and the primary reads Turn on N", () => {
     h.reads[OFFERS] = read(
-      level([offer({}), offer({ id: ID2, name: "Offer two", readOnly: false })]),
+      level([
+        offer({}),
+        offer({ id: ID2, name: "Offer two", readOnly: false }),
+      ]),
       level([
         offer({
           kind: "package",
@@ -337,12 +340,17 @@ describe("setup offers", () => {
     expect(button("Turn on 3")).toBeDefined();
     expect(button("Done")).toBeUndefined();
     // ONE filled button: the primary alone.
-    expect(host.querySelectorAll("button[data-primary], button.bg-primary").length).toBeLessThanOrEqual(1);
+    expect(
+      host.querySelectorAll("button[data-primary], button.bg-primary").length
+    ).toBeLessThanOrEqual(1);
   });
 
   it("a read-only offer says it runs by itself; a writing one asks first", () => {
     h.reads[OFFERS] = read(
-      level([offer({}), offer({ id: ID2, name: "Offer two", readOnly: false })]),
+      level([
+        offer({}),
+        offer({ id: ID2, name: "Offer two", readOnly: false }),
+      ]),
       level([])
     );
     open("gmail");
@@ -364,7 +372,9 @@ describe("setup offers", () => {
     expect(first().querySelector("[data-asks-first]")).toBeNull();
     expect(first().querySelector("button[data-runs-by-itself]")).not.toBeNull();
     expect(
-      host.querySelectorAll("[data-offer]")[1]!.querySelector("[data-asks-first]")
+      host
+        .querySelectorAll("[data-offer]")[1]!
+        .querySelector("[data-asks-first]")
     ).not.toBeNull();
     act(() =>
       first().querySelector<HTMLElement>("button[data-runs-by-itself]")!.click()
@@ -376,17 +386,29 @@ describe("setup offers", () => {
     h.reads[OFFERS] = read(
       level([offer({ id: ID1 }), offer({ id: ID2 })]),
       level([
-        offer({ kind: "package", id: undefined, slug: "p1", readOnly: false, level: "installable" }),
-        offer({ kind: "package", id: undefined, slug: "p2", readOnly: false, level: "installable" }),
+        offer({
+          kind: "package",
+          id: undefined,
+          slug: "p1",
+          readOnly: false,
+          level: "installable",
+        }),
+        offer({
+          kind: "package",
+          id: undefined,
+          slug: "p2",
+          readOnly: false,
+          level: "installable",
+        }),
       ])
     );
     open("gmail");
     expect(host.querySelectorAll("[data-offer]")).toHaveLength(3);
     act(() => button("Show all 4")!.click());
     expect(host.querySelectorAll("[data-offer]")).toHaveLength(4);
-    expect(host.querySelectorAll("[data-offer]")[3]!.getAttribute("data-offer")).toBe(
-      "package:p2"
-    );
+    expect(
+      host.querySelectorAll("[data-offer]")[3]!.getAttribute("data-offer")
+    ).toBe("package:p2");
   });
 
   it("switching every offer off falls back to the step's own Done", () => {
@@ -401,7 +423,10 @@ describe("setup offers", () => {
 
   it("Turn on sends writes only for an offer that writes, and the person's choice", async () => {
     h.reads[OFFERS] = read(
-      level([offer({}), offer({ id: ID2, name: "Offer two", readOnly: false })]),
+      level([
+        offer({}),
+        offer({ id: ID2, name: "Offer two", readOnly: false }),
+      ]),
       level([
         offer({
           kind: "package",
@@ -469,9 +494,9 @@ describe("setup offers", () => {
     open("gmail");
     act(() => host.querySelector<HTMLInputElement>("input")!.click());
     await act(async () => button("Turn on 1")!.click());
-    expect(
-      (h.applied[0]!.input as { offers: unknown[] }).offers
-    ).toEqual([{ kind: "automation", id: ID2 }]);
+    expect((h.applied[0]!.input as { offers: unknown[] }).offers).toEqual([
+      { kind: "automation", id: ID2 },
+    ]);
   });
 
   it("each row shows its own result: applied, waiting for your yes, failed with a retry", async () => {
@@ -527,7 +552,10 @@ describe("setup offers", () => {
 
   it("a result whose writes mode could not be set says so, never claims asks first", async () => {
     h.reads[OFFERS] = read(
-      level([offer({ readOnly: false }), offer({ id: ID2, name: "Offer two", readOnly: false })]),
+      level([
+        offer({ readOnly: false }),
+        offer({ id: ID2, name: "Offer two", readOnly: false }),
+      ]),
       level([])
     );
     h.mutations[APPLY] = {
