@@ -84,10 +84,17 @@ describe("a source's read refuses a verb that may change something", () => {
     expect(provider).toHaveBeenCalledTimes(1);
   });
 
-  it("a GET runs", async () => {
-    row.current = verb({});
+  it("a GET an older installed package never declared read-only still runs", async () => {
+    // What the first Google package shipped: the method, no `readOnly`.
+    row.current = verb({ metadata: null });
     expect((await call(true)).kind).toBe("run");
     expect(provider).toHaveBeenCalledTimes(1);
+  });
+
+  it("a send written as code, which declares nothing, is refused before the gate", async () => {
+    row.current = verb({ kind: "code", providerSpec: null, metadata: null });
+    expect(await call(true)).toMatchObject({ errorClass: "permission" });
+    expect(gate).not.toHaveBeenCalled();
   });
 
   it("the rule: a GET or a declared read; code, a write method and a writing builtin are not", () => {

@@ -10,6 +10,7 @@ import {
   landedNoun,
   lastRunSkippedLine,
   landsIn,
+  membersSentence,
   outcomeTone,
   rereadDefaultDate,
   rereadInvitation,
@@ -130,7 +131,12 @@ describe("sourceState", () => {
       sourceState([row({ phase: "synced", ...over })], { rulesOffered: false });
     expect(phaseOf({ members })).toMatchObject({
       phase: "fetching",
-      missing: { parentKind: "email.thread", members },
+      missing: {
+        parentKind: "email.thread",
+        members,
+        stopped: false,
+        detail: null,
+      },
     });
     expect(phaseOf({ members: { ...members, error: "held" } }).phase).toBe(
       "waiting"
@@ -209,7 +215,36 @@ describe("sourceState", () => {
     // The view holds no field a header could print the raw text from but
     // `detail` (behind "Details").
     expect(Object.keys(s).sort()).toEqual(
-      ["failure", "lastRunAt", "phase", "primary", "tone"].sort()
+      ["failure", "lastRunAt", "missing", "phase", "primary", "tone"].sort()
+    );
+    expect(s.missing).toBeNull();
+  });
+
+  it("the raw reason members stopped is only their detail, never in their sentence", () => {
+    const raw = 'The link type "holds" is not declared: no member was read';
+    const { missing } = sourceState(
+      [
+        row({
+          phase: "synced",
+          kind: "record.playlist",
+          members: {
+            kind: "record.track",
+            parents: { done: 1, known: 3 },
+            read: 10,
+            announced: null,
+            filling: true,
+            failed: 0,
+            error: raw,
+          },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    const { detail, ...shown } = missing!;
+    expect(detail).toBe(raw);
+    expect(JSON.stringify(shown)).not.toContain("not declared");
+    expect(membersSentence(missing!, createT("en", SOURCE_CATALOGS))).toBe(
+      "Some tracks did not come in: 1 of 3 playlists done."
     );
   });
 

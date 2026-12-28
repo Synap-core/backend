@@ -42,7 +42,12 @@ export interface SourceMembers {
 /** A kind whose members are still missing, with the kind that lists them. */
 export interface MissingMembers {
   parentKind: string;
-  members: SourceMembers;
+  /** How far they are, without the raw reason: a sentence never prints it. */
+  members: Omit<SourceMembers, "error">;
+  /** They stopped, for the reason in `detail`. */
+  stopped: boolean;
+  /** The raw reason: shown only behind "Details". */
+  detail: string | null;
 }
 
 /** One row of `connectors.syncStatus` (the fields this page reads). */
@@ -319,7 +324,7 @@ export function sourceState(
   const missing =
     phase === "synced" || phase === "fetching" ? missingMembers(rows) : null;
   if (missing && phase === "synced") {
-    phase = missing.members.error ? "waiting" : "fetching";
+    phase = missing.stopped ? "waiting" : "fetching";
   }
 
   // A dead sign-in is the connection's, whichever kind said it: reconnecting
@@ -364,17 +369,27 @@ export function sourceState(
 
 /** The first kind still missing members, one that stopped before one coming in. */
 function missingMembers(rows: readonly SyncRowInput[]): MissingMembers | null {
-  const open = rows.flatMap((r) =>
-    r.enabled && r.members && (r.members.error || r.members.filling)
-      ? [{ parentKind: r.kind, members: r.members }]
-      : []
-  );
-  return open.find((m) => m.members.error) ?? open[0] ?? null;
+  const open = rows.flatMap((r) => (r.enabled ? (missingIn(r) ?? []) : []));
+  return open.find((m) => m.stopped) ?? open[0] ?? null;
+}
+
+/** What one kind's records still miss inside them; null when nothing is missing. */
+export function missingIn(
+  row: Pick<SyncRowInput, "kind" | "members">
+): MissingMembers | null {
+  if (!row.members || !(row.members.error || row.members.filling)) return null;
+  const { error, ...members } = row.members;
+  return {
+    parentKind: row.kind,
+    members,
+    stopped: !!error,
+    detail: error?.trim() || null,
+  };
 }
 
 /** Where the members are, in one or two plain sentences. */
 export function membersSentence(
-  { parentKind, members }: MissingMembers,
+  { parentKind, members, stopped }: MissingMembers,
   t: TFunction<typeof sourceCopy>
 ): string {
   const words = {
@@ -383,7 +398,7 @@ export function membersSentence(
     ...members.parents,
   };
   const { read, announced, failed } = members;
-  const where = members.error
+  const where = stopped
     ? t("members.stopped", words)
     : members.parents.known === 0
       ? t("members.notStarted", words)

@@ -84,6 +84,7 @@ import {
   landsIn,
   localDate,
   membersSentence,
+  missingIn,
   outcomeTone,
   rereadDefaultDate,
   rereadInvitation,
@@ -452,9 +453,9 @@ function SourceBody({
             onDone={() => router.push(navHref("sources"))}
           />
         )}
-        {(state.failure?.detail ?? state.missing?.members.error) && (
+        {(state.failure?.detail ?? state.missing?.detail) && (
           <FailureDetails
-            detail={state.failure?.detail ?? state.missing!.members.error!}
+            detail={(state.failure?.detail ?? state.missing?.detail)!}
           />
         )}
         {kinds.length > 1 && (
@@ -785,6 +786,7 @@ function IntakeSection({
   const suggested = kindIntake?.suggested ?? [];
   const kinds = resolveObjectNounPlural(kind).toLowerCase();
   const invitation = rereadInvitation(row);
+  const missing = missingIn(row);
   // Bringing a kind in again moves its run: only for a kind that runs.
   const mayReread = row.enabled && !editing;
 
@@ -907,13 +909,11 @@ function IntakeSection({
         </dd>
       </dl>
 
-      {row.members &&
-        !membersSaid &&
-        (row.members.filling || row.members.error) && (
-          <p className="mt-3 type-meta text-foreground/65">
-            {membersSentence({ parentKind: kind, members: row.members }, t)}
-          </p>
-        )}
+      {missing && !membersSaid && (
+        <p className="mt-3 type-meta text-foreground/65">
+          {membersSentence(missing, t)}
+        </p>
+      )}
       {/* What the person decided, and what a run did not bring: said once,
           each with its one door. */}
       {row.lastImport?.decision === "declined" && (
