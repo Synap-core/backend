@@ -315,7 +315,7 @@ describe("connectors.setupOffers, readOnly", () => {
 
   it("is true when every verb it calls is a read verb of the tool", async () => {
     await automation("Reads only", "draft", "gh_get");
-    await playbook("Reads too", { tools: ["gh_get"] });
+    await playbook("Reads too", { tools: ["gh_get"] }, "draft", await space());
     const r = await read();
     expect(r.get("Reads only")).toBe(true);
     expect(r.get("Reads too")).toBe(true);
@@ -323,7 +323,12 @@ describe("connectors.setupOffers, readOnly", () => {
 
   it("is false when it calls a write verb of the tool", async () => {
     await automation("Merges", "draft", "gh_merge");
-    await playbook("Merges too", { tools: ["gh_get", "gh_merge"] });
+    await playbook(
+      "Merges too",
+      { tools: ["gh_get", "gh_merge"] },
+      "draft",
+      await space()
+    );
     const r = await read();
     expect(r.get("Merges")).toBe(false);
     expect(r.get("Merges too")).toBe(false);
@@ -342,10 +347,15 @@ describe("connectors.setupOffers, readOnly", () => {
         edges: [],
       })
     );
-    await playbook("Reads then posts too", {
-      tools: ["gh_get"],
-      stages: [{ name: "s", tools: ["slack_post"] }],
-    });
+    await playbook(
+      "Reads then posts too",
+      {
+        tools: ["gh_get"],
+        stages: [{ name: "s", tools: ["slack_post"] }],
+      },
+      "draft",
+      await space()
+    );
     const r = await read();
     expect(r.get("Reads then posts")).toBe(false);
     expect(r.get("Reads then posts too")).toBe(false);
@@ -364,7 +374,12 @@ describe("connectors.setupOffers, readOnly", () => {
         edges: [],
       })
     );
-    await playbook("Requires only", { requires: ["gh"] });
+    await playbook(
+      "Requires only",
+      { requires: ["gh"] },
+      "draft",
+      await space()
+    );
     const r = await read();
     expect(r.get("Has an output step")).toBe(false);
     expect(r.get("Requires only")).toBe(false);
@@ -471,8 +486,8 @@ describe("applySetupOffers, results per door", () => {
     const b = await automation("Breaks", "draft", "gh_merge");
     const pb = randomUUID();
     await q(
-      `insert into playbooks (id, name, status, tools, created_by) values ($1,'Digest','draft',$2::jsonb,$3)`,
-      [pb, JSON.stringify(["gh_get"]), MEMBER]
+      `insert into playbooks (id, name, status, tools, created_by, workspace_id) values ($1,'Digest','draft',$2::jsonb,$3,$4)`,
+      [pb, JSON.stringify(["gh_get"]), MEMBER, await space()]
     );
     const out = await applySetupOffers(
       ctx,
