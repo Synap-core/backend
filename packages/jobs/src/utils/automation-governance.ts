@@ -50,6 +50,7 @@ import {
   proposals,
   entities,
   eq,
+  isNull,
   and,
   inArray,
   drizzleSql,
@@ -579,7 +580,7 @@ async function recordAutomationAutoApproveReceipt(opts: {
   agentUserId: string;
   /** Whose automation ran: they find the receipt, whichever AI set it off. */
   ownerId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   subjectType: string;
   action: string;
   automationRunId?: string;
@@ -901,7 +902,7 @@ async function announceProposal(p: {
  */
 async function proposeAutomationWrite(opts: {
   agentUserId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   subjectType: string;
   action: string;
   data: Record<string, unknown>;
@@ -1168,7 +1169,7 @@ async function proposeAutomationWrite(opts: {
 export async function proposeRulePlaybookRun(opts: {
   ownerId: string;
   actorAgentUserId?: string | null;
-  workspaceId: string;
+  workspaceId: string | null;
   automationId: string;
   automationRunId?: string;
   playbookId?: string;
@@ -1241,7 +1242,9 @@ export async function proposeRulePlaybookRun(opts: {
     .from(proposals)
     .where(
       and(
-        eq(proposals.workspaceId, workspaceId),
+        workspaceId
+          ? eq(proposals.workspaceId, workspaceId)
+          : isNull(proposals.workspaceId),
         eq(proposals.targetType, "playbook"),
         eq(proposals.proposalType, "run"),
         mindsDeclines ? or(pendingWhere, sameAct) : pendingWhere,
@@ -1361,7 +1364,7 @@ type BatchTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 async function coalesceIntoBatchProposal(
   tx: BatchTx,
   input: {
-    workspaceId: string;
+    workspaceId: string | null;
     automationId: string;
     batchId: string;
     subjectId: string;
@@ -1374,7 +1377,9 @@ async function coalesceIntoBatchProposal(
     .from(proposals)
     .where(
       and(
-        eq(proposals.workspaceId, input.workspaceId),
+        input.workspaceId
+          ? eq(proposals.workspaceId, input.workspaceId)
+          : isNull(proposals.workspaceId),
         eq(proposals.targetType, "playbook"),
         eq(proposals.proposalType, "run"),
         eq(proposals.status, ProposalStatus.PENDING),
