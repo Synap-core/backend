@@ -9834,6 +9834,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "commands.list": readonly [
 		"limit"
 	];
+	readonly "comments.threads": readonly [
+		"state"
+	];
 	readonly "connections.list": readonly [
 	];
 	readonly "data.kinds": readonly [
@@ -81534,6 +81537,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		frameRead: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				depth?: unknown;
+				documentId?: string | null | undefined;
 				loadId?: unknown;
 				op: string;
 				params?: Record<string, unknown> | undefined;

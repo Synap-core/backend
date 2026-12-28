@@ -240,6 +240,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   62: "2b2d9fdd9135fa3d8846f85134963e5003657cfe025031356b2773423aef3a74",
   // 63: printed by this test on the devbox at 3fe6a665 (the Mac runs no tests).
   63: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
+  // 64: printed by this test on the devbox at 7fb57874 (the Mac runs no tests).
+  64: "1f59bf9a4807acc2773041b0c15be4cb58a917ea917150cfc3b2d1af4432c82a",
 };
 
 describe("the frame contract's version", () => {
