@@ -99,6 +99,60 @@ export async function createKeyOwingFact(args: {
   return out;
 }
 
+/**
+ * A key store for the mint doors that go through `createAndVerify*Key` (or call
+ * `create` themselves): its `create` is `createKeyOwingFact`, so the key and its
+ * `apiKey.create` fact commit together, and `deliver` then writes the log row
+ * under the owed id (the fact's ONE `events` row, carrying the name, prefix and
+ * type the other key doors carry, never the key or a hash) and delivers the
+ * fact. Call `deliver` once the mint returned, even when the verification that
+ * follows failed: the key exists, so the fact is true. Without it the sweeper
+ * delivers what a crash left.
+ */
+export function owingKeyStore(workspaceId?: string | null): {
+  store: Pick<ApiKeyRepository, "create">;
+  deliver: (actingUserId: string) => Promise<void>;
+} {
+  let minted: {
+    owed: OwedEvent;
+    row: { id: string } & Record<string, unknown>;
+  } | null = null;
+  return {
+    store: {
+      create: async (data: CreateApiKeyInput, actingUserId: string) => {
+        const made = await createKeyOwingFact({
+          data,
+          actingUserId,
+          workspaceId: workspaceId ?? data.workspaceId ?? null,
+        });
+        minted = { owed: made.owed, row: made.apiKey };
+        return made.apiKey;
+      },
+    },
+    deliver: async (actingUserId: string) => {
+      if (!minted) return;
+      const { owed, row } = minted;
+      minted = null;
+      await auditLog({
+        subjectType: "apiKey",
+        action: "create",
+        phase: "completed",
+        subjectId: row.id,
+        userId: actingUserId,
+        workspaceId: workspaceId ?? (row.workspaceId as string | null) ?? null,
+        data: {
+          keyName: row.keyName,
+          keyPrefix: row.keyPrefix,
+          keyType: row.keyType,
+        },
+        id: owed.id,
+        timestamp: owed.at,
+      });
+      await dispatchOwed(owed);
+    },
+  };
+}
+
 export async function mintPersonKey(
   input: MintPersonKeyInput
 ): Promise<MintedPersonKey> {

@@ -42,7 +42,6 @@ import {
 
 import {
   db,
-  sql,
   eq,
   and,
   inArray,
@@ -54,8 +53,6 @@ import {
   workspaceMembers,
   users,
   workspaces,
-  EventRepository,
-  ApiKeyRepository,
   GrantRepository,
   TrustedIssuerService,
   type ApiKeyScope,
@@ -100,6 +97,7 @@ import {
   integrationHubIdFromIssuerUrl,
   SETUP_AGENT_HUB_SCOPES,
 } from "../../../services/hub-integration-registration.js";
+import { owingKeyStore } from "../../../services/person-key-mint.js";
 import {
   createAndVerifyServiceKey,
   toRegistrationTrace,
@@ -1798,10 +1796,10 @@ export function registerSetupRoutes(app: HubHono): void {
       }
 
       // ── Mint the service key — NO sibling revocation (K1 fix) ──────────────
-      const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(db, eventRepo);
+      // The key and its `apiKey.create` fact commit together.
+      const keys = owingKeyStore(ws.id);
       const registration = await createAndVerifyServiceKey(
-        apiKeyRepo,
+        keys.store,
         {
           keyName: name,
           scope: scopes,
@@ -1813,6 +1811,7 @@ export function registerSetupRoutes(app: HubHono): void {
         ownerUserId,
         ownerUserId
       );
+      await keys.deliver(ownerUserId);
       const registrationTrace = toRegistrationTrace(flowId, registration);
       const { apiKey, plainKey } = registration;
 

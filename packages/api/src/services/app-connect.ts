@@ -27,17 +27,14 @@ import {
   inArray,
   isNull,
   ne,
-  sql,
   drizzleSql,
   getActingAgentUserId,
   getRequestGrant,
   isFullAccessGrant,
-  ApiKeyRepository,
   AppNameTakenError,
   APP_EVENT_ACTIONS,
   readAppConnectRequests,
   AppRepository,
-  EventRepository,
   GrantRepository,
   proposals,
   newAgentPostureForPod,
@@ -81,6 +78,7 @@ import {
 import { createPendingProposal } from "../utils/permission-check.js";
 import { openLink } from "../utils/deep-links.js";
 import { auditLog } from "../utils/audit-log.js";
+import { owingKeyStore } from "./person-key-mint.js";
 import { getUserWorkspaceIds } from "../utils/workspace-membership.js";
 import {
   attachGrantsOrRevoke,
@@ -1490,8 +1488,9 @@ export async function issueKey(args: {
   );
 
   const plaintext = `${KEY_PREFIXES.USER}${randomBytes(32).toString("hex")}`;
-  const apiKeyRepo = new ApiKeyRepository(db, new EventRepository(sql));
-  const keyRow = await apiKeyRepo.create(
+  // The key and its `apiKey.create` fact commit together.
+  const keys = owingKeyStore();
+  const keyRow = await keys.store.create(
     {
       keyName: `${found.app.name} (app)`,
       keyPrefix: KEY_PREFIXES.USER,
@@ -1511,6 +1510,7 @@ export async function issueKey(args: {
     agentUserId,
     apiKeyIds: [keyRow.id],
   });
+  await keys.deliver(userId);
   await recordAppEvent(found, userId, APP_EVENT_ACTIONS.keyIssued, {
     keyId: keyRow.id,
     replacedKeys: rotated,

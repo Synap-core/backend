@@ -96,7 +96,7 @@ export async function createAndVerifyHubInboundKey(
  * resolves to the expected owner, NOT that it carries a specific scope.
  */
 export async function createAndVerifyServiceKey(
-  apiKeyRepo: ApiKeyRepository,
+  apiKeyRepo: Pick<ApiKeyRepository, "create">,
   input: Omit<
     CreateApiKeyInput,
     "key" | "keyPrefix" | "keyType" | "linkedUserId"

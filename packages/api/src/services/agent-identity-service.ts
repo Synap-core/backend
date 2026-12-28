@@ -17,11 +17,8 @@ import {
   or,
   inArray,
   isNull,
-  sql,
   apiKeys,
   proposals,
-  EventRepository,
-  ApiKeyRepository,
   GrantRepository,
   type ApiKeyScope,
   drizzleSql,
@@ -50,6 +47,7 @@ import {
   aiDefaultCapabilities,
 } from "@synap-core/types/grants";
 import { attachGrantOrRevoke } from "./key-grant.js";
+import { owingKeyStore } from "./person-key-mint.js";
 import { narrowKeyGrants } from "./agent-connect.js";
 import {
   AGENT_KEY_TTL_DAYS,
@@ -975,10 +973,10 @@ export async function createNamedAgent(opts: {
   // this wave hardens the mint, it does not broaden the agent's privileges.
   const DAY_MS = 24 * 60 * 60 * 1000;
   const nowMs = Date.now();
-  const eventRepo = new EventRepository(sql);
-  const apiKeyRepo = new ApiKeyRepository(db, eventRepo);
+  // The key and its `apiKey.create` fact commit together.
+  const keys = owingKeyStore();
   const registration = await createAndVerifyHubInboundKey(
-    apiKeyRepo,
+    keys.store,
     {
       keyName: opts.name,
       scope: ["hub-protocol.read", "hub-protocol.write"],
@@ -994,6 +992,7 @@ export async function createNamedAgent(opts: {
     opts.createdByUserId,
     agentUserId
   );
+  await keys.deliver(opts.createdByUserId);
 
   if (registration.outcome !== "CONNECTED_VERIFIED") {
     throw new Error(
@@ -1352,10 +1351,10 @@ export async function provisionSurfaceAgentKey(
   // get an expiry.
   const DAY_MS = 24 * 60 * 60 * 1000;
   const nowMs = Date.now();
-  const eventRepo = new EventRepository(sql);
-  const apiKeyRepo = new ApiKeyRepository(db, eventRepo);
+  // The key and its `apiKey.create` fact commit together.
+  const keys = owingKeyStore();
   const registration = await createAndVerifyHubInboundKey(
-    apiKeyRepo,
+    keys.store,
     {
       keyName: opts.keyName ?? `${agentLabel} Hub Key`,
       hubId: opts.hubId,
@@ -1378,6 +1377,7 @@ export async function provisionSurfaceAgentKey(
     agentUserId,
     agentUserId
   );
+  await keys.deliver(agentUserId);
   await attachAgentKeyGrant({
     apiKeyId: registration.apiKey.id,
     agentUserId,

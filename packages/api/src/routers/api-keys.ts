@@ -1226,12 +1226,9 @@ export const apiKeysRouter = router({
       const key = generateApiKey(keyPrefix);
       const expiresAt = resolveKeyExpiry(input.expiresInDays);
 
-      const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
-
-      const apiKey = await apiKeyRepo.create(
-        {
+      // The key and its `apiKey.create` fact commit together.
+      const { apiKey, owed } = await createKeyOwingFact({
+        data: {
           keyName: input.keyName,
           keyPrefix,
           key,
@@ -1241,8 +1238,8 @@ export const apiKeysRouter = router({
           keyType: "system",
           ...(input.note ? { description: input.note } : {}),
         },
-        ctx.userId
-      );
+        actingUserId: ctx.userId,
+      });
       await attachGrantOrRevoke({
         apiKeyId: apiKey.id,
         principalUserId: ctx.userId,
@@ -1252,14 +1249,18 @@ export const apiKeysRouter = router({
         createdBy: ctx.userId,
       });
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "create",
         phase: "completed",
         subjectId: apiKey.id,
         userId: ctx.userId,
         data: { keyName: input.keyName, keyPrefix, keyType: "system" },
+        id: owed.id,
+        timestamp: owed.at,
       });
+      await dispatchOwed(owed);
 
       return {
         id: apiKey.id,
