@@ -5,8 +5,9 @@
  * drawn plain so a press is a click; the frame is replaced by what it is
  * handed, so the preview is read as the HTML it would run.
  *
- * The popover is a double: where the focus goes inside a step is checked here,
- * Esc and the return to the button are HeroUI's own and are not.
+ * The popover and the full page's modal are doubles: where the focus goes
+ * inside a step, and what Esc leads to, are checked here; that Esc reaches them
+ * and that the focus returns to the button are HeroUI's own and are not.
  *
  * Every state is COUNTED (rule ui-composition §0.3): at most 15 controls,
  * exactly ONE filled button.
@@ -253,6 +254,34 @@ vi.mock("../../../lib/trpc", async () => {
   };
 });
 
+/** The address, followed as Next follows it: `pushState`, `replaceState`, Back. */
+vi.mock("next/navigation", async (importOriginal) => {
+  const { useSyncExternalStore } = await import("react");
+  const heard = new Set<() => void>();
+  const tell = () => heard.forEach((f) => f());
+  for (const name of ["pushState", "replaceState"] as const) {
+    const real = window.history[name].bind(window.history);
+    window.history[name] = (...args) => {
+      real(...args);
+      tell();
+    };
+  }
+  window.addEventListener("popstate", tell);
+  return {
+    ...(await importOriginal<object>()),
+    useSearchParams: () =>
+      new URLSearchParams(
+        useSyncExternalStore(
+          (f) => {
+            heard.add(f);
+            return () => heard.delete(f);
+          },
+          () => window.location.search
+        )
+      ),
+  };
+});
+
 vi.mock("next/link", () => ({
   default: (props: { href: string; children?: ReactNode }) => (
     <a href={props.href}>{props.children}</a>
@@ -322,6 +351,19 @@ vi.mock("@heroui/react", async (importOriginal) => {
   };
   const PopoverContent = (p: P) =>
     useContext(Pop).open ? <div role="dialog">{p.children}</div> : null;
+  /** `Modal`: drawn only while open; Esc asks it to close. */
+  const Modal = (p: P) =>
+    p.isOpen ? (
+      <div
+        role="dialog"
+        data-full-page=""
+        onKeyDown={(e) => {
+          if (e.key === "Escape") (p.onClose as () => void)();
+        }}
+      >
+        {p.children}
+      </div>
+    ) : null;
   /** One change handler shared by a group's options. */
   const Group = createContext<{ value: unknown; set: (v: string) => void }>({
     value: null,
@@ -433,6 +475,8 @@ vi.mock("@heroui/react", async (importOriginal) => {
     Popover,
     PopoverTrigger,
     PopoverContent,
+    Modal,
+    ModalContent: Pass,
     Tabs,
     Tab: () => null,
     Select,
@@ -523,6 +567,7 @@ async function open() {
 
 beforeEach(() => {
   setAmbientCatalogLocale("en");
+  window.history.replaceState(null, "", `/open/document/${DOC}`);
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -977,60 +1022,74 @@ describe("share, in the same panel", () => {
     expect(who().textContent).not.toContain("invited");
   });
 
-  it("the fullest Share: public, many people, a changed source: 15 controls at most, whatever is under way", async () => {
-    h.pages.list = [held()];
-    h.publicCopy = { ...h.publicCopy, publication: LIVE };
-    h.source = {
-      isError: false,
-      data: {
-        madeFrom: {
-          documentId: DOC,
-          revision: 2,
-          recipe: defaultRecipe("page"),
-          lang: "en",
+  it.each([
+    ["as made", false],
+    // "Make it again" takes the place of Regenerate, which would bring back
+    // the older settings.
+    ["with other settings since", true],
+  ])(
+    "the fullest Share (public, many people, a changed source), %s: 15 controls at most, whatever is under way",
+    async (_, moved) => {
+      h.pages.list = [held()];
+      h.publicCopy = { ...h.publicCopy, publication: LIVE };
+      h.source = {
+        isError: false,
+        data: {
+          madeFrom: {
+            documentId: DOC,
+            revision: 2,
+            recipe: defaultRecipe("page"),
+            lang: "en",
+          },
+          source: { id: DOC, title: "Launch plan", revision: 5 },
+          changed: true,
         },
-        source: { id: DOC, title: "Launch plan", revision: 5 },
-        changed: true,
-      },
-    };
-    h.people = Array.from({ length: 5 }, (_, i) => ({
-      shareId: `s${i}`,
-      email: `p${i}@x.io`,
-      name: null,
-      status: "joined",
-      expiresAt: new Date(2099, 5, 1),
-    }));
-    await open();
-    await click(named("Share…"));
-    const email = () =>
-      panel().querySelector<HTMLInputElement>("[aria-label='Email address']")!;
-    const counts: Record<string, number> = { atRest: controls().length };
-    // Somebody who has it already, with an end date: the longest form.
-    await type(email(), "p0@x.io");
-    counts.inviting = controls().length;
-    await click(named("Invite", panel()));
-    expect(named("Copy invite link", panel())).toBeTruthy();
-    counts.linkGiven = controls().length;
-    // The clipboard refuses here (no such door in this document).
-    await click(named("Copy invite link", panel()));
-    expect(
-      panel().querySelector("[aria-label='Invite link for p0@x.io']")
-    ).toBeTruthy();
-    counts.linkByHand = controls().length;
-    const stop = [...panel().querySelectorAll("[hidden] button")].find(
-      (b) => b.textContent === "Stop sharing"
-    );
-    await click(stop);
-    counts.stopping = controls().length;
-    expect(counts).toEqual({
-      atRest: 14,
-      inviting: 15,
-      linkGiven: 15,
-      linkByHand: 15,
-      stopping: 15,
-    });
-    expect(filled()).toEqual(["Copy link"]);
-  });
+      };
+      h.people = Array.from({ length: 5 }, (_, i) => ({
+        shareId: `s${i}`,
+        email: `p${i}@x.io`,
+        name: null,
+        status: "joined",
+        expiresAt: new Date(2099, 5, 1),
+      }));
+      await open();
+      if (moved) await type(select("Cover"), "none");
+      await click(named("Share…"));
+      const email = () =>
+        panel().querySelector<HTMLInputElement>(
+          "[aria-label='Email address']"
+        )!;
+      expect(Boolean(named("Make it again", panel()))).toBe(moved);
+      expect(Boolean(named("Regenerate", panel()))).toBe(!moved);
+      expect(panel().textContent).toContain("changed since this page was made");
+      const counts: Record<string, number> = { atRest: controls().length };
+      // Somebody who has it already, with an end date: the longest form.
+      await type(email(), "p0@x.io");
+      counts.inviting = controls().length;
+      await click(named("Invite", panel()));
+      expect(named("Copy invite link", panel())).toBeTruthy();
+      counts.linkGiven = controls().length;
+      // The clipboard refuses here (no such door in this document).
+      await click(named("Copy invite link", panel()));
+      expect(
+        panel().querySelector("[aria-label='Invite link for p0@x.io']")
+      ).toBeTruthy();
+      counts.linkByHand = controls().length;
+      const stop = [...panel().querySelectorAll("[hidden] button")].find(
+        (b) => b.textContent === "Stop sharing"
+      );
+      await click(stop);
+      counts.stopping = controls().length;
+      expect(counts).toEqual({
+        atRest: 14,
+        inviting: 15,
+        linkGiven: 15,
+        linkByHand: 15,
+        stopping: 15,
+      });
+      expect(filled()).toEqual(["Copy link"]);
+    }
+  );
 
   it.each([
     ["not published", null, 0, 9],
@@ -1166,6 +1225,197 @@ describe("share, in the same panel", () => {
     await click(named("Share…"));
     await click(named("Make it again"));
     expect(panel().textContent).toContain("shows the writer’s name");
+  });
+});
+
+describe("the full page", () => {
+  const full = () => host.querySelector("[data-full-page]");
+  /** The browser's history answers a moment later. */
+  const settled = (go: () => void) =>
+    act(async () => {
+      go();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+  const press = (name: string) =>
+    settled(() => (named(name) as HTMLElement).click());
+  const mountDoor = () =>
+    mount(
+      <PageMenu
+        documentId={DOC}
+        title="Launch plan"
+        workspaceId={SPACE}
+        spaceName="Menteo"
+      />
+    );
+  const openFull = async () => {
+    await open();
+    await click(named("Open as full page"));
+    expect(full()).toBeTruthy();
+  };
+
+  it.each([
+    ["Page", 14],
+    ["Slides", 14],
+    ["PDF", 14],
+  ])(
+    "%s: %i controls, ONE filled, a preview to scroll",
+    async (name, count) => {
+      await openFull();
+      await click(named(name, panel()));
+      // Instead of the panel, never over it.
+      expect(host.querySelectorAll("[role=dialog]")).toHaveLength(1);
+      expect(controls()).toHaveLength(count);
+      expect(filled()).toEqual(["Share…"]);
+      expect(preview()).toContain("Launch plan");
+      expect(
+        panel().querySelector("[data-frame]")!.closest("[inert]")
+      ).toBeNull();
+      expect(h.sent).toEqual([]);
+      expect(h.asked).toEqual([]);
+    }
+  );
+
+  it("is the panel's settings, both ways, and only Just save makes anything", async () => {
+    await open();
+    await click(named("Update", panel()));
+    await type(select("Width"), "wide");
+    await click(named("Open as full page"));
+    expect(full()).toBeTruthy();
+    expect(select("Width").value).toBe("wide");
+    expect(
+      panel().querySelector("[role=radio][aria-checked=true]")?.textContent
+    ).toBe("Update");
+    await type(select("Cover"), "none");
+    await press("Back to document");
+    expect(full()).toBeNull();
+    // The panel is there again, as the full page left it.
+    expect(select("Cover").value).toBe("none");
+    expect(h.sent).toEqual([]);
+    await click(named("Just save"));
+    expect(h.sent).toEqual([
+      expect.objectContaining({
+        template: "update",
+        settings: {
+          theme: "paper",
+          width: "wide",
+          cover: "none",
+          contents: false,
+        },
+      }),
+    ]);
+  });
+
+  it("the address follows the settings in place, so one Back leaves it", async () => {
+    await open();
+    const entries = window.history.length;
+    await click(named("Open as full page"));
+    expect(window.location.search).toBe("?make=page.report");
+    const frame = panel().querySelector("[data-frame]")!;
+    await type(select("Width"), "wide");
+    // Another page is another frame: a frame handed new HTML may add an entry.
+    expect(frame.isConnected).toBe(false);
+    await click(named("Slides", panel()));
+    await click(named("Recap", panel()));
+    expect(window.location.search).toBe("?make=slides.recap");
+    expect(window.history.length).toBeLessThanOrEqual(entries + 1);
+    await settled(() => window.history.back());
+    expect(full()).toBeNull();
+    expect(window.location.search).toBe("");
+    expect(
+      panel().querySelector("[role=tab][aria-selected=true]")?.textContent
+    ).toBe("Slides");
+    await settled(() => window.history.forward());
+    expect(full()).toBeTruthy();
+  });
+
+  it("a reload opens it as it was, and Back to document still leaves it", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/open/document/${DOC}?make=slides.recap.notes_true`
+    );
+    mountDoor();
+    expect(full()).toBeTruthy();
+    expect(
+      panel().querySelector("[role=radio][aria-checked=true]")?.textContent
+    ).toBe("Recap");
+    expect(
+      panel().querySelector<HTMLInputElement>("input[type=checkbox]")!.checked
+    ).toBe(true);
+    expect(h.sent).toEqual([]);
+    await press("Back to document");
+    expect(full()).toBeNull();
+    expect(window.location.search).toBe("");
+    expect(panel().textContent).toContain("Make a page");
+  });
+
+  it("an address that is no recipe opens the document, not the full page", () => {
+    window.history.replaceState(null, "", `/open/document/${DOC}?make=poster`);
+    mountDoor();
+    expect(named("Page")).toBeTruthy();
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+  });
+
+  it("Esc leads back to the panel", async () => {
+    await openFull();
+    await settled(() =>
+      select("Width").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      )
+    );
+    expect(full()).toBeNull();
+    expect(panel().textContent).toContain("Make a page");
+  });
+
+  it("Share… leads to the panel's own sharing step, and makes nothing", async () => {
+    await openFull();
+    await click(named("Slides", panel()));
+    await press("Share…");
+    expect(full()).toBeNull();
+    expect(panel().textContent).toContain("Who can see it now");
+    expect(named("The slides", panel())).toBeTruthy();
+    expect(filled()).toEqual(["Make it"]);
+    expect(h.sent).toEqual([]);
+  });
+
+  it("naming a template: the rest waits, ONE filled", async () => {
+    await openFull();
+    await click(named("Save as my template"));
+    expect(filled()).toEqual(["Save"]);
+    expect(controls()).toHaveLength(15);
+    await click(named("Cancel", panel()));
+    expect(filled()).toEqual(["Share…"]);
+  });
+
+  it("Undo and Redo are in the menu once there is something to walk", async () => {
+    await openFull();
+    expect(named("Undo")).toBeUndefined();
+    await type(select("Width"), "wide");
+    await click(named("Undo"));
+    expect(select("Width").value).toBe("narrow");
+    await click(named("Redo"));
+    expect(select("Width").value).toBe("wide");
+  });
+
+  it("a click in the preview gives the keys back, Tab goes in", async () => {
+    await openFull();
+    const box = panel().querySelector<HTMLElement>("[data-made-page-preview]")!;
+    const frame = document.createElement("iframe");
+    box.append(frame);
+    const enter = async () => {
+      frame.focus();
+      expect(document.activeElement).toBe(frame);
+      window.dispatchEvent(new Event("blur"));
+      await new Promise((r) => setTimeout(r, 5));
+      return document.activeElement;
+    };
+    expect(await enter()).toBe(box);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    expect(await enter()).toBe(frame);
+    // The pointer moved after that Tab: a click again.
+    window.dispatchEvent(new Event("pointermove"));
+    expect(await enter()).toBe(box);
+    frame.remove();
   });
 });
 

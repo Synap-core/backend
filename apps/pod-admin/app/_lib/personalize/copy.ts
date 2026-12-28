@@ -13,6 +13,11 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   "panel.title": "Make a page",
   "panel.more": "More",
+  "panel.full": "Open as full page",
+  "panel.redo": "Redo",
+  "full.back": "Back to document",
+  "full.settings": "Settings",
+  "full.preview": "Preview",
   "type.label": "Type",
   "type.page": "Page",
   "type.slides": "Slides",
@@ -140,6 +145,11 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "panel.title": "Créer une page",
   "panel.more": "Plus",
+  "panel.full": "Ouvrir en pleine page",
+  "panel.redo": "Rétablir",
+  "full.back": "Retour au document",
+  "full.settings": "Réglages",
+  "full.preview": "Aperçu",
   "type.label": "Type",
   "type.page": "Page",
   "type.slides": "Diaporama",

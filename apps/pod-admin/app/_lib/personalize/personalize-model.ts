@@ -43,6 +43,9 @@ export interface PanelState {
   /** Where a page that was just made leads. */
   then: "made" | "share";
   sharing: Sharing;
+  /** The recipes before each change, the last one nearest; and those undone. */
+  past: readonly PageRecipe[];
+  future: readonly PageRecipe[];
 }
 
 export type PanelMove =
@@ -51,6 +54,8 @@ export type PanelMove =
   | { do: "setting"; key: string; value: string | boolean }
   /** One of the person's own templates: a whole recipe. */
   | { do: "recipe"; recipe: PageRecipe }
+  | { do: "undo" }
+  | { do: "redo" }
   | { do: "make"; then: "made" | "share" }
   | { do: "madeIt"; pageId: string; recipe: PageRecipe }
   | { do: "failed" }
@@ -68,7 +73,17 @@ export const PANEL_START: PanelState = {
   made: null,
   then: "made",
   sharing: "page",
+  past: [],
+  future: [],
 };
+
+/** Where the panel starts: on `recipe` when the address names one. */
+export function panelStart(recipe: PageRecipe | null): PanelState {
+  return recipe ? withRecipe(PANEL_START, recipe) : PANEL_START;
+}
+
+/** The most changes that can be undone. */
+const UNDO_MAX = 50;
 
 /** The recipe on screen. */
 export function currentRecipe(state: PanelState): PageRecipe {
@@ -83,20 +98,50 @@ function withRecipe(state: PanelState, recipe: PageRecipe): PanelState {
   };
 }
 
+/** A change the person made: the recipe it replaces can be brought back. */
+function changed(state: PanelState, recipe: PageRecipe): PanelState {
+  // The type's own recipe, whichever type is on screen.
+  const was = state.recipes[recipe.type];
+  if (recipeKey(was) === recipeKey(recipe)) return withRecipe(state, recipe);
+  return {
+    ...withRecipe(state, recipe),
+    past: [...state.past, was].slice(-UNDO_MAX),
+    future: [],
+  };
+}
+
 export function panelMove(state: PanelState, move: PanelMove): PanelState {
   const recipe = currentRecipe(state);
   switch (move.do) {
     case "type":
       return { ...state, type: move.type };
     case "template":
-      return withRecipe(state, { ...recipe, template: move.template });
+      return changed(state, { ...recipe, template: move.template });
     case "setting":
-      return withRecipe(state, {
+      return changed(state, {
         ...recipe,
         settings: { ...recipe.settings, [move.key]: move.value },
       });
     case "recipe":
-      return withRecipe(state, move.recipe);
+      return changed(state, move.recipe);
+    case "undo": {
+      const back = state.past.at(-1);
+      if (!back) return state;
+      return {
+        ...withRecipe(state, back),
+        past: state.past.slice(0, -1),
+        future: [state.recipes[back.type], ...state.future],
+      };
+    }
+    case "redo": {
+      const [next, ...rest] = state.future;
+      if (!next) return state;
+      return {
+        ...withRecipe(state, next),
+        past: [...state.past, state.recipes[next.type]],
+        future: rest,
+      };
+    }
     case "make":
       return { ...state, step: "making", then: move.then };
     case "madeIt":

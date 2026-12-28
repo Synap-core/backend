@@ -52,6 +52,37 @@ describe("the recipe on screen", () => {
   });
 });
 
+describe("undo and redo", () => {
+  it("walk the settings back and forward, each type's own", () => {
+    const s = run([
+      { do: "template", template: "update" },
+      { do: "type", type: "slides" },
+      { do: "setting", key: "theme", value: "ink" },
+      // Picked again as it is: nothing to undo.
+      { do: "setting", key: "theme", value: "ink" },
+    ]);
+    const once = run([{ do: "undo" }], s);
+    expect(once.recipes.slides).toEqual(defaultRecipe("slides"));
+    expect(once.recipes.page.template).toBe("update");
+    const twice = run([{ do: "undo" }], once);
+    // The page's own change, shown on the page.
+    expect(currentRecipe(twice)).toEqual(defaultRecipe("page"));
+    expect(run([{ do: "undo" }], twice)).toBe(twice);
+    const again = run([{ do: "redo" }, { do: "redo" }], twice);
+    expect(again.recipes).toEqual(s.recipes);
+    expect(again.type).toBe("slides");
+  });
+
+  it("a new change forgets what was undone", () => {
+    const s = run([
+      { do: "template", template: "update" },
+      { do: "undo" },
+      { do: "template", template: "blank" },
+    ]);
+    expect(run([{ do: "redo" }], s)).toBe(s);
+  });
+});
+
 describe("making", () => {
   const recipe = currentRecipe(PANEL_START);
 
