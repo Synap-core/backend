@@ -105,7 +105,8 @@ import { RequestUnreadable } from "../../../../proposal/[id]/RequestUnreadable";
 import { DECISION_BAR_PIN } from "../../../../_lib/request/decision-footer";
 import { serviceHref } from "../../_lib/source-list-model";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
-import { ConnectSuccess, SuccessMark } from "./connect-success";
+import { ConnectSuccess } from "./connect-success";
+import { addressWithoutKeyOf } from "./connect-success-model";
 import {
   clearCodeHostPressed,
   codeHostPressed,
@@ -1723,8 +1724,21 @@ function MintedValue({
 
 function MintedStep({ minted }: { minted: Minted }) {
   const t = useT(ADD_SOURCE_CATALOGS);
-  const router = useRouter();
   const [copied, setCopied] = useState<boolean | null>(null);
+  // After the secret was shown once, the step goes on to its waiting form;
+  // the secret is not drawn again.
+  const [ready, setReady] = useState(false);
+  if (ready) {
+    return (
+      <ConnectSuccess
+        service={minted.service ?? "webhook"}
+        name={minted.name}
+        href={doneHref({ kind: "webhook", sourceId: minted.id })}
+        head={(title) => <StepHead step="done" title={title} />}
+        proof={{ kind: "hook", sourceId: minted.id }}
+      />
+    );
+  }
   return (
     <>
       <StepHead
@@ -1781,11 +1795,9 @@ function MintedStep({ minted }: { minted: Minted }) {
           color="primary"
           radius="md"
           className="min-h-11"
-          onPress={() =>
-            router.push(doneHref({ kind: "webhook", sourceId: minted.id }))
-          }
+          onPress={() => setReady(true)}
         >
-          {t("done.button")}
+          {t("minted.continue")}
         </Button>
       </div>
     </>
@@ -1802,8 +1814,6 @@ function MintedStep({ minted }: { minted: Minted }) {
  */
 function SyncedStep({ sourceId }: { sourceId: string }) {
   const t = useT(ADD_SOURCE_CATALOGS);
-  const locale = useConsoleLocale();
-  const router = useRouter();
   const read = trpc.sourceSubscriptions.listBySourceConfig.useQuery(
     { sourceConfigId: sourceId },
     {
@@ -1821,66 +1831,44 @@ function SyncedStep({ sourceId }: { sourceId: string }) {
         ),
     }
   );
+  // The source's own name and address (never its key) for the success step.
+  const configs = trpc.sourceConfigs.list.useQuery(undefined, {
+    retry: false,
+    staleTime: 30_000,
+  });
+  useEffect(() => {
+    if (configs.error) redirectToLoginIfUnauthorized(configs.error);
+  }, [configs.error]);
   const view = firstSyncView(
     { isLoading: read.isLoading, isError: read.isError, data: read.data },
     new Date()
   );
+  const row = (
+    (configs.data ?? []) as Array<{
+      id: string;
+      name: string;
+      config?: Record<string, unknown> | null;
+    }>
+  ).find((c) => c.id === sourceId);
+  const endpoint = row?.config?.endpoint;
   return (
-    <>
-      <div className="flex items-start gap-4">
-        <SuccessMark
-          state={
-            view.state === "synced"
-              ? "success"
-              : view.state === "failed" || view.state === "readFailed"
-                ? "failed"
-                : "arriving"
-          }
-        />
-        <StepHead step="synced" title={t("synced.title")} />
-      </div>
-      <div data-first-sync={view.state} className="flex flex-col gap-1">
-        {view.state === "loading" || view.state === "running" ? (
-          <p className="type-caption text-foreground/70" role="status">
-            {t("synced.checking")}
-          </p>
-        ) : view.state === "readFailed" ? (
-          <ResourceRowError
-            message={t("synced.readFailed")}
-            retrying={read.isFetching}
-            onRetry={() => void read.refetch()}
-          />
-        ) : view.state === "failed" ? (
-          <Refusal
-            title={t("synced.failed")}
-            detail={readableError(view.detail)}
-          />
-        ) : view.state === "synced" ? (
-          <p className="type-caption text-foreground/70">
-            {t("synced.ran", {
-              time: view.at.toLocaleTimeString(locale, {
-                hour: "2-digit",
-                minute: "2-digit",
-              }),
-            })}
-          </p>
-        ) : (
-          <p className="type-caption text-foreground/70">
-            {t(`synced.${view.state}`)}
-          </p>
-        )}
-      </div>
-      <div>
-        <Button
-          color="primary"
-          radius="md"
-          className="min-h-11"
-          onPress={() => router.push(doneHref({ kind: "source", sourceId }))}
-        >
-          {t("synced.open")}
-        </Button>
-      </div>
-    </>
+    <ConnectSuccess
+      service={sourceId}
+      name={row?.name ?? t("synced.fallbackName")}
+      href={doneHref({ kind: "source", sourceId })}
+      head={(title) => <StepHead step="synced" title={title} />}
+      proof={{
+        kind: "feed",
+        address: addressWithoutKeyOf(
+          typeof endpoint === "string" ? endpoint : null
+        ),
+        addressFailed: configs.isError,
+        onRetryAddress: () => void configs.refetch(),
+        sync: view,
+        syncRetrying: read.isFetching,
+        onRetrySync: () => void read.refetch(),
+      }}
+    />
   );
 }
 
