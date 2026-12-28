@@ -28,18 +28,16 @@
  * the list floor (`proposalUserFloor`) admits its maker and every pod admin;
  * an edit filed in a session is filed in the SESSION's space, whatever the
  * document's own. "May read the document" is the documents rule
- * (`loadReadableDocumentTitles`, the access layer's read floor). A viewer the
- * by-id proposal gate admits (`visibleProposalIds`: the proposer, the owner of
- * the acting agent, a pod admin, an editor+ of the row's space) keeps the
- * text. Whoever may decide the proposal is among them, so a row is never
- * redacted-but-decidable; the set is WIDER than the deciders (under the
- * default policy an editor keeps the text without deciding), and a pod admin
- * sees the text of every no-space edit. Both are product decisions, not
- * something this redaction settles.
+ * (`loadReadableDocumentTitles`, the access layer's read floor), asked NOW.
+ * The row's own floor (who may see or decide it) never gives the text: a person
+ * who may not read the document gets the envelope, even the proposer or an
+ * admin (who then cannot approve it either: applying an edit needs their edit
+ * right on the document).
  *
- * A document that no longer exists, or does not exist yet, is unreadable too:
- * its row still holds the text (a hard-deleted document's old edit, a create's
- * body), so it is withheld from everyone the gate does not admit.
+ * A document that no longer exists is unreadable too: its row still holds the
+ * text (a hard-deleted document's old edit), so it is withheld from everyone.
+ * Only a create still waiting for a decision is shown to whoever the by-id
+ * gate admits, since its document does not exist yet.
  *
  * A change to a ROLE's fields is withheld from who may not read the role now
  * (`role-content-redaction.ts`): its receipt holds the words before and after.
@@ -289,11 +287,13 @@ export async function proposalSessionGate(
 }
 
 /**
- * Of `rows`, those that target a document `userId` may not read (one that no
- * longer exists counts as unreadable) and that the by-id proposal gate does not
- * admit `userId` to (see the module doc). A fixed handful of batched reads per
- * page, never one per row, and none for a page with no document target. A
- * failed read throws: it is never "nothing to withhold".
+ * Of `rows`, those that target a document `userId` may not read NOW (one that
+ * no longer exists counts as unreadable): the row's own floor does not give
+ * the text. The one exception is a create still waiting for a decision, whose
+ * document does not exist yet: whoever the by-id gate admits reads what they
+ * are asked to decide. A fixed handful of batched reads per page, never one
+ * per row, and none for a page with no document target. A failed read throws:
+ * it is never "nothing to withhold".
  *
  * The two gates are imported where they are used: `proposal-visibility.ts`
  * imports this module, and the document read floor brings the whole access
@@ -314,9 +314,7 @@ async function withheldDocumentTargetRows<R extends RedactableRow>(
   // Existence first, so only the documents that exist are put to the read
   // floor (a page of creates costs one read). A document that does NOT exist
   // is unreadable too, and its row still holds the text: documents are
-  // hard-deleted, and a proposal to create one carries its body. Failing open
-  // there would hand a deleted document's old edit text back to every pod
-  // reader of a no-space row.
+  // hard-deleted.
   const existing = await db
     .select({ id: documents.id })
     .from(documents)
@@ -330,13 +328,20 @@ async function withheldDocumentTargetRows<R extends RedactableRow>(
   }
   const unreadable = candidates.filter((r) => !readable.has(r.targetId!));
   if (unreadable.length === 0) return new Set();
-  const proposalIds = unreadable.flatMap((r) => (r.id ? [r.id] : []));
-  const { visibleProposalIds } =
-    await import("../../utils/proposal-visibility.js");
-  const admitted =
-    proposalIds.length > 0
-      ? await visibleProposalIds(proposalIds, userId)
-      : new Set<string>();
+  const waitingCreates = unreadable.flatMap((r) =>
+    r.id &&
+    !exists.has(r.targetId!) &&
+    r.proposalType === "create" &&
+    (UNDECIDED_PROPOSAL_STATUSES as readonly unknown[]).includes(r.status)
+      ? [r.id]
+      : []
+  );
+  let admitted = new Set<string>();
+  if (waitingCreates.length > 0) {
+    const { visibleProposalIds } =
+      await import("../../utils/proposal-visibility.js");
+    admitted = await visibleProposalIds(waitingCreates, userId);
+  }
   return new Set(unreadable.filter((r) => !(r.id && admitted.has(r.id))));
 }
 
