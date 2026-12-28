@@ -365,7 +365,6 @@ describe("(a) a gate-paused session resumes only through the gate's approval", (
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);

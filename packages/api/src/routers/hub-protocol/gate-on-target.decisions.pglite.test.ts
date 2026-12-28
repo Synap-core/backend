@@ -79,7 +79,6 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 // An observation is OWED and delivered after commit (plan c9b5b7ac D5a): its

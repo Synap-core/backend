@@ -125,7 +125,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   // Not about events: the fact an entity door owes in its write's
   // transaction is stubbed (durable events E-gamma).
   ...(await import("../../../__tests__/owed-facts.js")).stubOwedFacts(),
-  emitSideEffects: async () => {},
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";

@@ -14,7 +14,6 @@
  */
 
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { createLogger } from "@synap-core/core";
 import {
@@ -205,18 +204,12 @@ export async function authenticatePullPeer(
 
 const app = new Hono();
 
-// ── Global body size limit (20 MB) ─────────────────────────────────────────
-// Prevents DoS via oversized payloads on all sync endpoints.
-// Hono's bodyLimit counts the bytes actually read, so a chunked body with no
-// Content-Length is bounded too (the old check read only the header).
-const MAX_BODY_SIZE = 20 * 1024 * 1024;
-app.use(
-  "*",
-  bodyLimit({
-    maxSize: MAX_BODY_SIZE,
-    onError: (c) => c.json({ error: "Payload too large" }, 413),
-  })
-);
+// ── Body size ───────────────────────────────────────────────────────────────
+// The bound on a peer's batch of events (20 MB) is the app's streamed cap
+// (`requestSizeLimit`, apps/api security.ts, `/api/sync/`), which
+// counts bytes only as a handler reads them. No sub-app `bodyLimit` here:
+// Hono's buffers a chunked body before the handler runs, i.e. before the
+// caller is checked.
 
 // ── Max batch sizes ─────────────────────────────────────────────────────────
 const MAX_EVENT_BATCH = 1000;
@@ -1920,7 +1913,10 @@ async function verifyCpSyncSetup(
   authHeader: string | null,
   /** The action this endpoint performs; null = any (read-only /status). */
   action: "add" | "remove" | "promote" | null,
-  /** Required for add/remove: the body peer URL must be the signed one. */
+  /**
+   * add/remove: the body peer URL must be the signed one. Omit it to verify
+   * the token alone before the body is read, then call `signedPeerUrlMatches`.
+   */
   bodyPeerUrl?: string
 ): Promise<SyncSetupClaims | null> {
   if (!authHeader) return null;
@@ -1942,6 +1938,17 @@ async function verifyCpSyncSetup(
   );
   if (!payload || (action !== null && payload.action !== action)) return null;
   if (bodyPeerUrl === undefined) return payload;
+  return signedPeerUrlMatches(payload, bodyPeerUrl) ? payload : null;
+}
+
+/**
+ * The body peer URL must be the signed one. Checked after the body is parsed,
+ * which is after the token is verified (`verifyCpSyncSetup` without a URL).
+ */
+function signedPeerUrlMatches(
+  payload: SyncSetupClaims,
+  bodyPeerUrl: string
+): boolean {
   if (
     typeof payload.peerUrl !== "string" ||
     trimUrl(payload.peerUrl) !== trimUrl(bodyPeerUrl)
@@ -1950,9 +1957,9 @@ async function verifyCpSyncSetup(
       { cpPodId: payload.podId },
       "sync-setup refused: body peerUrl is not the signed peerUrl"
     );
-    return null;
+    return false;
   }
-  return payload;
+  return true;
 }
 
 /**
@@ -1961,6 +1968,21 @@ async function verifyCpSyncSetup(
  * Auth: CP-signed JWT with type "sync-setup"
  */
 app.post("/setup-peer", async (c) => {
+  // The token first: nothing of the body is read for a caller that fails it.
+  const payload = await verifyCpSyncSetup(
+    c.req.header("authorization") ?? null,
+    "add"
+  );
+  if (!payload) {
+    return c.json(
+      {
+        error: "Unauthorized — invalid or missing CP JWT",
+        code: "SYNC_SETUP_UNVERIFIED",
+      },
+      401
+    );
+  }
+
   let body: unknown;
   try {
     body = await c.req.json();
@@ -1978,12 +2000,7 @@ app.post("/setup-peer", async (c) => {
 
   const { peerUrl, direction, authToken, label } = parsed.data;
 
-  const payload = await verifyCpSyncSetup(
-    c.req.header("authorization") ?? null,
-    "add",
-    peerUrl
-  );
-  if (!payload) {
+  if (!signedPeerUrlMatches(payload, peerUrl)) {
     return c.json(
       {
         error: "Unauthorized — invalid or missing CP JWT",
@@ -2016,6 +2033,21 @@ app.post("/setup-peer", async (c) => {
  * Auth: CP-signed JWT with type "sync-setup"
  */
 app.delete("/setup-peer", async (c) => {
+  // The token first: nothing of the body is read for a caller that fails it.
+  const payload = await verifyCpSyncSetup(
+    c.req.header("authorization") ?? null,
+    "remove"
+  );
+  if (!payload) {
+    return c.json(
+      {
+        error: "Unauthorized — invalid or missing CP JWT",
+        code: "SYNC_SETUP_UNVERIFIED",
+      },
+      401
+    );
+  }
+
   let body: unknown;
   try {
     body = await c.req.json();
@@ -2033,12 +2065,7 @@ app.delete("/setup-peer", async (c) => {
 
   const { peerUrl } = parsed.data;
 
-  const payload = await verifyCpSyncSetup(
-    c.req.header("authorization") ?? null,
-    "remove",
-    peerUrl
-  );
-  if (!payload) {
+  if (!signedPeerUrlMatches(payload, peerUrl)) {
     return c.json(
       {
         error: "Unauthorized — invalid or missing CP JWT",

@@ -43,7 +43,10 @@ export {
 export { integrationsCapabilitiesApp } from "./routers/integrations-capabilities.js";
 export { syncReceiveApp } from "./routers/sync.js";
 export { brandIconsApp } from "./brand-icons.js";
-export { webhooksInboundRouter } from "./routers/webhooks-inbound.js";
+export {
+  webhooksInboundRouter,
+  registerInboundWebhookHandlers,
+} from "./routers/webhooks-inbound.js";
 export { createHubProtocolCallerContext } from "./routers/hub-protocol/utils.js";
 export { proposalsRouter } from "./routers/proposals.js";
 export {
@@ -171,6 +174,8 @@ export {
 // Invite accept door + token lookup, for the Kratos registration gate's
 // invite-bound Synap Cloud sign-up (apps/api webhooks/kratos.ts).
 export { acceptInviteFor } from "./routers/workspaces/accept-invite-for.js";
+export { isKnownInviteType } from "./routers/workspaces/invite-type.js";
+export { readPageInviteSubject } from "./services/sharing/page-share-rows.js";
 export {
   findInviteByToken,
   inviteTokenColumns,
@@ -243,6 +248,7 @@ export { podAccessOf, type PodAccess } from "./access/pod-access.js";
 export { eventStreamManager } from "./event-stream-manager.js";
 export { setupEventBroadcasting } from "./setup-event-broadcasting.js";
 export { startSessionChangedListener } from "./utils/session-changed-listener.js";
+export { startChatTurnStopListener } from "./services/chat-turns/chat-turn-stop-listener.js";
 export { startEventStreamRelayListener } from "./utils/event-stream-relay.js";
 
 // Export CORS cache for dynamic origin management
@@ -253,6 +259,8 @@ export {
 
 // Export utilities for webhook handling
 export { syncUserFromKratos } from "./utils/kratos-sync.js";
+export { recordServerFault } from "./services/server-faults/record.js";
+export { describeFault } from "./services/server-faults/describe-fault.js";
 
 // Proof of presence (W3 slice 3): Kratos' settings guard asks these before a
 // passkey change by a person who already holds a proof factor.
@@ -489,10 +497,7 @@ export { registerEntityMediaCopyReactor } from "./services/media-copy/media-copy
 // An automation's `record_observation` step reaches the ONE observation writer
 // through this (the jobs `observation-door` slot, filled at boot).
 export { recordObservationFromAutomation } from "./services/observations/record-observation-from-automation.js";
-// Dev loop (plan v5 T2): the observation door enqueues a fact the pod acts on;
-// this runner fills the jobs IoC slot (the merge sweeper). `recordPodDeployed`
-// is the pod's own `dev.deployed`, read at boot after a successful update.
-export { runDevLoopObservation } from "./services/dev-loop/run-observation.js";
+// The pod's own `dev.deployed`, read at boot after a successful update.
 export { recordPodDeployed } from "./services/dev-loop/pod-deployed.js";
 // The session outcome doors an automation's GRANTED outcome verb reaches
 // (complete_outcome / post_evidence / reevaluate_criterion), via the jobs slot.
@@ -525,6 +530,7 @@ export {
 } from "./services/event-sync/connection-sync.js";
 export { reconcileLiveConnections } from "./services/capabilities/capability-nango-sync.js";
 export { refreshPokedConnectionScopes } from "./services/capabilities/connection-scopes.js";
+export { refreshConnectionAccountLabel } from "./services/capabilities/connection-account-label.js";
 export { scanStaleProposals } from "./services/proposals/scan-stale-proposals.js";
 // Exported for @synap/jobs' learning-loop IoC slots (governance-tighten-cron,
 // prompt-quality-cron): jobs cannot import this package statically.
@@ -539,6 +545,7 @@ export { fileCleanupPacks } from "./services/pod-hygiene/cleanup-pack.js";
 // Exported for @synap/jobs' `registerNotificationCreator` IoC slot — the ONE
 // notification write door, reached from jobs without jobs importing @synap/api.
 export { NotificationService } from "./notifications/NotificationService.js";
+export { announceUntoldBrokenAutomations } from "./services/automations/scan-broken-automations.js";
 export {
   notifyPodUpdateOutcome,
   describePodUpdateOutcome,
@@ -571,23 +578,10 @@ export {
   notifyPodHealEvents,
   type PodHealEvent,
 } from "./notifications/pod-heal-notice.js";
-// Boot-time IoC: api registers the pod-wide proposal notification reactor onto
-// the @synap/events reactor registry, so a proposal filed from @synap/jobs (the
-// widen-lane scanner) still reaches the pod owner + admins without jobs ever
-// importing api. Called from apps/api/src/index.ts.
-export { registerPodWideProposalReactor } from "./notifications/pod-wide-proposal-reactor.js";
-// Same boot-time IoC for the session unblock notification: the close door emits
-// `focus_session.closed`, this reactor derives whether the LAST open blocker
-// just went away and notifies once. See session-unblock-reactor.ts.
-export { registerSessionUnblockReactor } from "./notifications/session-unblock-reactor.js";
-// Same close event: a child run that works a step of another run (a stage that
-// `uses` a playbook) hands its outputs back and moves that run on.
+// A child run that works a step of another run (a stage that `uses` a
+// playbook) hands its outputs back and moves that run on.
 export { settleStageChildWaitEffect } from "./services/playbooks/stage-child.js";
 export { releaseLinkWaitEffect } from "./services/links/blocked-by-waits.js";
-// A `proposed` decision is a question for the person: the decision-ask
-// reactor opens ONE owed ask slot for it, and retires it once the decision is
-// resolved elsewhere. See services/decisions/decision-ask-reactor.ts.
-export { registerDecisionAskReactor } from "./services/decisions/decision-ask-reactor.js";
 export { retireUnaskedDecisionAsks } from "./services/decisions/retire-unasked-decision-asks.js";
 // Exported for @synap/jobs' `registerRunTurnPersisted` IoC slot.
 export { settleRunTurnPersisted } from "./services/runs/run-turn-end.js";
@@ -606,13 +600,8 @@ export { recheckGoal } from "./services/tracks/goal-recheck.js";
 // Same close event, different news: the session ENDED with required criteria
 // still unmet: the words of the built-in rule's notice (R5d).
 export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";
-// The goal loop (W4): the goal moving / its loop switched on makes the goal
-// look for its next run (goal-loop-reactor.ts; a run's close is a built-in
-// rule now);
-// the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
-export { registerGoalLoopReactor } from "./services/tracks/goal-loop-reactor.js";
-// An observation's follow-ups (plan c9b5b7ac D5a): its automation trigger and
-// the pod's own sweep, run from its owed delivery (record-observation.ts).
+// An observation's automation trigger (plan c9b5b7ac D5a), run from its owed
+// delivery (record-observation.ts).
 export { registerObservationReactors } from "./services/observations/record-observation.js";
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
@@ -715,10 +704,9 @@ export { sweepSessionBlocks } from "./services/focus-sessions/session-block-swee
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
 export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
 export { runNeedsYouShadowTick } from "./services/signals/attention-projection/shadow.js";
-export { scanBrokenAutomations } from "./services/automations/scan-broken-automations.js";
 export {
-  runEventEnd,
-  type RunEventEndResult,
+  coverEventEndWaits,
+  eventEndWaitEffect,
 } from "./services/event-end/run-event-end.js";
 // The external-agent status poll (services/agent-dispatch) — apps/api fills
 // the @synap/jobs `registerExternalAgentPoller` slot with it at boot.

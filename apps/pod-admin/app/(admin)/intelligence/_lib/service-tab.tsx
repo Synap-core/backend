@@ -167,26 +167,26 @@ export function ServiceFacts({
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-col">
-          <span className="truncate text-[14px] font-medium text-foreground">
+          <span className="truncate type-row-title font-medium text-foreground">
             {service.name}
           </span>
-          <span className="truncate text-[11.5px] text-foreground/65">
+          <span className="truncate type-meta text-foreground/65">
             {service.serviceId}
           </span>
         </div>
         <StatusPill {...health} />
       </div>
       <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-[10rem_1fr]">
-        <dt className="text-[12px] text-foreground/65">Version</dt>
-        <dd className="text-[12.5px] text-foreground">
+        <dt className="type-meta text-foreground/65">Version</dt>
+        <dd className="type-meta text-foreground">
           {service.version || "Not reported"}
         </dd>
-        <dt className="text-[12px] text-foreground/65">How it was chosen</dt>
-        <dd className="text-[12.5px] text-foreground">
+        <dt className="type-meta text-foreground/65">How it was chosen</dt>
+        <dd className="type-meta text-foreground">
           {howChosen(service.isDefault)}
         </dd>
-        <dt className="text-[12px] text-foreground/65">Last check</dt>
-        <dd className="text-[12.5px] text-foreground">
+        <dt className="type-meta text-foreground/65">Last check</dt>
+        <dd className="type-meta text-foreground">
           {service.lastHealthCheck
             ? formatRelative(service.lastHealthCheck)
             : "Never"}
@@ -262,7 +262,7 @@ function SendProvidersCard() {
         </Button>
       }
     >
-      <p className="text-[12.5px] text-foreground/75">
+      <p className="type-meta text-foreground/75">
         Send again after the service restarts, or when a provider seems missing
         there.
       </p>

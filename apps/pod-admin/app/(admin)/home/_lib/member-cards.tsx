@@ -249,7 +249,7 @@ function ArtifactRowView({
       drawnFooter={
         <Link
           href={row.href}
-          className="text-[12.5px] text-foreground/75 underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground"
+          className="type-meta text-foreground/75 underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground"
         >
           {row.title}
         </Link>

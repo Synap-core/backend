@@ -326,6 +326,32 @@ describe("planStarterConversion", () => {
     }
   });
 
+  it("keeps UTC on a schedule starter with no timezone", () => {
+    const starter = cronStarter();
+    delete (starter.triggerConfig as Record<string, unknown>).timezone;
+    const plan = planStarterConversion({
+      starter,
+      playbook: PB,
+      subject: NO_SUBJECT,
+    });
+    expect(plan).toMatchObject({
+      ok: true,
+      activator: { on: "schedule", timezone: "UTC" },
+    });
+  });
+
+  it("skips a schedule starter of a playbook that works on a subject kind", () => {
+    const plan = planStarterConversion({
+      starter: cronStarter(),
+      playbook: { ...PB, subjectProfile: { profileSlug: "prospect" } },
+      subject: NO_SUBJECT,
+    });
+    expect(plan).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("subject kind"),
+    });
+  });
+
   it("leaves a starter whose params the playbook does not declare", () => {
     expect(
       planStarterConversion({
@@ -403,6 +429,7 @@ function recorder(over: Partial<StarterConversionDeps> = {}) {
       subjectProfile: Record<string, unknown>;
     }>,
     archived: [] as string[],
+    checked: [] as string[],
   };
   const deps: StarterConversionDeps = {
     async declareActivator(i) {
@@ -410,7 +437,11 @@ function recorder(over: Partial<StarterConversionDeps> = {}) {
         playbookId: i.playbookId,
         subjectProfile: i.subjectProfile,
       });
-      return { status: "proposed", proposalId: randomUUID() };
+      return { status: "applied" };
+    },
+    async activatorInForce(i) {
+      calls.checked.push(i.key);
+      return { active: true };
     },
     async archiveStarter(i) {
       calls.archived.push(i.automationId);
@@ -451,10 +482,10 @@ describe("convertStartersToActivators", () => {
     expect(out[0]).toMatchObject({
       automationId: starter,
       status: "converted",
-      activatorWrite: "proposed",
+      activatorWrite: "applied",
       retireWrite: "proposed",
     });
-    expect(out[0]!.proposalIds).toHaveLength(2);
+    expect(out[0]!.proposalIds).toHaveLength(1);
     expect(calls.archived).toEqual([starter]);
     expect(calls.declared).toHaveLength(1);
     expect(
@@ -486,6 +517,9 @@ describe("convertStartersToActivators", () => {
       workspaceId: WS,
     });
     expect(out.map((o) => o.status)).toEqual(["converted", "converted"]);
+    // ONE playbook write carries both activators.
+    expect(calls.declared).toHaveLength(1);
+    expect(calls.archived).toHaveLength(2);
     const last = calls.declared.at(-1)!.subjectProfile
       .activators as PlaybookActivator[];
     expect(last).toHaveLength(2);
@@ -553,6 +587,70 @@ describe("convertStartersToActivators", () => {
       workspaceId: WS,
     });
     expect(out[0]).toMatchObject({ status: "failed", reason: "denied" });
+    expect(calls.archived).toEqual([]);
+  });
+
+  it("an activator that is only a proposal does not archive its starter", async () => {
+    const pb = await insertPlaybook({ name: "Prospect list" });
+    await insertStarter(pb, { name: "A", params: { audience: "A" } });
+    const { deps, calls } = recorder({
+      declareActivator: async () => ({
+        status: "proposed",
+        proposalId: randomUUID(),
+      }),
+    });
+    const out = await convertStartersToActivators({
+      deps,
+      userId: USER,
+      workspaceId: WS,
+    });
+    expect(out[0]).toMatchObject({
+      status: "converted",
+      activatorWrite: "proposed",
+    });
+    expect(out[0]!.retireWrite).toBeUndefined();
+    expect(calls.archived).toEqual([]);
+  });
+
+  it("an applied activator whose rule is not in force is a failure, not an archive", async () => {
+    const pb = await insertPlaybook({ name: "Prospect list" });
+    await insertStarter(pb, { name: "A", params: { audience: "A" } });
+    const { deps, calls } = recorder({
+      activatorInForce: async () => ({
+        active: false,
+        reason: "no compiled rule exists for it",
+      }),
+    });
+    const out = await convertStartersToActivators({
+      deps,
+      userId: USER,
+      workspaceId: WS,
+    });
+    expect(out[0]).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("not in force"),
+    });
+    expect(calls.archived).toEqual([]);
+  });
+
+  it("skips a schedule starter of a playbook with a subject kind, asking the doors for nothing", async () => {
+    const pb = await insertPlaybook({ name: "Prospect list" });
+    await h.client!.query(
+      `update playbooks set subject_profile = '{"profileSlug":"prospect"}'::jsonb where id = $1`,
+      [pb]
+    );
+    await insertStarter(pb, { name: "A", params: { audience: "A" } });
+    const { deps, calls } = recorder();
+    const out = await convertStartersToActivators({
+      deps,
+      userId: USER,
+      workspaceId: WS,
+    });
+    expect(out[0]).toMatchObject({
+      status: "skipped",
+      reason: expect.stringContaining("subject kind"),
+    });
+    expect(calls.declared).toEqual([]);
     expect(calls.archived).toEqual([]);
   });
 

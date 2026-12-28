@@ -84,7 +84,13 @@ const caller = () =>
   skillsRouter.createCaller({
     authenticated: true,
     userId: "owner-1",
-    db: { query: { skills: { findFirst: async () => SKILL } } },
+    db: {
+      query: { skills: { findFirst: async () => SKILL } },
+      // The live-source lock's column, read beside the row.
+      select: () => ({
+        from: () => ({ where: async () => [{ live: false }] }),
+      }),
+    },
   } as never);
 
 beforeEach(() => {

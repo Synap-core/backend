@@ -40,7 +40,7 @@ export function IdentityCard({
     </>
   );
   const frame =
-    "flex max-w-full items-center gap-2 rounded-lg px-3 py-2 text-[13px] ring-1 ring-inset ring-foreground/10";
+    "flex max-w-full items-center gap-2 rounded-lg px-3 py-2 type-caption ring-1 ring-inset ring-foreground/10";
   if (!href) return <div className={frame}>{body}</div>;
   return (
     <Link href={href} className={`${frame} hover:bg-foreground/[0.03] ${DOOR}`}>

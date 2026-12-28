@@ -10,7 +10,7 @@
  * `resolvePodAdminUserIds` → `NotificationService.create` → the persisted row.
  *
  * Stubbed, and why:
- *  - `emitSideEffects` / `eventRepository.append` — automation + audit fan-out
+ *  - the fan-out / `eventRepository.append` — automation + audit fan-out
  *    on their own connections.
  *  - `emitChatEvent` / `sendExpoPush` — Socket.IO bridge and a third-party hop.
  *  - `gatherQualityByPromptVersion` is WRAPPED (importOriginal) with a toggle
@@ -45,10 +45,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     },
   };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-}));
 vi.mock(
   "../../../utils/chat-realtime-broadcast.js",
   async (importOriginal) => ({

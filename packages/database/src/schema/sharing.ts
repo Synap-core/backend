@@ -1,9 +1,12 @@
 /**
- * Resource Sharing Schema — the per-record LINK + PUBLICATION table (0276).
+ * Resource Sharing Schema — the per-record LINK + PUBLICATION table (0276),
+ * and the pages shared privately with one person (0588).
  *
  * Guests are NOT rows here: a guest is `project_members.role = 'guest'`.
  * A row is either a LINK (`audience = 'link'`, anchored on a project, redeemed
- * into a guest membership) or a PUBLICATION (`audience = 'public'`).
+ * into a guest membership), a PUBLICATION (`audience = 'public'`) or a PERSON
+ * row (`audience = 'person'`, 0588): one version of an HTML page, frozen like a
+ * publication, opened by one signed-in account and never by a token.
  * DB-enforced by 0276: audience/state CHECKs, a live link needs an anchor, a
  * published row needs `published_at` + a `published_properties` object, one
  * live link per (resource, anchor), one live STANDALONE publication per
@@ -35,7 +38,7 @@ export const resourceShares = pgTable("resource_shares", {
   workspaceId: uuid("workspace_id").references(() => workspaces.id, {
     onDelete: "cascade",
   }),
-  audience: text("audience").notNull().$type<"link" | "public">(),
+  audience: text("audience").notNull().$type<"link" | "public" | "person">(),
   // The project a LINK redeems into (NULL for a public row).
   anchorProjectId: uuid("anchor_project_id").references(() => projects.id, {
     onDelete: "cascade",
@@ -86,6 +89,15 @@ export const resourceShares = pgTable("resource_shares", {
   publicSlug: text("public_slug"),
   /** Member rows: the collection key (a profile slug) it was published under. */
   publishedCollection: text("published_collection"),
+
+  /**
+   * PERSON rows (0588): the invited address (lower-cased, never changes) and
+   * the account that accepted (NULL until then, set once). The address is for
+   * the page's owner and its space's admins only: never put it in a listing
+   * other members read.
+   */
+  granteeEmail: text("grantee_email"),
+  granteeUserId: text("grantee_user_id"),
 
   // Sharing mode
   /** @deprecated legacy, never written after 0276 */

@@ -60,12 +60,12 @@ export function ProposedDocumentBody({
       >
         <ContentBody prepared={shown} />
         {open && full.truncated && (
-          <p className="mt-2 text-[12.5px] text-foreground/65">
+          <p className="mt-2 type-meta text-foreground/65">
             {t("doc.truncated", { percent: full.shownPercent })}
           </p>
         )}
         {!open && hasMore && (
-          <p aria-hidden className="mt-1 text-[13px] text-foreground/45">
+          <p aria-hidden className="mt-1 type-caption text-foreground/45">
             …
           </p>
         )}
@@ -75,7 +75,7 @@ export function ProposedDocumentBody({
           size="sm"
           variant="light"
           aria-expanded={open}
-          className="self-start px-1 text-[12.5px] text-foreground/65"
+          className="self-start px-1 type-meta text-foreground/65"
           endContent={
             open ? (
               <ChevronUp aria-hidden size={14} />

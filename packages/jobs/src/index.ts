@@ -5,14 +5,13 @@
  *
  * This package exports:
  * - pg-boss client (start/stop/getBoss) - re-exported from @synap/events
- * - Side-effect emitter (emitSideEffects) - re-exported from @synap/events
  * - Worker registry for admin UI
  * - Unified event types (re-exports from @synap-core/types)
  * - Realtime broadcast utilities
  */
 
 // pg-boss client and lifecycle - re-exported from @synap/events
-export { getBoss, startBoss, stopBoss, emitSideEffects } from "@synap/events";
+export { getBoss, startBoss, stopBoss } from "@synap/events";
 
 // Which part of the backend a process runs (SYNAP_PROCESS_ROLE, plan P6)
 export {

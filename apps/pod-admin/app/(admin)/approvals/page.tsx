@@ -29,7 +29,9 @@
  * Limits (`/approvals/limits`) and Calibration (`/approvals/calibration`), are
  * its three tabs (`exceptions-frame.tsx`). The list groups its rows by mode,
  * Never · Asks first · Goes ahead, each heading drawn once (a row repeats no
- * mode chip); a row's way back sits in its menu. "Add exception" writes one
+ * mode chip); a row's way back sits in its menu. Rows saying the same who ·
+ * where · from (one agent's posture over every action) fold into one line
+ * that opens in place (`groupApprovals`). "Add exception" writes one
  * row through `governanceRules.create` (every agent or one, a tool,
  * everywhere or a space, and how), with the proof of presence.
  */
@@ -59,10 +61,12 @@ import {
   approvalAgentKey,
   approvalMatches,
   approvalMode,
+  approvalRowCount,
   approvalSpaceKey,
   approvalTitle,
   approvalToolName,
   filterValues,
+  groupApprovals,
   toolNamesOf,
 } from "../../../lib/governance-rules/approvals-model";
 import {
@@ -86,7 +90,11 @@ import {
   addFromAddress,
 } from "./_lib/add-exception-model";
 import { VERDICT_STYLE, VerdictMark } from "../components/verdict-mark";
-import { ApprovalLine } from "./_lib/approval-line";
+import {
+  APPROVAL_HREFS,
+  ApprovalGroupLine,
+  ApprovalLine,
+} from "./_lib/approval-line";
 import { usePersonalAgentIds } from "../../_lib/access/personal-agents";
 import { ExceptionsHeader } from "./_lib/exceptions-frame";
 import { ApprovalsGrid } from "./_lib/matrix/matrix-view";
@@ -95,7 +103,10 @@ import { useTakeBack } from "./_lib/use-take-back";
 
 const CATALOGS = { en, fr };
 const BASE = navHref("approvals");
-/** Rows drawn before "Show N more" (lists are capped, ui-composition §4). */
+/**
+ * Lines drawn before "Show N more" (lists are capped, ui-composition §4): a
+ * folded group is one line.
+ */
 const FIRST_ROWS = 50;
 
 type View = "list" | "grid" | "work";
@@ -233,11 +244,27 @@ function ApprovalsInner() {
       toolKeyOf,
     ]
   );
+  const items = useMemo(() => groupApprovals(shown, APPROVAL_HREFS), [shown]);
   const [expanded, setExpanded] = useState(false);
+  // The groups the reader flipped open (or shut, when focus opened one).
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const toggle = (key: string) =>
+    setOpenGroups((was) => {
+      const next = new Set(was);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   const focusId = useFocusRow({ ready: !rules.isLoading });
-  const focusIndex = focusId ? shown.findIndex((r) => r.id === focusId) : -1;
+  const holdsFocus = (rows: readonly GovernanceRuleRow[]) =>
+    !!focusId && rows.some((r) => r.id === focusId);
+  const focusIndex = focusId
+    ? items.findIndex((i) => holdsFocus(i.kind === "row" ? [i.row] : i.rows))
+    : -1;
   const drawn =
-    expanded || focusIndex >= FIRST_ROWS ? shown : shown.slice(0, FIRST_ROWS);
+    expanded || focusIndex >= FIRST_ROWS ? items : items.slice(0, FIRST_ROWS);
+  const hidden = shown.length - approvalRowCount(drawn);
 
   // Each chip's values come from the rows (or the grid's agents).
   const agentOptions =
@@ -280,6 +307,19 @@ function ApprovalsInner() {
   const titleOf = (row: GovernanceRuleRow) =>
     approvalTitle(row, { connectionLabel, toolName });
   const takeBack = useTakeBack<GovernanceRuleRow>(titleOf);
+  const isAi = (row: GovernanceRuleRow) =>
+    !!row.agentUserId && personal.has(row.agentUserId);
+  const approvalLine = (row: GovernanceRuleRow) => (
+    <ApprovalLine
+      key={row.id}
+      row={row}
+      title={titleOf(row)}
+      where={whereOf(row)}
+      onTakeBack={() => takeBack.ask(row)}
+      grouped
+      ai={isAi(row)}
+    />
+  );
 
   // The agents × tools grid: the filtered rows, each tool grouped through
   // the catalog (a failed catalog read is a failure, never fewer columns).
@@ -408,7 +448,7 @@ function ApprovalsInner() {
           }
           skeletonRows={5}
           footer={
-            drawn.length < shown.length ? (
+            hidden > 0 ? (
               <div className="px-1 pt-3">
                 <Button
                   size="sm"
@@ -416,7 +456,7 @@ function ApprovalsInner() {
                   radius="md"
                   onPress={() => setExpanded(true)}
                 >
-                  {t("list.more", { count: shown.length - drawn.length })}
+                  {t("list.more", { count: hidden })}
                 </Button>
               </div>
             ) : undefined
@@ -424,11 +464,11 @@ function ApprovalsInner() {
         >
           <div className="-mx-2 flex flex-col gap-4">
             {MODE_GROUPS.map((mode) => {
-              const rows = drawn.filter(
-                (r) => approvalMode(r.verdict) === mode
+              const lines = drawn.filter(
+                (i) => approvalMode(i.row.verdict) === mode
               );
               // OMIT: a mode with no row draws nothing (absence says zero).
-              if (rows.length === 0) return null;
+              if (lines.length === 0) return null;
               const of = shown.filter(
                 (r) => approvalMode(r.verdict) === mode
               ).length;
@@ -440,22 +480,32 @@ function ApprovalsInner() {
                 >
                   <h3 className="flex items-center gap-2 px-2 pb-1">
                     <VerdictMark mode={mode} />
-                    <span className="text-[12.5px] tabular-nums text-foreground/50">
+                    <span className="type-meta tabular-nums text-foreground/50">
                       {of}
                     </span>
                   </h3>
                   <div className="divide-y divide-foreground/[0.05]">
-                    {rows.map((row) => (
-                      <ApprovalLine
-                        key={row.id}
-                        row={row}
-                        title={titleOf(row)}
-                        where={whereOf(row)}
-                        onTakeBack={() => takeBack.ask(row)}
-                        grouped
-                        ai={!!row.agentUserId && personal.has(row.agentUserId)}
-                      />
-                    ))}
+                    {lines.map((line) =>
+                      line.kind === "row" ? (
+                        approvalLine(line.row)
+                      ) : (
+                        <ApprovalGroupLine
+                          key={line.key}
+                          row={line.row}
+                          count={line.rows.length}
+                          where={whereOf(line.row)}
+                          // `?focus=` on one of its rows opens it; a
+                          // press flips it either way.
+                          open={
+                            openGroups.has(line.key) !== holdsFocus(line.rows)
+                          }
+                          onToggle={() => toggle(line.key)}
+                          ai={isAi(line.row)}
+                        >
+                          {line.rows.map(approvalLine)}
+                        </ApprovalGroupLine>
+                      )
+                    )}
                   </div>
                 </section>
               );

@@ -28,15 +28,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client) };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import {
-  focusSessions,
-  proposals,
-  automations,
-  automationRuns,
-  events,
-  playbookRuns,
-} from "@synap/database";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { readLooseEnds, leftOwedAfterClose } from "./loose-ends.js";
 
 const PERSON = "person-1";
@@ -45,20 +37,6 @@ const OTHER_AGENT = randomUUID();
 const NOW = new Date("2026-10-26T12:00:00Z");
 const OLD = "2026-10-01T00:00:00Z"; // 25 days before NOW
 const RECENT = "2026-10-25T00:00:00Z";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const type = t.endsWith("[]") && !base.endsWith("[]") ? `${base}[]` : base;
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -110,12 +88,18 @@ async function playbookRun(sessionId: string, createdBy: string) {
   );
 }
 
+/** A change to a note of the person's own. */
 async function proposal(agent: string, createdAt: string): Promise<string> {
   const id = randomUUID();
+  const note = randomUUID();
+  await q(
+    `insert into entities (id, user_id, type, title) values ($1, $2, 'note', 'A note')`,
+    [note, PERSON]
+  );
   await q(
     `insert into proposals (id, status, target_type, target_id, proposal_type, data, agent_user_id, created_by, created_at, updated_at)
      values ($1, 'pending', 'entity', $2, 'update', '{"summary":"Rename a note"}'::jsonb, $3, $3, $4, $4)`,
-    [id, randomUUID(), agent, createdAt]
+    [id, note, agent, createdAt]
   );
   return id;
 }
@@ -135,15 +119,7 @@ async function automation(
 }
 
 beforeAll(async () => {
-  for (const t of [
-    focusSessions,
-    proposals,
-    automations,
-    automationRuns,
-    events,
-    playbookRuns,
-  ])
-    await h.client!.exec(ddlFor(t as PgTable));
+  await h.client!.exec(pgliteAllTablesDdl());
 });
 
 beforeEach(async () => {
@@ -275,9 +251,12 @@ describe("looseEnds — only the calling agent's own work", () => {
     const r = await ends();
     expect(r.proposals).toMatchObject({ count: 1, oldestDays: 25 });
     const [item] = (
-      r.proposals as { items: Array<{ id: string; close: string }> }
+      r.proposals as {
+        items: Array<{ id: string; close: string; summary: string | null }>;
+      }
     ).items;
     expect(item!.id).toBe(old);
+    expect(item!.summary).toBe("Rename a note");
     expect(item!.close).toContain(
       `synap_reject_proposal {"proposalId":"${old}"`
     );

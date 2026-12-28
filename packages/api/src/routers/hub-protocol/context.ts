@@ -193,7 +193,8 @@ export const contextRouter = router({
             db,
           });
           linkedProposal = await renderProposalForPrompt(
-            thread.contextObjectId
+            thread.contextObjectId,
+            { readerUserId: threadUserId }
           );
         } catch {
           linkedProposal = null;

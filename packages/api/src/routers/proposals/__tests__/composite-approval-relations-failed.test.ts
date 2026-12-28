@@ -136,7 +136,6 @@ vi.mock("../../../utils/intelligence-routing.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: () => {},
   getBoss: () => ({ send: async () => {} }),
 }));
 

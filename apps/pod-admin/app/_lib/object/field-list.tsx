@@ -33,7 +33,7 @@ export function FieldList({
             aria-label="More fields"
             {...DISCLOSURE_INDICATOR_PROPS}
             title={
-              <span className="text-[12.5px] text-foreground/65">
+              <span className="type-meta text-foreground/65">
                 More fields ({more.length})
               </span>
             }
@@ -56,14 +56,14 @@ function Rows({ rows }: { rows: FieldRow[] }) {
           {/* The field's own label, as the vocabulary says it ("Target
               surface"): sentence case, never shouted (founder review
               e870b7f6). */}
-          <dt className="text-[12px] font-medium text-foreground/65 sm:pt-0.5">
+          <dt className="type-meta font-medium text-foreground/65 sm:pt-0.5">
             {row.label}
           </dt>
           <dd
             className={
               row.mono
-                ? "mb-1 min-w-0 break-all font-mono text-[12px] text-foreground/85 sm:mb-0"
-                : "mb-1 min-w-0 break-words text-[13px] leading-relaxed text-foreground/85 sm:mb-0"
+                ? "mb-1 min-w-0 break-all font-mono type-meta text-foreground/85 sm:mb-0"
+                : "mb-1 min-w-0 break-words type-caption leading-relaxed text-foreground/85 sm:mb-0"
             }
           >
             {row.pill ? (

@@ -95,6 +95,8 @@ vi.mock("../../../../lib/trpc", () => {
             { workspaceId: null, roomUsed: 0.4 },
             { workspaceId: "w1", roomUsed: 0.92 },
           ],
+          agents: [{ agentUserId: "a1", name: "Muse", runs: "turn" }],
+          agentsTotal: h.capped ? 64 : 1,
           unreadAgents: h.unread,
           capped: h.capped,
         })),
@@ -186,7 +188,9 @@ describe("Rules: the strip's actions, the search, what was not read", () => {
     h.capped = true;
     const html = draw("en", healthy);
     expect(html).toContain("2 agents couldn’t be read");
-    expect(html).toContain("More agents than shown here.");
+    expect(html).toContain(
+      "Who each skill and rule reaches is counted for 1 of your 64 agents."
+    );
     h.unread = 0;
     h.capped = false;
   });

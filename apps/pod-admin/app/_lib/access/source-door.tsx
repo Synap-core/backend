@@ -6,7 +6,7 @@
 import Link from "next/link";
 
 const SHELL =
-  "rounded-md px-1.5 py-0.5 text-[11.5px] ring-1 ring-inset ring-foreground/15";
+  "rounded-md px-1.5 py-0.5 type-meta ring-1 ring-inset ring-foreground/15";
 
 export function SourceDoor({
   label,

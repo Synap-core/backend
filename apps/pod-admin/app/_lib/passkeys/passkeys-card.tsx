@@ -347,14 +347,14 @@ export function PasskeysCard({
             onRetry={() => void start()}
           />
         ) : !enabled ? (
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("passkeys.disabled")}
           </p>
         ) : (
           <div className="flex flex-col items-start gap-3">
             {needsReauth ? (
               <div
-                className="flex flex-col items-start gap-2 rounded-medium bg-warning/10 p-3 text-[13px] text-foreground/80 ring-1 ring-inset ring-warning/30"
+                className="flex flex-col items-start gap-2 rounded-medium bg-warning/10 p-3 type-caption text-foreground/80 ring-1 ring-inset ring-warning/30"
                 role="status"
               >
                 <span className="flex items-start gap-2">
@@ -376,7 +376,7 @@ export function PasskeysCard({
               <div className="flex flex-col items-start gap-1">
                 <p
                   role="alert"
-                  className="flex items-start gap-2 text-[12.5px] text-status-down"
+                  className="flex items-start gap-2 type-meta text-status-down"
                 >
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   {/* raw-detail: our own catalog sentence, set above */}
@@ -394,7 +394,7 @@ export function PasskeysCard({
             ) : null}
 
             {rows.length === 0 ? (
-              <p className="text-[12.5px] text-foreground/65">
+              <p className="type-meta text-foreground/65">
                 {t("passkeys.empty")}
               </p>
             ) : (
@@ -413,10 +413,10 @@ export function PasskeysCard({
                       <div className="flex items-center gap-3">
                         <KeyRound className="h-3.5 w-3.5 shrink-0 text-foreground/50" />
                         <div className="flex min-w-0 flex-1 flex-col">
-                          <span className="truncate text-[13px] text-foreground/85">
+                          <span className="truncate type-caption text-foreground/85">
                             {row.name ?? t("passkeys.row.name")}
                           </span>
-                          <span className="text-[12px] text-foreground/55">
+                          <span className="type-meta text-foreground/55">
                             {added}
                           </span>
                         </div>
@@ -435,7 +435,7 @@ export function PasskeysCard({
                         </Button>
                       </div>
                       {block ? (
-                        <p className="pl-6 text-[12px] text-foreground/60">
+                        <p className="pl-6 type-meta text-foreground/60">
                           {t(BLOCK_WORD[block])}
                         </p>
                       ) : null}
@@ -446,7 +446,7 @@ export function PasskeysCard({
             )}
 
             {!canAdd ? (
-              <p className="text-[12.5px] text-foreground/65">
+              <p className="type-meta text-foreground/65">
                 {t("passkeys.unsupported")}
               </p>
             ) : linking && offersDeviceLink(step) ? (
@@ -467,7 +467,7 @@ export function PasskeysCard({
               />
             ) : step === "relayOnly" ? (
               <div className="flex flex-col items-start gap-2">
-                <p className="text-[12.5px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t("passkeys.relayOnly")}
                 </p>
                 <Button
@@ -481,7 +481,7 @@ export function PasskeysCard({
               </div>
             ) : step === "create" ? (
               <div className="flex flex-col items-start gap-2">
-                <p className="text-[12.5px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t("passkeys.grant.ready")}
                 </p>
                 <PasskeyPlacementMenu
@@ -494,7 +494,7 @@ export function PasskeysCard({
               </div>
             ) : step === "authorize" ? (
               <div className="flex flex-col items-start gap-2">
-                <p className="text-[12.5px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t(
                     grantExpired
                       ? "passkeys.grant.expired"

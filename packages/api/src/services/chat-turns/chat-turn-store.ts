@@ -306,20 +306,35 @@ export async function hasUsefulAssistantForTurn(
   return isUsefulAssistantContent(row?.content);
 }
 
+/** NOTIFY channel of a stop asked on a running turn; the payload is its id. */
+export const CHAT_TURN_STOP_CHANNEL = "chat_turn_stop";
+
+/**
+ * Ask a running turn to stop. The NOTIFY is sent in the write's transaction, so
+ * the process running the turn hears it at the commit
+ * (`chat-turn-stop-listener.ts`).
+ */
 export async function requestChatTurnCancellation(input: {
   turnId: string;
   userId: string;
 }): Promise<DurableChatTurn | undefined> {
-  const [turn] = await db
-    .update(chatTurns)
-    .set({ cancelRequested: true, updatedAt: new Date() })
-    .where(
-      and(
-        eq(chatTurns.id, input.turnId),
-        eq(chatTurns.userId, input.userId),
-        eq(chatTurns.status, ChatTurnStatus.RUNNING)
+  return db.transaction(async (tx) => {
+    const [turn] = await tx
+      .update(chatTurns)
+      .set({ cancelRequested: true, updatedAt: new Date() })
+      .where(
+        and(
+          eq(chatTurns.id, input.turnId),
+          eq(chatTurns.userId, input.userId),
+          eq(chatTurns.status, ChatTurnStatus.RUNNING)
+        )
       )
-    )
-    .returning();
-  return turn;
+      .returning();
+    if (turn) {
+      await tx.execute(
+        sql`SELECT pg_notify(${CHAT_TURN_STOP_CHANNEL}, ${turn.id}::text)`
+      );
+    }
+    return turn;
+  });
 }

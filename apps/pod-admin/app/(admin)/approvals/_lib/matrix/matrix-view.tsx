@@ -125,7 +125,7 @@ function PartialBanner({
   return (
     <p
       role="status"
-      className="flex items-start gap-2 rounded-lg bg-status-stale/10 px-3 py-2 text-[12.5px] text-status-stale ring-1 ring-inset ring-status-stale/30"
+      className="flex items-start gap-2 rounded-lg bg-status-stale/10 px-3 py-2 type-meta text-status-stale ring-1 ring-inset ring-status-stale/30"
     >
       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
       <span>
@@ -175,12 +175,10 @@ function OneAgentGrid({
     // EXPLAIN — never an empty grid that reads as "it may do nothing".
     return (
       <div className="flex flex-col gap-1 rounded-lg px-4 py-3 ring-1 ring-inset ring-foreground/10">
-        <p className="text-[13px] font-medium text-foreground">
+        <p className="type-caption font-medium text-foreground">
           {t("agent.missing")}
         </p>
-        <p className="text-[12px] text-foreground/65">
-          {t("agent.missingHint")}
-        </p>
+        <p className="type-meta text-foreground/65">{t("agent.missingHint")}</p>
       </div>
     );
   }
@@ -295,7 +293,7 @@ function Legend() {
   return (
     <ul
       aria-label={t("legend.aria")}
-      className="flex flex-wrap items-center gap-4 text-[12px] text-foreground/70"
+      className="flex flex-wrap items-center gap-4 type-meta text-foreground/70"
     >
       {LEGEND.map((mark) => (
         <li key={mark}>
@@ -317,10 +315,10 @@ function NoAgents() {
     <div className="flex flex-col items-center gap-3 rounded-lg px-6 py-12 text-center ring-1 ring-inset ring-foreground/10">
       <Bot className="h-6 w-6 text-foreground/40" aria-hidden />
       <div className="flex flex-col gap-1">
-        <p className="text-[14px] font-medium text-foreground">
+        <p className="type-row-title font-medium text-foreground">
           {t("none.title")}
         </p>
-        <p className="max-w-md text-[12.5px] text-foreground/65">
+        <p className="max-w-md type-meta text-foreground/65">
           {t("none.body")}
         </p>
       </div>
@@ -341,12 +339,10 @@ function NoProcesses() {
         aria-hidden
       />
       <div className="flex flex-1 flex-col gap-0.5">
-        <p className="text-[13px] font-medium text-foreground">
+        <p className="type-caption font-medium text-foreground">
           {t("noProcesses.title")}
         </p>
-        <p className="text-[12px] text-foreground/65">
-          {t("noProcesses.body")}
-        </p>
+        <p className="type-meta text-foreground/65">{t("noProcesses.body")}</p>
       </div>
       <Button
         as={Link}

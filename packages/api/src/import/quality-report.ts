@@ -90,6 +90,20 @@ export type ImportQualityReport = {
     drawnBeforeFolded?: number;
     /** Links the pod already holds: not filed again. */
     existingEdgesSkipped?: number;
+    /**
+     * Links made by rule: a record's passage names another record of the run,
+     * so it `mentions` it (`namedRecordLinks`). Never made by the AI.
+     */
+    mentionsByRule?: number;
+    /**
+     * Records the AI drew out of notes (`accountDrawnRecords`): each is made,
+     * merged into another record of the run, or folded into its note and
+     * listed. Present when the caller passed `drawn`.
+     */
+    drawn?: number;
+    drawnMade?: number;
+    drawnMerged?: number;
+    drawnFolded?: number;
   };
   hierarchy: {
     containerCount: number;
@@ -142,6 +156,13 @@ export type QualityReportInput = {
    * record was drawn out of a note, and is measured as such.
    */
   fileRefs?: ReadonlySet<string>;
+  /**
+   * The rows given to records drawn out of notes (`refs`, runners-up held
+   * aside included) and those later folded into another row of the run
+   * (`mergedRows`: same identity, same pod record). With
+   * `stats.extractedDrawn`, every drawn record is accounted for.
+   */
+  drawn?: { refs: ReadonlySet<string>; mergedRows: Iterable<string> };
 };
 
 /** What a run would lose or blur, by name (lists capped, counts complete). */
@@ -270,6 +291,36 @@ const isBookkeepingKey = (k: string): boolean =>
   /status$/i.test(k) ||
   /confidence$/i.test(k);
 
+/** A claim as compared with its title: case and a final period ignored. */
+const claimKey = (text: string): string =>
+  text
+    .trim()
+    .replace(/(?<!\.)\.+$/, "")
+    .trim()
+    .toLowerCase();
+
+/** No body, no description and no field beyond bookkeeping: only a name. */
+function hasNothingOfItsOwn(
+  op: Extract<CompositeProposalOperation, { op: "create_entity" }>
+): boolean {
+  const said = [op.content, op.properties?.content, op.description].some(
+    (v) => typeof v === "string" && v.trim()
+  );
+  const fields = Object.entries(op.properties ?? {}).some(
+    ([k, v]) =>
+      !isBookkeepingKey(k) &&
+      v !== null &&
+      v !== undefined &&
+      v !== "" &&
+      !(Array.isArray(v) && v.length === 0)
+  );
+  return !said && !fields;
+}
+
+/** A measured defect costs by its share of the records it can happen to. */
+const shareCost = (count: number, of: number): number =>
+  of > 0 ? Math.round(Math.min(15, (count / of) * 20)) : 0;
+
 function isCreate(
   op: CompositeProposalOperation
 ): op is Extract<CompositeProposalOperation, { op: "create_entity" }> {
@@ -280,7 +331,54 @@ function isCreate(
 const FOLD_REASON_LABELS: Record<string, string> = {
   "restates-note": "it restates the note",
   "over-note-cap": "past the note's record limit",
+  "section-copy": "it only copied the note's text, nothing of its own was left",
+  "no-own-content":
+    "no passage of the note carries it and it has no field of its own",
+  "older-copy": "it only repeats an older copy of the note",
 };
+
+/** Where every record drawn out of a note ended (`accountDrawnRecords`). */
+export type DrawnRecordAccount = {
+  drawn: number;
+  /** Still a row of the run: made, or linked to an older record. */
+  made: number;
+  /** One record with another of the run: a same-run duplicate, or a row folded into another. */
+  merged: number;
+  /** Folded into its note and listed (`foldedRecords`). */
+  folded: number;
+};
+
+/**
+ * Every record the AI drew ends made, merged or listed: `made` is counted on
+ * the final rows (the drawn refs still there), so a stage that drops a row
+ * without saying so leaves `drawn` above the sum. Pure.
+ */
+export function accountDrawnRecords(args: {
+  drawn: number;
+  operations: ReadonlyArray<CompositeProposalOperation>;
+  refs: ReadonlySet<string>;
+  /** Same-run duplicates, never given a row. */
+  duplicates: number;
+  mergedRows: Iterable<string>;
+  folded: number;
+}): DrawnRecordAccount {
+  const made = new Set(
+    args.operations.flatMap((op) =>
+      op.op === "create_entity" && op.ref && args.refs.has(op.ref)
+        ? [op.ref]
+        : []
+    )
+  ).size;
+  const mergedRows = new Set(
+    [...args.mergedRows].filter((ref) => args.refs.has(ref))
+  ).size;
+  return {
+    drawn: args.drawn,
+    made,
+    merged: args.duplicates + mergedRows,
+    folded: args.folded,
+  };
+}
 
 /**
  * The one condition that folded a record. Under "section-limit", a kept title
@@ -326,6 +424,13 @@ export function buildImportQualityReport(
   let extracted = 0;
   let extractedWithoutBody = 0;
   let extractedEmpty = 0;
+  // What a reviewer counts on the records themselves (review of round 30: the
+  // score said 85, the reader 74). Records linked to an older one are not made.
+  let knowledge = 0;
+  let claimRepeatsTitle = 0;
+  let drawnAsNote = 0;
+  let made = 0;
+  let emptyMade = 0;
   for (const op of creates) {
     byProfile[op.profileSlug] = (byProfile[op.profileSlug] ?? 0) + 1;
     if (input.fileRefs && op.ref && !op.existingEntityId) {
@@ -335,6 +440,7 @@ export function buildImportQualityReport(
         typeof op.properties?.corpusIntent === "string";
       if (!isFileNote) {
         extracted++;
+        if (op.profileSlug === "note") drawnAsNote++;
         const body =
           (typeof op.content === "string" && op.content.trim()) ||
           (typeof op.properties?.content === "string" &&
@@ -368,6 +474,25 @@ export function buildImportQualityReport(
         withProperties++;
     }
     if (op.existingEntityId) linkedExisting++;
+    else {
+      const claim = op.properties?.ek_claim;
+      if (op.profileSlug === "knowledge") {
+        knowledge++;
+        if (
+          typeof claim === "string" &&
+          typeof op.title === "string" &&
+          claimKey(claim) === claimKey(op.title)
+        )
+          claimRepeatsTitle++;
+      }
+      if (!isCont) {
+        made++;
+        // A drawn record with nothing is `empty-extracted`'s, counted once.
+        const drawnRecord =
+          input.fileRefs && op.ref && !input.fileRefs.has(op.ref);
+        if (!drawnRecord && hasNothingOfItsOwn(op)) emptyMade++;
+      }
+    }
   }
 
   const homes = input.homes ?? {
@@ -581,6 +706,31 @@ export function buildImportQualityReport(
     });
   }
 
+  if (claimRepeatsTitle > 0) {
+    findings.push({
+      id: "claim-repeats-title",
+      severity: "warn",
+      message: `${claimRepeatsTitle} of ${knowledge} knowledge record(s) state a claim that only repeats the title: a reader learns nothing more by opening them.`,
+      metric: claimRepeatsTitle,
+    });
+  }
+  if (drawnAsNote > 0) {
+    findings.push({
+      id: "drawn-as-note",
+      severity: "warn",
+      message: `${drawnAsNote} of ${extracted} record(s) drawn out of notes are plain notes: the idea was not given a kind.`,
+      metric: drawnAsNote,
+    });
+  }
+  if (emptyMade > 0) {
+    findings.push({
+      id: "empty-records",
+      severity: "warn",
+      message: `${emptyMade} of ${made} record(s) to be made have no body, description or field: a name and nothing else.`,
+      metric: emptyMade,
+    });
+  }
+
   // What the structuring got wrong and the code put right: counted, so a
   // run the model filled with hollow, invented or restated records cannot
   // read "looks solid" (round 21: the proposal scored 95, an independent
@@ -663,13 +813,49 @@ export function buildImportQualityReport(
     });
   }
 
+  // Drawn = made + merged + listed (round 29: three records of the founder's
+  // vault were neither made nor listed).
+  const drawnCount = num(stats.extractedDrawn);
+  const account =
+    input.drawn && drawnCount !== undefined
+      ? accountDrawnRecords({
+          drawn: drawnCount,
+          operations: ops,
+          refs: input.drawn.refs,
+          duplicates: num(stats.duplicatesMerged) ?? 0,
+          mergedRows: input.drawn.mergedRows,
+          folded: foldedRecords.length,
+        })
+      : undefined;
+  const accounted = account
+    ? account.made + account.merged + account.folded
+    : 0;
+  if (account && accounted !== account.drawn) {
+    findings.push({
+      id: "drawn-unaccounted",
+      severity: "warn",
+      message: `The records drawn out of notes do not add up: ${account.drawn} drawn, ${account.made} made, ${account.merged} merged into another record of the run, ${account.folded} folded into their note. ${Math.abs(account.drawn - accounted)} record(s) ${accounted < account.drawn ? "were neither made nor listed" : "were counted twice"}.`,
+      metric: Math.abs(account.drawn - accounted),
+    });
+  }
+
   const aiLinks = num(stats.aiLinksDropped);
   if (aiLinks && aiLinks > 0) {
     findings.push({
       id: "ai-links-dropped",
       severity: "info",
-      message: `${aiLinks} link(s) the AI proposed between records were left out: the import links a record to its note, and notes as you linked or filed them.`,
+      message: `${aiLinks} link(s) the AI proposed between records were left out: the import links a record to its note, to the records its passage names, and notes as you linked or filed them.`,
       metric: aiLinks,
+    });
+  }
+  // Made by rule from the note's own words, not by the AI (round 32).
+  const mentionsByRule = num(stats.mentionsByRule);
+  if (mentionsByRule && mentionsByRule > 0) {
+    findings.push({
+      id: "mentions-by-rule",
+      severity: "info",
+      message: `${mentionsByRule} link(s) between records were made by rule: a record's passage of its note names another record of this import, so it mentions it. None of them was proposed by the AI.`,
+      metric: mentionsByRule,
     });
   }
 
@@ -733,6 +919,9 @@ export function buildImportQualityReport(
   score -= Math.round(Math.min(15, hollowShare * 20));
   score -= Math.min(5, inventedFields ?? 0);
   score -= Math.min(5, restatements ?? 0);
+  score -= shareCost(claimRepeatsTitle, knowledge);
+  score -= shareCost(drawnAsNote, extracted);
+  score -= shareCost(emptyMade, made);
   if (creates.length === 0) score = Math.min(score, 15);
   score = Math.max(0, Math.min(100, score));
 
@@ -806,6 +995,15 @@ export function buildImportQualityReport(
         ? { drawnBeforeFolded: foldedTitles.length }
         : {}),
       ...(existingEdgesSkipped !== undefined ? { existingEdgesSkipped } : {}),
+      ...(mentionsByRule !== undefined ? { mentionsByRule } : {}),
+      ...(account
+        ? {
+            drawn: account.drawn,
+            drawnMade: account.made,
+            drawnMerged: account.merged,
+            drawnFolded: account.folded,
+          }
+        : {}),
     },
     hierarchy: {
       containerCount: containers,

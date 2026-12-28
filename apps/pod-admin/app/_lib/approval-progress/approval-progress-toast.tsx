@@ -161,7 +161,7 @@ export function ApprovalProgressLines({
         />
       )}
       {copy.detail && (
-        <span className="text-[12px] leading-relaxed text-foreground/70">
+        <span className="type-meta leading-relaxed text-foreground/70">
           {copy.detail}
         </span>
       )}
@@ -190,7 +190,7 @@ function showApprovalOutcomeToast(run: ApprovalRun): void {
     description: (
       <div className="flex min-w-0 flex-col gap-1.5">
         {copy.detail && (
-          <span className="text-[12px] leading-relaxed text-foreground/70">
+          <span className="type-meta leading-relaxed text-foreground/70">
             {copy.detail}
           </span>
         )}

@@ -20,7 +20,7 @@
  *
  * Stubbed, only at infrastructure seams: `NotificationService.create`,
  * `checkPermissionOrPropose` (a person is granted), `createLinks`,
- * `emitSideEffects`, the EventRepository append.
+ * the fan-out, the EventRepository append.
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -92,9 +92,9 @@ vi.mock("../../links/links-service.js", () => ({
 }));
 
 vi.mock("@synap/events", () => ({
-  // The goal's facts are OWED and delivered (durable-events E2, FULL).
-  oweAndDispatch: async () => null,
-  emitSideEffects: async () => {},
+  // The goal's facts are owed in its transaction; this suite reads none.
+  oweEvent: async () => ({ id: "owed" }),
+  dispatchOwed: async () => 0,
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -129,6 +129,7 @@ import {
   type TrackActor,
 } from "../tracks-service.js";
 import { changeTrackParticipants } from "../track-participants.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const OWNER = "owner-1"; // owns the goal, not the run
 const JUDGE = "judge-1"; // the goal's named judge, not the run's owner
@@ -334,6 +335,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The needs-you clock reads the agent clock's projection (0550): its
   // table and triggers, from the migrations, as on a pod.
   await installEventProjections((s) => h.client!.exec(s));

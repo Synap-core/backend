@@ -42,7 +42,10 @@ describe("renderEventCatalog", () => {
   it("each prefix of the index, read together, lists every catalogued type once", () => {
     const types = getFactCatalog().map((e) => e.type);
     const prefixes = [...new Set(types.map((t) => t.split(".")[0]!))];
-    const all = everyLine(prefixes.map((p) => `${p}.`));
+    // As the index names them: a type with no dot is its own prefix.
+    const all = everyLine(
+      prefixes.map((p) => (types.includes(p) ? p : `${p}.`))
+    );
     for (const t of types) expect(all).toContain(`\`${t}\``);
   });
 

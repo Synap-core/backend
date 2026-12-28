@@ -59,10 +59,10 @@ export default function IntelligencePage() {
           />
         </span>
         <div className="flex flex-col gap-1">
-          <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
+          <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
             {navWord("intelligence")}
           </h1>
-          <p className="text-[13px] text-foreground/65">
+          <p className="type-caption text-foreground/65">
             Your AI, the models it may use, and the service that runs it.
           </p>
         </div>

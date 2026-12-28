@@ -93,6 +93,12 @@ vi.mock("@synap/database", async (importOriginal) => ({
   matchMessageShape: (await importOriginal<typeof import("@synap/database")>())
     .matchMessageShape,
   db: {
+    // The run door opens the run, its claim and its job in one transaction.
+    transaction: async function (
+      fn: (tx: unknown) => Promise<unknown>
+    ): Promise<unknown> {
+      return fn(this);
+    },
     query: {
       focusSessions: { findFirst: () => Promise.resolve(null) },
       links: { findMany: () => Promise.resolve([]) },
@@ -209,7 +215,8 @@ describe("message.received alias + envelope + shape", () => {
     expect(firedAutomationIds()).toEqual(["auto-alias"]);
     expect(bossSend).toHaveBeenCalledWith(
       "automation-execute",
-      expect.objectContaining({ automationId: "auto-alias" })
+      expect.objectContaining({ automationId: "auto-alias" }),
+      expect.anything()
     );
   });
 

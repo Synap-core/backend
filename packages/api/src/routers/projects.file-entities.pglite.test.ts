@@ -54,9 +54,6 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => {
 });
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn(async () => null) }));
 // The undo engine's post-commit fan-out — not what these tests assert.
-vi.mock("../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => null),
-}));
 vi.mock("../utils/property-relation-sync.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   syncRelationToPropertyOnDelete: vi.fn(async () => undefined),

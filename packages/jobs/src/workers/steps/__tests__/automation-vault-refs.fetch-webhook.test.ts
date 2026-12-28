@@ -68,7 +68,7 @@ vi.mock("@synap/database", (importOriginal) =>
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: h.resolveDecision,
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../../../utils/vault-resolver.js", () => ({
   isVaultReference: (v: string) => /^vault:\/\/[0-9a-f-]{36}(?:\/.+)?$/.test(v),
   resolveVaultReferences: h.resolveVault,

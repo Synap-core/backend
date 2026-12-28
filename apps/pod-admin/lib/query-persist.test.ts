@@ -178,6 +178,10 @@ describe("mayPersistQueryKey: never a secret or a security read", () => {
     expect(mayPersistQueryKey(read("graph.skeleton"))).toBe(false);
     expect(mayPersistQueryKey(read("engine.map"))).toBe(true);
     expect(mayPersistQueryKey(read("data.kinds"))).toBe(true);
+    // A live source: its service forbids keeping it, however it is read.
+    expect(mayPersistQueryKey(read("source.live"))).toBe(false);
+    expect(mayPersistQueryKey(read("source.image"))).toBe(false);
+    expect(mayPersistQueryKey(key("connectors.liveRecords", {}))).toBe(false);
   });
 
   it("refuses every query this app reads once per page life (staleTime: Infinity)", () => {

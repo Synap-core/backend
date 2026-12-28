@@ -102,6 +102,7 @@ function skill(metadata: unknown): ResolvedSkillRow {
     executionMode: "sync",
     intent: null,
     inputMap: null,
+    liveSource: false,
   };
 }
 

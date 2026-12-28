@@ -10,10 +10,13 @@ import {
   entities,
   drizzleSql,
   listableEntityWhere,
+  ownerPrivateVisibleWhere,
   profileScopeConditions,
   profileSlugRows,
   profileSlugScopeConditionFromRows,
   profilesByRoleCategory,
+  userVisibleWhere,
+  workspaces,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { entityQueryVisibilityWhere } from "../entity-query-scope.js";
@@ -27,55 +30,38 @@ import {
 } from "../query-dsl.js";
 import type { StepContext } from "../automation-executor-types.js";
 
+export interface QueryStepData {
+  profileSlug?: string;
+  roleCategory?: string;
+  filter?: string | Record<string, unknown>;
+  limit: number;
+  scope?: string;
+  orderBy?: string;
+  orderDir?: string;
+}
+
 /**
- * Execute a query step: queries entities by profile slug and/or role category,
- * with optional filter + orderBy.
- *
- * Both selectors go through the pod's polymorphic profile scope, the doors
- * `entity.query` and views use: a slug that names a ROLE (`proof-point`)
- * selects the entities wearing it (facet-EXISTS), a kind keeps the plain
- * `entities.type` match; a role category selects every entity wearing any
- * role tagged with it. Until 2026-10-28 the step matched `entities.type`
- * only, so a role could never be queried: the weekly announcement flow
- * (automation bdb99e5d, `roleCategory: announcement-material`) failed on its
- * first step and never drafted a post (finding 1c2dfe3d).
+ * What the step asks for, without where it looks: its kind or role, its
+ * filter, and the listing rule. Null: no profile carries the role category.
  */
-export async function executeQueryStep(
-  data: {
-    profileSlug?: string;
-    roleCategory?: string;
-    filter?: string | Record<string, unknown>;
-    limit: number;
-    scope?: string;
-    orderBy?: string;
-    orderDir?: string;
-  },
+async function askedFor(
+  data: QueryStepData,
   context: StepContext,
-  workspaceId: string,
-  ownerId?: string,
-  /**
-   * The project the automation's rule is scoped to (`triggerConfig.projectId`).
-   * A rule built for the demo project lists that project's demo records;
-   * every other run leaves demo rows out (THE listing rule).
-   */
-  ruleProjectId?: string | null
-): Promise<Record<string, unknown>> {
+  /** Where a role must be worn to count. */
+  facetScope: Parameters<typeof profileScopeConditions>[2],
+  ruleProjectId: string | null | undefined
+): Promise<SQL[] | null> {
   const profileSlug = resolveQueryProfileSlug(data, context);
   const roleCategory = resolveQueryRoleCategory(data, context);
-  const limit = Math.min(Math.max(Number(data.limit ?? 20), 1), 100);
 
   if (!profileSlug && !roleCategory)
     throw new Error("query node: profileSlug or roleCategory is required");
   // An unreadable filter fails the step before anything is read (it throws).
   const filterConditions = parseQueryFilterConditions(data.filter, context);
 
-  // Facets are read under the automation's own space and owner (the facet
-  // lens + owner floor, `facetVisibilityConditions`). No owner = only
-  // space facets pass: it fails closed, never open.
-  const facetScope = { userId: ownerId ?? "", workspaceId };
-  const scope: SQL[] = [];
+  const conditions: SQL[] = [];
   if (profileSlug) {
-    scope.push(
+    conditions.push(
       profileSlugScopeConditionFromRows(
         db,
         profileSlug,
@@ -90,10 +76,115 @@ export async function executeQueryStep(
       await profilesByRoleCategory(db, roleCategory),
       facetScope
     );
-    // No profile carries the category: an honest empty cohort, not a failure.
-    if (!roleScope) return { entities: [], count: 0 };
-    scope.push(roleScope);
+    if (!roleScope) return null;
+    conditions.push(roleScope);
   }
+  // THE listing rule (FB1020 B5): a scheduled loop ("each deal in
+  // negotiation → draft a follow-up") never works on probe or demo rows,
+  // unless the rule is scoped to that demo project.
+  conditions.push(listableEntityWhere({ revealSampleOf: ruleProjectId }));
+  for (const condition of filterConditions) {
+    conditions.push(queryConditionSql(condition));
+  }
+  return conditions;
+}
+
+/** The tool that lists records, as a `capability` step names it. */
+export const LIST_TOOL = "entity.query";
+
+/**
+ * How many records the step asks for that its owner may read and the step does
+ * not look at, because they are kept, or wear the role, in other spaces. For
+ * the OWNER alone: to anybody else even the number tells of records they may
+ * not see. It never goes into the step's output, which later steps repeat and
+ * the space reads.
+ *
+ * For the `query` step and for {@link LIST_TOOL}, which looks in the same
+ * places. When in doubt a record counts as looked at: too few, never too many.
+ */
+export async function countNotListed(
+  data: QueryStepData,
+  context: StepContext,
+  workspaceId: string,
+  ownerId: string,
+  ruleProjectId?: string | null,
+  /** {@link LIST_TOOL} with scope "pod" reads only roles worn pod-wide. */
+  roleSpace: string | null = workspaceId
+): Promise<number> {
+  const theirs = await db
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(userVisibleWhere(workspaces.id, ownerId));
+  const anywhere = await askedFor(
+    data,
+    context,
+    { userId: ownerId, allowedWorkspaceIds: theirs.map((w) => w.id) },
+    ruleProjectId
+  );
+  const here = await askedFor(
+    data,
+    context,
+    { userId: ownerId, workspaceId: roleSpace },
+    ruleProjectId
+  );
+  if (!anywhere || !here) return 0;
+  const looksAt = entityQueryVisibilityWhere({
+    workspaceId,
+    ownerId,
+    podOnly: data.scope === "pod",
+  });
+  const [row] = await db
+    .select({ n: drizzleSql<number>`count(*)::int` })
+    .from(entities)
+    .where(
+      and(
+        ...anywhere,
+        ownerPrivateVisibleWhere(
+          entities.workspaceId,
+          entities.userId,
+          ownerId
+        ),
+        drizzleSql`(${and(...here, looksAt)}) is not true`
+      )
+    );
+  return Number(row?.n ?? 0);
+}
+
+/**
+ * Execute a query step: queries entities by profile slug and/or role category,
+ * with optional filter + orderBy.
+ *
+ * Both selectors go through the pod's polymorphic profile scope, the doors
+ * `entity.query` and views use: a slug that names a ROLE (`proof-point`)
+ * selects the entities wearing it (facet-EXISTS), a kind keeps the plain
+ * `entities.type` match; a role category selects every entity wearing any
+ * role tagged with it. Matching `entities.type` alone would never find a role
+ * (finding 1c2dfe3d).
+ */
+export async function executeQueryStep(
+  data: QueryStepData,
+  context: StepContext,
+  workspaceId: string,
+  ownerId?: string,
+  /**
+   * The project the automation's rule is scoped to (`triggerConfig.projectId`).
+   * A rule built for the demo project lists that project's demo records;
+   * every other run leaves demo rows out (THE listing rule).
+   */
+  ruleProjectId?: string | null
+): Promise<Record<string, unknown>> {
+  const limit = Math.min(Math.max(Number(data.limit ?? 20), 1), 100);
+  const asked = await askedFor(
+    data,
+    context,
+    // Facets are read under the automation's own space and owner (the facet
+    // lens + owner floor, `facetVisibilityConditions`). No owner = only
+    // space facets pass: it fails closed, never open.
+    { userId: ownerId ?? "", workspaceId },
+    ruleProjectId
+  );
+  // No profile carries the category: an honest empty cohort, not a failure.
+  if (!asked) return { entities: [], count: 0 };
 
   // Visibility lens = this workspace's rows ∪ pod-wide rows (owner-floored).
   // Pod-scoped kinds (company/person/bookmark…) live at `workspace_id IS NULL`,
@@ -103,21 +194,13 @@ export async function executeQueryStep(
   // (packages/api/src/utils/project-scope.ts); see that file for the SSOT.
   // scope "pod" narrows to ONLY pod-wide rows.
   const conditions = [
-    ...scope,
+    ...asked,
     entityQueryVisibilityWhere({
       workspaceId,
       ownerId,
       podOnly: data.scope === "pod",
     }),
-    // THE listing rule (FB1020 B5): a scheduled loop ("each deal in
-    // negotiation → draft a follow-up") never works on probe or demo rows,
-    // unless the rule is scoped to that demo project.
-    listableEntityWhere({ revealSampleOf: ruleProjectId }),
   ];
-
-  for (const condition of filterConditions) {
-    conditions.push(queryConditionSql(condition));
-  }
 
   const baseQuery = db
     .select({

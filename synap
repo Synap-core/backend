@@ -769,6 +769,20 @@ split_workers_converge() { # after the backend is up: start or remove backend-wo
     fi
 }
 
+# An update swaps `backend` first and recreates `backend-worker` minutes later.
+# On the previous release it would take the new API's jobs and call done what it
+# does not know, so it stops before the swap (jobs wait in the queue), and starts
+# again on every way out: as it was (split_workers_resume) when the swap failed,
+# on the new release (compose up) when it did not.
+split_workers_stop() {
+    [ -n "$(docker compose --profile workers ps -a -q backend-worker 2>/dev/null)" ] || return 0
+    docker compose --profile workers stop backend-worker
+}
+split_workers_resume() {
+    [ -n "$(docker compose --profile workers ps -a -q backend-worker 2>/dev/null)" ] || return 0
+    docker compose --profile workers start backend-worker
+}
+
 # ── the PDF tools engine (pod session 8d23e259) ───────────────────────────────
 # ONE switch, SYNAP_PDF_ENGINE in deploy/.env, read by compose and here with
 # the same rule as SYNAP_SPLIT_WORKERS: any non-empty value is on. Compose
@@ -2074,6 +2088,11 @@ _swap_backend_canary() {
 
     # Image proven good — swap production (~2-3s gap on a single pod, unavoidable
     # because one container can't hold port 4000 twice).
+    if ! split_workers_stop; then
+        echo -e "${RED}  ✗ backend-worker did not stop — live backend untouched, still serving.${NC}"
+        split_workers_resume
+        return 1
+    fi
     echo -e "${BLUE}  Swapping production backend + realtime to the new image (~2-3s)...${NC}"
     docker compose up -d --force-recreate --remove-orphans backend realtime
 
@@ -2101,6 +2120,7 @@ _swap_backend_canary() {
     # update engine's job (previous images + .env; never the data, see
     # _ue_rollback) — the old by-tag rollback here could never work for `:local`.
     echo -e "${RED}  ✗ Production health failed after swap (unexpected — the canary had passed).${NC}"
+    split_workers_resume
     return 2
 }
 
@@ -3674,6 +3694,7 @@ EOF
             docker compose "${profile_args[@]}" up -d --remove-orphans \
                 postgres redis minio typesense "${pod_agent_args[@]}" pod-admin kratos caddy
         fi
+        trap 'split_workers_resume; exit 130' INT TERM HUP   # a stop mid-swap leaves no pod without its workers
         if ! _swap_backend_canary; then
             echo -e "${RED}❌ Backend update aborted — the previous version is still running.${NC}"
             exit 1
@@ -3690,6 +3711,7 @@ EOF
         echo -e "${RED}❌ backend-worker did not start (SYNAP_SPLIT_WORKERS is on): docker compose --profile workers logs backend-worker${NC}"
         exit 1
     }
+    trap - INT TERM HUP
     pdf_engine_converge
     transcription_engine_converge
     lab_previews_converge
@@ -5869,6 +5891,7 @@ _ue_rollback() { # <reason>  — never returns
         docker compose up -d --force-recreate kratos >/dev/null 2>&1 || true
     fi
     docker compose up -d --force-recreate --remove-orphans backend realtime || status=rollback_failed
+    split_workers_resume || true   # on its own, so another service that fails below never leaves the jobs waiting
     _ue_bring_up_rest || status=rollback_failed
     if ! _ue_backend_healthy; then
         _ue_err "the previous release is not healthy either — inspect: docker compose logs backend"

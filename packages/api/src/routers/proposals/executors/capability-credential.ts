@@ -11,6 +11,7 @@ import {
 } from "../../../services/capabilities/capability-connections.js";
 import {
   credentialUpdateRequest,
+  handedOverAsNew,
   handedOverBy,
 } from "../../../services/proposals/credential-update-request.js";
 import {
@@ -123,8 +124,13 @@ async function applyCredentialRequest({
   }
 
   // A key typed on the request existed only to get here: leave one secret.
-  // A secret the person already had is theirs and stays.
-  if (key && request.newKeyIsNew && key.id !== writtenId) {
+  // A secret the person already had is theirs and stays: "typed new" is read
+  // from the person's own hand-over, not from the request's revisable data.
+  if (
+    key &&
+    handedOverAsNew(proposal.revisionHistory, key.id, userId) &&
+    key.id !== writtenId
+  ) {
     await consumeCopiedSecret({
       secretId: key.id,
       actorUserId: userId,

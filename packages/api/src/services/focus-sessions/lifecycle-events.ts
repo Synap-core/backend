@@ -6,7 +6,7 @@
  * accept/discard, the session→project spawn, the session→playbook promote, and
  * the conversion revert.
  *
- * SAME GRAMMAR, SAME REASON. `emitSideEffects` composes
+ * SAME GRAMMAR, SAME REASON. The fan-out composes
  * `${subjectType}.${action}.completed`, so the action segment is what an
  * automation rule is authored against — and the matcher grammar wants the PAST
  * mood. A present-tense action here ("spawn_project") makes every rule written

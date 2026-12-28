@@ -27,6 +27,20 @@ const ROOM_ASKS = {
 const SETTLE_MERGED_ALWAYS_ON =
   "Sessions that ask for the same thing share one card: paused, the others would wait on an answer that never reaches them.";
 
+/** What the two rules about a decision's question share: only WHEN and id differ. */
+const DECISION_ASK = {
+  via: { link: "subject" },
+  do: { effect: "ask_decision" },
+  // One question per decision, and asking it changes no decision: no loop.
+  ...HEARS_EVERY_FACT,
+  source: "built_in",
+  area: "questions",
+  enabled: true,
+  alwaysOn: {
+    why: "Without it a decision an agent proposes waits with nobody asked, and one you took goes on asking.",
+  },
+} as const;
+
 export const QUESTIONS_REACTIONS: readonly BuiltInReaction<"questions">[] = [
   {
     // The run reaper moves a run nobody claimed to `blocked`; the question kind
@@ -47,6 +61,29 @@ export const QUESTIONS_REACTIONS: readonly BuiltInReaction<"questions">[] = [
     alwaysOn: {
       why: "It is how a run nobody started reaches you: paused, such a run would sit blocked with no one asked about it.",
     },
+  },
+  {
+    // Only decisions: any other thing's write, by far the most, queues nothing.
+    // So every door that owes one of these facts must say the thing's kind.
+    id: "builtin:proposed-decision-asks-you",
+    title: "A decision an agent proposes asks you",
+    when: {
+      on: "fact",
+      type: [
+        OperationalEventTypes.ENTITY_CREATED.type,
+        OperationalEventTypes.ENTITY_UPDATED.type,
+      ],
+      where: { profileSlug: ["decision"] },
+    },
+    ...DECISION_ASK,
+    order: 26,
+  },
+  {
+    id: "builtin:moved-decision-asks-or-closes",
+    title: "A decision proposed again asks you; one that is decided stops",
+    when: { subjectType: "entity", profileSlug: ["decision"] },
+    ...DECISION_ASK,
+    order: 27,
   },
   {
     // R5c: was four reactors on the answer's event, each matching a slot

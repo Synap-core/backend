@@ -1,6 +1,7 @@
 /**
- * An excerpt carries its record (round 24, real vault import): a heading
- * alone, a stray unrelated line and a lone word are refused; a company with
+ * An excerpt carries its record (round 24, real vault import): headings
+ * alone (round 31: two of them, each its own section), a stray unrelated
+ * line and a lone word are refused; a company with
  * no passage gets the one naming it; every record made without a body is
  * counted. `extracted-records.ts` rule 7.
  */
@@ -33,6 +34,8 @@ const NOTE = [
   "",
   "### Recyc'Elit",
   "Plastic recycling",
+  "### Ceramic filters for water",
+  "### Glass bottles reused at scale",
   "### Spark cleantee",
   "hydrogen",
   "",
@@ -59,10 +62,12 @@ const review = (slug: string, title: string, excerpt?: string) =>
 
 describe("rule 7: an excerpt carries its record", () => {
   it.each([
+    // Round 31: a heading over text is read with it (`withSectionText`);
+    // two headings with no text are two ideas, not one passage.
     [
-      "a heading alone",
-      "Matter is made of twelve fermions",
-      "## Fermions: matiere/matter => 12",
+      "two headings alone, each an idea of its own",
+      "Ceramic filters and glass bottles",
+      "### Ceramic filters for water\n### Glass bottles reused at scale",
     ],
     [
       "a short passage on another subject",
@@ -142,7 +147,8 @@ describe("rule 7: an excerpt carries its record", () => {
             title: "Matter is made of twelve fermions",
             description: "Twelve fermions.",
             properties: { ek_claim: "Fermions: matter" },
-            excerpt: "## Fermions: matiere/matter => 12",
+            excerpt:
+              "### Ceramic filters for water\n### Glass bottles reused at scale",
             confidence: 1,
           },
           {

@@ -88,7 +88,6 @@ const boss = {
 };
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
   dispatchLifecycleTransition: async () => undefined,
   getBoss: () => boss,
 }));

@@ -98,7 +98,7 @@ export function UpdatesTab({ admin = true }: { admin?: boolean }) {
   return (
     <div className="flex flex-col gap-6">
       {holdsFailed && (
-        <p role="alert" className="text-[12.5px] text-status-stale">
+        <p role="alert" className="type-meta text-status-stale">
           {t("holds.failed")}
         </p>
       )}
@@ -124,11 +124,11 @@ export function UpdatesTab({ admin = true }: { admin?: boolean }) {
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
             <h2
               id={`updates-${group}`}
-              className="text-[14px] font-medium tracking-tight text-foreground"
+              className="type-row-title font-medium tracking-tight text-foreground"
             >
               {groupHeading(t, group)}
             </h2>
-            <span className="text-[12px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               <GroupMeta group={group} />
             </span>
           </div>
@@ -170,11 +170,11 @@ export function UpdatesTab({ admin = true }: { admin?: boolean }) {
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
             <h2
               id="updates-unreadable"
-              className="text-[14px] font-medium tracking-tight text-foreground"
+              className="type-row-title font-medium tracking-tight text-foreground"
             >
               {t("group.unreadable")}
             </h2>
-            <span className="text-[12px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               {t("group.unreadable.meta")}
             </span>
           </div>
@@ -195,7 +195,7 @@ export function UpdatesTab({ admin = true }: { admin?: boolean }) {
       )}
 
       {(groups.length > 0 || unreadable.length > 0) && current.length > 0 && (
-        <p className="flex items-start gap-2 text-[12.5px] text-foreground/65">
+        <p className="flex items-start gap-2 type-meta text-foreground/65">
           <CheckCircle2
             aria-hidden
             className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-healthy"
@@ -261,10 +261,10 @@ function UpdateRow({
           strokeWidth={2}
         />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-[13px] font-medium text-foreground">
+          <span className="truncate type-caption font-medium text-foreground">
             {summary.name}
           </span>
-          <span className="truncate text-[11.5px] text-foreground/65">
+          <span className="truncate type-meta text-foreground/65">
             {rowSecondary(t, summary)}
           </span>
         </span>
@@ -275,7 +275,7 @@ function UpdateRow({
       </Link>
       {proposalIds.length > 0 && (
         // Each proposal is its own door: approving them is the next step.
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-2 pl-10 text-[11.5px] text-foreground/65">
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-2 pl-10 type-meta text-foreground/65">
           <span>{t("approval.waiting", { n: proposalIds.length })}</span>
           {proposalIds.map((id, i) => (
             <Link
@@ -406,10 +406,10 @@ function UnreadableRow({ item }: { item: PackageUpdateUnreadable }) {
         strokeWidth={2}
       />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[13px] font-medium text-foreground">
+        <span className="truncate type-caption font-medium text-foreground">
           {item.name}
         </span>
-        <span className="text-[11.5px] text-foreground/65">{item.reason}</span>
+        <span className="type-meta text-foreground/65">{item.reason}</span>
       </span>
       <UpdateMark mark={UNREADABLE_MARK} label={t("mark.unreadable")} />
     </div>
@@ -475,7 +475,7 @@ function BatchApply({
       <p
         role="status"
         aria-live="polite"
-        className="text-[12.5px] text-foreground/70"
+        className="type-meta text-foreground/70"
       >
         {state.kind === "running" &&
           t("list.applying", { done: state.done, n: state.total })}

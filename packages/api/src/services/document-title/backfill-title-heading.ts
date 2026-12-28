@@ -18,7 +18,7 @@
  * {@link DOCUMENT_TITLE_HEADING_BACKFILL_MESSAGE}. The door first keeps the
  * body as it stood under its previous author, so the version history shows
  * the before and after and either can be restored. Open editors are told
- * (`document:content-replaced`). No `emitSideEffects`: a document "update"
+ * (`document:content-replaced`). No fact is owed: a document "update"
  * fires user automations, and a pod-side cleanup must not.
  *
  * Scope (SQL): live markdown documents (`documents.type`, not mimeType — the

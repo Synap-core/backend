@@ -172,6 +172,11 @@ beforeAll(async () => {
     `insert into users (id, email, name, user_type) values ($1, 'u@x.test', 'U', 'human')`,
     [USER]
   );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
+  );
   for (const [slug, name, description] of SYSTEM_SKILLS) {
     await q(
       `insert into skills (id, kind, scope, name, slug, description, status, approved, tags, topics)

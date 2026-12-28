@@ -135,12 +135,12 @@ const GROUP_WORD: Record<
 type Size = "column" | "sheet";
 
 const ROW: Record<Size, string> = {
-  column: "h-8 gap-2.5 px-2.5 text-[13px]",
-  sheet: "h-11 gap-3 px-3 text-[14px]",
+  column: "h-8 gap-2.5 px-2.5 type-caption",
+  sheet: "h-11 gap-3 px-3 type-row-title",
 };
 const CHILD_ROW: Record<Size, string> = {
-  column: "h-7 px-2 text-[12.5px]",
-  sheet: "h-11 px-3 text-[14px]",
+  column: "h-7 px-2 type-meta",
+  sheet: "h-11 px-3 type-row-title",
 };
 const ROW_STATE = (active: boolean) =>
   active
@@ -149,7 +149,7 @@ const ROW_STATE = (active: boolean) =>
 const FOCUS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 const HEADING =
-  "px-2.5 pb-1.5 pt-3.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-foreground/65";
+  "px-2.5 pb-1.5 pt-3.5 type-label font-semibold uppercase tracking-[0.08em] text-foreground/65";
 
 /** The ≥ md column. */
 export function ScopeSideNav({ scope }: { scope: SpaceNavScope }) {
@@ -277,7 +277,7 @@ export function ScopeNavView({
       )}
 
       {state.status === "notFound" && (
-        <p className="mt-3 px-2.5 text-[12.5px] text-foreground/65">
+        <p className="mt-3 px-2.5 type-meta text-foreground/65">
           {t(
             scope.kind === "workspace"
               ? "scope.notFound.workspace"
@@ -388,7 +388,7 @@ function ReadyNav({
           under the rows below once the nav is taller than the window, and
           the Home row would cover the space's name. */}
       <p
-        className="shrink-0 truncate px-2.5 pb-2 pt-3 text-[15px] font-semibold leading-normal text-foreground"
+        className="shrink-0 truncate px-2.5 pb-2 pt-3 type-body font-semibold leading-normal text-foreground"
         data-scope-title=""
         style={{ fontFamily: "var(--synap-font-heading)" }}
         title={name}

@@ -82,9 +82,7 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
   dispatchOwed: async () => 0,
-  oweAndDispatch: async () => null,
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
@@ -322,6 +320,11 @@ beforeAll(async () => {
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human'), ($2, 'b@x.test', 'Agent', 'agent')`,
     [USER, AGENT]
+  );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
   );
   await q(
     `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
@@ -677,7 +680,6 @@ describe("every update door names, refuses and says the same", () => {
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);

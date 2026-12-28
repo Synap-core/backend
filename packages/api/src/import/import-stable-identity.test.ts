@@ -798,7 +798,10 @@ describe("an older copy of the note is not the record an idea repeats", () => {
     properties: {},
     body: { content },
   });
-  const run = (profileSlug: string): CompositeProposalOperation[] => [
+  const run = (
+    profileSlug: string,
+    title = "Heavier generations decay into the first one"
+  ): CompositeProposalOperation[] => [
     {
       op: "create_entity",
       ref: "src0",
@@ -811,7 +814,7 @@ describe("an older copy of the note is not the record an idea repeats", () => {
       op: "create_entity",
       ref: "e0",
       profileSlug,
-      title: "Heavier generations decay into the first one",
+      title,
       content:
         "But the other 2 generations of particles are unstable, and rapidly transform to the first generation.",
     },
@@ -834,19 +837,35 @@ describe("an older copy of the note is not the record an idea repeats", () => {
       targetRef: "p0",
     },
   ];
-  const settle = (profileSlug: string, older: ReturnType<typeof copy>) =>
+  const settle = (
+    profileSlug: string,
+    older: ReturnType<typeof copy>,
+    title?: string
+  ) =>
     settleAgainstPod(
-      run(profileSlug),
+      run(profileSlug, title),
       { drawnBefore: new Map([[NOTE, [older]]]), edges: [] },
       variantTitleKey
     );
 
-  it("folds the idea into the note, its links with it", () => {
+  // Round 31: the copy holds every passage of the note, so a passage found
+  // in it says nothing; an idea of one section is made, not folded.
+  it("an idea matching the copy only by its passage is made", () => {
     const ops = run("knowledge");
     const out = settle("knowledge", copy("note", rewording));
-    expect([...out.folded]).toEqual([
-      ["e0", "Heavier generations decay into the first one"],
-    ]);
+    expect(out.folded.size).toBe(0);
+    expect(out.linkedRefs.size).toBe(0);
+    expect(out.operations).toEqual(ops);
+  });
+
+  it("an idea titled as the note folds into it, its links with it", () => {
+    const ops = run("knowledge", "The Standard Model");
+    const out = settle(
+      "knowledge",
+      copy("note", rewording),
+      "The Standard Model"
+    );
+    expect([...out.folded]).toEqual([["e0", "The Standard Model"]]);
     expect(out.linkedRefs.size).toBe(0);
     expect(out.operations).toEqual([
       ops[0],

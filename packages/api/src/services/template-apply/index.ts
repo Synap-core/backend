@@ -49,6 +49,7 @@ import {
 } from "../template-health.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
+import { applyTemplateHome, shippedCellKeys } from "./template-home.js";
 import type { FromCatalog } from "./chosen-version.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
 import {
@@ -524,6 +525,7 @@ async function applyOnce(
     layerOne = await applyLayerOne({
       definition,
       userId,
+      agentUserId: actor.agentUserId,
       // The idempotency key (and the per-key lock that keeps two creates of
       // one template apart) defaults to the slug — what Hub and MCP send — so
       // no door applies a template unlocked.
@@ -543,6 +545,7 @@ async function applyOnce(
       linkedAgentId: identity.linkedAgentId,
       onProgress: input.onProgress,
       adoptWorkspaceId: input.adoptWorkspaceId,
+      deferHome: true,
       catalogSource: input.catalogSource,
       withinSpace: input.withinSpace?.workspaceId,
       forEverySpaceToo: admin === "yes",
@@ -796,6 +799,23 @@ async function applyOnce(
     if (body && onlyTheSpace) body = { ...body, capabilities: undefined };
     if (body && (input.alwaysRunLayerTwo || declaresLayerTwo(body)))
       layer2 = await runLayerTwo(body, posture);
+    // The Home comes after layer two, so a cell it opens on is there first.
+    if (layerOne) {
+      try {
+        await applyTemplateHome({
+          workspaceId,
+          userId,
+          packageSlug: identity.packageSlug,
+          definition: layerOne.resyncedDefinition ?? definition,
+          shipped: shippedCellKeys(identity.packageSlug, body),
+        });
+      } catch (err) {
+        logger.warn(
+          { err, workspaceId, packageSlug: identity.packageSlug },
+          "template apply: the template's Home was not applied (non-fatal)"
+        );
+      }
+    }
     finished = await finish({
       built: outcome === "created",
       pendingVersionStamp,

@@ -28,7 +28,9 @@ const {
   const selectQueue: unknown[][] = [];
   const mockRelationFindFirst = vi.fn();
   const limit = () => Promise.resolve(selectQueue.shift() ?? []);
-  const mockDatabase = {
+  const mockDatabase: Record<string, unknown> = {
+    transaction: async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> =>
+      fn(mockDatabase),
     select: () => ({
       from: () => ({
         where: () => ({
@@ -68,6 +70,12 @@ vi.mock("@synap/database", async (importOriginal) => {
     },
   };
 });
+const mockOweEvent = vi.hoisted(() => vi.fn());
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  oweEvent: mockOweEvent,
+  dispatchOwed: vi.fn(async () => 1),
+}));
 vi.mock("../utils/permission-check.js", () => ({
   checkPermissionOrPropose: mockCheckPermission,
 }));
@@ -111,6 +119,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockAssertWrite.mockResolvedValue(undefined);
   mockCheckPermission.mockResolvedValue({ proposalId: "prop-1" });
+  mockOweEvent.mockResolvedValue({
+    id: "owed-1",
+    type: "relation.delete.completed",
+    duplicate: false,
+  });
 });
 
 describe("relations.delete — the unlink proposal names its endpoints", () => {
@@ -212,6 +225,14 @@ describe("relations.delete — the unlink proposal names its endpoints", () => {
 
     expect(mockRelationDelete).toHaveBeenCalledWith(REL, USER);
     expect(mockRelationFindFirst).toHaveBeenCalledTimes(1);
+    // The delete's fact is owed once, naming what was unlinked.
+    expect(mockOweEvent).toHaveBeenCalledTimes(1);
+    expect(mockOweEvent.mock.calls[0][1]).toMatchObject({
+      subjectType: "relation",
+      action: "delete",
+      subjectId: REL,
+      data: { relationType: "works_with", fromEntityId: SRC, toEntityId: TGT },
+    });
   });
 });
 

@@ -34,10 +34,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   h.db = drizzle(client, { schema });
   return { ...actual, db: h.db, getDb: async () => h.db };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: () => undefined,
-}));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { proposalExecRegistry } from "../execution-registry.js";

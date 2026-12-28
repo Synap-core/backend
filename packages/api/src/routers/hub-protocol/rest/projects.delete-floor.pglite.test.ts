@@ -51,7 +51,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   return {
     ...actual,
     ...captureOwedFacts(actual, (f) => h.sideEffects.push(f)),
-    emitSideEffects: () => Promise.resolve(),
     dispatchOwed: async () => 0,
   };
 });

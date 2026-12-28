@@ -515,7 +515,7 @@ function PresenceDialog({
       data-presence-dialog=""
     >
       <ModalContent>
-        <ModalHeader className="flex items-center gap-2 text-[15px] font-semibold">
+        <ModalHeader className="flex items-center gap-2 type-body font-semibold">
           <Fingerprint aria-hidden className="h-4 w-4 text-primary" />
           {progress && progress.total > 1
             ? t("title.progress", {
@@ -524,7 +524,7 @@ function PresenceDialog({
               })
             : t("title")}
         </ModalHeader>
-        <ModalBody className="gap-3 text-[13px] text-foreground/85">
+        <ModalBody className="gap-3 type-caption text-foreground/85">
           {view.panel ? (
             <DeviceLinkPanel
               onDone={setUpDone}
@@ -548,7 +548,7 @@ function PresenceDialog({
                   aria-expanded={whyOpen}
                   aria-controls="presence-dialog-why"
                   onClick={() => toggle("why", !whyOpen)}
-                  className="inline-flex min-h-8 items-center text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+                  className="inline-flex min-h-8 items-center type-meta font-medium text-primary underline-offset-2 hover:underline"
                 >
                   {t("whyToggle")}
                 </button>
@@ -578,7 +578,7 @@ function PresenceDialog({
                 {status}
               </p>
               {view.detail && (
-                <p className="-mt-2 text-[12px] text-foreground/45">
+                <p className="-mt-2 type-meta text-foreground/45">
                   {view.detail}
                 </p>
               )}
@@ -620,7 +620,7 @@ function PresenceDialog({
                   <button
                     type="button"
                     onClick={() => toggle("codeMode", true)}
-                    className="inline-flex min-h-8 items-center text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+                    className="inline-flex min-h-8 items-center type-meta font-medium text-primary underline-offset-2 hover:underline"
                   >
                     {t("presence.useCode")}
                   </button>
@@ -629,7 +629,7 @@ function PresenceDialog({
                   <button
                     type="button"
                     onClick={() => toggle("codeMode", false)}
-                    className="inline-flex min-h-8 items-center text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+                    className="inline-flex min-h-8 items-center type-meta font-medium text-primary underline-offset-2 hover:underline"
                   >
                     {t("usePasskey")}
                   </button>
@@ -639,7 +639,7 @@ function PresenceDialog({
                     href={RECOVERY_PATH}
                     target="_blank"
                     rel="noopener"
-                    className="inline-flex min-h-8 items-center text-[12.5px] text-foreground/60 underline-offset-2 hover:text-foreground hover:underline"
+                    className="inline-flex min-h-8 items-center type-meta text-foreground/60 underline-offset-2 hover:text-foreground hover:underline"
                     data-presence-lost=""
                   >
                     {t("presence.lost")}
@@ -649,7 +649,7 @@ function PresenceDialog({
                   <button
                     type="button"
                     onClick={() => toggle("setUp", true)}
-                    className="inline-flex min-h-8 items-center text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+                    className="inline-flex min-h-8 items-center type-meta font-medium text-primary underline-offset-2 hover:underline"
                     data-presence-set-up=""
                   >
                     {t("setUp")}

@@ -95,6 +95,13 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     forcePropose: true,
     forcedForMemberReason: "RELEASES_BLOCKER_NOT_ITS_OWN",
   },
+  // An agent rewriting a whole document: the patch door's own reason.
+  WHOLE_REWRITE: {
+    subjectType: "document",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "WHOLE_REWRITE",
+  },
   // An agent changing an approved skill or rule: the skill doors' own reason,
   // carried with their force.
   APPROVED_SKILL_EDIT: {
