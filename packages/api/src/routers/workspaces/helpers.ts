@@ -234,6 +234,8 @@ async function cpErrorText(res: Response): Promise<string> {
     const parsed = JSON.parse(text) as { error?: unknown; reason?: unknown };
     const message = parsed.error ?? parsed.reason;
     if (typeof message === "string" && message) return message;
+    // JSON with no sentence in it (a validator's error object): never shown raw.
+    return res.statusText || "no detail";
   } catch {
     /* not JSON — fall through to the raw text */
   }
@@ -241,12 +243,33 @@ async function cpErrorText(res: Response): Promise<string> {
 }
 
 /**
- * `noMailer`: this pod has nothing to send WITH (no Control Plane, or no
- * credential for it), so no retry can help. Absent = an email was tried and
- * did not go.
+ * Why no email is known to have gone:
+ *  - `no_mailer`: this pod has nothing to send WITH (no Control Plane, or none
+ *    that knows this pod), so no retry can help;
+ *  - `no_answer`: it was asked and did not answer in time. The email may STILL
+ *    arrive: never say it was not sent;
+ *  - `not_sent`: it did not go.
  */
+export type InviteEmailIssue = "no_mailer" | "no_answer" | "not_sent";
+
 export type CpInviteEmailResult =
-  { sent: true } | { sent: false; reason: string; noMailer?: true };
+  { sent: true } | { sent: false; reason: string; issue: InviteEmailIssue };
+
+/** How long the inviter waits: the invite's link comes with this answer. */
+const INVITE_EMAIL_TIMEOUT_MS = 10_000;
+
+const NO_ANSWER: CpInviteEmailResult = {
+  sent: false,
+  issue: "no_answer",
+  reason:
+    "The Control Plane did not answer in time; the email may still arrive.",
+};
+
+const isTimeout = (err: unknown) =>
+  err instanceof Error && err.name === "TimeoutError";
+
+/** A proxy in front of the Control Plane gave up waiting: same doubt. */
+const GATEWAY_TIMEOUTS = new Set([504, 524]);
 
 /**
  * Ask the CP to email an invite, and report what actually happened. A
@@ -268,7 +291,7 @@ export async function sendCpInviteEmail(
     if (!auth) {
       return {
         sent: false,
-        noMailer: true,
+        issue: "no_mailer",
         reason:
           "This pod holds no Control Plane credential, so no invite email was sent.",
       };
@@ -277,15 +300,29 @@ export async function sendCpInviteEmail(
       method: "POST",
       headers: { "Content-Type": "application/json", ...auth.headers },
       body: JSON.stringify({ ...body, ...podSubdomainClaim() }),
-      // The inviter waits for this answer, and the invite's link comes with it.
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(INVITE_EMAIL_TIMEOUT_MS),
     });
+    if (GATEWAY_TIMEOUTS.has(res.status)) {
+      logger.warn({ status: res.status }, "Invite email: no answer in time");
+      return NO_ANSWER;
+    }
+    if (res.status === 401 && auth.via === "internal-key") {
+      // The key every pod shared, no longer accepted: this pod never enrolled
+      // its own.
+      const reason =
+        "This pod is not enrolled with its Control Plane, so no invite email was sent.";
+      logger.warn({ status: res.status, reason }, "Invite email not sent");
+      return { sent: false, issue: "no_mailer", reason };
+    }
     if (!res.ok) {
       const reason = `The Control Plane refused the invite email (${res.status}): ${await cpErrorText(res)}`;
       logger.warn({ status: res.status, reason }, "Invite email not sent");
-      return { sent: false, reason };
+      return { sent: false, issue: "not_sent", reason };
     }
-    const answer = (await res.json().catch(() => null)) as {
+    const answer = (await res.json().catch((err: unknown) => {
+      if (isTimeout(err)) throw err;
+      return null;
+    })) as {
       sent?: unknown;
       reason?: unknown;
     } | null;
@@ -295,11 +332,16 @@ export async function sendCpInviteEmail(
         ? answer.reason
         : "The Control Plane did not send the invite email.";
     logger.warn({ reason }, "Invite email not sent");
-    return { sent: false, reason };
+    return { sent: false, issue: "not_sent", reason };
   } catch (err) {
+    if (isTimeout(err)) {
+      logger.warn({ err }, "Invite email: no answer in time");
+      return NO_ANSWER;
+    }
     logger.warn({ err }, "Invite email not sent: Control Plane unreachable");
     return {
       sent: false,
+      issue: "not_sent",
       reason: `The Control Plane could not be reached: ${
         err instanceof Error ? err.message : String(err)
       }`,
@@ -339,7 +381,7 @@ export async function emailInvite(input: {
   if (!cpUrl) {
     return {
       sent: false,
-      noMailer: true,
+      issue: "no_mailer",
       reason:
         "This pod is not connected to a Control Plane, so no invite email was sent.",
     };
@@ -352,7 +394,11 @@ export async function emailInvite(input: {
     });
   } catch (err) {
     logger.warn({ err }, "Invite email not sent: the inviter was not read");
-    return { sent: false, reason: "The pod could not read who is inviting." };
+    return {
+      sent: false,
+      issue: "not_sent",
+      reason: "The pod could not read who is inviting.",
+    };
   }
   const body: Record<string, string> = {
     type: input.type,

@@ -271,6 +271,12 @@ export interface ProposalExecutorResult {
    * field exists to stop, so an entry without a reason is worse than none.
    */
   refusals?: string[];
+  /**
+   * An approved share that made a NEW invitation: did its email go, and why
+   * not. The approver holds no link to send instead, so a failed email is
+   * theirs to know. Omitted when no invitation was made.
+   */
+  invitation?: { emailSent: boolean; emailError: string | null };
   /** The guides an approved install left off: for the approver, never stored. */
   guidesOff?: GuidesOff;
   /**

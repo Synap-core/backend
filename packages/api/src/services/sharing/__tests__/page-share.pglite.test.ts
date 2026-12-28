@@ -40,7 +40,7 @@ const h = vi.hoisted(() => ({
   onIdentity: null as null | (() => Promise<unknown>),
   deletedIdentities: [] as string[],
   owner: "",
-  noCredential: false,
+  credential: "pod-jwt" as "pod-jwt" | "internal-key" | null,
   frozenBy: [] as Array<{ userId: unknown; op: string }>,
 }));
 
@@ -59,13 +59,11 @@ vi.mock("@synap/database", async (importOriginal) => {
     getDb: async () => db,
     eventRepository: { append: async () => undefined },
     podCpAuthHeaders: async () =>
-      h.noCredential
-        ? null
-        : {
-            via: "pod-jwt",
-            headers: { Authorization: "Bearer pod-signed" },
-            bearer: "pod-signed",
-          },
+      h.credential && {
+        via: h.credential,
+        headers: { Authorization: "Bearer pod-signed" },
+        bearer: "pod-signed",
+      },
     recordInviteAcceptance: (invite: unknown, userId: string, conn: unknown) =>
       (actual.recordInviteAcceptance as (...a: unknown[]) => Promise<boolean>)(
         invite,
@@ -381,7 +379,7 @@ beforeEach(() => {
   (config.server as { controlPlaneUrl?: string }).controlPlaneUrl =
     "https://cp.test";
   cpCalls.length = 0;
-  h.noCredential = false;
+  h.credential = "pod-jwt";
   cpAnswer = () =>
     new Response(JSON.stringify({ sent: true }), { status: 200 });
   vi.stubGlobal(
@@ -414,7 +412,7 @@ describe("one person, one page, from the invite to the page", () => {
         status: "invited",
         emailSent: true,
         emailError: null,
-        noMailer: false,
+        emailIssue: null,
       },
     });
     token = res.person.token!;
@@ -922,6 +920,24 @@ describe("the invite's email", () => {
       /refused the invite email \(400\): bad type/,
     ],
     [
+      // What the validator of a Control Plane without the `page` type answers.
+      "refuses the type with a validator's error object",
+      () =>
+        new Response(
+          JSON.stringify({
+            success: false,
+            error: {
+              name: "ZodError",
+              message: JSON.stringify([
+                { code: "invalid_value", path: ["type"], message: "Invalid" },
+              ]),
+            },
+          }),
+          { status: 400, statusText: "Bad Request" }
+        ),
+      /^The Control Plane refused the invite email \(400\): Bad Request$/,
+    ],
+    [
       "is over its limit",
       () => new Response(JSON.stringify({ error: "limit" }), { status: 429 }),
       /\(429\): limit/,
@@ -949,7 +965,7 @@ describe("the invite's email", () => {
         status: "invited",
         emailSent: false,
         emailError: expect.stringMatching(why),
-        noMailer: false,
+        emailIssue: "not_sent",
       });
       expect(person.token).toMatch(/^[0-9a-f]{64}$/);
       expect(person.emailError).not.toContain(person.token!);
@@ -971,7 +987,7 @@ describe("the invite's email", () => {
     [
       "no credential for it",
       () => {
-        h.noCredential = true;
+        h.credential = null;
       },
     ],
   ])(
@@ -982,7 +998,7 @@ describe("the invite's email", () => {
       expect(person).toMatchObject({
         status: "invited",
         emailSent: false,
-        noMailer: true,
+        emailIssue: "no_mailer",
       });
       expect(person.emailError).toBeTruthy();
       expect(person.token).toMatch(/^[0-9a-f]{64}$/);
@@ -990,7 +1006,24 @@ describe("the invite's email", () => {
     }
   );
 
-  it("a Control Plane that never answers does not hold the share: it is given up on, the link handed over", async () => {
+  it("a pod whose old shared key is refused (401) cannot send; a signed pod's 401 is a refusal", async () => {
+    cpAnswer = () =>
+      new Response(JSON.stringify({ error: "signed token required" }), {
+        status: 401,
+      });
+    h.credential = "internal-key";
+    const old = await sharePage(fresh());
+    expect(old.person).toMatchObject({
+      emailSent: false,
+      emailIssue: "no_mailer",
+      emailError: expect.stringMatching(/not enrolled/),
+    });
+    h.credential = "pod-jwt";
+    const signed = await sharePage(fresh());
+    expect(signed.person).toMatchObject({ emailIssue: "not_sent" });
+  });
+
+  it("no answer in time: the link is handed over, and a late email is never denied", async () => {
     const real = AbortSignal.timeout.bind(AbortSignal);
     const asked: number[] = [];
     const timeout = vi
@@ -999,19 +1032,44 @@ describe("the invite's email", () => {
         asked.push(ms);
         return real(20);
       });
+    // The pod gives up; the Control Plane goes on and sends.
+    let sentLate = false;
+    let late: Promise<void> = Promise.resolve();
     cpAnswer = (signal) =>
       new Promise((_resolve, reject) => {
-        signal?.addEventListener("abort", () => reject(signal.reason));
+        signal?.addEventListener("abort", () => {
+          late = new Promise((done) => setTimeout(done, 20)).then(() => {
+            sentLate = true;
+          });
+          reject(signal.reason);
+        });
       });
     try {
       const { person } = await sharePage(fresh());
-      expect(person).toMatchObject({ emailSent: false, noMailer: false });
+      expect(sentLate).toBe(false);
+      await late;
+      expect(sentLate).toBe(true);
+      expect(person).toMatchObject({
+        emailSent: false,
+        emailIssue: "no_answer",
+        emailError: expect.stringMatching(/may still arrive/),
+      });
+      expect(person.emailError).not.toMatch(/not sent|could not be reached/);
       expect(person.token).toMatch(/^[0-9a-f]{64}$/);
       expect(asked).toEqual([10_000]);
     } finally {
       timeout.mockRestore();
     }
   }, 5_000);
+
+  it("a gateway that gave up waiting is the same doubt", async () => {
+    cpAnswer = () => new Response("Gateway Time-out", { status: 504 });
+    const { person } = await sharePage(fresh());
+    expect(person).toMatchObject({
+      emailSent: false,
+      emailIssue: "no_answer",
+    });
+  });
 
   it("a pod that cannot read the sharer's name still shares and hands over the link", async () => {
     const db = h.db as { query: { users: { findFirst: unknown } } };
@@ -1021,7 +1079,10 @@ describe("the invite's email", () => {
     try {
       const { person } = await sharePage(fresh());
       expect(read).toHaveBeenCalled();
-      expect(person).toMatchObject({ emailSent: false, noMailer: false });
+      expect(person).toMatchObject({
+        emailSent: false,
+        emailIssue: "not_sent",
+      });
       expect(person.token).toMatch(/^[0-9a-f]{64}$/);
       expect(cpCalls).toEqual([]);
     } finally {
@@ -1132,6 +1193,9 @@ describe("an agent", () => {
       success: true,
       effect: { applied: "verified" },
     });
+    expect(out).toMatchObject({
+      invitation: { emailSent: true, emailError: null },
+    });
     expect(JSON.stringify(out)).not.toMatch(/[0-9a-f]{64}/);
     expect(await count(`resource_shares where grantee_email=$1`, [email])).toBe(
       1
@@ -1140,6 +1204,23 @@ describe("an agent", () => {
     expect(cpCalls.map((c) => c.body)).toEqual([
       expect.objectContaining({ email, inviterName: "Ada Owner" }),
     ]);
+  });
+
+  it("the approver is told when the invitation's email did not go", async () => {
+    const email = "agent.nomail@example.test";
+    await agent().sharePage({ documentId: PAGE, versionId: V1, email });
+    const payload = h.gateCalls.at(-1)!.data;
+    cpAnswer = () =>
+      new Response(JSON.stringify({ sent: false }), { status: 200 });
+    expect(await approve(payload)).toMatchObject({
+      success: true,
+      invitation: {
+        emailSent: false,
+        emailError: expect.stringMatching(/did not send/),
+      },
+    });
+    // Approved again with the invite still open: no email was due, none claimed.
+    expect(await approve(payload)).not.toHaveProperty("invitation");
   });
 
   it("the request names the address, so it is read by who it is for, not by the space", async () => {

@@ -758,6 +758,8 @@ type ApproveManyItem = {
   relationsFailed?: ProposalExecutorResult["relationsFailed"];
   /** Parts the executor declined to apply, each a reviewer sentence — see ProposalExecutorResult. */
   refusals?: ProposalExecutorResult["refusals"];
+  /** A new invitation's email: did it go — see ProposalExecutorResult. */
+  invitation?: ProposalExecutorResult["invitation"];
   /**
    * A capture that applied PART of itself (`success: false`): what landed,
    * each member that needs a fix with the fix to offer, and how many links
@@ -986,6 +988,7 @@ async function approveOneOfMany(args: {
         // What the executor declined to apply — dropping it made a partial
         // application read as a clean one on the batch door.
         ...(result.refusals?.length ? { refusals: result.refusals } : {}),
+        ...(result.invitation ? { invitation: result.invitation } : {}),
         ...(result.identity ? { identity: result.identity } : {}),
         ...(result.identities?.length ? { identities: result.identities } : {}),
       };

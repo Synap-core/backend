@@ -1,7 +1,10 @@
 import { TRPCError } from "@trpc/server";
 import { db, eq, getDb, proposals, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
-import { registerProposalExecutor } from "../../routers/proposals/execution-registry.js";
+import {
+  registerProposalExecutor,
+  type ProposalExecutorResult,
+} from "../../routers/proposals/execution-registry.js";
 import { reportApproved } from "../../routers/proposals/executors/shared.js";
 import { applyShare, planShare, SHARE_AUDIENCES } from "./share-service.js";
 import { SHARE_KINDS } from "./exposure-policy.js";
@@ -42,6 +45,17 @@ import {
  * aggregator can adopt it later with one line and no double registration.
  */
 let registered = false;
+
+/** Whether a NEW invitation's email went, for the approver; else nothing. */
+function invitationOf(
+  person:
+    | { status: string; emailSent: boolean; emailError: string | null }
+    | undefined
+): Pick<ProposalExecutorResult, "invitation"> {
+  if (person?.status !== "invited") return {};
+  const { emailSent, emailError } = person;
+  return { invitation: { emailSent, emailError } };
+}
 
 export function registerShareExecutors(): void {
   if (registered) return;
@@ -309,6 +323,7 @@ export function registerShareExecutors(): void {
         return {
           success: true,
           primaryId: shared.shareId,
+          ...invitationOf(shared.person),
           effect:
             shared.rowsWritten > 0
               ? {
@@ -418,6 +433,7 @@ export function registerShareExecutors(): void {
       return {
         success: true,
         primaryId: result.shareId ?? result.resourceId,
+        ...invitationOf(result.invite),
         effect:
           result.rowsWritten > 0
             ? {

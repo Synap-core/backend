@@ -34,6 +34,7 @@ import { randomUUID } from "node:crypto";
 import {
   getDb,
   getRequestApiKeyId,
+  drizzleSql,
   and,
   desc,
   eq,
@@ -60,6 +61,7 @@ import {
 import {
   emailInvite,
   INVITE_TTL_MS,
+  type InviteEmailIssue,
 } from "../../routers/workspaces/helpers.js";
 import { isFramePage } from "../surfaces/frame-read.js";
 import {
@@ -269,10 +271,10 @@ export interface PagePersonInvite {
   /** Why the email of a NEW invite did not go; the link is then copied. */
   emailError: string | null;
   /**
-   * This pod has nothing to send email with, so sharing again will not send
-   * one either. False when an email went, was tried, or was not due.
+   * `emailError` as a key: this pod cannot send, nobody answered in time (the
+   * email may still arrive), or it did not go. Null when it went or none was due.
    */
-  noMailer: boolean;
+  emailIssue: InviteEmailIssue | null;
   /** The invite link's token: ONCE, to a signed-in person's fresh invite only. */
   token?: string;
 }
@@ -398,6 +400,11 @@ export async function applyPageShare(
   const now = new Date();
   const token = newInviteToken();
   const written = await database.transaction(async (tx) => {
+    // One share of this page with this address at a time: two at once after
+    // the invite ran out would each make, and email, a new one.
+    await tx.execute(
+      drizzleSql`select pg_advisory_xact_lock(hashtext(${`page-invite:${plan.page.id}:${plan.email}`}))`
+    );
     let shareId: string;
     let joined: boolean;
     if (live) {
@@ -534,7 +541,7 @@ export async function applyPageShare(
       expiresAt: written.invite?.expiresAt ?? null,
       emailSent: mail?.sent ?? false,
       emailError: mail && !mail.sent ? mail.reason : null,
-      noMailer: !!mail && !mail.sent && mail.noMailer === true,
+      emailIssue: mail && !mail.sent ? mail.issue : null,
       ...(fresh && opts.mintToken ? { token } : {}),
     },
     frozen: payload && {

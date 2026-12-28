@@ -221,6 +221,13 @@ describe("createInvite on a pod with no POD_SUBDOMAIN", () => {
     expect(rows.rows).toHaveLength(1);
   });
 
+  it("no answer in time is said as a doubt, never as an email that did not go", async () => {
+    cp.answers["/internal/invite-email"] = { status: 504, body: {} };
+    const created = await invite("late@example.com");
+    expect(created.emailSent).toBe(false);
+    expect(created.emailError).toMatch(/may still arrive/);
+  });
+
   it("a send the CP skipped ({sent:false, reason}) is not reported as sent", async () => {
     cp.answers["/internal/invite-email"] = {
       status: 200,
