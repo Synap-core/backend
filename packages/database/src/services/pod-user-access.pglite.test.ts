@@ -216,6 +216,10 @@ describe("readPodOwnerAccess", () => {
         ('gone-owner', 'owner', now() - interval '2 days', now());
       insert into pod_members (user_id, pod_role, created_at) values
         ('real-owner', 'owner', now() - interval '1 day');
+      -- The pod role is read from the Pod Admin space seat (R3 W2), as on a
+      -- real pod where the owner holds both.
+      insert into workspace_members (workspace_id, user_id, role) values
+        ('${POD_ADMIN}', 'real-owner', 'owner');
     `);
     const owner = await readPodOwnerAccess(conn);
     expect(owner?.email).toBe("owner@example.com");
