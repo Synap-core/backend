@@ -161,6 +161,10 @@ import {
   getOAuthConsentContext,
   type AuthorizeParams,
 } from "../routers/oauth/consent.js";
+import {
+  consentedDocumentHolds,
+  loadPersonTokenApp,
+} from "../routers/oauth/app-client.js";
 import { oauthKeyInstanceId } from "../routers/oauth/config.js";
 import { computeS256Challenge } from "../routers/oauth/protocol.js";
 import {
@@ -776,6 +780,18 @@ describe("an app that is not a Synap app is bound to the document the person con
       clientId,
       docSha(clientId, version),
     ]);
+  /** A document that now lists one more redirect URI: its structure changed. */
+  const setRedirects = (clientId: string, extra: boolean, version: number) =>
+    q(
+      `update oauth_clients set metadata_sha256 = $2, redirect_uris = $3 where client_id = $1`,
+      [
+        clientId,
+        docSha(clientId, version),
+        extra
+          ? [callbackOf(clientId), `${callbackOf(clientId)}/second`]
+          : [callbackOf(clientId)],
+      ]
+    );
 
   it("consent records the document's hash on the person's connection", async () => {
     await connect(OWNER, UNVERIFIED, PAIRS);
@@ -786,15 +802,85 @@ describe("an app that is not a Synap app is bound to the document the person con
     expect(conn.rows[0]!.metadata.consentedDocumentSha256).toBe(
       docSha(UNVERIFIED)
     );
+    // And its structural hash, the name the person saw and what the app asked.
+    expect(conn.rows[0]!.metadata).toMatchObject({
+      consentedStructuralSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      consentedClientName: "Content Studio",
+      // The review verb it declared is never offered to an app that is not a Synap app.
+      consentedAsk: {
+        permissions: [READ, CREATE, PLAYBOOK_READ, PLAYBOOK_RUN].sort(),
+      },
+    });
   });
 
-  it("its document changes: the live token is dead on its next request, a refresh is refused, and re-consenting restores it", async () => {
+  it("only its reasons, name or permissions change (the whole document's hash does): the live token and its refresh keep working", async () => {
+    const body = await connect(OWNER, UNVERIFIED, PAIRS);
+    const row = await keyRow(body.access_token);
+    await setDoc(UNVERIFIED, 2);
+    await q(
+      `update oauth_clients set client_name = 'Content Studio 2', requested_permissions = requested_permissions || $2::text[] where client_id = $1`,
+      [UNVERIFIED, [DECISIONS]]
+    );
+    try {
+      expect((await write(body.access_token, CONTENT)).decision).toMatchObject({
+        granted: true,
+      });
+      await expect(
+        resolveKeyIdentity({ id: row.id, userId: OWNER, linkedUserId: null })
+      ).resolves.toBeDefined();
+      expect((await refresh(body.refresh_token, UNVERIFIED)).status).toBe(200);
+    } finally {
+      await q(
+        `update oauth_clients set client_name = 'Content Studio', requested_permissions = $2 where client_id = $1`,
+        [UNVERIFIED, DECLARED[UNVERIFIED]]
+      );
+      await setDoc(UNVERIFIED, 1);
+      await connect(OWNER, UNVERIFIED, PAIRS);
+    }
+  });
+
+  it("a connection stored before the structural hash (only the whole document's) holds while that hash matches, and is upgraded the first time it is used", async () => {
+    await connect(OWNER, UNVERIFIED, PAIRS);
+    await q(
+      `update apps set metadata = metadata - 'consentedStructuralSha256' - 'consentedAsk' - 'consentedClientName' where owner_user_id = $1 and oauth_client_id = $2`,
+      [OWNER, UNVERIFIED]
+    );
+    const read = async () =>
+      (
+        await q<{
+          id: string;
+          public_id: string;
+          oauth_client_id: string;
+          metadata: Record<string, unknown>;
+        }>(
+          `select id, public_id, oauth_client_id, metadata from apps where owner_user_id = $1 and oauth_client_id = $2 and revoked_at is null`,
+          [OWNER, UNVERIFIED]
+        )
+      ).rows[0]!;
+    expect(await consentedDocumentHolds(await read())).toBe(true);
+    expect((await read()).metadata.consentedStructuralSha256).toBeUndefined();
+    // Used once (a token's request): the structural hash is recorded.
+    expect(await loadPersonTokenApp((await read()).public_id)).not.toBeNull();
+    expect((await read()).metadata.consentedStructuralSha256).toMatch(
+      /^[0-9a-f]{64}$/
+    );
+    // The whole document moves on (a reason edited): now it still holds.
+    await setDoc(UNVERIFIED, 2);
+    try {
+      expect(await consentedDocumentHolds(await read())).toBe(true);
+    } finally {
+      await setDoc(UNVERIFIED, 1);
+      await connect(OWNER, UNVERIFIED, PAIRS);
+    }
+  });
+
+  it("its redirect URIs change: the live token is dead on its next request, a refresh is refused, and re-consenting restores it", async () => {
     const body = await connect(OWNER, UNVERIFIED, PAIRS);
     const row = await keyRow(body.access_token);
     expect((await write(body.access_token, CONTENT)).decision).toMatchObject({
       granted: true,
     });
-    await setDoc(UNVERIFIED, 2);
+    await setRedirects(UNVERIFIED, true, 2);
     try {
       await expect(
         resolveKeyIdentity({ id: row.id, userId: OWNER, linkedUserId: null })
@@ -809,7 +895,7 @@ describe("an app that is not a Synap app is bound to the document the person con
         { granted: true }
       );
     } finally {
-      await setDoc(UNVERIFIED, 1);
+      await setRedirects(UNVERIFIED, false, 1);
       await connect(OWNER, UNVERIFIED, PAIRS);
     }
   });
@@ -817,7 +903,7 @@ describe("an app that is not a Synap app is bound to the document the person con
   it("a connection consented before 12 Nov (no recorded document) must be connected again", async () => {
     const body = await connect(OWNER, LOOKALIKE, PAIRS);
     await q(
-      `update apps set metadata = metadata - 'consentedDocumentSha256' where owner_user_id = $1 and oauth_client_id = $2`,
+      `update apps set metadata = metadata - 'consentedDocumentSha256' - 'consentedStructuralSha256' where owner_user_id = $1 and oauth_client_id = $2`,
       [OWNER, LOOKALIKE]
     );
     const next = await refresh(body.refresh_token, LOOKALIKE);

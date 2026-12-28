@@ -16,7 +16,15 @@
  */
 
 import { createHash } from "node:crypto";
-import { and, db, eq, inArray, isNull, type KeyGrant } from "@synap/database";
+import {
+  AppRepository,
+  and,
+  db,
+  eq,
+  inArray,
+  isNull,
+  type KeyGrant,
+} from "@synap/database";
 import { apps, oauthClients, workspaces } from "@synap/database/schema";
 import { isAppPublicId } from "@synap-core/types/membrane";
 import {
@@ -128,9 +136,51 @@ export async function loadPersonTokenApp(publicId: string) {
     app.mode === "oauth" &&
     app.oauthClientId &&
     (await consentedDocumentHolds(app))
-  )
+  ) {
+    await upgradeConsentedDocument(app);
     return app;
+  }
   return null;
+}
+
+/**
+ * A connection consented before the structural hash existed holds only while
+ * the WHOLE document is unchanged. When that hash still matches, record the
+ * structural one, from the very row that matched (one read, so a document
+ * that changes in between is never blessed), and the connection then
+ * survives an edit of reasons or logo. Once per connection; never throws.
+ */
+async function upgradeConsentedDocument(app: {
+  id: string;
+  oauthClientId: string | null;
+  metadata?: Record<string, unknown> | null;
+}): Promise<void> {
+  const metadata = app.metadata ?? {};
+  if (!app.oauthClientId || isSynapApp(app.oauthClientId)) return;
+  if (metadata["consentedStructuralSha256"]) return;
+  const consented = metadata["consentedDocumentSha256"];
+  if (typeof consented !== "string" || !consented) return;
+  try {
+    const [row] = await db
+      .select({
+        sha: oauthClients.metadataSha256,
+        redirectUris: oauthClients.redirectUris,
+        scopes: oauthClients.scopes,
+        initiateLoginUri: oauthClients.initiateLoginUri,
+      })
+      .from(oauthClients)
+      .where(eq(oauthClients.clientId, app.oauthClientId))
+      .limit(1);
+    if (!row || row.sha !== consented) return;
+    await new AppRepository(db).setConsentedDocument(app.id, consented, {
+      structuralSha256: structuralDocumentSha256({
+        clientId: app.oauthClientId,
+        ...row,
+      }),
+    });
+  } catch {
+    // Best effort: the connection holds either way.
+  }
 }
 
 /** The document hash the pod holds NOW for this client id, or null. */
@@ -160,14 +210,67 @@ export async function podAppTrusted(clientId: string): Promise<boolean> {
 }
 
 /**
+ * The security-relevant part of a client-id document, hashed (founder, 28 Dec
+ * 2026): what a connection depends on to stay the same app. client_id, the
+ * redirect URIs (sorted: where codes may go), the scopes the document may be
+ * given (`person` opens native redirects) and `initiate_login_uri`. Grant and
+ * auth method fields are not kept: the pod refuses a document whose are not
+ * the public-client ones before it is cached (`validateClientMetadataDocument`),
+ * so a cached row can only hold the accepted values.
+ *
+ * Left OUT on purpose: reasons, the name, the logo, `client_uri` (display text),
+ * and the permissions asked. A document that asks MORE ends nothing: the token
+ * never widens (it holds the stored approval, `appSignInGrant`) and the screen
+ * comes back at the next authorization that asks for it (`rememberedAnswer`).
+ * A changed redirect set DOES end the connection, as any change did before.
+ * Pod-admin approvals and `trusted` keep the whole-document hash
+ * (`pod-app-policy.ts`): never this one.
+ */
+export function structuralDocumentSha256(doc: {
+  clientId: string;
+  redirectUris: readonly string[];
+  scopes: readonly string[];
+  initiateLoginUri: string | null | undefined;
+}): string {
+  const canonical = JSON.stringify({
+    v: 1,
+    clientId: doc.clientId,
+    redirectUris: [...new Set(doc.redirectUris)].sort(),
+    scopes: [...new Set(doc.scopes)].sort(),
+    initiateLoginUri: doc.initiateLoginUri ?? null,
+  });
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
+/** The structural hash of the document the pod holds NOW, or null. */
+export async function currentStructuralSha256(
+  oauthClientId: string
+): Promise<string | null> {
+  const [row] = await db
+    .select({
+      redirectUris: oauthClients.redirectUris,
+      scopes: oauthClients.scopes,
+      initiateLoginUri: oauthClients.initiateLoginUri,
+    })
+    .from(oauthClients)
+    .where(eq(oauthClients.clientId, oauthClientId))
+    .limit(1);
+  return row
+    ? structuralDocumentSha256({ clientId: oauthClientId, ...row })
+    : null;
+}
+
+/**
  * May this pod app connection still act as its person, as far as its
  * DOCUMENT goes? A Synap app: always (Synap serves its document, decision
- * 2026-10-22). Any other app: only while the client-id document the pod holds
- * hashes to the one the person consented to (`metadata
- * .consentedDocumentSha256`, recorded by `connectOAuthApp`). A changed
- * document, or a connection made before 12 Nov 2026 (consented as an
- * ask-first agent, so never to "saved as you"), has the person connect it
- * again. Re-read on every request (`loadPersonTokenApp`).
+ * 2026-10-22). Any other app: only while the document the pod holds is the
+ * one the person consented to, by its structural hash
+ * (`structuralDocumentSha256`, `metadata.consentedStructuralSha256`), or, for a
+ * connection consented before that hash existed, while the whole document
+ * still hashes to `metadata.consentedDocumentSha256` (byte for byte the one
+ * consented to). A changed redirect set, or a connection made before 12 Nov
+ * 2026 (consented as an ask-first agent, so never to "saved as you"), has the
+ * person connect it again. Re-read on every request (`loadPersonTokenApp`).
  */
 export async function consentedDocumentHolds(app: {
   oauthClientId: string | null;
@@ -175,9 +278,78 @@ export async function consentedDocumentHolds(app: {
 }): Promise<boolean> {
   if (!app.oauthClientId) return false;
   if (isSynapApp(app.oauthClientId)) return true;
-  const consented = (app.metadata ?? {})["consentedDocumentSha256"];
+  const metadata = app.metadata ?? {};
+  const structural = metadata["consentedStructuralSha256"];
+  if (
+    typeof structural === "string" &&
+    structural &&
+    (await currentStructuralSha256(app.oauthClientId)) === structural
+  ) {
+    return true;
+  }
+  const consented = metadata["consentedDocumentSha256"];
   if (typeof consented !== "string" || !consented) return false;
   return (await currentDocumentSha256(app.oauthClientId)) === consented;
+}
+
+/**
+ * What a person ANSWERED at their last consent of a pod app, as the pod stored
+ * it in the connection's `metadata.consentedAsk` (the permissions the screen
+ * offered, with the places it offered them: pod-wide, the pod place, the
+ * templates). A permission offered and left unticked is in it: it was
+ * answered. Absent on a connection consented before this was kept: its
+ * person sees the screen once, which stores it.
+ */
+export interface ConsentedAsk {
+  permissions: string[];
+  podWide: string[];
+  podPlace: string[];
+  templates: string[];
+}
+
+/** `metadata.consentedAsk` read back, or null when absent or not one. */
+export function consentedAskOf(
+  metadata: Record<string, unknown> | null | undefined
+): ConsentedAsk | null {
+  const raw = (metadata ?? {})["consentedAsk"];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const list = (v: unknown) =>
+    Array.isArray(v) && v.every((x) => typeof x === "string")
+      ? (v as string[])
+      : null;
+  const permissions = list(r.permissions);
+  const podWide = list(r.podWide);
+  const podPlace = list(r.podPlace);
+  const templates = list(r.templates);
+  return permissions && podWide && podPlace && templates
+    ? { permissions, podWide, podPlace, templates }
+    : null;
+}
+
+/**
+ * Does this request ask for nothing the person has not already answered? Each
+ * permission asked was offered before AT THE SAME PLACE KIND: one asked
+ * pod-wide was offered pod-wide, one asked at the pod place was offered there
+ * (a widened scope is a new question), and every template it declares was
+ * declared. Asking for LESS is covered.
+ */
+export function askIsAnswered(
+  answered: ConsentedAsk,
+  asks: {
+    permissions: readonly string[];
+    podWide: readonly string[];
+    podPlace: readonly string[];
+    templates: readonly string[];
+  }
+): boolean {
+  const has = (held: readonly string[], p: string) => held.includes(p);
+  return (
+    asks.permissions.every((p) => has(answered.permissions, p)) &&
+    asks.podWide.every((p) => has(answered.podWide, p)) &&
+    asks.podPlace.every((p) => has(answered.podPlace, p)) &&
+    asks.templates.every((t) => has(answered.templates, t))
+  );
 }
 
 /**

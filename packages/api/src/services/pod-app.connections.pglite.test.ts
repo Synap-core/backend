@@ -1453,7 +1453,11 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     const context = await getOAuthConsentContext(teamParams(), MEMBER);
-    expect(context.podConsent).toEqual({ decision: "silent", reason: null });
+    expect(context.podConsent).toEqual({
+      decision: "silent",
+      reason: null,
+      source: "pod",
+    });
     const { redirectTo } = await decideOAuthAuthorization(
       { ...teamParams(), approve: true, podApproved: true },
       MEMBER,

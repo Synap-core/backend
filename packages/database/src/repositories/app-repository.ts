@@ -91,6 +91,8 @@ export const APP_EVENT_ACTIONS = {
   revoked: "revoke",
   renamed: "rename",
   removed: "remove_for_good",
+  /** A sign-in on a new browser went through on an earlier consent, no screen. */
+  reusedConsent: "reuse_consent",
 } as const;
 
 /** The `app/connect` proposal coordinates (`POST /apps/:id/connect`). */
@@ -965,12 +967,32 @@ export class AppRepository {
    */
   async setConsentedDocument(
     appId: string,
-    documentSha256: string
+    documentSha256: string,
+    /**
+     * What else the consent recorded (founder, 28 Dec 2026): the structural
+     * hash (`structuralDocumentSha256`), the name the person saw, and what the
+     * app asked then (`consentedAsk`). Merged into the same `metadata`.
+     */
+    consented: {
+      structuralSha256?: string | null;
+      clientName?: string | null;
+      asked?: {
+        permissions: string[];
+        podWide: string[];
+        podPlace: string[];
+        templates: string[];
+      } | null;
+    } = {}
   ): Promise<AppRecord | null> {
+    const extra: Record<string, unknown> = {};
+    if (consented.structuralSha256)
+      extra.consentedStructuralSha256 = consented.structuralSha256;
+    if (consented.clientName) extra.consentedClientName = consented.clientName;
+    if (consented.asked) extra.consentedAsk = consented.asked;
     const [row] = await this.db
       .update(apps)
       .set({
-        metadata: sql`COALESCE(${apps.metadata}, '{}'::jsonb) || jsonb_build_object('consentedDocumentSha256', ${documentSha256}::text)`,
+        metadata: sql`COALESCE(${apps.metadata}, '{}'::jsonb) || jsonb_build_object('consentedDocumentSha256', ${documentSha256}::text) || ${JSON.stringify(extra)}::jsonb`,
       })
       .where(eq(apps.id, appId))
       .returning();
