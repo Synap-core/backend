@@ -199,11 +199,18 @@ export function registerUsersRoutes(app: HubHono): void {
     const at = parsed.data.at ? new Date(parsed.data.at) : new Date();
     const future = homeSeenFutureRefusal(at);
     if (future) return c.json({ error: future, code: "AT_IN_FUTURE" }, 400);
-    // A key bounded by a grant needs `preference.update` (the person's own
-    // marker: no space or project holds it).
+    // A key bounded by a grant needs `preference.update`. The marker is the
+    // person's own: no space holds it, and an app's grant is always pinned to
+    // spaces, so the permission is asked BY NAME (`namedPermission`, as
+    // `package.install`): held in any space it is pinned to, never by a bare `*`.
     const denial = await grantWriteDenial({
       subjectType: "preference",
       action: "update",
+      namedPermission: {
+        subject: "preference",
+        action: "update",
+        workspaceId: null,
+      },
     });
     if (denial) {
       return c.json(
