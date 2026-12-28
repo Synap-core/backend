@@ -2092,11 +2092,6 @@ export const createProcs = {
     )
     .mutation(async ({ input, ctx }) => {
       const database = await getDb();
-      // Must be the shared singleton, not `new EventRepository(sql)` — a fresh
-      // instance has no registered hooks, so emitCompleted()'s append silently
-      // never reaches the realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const entityRepo = new EntityRepository(database, eventRepo);
       const profileRepo = new (
         await import("@synap/database")
       ).ProfileRepository(database);
@@ -2268,6 +2263,13 @@ export const createProcs = {
       }
 
       // 4. Create missing entities
+      const batchAgentUserId = ctx.agentUserId ?? getActingAgentUserId();
+      // A caller mirroring a connection sync names the origin (as `create`).
+      const batchOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: undefined,
+        subjectType: "entity",
+      });
       const entityIds: Record<string, string> = {};
       const errors: Array<{ refKey: string; error: string }> = [];
       let created = 0;
@@ -2291,23 +2293,73 @@ export const createProcs = {
             throw new Error(`Profile ${entity.profileSlug} not in cache`);
           }
 
-          const result = await entityRepo.create(
-            {
-              profileId,
-              title: entity.title,
-              properties: entity.properties,
-              workspaceId: placedWorkspaceId,
-              homeWorkspaceId: placed?.homeWorkspaceId ?? null,
-              userId: ctx.userId,
-              // Batch provisioning remains permissive for legacy templates,
-              // except Knowledge: its canonical one-form contract must hold
-              // at every entity creation door.
-              skipValidation: entity.profileSlug !== "knowledge",
-            },
-            ctx.userId
+          // ONE transaction per entity, as before: a bad row undoes only
+          // itself. Each created entity owes its `entity.create` fact in that
+          // transaction, its echo the one `events` row.
+          const factWorkspaceId = entityFactWorkspaceId({
+            workspaceId: placedWorkspaceId,
+            homeWorkspaceId: placed?.homeWorkspaceId ?? null,
+          });
+          const fact = entityFactReceipt({
+            workspaceId: factWorkspaceId,
+            sessionId: ctx.sessionId ?? null,
+            agentUserId: batchAgentUserId,
+            data: { profileSlug: entity.profileSlug, title: entity.title },
+          });
+          const committed = await commitEntityWrite(
+            database,
+            async (tx, events) => {
+              const row = await new EntityRepository(
+                tx as unknown as typeof database,
+                events
+              ).create(
+                {
+                  profileId,
+                  title: entity.title,
+                  properties: entity.properties,
+                  workspaceId: placedWorkspaceId,
+                  homeWorkspaceId: placed?.homeWorkspaceId ?? null,
+                  userId: ctx.userId,
+                  // Batch provisioning remains permissive for legacy
+                  // templates, except Knowledge: its canonical one-form
+                  // contract must hold at every entity creation door.
+                  skipValidation: entity.profileSlug !== "knowledge",
+                },
+                ctx.userId,
+                fact
+              );
+              const owed = await oweEvent(tx, {
+                ...owedOfReceipt(fact),
+                subjectType: "entity",
+                action: "create",
+                subjectId: row.id,
+                userId: ctx.userId,
+                workspaceId: factWorkspaceId,
+                routeWorkspaceId: factWorkspaceId ?? ctx.workspaceId ?? null,
+                ...(batchOrigin ? { origin: batchOrigin } : {}),
+                data: {
+                  profileSlug: entity.profileSlug,
+                  title: entity.title,
+                  ...(ctx.factSource ? { source: ctx.factSource } : {}),
+                },
+                delivery: "full",
+              });
+              return { row, owed };
+            }
           );
-          entityIds[entity.refKey] = result.id;
+          entityIds[entity.refKey] = committed.result.row.id;
           created++;
+          // Committed: the held echo, then the delivery. A failure here never
+          // undoes the entity; a fact left owed is the outbox sweeper's.
+          try {
+            await committed.afterCommit();
+            await dispatchOwed(committed.result.owed);
+          } catch (deliverErr) {
+            logger.warn(
+              { deliverErr, refKey: entity.refKey },
+              "batch-created entity's fact left to the outbox sweeper"
+            );
+          }
         } catch (err) {
           errors.push({
             refKey: entity.refKey,
