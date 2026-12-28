@@ -22,6 +22,9 @@ export const en = {
   "diff.reading.changes": "Changes",
   "diff.reading.side": "Side by side",
   "diff.reading.lines": "Lines",
+  // The other readings of a change its page draws with marks, behind a door.
+  "diff.more": "More",
+  "diff.back": "Back to the document",
   "diff.fold.paragraph":
     "{n, plural, one {Show # unchanged paragraph} other {Show # unchanged paragraphs}}",
   "diff.fold.line":
@@ -41,6 +44,8 @@ export const fr: Catalog<typeof en> = {
   "diff.reading.changes": "Changements",
   "diff.reading.side": "Côte à côte",
   "diff.reading.lines": "Lignes",
+  "diff.more": "Plus",
+  "diff.back": "Retour au document",
   "diff.fold.paragraph":
     "{n, plural, one {Afficher # paragraphe inchangé} other {Afficher # paragraphes inchangés}}",
   "diff.fold.line":

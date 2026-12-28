@@ -751,7 +751,7 @@ const stringArg = (v: unknown): string | undefined =>
  */
 function startedSession(
   result: CallToolResult
-): { workspaceId: string | null } | null {
+): { sessionId: string | undefined; workspaceId: string | null } | null {
   const first = result.content?.[0];
   if (result.isError || first?.type !== "text") return null;
   let parsed: unknown;
@@ -762,12 +762,15 @@ function startedSession(
   }
   const reply = parsed as {
     status?: unknown;
-    session?: { workspaceId?: unknown } | null;
+    session?: { id?: unknown; workspaceId?: unknown } | null;
   } | null;
   if (reply?.status !== "created" && reply?.status !== "deduped") return null;
   if (!reply.session || typeof reply.session !== "object") return null;
-  const ws = reply.session.workspaceId;
-  return { workspaceId: typeof ws === "string" ? ws : null };
+  const { id, workspaceId: ws } = reply.session;
+  return {
+    sessionId: typeof id === "string" ? id : undefined,
+    workspaceId: typeof ws === "string" ? ws : null,
+  };
 }
 
 /**
@@ -2102,7 +2105,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Edit a document with ops — a section, a passage, an addition — instead of rewriting it. Read it first with synap_get_document and pass its `revision` as `baseRevision`. Ops, applied in order: `upsert_section {id, title, body}` writes ONE `::::synap-section` block by id (replaces your own `ai` section, or appends a new one); `replace_text {old, new}` — `old` must match EXACTLY once, copy it from the document and include enough context (0 or 2+ matches is refused with the count); `append {body}`; `replace_all {content}` (whole body — needs baseRevision, always goes to review); `set_title {title}` renames the document (its one title — a human name, never an id), governed like the other ops; `insert_embed {directive, ref, props?, fallback?, sectionId?|after?}` adds an embed (synap-cell {cellKey} + props, synap-entity {id}, synap-view {viewId}) written for you — never hand-write directive text — at the end, at the end of section `sectionId`, or after the line holding `after`; `set_scope {scope}` sets the living document's scope (same shape as synap_create_document's, null clears it); `set_refresher {automationId}` binds the automation whose runs refresh its AI sections (null unbinds); `replace_block {blockId, html}` (html page) replaces the one element whose `data-block-id` (or slide id) is blockId; the rest stays. Refused: changing a section whose owner is `human` (by any op), and removing an embed unless `allow_removing_embeds: true`. Usually returns 'proposed' (the person reviews a per-section before/after); a governance rule may apply it directly. The response carries `preview` and `diagnostics` (embeds that will not render, each with a `fix` — advisory, never a refusal). A 'changed after you read it' error means re-read and redraft. " +
+        "Edit a document with ops — a section, a passage, an addition — instead of rewriting it. Read it first with synap_get_document and pass its `revision` as `baseRevision`. Ops, applied in order: `upsert_section {id, title, body}` writes ONE `::::synap-section` block by id (replaces your own `ai` section, or appends a new one); `replace_text {old, new}` — `old` must match EXACTLY once, copy it from the document and include enough context (0 or 2+ matches is refused with the count); `append {body}`; `replace_all {content}` (whole body — needs baseRevision; this, or any ops changing more than half of the text, always goes to review); `set_title {title}` renames the document (its one title — a human name, never an id), governed like the other ops; `insert_embed {directive, ref, props?, fallback?, sectionId?|after?}` adds an embed (synap-cell {cellKey} + props, synap-entity {id}, synap-view {viewId}) written for you — never hand-write directive text — at the end, at the end of section `sectionId`, or after the line holding `after`; `set_scope {scope}` sets the living document's scope (same shape as synap_create_document's, null clears it); `set_refresher {automationId}` binds the automation whose runs refresh its AI sections (null unbinds); `replace_block {blockId, html}` (html page) replaces the one element whose `data-block-id` (or slide id) is blockId; the rest stays. Refused: changing a section whose owner is `human` (by any op), and removing an embed unless `allow_removing_embeds: true`. To keep a report current, edit only what changed: that applies at once with Undo when the person's rules allow, else returns 'proposed' (the person reviews a per-section before/after). The response carries `preview` and `diagnostics` (embeds that will not render, each with a `fix` — advisory, never a refusal). A 'changed after you read it' error means re-read and redraft. " +
         DOCUMENT_RULES,
       input: z.object({
         documentId: z.string().describe("Document UUID"),
@@ -9150,6 +9153,7 @@ export const tools = {
           personUserId: userId,
           workspaceId: started.workspaceId,
           knownVersion: stringArg(args.standingVersion),
+          sessionId: started.sessionId,
         });
       }
       if (name === "synap_load_skill") {
@@ -9191,12 +9195,12 @@ export const tools = {
             content: [{ type: "text", text: unlock.text }],
           };
         }
-        const { resolveSkillContent } =
+        const { resolveSkillContentWithVersion } =
           await import("../../../services/capability-briefs/load-skill.js");
         // The skill LENS (founder decision S2): an explicit workspaceId, else
         // the agent's DECLARED focus workspace, else none. Never guessed — no
         // membership[0] fallback. Membership is enforced by the skill
-        // visibility predicate inside `resolveSkillContent`, not here.
+        // visibility predicate inside `resolveSkillContentWithVersion`, not here.
         const explicitWs =
           typeof args.workspaceId === "string" && args.workspaceId.trim()
             ? args.workspaceId.trim()
@@ -9208,7 +9212,7 @@ export const tools = {
           workspaceId =
             (await getAgentFocusWorkspaceId(agentUserId)) ?? undefined;
         }
-        const content = await resolveSkillContent(
+        const { content, served } = await resolveSkillContentWithVersion(
           ref,
           sessionUserId ?? userId,
           workspaceId ? { workspaceId } : undefined
@@ -9229,6 +9233,21 @@ export const tools = {
           false,
           toolAccess
         );
+        if (served) {
+          // Never awaited, so it can neither fail nor slow the load.
+          void import("../../../services/knowhow/delivery-record.js")
+            .then(({ recordSkillLoad }) =>
+              recordSkillLoad({
+                personUserId: userId,
+                agentUserId,
+                skillId: served.skillId,
+                revision: served.revision,
+              })
+            )
+            .catch((err: unknown) =>
+              console.warn("[synap_load_skill] load not recorded", err)
+            );
+        }
         return {
           content: [
             {

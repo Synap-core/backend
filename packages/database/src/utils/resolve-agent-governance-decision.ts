@@ -3680,6 +3680,8 @@ export function reasonToRung(reason: string): string {
       return "admin-actions";
     case PROPOSE_REASON.SCOPE_IDENTITY_CHANGE:
       return "force-propose";
+    case PROPOSE_REASON.HOME_SPACE_CHANGE:
+      return "home-space-change";
     case PROPOSE_REASON.PROJECT_FILING:
       return "project-filing";
     case PROPOSE_REASON.AGENT_SET_OFF_AUTOMATION:
@@ -3688,6 +3690,8 @@ export function reasonToRung(reason: string): string {
       return "withdraws-persons-ask";
     case PROPOSE_REASON.RELEASES_BLOCKER_NOT_ITS_OWN:
       return "releases-blocker-not-its-own";
+    case PROPOSE_REASON.WHOLE_REWRITE:
+      return "whole-rewrite";
     case PROPOSE_REASON.APPROVED_SKILL_EDIT:
       return "approved-skill-edit";
     case PROPOSE_REASON.CRITERIA_CHANGE:

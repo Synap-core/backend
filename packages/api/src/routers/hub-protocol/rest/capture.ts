@@ -502,6 +502,7 @@ export function registerCaptureRoutes(app: HubHono): void {
           source: body.source,
           items: body.items,
           aiStructure: body.aiStructure,
+          ...(body.engine ? { engine: body.engine } : {}),
           ...(body.sourceRootId ? { sourceRootId: body.sourceRootId } : {}),
           ...(session.sessionId ? { sessionId: session.sessionId } : {}),
           // The worker files the proposal: it needs the acting agent to
@@ -1342,6 +1343,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         items: body.items,
         relationType: body.relationType,
         aiStructure: body.aiStructure,
+        ...(body.engine ? { engine: body.engine } : {}),
         sessionId: body.sessionId ?? null,
         projectId: body.projectId ?? null,
         forceSession: body.forceSession,

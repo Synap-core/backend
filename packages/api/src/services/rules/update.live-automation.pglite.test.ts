@@ -67,7 +67,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
   oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
     h.owed.push(fact);
@@ -81,9 +80,6 @@ vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
 }));
 vi.mock("../../utils/audit-log.js", () => ({
   auditLog: vi.fn(async () => null),
-}));
-vi.mock("../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => undefined),
 }));
 vi.stubGlobal("fetch", async () => new Response("{}", { status: 200 }));
 vi.mock("../../utils/split-brain-service.js", () => ({

@@ -1906,6 +1906,11 @@ async function applyProposalApprovalInner(
     isDocumentContentProposalData(payload)
   ) {
     const { documents } = await import("@synap/database/schema");
+    // The approver writes the document: their own edit floor on it, as the
+    // patch path asks.
+    const { loadEditableDocument } =
+      await import("../../utils/document-edit-access.js");
+    await loadEditableDocument(userId, proposal.targetId);
 
     const document = await db.query.documents.findFirst({
       columns: { workingState: false },

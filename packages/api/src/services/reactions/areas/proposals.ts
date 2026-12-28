@@ -8,6 +8,7 @@ import { bindSessionReactionEffect } from "../bind-session-effect.js";
 import { meetOutcomesReactionEffect } from "../meet-outcomes-effect.js";
 import { retireMootReactionEffect } from "../retire-moot-effect.js";
 import { settleProposalReactionEffect } from "../settle-proposal-effect.js";
+import { tellPodAdminsReactionEffect } from "../tell-pod-admins-effect.js";
 
 export const PROPOSALS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   // An outcome met wherever it was filed (pod default 3) goes through THE
@@ -19,4 +20,6 @@ export const PROPOSALS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   retireMootReactionEffect,
   // A proposal filed with no session joins its person's Pod care.
   bindSessionReactionEffect,
+  // A proposal of no space reaches the pod's owner and admins.
+  tellPodAdminsReactionEffect,
 ];

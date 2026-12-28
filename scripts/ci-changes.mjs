@@ -981,6 +981,15 @@ export function addedFiles(base, head, cwd = undefined) {
   }
 }
 
+/**
+ * A tier without the test files this checkout no longer holds: a change that
+ * deletes a test names it, and a deleted test cannot run (the judge would call
+ * it planned and never reported).
+ */
+export function withoutDeletedTests(t, exists) {
+  return { ...t, tests: t.tests.filter((f) => exists(f)) };
+}
+
 /** A file at a commit, or null (absent, or git cannot say). */
 function showAt(ref, path, cwd) {
   try {
@@ -1224,18 +1233,21 @@ function tierOfCheckout(baseSha, headSha) {
     const sides = sidesOf(baseSha, headSha);
     const added = addedFiles(baseSha, headSha).filter((f) => TEST_FILE.test(f));
     return (files, { queue = false, near = false } = {}) => {
-      const t = selectTier(
-        withSiblingPinReaders(files, {
-          root,
-          codeFiles: g.imports.files,
-          sides,
-        }),
-        g,
-        {
-          baseBaseline,
-          collectionInert: collectionInert(files, sides),
-          near,
-        }
+      const t = withoutDeletedTests(
+        selectTier(
+          withSiblingPinReaders(files, {
+            root,
+            codeFiles: g.imports.files,
+            sides,
+          }),
+          g,
+          {
+            baseBaseline,
+            collectionInert: collectionInert(files, sides),
+            near,
+          }
+        ),
+        (f) => existsSync(resolve(root, f))
       );
       return withPlan(queue ? queueFull(t) : t, {
         everyTest,

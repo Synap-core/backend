@@ -28,6 +28,7 @@ import {
   ProfileScope,
   ViewRepository,
   eventRepository,
+  holdEchoes,
   reservedProfileSlugReason,
   workspaces,
   eq,
@@ -47,6 +48,8 @@ import {
   assertBindingProjectVisible,
   readableBindingProject,
 } from "../services/profiles/renderer-binding-authz.js";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { viewFactReceipt } from "./views.js";
 import { ProposedKindFieldSchema } from "../services/profiles/proposed-kind-field.js";
 import type { RendererRef, ProfileRendererSource } from "@synap/database";
 import { TRPCError } from "@trpc/server";
@@ -2472,9 +2475,6 @@ export const profilesRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
-      // Shared singleton — see note above.
-      const eventRepo = eventRepository;
-      const viewRepo = new ViewRepository(db, eventRepo);
       const profileRepo = new ProfileRepository(db);
       const resolutionService = new ProfileResolutionService(db);
 
@@ -2538,14 +2538,37 @@ export const profilesRouter = router({
         // `WHERE id = ? AND userId = ?`, so gating on ctx.userId would match no
         // row and silently drop a co-manager's edit. Authorization is
         // established above, on the kind.
-        const updated = await viewRepo.update(
-          existingView.id,
-          {
-            config: input.config as Record<string, unknown>,
-            metadata: mergedMetadata,
-          },
-          existingView.userId
-        );
+        // The write and its `view.update` fact commit together; the echo is
+        // held to the commit and is the fact's one events row.
+        const echoes = holdEchoes(eventRepository);
+        const fact = viewFactReceipt(ctx, existingView.workspaceId);
+        const { updated, owed } = await db.transaction(async (tx) => {
+          const row = await new ViewRepository(tx, echoes.repo).update(
+            existingView.id,
+            {
+              config: input.config as Record<string, unknown>,
+              metadata: mergedMetadata,
+            },
+            existingView.userId,
+            fact
+          );
+          const owedFact = await oweEvent(tx, {
+            id: fact.id,
+            at: fact.at,
+            agentUserId: fact.agentUserId ?? null,
+            sessionId: fact.sessionId ?? null,
+            subjectType: "view",
+            action: "update",
+            subjectId: existingView.id,
+            userId: ctx.userId,
+            workspaceId: existingView.workspaceId ?? null,
+            data: { id: existingView.id, name: existingView.name },
+            delivery: "full",
+          });
+          return { updated: row, owed: owedFact };
+        });
+        await echoes.flush();
+        await dispatchOwed(owed);
         return { viewId: updated.id, config: updated.config };
       }
 
@@ -2553,22 +2576,45 @@ export const profilesRouter = router({
       const viewWorkspaceId =
         profile.entityScope === "pod" ? null : ctx.workspaceId;
       const name = profile.displayName ?? input.profileSlug;
-      const created = await viewRepo.create(
-        {
-          name,
-          type: "bento",
-          workspaceId: viewWorkspaceId,
-          userId: ctx.userId,
-          scopeProfileIds: [profile.id],
-          config: input.config as Record<string, unknown>,
-          metadata: {
-            isProfileBento: true,
-            profileSlug: input.profileSlug,
-            userAuthored: true,
+      // The row and its `view.create` fact commit together; the echo is held
+      // to the commit and is the fact's one events row.
+      const echoes = holdEchoes(eventRepository);
+      const fact = viewFactReceipt(ctx, viewWorkspaceId);
+      const { created, owed } = await db.transaction(async (tx) => {
+        const row = await new ViewRepository(tx, echoes.repo).create(
+          {
+            name,
+            type: "bento",
+            workspaceId: viewWorkspaceId,
+            userId: ctx.userId,
+            scopeProfileIds: [profile.id],
+            config: input.config as Record<string, unknown>,
+            metadata: {
+              isProfileBento: true,
+              profileSlug: input.profileSlug,
+              userAuthored: true,
+            },
           },
-        },
-        ctx.userId
-      );
+          ctx.userId,
+          fact
+        );
+        const owedFact = await oweEvent(tx, {
+          id: fact.id,
+          at: fact.at,
+          agentUserId: fact.agentUserId ?? null,
+          sessionId: fact.sessionId ?? null,
+          subjectType: "view",
+          action: "create",
+          subjectId: row.id,
+          userId: ctx.userId,
+          workspaceId: viewWorkspaceId ?? null,
+          data: { id: row.id, type: "bento", name },
+          delivery: "full",
+        });
+        return { created: row, owed: owedFact };
+      });
+      await echoes.flush();
+      await dispatchOwed(owed);
       await promote(created.id);
       return { viewId: created.id, config: created.config };
     }),

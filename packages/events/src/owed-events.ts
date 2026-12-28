@@ -87,6 +87,7 @@
  */
 import {
   claimOwedEvent,
+  releaseOwedEvent,
   db,
   foldEventOutboxSignal,
   eventRepository,
@@ -106,11 +107,13 @@ import {
   owedEventLogged,
   pruneOwedEvents,
   registerMessageFactDoor,
+  registerNextItemFactDoor,
   registerProposalFactDoor,
   registerWaitFactDoor,
   settleOwedEvent,
   type EventOutboxRow,
   type MessageFactDoor,
+  type NextItemFactDoor,
   type OwedEventColumns,
   type OwedEventPayload,
   type ProposalFactDoor,
@@ -123,7 +126,7 @@ import {
   WAIT_EVENT_TYPES,
 } from "@synap-core/types/waits";
 import { randomUUID } from "node:crypto";
-import { OperationalEventTypes } from "./event-types.js";
+import { catalogEntryOf, isObservationFactType } from "./event-types.js";
 import { getReactors } from "./reactors.js";
 import { fanOutSideEffects, type SideEffectPayload } from "./side-effects.js";
 
@@ -191,11 +194,30 @@ export interface OwedFact {
   trust?: string | null;
   /** An observation's fact key (`OwedEventPayload.factKey`). */
   factKey?: string | null;
+  /** An observation the pod itself acts on (`OwedEventPayload.podActs`). */
+  podActs?: true;
   /**
    * The space the fan-out routes on when it is not the fact's own
    * (`OwedEventPayload.routeWorkspaceId`): never the read floor.
    */
   routeWorkspaceId?: string | null;
+  /**
+   * The subject is pod-wide and the space is only the lens it was written from
+   * (`SideEffectPayload.podWideSubject`): a shared role attached in a space.
+   */
+  podWideSubject?: boolean;
+  /**
+   * A REFRESH: the reactors hear it, the log gets no row, because a fact of its
+   * own owed beside it is the record (a role change also re-indexes its entity).
+   */
+  refresh?: boolean;
+  /**
+   * The door finishes more after its commit before anyone may hear the fact (a
+   * goal's birth): nothing else delivers it for this long, and the door's own
+   * `dispatchOwed` ends the hold. A door that dies lets it run out, and the
+   * sweeper delivers. Never on a signal, whose hold is its minute's.
+   */
+  holdMs?: number;
   /** See SHADOW above. Named by every caller: no default either way. */
   delivery: OwedEventPayload["delivery"];
 }
@@ -214,9 +236,11 @@ export interface OwedEvent {
    * end, delivered by the sweeper, never inline (`dispatchOwed` skips it).
    */
   held?: true;
+  /** Owed with `holdMs`: `dispatchOwed` ends the hold, then delivers. */
+  doorHeld?: true;
 }
 
-/** What a fact is owed on: the caller's transaction (or the pool, post-commit). */
+/** What a fact is owed on: the caller's transaction. */
 export type OweExecutor = Parameters<typeof insertEventOutbox>[0];
 
 /** The type a fact is emitted, logged and catalogued as. */
@@ -226,33 +250,9 @@ export function owedEventType(
   return fact.type ?? `${fact.subjectType}.${fact.action}.completed`;
 }
 
-const CATALOGUED: ReadonlySet<string> = new Set(
-  Object.values(OperationalEventTypes as Record<string, { type: string }>).map(
-    (e) => e.type
-  )
-);
-
-/**
- * The catalogued observation FAMILIES, as prefixes (`dev.`, `ci.`): every
- * entry whose source is the observation door and whose type ends `.*`.
- * Derived from the catalog, never listed.
- */
-const OBSERVATION_FAMILIES: readonly string[] = Object.values(
-  OperationalEventTypes as Record<string, { type: string; source: string }>
-)
-  .filter((e) => e.source.startsWith("observation:") && e.type.endsWith(".*"))
-  .map((e) => e.type.slice(0, -1));
-
-/** Is this type one fact of a catalogued observation family (`dev.pr_merged`)? */
-export function isObservationFactType(type: string): boolean {
-  return OBSERVATION_FAMILIES.some(
-    (prefix) => type.length > prefix.length && type.startsWith(prefix)
-  );
-}
-
 /** Is this type in the fact catalog? (An owe of one that is not is refused: P2b.) */
 function isCataloguedFactType(type: string): boolean {
-  return CATALOGUED.has(type) || isObservationFactType(type);
+  return catalogEntryOf(type) !== undefined || isObservationFactType(type);
 }
 
 /**
@@ -266,20 +266,11 @@ export function uncataloguedFactRefusal(type: string): string | null {
 }
 
 /** The delivery the catalog binds a type to, or null (a fan-out fact: full or shadow). */
-const CATALOG_DELIVERY: ReadonlyMap<string, "log" | "signal"> = new Map(
-  Object.values(
-    OperationalEventTypes as Record<
-      string,
-      { type: string; reach?: string; class?: string }
-    >
-  ).flatMap((e): Array<[string, "log" | "signal"]> =>
-    e.class === "projection-signal"
-      ? [[e.type, "signal" as const]]
-      : e.reach === "log"
-        ? [[e.type, "log" as const]]
-        : []
-  )
-);
+function boundDelivery(type: string): "log" | "signal" | null {
+  const entry = catalogEntryOf(type);
+  if (entry?.class === "projection-signal") return "signal";
+  return entry?.reach === "log" ? "log" : null;
+}
 
 /**
  * Why a fact may not be owed with this delivery, or null. The catalog
@@ -292,7 +283,7 @@ export function deliveryMismatch(
   delivery: OwedEventPayload["delivery"]
 ): string | null {
   if (!isCataloguedFactType(type)) return null;
-  const bound = CATALOG_DELIVERY.get(type) ?? null;
+  const bound = boundDelivery(type);
   if (bound === null) {
     return delivery === "full" || delivery === "shadow"
       ? null
@@ -333,6 +324,9 @@ export async function oweEvents(
       throw new Error(
         "oweEvent refused: a signal's key is its subject and minute, never the caller's"
       );
+    }
+    if (fact.delivery === "signal" && fact.holdMs) {
+      throw new Error("oweEvent refused: a signal is held by its minute only");
     }
     if (fact.delivery !== "signal" && fact.signalPart) {
       throw new Error("oweEvent refused: only a signal names a signalPart");
@@ -377,17 +371,23 @@ export async function oweEvents(
         ...(fact.waitRef ? { waitRef: fact.waitRef } : {}),
         ...(fact.trust ? { trust: fact.trust } : {}),
         ...(fact.factKey ? { factKey: fact.factKey } : {}),
+        ...(fact.podActs ? { podActs: true as const } : {}),
         ...(fact.routeWorkspaceId &&
         fact.routeWorkspaceId !== (fact.workspaceId ?? null)
           ? { routeWorkspaceId: fact.routeWorkspaceId }
           : {}),
-      },
+        ...(fact.podWideSubject ? { podWideSubject: true as const } : {}),
+        ...(fact.refresh ? { refresh: true as const } : {}),
+      } satisfies OwedEventPayload,
       userId: fact.userId,
       workspaceId: fact.workspaceId ?? null,
       cause: fact.cause ?? null,
       dedupeKey: signal?.dedupeKey ?? fact.dedupeKey ?? null,
       createdAt,
       ...(signal ? { subjectKey: signal.subjectKey } : {}),
+      ...(fact.holdMs
+        ? { claimedUntil: new Date(Date.now() + fact.holdMs) }
+        : {}),
     };
   });
   const stored = await insertEventOutbox(tx, rows);
@@ -416,36 +416,10 @@ export async function oweEvents(
       at: s.createdAt,
       type: row.type,
       duplicate: s.duplicate,
+      ...(row.claimedUntil && !s.duplicate ? { doorHeld: true as const } : {}),
     });
   }
   return out;
-}
-
-/**
- * Owe a fact whose write ALREADY COMMITTED, in its own transaction, then
- * deliver it. INTERIM DEBT, held to an exact ledger
- * (`owe-after-commit-ledger.test.ts`): only the goal writes of
- * `tracks-service.ts`, whose repository does not yet hand its transaction
- * out. The delivery is durable from here on, but a crash between the
- * write's commit and this owe still loses the fact. Every other door owes
- * in its write's transaction (`oweEvent`). Never throws: a failed owe is
- * logged and `null` comes back.
- */
-export async function oweAndDispatch(
-  fact: OwedFact
-): Promise<OwedEvent | null> {
-  let owed: OwedEvent;
-  try {
-    owed = await oweEvent(db, fact);
-  } catch (err) {
-    logger.error(
-      { err, type: owedEventType(fact), subjectId: fact.subjectId },
-      "a committed write's event could not be owed — it is lost"
-    );
-    return null;
-  }
-  await dispatchOwed(owed);
-  return owed;
 }
 
 /** What earlier attempts already did (the row's progress). */
@@ -487,6 +461,7 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
     owedDelivery: p.delivery,
     ...(row.cause ? { cause: row.cause } : {}),
     ...(p.origin ? { origin: p.origin } : {}),
+    ...(p.podWideSubject ? { podWideSubject: true } : {}),
     // An observation: only the reactors that opt in hear it, with what its
     // row recorded about its producer (never the ambient request).
     ...(isObservationFactType(row.type)
@@ -501,6 +476,7 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
             // has none, and a reader treats that as `keyed`.
             ...(p.trust ? { trust: p.trust } : {}),
             ...(p.factKey ? { factKey: p.factKey } : {}),
+            ...(p.podActs ? { podActs: true as const } : {}),
             occurredAt: row.createdAt.toISOString(),
           },
         }
@@ -598,8 +574,10 @@ export async function emitOwedEvent(
 ): Promise<OwedEmitResult> {
   const p = row.payload;
   let eventId = row.eventId;
-  // A projection signal: no `events` row, the fan-out only (plan E2).
-  if (p.delivery !== "signal" && !eventId) {
+  // A projection signal (plan E2) or a refresh: no `events` row, the fan-out
+  // only.
+  const logged = p.delivery !== "signal" && p.refresh !== true;
+  if (logged && !eventId) {
     try {
       // The door that logged the fact under the owed id and time (shadow:
       // the close and the answer), or an earlier attempt, already wrote the
@@ -620,7 +598,7 @@ export async function emitOwedEvent(
       };
     }
   }
-  if (p.delivery !== "signal" && !eventId) {
+  if (logged && !eventId) {
     try {
       // The shared repository: its hooks (realtime, SSE, sync) see the row.
       await eventRepository.append({
@@ -763,17 +741,25 @@ async function dispatchOne(id: string): Promise<DispatchOutcome> {
 export async function dispatchOwed(
   owed: string | OwedEvent | ReadonlyArray<string | OwedEvent>
 ): Promise<number> {
-  const ids = ([] as Array<string | OwedEvent>)
-    .concat(owed as string | OwedEvent | Array<string | OwedEvent>)
+  const all = ([] as Array<string | OwedEvent>).concat(
+    owed as string | OwedEvent | Array<string | OwedEvent>
+  );
+  const ids = all
     // A signal held to its minute's end is the sweeper's, never inline.
     .filter((o) => typeof o === "string" || o.held !== true)
     .map((o) => (typeof o === "string" ? o : o.id));
   if (ids.length === 0) return 0;
   let ordered: string[];
   try {
+    for (const o of all) {
+      if (typeof o !== "string" && o.doorHeld) await releaseOwedEvent(db, o.id);
+    }
     ordered = ids.length > 1 ? await orderOwedEvents(db, ids) : ids;
   } catch (err) {
-    logger.warn({ err }, "owed events not ordered — left for the sweeper");
+    logger.warn(
+      { err },
+      "owed events not released or ordered — left for the sweeper"
+    );
     return 0;
   }
   let delivered = 0;
@@ -929,6 +915,30 @@ export const PROPOSAL_FACT_DOOR: ProposalFactDoor = {
 };
 
 registerProposalFactDoor(PROPOSAL_FACT_DOOR);
+
+/**
+ * THE NEXT-ITEM FACT DOOR: `createNextOccurrence` (@synap/database) owes the
+ * `entity.create` of the item it makes here, in its insert's transaction, so
+ * rules hear of it. No dedupe key: one next item per item is the unique
+ * index's (0523), and a call that makes none owes none.
+ */
+export const NEXT_ITEM_FACT_DOOR: NextItemFactDoor = {
+  owe: (tx, f) =>
+    oweEvent(tx, {
+      id: f.echo.id,
+      at: f.echo.at,
+      subjectType: "entity",
+      subjectId: f.entityId,
+      action: "create",
+      userId: f.userId,
+      workspaceId: f.workspaceId,
+      data: { profileSlug: f.profileSlug, createdProperties: f.propertyKeys },
+      source: "system",
+      delivery: "full",
+    }),
+};
+
+registerNextItemFactDoor(NEXT_ITEM_FACT_DOOR);
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

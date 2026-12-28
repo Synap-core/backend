@@ -7,7 +7,7 @@
  * words (the instructions an agent wears), what it reads first, the tools it
  * prefers (a preference, never a grant) and how deep it thinks (a hint, never
  * a model). In the rail, its agents (a filled dot for the default, a ring for
- * "can also be", as on the grid) and one lock line: it never changes access;
+ * "can also be", as on the Personalities list) and one lock line: it never changes access;
  * an agent's role decides that (Permissions).
  *
  * Read: `personalities.get({ slug })` (the pod-wide one or the reader's own,

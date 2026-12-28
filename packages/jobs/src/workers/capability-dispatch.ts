@@ -60,6 +60,8 @@ export type CapabilityExecutorInput = {
     sessionId: string;
     agentUserId: string | null;
     authorAgentUserId?: string | null;
+    /** The automation is stamped to ask first: a write verb proposes even for its owner (`automationAsksFirst`). */
+    asksFirst?: boolean;
   } | null;
 };
 

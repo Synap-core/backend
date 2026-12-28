@@ -92,7 +92,6 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
   NotificationService: { create: async () => randomUUID() },
 }));
 vi.mock("@synap/events", () => ({
-  emitSideEffects: async () => undefined,
   registerReactor: () => {},
 }));
 

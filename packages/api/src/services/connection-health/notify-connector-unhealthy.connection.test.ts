@@ -19,17 +19,29 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: {
       ...actual.db,
-      update: () => ({
-        set: () => ({
-          where: () => ({ returning: async () => [{ id: "tool-1" }] }),
+      transaction: async (fn: (tx: object) => unknown) =>
+        fn({
+          update: () => ({
+            set: () => ({
+              where: () => ({ returning: async () => [{ id: "tool-1" }] }),
+            }),
+          }),
         }),
-      }),
     },
-    eventRepository: { ...actual.eventRepository, append: async () => {} },
     ensureExternalChannel: async () => ({ channelId: "ch-1", created: false }),
     insertChannelMessage: h.insertChannelMessage,
   };
 });
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  oweEvent: async () => ({
+    id: "fact-1",
+    at: new Date(),
+    type: "connector.auth_expire.completed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("../../notifications/NotificationService.js", () => ({
   NotificationService: { create: h.createNotification },
 }));

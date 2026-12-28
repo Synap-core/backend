@@ -66,20 +66,14 @@ const RAW_INSERT_WRITERS = [
 const REPOSITORY_WRITERS = [
   // THE writer's door path (relations.create).
   THE_WRITER,
-  // batchCreate (no governance, auto-creates slugs) + update + delete.
+  // update + delete.
   "packages/api/src/routers/relations.ts",
-  // Capture graph: own type validator, no kind warning, no reverse sync.
-  "packages/api/src/routers/capture.ts",
-  // Cell → entity edges.
-  "packages/api/src/routers/cell-instances.ts",
   // Template suggestedRelations at install / re-apply.
   "packages/api/src/routers/workspaces/definition-engine.ts",
   "packages/api/src/services/definition-seeds.ts",
   "packages/database/src/utils/create-workspace-from-definition.ts",
   // Connection sync landing (in its own transaction, notices held).
   "packages/api/src/services/event-sync/connection-sync.ts",
-  // The share door: the ONE writer of `visible_to` (and its delete).
-  "packages/api/src/services/sharing/share-service.ts",
 ].sort();
 
 function sourceFiles(dir: string, out: string[] = []): string[] {

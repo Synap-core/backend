@@ -119,10 +119,6 @@ vi.mock("../../notifications/NotificationService.js", async (orig) => {
     },
   };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("../focus-sessions/needs-you-raised.js", () => ({
   oweSessionNeedsYou: async () => null,
   dispatchNeedsYou: async () => undefined,

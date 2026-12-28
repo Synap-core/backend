@@ -13,8 +13,8 @@ import { MINUTE_MS, SECOND_MS } from "@synap-core/types/time";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
 
 /**
- * The shared half of the "only goes DOWN" ratchets (`old-emit-ratchet`,
- * `pglite-ddl-ratchet`): the ceiling is MAIN, read from git, never from a file
+ * The shared half of the "only goes DOWN" ratchets (`pglite-ddl-ratchet`,
+ * `call-site-ratchet`; `old-emit-ratchet` takes its disk walk only): the ceiling is MAIN, read from git, never from a file
  * the PR can edit.
  *
  * A ratchet supplies a `Matcher` (which paths it counts, which fixed strings

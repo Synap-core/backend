@@ -140,7 +140,6 @@ import {
   createOrGetChatTurnWithUserMessage,
   finishChatTurn,
   getChatTurnByRequest,
-  getChatTurnForUser,
 } from "../../services/chat-turns/chat-turn-store.js";
 import {
   activateChatTurn,
@@ -1247,32 +1246,6 @@ export const sendMessageProcedure = protectedProcedure
       },
       8 * 60 * 1000
     );
-    // The durable cancellation flag is polled as well as using the local
-    // controller. That makes a Stop request sent to another API replica
-    // reach the worker currently executing this turn.
-    const cancellationPoll = durableTurn
-      ? setInterval(() => {
-          void getChatTurnForUser({ turnId: durableTurn.id, userId })
-            .then((turn) => {
-              if (
-                turn?.cancelRequested &&
-                !turnAbortController?.signal.aborted
-              ) {
-                logger.info(
-                  { channelId, turnId: durableTurn?.id },
-                  "Observed durable chat cancellation"
-                );
-                turnAbortController?.abort();
-              }
-            })
-            .catch((error) => {
-              logger.warn(
-                { err: error, turnId: durableTurn?.id },
-                "Could not poll chat cancellation"
-              );
-            });
-        }, 500)
-      : undefined;
 
     let receivedStreamOutput = false;
     let turnCancelled = false;
@@ -1326,7 +1299,10 @@ export const sendMessageProcedure = protectedProcedure
       contextObjectType: channel.contextObjectType ?? undefined,
       contextObjectId: channel.contextObjectId ?? undefined,
       ...getPodCallback(),
-      channelKind,
+      // One person's own question in an app is neither their main conversation
+      // nor a group: saying "group" told the assistant that others take part
+      // and to keep its opinion to itself. Unsaid, it adds no tone of its own.
+      ...(isOwnAppThread ? {} : { channelKind }),
       focusSessionId: activeFocusSessionId,
       ...(agentTurnContext ? { turnContext: agentTurnContext } : {}),
       ...(input.onboardingSkill
@@ -1850,7 +1826,6 @@ export const sendMessageProcedure = protectedProcedure
       }
     } finally {
       clearTimeout(streamDeadlineTimer);
-      if (cancellationPoll) clearInterval(cancellationPoll);
       if (streamDeadlineExceeded && !terminalTurnFailure) {
         // Route the deadline through the SAME classifier as every other path
         // instead of a hand-written sentence. Our own timer firing IS the

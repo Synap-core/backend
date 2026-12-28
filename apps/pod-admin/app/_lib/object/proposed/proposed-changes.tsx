@@ -20,6 +20,9 @@
  *           declared it) or its fields, one line saying who asked, the bar;
  *           no request frame around them.
  *           "Show as it is now" goes back to the object.
+ *   itself  a page whose own editor draws the oldest change opens it by
+ *           itself (`opensItself`; a document, founder 27 Dec 2026): the
+ *           person's own toggle or close wins from then on.
  *   several one at a time, oldest first, never merged; a picker ("2 of 3")
  *           and the overlap said when two touch the same part.
  *   decided the panel closes, the object, the waiting list AND the request
@@ -129,6 +132,7 @@ export function useProposedChanges(
     onLanded,
     historyLine = false,
     enabled = true,
+    opensItself,
   }: {
     onLanded?: () => void;
     /** The page draws the object's history line: a decided request is its entry. */
@@ -139,6 +143,8 @@ export function useProposedChanges(
      * is drawn above it.
      */
     enabled?: boolean;
+    /** Whether the page opens on this waiting change without being asked. */
+    opensItself?: (change: PendingChange) => boolean;
   } = {}
 ): ProposedChanges {
   const list = trpc.proposals.list.useQuery(pendingChangesInput(targetId), {
@@ -148,7 +154,10 @@ export function useProposedChanges(
   const utils = trpc.useUtils();
   // `/proposal/<id>` sends a request about this object here with `?change=`.
   const named = useSearchParams()?.get("change") ?? null;
-  const [open, setOpen] = useState(named !== null);
+  // Null until the person (or the address) said: then the page's own rule.
+  const [asked, setOpen] = useState<boolean | null>(
+    named !== null ? true : null
+  );
   const [picked, setPicked] = useState<string | null>(named);
   const [looking, setLooking] = useState<string | null>(named);
   // Decided HERE, through the chip or the address alike: one result.
@@ -171,6 +180,7 @@ export function useProposedChanges(
       : { status: "loading" };
   const items = read.status === "ok" ? read.items : [];
   const shown = shownChange(items, picked);
+  const open = asked ?? (shown !== null && (opensItself?.(shown) ?? false));
   const opened = openedChange(looking, {
     status: read.status,
     ids: items.map((c) => c.id),
@@ -182,7 +192,7 @@ export function useProposedChanges(
     read,
     open: open && shown !== null,
     shown,
-    toggle: () => setOpen((o) => !o),
+    toggle: () => setOpen(!open),
     pick: (id) => {
       setPicked(id);
       setLooking(id);

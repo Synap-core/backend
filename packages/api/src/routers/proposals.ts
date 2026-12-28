@@ -162,6 +162,7 @@ import {
   suggestDocumentPatch,
 } from "../services/document-patch/apply-document-patch.js";
 import { loadEditableDocument } from "../utils/document-edit-access.js";
+import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
   buildProposalScopeConditions,
   proposalIdsFilterSchema,
@@ -3300,6 +3301,12 @@ export const proposalsRouter = router({
          * item pack never proposes an accepted item again.
          */
         reasonCode: z.enum(PROPOSAL_ITEM_REJECTION_REASONS).optional(),
+        /**
+         * The `revisionHistory.length` the person saw, as on `reject`. An
+         * item's ref is its place in the list, so after a revise the same ref
+         * may name another item. Omit ⇒ no version assertion.
+         */
+        expectedRevision: z.number().int().nonnegative().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -3319,6 +3326,7 @@ export const proposalsRouter = router({
           sessionId: true,
           projectId: true,
           proposalType: true,
+          revisionHistory: true,
         },
       });
       // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
@@ -3344,6 +3352,7 @@ export const proposalsRouter = router({
         action: "reject",
         roster: rosterReadFor(ctx),
       });
+      assertReviewedRevision(input.expectedRevision, proposal.revisionHistory);
       assertItemDoorWritable(proposal, input.itemRef);
       // `accepted` ("keep it as it is") is a cleanup pack's don't-nag memory;
       // on any other pack it would be a code nothing reads.
@@ -4275,26 +4284,37 @@ export const proposalsRouter = router({
             materialized: mergeStamp as MergeMaterializedStamp,
             // The winner's update and the loser's restore are owed in the
             // unmerge's own transaction (durable events W-d1).
-            alsoOwe: async (tx): Promise<OwedEvent[]> => [
-              await oweEvent(tx, {
-                subjectType: "entity",
-                action: "update",
-                subjectId: winnerId,
-                userId: ownerUserId,
-                workspaceId,
-                data: { reason: "entity.unmerge", loserId },
-                delivery: "full",
-              }),
-              await oweEvent(tx, {
-                subjectType: "entity",
-                action: "restore",
-                subjectId: loserId,
-                userId,
-                workspaceId,
-                data: { reason: "entity.unmerge", winnerId },
-                delivery: "full",
-              }),
-            ],
+            alsoOwe: async (tx): Promise<OwedEvent[]> => {
+              const [winner] = await tx
+                .select({ type: entities.type })
+                .from(entities)
+                .where(eq(entities.id, winnerId))
+                .limit(1);
+              return [
+                await oweEvent(tx, {
+                  subjectType: "entity",
+                  action: "update",
+                  subjectId: winnerId,
+                  userId: ownerUserId,
+                  workspaceId,
+                  data: {
+                    reason: "entity.unmerge",
+                    loserId,
+                    profileSlug: winner?.type ?? undefined,
+                  },
+                  delivery: "full",
+                }),
+                await oweEvent(tx, {
+                  subjectType: "entity",
+                  action: "restore",
+                  subjectId: loserId,
+                  userId,
+                  workspaceId,
+                  data: { reason: "entity.unmerge", winnerId },
+                  delivery: "full",
+                }),
+              ];
+            },
           });
           unmerged = { winnerId: result.winnerId, loserId: result.loserId };
           await dispatchOwed(
@@ -4942,6 +4962,13 @@ export const proposalsRouter = router({
         reason: z.string().optional(),
         /** Structured rejection taxonomy — Phase 1 reasoned-rejection loop. */
         reasonCode: z.enum(PROPOSAL_REJECTION_REASONS).optional(),
+        /**
+         * `proposalId → the revision the person saw`, as on `batchApprove`: a
+         * row revised since is refused alone. An id left out is not bound.
+         */
+        expectedRevisions: z
+          .record(z.string(), z.number().int().nonnegative())
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -4990,6 +5017,8 @@ export const proposalsRouter = router({
             projectId: true,
             // The agent reject rule reads it, as the single `reject` door.
             status: true,
+            // The revision a bound rejection is compared with.
+            revisionHistory: true,
           },
         });
         // Each item settles alone: a refusal (missing, foreign Library,
@@ -5021,6 +5050,11 @@ export const proposalsRouter = router({
             action: "reject",
             roster: rosterReadFor(ctx),
           });
+          // After the ladder, as the single `reject` door.
+          assertReviewedRevision(
+            input.expectedRevisions?.[proposalId],
+            target.revisionHistory
+          );
         } catch (error) {
           refusals.push(error);
           results.push(rejectItemFailure(proposalId, error));
@@ -5205,6 +5239,14 @@ export const proposalsRouter = router({
 
       const workspaceId = (input.data.workspaceId as string) || null;
       const targetId = input.targetId || randomUUID();
+      // Filing is a write ask: the filer writes in the space it names, and a
+      // change to a document needs their edit floor on that document.
+      if (workspaceId) {
+        await assertWorkspaceWrite(db, userId, { workspaceId });
+      }
+      if (input.targetType === "document" && input.changeType !== "create") {
+        await loadEditableDocument(userId, targetId);
+      }
       const { proposal } = await createEventBackedProposal({
         userId,
         workspaceId,

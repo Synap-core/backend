@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  APPROVAL_GROUP_MIN,
   AUTHORED_PREFIX,
   HOST_SEED_PREFIX,
   MACHINE_PREFIX,
@@ -9,12 +10,14 @@ import {
   approvalAgentKey,
   approvalMatches,
   approvalOrigin,
+  approvalRowCount,
   approvalSpaceKey,
   approvalTakeBack,
   approvalTitle,
   approvalToolKey,
   approvalToolName,
   filterValues,
+  groupApprovals,
   toolNamesOf,
   type ApprovalRowLike,
 } from "./approvals-model";
@@ -348,5 +351,61 @@ describe("a document-edits exception (Add exception's action rule)", () => {
       { toolName: () => null }
     );
     expect(title).toBe("Update Document");
+  });
+});
+
+describe("groupApprovals: rows saying the same who · where · from fold into one", () => {
+  // One agent's posture, written for every action: the 264 rows dogfooded.
+  const posture = (i: number) =>
+    row({
+      id: `p${i}`,
+      scopeKind: "pod",
+      workspaceId: null,
+      targetPattern: `action-${i}`,
+      createdBy: "system:settings-mirror:person-1",
+    });
+  const kinds = (items: ReturnType<typeof groupApprovals>) =>
+    items.map((i) => (i.kind === "row" ? i.row.id : i.rows.map((r) => r.id)));
+
+  it("folds four or more, in place of the first, and keeps every row", () => {
+    const rows = [
+      row({ id: "a" }),
+      posture(1),
+      row({ id: "b", verdict: "deny" }),
+      posture(2),
+      posture(3),
+      posture(4),
+    ];
+    const items = groupApprovals(rows, HREFS);
+    expect(kinds(items)).toEqual(["a", ["p1", "p2", "p3", "p4"], "b"]);
+    expect(approvalRowCount(items)).toBe(rows.length);
+  });
+
+  it("leaves fewer than four as rows", () => {
+    const rows = Array.from({ length: APPROVAL_GROUP_MIN - 1 }, (_, i) =>
+      posture(i)
+    );
+    expect(kinds(groupApprovals(rows, HREFS))).toEqual(["p0", "p1", "p2"]);
+  });
+
+  it("never folds rows whose line differs: another agent, place, verdict or origin", () => {
+    const four = (over: Partial<ApprovalRowLike>, tag: string) =>
+      Array.from({ length: 4 }, (_, i) => ({
+        ...posture(i),
+        id: `${tag}${i}`,
+        ...over,
+      }));
+    const rows = [
+      ...four({}, "p"),
+      ...four({ agentUserId: "ag-2" }, "agent"),
+      ...four({ scopeKind: "workspace", workspaceId: "ws-1" }, "space"),
+      ...four({ verdict: "deny" }, "deny"),
+      ...four({ createdBy: "user:person-1" }, "person"),
+    ];
+    const items = groupApprovals(rows, HREFS);
+    expect(items).toHaveLength(5);
+    expect(items.every((i) => i.kind === "group" && i.rows.length === 4)).toBe(
+      true
+    );
   });
 });

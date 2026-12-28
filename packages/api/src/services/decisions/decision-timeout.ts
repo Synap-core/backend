@@ -26,8 +26,8 @@
  * one with no Wait), and claims the decision's Wait before it settles, so the
  * two never act twice on one due date.
  *
- * WHO SET THE DEFAULT is the pod's fact, never the caller's: the decision-ask
- * reactor stamps `systemData.defaultOptionBy` ({@link stampDefaultOptionAuthor})
+ * WHO SET THE DEFAULT is the pod's fact, never the caller's: the rule about a
+ * decision's writes stamps `systemData.defaultOptionBy` ({@link stampDefaultOptionAuthor})
  * from the write's own `events` row (`agent_user_id` / `is_agent`). No entity
  * door writes `systemData`. A missing or unreadable stamp, or one for another
  * value, reads as NOT the person's: it reminds, never decides (fail closed).
@@ -119,6 +119,7 @@ export interface DefaultOptionAuthor {
   option: string;
   kind: "person" | "agent" | "unknown";
   userId: string | null;
+  /** When the write that set it happened (its event's time). */
   at: string;
 }
 
@@ -230,62 +231,70 @@ export function authorKindOfEvent(
 
 /**
  * Stamp who set a decision's `defaultOption`, from the write's own `events`
- * row (`eventId`, the emit's audit record). Called by the decision-ask
- * reactor on a create, or an update that changed `defaultOption`. A cleared
- * default drops the stamp. Either way the "already reminded" mark goes: a
- * new default is looked at again on the next tick. Never throws.
+ * row (`eventId`). Called by the rule about a decision's writes, on a create or
+ * an update that changed `defaultOption`. A cleared default drops the stamp.
+ * Either way the "already reminded" mark goes: a new default is looked at again
+ * on the next tick.
+ *
+ * A write already stamped, or older than the one stamped, changes nothing: the
+ * rule's jobs may run twice or out of order, and the person must never be made
+ * the author of a default an agent set after them. A failure throws: the job
+ * retries it.
  */
 export async function stampDefaultOptionAuthor(
   decisionId: string,
   eventId: string | null | undefined
 ): Promise<void> {
-  try {
-    const [row] = await db
-      .select({ type: entities.type, properties: entities.properties })
-      .from(entities)
-      .where(eq(entities.id, decisionId))
-      .limit(1);
-    if (!row || row.type !== DECISION_PROFILE_SLUG) return;
-    const value = (row.properties as Record<string, unknown> | null)
-      ?.defaultOption;
-    if (typeof value !== "string" || !value.trim()) {
-      await db
-        .update(entities)
-        .set({
-          systemData: drizzleSql`${entities.systemData} - ${DEFAULT_OPTION_BY_KEY}::text - ${OVERDUE_NOTIFIED_KEY}::text`,
-        })
-        .where(eq(entities.id, decisionId));
-      return;
-    }
-    const [event] = eventId
-      ? await db
-          .select({
-            agentUserId: events.agentUserId,
-            isAgent: events.isAgent,
-            userId: events.userId,
-          })
-          .from(events)
-          .where(eq(events.id, eventId))
-          .limit(1)
-      : [];
-    const stamp: DefaultOptionAuthor = {
-      option: value,
-      kind: authorKindOfEvent(event),
-      userId: event?.agentUserId ?? event?.userId ?? null,
-      at: new Date().toISOString(),
-    };
+  const [row] = await db
+    .select({
+      type: entities.type,
+      properties: entities.properties,
+      systemData: entities.systemData,
+    })
+    .from(entities)
+    .where(eq(entities.id, decisionId))
+    .limit(1);
+  if (!row || row.type !== DECISION_PROFILE_SLUG) return;
+  const value = (row.properties as Record<string, unknown> | null)
+    ?.defaultOption;
+  if (typeof value !== "string" || !value.trim()) {
     await db
       .update(entities)
       .set({
-        systemData: drizzleSql`(coalesce(${entities.systemData}, '{}'::jsonb) - ${OVERDUE_NOTIFIED_KEY}::text) || jsonb_build_object(${DEFAULT_OPTION_BY_KEY}::text, ${JSON.stringify(stamp)}::jsonb)`,
+        systemData: drizzleSql`${entities.systemData} - ${DEFAULT_OPTION_BY_KEY}::text - ${OVERDUE_NOTIFIED_KEY}::text`,
       })
       .where(eq(entities.id, decisionId));
-  } catch (err) {
-    logger.error(
-      { err, decisionId },
-      "stamping who set a decision's default failed — its timeout only reminds"
-    );
+    return;
   }
+  const [event] = eventId
+    ? await db
+        .select({
+          agentUserId: events.agentUserId,
+          isAgent: events.isAgent,
+          userId: events.userId,
+          timestamp: events.timestamp,
+        })
+        .from(events)
+        .where(eq(events.id, eventId))
+        .limit(1)
+    : [];
+  const at = new Date(event?.timestamp ?? Date.now()).toISOString();
+  const stamped = (row.systemData as Record<string, unknown> | null)?.[
+    DEFAULT_OPTION_BY_KEY
+  ] as Partial<DefaultOptionAuthor> | undefined;
+  if (event && stamped?.at && stamped.at >= at) return;
+  const stamp: DefaultOptionAuthor = {
+    option: value,
+    kind: authorKindOfEvent(event),
+    userId: event?.agentUserId ?? event?.userId ?? null,
+    at,
+  };
+  await db
+    .update(entities)
+    .set({
+      systemData: drizzleSql`(coalesce(${entities.systemData}, '{}'::jsonb) - ${OVERDUE_NOTIFIED_KEY}::text) || jsonb_build_object(${DEFAULT_OPTION_BY_KEY}::text, ${JSON.stringify(stamp)}::jsonb)`,
+    })
+    .where(eq(entities.id, decisionId));
 }
 
 /**

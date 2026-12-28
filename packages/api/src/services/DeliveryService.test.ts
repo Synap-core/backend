@@ -74,11 +74,6 @@ vi.mock("../notifications/NotificationService.js", () => ({
   },
 }));
 
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: vi.fn(),
-}));
-
 vi.mock("../utils/personal-channel.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils/personal-channel.js")>()),
   ensureAgentThread: vi.fn(),
@@ -89,7 +84,6 @@ vi.mock("../utils/personal-channel.js", async (importOriginal) => ({
 
 import { db } from "@synap/database";
 import { NotificationService } from "../notifications/NotificationService.js";
-import { emitSideEffects } from "@synap/events";
 import { ensureAgentThread } from "../utils/personal-channel.js";
 import {
   DeliveryService,
@@ -138,7 +132,6 @@ describe("DeliveryService", () => {
   const mockDbInsert = db.insert as any;
   const mockDbQuery = db.query as any;
   const mockNotificationCreate = NotificationService.create as any;
-  const mockEmitSideEffectsFn = emitSideEffects as any;
   const mockEnsureAgentThreadFn = ensureAgentThread as any;
 
   beforeEach(() => {
@@ -160,7 +153,6 @@ describe("DeliveryService", () => {
     });
 
     mockNotificationCreate.mockResolvedValue("notification-123");
-    mockEmitSideEffectsFn.mockResolvedValue(undefined);
     mockEnsureAgentThreadFn.mockResolvedValue({
       id: "agent-thread-456",
       userId: "user-123",
@@ -220,26 +212,6 @@ describe("DeliveryService", () => {
       await DeliveryService.deliver(request);
 
       expect(mockDbInsert).toHaveBeenCalled();
-    });
-
-    // NOTE: side-effect emission ("message.created") was moved OUT of
-    // DeliveryService into its callers (to break a circular dependency —
-    // see the comments in DeliveryService.ts deliverToFeedInternal /
-    // deliverToChatInternal). The former "should emit side effects" tests
-    // were removed here; caller-side emission is no longer this unit's
-    // responsibility and would need coverage at the call sites instead.
-
-    it("should still succeed even if side effects fail", async () => {
-      mockEmitSideEffectsFn.mockRejectedValue(new Error("Side effect failed"));
-
-      const request = createBaseRequest({
-        surfaces: [{ type: "feed", feedChannelId: "feed-123" }],
-      });
-
-      const result = await DeliveryService.deliver(request);
-
-      expect(result.success).toBe(true);
-      expect(result.deliveries[0].success).toBe(true);
     });
   });
 

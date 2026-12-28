@@ -572,8 +572,8 @@ export class IndexingService {
    * `deletedAt IS NULL` is the ACCESS-REVOCATION GATE — detach soft-deletes the
    * facet (never hard-deletes), so without this filter a revoked role would keep
    * granting the lens forever. Facet attach/detach both re-index the parent entity
-   * (via `emitFacetSideEffects`), so a detach re-runs this pass and the field
-   * drops the workspace. Pod-wide (NULL-workspace) facets grant NO workspace lens
+   * (the `entity.update` refresh sent with it, api `entities/helpers.ts`), so a
+   * detach re-runs this pass and the field drops the workspace. Pod-wide (NULL-workspace) facets grant NO workspace lens
    * — they are skipped — matching `facetLensedEntityIdsSubquery` (a NULL facet
    * workspace never joins `workspace_members`).
    */

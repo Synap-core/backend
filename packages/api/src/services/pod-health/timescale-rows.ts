@@ -34,3 +34,17 @@ export function timescaleJobsFromRows(
     ];
   });
 }
+
+/**
+ * The event log read's row → its size. A row that cannot be read as numbers
+ * is unreadable (null); an estimate of -1 (a table never analysed, PG 14+)
+ * is no rows yet, its bytes still count. Pure.
+ */
+export function eventLogFromRow(
+  row: Record<string, unknown> | undefined
+): { rows: number; bytes: number } | null {
+  const rows = num(row?.rows);
+  const bytes = num(row?.bytes);
+  if (rows === null || bytes === null || bytes < 0) return null;
+  return { rows: Math.max(0, rows), bytes };
+}

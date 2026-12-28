@@ -72,7 +72,6 @@ import {
   AppGrantClaimError,
   parseAppGrantClaim,
 } from "../../../services/app-grant-claim.js";
-import { resolveSynapAiCeiling } from "../../../services/synap-ai-ceiling.js";
 import { intersectKeyGrants } from "../../../services/grant-intersection.js";
 import {
   isPersonDeviceToken,
@@ -92,11 +91,7 @@ import {
   OUTSIDE_USER_UNAVAILABLE,
   shortenKeyId,
 } from "../../../utils/auth-error.js";
-import {
-  GUEST_REFUSED_BODY,
-  isGuestPrincipal,
-} from "../../../access/guest-containment.js";
-import { reportNoPodAccess } from "../../../access/pod-access.js";
+import { GUEST_REFUSED_BODY } from "../../../access/guest-containment.js";
 import { reportRunnerState } from "../../../services/focus-sessions/session-runners.js";
 import {
   readRequestRunFence,
@@ -110,6 +105,7 @@ import {
 import type { HubVariables } from "../rest/_shared.js";
 import { hubAuthSkipped, hubRelativePath } from "./auth-skip.js";
 import { keyFenceRefusal } from "./fence-refusal.js";
+import { guestOrReported, turnRights } from "./turn-rights.js";
 
 const logger = createLogger({ module: "hub-protocol-auth" });
 
@@ -136,11 +132,9 @@ async function refuseGuestPrincipal(
 ): Promise<Response | null> {
   const userId = c.get("userId") as string | undefined;
   if (!userId) return null;
-  if (await isGuestPrincipal(userId, c.req.raw)) {
-    return c.json(GUEST_REFUSED_BODY, 403);
-  }
-  await reportNoPodAccess(userId, c.req.raw, "hub");
-  return null;
+  return (await guestOrReported(userId, c.req.raw))
+    ? c.json(GUEST_REFUSED_BODY, 403)
+    : null;
 }
 
 /** The bearer token of an `Authorization` header — the ONE parser. */
@@ -246,17 +240,9 @@ async function authenticateIsDelegation(
       message: "The delegated operator header does not match the delegation.",
     });
   }
-  const operator = await db.query.users.findFirst({
-    where: eq(users.id, delegation.operatorUserId),
-    columns: { id: true },
-  });
-  if (!operator) {
-    return authErrorResponse(c, "key_revoked", {
-      message: "This delegation's operator is not a user of this pod.",
-    });
-  }
 
-  // One bucket per AI service, as the single is_internal key had.
+  // One bucket per AI service, as the single is_internal key had. Counted on
+  // every request, before the database is asked anything.
   if (
     !apiKeyService.checkRateLimit(
       `is-delegation:${delegation.audience}`,
@@ -271,8 +257,6 @@ async function authenticateIsDelegation(
   c.set("scopes", delegation.scopes);
   c.set("keyType", "is_internal");
   c.set("keyWorkspaceId", null);
-  const refused = await refuseGuestPrincipal(c);
-  if (refused) return refused;
   // A turn of the AI service is never the person at their controls: it
   // purges nothing, whatever its grant (finding c26c9a96).
   if (
@@ -286,6 +270,21 @@ async function authenticateIsDelegation(
       403
     );
   }
+  // What the database says of this turn's person and Synap AI: reads of the
+  // same turn that arrive together share one check, a write does its own
+  // (`turn-rights.ts`). Everything above and below runs on every request.
+  const rights = await turnRights(
+    token,
+    delegation,
+    c.req.method,
+    hubRelativePath(c.req.path)
+  );
+  if (rights.status === "unknown-operator") {
+    return authErrorResponse(c, "key_revoked", {
+      message: "This delegation's operator is not a user of this pod.",
+    });
+  }
+  if (rights.status === "guest") return c.json(GUEST_REFUSED_BODY, 403);
   // The turn's grant. FAIL CLOSED: a claim that does not parse is refused, never widened to `*`; a paused Synap AI is
   // refused; a ceiling that cannot be read throws (a failed read is not "none").
   //  1. A turn that names the person's Synap AI (`act.sub`, `resolveSynapAiCeiling` applies) reads under the ceiling
@@ -343,12 +342,7 @@ async function authenticateIsDelegation(
         "Synap AI has no access yet, so an app cannot chat through it: the person chooses what Synap AI may read (there is nothing for an agent to ask for).",
     });
   };
-  const ceiling = delegation.agentUserId
-    ? await resolveSynapAiCeiling(
-        delegation.operatorUserId,
-        delegation.agentUserId
-      )
-    : ({ status: "not-applicable" } as const);
+  const { ceiling } = rights;
   let grant: KeyGrant;
   let bounded: boolean;
   if (ceiling.status === "not-applicable") {

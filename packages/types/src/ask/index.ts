@@ -717,8 +717,9 @@ export function askHandBack<R extends AskLookedAtRef>(
  * proposal it is. Only a proposal is pointed at: this field creates nothing,
  * and approving stays on the proposal's own page.
  *
- * Strict, so a misnamed key is refused, never dropped. The pod does not check
- * that the reader can open the proposal: its page applies its own access.
+ * Strict, so a misnamed key is refused, never dropped. The pod keeps
+ * `proposalId` only for a pending proposal the same author filed on the same
+ * session (`vetAskNextTimeProposals`); otherwise it drops that id and says so.
  */
 export const AskNextTimeSchema = z
   .object({

@@ -224,12 +224,15 @@ export function GoalMoving({
   sessions,
   onOpen,
   nothingWaits,
+  empty = "none",
   aside = false,
 }: {
   sessions: GoalSessions;
   onOpen: (sessionId: string) => void;
   /** Say "Nothing waits on you" (REASSURE) when the goal moves and no ask is open. */
   nothingWaits: boolean;
+  /** Why there is nothing here to list, when the goal's state says more than "none filed". */
+  empty?: "none" | "paused" | "waits" | "pausedWaits";
   /** A start form is open: the filter waits, unless it is filtering. */
   aside?: boolean;
 }) {
@@ -263,7 +266,17 @@ export function GoalMoving({
             </p>
           )}
           {sessions.work.movingRows.length === 0 ? (
-            <ResourceRowEmpty message={t("goal.work.empty")} />
+            <ResourceRowEmpty
+              message={t(
+                empty === "none"
+                  ? "goal.work.empty"
+                  : empty === "paused"
+                    ? "goal.work.emptyPaused"
+                    : empty === "waits"
+                      ? "goal.work.emptyWaits"
+                      : "goal.work.emptyPausedWaits"
+              )}
+            />
           ) : (
             <MovingRows
               sessions={sessions}

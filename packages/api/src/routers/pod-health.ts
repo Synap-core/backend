@@ -8,6 +8,10 @@
  *                    validated (1-100, warn below critical), merged into
  *                    `pod_settings.settings.resourceAlerts`.
  *   storage        — what fills each disk, by category (`readStorageUsage`).
+ *   delivery       — whether what happened is being handled on time: what
+ *                    waits, retries and was given up on, per delivery lane
+ *                    (`services/pod-health/delivery.ts`).
+ *   retryDelivery  — put back what delivery gave up on, so it is tried again.
  *   forecasts      — what the pod forecasts (each disk's used space, growth
  *                    a day, days until full and the history fitted): the
  *                    SAME evaluation `get` reads (`podForecasts`); the frame
@@ -65,6 +69,10 @@ import {
 } from "../services/pod-health/index.js";
 import { podForecasts } from "../services/pod-health/forecast.js";
 import { readStorageUsage } from "../services/pod-health/storage-usage.js";
+import {
+  readDeliveryHealth,
+  retryGivenUpDeliveries,
+} from "../services/pod-health/delivery.js";
 import { readPodHealthAnalysis } from "../services/pod-health/analysis.js";
 import {
   readHoldResumeEvaluationState,
@@ -120,6 +128,15 @@ export const podHealthRouter = router({
   // What fills each disk, by category (Storage page): every figure from the
   // place that already knows it, never a directory walk; null = not measured.
   storage: podAdminProcedure.query(() => readStorageUsage()),
+
+  delivery: podAdminProcedure.query(() => readDeliveryHealth()),
+
+  retryDelivery: podAdminProcedure.mutation(async ({ ctx }) => {
+    const userId = requireUserId(ctx.userId);
+    const result = await retryGivenUpDeliveries();
+    logger.info({ userId, ...result }, "Given-up deliveries put back");
+    return result;
+  }),
 
   setThresholds: podAdminProcedure
     .input(

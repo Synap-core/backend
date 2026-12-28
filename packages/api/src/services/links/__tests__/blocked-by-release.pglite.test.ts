@@ -63,9 +63,9 @@ vi.mock("@synap/events", async (importOriginal) => ({
   // The owed delivery: not run (its suite: events owed-events.test.ts).
   dispatchOwed: async () => 0,
 }));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
+vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: async () => null,
+  auditLog: async () => null,
 }));
 
 import {

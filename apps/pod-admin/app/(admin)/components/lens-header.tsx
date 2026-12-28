@@ -121,6 +121,7 @@ function PodMark() {
 }
 
 function PlaceLens({ lens }: { lens: Lens }) {
+  const t = useT(LENS_CATALOGS);
   const projectRead = trpc.projects.get.useQuery(
     { id: lens.projectId ?? "" },
     { ...STALE, enabled: lens.projectId !== null }
@@ -157,6 +158,14 @@ function PlaceLens({ lens }: { lens: Lens }) {
   const loading =
     (lens.projectId !== null && projectRead.isLoading) ||
     (lens.spaceId !== null && spaceRead.isLoading);
+  // A read that failed says so and offers another go, never a bare "Synap /".
+  const failed =
+    (lens.projectId !== null && projectRead.isError) ||
+    (lens.spaceId !== null && spaceRead.isError);
+  const retry = () => {
+    if (projectRead.isError) void projectRead.refetch();
+    if (spaceRead.isError) void spaceRead.refetch();
+  };
 
   return (
     <div className="relative flex min-w-0 items-center gap-1.5 self-stretch">
@@ -179,6 +188,16 @@ function PlaceLens({ lens }: { lens: Lens }) {
             aria-hidden
             className="h-4 w-24 animate-pulse rounded bg-foreground/[0.08]"
           />
+        )}
+        {failed && !loading && !project && !space && (
+          <button
+            type="button"
+            onClick={retry}
+            data-testid="lens-retry"
+            className="inline-flex h-7 items-center rounded-md px-2 type-meta text-foreground/75 underline decoration-foreground/30 underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            {t("lens.failed")}
+          </button>
         )}
         {lens.projectId && project && (
           <PlaceDoor

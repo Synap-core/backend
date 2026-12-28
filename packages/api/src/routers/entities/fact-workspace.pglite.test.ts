@@ -70,7 +70,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    emitSideEffects: async () => undefined,
     getBoss: () => ({ send: async () => null }),
     // Delivered after commit on a pod; here the row stays owed to be read.
     dispatchOwed: async () => 0,

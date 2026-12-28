@@ -5,8 +5,7 @@
  * the person whose thing moved.
  *
  * WHY `events`, written raw: it is the pod's history spine, and the history
- * rows the slot doors write (`focus_session.slot_asked`, `…slot_attested`, the
- * api `logEvent`) take the same path: an append with no fan-out. A reaction's
+ * rows the slot doors write (`focus_session.slot_asked`, `…slot_attested`) take the same path: an append with no fan-out. A reaction's
  * outcome is history, not a change: it must not reach webhooks, rules or Hub
  * SSE (a new external event type), and the moves it applied already carry
  * their own transition with a `cause`. `automation_runs` (the matcher's log)
@@ -20,7 +19,9 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import { DAY_MS } from "@synap-core/types/time";
 import type * as schema from "../../schema/index.js";
+import { readEvents } from "../../events/read-events.js";
 import { events } from "../../schema/events.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -99,6 +100,131 @@ export async function recordReactionOutcomes(
       workspaceId: e.workspaceId ?? null,
     }))
   );
+}
+
+/** Longer than one job's tries last. */
+const TRIES_WINDOW_MS = DAY_MS;
+
+/**
+ * What a RETRY of `sourceTransitionId`'s job still has to log: `entries` minus
+ * the skips an earlier try logged (same rule, target and code), or a refusal
+ * would show once per try because another rule keeps failing; and minus a skip
+ * of what this rule already did to that target. A `failed` row
+ * stays one per try: it counts the attempts.
+ */
+export async function withoutLoggedSkips(
+  db: Pick<Db, "select">,
+  sourceTransitionId: string,
+  entries: readonly ReactionLogEntry[]
+): Promise<ReactionLogEntry[]> {
+  const said = (e: ReactionLogEntry) =>
+    e.outcome === "skipped" && e.code !== "failed";
+  const ids = [...new Set(entries.filter(said).map((e) => e.reactionId))];
+  if (ids.length === 0) return [...entries];
+  const since = new Date(Date.now() - TRIES_WINDOW_MS);
+  const rows = await readEvents(
+    { since, types: REACTION_OUTCOMES.map(reactionLogEventType) },
+    (ev) =>
+      db
+        .select({ data: ev.c.data })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.subjectType, REACTION_LOG_SUBJECT_TYPE),
+            inArray(ev.c.subjectId, ids),
+            sql`${ev.c.data}->>'sourceTransitionId' = ${sourceTransitionId}`
+          )
+        )
+  );
+  const keyOf = (e: {
+    reactionId?: unknown;
+    target?: unknown;
+    code?: unknown;
+  }) => JSON.stringify([e.reactionId, e.target ?? null, e.code]);
+  const logged = new Set(rows.map((r) => keyOf(r.data ?? {})));
+  return entries.filter(
+    (e) =>
+      !said(e) ||
+      ![e.code, "applied", "proposed"].some((code) =>
+        logged.has(keyOf({ ...e, code }))
+      )
+  );
+}
+
+/** What a job sent again long after its fact still has to run. */
+export interface ReactionsLeft {
+  /** Does this rule run at all? */
+  rule(reactionId: string): boolean;
+  /** Is this write of a rule that runs still to be done? */
+  write(reactionId: string, target: string): boolean;
+}
+
+/** The codes that end a rule's act on a target, whoever moved it. */
+const ENDED_CODES: ReadonlySet<unknown> = new Set([
+  "applied",
+  "proposed",
+  "moved_meanwhile",
+]);
+
+/**
+ * What the last failed try of `sourceTransitionId`'s job left to do, read off
+ * the log (`since`: when the fact happened). One try appends its rows in one
+ * INSERT, so its `failed` rows share the newest time: those writes, and every
+ * write not yet done of a rule whose plan failed (a row with no target).
+ * No `failed` row at all (each try died before its append): everything the
+ * log does not show as ended.
+ */
+export async function reactionsLeftBy(
+  db: Pick<Db, "select">,
+  sourceTransitionId: string,
+  since: Date
+): Promise<ReactionsLeft> {
+  const rows = await readEvents(
+    { since, types: REACTION_OUTCOMES.map(reactionLogEventType) },
+    (ev) =>
+      db
+        .select({ data: ev.c.data, at: ev.c.timestamp })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.subjectType, REACTION_LOG_SUBJECT_TYPE),
+            sql`${ev.c.data}->>'sourceTransitionId' = ${sourceTransitionId}`
+          )
+        )
+  );
+  const keyOf = (reactionId: unknown, target: unknown) =>
+    JSON.stringify([reactionId, target ?? null]);
+  const outcomes = rows.map(({ data, at }) => {
+    const d = (data ?? {}) as Record<string, unknown>;
+    return {
+      reactionId: d.reactionId,
+      code: d.code,
+      key: keyOf(d.reactionId, d.target),
+      at: new Date(at).getTime(),
+    };
+  });
+  const ended = new Set(
+    outcomes.filter((o) => ENDED_CODES.has(o.code)).map((o) => o.key)
+  );
+  const failures = outcomes.filter((o) => o.code === "failed");
+  if (failures.length === 0) {
+    return {
+      rule: () => true,
+      write: (id, target) => !ended.has(keyOf(id, target)),
+    };
+  }
+  const lastTry = Math.max(...failures.map((o) => o.at));
+  const left = failures.filter((o) => o.at === lastTry);
+  const rules = new Set(left.map((o) => o.reactionId));
+  const writes = new Set(left.map((o) => o.key));
+  return {
+    rule: (id) => rules.has(id),
+    write: (id, target) =>
+      writes.has(keyOf(id, target)) ||
+      (writes.has(keyOf(id, null)) && !ended.has(keyOf(id, target))),
+  };
 }
 
 /** One logged outcome, as a reader sees it (newest first). */

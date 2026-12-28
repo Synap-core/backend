@@ -82,11 +82,7 @@ vi.mock("./index.js", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
   getBoss: () => ({ send: async () => null }),
-}));
-vi.mock("../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async () => ({ id: "evt" }),
 }));
 vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

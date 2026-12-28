@@ -12,8 +12,8 @@
  *    (channels wave); a received one, or one in an unbound channel, does not;
  *  - the operator rebuild is the one writer that lowers and clears.
  *
- * NOT COVERED: the reactor wiring and the jobs worker that call this
- * (`packages/events` side-effects test, `packages/jobs` worker test).
+ * NOT COVERED: the built-in rules that call this (`note_interaction`, api
+ * `converted-notice-reactors.pglite.test.ts`) and the daily sweep's clock.
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { PGlite } from "@electric-sql/pglite";

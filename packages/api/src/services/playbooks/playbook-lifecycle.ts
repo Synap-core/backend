@@ -48,6 +48,7 @@
  * (team/platform/playbooks-capability-substrate.mdx).
  */
 
+import { TRPCError } from "@trpc/server";
 import { START_STANDING_META_KEY } from "../focus-sessions/session-metadata.js";
 import { dispatchOwed, type OweExecutor, type OwedEvent } from "@synap/events";
 import {
@@ -101,7 +102,7 @@ import {
 import {
   paramOwedSlots,
   PARAM_SLOT_CIRCUMSTANCE,
-  unfilledPlaceholders,
+  resolveGoalOverride,
 } from "../focus-sessions/param-slots.js";
 import { fileAskList } from "../focus-sessions/file-ask-list.js";
 import { createLogger } from "@synap-core/core";
@@ -568,7 +569,8 @@ export interface InstantiateInput {
  * version behind.
  *
  * Throws (never returns null) — a scheduled node naming a playbook that is gone
- * or invisible is a config error the run must fail on, not silently skip.
+ * or invisible is a config error the run must fail on, not silently skip. The
+ * error carries a refusal code (`refusalCodeInCause`): trying again cannot help.
  *
  * A RETIRED playbook (archived or paused) is refused here too, at the one run
  * door every scheduled, automated and manual run shares: an archive that missed
@@ -602,15 +604,17 @@ export async function resolveRunnablePlaybook(input: {
     })) as Playbook | undefined;
   }
   if (!playbook) {
-    throw new Error(
-      `Playbook not found (${
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Playbook not found (${
         input.playbookId ?? input.playbookName ?? "no id/name given"
-      })`
-    );
+      })`,
+    });
   }
 
   const refusal = await playbookRunRefusal(playbook, input.workspaceId, db);
-  if (refusal) throw new Error(refusal);
+  if (refusal)
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: refusal });
 
   return playbook;
 }
@@ -762,12 +766,12 @@ export async function instantiateSessionRow(
   // one: nothing rendered it, so the agent got the braces (two prospect-list
   // runs, sessions a43c5ed9 and d3cae694). A run never starts on a placeholder
   // of its own params: that text is rendered here, with the same values.
-  const prompt =
-    input.goalOverride != null
-      ? unfilledPlaceholders([input.goalOverride], declaredParams).length > 0
-        ? resolveGoal(input.goalOverride, promptValues, playbook.id)
-        : input.goalOverride
-      : resolveGoal(playbook.goalTemplate, promptValues, playbook.id);
+  const prompt = resolveGoalOverride(
+    input.goalOverride,
+    playbook.goalTemplate,
+    declaredParams,
+    (text) => resolveGoal(text, promptValues, playbook.id)
+  );
   const goal =
     input.ownGoal?.trim() || buildRunSessionTitle(playbook.name, subjectTitle);
   // The display NAME. `goal` above stays exactly as it was — it is the
@@ -908,44 +912,10 @@ export async function instantiateSessionRow(
   if (input.holdAsked) input.holdAsked(asked);
   else await dispatchOwed(asked);
 
-  // BIRTH STAGE = SUBJECT STATUS, the direct start's rule (backend#862): the
-  // run was born into its first stage, so that stage's `subjectStatus` moves
-  // the subject now, governed as whoever started it. Only a LIVE session: an
-  // appointment (`scheduled`) is work nobody has started yet.
-  // Born further on, its record's status already stands.
-  if (session.status === "active" && !fitting) {
-    await writeSessionBirthSubjectMove({
-      session,
-      userId: input.userId,
-      agentUserId: input.agentUserId ?? null,
-    });
-  }
-
-  // Provenance edges.
-  const edges: LinkInput[] = [
-    {
-      workspaceId: input.workspaceId,
-      fromType: "session",
-      fromId: session.id,
-      toType: "playbook",
-      toId: playbook.id,
-      linkType: "instantiated_from",
-    },
-  ];
-
-  // Project scope: session → targets → project (additive; only when provided).
-  if (input.projectId) {
-    edges.push({
-      workspaceId: input.workspaceId,
-      fromType: "session",
-      fromId: session.id,
-      toType: "project",
-      toId: input.projectId,
-      linkType: "targets",
-    });
-  }
-
-  await createLinks(edges);
+  await finishSessionBirth(session as FocusSession, {
+    userId: input.userId,
+    agentUserId: input.agentUserId ?? null,
+  });
 
   // The ONE funnel behind every run door. The runner skips a playbook run
   // (`skipped: playbook_run`, founder 9 Nov 2026: runs recall on demand), so
@@ -954,6 +924,55 @@ export async function instantiateSessionRow(
   void enqueueSessionRecall(session.id, "start");
 
   return session as FocusSession;
+}
+
+/**
+ * What a session's birth owes once its row is committed: its subject's move
+ * and its edges. Safe to run again: a start that died before them is finished
+ * by the next one (`run-playbook.ts`).
+ */
+export async function finishSessionBirth(
+  session: FocusSession,
+  by: { userId: string; agentUserId: string | null }
+): Promise<void> {
+  // BIRTH STAGE = SUBJECT STATUS, the direct start's rule (backend#862): the
+  // run was born into its first stage, so that stage's `subjectStatus` moves
+  // the subject now, governed as whoever started it. Only a LIVE session: an
+  // appointment (`scheduled`) is work nobody has started yet.
+  // Born further on, its record's status already stands (and is said).
+  if (
+    session.status === "active" &&
+    !(session.metadata as Record<string, unknown> | null)?.[
+      START_STANDING_META_KEY
+    ]
+  ) {
+    await writeSessionBirthSubjectMove({ session, ...by });
+  }
+
+  // Provenance edges.
+  const edges: LinkInput[] = [];
+  if (session.playbookId) {
+    edges.push({
+      workspaceId: session.workspaceId,
+      fromType: "session",
+      fromId: session.id,
+      toType: "playbook",
+      toId: session.playbookId,
+      linkType: "instantiated_from",
+    });
+  }
+  // Project scope: session → targets → project (additive; only when provided).
+  if (session.projectId) {
+    edges.push({
+      workspaceId: session.workspaceId,
+      fromType: "session",
+      fromId: session.id,
+      toType: "project",
+      toId: session.projectId,
+      linkType: "targets",
+    });
+  }
+  await createLinks(edges);
 }
 
 export interface PromoteInput {

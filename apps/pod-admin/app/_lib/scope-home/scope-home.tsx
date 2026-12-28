@@ -90,6 +90,7 @@ import {
   type HomeCellRead,
   viewKey,
   visibleHomeViews,
+  homeReadSpace,
   WHITEBOARD_KEY,
   type HomeChoice,
   type HomePageChoice,
@@ -109,6 +110,12 @@ export interface HomeScope {
   name: string;
   /** The space it reads in: the space itself, the project's own space (a goal's project's), or a kind's home space (the one its views are listed in). */
   workspaceId: string | null;
+  /**
+   * Where the DRAWN Home reads, when that is not `workspaceId` (`homeReadSpace`):
+   * `null` = the whole pod. A kind's Home counts the kind pod-wide, as its
+   * Records tab does (founder, 27 Dec 2026). Omitted = `workspaceId`.
+   */
+  readsIn?: string | null;
 }
 
 /** The word the Home's copy uses for what owns it (`track` reads as "goal"). */
@@ -321,7 +328,7 @@ function DrawnHome({
                 }
               : {}),
           }}
-          workspaceId={scope.workspaceId}
+          workspaceId={homeReadSpace(scope)}
           title={scope.name}
           fill
           fallback={
@@ -346,11 +353,7 @@ function DrawnHome({
     case "surface":
       if (home.surface.type === "view") {
         return (
-          <HomeView
-            viewId={home.surface.id}
-            title={home.title}
-            workspaceId={scope.workspaceId}
-          />
+          <HomeView viewId={home.surface.id} title={home.title} scope={scope} />
         );
       }
       if (home.surface.type === "document") {
@@ -541,11 +544,11 @@ function HomeReadFailed({
 function HomeView({
   viewId,
   title,
-  workspaceId,
+  scope,
 }: {
   viewId: string;
   title: string | null;
-  workspaceId: string | null;
+  scope: Pick<HomeScope, "workspaceId" | "readsIn">;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const query = trpc.views.get.useQuery({ id: viewId }, { retry: false });
@@ -588,7 +591,7 @@ function HomeView({
         viewType: view.type?.trim() ?? "",
         render: viewBindingRender(view.config),
       }}
-      workspaceId={view.workspaceId ?? workspaceId}
+      workspaceId={homeReadSpace(scope, view.workspaceId)}
       title={name}
       fill
       fallback={door}
@@ -1112,7 +1115,7 @@ function HomePickerBody({
             <HomeView
               viewId={selectedView.id}
               title={selectedView.name || null}
-              workspaceId={scope.workspaceId}
+              scope={scope}
             />
           </PickerPreviewFrame>
         </PickerPreview>

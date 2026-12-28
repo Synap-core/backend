@@ -5,8 +5,8 @@
  * before it answers 200, then dispatches it inline. When that dispatch fails
  * (queue down, a reactor that threw, a process dying mid-request), the row
  * stays owed with a backoff. This cron delivers every owed row whose backoff
- * has lapsed — the sender already heard 200 and will never resend — and drops
- * delivered rows past retention. The state machine and the delivery live in
+ * has lapsed — the sender already heard 200 and will never resend — and, once an hour,
+ * drops delivered rows past retention. The state machine and the delivery live in
  * `@synap/database` (inbound-delivery-outbox.ts) and `@synap/events`
  * (`dispatchDueInboundDeliveries`); this is only the clock.
  */

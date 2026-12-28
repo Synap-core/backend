@@ -69,7 +69,7 @@ vi.mock("@synap/governance-policy", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/governance-policy")>()),
   requiredPermissionFor: vi.fn(() => "write"),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../../../utils/realtime-broadcast.js", () => ({
   broadcastNotification: vi.fn(async () => undefined),
 }));

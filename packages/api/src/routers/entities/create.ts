@@ -84,14 +84,9 @@ import {
 import { auditLog } from "../../utils/audit-log.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import { assertKeyMayWrite } from "../../utils/assert-key-may-write.js";
-import { resolveFanOutOrigin } from "../../utils/domain-mutation.js";
-import {
-  dispatchOwed,
-  emitSideEffects,
-  getBoss,
-  oweEvent,
-  type OwedEvent,
-} from "@synap/events";
+import { resolveFanOutOrigin } from "../../utils/fan-out-origin.js";
+import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
+import { setBodyOwingFact } from "../../services/entity-body/create-document-fact.js";
 import {
   commitEntityWrite,
   entityFactReceipt,
@@ -892,10 +887,7 @@ export const createProcs = {
                   const matchWorkspaceId =
                     (visibleMatch as { workspaceId?: string | null })
                       .workspaceId ?? null;
-                  const body = await new EntityBodyService(
-                    resolveDb,
-                    eventRepository
-                  ).setBody({
+                  const body = await setBodyOwingFact(resolveDb, {
                     entityId: matchedId,
                     userId: ctx.userId,
                     workspaceId: matchWorkspaceId,
@@ -917,18 +909,6 @@ export const createProcs = {
                     ) {
                       recoveredBodyDocumentId = bodyDocId;
                     }
-                    emitSideEffects({
-                      subjectType: "document",
-                      action: "create",
-                      subjectId: bodyDocId,
-                      userId: ctx.userId,
-                      workspaceId: matchWorkspaceId ?? undefined,
-                    }).catch((err) =>
-                      logger.warn(
-                        { err, documentId: bodyDocId },
-                        "Document Typesense indexing failed (document still persisted)"
-                      )
-                    );
                   } else if (body.inlineContent !== undefined) {
                     const inlined = await enrichCaller.update({
                       id: matchedId,
@@ -1612,13 +1592,13 @@ export const createProcs = {
       // → a versioned document linked via documentId, short → inline
       // properties.content. The document is scoped to the SAME workspace as the
       // entity so a workspace purge reclaims both. The service owns Document +
-      // Storage ONLY — documentId linking, properties.content, and the Typesense
-      // side-effect stay caller concerns here.
+      // Storage ONLY — documentId linking and properties.content stay caller
+      // concerns here; the new document's fact (search) is owed with it.
       const entityBodyService = new EntityBodyService(database, eventRepo);
       let contentDocumentId: string | undefined;
       let inlineContent: string | undefined;
       if (input.content) {
-        const body = await entityBodyService.setBody({
+        const body = await setBodyOwingFact(database, {
           entityId,
           userId: ctx.userId,
           workspaceId: entityWorkspaceId ?? null,
@@ -1631,23 +1611,6 @@ export const createProcs = {
         });
         contentDocumentId = body.documentId;
         inlineContent = body.inlineContent;
-        // Typesense index the new document (caller concern — the service is
-        // side-effect-free). Fire-and-forget; indexing failure never blocks.
-        if (contentDocumentId) {
-          const indexedDocumentId = contentDocumentId;
-          emitSideEffects({
-            subjectType: "document",
-            action: "create",
-            subjectId: indexedDocumentId,
-            userId: ctx.userId,
-            workspaceId: entityWorkspaceId ?? undefined,
-          }).catch((err) =>
-            logger.warn(
-              { err, documentId: indexedDocumentId },
-              "Document Typesense indexing failed (document still persisted)"
-            )
-          );
-        }
       }
       const documentId = contentDocumentId ?? input.documentId ?? undefined;
       const propertiesWithContent: Record<string, unknown> =
@@ -1736,15 +1699,11 @@ export const createProcs = {
                 // the human's name.
                 ...writeProvenance,
                 // A ROLE profile is attached as a facet by the repository's role
-                // adapter, which announces the attach (`notifyFacetAttached`) —
-                // this is what that announcement cannot know on its own.
+                // adapter, which owes the attach's facts: this is what they
+                // cannot know on their own.
                 facetEmitContext: {
                   sessionId: ctx.sessionId ?? null,
-                  origin: ctx.origin,
-                  proposalId:
-                    ("granted" in perm
-                      ? perm.autoApprovedProposalId
-                      : undefined) ?? ctx.governanceProposalId,
+                  origin: factOrigin,
                   entityTitle: input.title ?? null,
                   fallbackWorkspaceId: governanceWorkspaceId,
                 },
@@ -1754,6 +1713,7 @@ export const createProcs = {
             );
             const owed = await oweEvent(tx, {
               ...owedOfReceipt(fact),
+              sessionId: fact.sessionId ?? ctx.sessionId ?? null,
               subjectType: "entity",
               action: "create",
               subjectId: row.id,
@@ -1761,7 +1721,11 @@ export const createProcs = {
               workspaceId: factWorkspaceId,
               routeWorkspaceId: factWorkspaceId ?? governanceWorkspaceId,
               ...(factOrigin ? { origin: factOrigin } : {}),
-              data: { profileSlug, title: input.title },
+              data: {
+                profileSlug,
+                title: input.title,
+                ...(ctx.factSource ? { source: ctx.factSource } : {}),
+              },
               delivery: "full",
             });
             return { row, owed };
@@ -2128,11 +2092,6 @@ export const createProcs = {
     )
     .mutation(async ({ input, ctx }) => {
       const database = await getDb();
-      // Must be the shared singleton, not `new EventRepository(sql)` — a fresh
-      // instance has no registered hooks, so emitCompleted()'s append silently
-      // never reaches the realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const entityRepo = new EntityRepository(database, eventRepo);
       const profileRepo = new (
         await import("@synap/database")
       ).ProfileRepository(database);
@@ -2304,6 +2263,14 @@ export const createProcs = {
       }
 
       // 4. Create missing entities
+      const batchAgentUserId = ctx.agentUserId ?? getActingAgentUserId();
+      // A caller mirroring a connection sync names the origin (as `create`).
+      const batchOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        // An approved sync import runs this door with its proposal.
+        proposalId: ctx.governanceProposalId,
+        subjectType: "entity",
+      });
       const entityIds: Record<string, string> = {};
       const errors: Array<{ refKey: string; error: string }> = [];
       let created = 0;
@@ -2327,23 +2294,74 @@ export const createProcs = {
             throw new Error(`Profile ${entity.profileSlug} not in cache`);
           }
 
-          const result = await entityRepo.create(
-            {
-              profileId,
-              title: entity.title,
-              properties: entity.properties,
-              workspaceId: placedWorkspaceId,
-              homeWorkspaceId: placed?.homeWorkspaceId ?? null,
-              userId: ctx.userId,
-              // Batch provisioning remains permissive for legacy templates,
-              // except Knowledge: its canonical one-form contract must hold
-              // at every entity creation door.
-              skipValidation: entity.profileSlug !== "knowledge",
-            },
-            ctx.userId
+          // ONE transaction per entity, as before: a bad row undoes only
+          // itself. Each created entity owes its `entity.create` fact in that
+          // transaction, its echo the one `events` row.
+          const factWorkspaceId = entityFactWorkspaceId({
+            workspaceId: placedWorkspaceId,
+            homeWorkspaceId: placed?.homeWorkspaceId ?? null,
+          });
+          const fact = entityFactReceipt({
+            workspaceId: factWorkspaceId,
+            sessionId: ctx.sessionId ?? null,
+            agentUserId: batchAgentUserId,
+            proposalId: ctx.governanceProposalId ?? null,
+            data: { profileSlug: entity.profileSlug, title: entity.title },
+          });
+          const committed = await commitEntityWrite(
+            database,
+            async (tx, events) => {
+              const row = await new EntityRepository(
+                tx as unknown as typeof database,
+                events
+              ).create(
+                {
+                  profileId,
+                  title: entity.title,
+                  properties: entity.properties,
+                  workspaceId: placedWorkspaceId,
+                  homeWorkspaceId: placed?.homeWorkspaceId ?? null,
+                  userId: ctx.userId,
+                  // Batch provisioning remains permissive for legacy
+                  // templates, except Knowledge: its canonical one-form
+                  // contract must hold at every entity creation door.
+                  skipValidation: entity.profileSlug !== "knowledge",
+                },
+                ctx.userId,
+                fact
+              );
+              const owed = await oweEvent(tx, {
+                ...owedOfReceipt(fact),
+                subjectType: "entity",
+                action: "create",
+                subjectId: row.id,
+                userId: ctx.userId,
+                workspaceId: factWorkspaceId,
+                routeWorkspaceId: factWorkspaceId ?? ctx.workspaceId ?? null,
+                ...(batchOrigin ? { origin: batchOrigin } : {}),
+                data: {
+                  profileSlug: entity.profileSlug,
+                  title: entity.title,
+                  ...(ctx.factSource ? { source: ctx.factSource } : {}),
+                },
+                delivery: "full",
+              });
+              return { row, owed };
+            }
           );
-          entityIds[entity.refKey] = result.id;
+          entityIds[entity.refKey] = committed.result.row.id;
           created++;
+          // Committed: the held echo, then the delivery. A failure here never
+          // undoes the entity; a fact left owed is the outbox sweeper's.
+          try {
+            await committed.afterCommit();
+            await dispatchOwed(committed.result.owed);
+          } catch (deliverErr) {
+            logger.warn(
+              { deliverErr, refKey: entity.refKey },
+              "batch-created entity's fact left to the outbox sweeper"
+            );
+          }
         } catch (err) {
           errors.push({
             refKey: entity.refKey,

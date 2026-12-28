@@ -122,6 +122,7 @@ export * from "./place-words.js";
 
 /** What a document's format is called: "Text", "HTML artifact" (`resolveDocumentFormatLabel`). */
 export * from "./document-format-words.js";
+export * from "./space-heading-words.js";
 
 /** The MCP OAuth scopes in words (`resolveOAuthScopeLabel`), for consent. */
 export * from "./oauth-scope-words.js";
@@ -4740,10 +4741,12 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "denied-by-rule": "Set to never",
     "admin-actions": "Admin actions always ask",
     "force-propose": "A change of scope or identity",
+    "home-space-change": "Filing into a space",
     "project-filing": "Filing into a project",
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
     "releases-blocker-not-its-own": "Releasing someone else's wait",
+    "whole-rewrite": "Rewriting most of a document",
     "approved-skill-edit": "Changing a skill or rule you approved",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",

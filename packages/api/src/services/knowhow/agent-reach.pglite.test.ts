@@ -913,15 +913,15 @@ describe("Know-how overview", () => {
       `insert into workspaces (id, owner_id, name, settings) values ($1,$2,'Builder','{}')`,
       [SPACE, PERSON]
     );
-    for (const [revoked, expires] of [
-      [null, null],
-      [null, null],
-      ["2026-01-01", null],
-      [null, "2026-01-01"],
+    for (const [verdict, revoked, expires] of [
+      ["deny", null, null],
+      ["auto", null, null],
+      ["propose", "2026-01-01", null],
+      ["propose", null, "2026-01-01"],
     ]) {
       await h.client!.query(
-        `insert into governance_rules (id, scope_kind, workspace_id, revoked_at, expires_at) values ($1,'pod',null,$2,$3)`,
-        [randomUUID(), revoked, expires]
+        `insert into governance_rules (id, scope_kind, workspace_id, verdict, revoked_at, expires_at) values ($1,'pod',null,$2,$3,$4)`,
+        [randomUUID(), verdict, revoked, expires]
       );
     }
     extra.ended = await seed({
@@ -1049,7 +1049,14 @@ describe("Know-how overview", () => {
       expect(used).toBeLessThanOrEqual(1);
     }
     expect(room.get(SPACE)!).toBeGreaterThanOrEqual(room.get(null)!);
-    expect(o.exceptions).toEqual({ total: 2 });
+    // Counted per verdict too: an ended one is in no count.
+    expect(o.exceptions).toEqual({
+      total: 2,
+      byVerdict: { auto: 1, propose: 0, deny: 1 },
+    });
+    // Every agent was walked: the roster's size is the agents named.
+    expect(o.capped).toBe(false);
+    expect(o.agentsTotal).toBe(o.agents.length);
     expect(JSON.stringify(o)).not.toMatch(/token/i);
   });
 
@@ -1069,6 +1076,61 @@ describe("Know-how overview", () => {
       expect(o.unreadAgents).toBe(2);
     } finally {
       h.failSpace = null;
+    }
+  });
+
+  it("a rule that expires leaves both readers, and moves the version, with no write", async () => {
+    h.personality = null;
+    const id = await seed({
+      name: "Offer the winter price",
+      category: "rule",
+      metadata: {
+        rule: {
+          v: 1,
+          intent: "Offer the winter price.",
+          scope: { kind: "pod" },
+          behaviours: [],
+          expiresAt: "2099-01-01T00:00:00.000Z",
+        },
+      },
+    });
+    const both = async () => {
+      const read = await standingFor();
+      if (!read.served) throw new Error(`refused: ${read.why}`);
+      const turn = await readTurnInputs(PERSON, null);
+      return {
+        version: read.standing.version,
+        connected: read.standing.text.includes("Offer the winter price."),
+        turn: turn.rows.some((r) => r.id === id),
+      };
+    };
+    try {
+      const before = await both();
+      expect(before).toMatchObject({ connected: true, turn: true });
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2099-01-02") });
+      const after = await both();
+      expect(after).toMatchObject({ connected: false, turn: false });
+      expect(after.version).not.toBe(before.version);
+    } finally {
+      vi.useRealTimers();
+      await h.client!.query(`delete from skills where id = $1`, [id]);
+    }
+  });
+
+  it("a rule kept for coding agents reaches the one that writes code only", async () => {
+    h.personality = null;
+    const id = await seed({
+      name: "Name a branch after its lane",
+      category: "rule",
+      agentTypes: ["coding-agent"],
+    });
+    try {
+      const o = await overview();
+      expect(o.items.find((i) => i.id === id)!.reach).toEqual([
+        { agentUserId: OUTSIDE, delivery: "pushed" },
+      ]);
+    } finally {
+      await h.client!.query(`delete from skills where id = $1`, [id]);
     }
   });
 

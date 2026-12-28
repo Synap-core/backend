@@ -86,6 +86,7 @@ import {
   readSessionRunManifest,
   recordSessionRunManifest,
   type RunEngine,
+  type ImportEngineName,
 } from "../intake/record-session-run-manifest.js";
 import {
   INTAKE_SOURCE_METADATA_KEY,
@@ -189,6 +190,8 @@ export interface RerunReplayArgs {
    * whatever today's default is.
    */
   engine?: RunEngine;
+  /** The import engine the parent asked for (`units`): replayed the same. */
+  importEngine?: ImportEngineName;
 }
 
 /**
@@ -755,6 +758,7 @@ export async function rerunSession(args: {
     workspaceId: parent.workspaceId,
     projectId: parent.projectId,
     engine: manifest.engine,
+    ...(manifest.importEngine ? { importEngine: manifest.importEngine } : {}),
   };
   const replayers =
     args.replayers ??
@@ -1241,6 +1245,8 @@ export function defaultReplayers(
         ...(importAiStructureForEngine(a.engine) !== undefined
           ? { aiStructure: importAiStructureForEngine(a.engine) }
           : {}),
+        // ...and the same import engine (a units run stays a units run).
+        ...(a.importEngine ? { engine: a.importEngine } : {}),
       });
       if (!result.proposalId) {
         return { outcome: "not_structured", reason: "no graph was proposed" };

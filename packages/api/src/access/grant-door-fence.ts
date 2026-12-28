@@ -50,6 +50,7 @@ import {
 } from "@synap-core/types/work-release";
 import {
   AI_MARKET_VERBS,
+  AI_WEB_VERBS,
   holderOfGrant,
   parsePlace,
   parsePermission,
@@ -146,6 +147,9 @@ export const NARROWED = (
  *    preset holds both (`AI_GATE_VERBS`), and the route checks it through the
  *    write gate's grant rung (`grantWriteDenial`), which files the key's
  *    access request when it is missing.
+ *  - `web.search` (founder, 28 Dec 2026: every AI's default): it runs the
+ *    person's own search provider through that verb's gate and writes nothing.
+ *    The permission IS the verb id, checked like the marketplace's.
  *  - `pod_health.read_section` (founder decision, 22 Dec 2026: "agents with
  *    health.read"): no intent fits a pod-internal health read
  *    (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire), so a
@@ -161,7 +165,9 @@ export const NARROWED = (
  */
 export const FENCED_RAW_VERB_PERMISSIONS: Readonly<Record<string, string>> =
   Object.freeze({
-    ...Object.fromEntries(AI_MARKET_VERBS.map((verb) => [verb, verb])),
+    ...Object.fromEntries(
+      [...AI_MARKET_VERBS, ...AI_WEB_VERBS].map((verb) => [verb, verb])
+    ),
     "pod_health.read_section": HEALTH_READ_PERMISSION,
     "perf.report": PERF_READ_PERMISSION,
   });
@@ -1270,6 +1276,29 @@ export function needsYouReadableWhole(
 }
 
 /**
+ * What the LENS PAGE (`signals.list({ lens: "page" })`: Hub `GET
+ * /attention/lens-page`) reads WHOLE: the needs-you subjects plus the data
+ * `event`s of its Happened class (`events.read`, floored on the person only).
+ * A key the fence admitted (`NARROWED("session", …)`) that does not read every
+ * one unbounded gets the halves its grant bounds (`needsYouWithheld`), the
+ * ledger and Produced through the session / proposal / run floors that AND
+ * its grant, and `withheld` naming the rest (the data events among them).
+ */
+export const LENS_PAGE_SUBJECTS: readonly string[] = [
+  ...NEEDS_YOU_SUBJECTS,
+  "event",
+];
+
+export function lensPageReadableWhole(
+  grant: KeyGrant | null | undefined
+): boolean {
+  return (
+    !isFencedGrant(grant) ||
+    grantBoundsDoor(READS(...LENS_PAGE_SUBJECTS), grant!)
+  );
+}
+
+/**
  * What a playbook run's FULL detail (`getRun`, GET /runs/:id) reads beyond the
  * run row: its session card, room activity and agents, the records it
  * produced, its proposals, its turn ledger and telemetry events.
@@ -1706,6 +1735,15 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // notifications (owner-floored, no grant clause) and the person's or pod's
   // own rows that live in no space. The same folds and words as the pod.
   [/^\/needs-you\/?$/, NARROWED("session", NEEDS_YOU_SUBJECTS)],
+  // THE lens page (`signals.list({ lens: "page" })`), narrowed by the read
+  // itself (`lensPageReadableWhole` + `needsYouWithheld`, routers/signals.ts):
+  // a key reading every subject unbounded gets it whole; any other key
+  // holding `session.read` gets Needs you / Proposed as `GET /needs-you`,
+  // Happening and Produced through the session floor (grant ANDed), Happened's
+  // ledger through the session, run and proposal floors (grant ANDed), and
+  // `withheld` names the rest (notifications, captures, invites, the data
+  // events). Pinned in intent-surfaces.lens-page.app-grant.pglite.test.ts.
+  [/^\/attention\/lens-page\/?$/, NARROWED("session", LENS_PAGE_SUBJECTS)],
   // `readTimeline` (services/timeline/read-timeline.ts): a goal's history (the
   // track, its sessions, their proposals and evaluations), a session's
   // transition log, dev facts and proposals, or a PR's dev facts. Same as MCP

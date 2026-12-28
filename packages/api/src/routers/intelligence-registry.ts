@@ -25,7 +25,6 @@ import {
   and,
   getDb,
   EventRepository,
-  eventRepository,
   WorkspaceRepository,
   sql,
 } from "@synap/database";
@@ -38,6 +37,7 @@ import { encryptServiceKey } from "@synap/database";
 import { scopedProcedure } from "../middleware/api-key-auth.js";
 import { assertSafeServiceUrl } from "../utils/intelligence-service-url.js";
 import { requireAdminRole } from "../utils/workspace-role.js";
+import { writeSettingsOwing } from "../services/workspace-settings-fact.js";
 import { SERVER_OWNED_WORKSPACE_SETTINGS_KEYS } from "../connectors/server-owned-settings.js";
 import {
   setDefaultIntelligenceService,
@@ -431,11 +431,21 @@ export const intelligenceRegistryRouter = router({
         });
       }
 
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const workspaceRepo = new WorkspaceRepository(db, eventRepo);
+      // The settings write and its `workspace.update` fact commit together
+      // (`writeSettingsOwing`; the payload names the key, never the value).
+      const setSettings = (patch: Record<string, unknown>) =>
+        writeSettingsOwing({
+          workspaceId: ctx.workspaceId,
+          userId: ctx.userId,
+          changedKeys: Object.keys(patch),
+          write: async (tx, events) => ({
+            wrote: true,
+            value: await new WorkspaceRepository(
+              tx as never,
+              events
+            ).mergeSettings(ctx.workspaceId, patch, ctx.userId),
+          }),
+        });
 
       if (input.capability) {
         // Capability-specific override — need to read existing overrides to merge sub-object
@@ -452,23 +462,15 @@ export const intelligenceRegistryRouter = router({
         const overrides =
           (existing.intelligenceServiceOverrides as
             Record<string, string> | undefined) ?? {};
-        await workspaceRepo.mergeSettings(
-          ctx.workspaceId,
-          {
-            intelligenceServiceOverrides: {
-              ...overrides,
-              [input.capability]: input.serviceId,
-            },
+        await setSettings({
+          intelligenceServiceOverrides: {
+            ...overrides,
+            [input.capability]: input.serviceId,
           },
-          ctx.userId
-        );
+        });
       } else {
         // Default service — single key, atomic patch
-        await workspaceRepo.mergeSettings(
-          ctx.workspaceId,
-          { intelligenceServiceId: input.serviceId },
-          ctx.userId
-        );
+        await setSettings({ intelligenceServiceId: input.serviceId });
       }
 
       logger.info(
@@ -529,20 +531,29 @@ export const intelligenceRegistryRouter = router({
       }
 
       // Disconnect removes a key — must use full settings replacement (not mergeSettings)
-      // Shared singleton — see note above.
-      const disconnectEventRepo = eventRepository;
-      const wsRepo = new WorkspaceRepository(db, disconnectEventRepo);
-      await wsRepo.update(
-        ctx.workspaceId,
-        {
-          settings: updatedSettings,
-          // The server-owned keys (template version stamps) are read by the
-          // UPDATE itself, so one stamped between the read above and this
-          // write is not reverted (lost update, P8).
-          preserveSettingsKeys: SERVER_OWNED_WORKSPACE_SETTINGS_KEYS,
-        },
-        ctx.userId
-      );
+      await writeSettingsOwing({
+        workspaceId: ctx.workspaceId,
+        userId: ctx.userId,
+        changedKeys: [
+          input.capability
+            ? "intelligenceServiceOverrides"
+            : "intelligenceServiceId",
+        ],
+        write: async (tx, events) => ({
+          wrote: true,
+          value: await new WorkspaceRepository(tx as never, events).update(
+            ctx.workspaceId,
+            {
+              settings: updatedSettings,
+              // The server-owned keys (template version stamps) are read by the
+              // UPDATE itself, so one stamped between the read above and this
+              // write is not reverted (lost update, P8).
+              preserveSettingsKeys: SERVER_OWNED_WORKSPACE_SETTINGS_KEYS,
+            },
+            ctx.userId
+          ),
+        }),
+      });
 
       logger.info(
         {

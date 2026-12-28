@@ -52,6 +52,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     setBody = mocks.setBody;
   }
   const db = {
+    transaction: (write: (tx: unknown) => unknown) => write({}),
     select: () => ({
       from: () => ({
         where: () => ({
@@ -70,6 +71,13 @@ vi.mock("@synap/database", async (importOriginal) => {
     materializeEntity: mocks.materializeEntity,
   };
 });
+
+// The outbox itself is pinned in steps/output-owed-facts.pglite.test.ts.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  oweEvent: async () => ({ id: "f", at: new Date(), type: "t" }),
+  dispatchOwed: async () => 0,
+}));
 
 // PARTIAL mock: a total replacement here collected ZERO assertions — the whole
 // file went dark the moment the import graph reached `PolicyBlockedError`, which

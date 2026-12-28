@@ -2949,6 +2949,7 @@
           },
           "relationType": { "type": "string", "minLength": 1, "maxLength": 64 },
           "aiStructure": { "type": "boolean", "default": false },
+          "engine": { "type": "string", "enum": ["draw", "units"] },
           "items": {
             "type": "array",
             "items": {
@@ -16456,6 +16457,7 @@
                     "maxLength": 64
                   },
                   "aiStructure": { "type": "boolean", "default": false },
+                  "engine": { "type": "string", "enum": ["draw", "units"] },
                   "sessionId": { "type": "string", "format": "uuid" },
                   "projectId": { "type": ["string", "null"], "format": "uuid" },
                   "forceSession": { "type": "boolean" },
@@ -18482,6 +18484,11 @@
                       "not_relevant",
                       "other"
                     ]
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The revision the person saw (`revisionHistory.length`). A proposal revised since is refused with 409, code REVIEWED_REVISION_STALE, and nothing changes. Absent: not compared."
                   }
                 }
               }
@@ -18522,6 +18529,14 @@
           },
           "404": {
             "description": "Proposal not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Already decided, or revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -18584,6 +18599,11 @@
                       "accepted"
                     ],
                     "description": "Why it was dropped. `accepted` = keep it as it is: an item pack never proposes it again."
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The revision the person saw (`revisionHistory.length`). A proposal revised since is refused with 409, code REVIEWED_REVISION_STALE, and nothing changes. Absent: not compared."
                   }
                 }
               }
@@ -18632,7 +18652,7 @@
             }
           },
           "409": {
-            "description": "The proposal is no longer pending, or names no such item",
+            "description": "The proposal is no longer pending, names no such item, or (reject) was revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -18716,7 +18736,7 @@
             }
           },
           "409": {
-            "description": "The proposal is no longer pending, or names no such item",
+            "description": "The proposal is no longer pending, names no such item, or (reject) was revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -19423,7 +19443,7 @@
       "post": {
         "tags": ["Media"],
         "summary": "Transcribe one recording (dictation)",
-        "description": "multipart/form-data: `file` (audio/*, at most 25 MB), `language?` (ISO-639-1). Stores nothing. Requires hub-protocol.read and chat.stream; takes one unit of the person's AI limit.",
+        "description": "multipart/form-data: `file` (audio/*, at most 25 MB), `language?` (ISO-639-1), `lane?` (`instant`, the default, for words a person waits on; `pack` for one piece of a long recording: it may wait up to five minutes in the pod's engine line and is decoded more carefully). Stores nothing. Requires hub-protocol.read and chat.stream; takes one unit of the person's AI limit.",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {
@@ -19446,7 +19466,7 @@
             }
           },
           "400": {
-            "description": "No `file` part",
+            "description": "No `file` part, or a `lane` that is not `instant` or `pack`",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -64065,7 +64085,7 @@
       "get": {
         "tags": ["Attention"],
         "summary": "A lens page, whole: what needs you, what is happening, what was produced",
-        "description": "Every class of the lens page at a scope (`signals.list({ lens: 'page' })`): Needs you, Proposed, Happening, Produced, Happened, plus the status banner, read with the caps every lens host asks for (`LENS_PAGE_READ_CAPS`). The scope is the narrowing lens (`workspaceId`, optionally with `projectId`; `projectId`; `trackId`; `sessionId`); none = the pod. `since` bounds Happened (a session sends none). Read by a space package's frame through the browser's host bridge, which stamps the scope.",
+        "description": "Every class of the lens page at a scope (`signals.list({ lens: 'page' })`): Needs you, Proposed, Happening, Produced, Happened, plus the status banner, read with the caps every lens host asks for (`LENS_PAGE_READ_CAPS`). The scope is the narrowing lens (`workspaceId`, optionally with `projectId`; `projectId`; `trackId`; `sessionId`); none = the pod. `since` bounds Happened (a session sends none). Read by a space package's frame through the browser's host bridge, which stamps the scope. A key bounded by a grant needs `session.read` (403 otherwise) and reads only what its grant reads: Needs you and Proposed as `GET /needs-you`, Happening, Produced and Happened's ledger through the floors that AND its grant; `withheld` names the halves it did not read (the person's notifications, captures and invites, and Happened's data `events`). `withheld` is absent for the whole read.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -67489,8 +67509,7 @@
                               "channel_message",
                               "external_message",
                               "external_webhook",
-                              "messaging_account",
-                              "inbox_item"
+                              "messaging_account"
                             ]
                           },
                           "profileSlug": { "type": "string" },
@@ -67885,8 +67904,7 @@
                               "channel_message",
                               "external_message",
                               "external_webhook",
-                              "messaging_account",
-                              "inbox_item"
+                              "messaging_account"
                             ]
                           },
                           "profileSlug": { "type": "string" },

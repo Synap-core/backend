@@ -74,7 +74,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    emitSideEffects: async () => undefined,
     // A run's end is OWED for real (the outbox row is read below); its
     // delivery after commit is the fan-out, not what this file measures.
     dispatchOwed: async () => 0,

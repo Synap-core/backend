@@ -10,17 +10,36 @@
  *
  *   hunks     the change splits into hunks that are exact: the editor marks
  *             each, the person stages them, the bar sends them.
- *   whole     one change (`one-change`): the editor draws it as one
- *             suggestion and the bar decides it whole.
+ *   whole     the change places in the text but is not decided part by part:
+ *             one change (`one-change`), a document at another revision than
+ *             the request was drafted on (`moved`: an approval undone leaves
+ *             the same text at a later revision, dogfood 27 Dec 2026), or
+ *             parts that are not exact (`inexact`). The editor draws it as
+ *             one suggestion and the bar decides it whole, as the diff page
+ *             does for the same request.
  *   null      anything else: the diff page draws it (the request is not a
- *             plain text edit, was drafted on another revision, a region does
- *             not place, a change is not exact). A change is never hidden.
+ *             plain text edit, a region does not place, nothing changes). A
+ *             change is never hidden.
  */
 
 import type { CellFrameProposedHunk } from "@synap-core/types/cell-bridge";
-import type { DocumentChange } from "../../_lib/object/content/document-changes-model";
-import { hunkReviewOf, type HunkDecision } from "./document-hunks-model";
-import { placeRegions } from "./place-regions";
+import {
+  documentChanges,
+  type DocumentChange,
+} from "../../_lib/object/content/document-changes-model";
+import {
+  hunkReviewOf,
+  type HunkDecision,
+  type WholeOnly,
+} from "./document-hunks-model";
+import { placeRegions, type LiveDocument } from "./place-regions";
+
+/** Decided whole, and still drawable in the text when every region places. */
+const DRAWN_WHOLE: ReadonlySet<WholeOnly> = new Set<WholeOnly>([
+  "one-change",
+  "moved",
+  "inexact",
+]);
 
 export interface ProposedEdit {
   /** The stored body the change was computed on. */
@@ -52,17 +71,49 @@ export function proposedEditOf(args: {
       hunks: review.hunks.map((h) => ({ id: h.id, old: h.old, new: h.new })),
     };
   }
-  if (review.why !== "one-change") return null;
+  if (!DRAWN_WHOLE.has(review.why)) return null;
   const placed = placeRegions({
     live: args.live.content,
     regions: args.regions,
     anchor: "before",
   });
+  // `moved` is said before any region was placed: a region the text no
+  // longer holds is the diff page's to say ("changed since it was asked").
+  if (placed.drifted.length > 0 || placed.apart.length > 0) return null;
+  if (placed.whole.after === args.live.content) return null;
   return {
     before: args.live.content,
     after: placed.whole.after,
     hunks: null,
   };
+}
+
+/**
+ * Whether a waiting change can be drawn in the document's editor, from the
+ * waiting list's row and the document as its page read it: what the page
+ * asks before it opens the change by itself and lays out for the editor.
+ */
+export function editorDrawsChange(
+  change: {
+    targetType?: string | null;
+    data?: unknown;
+    request?: { data?: unknown } | null;
+  },
+  live: LiveDocument
+): boolean {
+  if (change.targetType !== "document") return false;
+  if (live.kind !== "ready" || live.type === "html") return false;
+  const payload = change.request?.data ?? change.data;
+  const regions = documentChanges(payload);
+  if (!regions) return false;
+  return (
+    proposedEditOf({
+      payload,
+      status: "pending",
+      live: { content: live.content, revision: live.revision },
+      regions,
+    }) !== null
+  );
 }
 
 /**

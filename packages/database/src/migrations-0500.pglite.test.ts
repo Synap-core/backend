@@ -1,7 +1,7 @@
 /**
  * REAL-POSTGRES (PGlite) test for migration 0500: `inbound_deliveries` also
- * holds the items of a door with no inbound source (the n8n inbox, decision
- * E7/E8 of the durable-events plan 0cd0e3bc).
+ * holds the items of a door with no inbound source (decision E7/E8 of
+ * the durable-events plan 0cd0e3bc).
  *  - idempotent, and mirrored in the baseline;
  *  - a row names its subscription OR its door, never both, never neither;
  *  - a door's delivery id is stored once per (door, person), and the
@@ -46,13 +46,13 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => pg?.close());
 
-const n8n = (deliveryId: string | null, userId = "user-1") =>
+const fromDoor = (deliveryId: string | null, userId = "user-1") =>
   recordInboundDelivery(db, {
-    source: "n8n",
+    source: "fireflies",
     userId,
     workspaceId: null,
     deliveryId,
-    event: "inbox_item",
+    event: "transcript",
     payload: { externalId: deliveryId },
   });
 
@@ -94,9 +94,9 @@ describe("migration 0500", () => {
 
 describe("a door's deliveries", () => {
   it("are stored once per (door, person) delivery id", async () => {
-    const first = await n8n("gmail:me:m1");
-    const again = await n8n("gmail:me:m1");
-    const other = await n8n("gmail:me:m1", "user-2");
+    const first = await fromDoor("gmail:me:m1");
+    const again = await fromDoor("gmail:me:m1");
+    const other = await fromDoor("gmail:me:m1", "user-2");
     expect(first.duplicate).toBe(false);
     expect(again).toEqual({ id: first.id, duplicate: true });
     expect(other.duplicate).toBe(false);
@@ -123,9 +123,13 @@ describe("a door's deliveries", () => {
   });
 
   it("are claimed and settled like any delivery", async () => {
-    const { id } = await n8n("gmail:me:m9");
+    const { id } = await fromDoor("gmail:me:m9");
     const row = await claimInboundDelivery(db, id);
-    expect(row).toMatchObject({ id, source: "n8n", subscriptionId: null });
+    expect(row).toMatchObject({
+      id,
+      source: "fireflies",
+      subscriptionId: null,
+    });
     await settleInboundDelivery(db, id, { delivered: ["x"], complete: true });
     expect(await claimInboundDelivery(db, id)).toBeNull();
   });

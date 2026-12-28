@@ -11,11 +11,15 @@
  */
 import { describe, it, expect } from "vitest";
 import type { ExpectedOutput } from "@synap/playbooks";
-import { projectSessionOutcomes } from "@synap-core/types/units";
+import {
+  deriveSlotKeys,
+  projectSessionOutcomes,
+} from "@synap-core/types/units";
 import {
   carrySlotKeys,
   findClaimedSlotIndex,
   findSlotIndex,
+  freshKeyOverRetired,
   readProposalExpectedKey,
   unmatchedSlotClaimWarning,
 } from "../slot-keys.js";
@@ -248,5 +252,30 @@ describe("a create door's slot claim may be a KEY sent as the label (228ebe4b)",
     expect(unmatchedSlotClaimWarning([], "brief")).toMatch(
       /^No output named "brief" on this session: it declares none\./
     );
+  });
+});
+
+describe("freshKeyOverRetired uses the ONE slug function", () => {
+  it("an accented label gets the key the pod derives for that namesake later", () => {
+    const label = "Café décision à prendre";
+    const retired = { label, retiredAt: "2026-12-01T00:00:00Z" };
+    const fresh = freshKeyOverRetired([retired], label);
+    // The key the pod derives when a keyless slot of the same label is added
+    // beside the withdrawn one (collision suffix -2): the same string.
+    expect(fresh).toBe(deriveSlotKeys([retired, { label }])[1]);
+    expect(fresh).toBe("cafe-decision-a-prendre-2");
+  });
+
+  it("steps past a taken -2", () => {
+    const label = "Rotate a";
+    const slots = [
+      { key: "rotate-a", label, retiredAt: "t" },
+      { key: "rotate-a-2", label: "Other" },
+    ];
+    expect(freshKeyOverRetired(slots, label)).toBe("rotate-a-3");
+  });
+
+  it("says nothing when a live slot carries the label", () => {
+    expect(freshKeyOverRetired([{ label: "X" }], "X")).toBeUndefined();
   });
 });

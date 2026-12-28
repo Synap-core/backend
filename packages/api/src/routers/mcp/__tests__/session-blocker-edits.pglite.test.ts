@@ -18,7 +18,7 @@
  *    the blocked session's workspace, the agent attributed).
  *  - `updateFocusSession` — the field patch has its own suites; captured so a
  *    blocker-only call is proven NEVER to reach the update membrane.
- *  - `recordDomainMutation` — the event spine's own connection.
+ *  - the owed facts' delivery (the event spine's own connection).
  */
 
 import {
@@ -76,10 +76,6 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
     },
   };
 });
-
-vi.mock("../../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async () => null,
-}));
 
 vi.mock("../../../services/focus-sessions/update-session.js", async (orig) => {
   const actual =

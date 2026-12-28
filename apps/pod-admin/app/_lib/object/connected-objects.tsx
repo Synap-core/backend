@@ -30,6 +30,7 @@ import { openT } from "../../open/copy";
 import { kindIcon, kindLabel } from "./kind-icon";
 import { MediaView } from "../media/media-view";
 import { objectPage } from "./content/markdown-model";
+import { omittedTypesOf, useFirstMembers } from "./members-model";
 import { HtmlPagePreview } from "./content/html-preview";
 import { DocumentContentSection } from "./content/content-block";
 import { useDocumentContent } from "./content/use-document-content";
@@ -281,13 +282,34 @@ export function ConnectedObjects({
     staleTime: 5 * 60_000,
   });
 
+  // What the record holds INSIDE it (its members, in order) is drawn by its
+  // own section: its link types leave this list, for the edges that start
+  // here. Asked with the section's own first page (one request).
+  const members = useFirstMembers(entityId);
+  const omitted = omittedTypesOf(members);
+  const membersPending = members.isLoading;
+
   const read = connectionsState(graph);
   // The vocabulary is for the WORDS of each group: wait for it (no slug
   // flash); if it fails every tie still shows, named plainly.
   const typesPending = types.data === undefined && !types.isError;
-  const neighbors = (
+  const allNeighbors = (
     graph.data as { neighbors?: readonly WireGraphNeighbor[] } | undefined
   )?.neighbors;
+  const neighbors = useMemo(
+    () =>
+      omitted && omitted.length > 0
+        ? allNeighbors?.filter(
+            (n) =>
+              !(
+                n.direction === "outgoing" &&
+                n.edgeType != null &&
+                omitted.includes(n.edgeType)
+              )
+          )
+        : allNeighbors,
+    [allNeighbors, omitted]
+  );
   const typeRows = types.data?.types as readonly WireRelationType[] | undefined;
   const grouped = useMemo(
     () =>
@@ -315,7 +337,10 @@ export function ConnectedObjects({
       : [];
   })[0];
 
-  if (read.state === "loading" || (read.state === "ready" && typesPending)) {
+  if (
+    read.state === "loading" ||
+    (read.state === "ready" && (typesPending || membersPending))
+  ) {
     return (
       <SectionCard variant="flat" title={t("connected.title")}>
         <div
