@@ -563,6 +563,8 @@ export interface RefusedLatelyLike {
   readonly count: number;
   readonly lastSeenAt: string;
   readonly requestId: string | null;
+  /** What that request asks; null = none open. */
+  readonly requestPermissions: readonly string[] | null;
 }
 
 export interface RefusedRowView {
@@ -575,8 +577,13 @@ export interface RefusedRowView {
   /** The key's open request: the row's Allow and its door; null = none. */
   readonly requestId: string | null;
   readonly href: string | null;
-  /** Allow is present only with an open request (absent, never disabled). */
+  /**
+   * Allow is present only when this row shows all the open request asks
+   * (absent, never disabled); else the row links to the request's page.
+   */
   readonly canAllow: boolean;
+  /** The permissions this row's sentence names: what its Allow sends. */
+  readonly shown: readonly string[];
 }
 
 const REFUSED_LEVELS: readonly Exclude<AreaLevel, "none">[] = [
@@ -624,14 +631,23 @@ export function refusedRowsView(
     for (const level of REFUSED_LEVELS) {
       const at = lines.filter((l) => l.level === level);
       if (at.length === 0) continue;
+      const nouns = things(at, locale);
+      const shown = at.map((l) => l.permission);
+      const asked = r.requestPermissions;
       out.push({
         key: `${r.id}:${level}`,
-        sentence: triedSentence(t, level, thingsText(t, things(at, locale))),
+        sentence: triedSentence(t, level, thingsText(t, nouns)),
         meta,
         level,
         requestId: r.requestId,
         href: r.requestId ? accessRequestHref(r.requestId) : null,
-        canAllow: r.requestId !== null,
+        shown,
+        canAllow:
+          r.requestId !== null &&
+          !!asked &&
+          nouns.length <= TITLE_THINGS_SHOWN &&
+          asked.length === shown.length &&
+          asked.every((p) => shown.includes(p)),
       });
     }
   }

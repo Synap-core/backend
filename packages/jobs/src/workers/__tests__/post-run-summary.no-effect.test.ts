@@ -201,6 +201,22 @@ describe("postRunSummary: a run that did nothing posts nothing", () => {
     expect(h.transaction).toHaveBeenCalledTimes(1);
   });
 
+  it("default mode: the first success after a failure is narrated even when it did nothing", async () => {
+    h.run = runWith("completed");
+    h.previous = { status: "failed" };
+    h.steps = [step("route", "completed"), step("write", "skipped")];
+    await postRunSummary("run-1");
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("default mode: a success that did nothing after a success stays quiet", async () => {
+    h.run = runWith("completed");
+    h.previous = { status: "completed" };
+    h.steps = [step("route", "completed"), step("write", "skipped")];
+    await postRunSummary("run-1");
+    expect(h.transaction).not.toHaveBeenCalled();
+  });
+
   it("a failed run is narrated even when it wrote nothing", async () => {
     h.run = runWith("failed");
     h.steps = [step("route", "failed")];

@@ -2,8 +2,9 @@
 
 /**
  * Allow an access request from a ROW (Access P3): a Requests row and a
- * "Refused lately" row. Exactly what the request asks, never a computer's
- * limit raised unseen: when the pod answers PRECONDITION_FAILED (the limit
+ * "Refused lately" row. A row's Allow sends what it shows (the pod refuses it
+ * when the request asks otherwise), never a computer's limit raised unseen:
+ * when the pod answers PRECONDITION_FAILED (the limit
  * must rise, or the key ended), nothing changed and the caller sends the
  * person to the Review page, which says it first (`allowRefusal`).
  *
@@ -43,11 +44,16 @@ export function useAllowRequestFromRow() {
 
   async function allow(
     id: string,
+    shown: readonly string[],
     words?: { proposed?: string }
   ): Promise<RowAllowOutcome> {
     setBusyId(id);
     try {
-      const out = await allowDoor.mutateAsync({ id });
+      const out = await allowDoor.mutateAsync({
+        id,
+        // A row raises no computer's limit: it shows none.
+        shown: { permissions: [...shown], computer: [] },
+      });
       const answer = allowAnswerOf(out);
       const proposalId = allowPendingProposalId(out);
       showReceipt(
@@ -93,6 +99,9 @@ export function useAllowRequestFromRow() {
       if (redirectToLoginIfUnauthorized(e)) return "failed";
       if (allowRefusal(e) === "review") return "review";
       showReceipt(failureReceipt(t("access.request.failed"), e));
+      // The request may have changed since the row was read: read it again.
+      void utils.access.invalidate();
+      void utils.signals.invalidate();
       return "failed";
     } finally {
       setBusyId(null);

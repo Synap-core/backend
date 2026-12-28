@@ -611,8 +611,8 @@ export async function postRunSummary(
 
     // A success that did nothing is not news: no message (the run row and its
     // steps stay the record in the runs UI). Failures always narrate, and so
-    // does a `changes` recovery (back to green is news even when it wrote
-    // nothing). Classified against the flow that RAN (the run's snapshot).
+    // does a recovery, in every mode (back to green is news even when it wrote
+    // nothing: else the room's last word stays the failure). Classified against the flow that RAN (the run's snapshot).
     if (
       status === "success" &&
       mode !== "changes" &&
@@ -620,7 +620,8 @@ export async function postRunSummary(
         storedSteps,
         (run.definitionSnapshot as { flowDefinition?: unknown } | null)
           ?.flowDefinition ?? automation.flowDefinition
-      )
+      ) &&
+      !(await isFirstSuccessAfterFailure(run))
     ) {
       return;
     }

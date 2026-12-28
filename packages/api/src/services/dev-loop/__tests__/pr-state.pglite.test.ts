@@ -841,6 +841,58 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
     });
   });
 
+  it("podRecorded: a newer snapshot the pod did not record does not hide an older one it did", async () => {
+    const CLI = "Synap-core/synap-cli";
+    const CLI_BUILD = "6".repeat(40);
+    const CLI_MERGE = "7".repeat(40);
+    await event(T.prMerged, 45, {
+      repo: CLI,
+      number: 601,
+      url: `https://github.com/${CLI}/pull/601`,
+      sha: CLI_MERGE,
+      intoDefault: true,
+      trust: "system",
+    });
+    const cliSnapshot = async (
+      agoMs: number,
+      notLive: string[],
+      trust: string
+    ) => {
+      const when = new Date(Date.now() - agoMs).toISOString();
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, workspace_id)
+         values ($1, $2, $3, $4, 'repo', $5::jsonb, $6, $7)`,
+        [
+          randomUUID(),
+          when,
+          T.repoSnapshot,
+          randomUUID(),
+          JSON.stringify({
+            repo: CLI,
+            observedAt: when,
+            trust,
+            live: { kind: "pod", sha: CLI_BUILD, notLive },
+          }),
+          OWNER,
+          WS,
+        ]
+      );
+    };
+    await cliSnapshot(90_000, [], "system");
+    await cliSnapshot(30_000, [CLI_MERGE.slice(0, 12)], "asserted");
+    const key = pullRequestKey({ repo: CLI, number: 601 });
+    const read = (podRecorded: boolean) =>
+      readPullRequestStates([{ repo: CLI, number: 601 }], reader, db, {
+        ...SINCE,
+        podRecorded,
+        runningBuild: { sha: CLI_BUILD, repo: CLI },
+      });
+    // Without the floor the newest snapshot answers; with it, the newest the
+    // pod recorded.
+    expect((await read(false)).get(key)?.liveOnPod).toBe(false);
+    expect((await read(true)).get(key)?.liveOnPod).toBe(true);
+  });
+
   it("the session's work units carry it, from the build this process runs (SYNAP_GIT_SHA / SYNAP_GIT_REPO)", async () => {
     vi.stubEnv("SYNAP_GIT_SHA", BUILD);
     vi.stubEnv("SYNAP_GIT_REPO", "Synap-core/backend");

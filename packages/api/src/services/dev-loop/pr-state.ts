@@ -444,7 +444,7 @@ async function readStates(
         .where(and(ev.where, or(...followUps), visible))
     ),
     measureBy
-      ? readLiveBuild(measureBy, visible, now, database)
+      ? readLiveBuild(measureBy, visible, podRecorded, now, database)
       : Promise.resolve(null),
   ]);
 
@@ -476,13 +476,16 @@ type LiveBuildMatch = { repo: string } | { sha: string };
  * a key is visible or none is, so the newest visible pointer is the newest
  * visible snapshot, as the log answers (MEASURED on the founder's pod, 19 Dec
  * 2026, read-only: the log scan 0.6-3.9 ms with 8-20 ms planning, the join
- * 0.24 ms with 1.4-6.8 ms planning). Of a sha, it reads the log: the sha is
+ * 0.24 ms with 1.4-6.8 ms planning). `podRecorded` is a floor on each event's
+ * own trust, which a key's events do not share: the newest pointer may fail
+ * it while an older snapshot passes, so it reads the log. Of a sha, it reads the log: the sha is
  * no key of the projection, and an OLDER snapshot of a key may be the newest
  * that saw it (a pod measured on several builds in one day).
  */
 async function readLiveBuild(
   match: LiveBuildMatch,
   visible: SQL,
+  podRecorded: boolean,
   now: Date,
   database: typeof db
 ): Promise<LiveBuildMeasure | null> {
@@ -497,7 +500,7 @@ async function readLiveBuild(
   };
   try {
     const [row] = await readEvents(lookback, (ev) =>
-      "repo" in match
+      "repo" in match && !podRecorded
         ? database
             .select(measure)
             .from(repoState)
@@ -517,10 +520,14 @@ async function readLiveBuild(
             .where(
               and(
                 ev.where,
-                sql`${ev.c.data}->'live'->>'kind' = 'pod'`,
-                sql`lower(left(${ev.c.data}->'live'->>'sha', ${SHORT})) = ${match.sha
-                  .slice(0, SHORT)
-                  .toLowerCase()}`,
+                ...("repo" in match
+                  ? [sql`lower(${ev.c.data}->>'repo') = ${match.repo}`]
+                  : [
+                      sql`${ev.c.data}->'live'->>'kind' = 'pod'`,
+                      sql`lower(left(${ev.c.data}->'live'->>'sha', ${SHORT})) = ${match.sha
+                        .slice(0, SHORT)
+                        .toLowerCase()}`,
+                    ]),
                 visible
               )
             )
