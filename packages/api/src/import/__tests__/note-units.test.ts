@@ -13,6 +13,8 @@
 import { describe, it, expect } from "vitest";
 import {
   noteUnits,
+  LABEL_HEADING_MAX,
+  LABEL_UNIT_TEXT_MAX,
   STUB_NOTE_MAX_CHARS,
   type NoteUnit,
 } from "../note-units.js";
@@ -511,6 +513,83 @@ describe("front matter, tags and accents", () => {
   it("accents written decomposed give the same keys", () => {
     const keys = noteUnits(body.normalize("NFD"), PATH).map((u) => u.key);
     expect(keys).toEqual(units.map((u) => u.key));
+  });
+});
+
+describe("the AI service's refusal limits", () => {
+  const crates = Array.from(
+    { length: 200 },
+    (_, i) => `- crate ${i + 1} holds spare parts for the bench by the window`
+  ).join("\n");
+
+  it("cuts a long list into units that fit, at line ends, losing nothing", () => {
+    expect(crates.length).toBeGreaterThan(11000);
+    const units = noteUnits(crates, PATH);
+    expectSpans(crates, units);
+    expect(units.length).toBeGreaterThan(1);
+    for (const u of units)
+      expect(u.text.length).toBeLessThanOrEqual(LABEL_UNIT_TEXT_MAX);
+    expect(units.map((u) => u.text).join("\n")).toBe(crates);
+    expect(new Set(units.map((u) => u.key)).size).toBe(units.length);
+  });
+
+  it("cuts a single over-long line at a word", () => {
+    const line = "lantern ".repeat(1500).trim();
+    const units = noteUnits(line, PATH);
+    expectSpans(line, units);
+    for (const u of units)
+      expect(u.text.length).toBeLessThanOrEqual(LABEL_UNIT_TEXT_MAX);
+    expect(units.map((u) => u.text).join(" ")).toBe(line);
+  });
+
+  it("clamps a long heading-path entry", () => {
+    const body = `## ${"orchard ".repeat(50).trim()}\nText.\n## Other\nMore.`;
+    const title = noteUnits(body, PATH)[0]!.headingPath[0]!;
+    expect(title.length).toBeLessThanOrEqual(LABEL_HEADING_MAX);
+    expect(title.endsWith("orchard…")).toBe(true);
+  });
+});
+
+describe("fenced code", () => {
+  it("no line inside a fence is a heading or a list item", () => {
+    const code = [
+      "```bash",
+      "# install",
+      "- the flag list.",
+      "",
+      "# run it",
+      "```",
+    ].join("\n");
+    const other = ["~~~", "```", "# still code", "~~~"].join("\n");
+    const body = `## Setup\nSteps below.\n\n${code}\n\n## Next\n${other}`;
+    const units = noteUnits(body, PATH);
+    expectSpans(body, units);
+    expect(brief(units)).toEqual([
+      ["paragraph", "Setup", `Steps below.\n\n${code}`],
+      ["paragraph", "Next", other],
+    ]);
+    expect(walkNoteSections(body)).toHaveLength(2);
+  });
+});
+
+describe("described link lists", () => {
+  it("gives one unit per described link line, final period or not", () => {
+    const body = [
+      "Links kept for later.",
+      "",
+      "- https://example.net/compost a compost guide",
+      "- https://example.com/typing a typing speed test",
+      "- https://example.org/a",
+      "- https://example.org/b",
+    ].join("\n");
+    const units = noteUnits(body, PATH);
+    expectSpans(body, units);
+    expect(units.map((u) => [u.type, u.text])).toEqual([
+      ["paragraph", "Links kept for later."],
+      ["bullet", "- https://example.net/compost a compost guide"],
+      ["bullet", "- https://example.com/typing a typing speed test"],
+      ["bullets", "- https://example.org/a\n- https://example.org/b"],
+    ]);
   });
 });
 
