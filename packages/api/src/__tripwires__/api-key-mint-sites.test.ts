@@ -13,7 +13,7 @@
  * mint primitive — a raw `.insert(apiKeys)` / `INSERT INTO api_keys`, the
  * repository's `create`/`rotate`, `generateApiKey`, `mintHubInboundKey`,
  * `createAndVerify{Service,HubInbound}Key`, `provisionSurfaceAgentKey`,
- * `createNamedAgent`, `createKeyOwingFact`, `owingKeyStore`. That derived set must EQUAL the keys of `MINT_SITES`:
+ * `createNamedAgent`, the announcing store's `keys.store.create`. That derived set must EQUAL the keys of `MINT_SITES`:
  *  - a NEW minting file fails until someone adds it here with its reason (and,
  *    for an agent-reachable door, its agent-caller rule);
  *  - a file that STOPPED minting fails until its entry is removed, so the list
@@ -80,7 +80,7 @@ const MINT_SITES: Record<string, string> = {
 
 /** A call to a mint primitive — never its own definition. */
 const MINT_CALL =
-  /\.insert\(apiKeys\)|INSERT INTO api_keys|\.generateApiKey\(|apiKeyRepo\w*\.(?:create|rotate)\(|ApiKeyRepository\([^)]*\)\.(?:create|rotate)\(|(?<!function )\b(?:mintHubInboundKey|createAndVerifyServiceKey|createAndVerifyHubInboundKey|provisionSurfaceAgentKey|createNamedAgent|createKeyOwingFact|owingKeyStore)\(/;
+  /\.insert\(apiKeys\)|INSERT INTO api_keys|\.generateApiKey\(|apiKeyRepo\w*\.(?:create|rotate)\(|ApiKeyRepository\([^)]*\)\.(?:create|rotate)\(|(?<!function )\b(?:mintHubInboundKey|createAndVerifyServiceKey|createAndVerifyHubInboundKey|provisionSurfaceAgentKey|createNamedAgent)\(|\bkeys\.store\.create\(/;
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -114,6 +114,7 @@ describe("API-key mint sites are known", () => {
     expect(minting.size).toBeGreaterThanOrEqual(10);
     expect(MINT_CALL.test("await db.insert(apiKeys).values({")).toBe(true);
     expect(MINT_CALL.test("await createNamedAgent({ name })")).toBe(true);
+    expect(MINT_CALL.test("const row = await keys.store.create(")).toBe(true);
     expect(MINT_CALL.test("export async function createNamedAgent(")).toBe(
       false
     );
