@@ -164,7 +164,7 @@ export interface OwnerAndActor {
 }
 
 /** The pod's owner: the oldest live `owner` pod member who is a person. */
-async function podOwner(
+export async function podOwner(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
   database: any
 ): Promise<string | null> {
