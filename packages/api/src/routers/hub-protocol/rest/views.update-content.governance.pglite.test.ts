@@ -172,7 +172,7 @@ describe("replacing a board's content through the real gate", () => {
   it("an agent's replace is a pending proposal, never applied", async () => {
     const verdict = await asKey(() => replaceContent(true));
     expect(verdict).toHaveProperty("proposalId");
-    expect(verdict).not.toHaveProperty("granted");
+    expect(verdict).toMatchObject({ granted: false });
     const proposalId = (verdict as { proposalId: string }).proposalId;
     const { rows } = await q<Record<string, unknown>>(
       `select status, agent_user_id, target_type from proposals where id = $1`,
