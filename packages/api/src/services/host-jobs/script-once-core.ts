@@ -11,7 +11,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { db } from "@synap/database";
 import {
   hostJobs,
@@ -104,7 +104,10 @@ const TERMINAL = ["done", "failed", "stopped"] as const;
 export const approvalWindowOpen = () =>
   and(
     isNotNull(hostJobs.approvedAt),
-    sql`${hostJobs.approvedAt} > now() - (${SCRIPT_ONCE_QUEUED_MINUTES} * interval '1 minute')`
+    gt(
+      hostJobs.approvedAt,
+      sql.raw(`now() - interval '${SCRIPT_ONCE_QUEUED_MINUTES} minutes'`)
+    )
   )!;
 
 /** How long a running job may go without a heartbeat before it is settled. */
