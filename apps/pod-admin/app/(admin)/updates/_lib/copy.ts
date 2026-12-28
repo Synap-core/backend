@@ -95,6 +95,14 @@ export const en = {
     "The server didn’t start it {when}: its update policy isn’t valid.",
   "now.refused.other": "The server didn’t start it {when}.",
   "now.failed": "The server couldn’t start it {when}. Try again.",
+  "now.confirm.title": "Update this pod now?",
+  "now.confirm.body":
+    "The pod restarts to install the latest {channel} release. It is away for a few minutes and comes back by itself; if the new release fails its checks, it returns to the current one.",
+  "now.confirm.cancel": "Cancel",
+  "now.refused.help.managed":
+    "Your adviser holds updates on this pod: ask them to run it or to lift the hold.",
+  "now.refused.help.host":
+    "Whoever runs this server can help: ask them to run it or to lift the hold.",
 
   "lab.status.upToDate": "Up to date",
   "lab.status.updating": "Updating",
@@ -258,6 +266,14 @@ export const fr: Catalog<typeof en> = {
     "Le serveur ne l’a pas lancée {when} : sa politique de mise à jour n’est pas valide.",
   "now.refused.other": "Le serveur ne l’a pas lancée {when}.",
   "now.failed": "Le serveur n’a pas pu la lancer {when}. Réessayez.",
+  "now.confirm.title": "Mettre ce pod à jour maintenant ?",
+  "now.confirm.body":
+    "Le pod redémarre pour installer la dernière version du canal {channel}. Il est indisponible quelques minutes puis revient de lui-même ; si la nouvelle version échoue à ses vérifications, il revient à l’actuelle.",
+  "now.confirm.cancel": "Annuler",
+  "now.refused.help.managed":
+    "Votre conseiller gère les mises à jour de ce pod : demandez-lui de la lancer ou de lever le blocage.",
+  "now.refused.help.host":
+    "La personne qui gère ce serveur peut vous aider : demandez-lui de la lancer ou de lever le blocage.",
 
   "lab.status.upToDate": "À jour",
   "lab.status.updating": "Mise à jour en cours",
