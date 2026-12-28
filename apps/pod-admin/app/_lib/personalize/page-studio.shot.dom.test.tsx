@@ -7,6 +7,7 @@
  * Without `SHOTS_OUT` it proves each state says what it is.
  */
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, it, vi } from "vitest";
 import { useEffect, type ReactNode } from "react";
@@ -93,7 +94,8 @@ describe("the full page, drawn", () => {
   beforeAll(() => {
     const style = document.createElement("style");
     style.textContent = readFileSync(
-      fileURLToPath(new URL("../../synap-tokens.css", import.meta.url)),
+      // Not `new URL(…css, import.meta.url)`: the bundler makes that an asset.
+      join(dirname(fileURLToPath(import.meta.url)), "../../synap-tokens.css"),
       "utf8"
     )
       .replaceAll(":root", ":root, body")
