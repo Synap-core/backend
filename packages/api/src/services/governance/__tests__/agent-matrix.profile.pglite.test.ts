@@ -290,6 +290,11 @@ describe("readAgentMatrix at the founder pod's size", () => {
 
     expect(rows.length).toBe(52);
     expect(m.columns.length).toBe(30);
+    // The whole answer, as read before the snapshot keyed reads by their
+    // inputs (28 Dec 2026): a cheaper key must not change one cell. A
+    // deliberate change to the ladder's answers re-pins it (the cell-by-cell
+    // case below says which cells moved).
+    expect(answerHash).toBe("0afec80cbe6e70d6");
   }, 900_000);
 
   it("a sample of every agent shape is the one resolver's direct dry run, cell by cell", async () => {
