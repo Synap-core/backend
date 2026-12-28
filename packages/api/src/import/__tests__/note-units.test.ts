@@ -171,31 +171,31 @@ describe('"## A" over "### a1" and bare "###" ideas', () => {
 const PROS_CONS = [
   "## R&D:",
   "",
-  "Notes on how we keep the files.",
+  "Notes on how we keep the tools.",
   "",
-  "1. For each file:",
+  "1. For each tool:",
   "",
-  "A contract maps each file to a random secret",
+  "A register maps each tool to a random number",
   "",
-  "+ How to keep the secret V2",
+  "+ How to keep the number V2",
   "",
-  "The problem is that the lock is on the file. If the file is shared, the secret is shared too",
+  "The problem is that the lock is on the shed. If the shed is shared, the number is shared too",
   "",
-  "Smart contracts:",
+  "Shared rules:",
   "",
   "+ Group (members)",
   "",
   "Members and their rights, and:",
   "",
-  "+ making tokens with a chosen count",
+  "+ making vouchers with a chosen count",
   "",
-  "+ making tokens owned by the contract ",
+  "+ making vouchers owned by the register ",
   "",
-  "The contract decides who can read",
+  "The register decides who can borrow",
   "",
-  "+ File storage:",
+  "+ Tool storage:",
   "",
-  "1. Making tokens:",
+  "1. Making vouchers:",
   "",
   "+ PROS",
   "",
@@ -205,13 +205,13 @@ const PROS_CONS = [
   "",
   "+ CONS",
   "",
-  "- Where to keep the secret in it ?",
+  "- Where to keep the number in it ?",
   "",
   "-",
   "",
   "+ FACT",
   "",
-  "1. A table between users and files",
+  "1. A table between members and tools",
   "",
   "+ PROS",
   "",
@@ -242,20 +242,20 @@ describe('"+ PROS" / "+ CONS" lists inside numbered points', () => {
     expect(units.every((u) => u.headingPath.join() === "R&D:")).toBe(true);
     const [, perFile, v2, group, making, table] = units;
     expect(perFile!.text).toBe(
-      "1. For each file:\n\nA contract maps each file to a random secret"
+      "1. For each tool:\n\nA register maps each tool to a random number"
     );
-    expect(v2!.text.startsWith("+ How to keep the secret V2")).toBe(true);
-    expect(v2!.text.endsWith("the secret is shared too")).toBe(true);
-    // "+ making tokens owned..." goes on with the list above it.
+    expect(v2!.text.startsWith("+ How to keep the number V2")).toBe(true);
+    expect(v2!.text.endsWith("the number is shared too")).toBe(true);
+    // "+ making vouchers owned..." goes on with the list above it.
     expect(group!.text).toBe(
-      "+ Group (members)\n\nMembers and their rights, and:\n\n+ making tokens with a chosen count\n\n+ making tokens owned by the contract \n\nThe contract decides who can read"
+      "+ Group (members)\n\nMembers and their rights, and:\n\n+ making vouchers with a chosen count\n\n+ making vouchers owned by the register \n\nThe register decides who can borrow"
     );
-    expect(making!.text.startsWith("1. Making tokens:\n\n+ PROS")).toBe(true);
+    expect(making!.text.startsWith("1. Making vouchers:\n\n+ PROS")).toBe(true);
     expect(making!.text).toContain("- Cheaper than the other way");
     expect(making!.text).toContain("+ CONS");
     expect(making!.text.endsWith("+ FACT")).toBe(true);
     // "- Easier for joins" under "+ FACT" is its item, not a new point.
-    expect(table!.text.startsWith("1. A table between users and files")).toBe(
+    expect(table!.text.startsWith("1. A table between members and tools")).toBe(
       true
     );
     expect(table!.text.endsWith("+ FACT\n\n- Easier for joins")).toBe(true);
@@ -375,7 +375,7 @@ describe("bullet groups", () => {
       "\tA big one is made of 2 up and 1 down",
       "",
       "### Others:",
-      "Nature made 2 other sets, acting like the first:",
+      "The mill sells 2 other sets, packed like the first:",
       "- Small < Middle < Large",
       "- Up < Side < Top",
       "",
@@ -392,7 +392,7 @@ describe("bullet groups", () => {
       [
         "bullets",
         "Particles > Others:",
-        "Nature made 2 other sets, acting like the first:\n- Small < Middle < Large\n- Up < Side < Top",
+        "The mill sells 2 other sets, packed like the first:\n- Small < Middle < Large\n- Up < Side < Top",
       ],
       [
         "paragraph",

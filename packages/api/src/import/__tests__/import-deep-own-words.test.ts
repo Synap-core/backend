@@ -70,14 +70,14 @@ const FILLER =
 
 describe("a drawn record's body is the note's own words", () => {
   const passage = [
-    "Créer une plateforme avec des organisations de partage de fichier pour les",
-    "entreprises, les particuliers et les bibliothèques.",
-    "Les fichiers ajoutés sont monétisés.",
-    "Les lecteurs de fichiers intègrent une IA.",
+    "Créer une plateforme avec des organisations de partage de matériel pour les",
+    "écoles, les particuliers et les ateliers.",
+    "Les outils ajoutés sont assurés.",
+    "Les fiches de prêt indiquent une durée.",
   ].join("\n");
   const body = `## Ambitions\n${passage}\n\n## Suite\n${FILLER}`;
   const paraphrase =
-    "Platform for file-sharing organisations: companies, individuals and libraries.";
+    "Platform for tool-sharing organisations: schools, individuals and workshops.";
   const record = {
     tempId: "a",
     profileSlug: "note",
@@ -101,11 +101,11 @@ describe("a drawn record's body is the note's own words", () => {
   it("a body that is the note's words, spaced otherwise, is kept", () => {
     // Read by the rule itself: in a note, a copy this long is rule 2's.
     const source = sourceText(`Une ligne.\n${passage}\n${FILLER}`);
-    const content = "partage de fichier   pour les\n\nentreprises";
+    const content = "partage de matériel   pour les\n\nécoles";
     const verdict = reviewExtractedRecord(
       // Its title shares a word with the body: a lifted body this short is
       // otherwise a stray line.
-      { slug: "note", title: "Partage de fichiers", content },
+      { slug: "note", title: "Partage de matériel", content },
       source,
       SLUGS,
       { sourceTitle: "Projet" }
@@ -125,7 +125,7 @@ describe("a drawn record's body is the note's own words", () => {
       {
         tempId: "p",
         profileSlug: "person",
-        title: "James Maxwell",
+        title: "Louis Pasteur",
         content: "A physicist the author admires.",
         confidence: 1,
       },
@@ -143,9 +143,9 @@ describe("a fragment never becomes a long note's description", () => {
       `- Point ${i}: the team went over another subject of the week at length.`
   );
   const landing = "- The landing page is not finished yet, a link was shared.";
-  const paymaster =
-    "- A paymaster is needed so that people can bundle their transactions, and the options are that the platform pays, a gas token, or a third party.";
-  const body = [...points, paymaster, landing].join("\n");
+  const treasurer =
+    "- A treasurer is needed so that people can bundle their bookings, and the options are that the platform pays, a prepaid token, or a third party.";
+  const body = [...points, treasurer, landing].join("\n");
   const knowledge = (tempId: string, excerpt: string, said: string) => ({
     tempId,
     profileSlug: "knowledge",
@@ -157,7 +157,7 @@ describe("a fragment never becomes a long note's description", () => {
 
   it("a record folded by the section limit leaves the note undescribed", async () => {
     const out = await run("Meeting", body, [
-      knowledge("a", paymaster, "Paymaster needed for bundled transactions"),
+      knowledge("a", treasurer, "Treasurer needed for bundled bookings"),
       knowledge("b", landing, "Landing page not finished"),
     ]);
     expect(out.stats.extractedDropped["section-limit"]).toBe(1);
@@ -165,7 +165,7 @@ describe("a fragment never becomes a long note's description", () => {
   });
 
   it("nor does a stand-in quoting one part of it", async () => {
-    const facts = ["Ada Lovelace", "James Maxwell"].map((title, i) => ({
+    const facts = ["Ada Lovelace", "Louis Pasteur"].map((title, i) => ({
       tempId: `f${i}`,
       profileSlug: "person",
       title,

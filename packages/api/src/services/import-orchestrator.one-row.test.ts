@@ -72,10 +72,10 @@ import { ImportOrchestrator } from "./import-orchestrator.js";
 const WS = "11111111-1111-4111-8111-111111111111";
 /** The pod's note of the first file, and of the second. */
 const NOTE = "22222222-2222-4222-8222-222222222222";
-const HIGGS = "33333333-3333-4333-8333-333333333333";
+const RYE = "33333333-3333-4333-8333-333333333333";
 /** The older record drawn out of the first note. */
 const OLD = "bd52b94f-9458-4aa7-9137-091bc85599df";
-const OLD_TITLE = "Standard Model particles: fermions and bosons overview";
+const OLD_TITLE = "Country Loaf ingredients: flours and starters overview";
 
 type CreateOp = Extract<CompositeProposalOperation, { op: "create_entity" }>;
 type RelationOp = Extract<
@@ -102,19 +102,19 @@ const relation = (
 
 /** What `deepStructureImportItems` gives for the two files. */
 const graph = (): CompositeProposalOperation[] => [
-  create("src0", "The standard model", { existingEntityId: NOTE }),
-  create("e0", "Fermions and bosons of the Standard Model", {
-    content: "Fermions are the matter particles.",
+  create("src0", "The country loaf", { existingEntityId: NOTE }),
+  create("e0", "Flours and starters of the Country Loaf", {
+    content: "Flours are the bread ingredients.",
   }),
-  create("e1", "Standard Model fermions particles overview", {
-    content: "Each force has its own boson.",
+  create("e1", "Country Loaf flours ingredients overview", {
+    content: "Each dough has its own starter.",
   }),
-  create("e2", "Bosons and fermions particles overview", {
-    content: "The other two generations are unstable.",
+  create("e2", "Starters and flours ingredients overview", {
+    content: "The other two batches are unstable.",
   }),
   // A record linked to the second file's own note, drawn before that note.
-  create("e3", "Higgs particle", { existingEntityId: HIGGS }),
-  create("src1", "The higgs boson", { existingEntityId: HIGGS }),
+  create("e3", "Rye ingredient", { existingEntityId: RYE }),
+  create("src1", "The rye starter", { existingEntityId: RYE }),
   relation("derived_from", "e0", "src0"),
   relation("derived_from", "e1", "src0"),
   relation("derived_from", "e2", "src0"),
@@ -166,8 +166,8 @@ describe("drawn records that are one pod record make one row", () => {
     })[door]({
       source: "obsidian",
       items: [
-        { path: "Physic/The standard model.md", content: "Model body" },
-        { path: "Physic/The higgs boson.md", content: "Higgs body" },
+        { path: "Baking/The country loaf.md", content: "Model body" },
+        { path: "Baking/The rye starter.md", content: "Rye body" },
       ],
       aiStructure: true,
       previewOnly: true,
@@ -178,9 +178,9 @@ describe("drawn records that are one pod record make one row", () => {
     // One row per record, the file's note kept over a record linked to it.
     // By title: the chunked path renames refs.
     expect(rows.map((o) => [o.title, o.existingEntityId])).toEqual([
-      ["The standard model", NOTE],
+      ["The country loaf", NOTE],
       [OLD_TITLE, OLD],
-      ["The higgs boson", HIGGS],
+      ["The rye starter", RYE],
     ]);
     // Every link points at the kept row, none twice, none onto itself.
     const titleOf = new Map(rows.map((o) => [o.ref, o.title]));
@@ -192,7 +192,7 @@ describe("drawn records that are one pod record make one row", () => {
           titleOf.get(o.sourceRef),
           titleOf.get(o.targetRef),
         ])
-    ).toEqual([["references", "The higgs boson", OLD_TITLE]]);
+    ).toEqual([["references", "The rye starter", OLD_TITLE]]);
     expect(out.summary).toContain("linking 3 already in your pod");
     expect(out.quality?.counts.linkedExisting).toBe(3);
     expect(out.quality?.counts.byProfile.note).toBe(3);

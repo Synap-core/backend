@@ -62,7 +62,7 @@ const COMPARISON = [
   "",
   "+ Storage:",
   "",
-  "1. Making tokens:",
+  "1. Making vouchers:",
   "",
   "+ PROS",
   "",

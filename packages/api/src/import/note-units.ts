@@ -118,7 +118,7 @@ const isLabelLine = (line: string): boolean => {
   return text.endsWith(":") || BOLD_LINE.test(line);
 };
 
-/** A label, or a list line that is one ("+ File storage:"). */
+/** A label, or a list line that is one ("+ Tool storage:"). */
 const isTitleLine = (line: string): boolean => {
   if (isLabelLine(line)) return true;
   const text = itemText(line);
@@ -406,7 +406,7 @@ export function noteUnits(body: string, notePath: string): NoteUnit[] {
    * one unit). A bullet goes on after any bullet at the same indent ("- b"
    * under "+ FACT" is its item), unless it ends in ":" (a title opening its
    * own group); a numbered line goes on after a numbered line at the same
-   * indent, unless it is a point over bullets ("2. Paymaster", "- a").
+   * indent, unless it is a point over bullets ("2. Treasurer", "- a").
    */
   const continuesList = (i: number): boolean => {
     const prev = nextFilled(i, -1);
@@ -461,7 +461,7 @@ export function noteUnits(body: string, notePath: string): NoteUnit[] {
     if (outline !== undefined) {
       // A point with its sub-lines, up to the next top-level numbered line
       // when it is numbered; a label or list title left at its end
-      // ("Smart contracts:", "+ File storage:") opens what follows.
+      // ("Shared rules:", "+ Tool storage:") opens what follows.
       let stop = sectionEnd;
       if (NUMBERED_LINE.test(lines[outline]!))
         for (let i = outline + 1; i < sectionEnd; i++)

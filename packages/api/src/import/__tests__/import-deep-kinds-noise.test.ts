@@ -101,9 +101,9 @@ const SLUGS = new Set(KINDS.keys());
 
 describe("rule 4 on a whole note: companies need evidence (finding 6dfcf36d)", () => {
   const body = [
-    "GitHub Copilot, Cursor, et leurs cousins promettent de révolutionner le développement.",
-    "Les organisations non gouvernementales agissent sans territoire : Greenpeace influence les politiques environnementales.",
-    "• Souveraineté numérique (Europe vs GAFAM).",
+    "GitHub Copilot, Cursor, et leurs cousins aident à écrire le code du site du club.",
+    "Les organisations non gouvernementales soutiennent la sortie : Greenpeace informe sur les questions environnementales.",
+    "• Indépendance numérique (Europe vs GAFAM).",
     "Jane Roe a rejoint Acme Labs l'an dernier.",
     // Past the atomic size: a shorter note is not split (rule 6).
     "Autre ligne de la note. ".repeat(30),
@@ -116,7 +116,7 @@ describe("rule 4 on a whole note: companies need evidence (finding 6dfcf36d)", (
         title: "Cursor",
         properties: {
           industry: "SaaS",
-          description: "Concurrent direct cité : IDE intégré.",
+          description: "Outil souvent cité : IDE intégré.",
         },
         confidence: 0.9,
       },
@@ -320,7 +320,7 @@ describe("rule 5 counts what a note says, not who it names (finding fd7e758c)", 
   const body = [
     ...essay(8, 180),
     `Lus ici : ${THINKERS.join(", ")}.`,
-    "Les organisations non gouvernementales agissent sans territoire : Greenpeace influence les politiques.",
+    "Les organisations non gouvernementales soutiennent la sortie : Greenpeace informe les cyclistes.",
   ].join("\n");
   const answer = {
     entities: [
@@ -374,7 +374,7 @@ describe("title variants of one record are one record (finding 6dfcf36d)", () =>
       variantTitleKey("Fonds d’investissement Etatique")
     );
     expect(variantTitleKey("Fonds d'investissement étatiques")).toBe(
-      variantTitleKey("fond d investissement etatique")
+      variantTitleKey("fond d entraide communal")
     );
     expect(variantTitleKey("Max Weber")).not.toBe(
       variantTitleKey("Max Webern")

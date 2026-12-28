@@ -1,6 +1,6 @@
 /**
  * Round 29 of the import dogfood: a meeting note with no "#" heading whose
- * topics are numbered lines ("2. Paymaster", trailing spaces) with "-"
+ * topics are numbered lines ("2. Treasurer", trailing spaces) with "-"
  * bullets under them was ONE section, because the next line of a numbered
  * title is a list line too. Ten ideas then folded under one kept record.
  *

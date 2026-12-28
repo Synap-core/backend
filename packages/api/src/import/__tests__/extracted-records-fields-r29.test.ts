@@ -87,14 +87,14 @@ describe("a decision keeps the reason its note states beside it", () => {
       SLUGS,
       { kinds: new Map([[DECISION.slug, DECISION]]) }
     );
-  const PASSAGE = "Solution: change where sealing is made (ADDR)";
+  const PASSAGE = "Solution: change where the lock is fitted (SHED)";
 
   it("takes the problem paragraph before it", () => {
     const note = `## Ideas
 
 + How to keep the code
 
-The problem is that the sealing is on the file. If the file is shared, the code should also be shared
+The problem is that the lock is on the shed. If the shed is shared, the code should also be shared
 
 ${PASSAGE}
 
@@ -104,17 +104,17 @@ If not shared, we can:
 `;
     const v = review(note, PASSAGE);
     expect(v.properties.rationale).toBe(
-      "The problem is that the sealing is on the file. If the file is shared, the code should also be shared"
+      "The problem is that the lock is on the shed. If the shed is shared, the code should also be shared"
     );
   });
 
   it("takes a French cue after it", () => {
     const note = `${PASSAGE}
 
-Afin de partager le fichier, le code doit suivre. Les autres cas restent ouverts.
+Afin de partager le vélo, le code doit suivre. Les autres cas restent ouverts.
 `;
     expect(review(note, PASSAGE).properties.rationale).toBe(
-      "Afin de partager le fichier, le code doit suivre. Les autres cas restent ouverts."
+      "Afin de partager le vélo, le code doit suivre. Les autres cas restent ouverts."
     );
   });
 
@@ -142,7 +142,7 @@ ${PASSAGE}
   });
 
   it("never reads a heading as the reason", () => {
-    const note = `## Because of the files
+    const note = `## Because of the sheds
 
 ${PASSAGE}
 `;
@@ -150,7 +150,7 @@ ${PASSAGE}
   });
 
   it("replaces a reason of the model.s the note does not state", () => {
-    const note = `The problem is that the sealing is on the file.
+    const note = `The problem is that the lock is on the shed.
 
 ${PASSAGE}
 `;

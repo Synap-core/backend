@@ -694,7 +694,7 @@ describe("the record-level fence", () => {
       {
         op: "create_project",
         ref: "vproject0",
-        name: "WineSafe",
+        name: "TrailMate",
         ...(resilient ? { resilient: true as const } : {}),
       },
     ];
