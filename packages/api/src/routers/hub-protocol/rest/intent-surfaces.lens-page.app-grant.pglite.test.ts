@@ -376,7 +376,10 @@ describe("GET /attention/lens-page — a key bounded by a grant", () => {
   it("since= still bounds Happened", async () => {
     const day = new Date(Date.now() - 86_400_000).toISOString();
     const month = new Date(Date.now() - 30 * 86_400_000).toISOString();
-    const recent = await lensPage("appA", `?since=${encodeURIComponent(day)}`);
+    const recent = await lensPage(
+      "appAProposals",
+      `?since=${encodeURIComponent(day)}`
+    );
     expect(recent.status, recent.text).toBe(200);
     expect(recent.text).toContain(DECIDED_A);
     expect(recent.text).not.toContain(OLD_A);
