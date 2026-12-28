@@ -37,7 +37,7 @@ export const WELCOME_LIST_CAP = 4;
 const HIT = "min-h-11 min-w-11";
 /** A heading that takes focus from code: ring shown, never in the tab order. */
 const FOCUS_RING =
-  "focus:outline-none focus:ring-2 focus:ring-primary/40 rounded-sm";
+  "rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 const PAGE_TITLE_ID = "welcome-title";
 
 export interface WelcomeViewProps {
