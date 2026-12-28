@@ -130,7 +130,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { documents, documentVersions, proposals } from "@synap/database/schema";
 
 const { applyProposalApproval } = await import("../apply-approval.js");
 
