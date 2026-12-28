@@ -1,7 +1,8 @@
 /**
  * A GOAL'S CHANGE AND ITS FACT ARE ONE TRANSACTION, on PGlite: the REAL goal
  * writes (`startTrack`, `applyTrackStatus`, `applyTrackStageAdvance`,
- * `applyTrackDirection`), the REAL repository and the REAL `oweEvent`.
+ * `applyTrackDirection`, `applyTrackParams`, `applyTrackStageAdd`,
+ * `acceptGoalCriterion`), the REAL repository and the REAL `oweEvent`.
  *
  *   - an owe that fails takes the change back with it, and its echo is never
  *     appended (owing after the commit would leave the change behind);
@@ -84,7 +85,10 @@ import {
 } from "../../../__tests__/pglite-ddl.js";
 import { holdTrackEchoes } from "../track-repo.js";
 import {
+  acceptGoalCriterion,
   applyTrackDirection,
+  applyTrackParams,
+  applyTrackStageAdd,
   applyTrackStageAdvance,
   applyTrackStatus,
   getTrack,
@@ -123,7 +127,7 @@ async function goal() {
   if (started.status !== "started") throw new Error(started.status);
   const { id } = started.track;
   await q(
-    `update project_tracks set current_stage = 'a', definition_snapshot = $2::jsonb where id = $1`,
+    `update project_tracks set current_stage = 'a', definition_snapshot = $2::jsonb, criteria = $3::jsonb where id = $1`,
     [
       id,
       JSON.stringify({
@@ -131,7 +135,11 @@ async function goal() {
           { key: "a", name: "A", category: "planned" },
           { key: "b", name: "B", category: "started" },
         ],
+        params: [{ name: "budget", type: "number" }],
       }),
+      JSON.stringify([
+        { key: "x", statement: "It is x.", check: { kind: "judge" } },
+      ]),
     ]
   );
   await q(`delete from event_outbox`);
@@ -145,8 +153,8 @@ const MOVES: Array<{
   name: string;
   type: string;
   run: (track: Goal) => Promise<unknown>;
-  /** Someone else changes what the write was decided on. */
-  overtaken: string;
+  /** Someone else changes what the write was decided on (none: no compare-and-set). */
+  overtaken?: string;
   data: Record<string, unknown>;
 }> = [
   {
@@ -195,7 +203,70 @@ const MOVES: Array<{
         who
       ),
     overtaken: `criteria = '[{"key":"z","statement":"It is z."}]'::jsonb`,
-    data: { projectId: PROJECT, loop: "on" },
+    data: { projectId: PROJECT, workspaceId: null, loop: "on" },
+  },
+  {
+    // Before: only `loop: "on"` owed; an edit that left the loop off echoed.
+    name: "a criteria edit, the loop left off",
+    type: "track.update.completed",
+    run: (t) =>
+      applyTrackDirection(
+        t,
+        project,
+        {
+          criteria: ["x", "y"].map((key) => ({
+            key,
+            statement: `It is ${key}.`,
+            check: { kind: "judge" },
+          })),
+        },
+        who
+      ),
+    overtaken: `criteria = '[{"key":"z","statement":"It is z."}]'::jsonb`,
+    data: { projectId: PROJECT, workspaceId: null },
+  },
+  {
+    name: "a direction edit",
+    type: "track.update.completed",
+    run: (t) => applyTrackDirection(t, project, { direction: "Aim" }, who),
+    data: { projectId: PROJECT, workspaceId: null },
+  },
+  {
+    name: "a params change",
+    type: "track.update.completed",
+    run: (t) => applyTrackParams(t, project, { budget: "5" }, USER),
+    data: { projectId: PROJECT, workspaceId: null, changedKeys: ["budget"] },
+  },
+  {
+    name: "a criterion verdict",
+    type: "track.update.completed",
+    run: (t) =>
+      acceptGoalCriterion({
+        trackId: t.id,
+        criterionKey: "x",
+        decision: "changes_asked",
+        note: "Redo it.",
+        actor,
+      }),
+    data: {
+      projectId: PROJECT,
+      workspaceId: null,
+      criterion: "x",
+      decision: "changes_asked",
+    },
+  },
+  {
+    name: "a stage added",
+    type: "track.update.completed",
+    run: (t) =>
+      applyTrackStageAdd(
+        t,
+        project,
+        { name: "C", key: "c" },
+        { userId: USER, addedBy: USER }
+      ),
+    overtaken: `definition_snapshot = '{"stages":[{"key":"a","name":"A","category":"planned"}]}'::jsonb`,
+    data: { projectId: PROJECT, workspaceId: null, addedStage: "c" },
   },
 ];
 
@@ -245,14 +316,19 @@ describe.each(MOVES)("$name", ({ type, run, overtaken, data }) => {
     expect(h.echoes).toEqual([`track.update.completed ${track.id}`]);
   });
 
-  it("owes nothing when someone else moved the goal first", async () => {
-    const track = await goal();
-    await q(`update project_tracks set ${overtaken} where id = $1`, [track.id]);
-    await expect(run(track)).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(await owedBy(track.id)).toEqual([]);
-    expect(h.echoes).toEqual([]);
-    expect(h.delivered).toEqual([]);
-  });
+  it.skipIf(!overtaken)(
+    "owes nothing when someone else moved the goal first",
+    async () => {
+      const track = await goal();
+      await q(`update project_tracks set ${overtaken} where id = $1`, [
+        track.id,
+      ]);
+      await expect(run(track)).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await owedBy(track.id)).toEqual([]);
+      expect(h.echoes).toEqual([]);
+      expect(h.delivered).toEqual([]);
+    }
+  );
 });
 
 describe("a start", () => {

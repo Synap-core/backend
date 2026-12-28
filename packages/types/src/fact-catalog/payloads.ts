@@ -772,6 +772,27 @@ export const ExternalWebhookReceivedPayload = z.object({
   inboundDeliveryId: id,
 });
 
+/** An agent's standing rules were sent to it (`delivery-record.ts`). */
+export const StandingSentPayload = z.looseObject({
+  agentUserId: id,
+  channel: z.string(),
+  /** The version of the whole block sent. */
+  version: z.string(),
+  sessionId: id.nullable(),
+  rules: z.array(
+    z.looseObject({ skillId: id, revision: z.number().nullable() })
+  ),
+});
+
+/** A stored skill's body was loaded (`delivery-record.ts`). */
+export const SkillLoadedPayload = z.looseObject({
+  skillId: id,
+  revision: z.number(),
+  agentUserId: id.nullable(),
+  channel: z.string(),
+  sessionId: id.nullable(),
+});
+
 /**
  * The history row of a Wait change (`wait.created` ... `wait.superseded`),
  * owed by the Wait door in the same transaction as the row
@@ -796,17 +817,19 @@ export const WaitChangedPayload = z.looseObject({
 });
 
 /**
- * A run's GitHub pass (`github.pass_minted`, `subjectType: "focus_session"`;
+ * A run's code pass (`code.pass_minted`, `subjectType: "focus_session"`;
  * `services/github/github-pass.ts`, design 2763e190 G2b): which run got a
  * token, for which repositories and permissions, until when. Never the token.
  */
-export const GithubPassMintedPayload = z.looseObject({
+export const CodePassMintedPayload = z.looseObject({
   agentUserId: id.nullable(),
   /** The run's process (`<host>:<pid>:<launchedAtMs>`). */
   process: z.string(),
   epoch: z.number().int(),
-  /** `owner/name`, as the Control Plane scoped the token. */
-  repositories: z.array(z.string()),
+  /** The code host the token is for (`github.com`). */
+  host: z.string(),
+  /** The repositories on that host, as the Control Plane scoped the token. */
+  repos: z.array(z.string()),
   permissions: z.record(z.string(), z.string()),
   expiresAt: z.string(),
 });

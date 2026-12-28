@@ -102,7 +102,7 @@ import {
 import {
   paramOwedSlots,
   PARAM_SLOT_CIRCUMSTANCE,
-  unfilledPlaceholders,
+  resolveGoalOverride,
 } from "../focus-sessions/param-slots.js";
 import { fileAskList } from "../focus-sessions/file-ask-list.js";
 import { createLogger } from "@synap-core/core";
@@ -766,12 +766,12 @@ export async function instantiateSessionRow(
   // one: nothing rendered it, so the agent got the braces (two prospect-list
   // runs, sessions a43c5ed9 and d3cae694). A run never starts on a placeholder
   // of its own params: that text is rendered here, with the same values.
-  const prompt =
-    input.goalOverride != null
-      ? unfilledPlaceholders([input.goalOverride], declaredParams).length > 0
-        ? resolveGoal(input.goalOverride, promptValues, playbook.id)
-        : input.goalOverride
-      : resolveGoal(playbook.goalTemplate, promptValues, playbook.id);
+  const prompt = resolveGoalOverride(
+    input.goalOverride,
+    playbook.goalTemplate,
+    declaredParams,
+    (text) => resolveGoal(text, promptValues, playbook.id)
+  );
   const goal =
     input.ownGoal?.trim() || buildRunSessionTitle(playbook.name, subjectTitle);
   // The display NAME. `goal` above stays exactly as it was — it is the

@@ -20,11 +20,10 @@
  */
 
 import { Button, Snippet } from "@heroui/react";
-import { AlertTriangle, Bot, Lock, Workflow } from "lucide-react";
+import { Bot, Lock, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
-  AGENT_MATRIX_LIMITS,
   matrixMarkMode,
   type AgentMatrix,
   type MatrixAgentRow,
@@ -51,6 +50,7 @@ import { AgentList, PodDefaultLine } from "./agent-list";
 import { en, fr } from "./copy";
 import { VerdictMark } from "../../../components/verdict-mark";
 import { MatrixGrid } from "./matrix-grid";
+import { PartialBanner } from "./partial-banner";
 import { WhyDrawer, type WhyTarget } from "./why-drawer";
 
 const CATALOGS = { en, fr };
@@ -113,30 +113,6 @@ export function ApprovalsGrid({
         </div>
       )}
     </>
-  );
-}
-
-function PartialBanner({
-  partial,
-}: {
-  partial: NonNullable<AgentMatrix["partial"]>;
-}) {
-  const t = useT(CATALOGS);
-  return (
-    <p
-      role="status"
-      className="flex items-start gap-2 rounded-lg bg-status-stale/10 px-3 py-2 type-meta text-status-stale ring-1 ring-inset ring-status-stale/30"
-    >
-      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-      <span>
-        {t("partial", {
-          agents: partial.agentsOmitted,
-          columns: partial.columnsOmitted,
-          maxAgents: AGENT_MATRIX_LIMITS.agents,
-          maxColumns: AGENT_MATRIX_LIMITS.columns,
-        })}
-      </span>
-    </p>
   );
 }
 

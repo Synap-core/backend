@@ -735,6 +735,46 @@ const ROWS: ReadonlyArray<{
     session: LIVE,
     slot: { ...ASK, owedSince: 5 },
   },
+  // ── Later (isSetAside): the person's own stamp wins until its time ──────
+  {
+    rulesOut: "a future Later ignored (the badge counted it)",
+    session: LIVE,
+    slot: { ...ASK, laterUntil: new Date(NOW.getTime() + DAY).toISOString() },
+  },
+  {
+    rulesOut: "a future Later on a stopped session read as Stopped",
+    session: { startedAt: ago(20 * DAY) },
+    slot: { ...ASK, laterUntil: new Date(NOW.getTime() + DAY).toISOString() },
+  },
+  {
+    rulesOut: "a future Later on a system ask taken from from_system",
+    session: LIVE,
+    slot: {
+      owner: "human",
+      askCause: { kind: "decision" },
+      laterUntil: new Date(NOW.getTime() + DAY).toISOString(),
+    },
+  },
+  {
+    rulesOut: "a lapsed Later still set aside",
+    session: LIVE,
+    slot: { ...ASK, laterUntil: ago(DAY) },
+  },
+  {
+    rulesOut: "a Later stamped exactly now still set aside",
+    session: LIVE,
+    slot: { ...ASK, laterUntil: NOW.toISOString() },
+  },
+  {
+    rulesOut: "an unreadable Later stamp read as set aside",
+    session: LIVE,
+    slot: { ...ASK, laterUntil: "next week" },
+  },
+  {
+    rulesOut: "a numeric Later stamp read as set aside",
+    session: LIVE,
+    slot: { ...ASK, laterUntil: NOW.getTime() + DAY },
+  },
   // ── blocks an open PR: never aged, never Stopped (plan 2c8fca91 §4) ─────
   {
     rulesOut: "a 9-day ask blocking an open PR aged into Review later",

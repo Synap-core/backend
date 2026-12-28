@@ -879,6 +879,29 @@ describe("F4 — the list read of a goal's runs is bounded, and derives the same
     expect(bounded.length).toBeLessThan(full.length);
   });
 
+  it("a person's changed grade counts, the earlier one does not, in either read", async () => {
+    const id = await goal("Graded again", PROJECT, person(OWNER), {
+      criteria: [crit("tone"), crit("legal")],
+    });
+    const r = await closedRun(id, ["tone", "legal"]);
+    await grade(r, "tone", "fail", "human", OWNER, 20);
+    await grade(r, "tone", "pass", "human", OWNER, 10);
+    await grade(r, "legal", "pass", "human", OWNER, 20);
+    await grade(r, "legal", "fail", "human", OWNER, 10);
+    const track = (await getTrack(id, person(OWNER)))!;
+    for (const read of [loadGoalRuns, loadGoalRunsForRead]) {
+      const runs = (await read([track])).runsOf.get(id)!;
+      const marks = deriveGoalCriteria(readGoalCriteria(track.criteria), runs, {
+        judgeId: OWNER,
+      });
+      expect(marks.map((c) => [c.key, c.claim !== null])).toEqual([
+        ["tone", true],
+        ["legal", false],
+      ]);
+      expect(marks[1]!.mark).toBe("not_met");
+    }
+  });
+
   /** A goal of counted checks, each accepted by its judge 60 minutes ago. */
   async function acceptedGoal(name: string, keys: string[]) {
     const counted = (key: string) => ({

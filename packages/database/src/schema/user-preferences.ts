@@ -16,6 +16,7 @@ import type {
   EntityMetadataSchemas,
   UIPreferences,
   GraphPreferences,
+  AgentCodePushGrant,
   AgentGithubPushGrant,
 } from "@synap-core/types/preferences/model";
 
@@ -27,6 +28,7 @@ export type {
   EntityOpenMode,
   UIPreferences,
   GraphPreferences,
+  AgentCodePushGrant,
   AgentGithubPushGrant,
 } from "@synap-core/types/preferences/model";
 
@@ -102,10 +104,17 @@ export const userPreferences = pgTable("user_preferences", {
   orchestratorAgentId: text("orchestrator_agent_id"),
 
   /**
-   * The person lets their agents push to GitHub (0539, design 2763e190 G2b):
-   * the repositories a live claimed run may get a narrowed token for
-   * (`github-pass`). Null = not allowed. Written only by the person-only door
-   * (`preferences.setAgentGithubPush`).
+   * The person lets their agents push code (0591, Plan 3 D1): the
+   * repositories, each on its code host, a live claimed run may get a narrowed
+   * token for (`code-pass`). Null = not allowed. Written only by the
+   * person-only door (`preferences.setAgentCodePush`).
+   */
+  agentCodePush: jsonb("agent_code_push").$type<AgentCodePushGrant>(),
+
+  /**
+   * The same grant before it named a code host (0539). The version before 0591
+   * writes this one only, so `readAgentCodePush` reads both: never read one
+   * column alone.
    */
   agentGithubPush: jsonb("agent_github_push").$type<AgentGithubPushGrant>(),
 

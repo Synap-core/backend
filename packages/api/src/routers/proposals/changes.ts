@@ -108,6 +108,8 @@ const ENTITY_SHAPE_KEYS = new Set([
   "description",
   "profileSlug",
   "documentId",
+  "homeWorkspaceId",
+  "deleteProperties",
   "properties",
   "notAdded",
 ]);
@@ -120,6 +122,7 @@ export function buildProposalChanges(
     preview?: string | null;
     type?: string | null;
     documentId?: string | null;
+    homeWorkspaceId?: string | null;
     properties?: unknown;
   },
   /**
@@ -318,6 +321,27 @@ export function buildProposalChanges(
     }
   }
 
+  // The space a pod-wide record is filed for (`null` clears it). The before is
+  // the snapshot's (`null` = was in none), else, while nothing has applied, the
+  // live home; the client names both and never shows the id.
+  if (data.homeWorkspaceId !== undefined) {
+    changes.push({
+      path: "homeWorkspaceId",
+      label: "Filed in",
+      operation,
+      before:
+        operation !== "update"
+          ? undefined
+          : previousData?.homeWorkspaceId !== undefined
+            ? previousData.homeWorkspaceId
+            : options.measureDrift
+              ? (current?.homeWorkspaceId ?? undefined)
+              : undefined,
+      after: data.homeWorkspaceId,
+      valueType: valueTypeOf(data.homeWorkspaceId),
+    });
+  }
+
   // The BODY a create brings is what the reviewer approves first. `content`
   // stays in NON_ENTITY_INFRA_KEYS (a byte-identical cross-repo twin), so the
   // fallback never emits it: it is emitted HERE, once, for a create only. Live
@@ -368,6 +392,22 @@ export function buildProposalChanges(
       valueType: valueTypeOf(value),
       ...(measureDrift ? { drift: propertyDrift(key) } : {}),
     });
+  }
+
+  // A cleared property is a removal of THAT field, with what it held, never a
+  // row listing raw keys. A key the same patch also sets is a set (the write
+  // deletes first, then merges).
+  if (operation === "update" && Array.isArray(data.deleteProperties)) {
+    for (const key of data.deleteProperties) {
+      if (typeof key !== "string" || Object.hasOwn(properties, key)) continue;
+      changes.push({
+        path: `properties.${key}`,
+        label: labelFromPath(key),
+        operation: "delete",
+        before: beforePropFor(key),
+        valueType: valueTypeOf(beforePropFor(key)),
+      });
+    }
   }
 
   // The ONE nested key this builder promotes (see the block after the fallback).

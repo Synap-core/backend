@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 205,
+  "eventCount": 207,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -3911,6 +3911,43 @@
       }
     },
     {
+      "key": "STANDING_RULES_SENT",
+      "type": "standing.send.recorded",
+      "label": "Standing rules sent",
+      "domain": "Agents",
+      "description": "An agent's standing rules were sent to it, each with its revision. No list, search or sync returns it.",
+      "subject": { "type": "standing", "id": "the agent's user" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["agentUserId", "channel", "sessionId", "version"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "agentUserId": { "type": "string" },
+          "channel": { "type": "string" },
+          "version": { "type": "string" },
+          "sessionId": { "type": ["string", "null"] },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "skillId": { "type": "string" },
+                "revision": { "type": ["number", "null"] }
+              },
+              "required": ["skillId", "revision"],
+              "additionalProperties": {}
+            }
+          }
+        },
+        "required": ["agentUserId", "channel", "version", "sessionId", "rules"],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "CONNECTOR_AUTH_EXPIRED",
       "type": "connector.auth_expire.completed",
       "label": "Connection expired",
@@ -3929,6 +3966,44 @@
       "payloadSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "SKILL_LOADED",
+      "type": "skill.load.recorded",
+      "label": "Skill loaded",
+      "domain": "Agents",
+      "description": "A skill was loaded through synap_load_skill, at one revision. No list, search or sync returns it.",
+      "subject": { "type": "skill", "id": "the skill" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [
+        "agentUserId",
+        "channel",
+        "revision",
+        "sessionId",
+        "skillId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "skillId": { "type": "string" },
+          "revision": { "type": "number" },
+          "agentUserId": { "type": ["string", "null"] },
+          "channel": { "type": "string" },
+          "sessionId": { "type": ["string", "null"] }
+        },
+        "required": [
+          "skillId",
+          "revision",
+          "agentUserId",
+          "channel",
+          "sessionId"
+        ],
         "additionalProperties": {}
       }
     },
@@ -5807,11 +5882,11 @@
       }
     },
     {
-      "key": "GITHUB_PASS_MINTED",
-      "type": "github.pass_minted",
-      "label": "GitHub pass handed to a run",
+      "key": "CODE_PASS_MINTED",
+      "type": "code.pass_minted",
+      "label": "Code pass handed to a run",
       "domain": "Focus sessions",
-      "description": "A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself).",
+      "description": "A live run of a session got a code host token narrowed to the repositories its person allowed (never the token itself).",
       "subject": { "type": "focus_session", "id": "the session" },
       "source": "pod",
       "class": "fact",
@@ -5822,8 +5897,9 @@
         "agentUserId",
         "epoch",
         "expiresAt",
+        "host",
         "process",
-        "repositories"
+        "repos"
       ],
       "payloadSchema": {
         "type": "object",
@@ -5835,7 +5911,8 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
-          "repositories": { "type": "array", "items": { "type": "string" } },
+          "host": { "type": "string" },
+          "repos": { "type": "array", "items": { "type": "string" } },
           "permissions": {
             "type": "object",
             "propertyNames": { "type": "string" },
@@ -5847,7 +5924,8 @@
           "agentUserId",
           "process",
           "epoch",
-          "repositories",
+          "host",
+          "repos",
           "permissions",
           "expiresAt"
         ],

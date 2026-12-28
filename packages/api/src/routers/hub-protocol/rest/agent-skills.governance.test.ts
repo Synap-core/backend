@@ -143,6 +143,12 @@ vi.mock("../../../services/skills/search.js", () => ({
   }),
 }));
 
+// Same reason: the agent-type warning reads the user table through the real
+// schema. The warning is pinned in `services/knowhow/` tests, not here.
+vi.mock("../../../services/knowhow/agent-type-names.js", () => ({
+  agentTypesWarning: async () => null,
+}));
+
 // Same reason: the reserved-slug lookup reads the real schema. Refusal is
 // pinned behaviourally in `services/skills/__tests__/skill-ranking.pglite.test.ts`.
 vi.mock("../../../services/skills/reserved-slug.js", () => ({

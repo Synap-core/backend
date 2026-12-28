@@ -53,7 +53,6 @@ import {
   ensureTeamPersonForMember,
   recordInviteAcceptance,
   listPodInviteSpaces,
-  ProjectMemberRepository,
   projectMembers,
   projects,
   inArray,
@@ -68,6 +67,7 @@ import {
 import { TRPCError } from "@trpc/server";
 import { isOwnershipInvite } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
+import { addProjectMemberOwing } from "../../services/project-member-fact.js";
 import { notifyPodOwnershipHandedOver } from "../../notifications/pod-ownership-notice.js";
 import {
   backfillManagedPodSynapAiReach,
@@ -318,19 +318,13 @@ async function seatProjectGuest(
       resource,
     };
   }
-  const dbConn = await getDb();
-  const member = await new ProjectMemberRepository(dbConn, eventRepository).add(
-    { projectId, userId, role: "guest", invitedBy: invite.invitedBy },
-    userId
-  );
-  await auditLog({
-    subjectType: "projectMember",
-    action: "create",
-    phase: "completed",
-    subjectId: member.id,
-    userId,
-    workspaceId: project.workspaceId ?? undefined,
-    data: {
+  // The seat and its `projectMember.create` fact commit together; the log row
+  // is the fact's one events row.
+  await addProjectMemberOwing({
+    member: { projectId, userId, role: "guest", invitedBy: invite.invitedBy },
+    actingUserId: userId,
+    workspaceId: project.workspaceId ?? null,
+    auditData: {
       projectId,
       role: "guest",
       inviteId: invite.id,
@@ -469,17 +463,22 @@ async function acceptOwnershipInvite(
   // 2026: optimistic, no friction for the new owner), whatever its builder
   // used while setting it up. Through the one mode writer, in the managing
   // admin's name, so Approvals shows who chose it. The new owner changes it
-  // in Settings › Approvals. Non-fatal: the hand-over has committed.
-  try {
-    await setPodGovernanceMode(db, {
-      mode: DEFAULT_POD_GOVERNANCE_MODE,
-      userId: invite.invitedBy,
-    });
-  } catch (err) {
-    logger.warn(
-      { err },
-      "Managed pod: its governance mode was not set to the default at hand-over; an admin sets it in Settings › Approvals"
-    );
+  // in Settings › Approvals. Only at the FIRST hand-over: when the owner
+  // passes an already managed pod on, the mode they chose stays, and the
+  // mode is never set in the name of the one who is handing over (who is
+  // not its manager). Non-fatal: the hand-over has committed.
+  if (handover.firstHandover) {
+    try {
+      await setPodGovernanceMode(db, {
+        mode: DEFAULT_POD_GOVERNANCE_MODE,
+        userId: handover.managedBy.userId,
+      });
+    } catch (err) {
+      logger.warn(
+        { err },
+        "Managed pod: its governance mode was not set to the default at hand-over; an admin sets it in Settings › Approvals"
+      );
+    }
   }
   // The pod is managed from now on: every member's AI gets the same default,
   // once (stamped; a failed member is retried at the next boot).
@@ -549,5 +548,8 @@ async function tellCpOwnershipChanged(
     actorEmail: user.email ?? undefined,
     actorUserId: user.id,
     ownership,
+    // The CP learns the new owner from this notice alone: a failed try is
+    // queued and tried again.
+    retryIfFailed: true,
   });
 }

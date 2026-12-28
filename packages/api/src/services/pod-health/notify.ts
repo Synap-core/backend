@@ -84,6 +84,10 @@ const HEADLINES: Record<string, Record<Level, string>> = {
     warning: "Your pod keeps webhook signing secrets in plain text",
     critical: "Your pod keeps webhook signing secrets in plain text",
   },
+  events: {
+    warning: "Your pod’s event history is getting very large",
+    critical: "Your pod’s event history is getting very large",
+  },
   extension: {
     warning: "Your pod’s database extension is behind its image",
     critical: "Your pod’s database extension is behind its image",

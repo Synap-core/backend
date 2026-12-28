@@ -122,6 +122,7 @@ export * from "./place-words.js";
 
 /** What a document's format is called: "Text", "HTML artifact" (`resolveDocumentFormatLabel`). */
 export * from "./document-format-words.js";
+export * from "./space-heading-words.js";
 
 /** The MCP OAuth scopes in words (`resolveOAuthScopeLabel`), for consent. */
 export * from "./oauth-scope-words.js";
@@ -934,7 +935,7 @@ export const LINEAGE_EDGE_LABELS: Readonly<
   replaces: { outgoing: "Replaces", incoming: "Replaced by" },
   // `X --serves--> G`: a session or a sub-goal does its work FOR goal G.
   serves: { outgoing: "Serves", incoming: "Served by" },
-  // `G --advances--> W`: goal G moves space W (a pillar of its project).
+  // `G --advances--> W`: goal G moves space W (a space its project uses).
   advances: { outgoing: "Advances", incoming: "Advanced by" },
   // ── Every other stored `links` type, read from its TO end ────────────────
   // Without these an incoming edge showed its FORWARD word ("Targets") plus a
@@ -1988,7 +1989,7 @@ const STATUS_LABEL_ROWS = {
   // `stale` means three different things in this product: a session the reaper
   // gave up on (progress), a sync that is out of date (freshness), and a broken
   // renderer binding. "Stalled" imposes the progress reading (and is the
-  // pillar-health word of the separate `stalled` token); "Out of date" imposes
+  // project-space health word of the separate `stalled` token); "Out of date" imposes
   // the freshness one. Both are wrong somewhere, so this table — which
   // is GLOBAL and cannot know the domain — stays neutral. A surface that knows
   // its domain should supply its own word (the data-sync and renderer surfaces
@@ -2144,8 +2145,8 @@ const STATUS_LABEL_ROWS = {
   // (`automation_runs.status`, `automation_step_runs.status`): a calm outcome,
   // not a failure; its unit state is `blocked` on a rule (`units/state.ts`).
   blocked_by_policy: "Blocked by policy",
-  // A project PILLAR's derived health (`units/pillar-health.ts`), worst
-  // first, and the words of its goal counts (the pillar's bar legend).
+  // The derived health of a space a project uses (`units/pillar-health.ts`), worst
+  // first, and the words of its goal counts (that space's bar legend).
   no_active_goal: "No active goal",
   stalled: "Stalled",
   unproven: "Not validated yet",
@@ -4740,6 +4741,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "denied-by-rule": "Set to never",
     "admin-actions": "Admin actions always ask",
     "force-propose": "A change of scope or identity",
+    "home-space-change": "Filing into a space",
     "project-filing": "Filing into a project",
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",

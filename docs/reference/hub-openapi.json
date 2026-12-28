@@ -2949,6 +2949,7 @@
           },
           "relationType": { "type": "string", "minLength": 1, "maxLength": 64 },
           "aiStructure": { "type": "boolean", "default": false },
+          "engine": { "type": "string", "enum": ["draw", "units"] },
           "items": {
             "type": "array",
             "items": {
@@ -16456,6 +16457,7 @@
                     "maxLength": 64
                   },
                   "aiStructure": { "type": "boolean", "default": false },
+                  "engine": { "type": "string", "enum": ["draw", "units"] },
                   "sessionId": { "type": "string", "format": "uuid" },
                   "projectId": { "type": ["string", "null"], "format": "uuid" },
                   "forceSession": { "type": "boolean" },
@@ -18482,6 +18484,11 @@
                       "not_relevant",
                       "other"
                     ]
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The revision the person saw (`revisionHistory.length`). A proposal revised since is refused with 409, code REVIEWED_REVISION_STALE, and nothing changes. Absent: not compared."
                   }
                 }
               }
@@ -18522,6 +18529,14 @@
           },
           "404": {
             "description": "Proposal not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Already decided, or revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -18584,6 +18599,11 @@
                       "accepted"
                     ],
                     "description": "Why it was dropped. `accepted` = keep it as it is: an item pack never proposes it again."
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The revision the person saw (`revisionHistory.length`). A proposal revised since is refused with 409, code REVIEWED_REVISION_STALE, and nothing changes. Absent: not compared."
                   }
                 }
               }
@@ -18632,7 +18652,7 @@
             }
           },
           "409": {
-            "description": "The proposal is no longer pending, or names no such item",
+            "description": "The proposal is no longer pending, names no such item, or (reject) was revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -18716,7 +18736,7 @@
             }
           },
           "409": {
-            "description": "The proposal is no longer pending, or names no such item",
+            "description": "The proposal is no longer pending, names no such item, or (reject) was revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -19423,7 +19443,7 @@
       "post": {
         "tags": ["Media"],
         "summary": "Transcribe one recording (dictation)",
-        "description": "multipart/form-data: `file` (audio/*, at most 25 MB), `language?` (ISO-639-1). Stores nothing. Requires hub-protocol.read and chat.stream; takes one unit of the person's AI limit.",
+        "description": "multipart/form-data: `file` (audio/*, at most 25 MB), `language?` (ISO-639-1), `lane?` (`instant`, the default, for words a person waits on; `pack` for one piece of a long recording: it may wait up to five minutes in the pod's engine line and is decoded more carefully). Stores nothing. Requires hub-protocol.read and chat.stream; takes one unit of the person's AI limit.",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {
@@ -19446,7 +19466,7 @@
             }
           },
           "400": {
-            "description": "No `file` part",
+            "description": "No `file` part, or a `lane` that is not `instant` or `pack`",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -61418,6 +61438,115 @@
         }
       }
     },
+    "/focus-sessions/{id}/outputs/attest": {
+      "post": {
+        "tags": ["FocusSessions"],
+        "summary": "Close an \"act\" ask: \"I did it\" (people only)",
+        "description": "The person says they did the thing an agent handed them (signed it, sent it): the slot is closed as done, the receipt is posted in the session room as the person, and the agent that handed it over is woken. Only for an `act` ask or an ask-less slot a person owes; an ask that wants an answer is refused (400 `ask_invalid:`: answer it through `/outputs/answer`). Refused (403) for an agent key. 409 when the slot has already moved on (done, retired, not the person's) or its ask changed (`ask_changed:`). `askFingerprint` / `askVersion` bind the tap to the ask the person saw. Emits `focus_session.slot_attested.completed`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedLabel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "askFingerprint": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "askVersion": { "type": "integer", "exclusiveMinimum": 0 }
+                },
+                "required": ["expectedLabel"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": { "type": "boolean" },
+                    "expectedLabel": { "type": "string" },
+                    "kind": { "type": "string" },
+                    "messageId": { "type": ["string", "null"] },
+                    "questionId": { "type": ["string", "null"] },
+                    "wokeAgentType": { "type": ["string", "null"] },
+                    "triggered": { "type": "boolean" }
+                  },
+                  "required": [
+                    "ok",
+                    "expectedLabel",
+                    "kind",
+                    "messageId",
+                    "questionId",
+                    "wokeAgentType",
+                    "triggered"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "The slot already moved on, or its ask changed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/focus-sessions/{id}/answers/relay": {
       "post": {
         "tags": ["FocusSessions"],
@@ -62007,11 +62136,154 @@
         }
       }
     },
+    "/focus-sessions/{id}/code-pass": {
+      "post": {
+        "tags": ["FocusSessions"],
+        "summary": "Get a code host token for the live claimed run",
+        "description": "Design 2763e190 G2b: a worker run asks for a token of its code host (`host`, GitHub today) narrowed to the repositories its person allowed agents to push to (`repos` narrows them further; default: all of them), with write access to push a branch and open its change for review, valid at most one hour. Git signs in over https to `host` with `username` and `secret`. Answered only for the LIVE CLAIMED run: the process and `epoch` of its run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run (stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 `GITHUB_PUSH_NOT_GRANTED` when the person has not allowed agents to push, `GITHUB_REPOS_NOT_GRANTED` when none of the asked repositories is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`; 424 `GITHUB_MINT_REFUSED` with the Control Plane's own `cpCode` when it answered a refusal (e.g. `GITHUB_MINT_DISABLED`). The secret is never stored or logged by the pod: keep it in memory and never print it.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "process": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "epoch": { "type": "integer", "minimum": 1 },
+                  "repos": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 3,
+                      "maxLength": 201
+                    },
+                    "minItems": 1,
+                    "maxItems": 20
+                  }
+                },
+                "required": ["process", "epoch"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "host": { "type": "string" },
+                    "username": { "type": "string" },
+                    "secret": { "type": "string" },
+                    "expiresAt": { "type": "string" },
+                    "repos": { "type": "array", "items": { "type": "string" } }
+                  },
+                  "required": [
+                    "host",
+                    "username",
+                    "secret",
+                    "expiresAt",
+                    "repos"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Not the live claimed run",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "The pod is not enrolled",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "424": {
+            "description": "The Control Plane refused the token (`code: GITHUB_MINT_REFUSED`, its own code in `cpCode`)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many passes",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "502": {
+            "description": "The Control Plane failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "No Control Plane",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/focus-sessions/{id}/github-pass": {
       "post": {
         "tags": ["FocusSessions"],
-        "summary": "Get a GitHub token for the live claimed run",
-        "description": "Design 2763e190 G2b: a worker run asks for a GitHub App token narrowed to the repositories its person allowed agents to push to (`repositories` narrows them further; default: all of them), with write access to push a branch and open its change for review (the answer's `permissions`), valid at most one hour. Answered only for the LIVE CLAIMED run: the process and `epoch` of its run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run (stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 `GITHUB_PUSH_NOT_GRANTED` when the person has not allowed agents to push, `GITHUB_REPOS_NOT_GRANTED` when none of the asked repositories is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`; 424 `GITHUB_MINT_REFUSED` with the Control Plane's own `cpCode` when it answered a refusal (e.g. `GITHUB_MINT_DISABLED`). The token is never stored or logged by the pod: keep it in memory and never print it.",
+        "summary": "Get a GitHub token for the live claimed run (older name)",
+        "description": "The older name of `POST /focus-sessions/{id}/code-pass`, kept for the workers already installed: the same pass, checks, refusals and limit, with GitHub's words in the ask (`repositories`) and the answer. Use `code-pass`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -64065,7 +64337,7 @@
       "get": {
         "tags": ["Attention"],
         "summary": "A lens page, whole: what needs you, what is happening, what was produced",
-        "description": "Every class of the lens page at a scope (`signals.list({ lens: 'page' })`): Needs you, Proposed, Happening, Produced, Happened, plus the status banner, read with the caps every lens host asks for (`LENS_PAGE_READ_CAPS`). The scope is the narrowing lens (`workspaceId`, optionally with `projectId`; `projectId`; `trackId`; `sessionId`); none = the pod. `since` bounds Happened (a session sends none). Read by a space package's frame through the browser's host bridge, which stamps the scope.",
+        "description": "Every class of the lens page at a scope (`signals.list({ lens: 'page' })`): Needs you, Proposed, Happening, Produced, Happened, plus the status banner, read with the caps every lens host asks for (`LENS_PAGE_READ_CAPS`). The scope is the narrowing lens (`workspaceId`, optionally with `projectId`; `projectId`; `trackId`; `sessionId`); none = the pod. `since` bounds Happened (a session sends none). Read by a space package's frame through the browser's host bridge, which stamps the scope. A key bounded by a grant needs `session.read` (403 otherwise) and reads only what its grant reads: Needs you and Proposed as `GET /needs-you`, Happening, Produced and Happened's ledger through the floors that AND its grant; `withheld` names the halves it did not read (the person's notifications, captures and invites, and Happened's data `events`). `withheld` is absent for the whole read.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {

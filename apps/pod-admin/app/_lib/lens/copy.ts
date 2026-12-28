@@ -12,6 +12,7 @@ export const en = {
   "lens.spaceLoadFailed": "This space couldn’t be loaded.",
   "lens.unfiltered":
     "This Home isn’t narrowed to {project}: it shows all of {space}.",
+  "lens.failed": "This place couldn’t be read. Try again",
   "lens.pod": "Your pod",
   "lens.pod.aria": "Your pod",
   "lens.menu": "About {place} and more",
@@ -37,6 +38,7 @@ export const fr: Catalog<typeof en> = {
   "lens.spaceLoadFailed": "Cet espace n’a pas pu être chargé.",
   "lens.unfiltered":
     "Cet accueil n’est pas limité à {project} : il montre tout {space}.",
+  "lens.failed": "Cet endroit n’a pas pu être lu. Réessayer",
   "lens.pod": "Votre pod",
   "lens.pod.aria": "Votre pod",
   "lens.menu": "À propos de {place} et plus",

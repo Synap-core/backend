@@ -55,10 +55,16 @@ export const SetupOffersInputSchema = z
   .object({
     toolId: z.string().uuid().optional(),
     provider: z.string().min(1).max(100).optional(),
+    /**
+     * A package's capability id (what a key package is saved against): its
+     * tools are the ones linked `member_of` that capability.
+     */
+    capabilityId: z.string().uuid().optional(),
   })
-  .refine((v) => !!v.toolId !== !!v.provider, {
-    message: "Give exactly one of toolId or provider",
-  });
+  .refine(
+    (v) => [v.toolId, v.provider, v.capabilityId].filter(Boolean).length === 1,
+    { message: "Give exactly one of toolId, provider or capabilityId" }
+  );
 export type SetupOffersInput = z.infer<typeof SetupOffersInputSchema>;
 
 export type SetupOfferState = "off" | "draft" | "paused";
@@ -133,6 +139,29 @@ async function resolveTool(
   input: SetupOffersInput
 ): Promise<ToolFacts | "not_found"> {
   const visible = scopedDb(AccessContext.from(ctx)).predicate(tools);
+  // A capability's tools: the live `member_of` links that point at it.
+  const memberToolIds = input.capabilityId
+    ? (
+        await db
+          .select({ id: links.fromId })
+          .from(links)
+          .where(
+            and(
+              eq(links.fromType, "tool"),
+              eq(links.toType, "capability"),
+              eq(links.linkType, "member_of"),
+              liveLinkWhere(),
+              eq(links.toId, input.capabilityId)
+            )
+          )
+      ).map((l) => l.id)
+    : null;
+  const byRow = memberToolIds
+    ? memberToolIds.length > 0
+      ? and(visible, inArray(tools.id, memberToolIds))
+      : null
+    : null;
+  if (memberToolIds && !byRow) return "not_found";
   const rows = await db
     .select({
       id: tools.id,
@@ -142,24 +171,29 @@ async function resolveTool(
       service: tools.metadata,
     })
     .from(tools)
-    .where(input.toolId ? and(visible, eq(tools.id, input.toolId)) : visible);
+    .where(
+      byRow ??
+        (input.toolId ? and(visible, eq(tools.id, input.toolId)) : visible)
+    );
 
   const wanted = normalizeServiceId(input.provider);
-  const matched = input.toolId
-    ? rows
-    : rows.filter((t) => {
-        const service = (t.service as { service?: unknown } | null)?.service;
-        const id =
-          normalizeServiceId(typeof service === "string" ? service : null) ??
-          resolveServiceIdFor({
-            provider: t.name,
-            credentialRef: t.credentialRef ?? null,
-          });
-        return wanted
-          ? id === wanted
-          : t.name.toLowerCase() === input.provider!.toLowerCase();
-      });
-  if (input.toolId && matched.length === 0) return "not_found";
+  const matched =
+    input.toolId || input.capabilityId
+      ? rows
+      : rows.filter((t) => {
+          const service = (t.service as { service?: unknown } | null)?.service;
+          const id =
+            normalizeServiceId(typeof service === "string" ? service : null) ??
+            resolveServiceIdFor({
+              provider: t.name,
+              credentialRef: t.credentialRef ?? null,
+            });
+          return wanted
+            ? id === wanted
+            : t.name.toLowerCase() === input.provider!.toLowerCase();
+        });
+  if ((input.toolId || input.capabilityId) && matched.length === 0)
+    return "not_found";
 
   const verbs = matched.flatMap((t) =>
     (t.verbs ?? []).map((v) => v.id).filter((id): id is string => !!id)

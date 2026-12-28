@@ -30,7 +30,6 @@ export const en = {
   "keyUse.proposed": "{service} will use this key once you approve the change.",
   "keyUse.failed":
     "The key is saved, but {service} could not be switched to it. Choose it in the service’s settings.",
-  "keyUse.continue": "Continue",
 };
 
 export const fr: Catalog<typeof en> = {
@@ -40,7 +39,6 @@ export const fr: Catalog<typeof en> = {
     "{service} utilisera cette clé une fois que vous aurez approuvé le changement.",
   "keyUse.failed":
     "La clé est enregistrée, mais {service} n’a pas pu être basculé dessus. Choisissez-la dans les réglages du service.",
-  "keyUse.continue": "Continuer",
 };
 
 export const KEY_USE_CATALOGS = { en, fr };

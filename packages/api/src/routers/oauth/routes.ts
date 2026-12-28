@@ -497,7 +497,10 @@ oauthApp.get("/authorize", async (c) => {
   // ENFORCES them server-side (consent.ts `reauthenticationRequired`).
   const loginHint = cleanLoginHint(q.login_hint);
   if (loginHint) target.searchParams.set("login_hint", loginHint);
-  if (q.prompt === "create" || q.prompt === "login") {
+  // `prompt=consent` asks for the screen itself ("Update access" in an app):
+  // dropped here, an app approved for the whole pod was allowed silently and
+  // the person could never change what it may do (`podConsentDecision`).
+  if (q.prompt === "create" || q.prompt === "login" || q.prompt === "consent") {
     target.searchParams.set("prompt", q.prompt);
   }
   if (q.max_age !== undefined && /^[0-9]{1,9}$/.test(q.max_age)) {

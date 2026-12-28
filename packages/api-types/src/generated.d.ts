@@ -8085,13 +8085,30 @@ export interface GraphPreferences {
 	};
 	showMinimap?: boolean;
 }
+/** One repository on its code host. */
+export interface CodeRepo {
+	/** The code host (`github.com`). */
+	host: string;
+	/** The repository on that host (`owner/name`). */
+	repo: string;
+}
 /**
- * `user_preferences.agent_github_push` (0539, design 2763e190 G2b): the
- * person lets their agents push to GitHub from their computers, through a
- * token the pod hands to one live claimed run at a time (`POST
- * /api/hub/focus-sessions/:id/github-pass`). Null = not allowed. Written only
- * by the person-only door (`preferences.setAgentGithubPush`); an agent never
- * grants it.
+ * `user_preferences.agent_code_push` (0591, Plan 3 D1): the person lets their
+ * agents push code from their computers, through a token the pod hands to one
+ * live claimed run at a time (`POST /api/hub/focus-sessions/:id/code-pass`).
+ * Null = not allowed. Written only by the person-only door
+ * (`preferences.setAgentCodePush`); an agent never grants it.
+ */
+export interface AgentCodePushGrant {
+	/** The repositories agents may push to, 1 to 20. */
+	repos: CodeRepo[];
+	/** When the person allowed it (ISO). */
+	grantedAt: string;
+}
+/**
+ * `user_preferences.agent_github_push` (0539): the grant before it named a
+ * code host. Written beside {@link AgentCodePushGrant}; the later of the two
+ * is the person's word.
  */
 export interface AgentGithubPushGrant {
 	/** The repositories (`owner/name`) agents may push to, 1 to 20. */
@@ -21854,6 +21871,29 @@ declare const OperationalEventTypes: {
 		readonly waitable: false;
 		readonly webhookOptIn: true;
 	};
+	readonly CODE_PASS_MINTED: {
+		readonly class: "fact";
+		readonly description: "A live run of a session got a code host token narrowed to the repositories its person allowed (never the token itself).";
+		readonly domain: "Focus sessions";
+		readonly label: "Code pass handed to a run";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			epoch: import("zod").ZodNumber;
+			expiresAt: import("zod").ZodString;
+			host: import("zod").ZodString;
+			permissions: import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodString>;
+			process: import("zod").ZodString;
+			repos: import("zod").ZodArray<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "code.pass_minted";
+		readonly waitable: false;
+	};
 	readonly COMMAND_EXECUTED: {
 		readonly class: "fact";
 		readonly description: "Fires after a command finishes execution.";
@@ -23215,28 +23255,6 @@ declare const OperationalEventTypes: {
 			readonly type: "focus_session";
 		};
 		readonly type: "focus_session.update.completed";
-		readonly waitable: false;
-	};
-	readonly GITHUB_PASS_MINTED: {
-		readonly class: "fact";
-		readonly description: "A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself).";
-		readonly domain: "Focus sessions";
-		readonly label: "GitHub pass handed to a run";
-		readonly payload: import("zod").ZodObject<{
-			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
-			epoch: import("zod").ZodNumber;
-			expiresAt: import("zod").ZodString;
-			permissions: import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodString>;
-			process: import("zod").ZodString;
-			repositories: import("zod").ZodArray<import("zod").ZodString>;
-		}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
-		readonly source: "pod";
-		readonly subject: {
-			readonly id: "the session";
-			readonly type: "focus_session";
-		};
-		readonly type: "github.pass_minted";
 		readonly waitable: false;
 	};
 	readonly HUB_ACCESS_LOGGED: {
@@ -24845,6 +24863,27 @@ declare const OperationalEventTypes: {
 		readonly type: "skill.delete.completed";
 		readonly waitable: false;
 	};
+	readonly SKILL_LOADED: {
+		readonly class: "fact";
+		readonly description: "A skill was loaded through synap_load_skill, at one revision. No list, search or sync returns it.";
+		readonly domain: "Agents";
+		readonly label: "Skill loaded";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			channel: import("zod").ZodString;
+			revision: import("zod").ZodNumber;
+			sessionId: import("zod").ZodNullable<import("zod").ZodString>;
+			skillId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the skill";
+			readonly type: "skill";
+		};
+		readonly type: "skill.load.recorded";
+		readonly waitable: false;
+	};
 	readonly SKILL_REACH_RECORDED: {
 		readonly class: "fact";
 		readonly description: "Who opened a skill to every space or undid it, and what the undo puts back. Only the skill's page reads it: no list, search or sync returns it.";
@@ -24983,6 +25022,30 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "slot.transition.completed";
 		readonly waitable: true;
+	};
+	readonly STANDING_RULES_SENT: {
+		readonly class: "fact";
+		readonly description: "An agent's standing rules were sent to it, each with its revision. No list, search or sync returns it.";
+		readonly domain: "Agents";
+		readonly label: "Standing rules sent";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodString;
+			channel: import("zod").ZodString;
+			rules: import("zod").ZodArray<import("zod").ZodObject<{
+				revision: import("zod").ZodNullable<import("zod").ZodNumber>;
+				skillId: import("zod").ZodString;
+			}, import("zod/v4/core").$loose>>;
+			sessionId: import("zod").ZodNullable<import("zod").ZodString>;
+			version: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the agent's user";
+			readonly type: "standing";
+		};
+		readonly type: "standing.send.recorded";
+		readonly waitable: false;
 	};
 	readonly TEMPLATE_CREATED: {
 		readonly class: "fact";
@@ -40345,6 +40408,8 @@ export type QualityFoldedRecord = {
 	/** The one condition that folded it, in plain words. */
 	reason: string;
 	title: string;
+	/** Units engine: the unit left out, by its place in its note. */
+	unit?: number;
 };
 export type ImportQualityReport = {
 	counts: {
@@ -40393,6 +40458,8 @@ export type ImportQualityReport = {
 		foldedFiles?: number;
 		/** Fields dropped as invented: a status the note never states, "Other". */
 		inventedFieldsDropped?: number;
+		/** Units engine: records whose kind the evidence table changed from the label's. */
+		kindDisagreements?: number;
 		linkedExisting: number;
 		/**
 		 * What the run would lose or blur, counted so a high score cannot hide
@@ -40410,6 +40477,18 @@ export type ImportQualityReport = {
 		proposedUpdates?: number;
 		/** Records folded into their file note because they restated it. */
 		restatementsFolded?: number;
+		/**
+		 * Units engine (plan 4ad38d8f): the notes' units, each made into a
+		 * record, merged into one (of the run or of the pod), or skipped with its
+		 * reason (`foldedRecords`). The same numbers as `drawn*`, under the
+		 * engine's own words: units = made + merged + skipped.
+		 */
+		units?: number;
+		unitsMade?: number;
+		unitsMerged?: number;
+		/** Units engine: the model that labelled them; null when no batch was answered. */
+		unitsModel?: string | null;
+		unitsSkipped?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
 		/** Non-container entities that carry at least one property. */
@@ -41489,7 +41568,7 @@ export type AlertLevel = "critical" | "ok" | "warning";
 export type ReadingMark = AlertLevel | "neutral" | "unavailable";
 /** Whether the host readings can be believed right now. */
 export type HostReadingsState = "absent" | "fresh" | "stale" | "unreadable";
-export type ReadingKind = "backup" | "console" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "extension" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "scheduledJob" | "search" | "swap" | "vaultKey";
+export type ReadingKind = "backup" | "console" | "cpuPressure" | "databaseSize" | "disk" | "eventLog" | "eventLoop" | "extension" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "scheduledJob" | "search" | "swap" | "vaultKey";
 export type ReadingUnit = "bytes" | "ms" | "none" | "percent" | "ratio";
 export interface ResourceReading {
 	/** Stable key: the alert metric key (`disk:data`) or the reading kind. */
@@ -46604,6 +46683,12 @@ export interface LensPageWire {
 	/** The health read failed: `status: null` then means NOT MEASURED. */
 	statusUnreadable: boolean;
 	/**
+	 * Halves NOT read because the request's key is bounded by a grant (the
+	 * needs-you rule `needsYouWithheld`, plus Happened's data `events`). Absent
+	 * = the whole read (a person, a full-access key).
+	 */
+	withheld?: SignalSubRead[];
+	/**
 	 * The next-hour START tier (`readNextMovePicks`), ranked by THE ranking
 	 * (`rankNextMoves`) — only when asked (`picks: true`) at pod / workspace
 	 * scope. Absent = not asked.
@@ -48836,7 +48921,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				id: any;
+				id: string;
 				key: string;
 				keyPrefix: string;
 				message: string;
@@ -56527,6 +56612,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		applySetupOffers: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				capabilityId?: string | undefined;
 				offers: {
 					id?: string | undefined;
 					kind: "automation" | "package" | "playbook";
@@ -57002,6 +57088,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		setupOffers: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				capabilityId?: string | undefined;
 				provider?: string | undefined;
 				toolId?: string | undefined;
 			};
@@ -65573,6 +65660,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		analyze: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				aiStructure?: boolean | undefined;
+				engine?: "draw" | "units" | undefined;
 				forceSession?: boolean | undefined;
 				items: {
 					content: string;
@@ -73874,11 +73962,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-		agentGithubPush: import("@trpc/server").TRPCQueryProcedure<{
+		agentCodePush: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
 			output: {
-				grant: AgentGithubPushGrant | null;
+				grant: AgentCodePushGrant | null;
 			};
 		}>;
 		codeHostConnections: import("@trpc/server").TRPCQueryProcedure<{
@@ -73935,6 +74023,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				agentCodePush: AgentCodePushGrant | null;
 				agentGithubPush: AgentGithubPushGrant | null;
 				customEntityTypes: CustomEntityType[] | null;
 				customTheme: CustomTheme | null;
@@ -74019,13 +74108,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				pins: RailPin[];
 			};
 		}>;
-		setAgentGithubPush: import("@trpc/server").TRPCMutationProcedure<{
+		setAgentCodePush: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				repositories: string[] | null;
+				repos: {
+					host: "github.com";
+					repo: string;
+				}[] | null;
 			};
 			meta: object;
 			output: {
-				grant: AgentGithubPushGrant | null;
+				grant: AgentCodePushGrant | null;
 			};
 		}>;
 		setCodeHostSpace: import("@trpc/server").TRPCMutationProcedure<{
@@ -77205,6 +77297,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		batchReject: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				expectedRevisions?: Record<string, number> | undefined;
 				proposalIds: string[];
 				reason?: string | undefined;
 				reasonCode?: "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
@@ -77656,6 +77749,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		rejectItem: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				expectedRevision?: number | undefined;
 				itemRef: string;
 				proposalId: string;
 				reason?: string | undefined;

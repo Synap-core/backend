@@ -80,6 +80,26 @@ function row(p: Partial<TurnSkillRow> & { name: string }): TurnSkillRow {
 const words = (tokens: number) => "x".repeat(tokens * 4);
 
 describe("1. the mirror places rows as the IS does", () => {
+  it("a built-in reaction row is in no tier; a behaviour a person wrote stays", () => {
+    const reaction = row({
+      name: "A closed job frees those waiting",
+      category: "rule",
+      metadata: {
+        rule: { intent: "Frees", reaction: { id: "builtin:job-closed" } },
+      },
+    });
+    const behaviour = row({
+      name: "Late invoice",
+      category: "rule",
+      metadata: { rule: { intent: "Tell me", behaviours: [{}] } },
+    });
+    const t = placeTurnSkills({ rows: [reaction, behaviour] });
+    expect(t.placed.has(reaction.id)).toBe(false);
+    expect(t.sections.index).not.toContain(reaction.name);
+    expect(t.standingText).not.toContain("Frees");
+    expect(t.placed.get(behaviour.id)).toEqual({ tier: "rule", how: "always" });
+  });
+
   it("a prose rule is a standing rule; a draft rule is a catalog line", () => {
     const prose = row({
       name: "Shared tree",
@@ -295,6 +315,12 @@ const RULE_TEXT: Array<{ name: string; mirror: RegExp; is: RegExp }> = [
   },
 ];
 
+RULE_TEXT.push({
+  name: "a built-in reaction row is left out of the block",
+  mirror: /isInstructionRow\(r\) && !isReactionRow\(r\)/,
+  is: /!isReaction\(s\)/,
+});
+
 describe("2. the mirror's own source holds each pinned rule", () => {
   it("non-vacuity: the pins see a literal sample", () => {
     expect(RULE_TEXT.length).toBeGreaterThanOrEqual(10);
@@ -375,13 +401,15 @@ describe("4. one renderer of the STANDING RULES text", () => {
     expect(renderers).toEqual(["services/knowhow/turn-tiers.ts"]);
   });
 
-  it("the standing read serves the placement's text, not its own", () => {
+  it("the pack and the standing read serve the placement's text, not their own", () => {
+    const pack = readFileSync(join(HERE, "instruction-pack.ts"), "utf8");
+    expect(pack).toMatch(/placeTurnSkills\(\{/);
+    expect(pack).toMatch(/\["rules", tiers\.standingText\]/);
     const standing = readFileSync(join(HERE, "standing-for-agent.ts"), "utf8");
-    expect(standing).toMatch(/placeTurnSkills\(\{/);
-    // Every `text` written there: the field's type, and the placement's bytes.
+    // Every `text` written there: the field's type, and the pack's bytes.
     expect(
-      [...standing.matchAll(/\btext\b\s*[:=]\s*([^,;\n]+)/g)].map((m) => m[1])
-    ).toEqual(["string", "tiers.standingText"]);
+      [...standing.matchAll(/\btext\b\s*[:=]\s*(.+?)[,;]?$/gm)].map((m) => m[1])
+    ).toEqual(["string", 'packSection(pack, "rules")']);
   });
 });
 

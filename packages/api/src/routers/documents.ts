@@ -38,7 +38,6 @@ import {
   normalizeDocumentType,
   readDocumentVersionContent,
   claimDocumentRevision,
-  eventRepository,
   createDocumentWithContent,
   createHtmlPage,
   pagePreviewKeys,
@@ -96,6 +95,7 @@ import {
   servedRevision,
 } from "../services/document-patch/document-at.js";
 import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
+import { createDocumentOwingFact } from "../services/entity-body/create-document-fact.js";
 import {
   podDocumentScopeFloor,
   resolveDocumentScopeFields,
@@ -345,16 +345,20 @@ export const documentsRouter = router({
         docType === "html"
           ? assertHtmlPage({ content: createInput.content, reads: input.reads })
           : refuseReadsOnNonPage(input.reads);
-      const document = page
-        ? await createHtmlPage(db, eventRepository, {
-            ...createInput,
-            reads: page.reads,
-          })
-        : await createDocumentWithContent(db, eventRepository, {
-            ...createInput,
-            type: docType,
-            mimeType: mimeTypeForDocType(docType),
-          });
+      // The document and its `document.create` fact commit together.
+      const document = await createDocumentOwingFact(
+        db,
+        { userId, workspaceId, sessionId: ctx.sessionId ?? null },
+        (tx, events) =>
+          page
+            ? createHtmlPage(tx, events, { ...createInput, reads: page.reads })
+            : createDocumentWithContent(tx, events, {
+                ...createInput,
+                type: docType,
+                mimeType: mimeTypeForDocType(docType),
+              }),
+        (doc) => doc.id
+      );
 
       // OUTPUT LEDGER — the same writer the Hub twin and `entities.create` use.
       // `ctx.sessionId` is the VERIFIED header handle (`resolveHubSessionHeader`
@@ -417,17 +421,20 @@ export const documentsRouter = router({
       const page = isPage
         ? assertHtmlPage({ content: input.content, reads: input.reads })
         : refuseReadsOnNonPage(input.reads);
-      const document = page
-        ? await createHtmlPage(db, eventRepository, {
-            ...uploadInput,
-            reads: page.reads,
-          })
-        : await createDocumentWithContent(db, eventRepository, {
-            ...uploadInput,
-            type: docType,
-            language: input.language || undefined,
-            mimeType,
-          });
+      const document = await createDocumentOwingFact(
+        db,
+        { userId, workspaceId },
+        (tx, events) =>
+          page
+            ? createHtmlPage(tx, events, { ...uploadInput, reads: page.reads })
+            : createDocumentWithContent(tx, events, {
+                ...uploadInput,
+                type: docType,
+                language: input.language || undefined,
+                mimeType,
+              }),
+        (doc) => doc.id
+      );
 
       return {
         status: "created",

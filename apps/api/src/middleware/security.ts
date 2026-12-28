@@ -845,11 +845,24 @@ const LARGER_BODY_LIMITS_MB: ReadonlyArray<readonly [RegExp, number]> = [
   [/^\/api\/(?:hub|hub-protocol)\/renderer-bundles\/lab-preview\/?$/, 256],
 ];
 
+/**
+ * The doors that only ever receive a small body, with a ceiling of their own
+ * below `DEFAULT_BODY_LIMIT_MB`. Same exact-route rule and same two Hub mounts.
+ */
+const TIGHTER_BODY_LIMITS_MB: ReadonlyArray<readonly [RegExp, number]> = [
+  // Messaging: a message is at most 50k characters of text, a 2k subject, 8
+  // attachment links and a few header ids (`MessagingInboundRequestSchema`,
+  // routers/hub-protocol/rest/messaging.ts), a few hundred KB of JSON at the
+  // worst; attachment bytes never travel in the body (fetched later by a job).
+  [/^\/api\/(?:hub|hub-protocol)\/messaging\//, 1],
+];
+
 const DEFAULT_BODY_LIMIT_MB = 10;
 
 function bodyLimitMb(path: string): number {
   return (
     LARGER_BODY_LIMITS_MB.find(([route]) => route.test(path))?.[1] ??
+    TIGHTER_BODY_LIMITS_MB.find(([route]) => route.test(path))?.[1] ??
     DEFAULT_BODY_LIMIT_MB
   );
 }

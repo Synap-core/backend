@@ -48,7 +48,6 @@ import {
   documentVersions,
   documentVersionIsDraft,
   getDb,
-  eventRepository,
   ViewRepository,
   storedVersionValues,
   uploadDocumentVersionSnapshot,
@@ -57,6 +56,8 @@ import {
   getRequestGrant,
 } from "@synap/database";
 import { storage } from "@synap/storage";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { commitEntityWrite } from "../entities/entity-fact.js";
 import { getViewCategory } from "@synap-core/types";
 import {
   boardPlaceOf,
@@ -389,35 +390,61 @@ export async function resolveScopedSurface(
   }
 
   const yjsRoomId = docId ? `whiteboard-${docId}` : undefined;
-  // Shared singleton — a fresh EventRepository has no registered hooks, so
-  // its emitCompleted() append would silently never reach the
-  // realtime/materialization/sync hooks.
-  const viewRepo = new ViewRepository(await getDb(), eventRepository);
   // A project's own board is shared with the project's members: made exposed
   // to it, the read the view floor already grants them.
   const exposed = place.kind === "project";
 
   try {
-    const createdView = await viewRepo.create(
-      {
-        id: viewId,
-        type,
-        name: type,
-        documentId: docId,
-        yjsRoomId,
-        workspaceId,
-        projectId,
-        ...(exposed ? { exposedAt: new Date(), exposedBy: userId } : {}),
-        userId,
-        config: {},
-        metadata: {
-          scopedSurface: true,
-          createdBy: userId,
-          ...(sessionId ? { sessionId } : {}),
-        },
-      },
-      userId
+    // The board and its `view.create` fact commit together; the echo is the
+    // fact's one events row. A racing insert that loses rolls both back.
+    const fact = {
+      id: randomUUID(),
+      at: new Date(),
+      workspaceId: workspaceId ?? null,
+      sessionId: sessionId ?? null,
+    };
+    const committed = await commitEntityWrite(
+      await getDb(),
+      async (tx, events) => {
+        const row = await new ViewRepository(tx as never, events).create(
+          {
+            id: viewId,
+            type,
+            name: type,
+            documentId: docId,
+            yjsRoomId,
+            workspaceId,
+            projectId,
+            ...(exposed ? { exposedAt: new Date(), exposedBy: userId } : {}),
+            userId,
+            config: {},
+            metadata: {
+              scopedSurface: true,
+              createdBy: userId,
+              ...(sessionId ? { sessionId } : {}),
+            },
+          },
+          userId,
+          fact
+        );
+        const owed = await oweEvent(tx as never, {
+          id: fact.id,
+          at: fact.at,
+          subjectType: "view",
+          action: "create",
+          subjectId: row.id,
+          userId,
+          sessionId: fact.sessionId,
+          workspaceId: workspaceId ?? null,
+          data: { id: row.id, type, name: type },
+          delivery: "full",
+        });
+        return { row, owed };
+      }
     );
+    await committed.afterCommit();
+    await dispatchOwed(committed.result.owed);
+    const createdView = committed.result.row;
     return { view: createdView as ViewRow, status: "created" };
   } catch (err) {
     // Two concurrent resolvers can both pass the find above and race the

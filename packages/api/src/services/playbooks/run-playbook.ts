@@ -21,7 +21,7 @@
  */
 
 import type { OwedEvent } from "@synap/events";
-import { fillRunParams } from "./fill-run-params.js";
+import { fillRunParams, type RunParamFill } from "./fill-run-params.js";
 import {
   getDb,
   eq,
@@ -2104,6 +2104,19 @@ async function executeSingleRun(
   runOn?: RunOn | null
 ): Promise<RunPlaybookResult> {
   const db = await getDb();
+  // The run's param fill, read ONCE (the goal override's values at both
+  // places below, and the room line's `announceRunInputs`), and only when one
+  // of them needs it.
+  let runFillMemo: Promise<RunParamFill> | undefined;
+  const runFill = (): Promise<RunParamFill> =>
+    (runFillMemo ??= fillRunParams({
+      declared: readPlaybookParams(playbook.params),
+      supplied: params,
+      subjectId: input.subjectId,
+      userId: input.userId,
+      workspaceId: input.workspaceId,
+      database: db,
+    }));
   // The owning principal is ALWAYS the person. An agent-started run used to be
   // owned by the agent user, and session reads are owner-only, so the person
   // could not see it at all and the agent key (which reads as its person)
@@ -2148,13 +2161,7 @@ async function executeSingleRun(
       (input.goalTemplateOverride
         ? resolveGoal(
             input.goalTemplateOverride,
-            await withDeclaredDefaults(playbook, {
-              supplied: params,
-              subjectId: input.subjectId,
-              userId: input.userId,
-              workspaceId: input.workspaceId,
-              database: db,
-            }),
+            withDeclaredDefaults(playbook, await runFill()),
             playbook.id
           )
         : undefined);
@@ -2394,13 +2401,7 @@ async function executeSingleRun(
           (input.goalTemplateOverride
             ? resolveGoal(
                 input.goalTemplateOverride,
-                await withDeclaredDefaults(playbook, {
-                  supplied: params,
-                  subjectId: input.subjectId,
-                  userId: input.userId,
-                  workspaceId: input.workspaceId,
-                  database: db,
-                }),
+                withDeclaredDefaults(playbook, await runFill()),
                 playbook.id
               )
             : undefined),
@@ -2640,6 +2641,8 @@ async function executeSingleRun(
     session: { id: session.id, userId: input.userId, channelId: channel.id },
     declared: readPlaybookParams(playbook.params),
     supplied: input.params,
+    // The run's own read when something already made it; else read here.
+    fill: runFillMemo,
     subjectId: input.subjectId ?? null,
     workspaceId: input.workspaceId,
   });
@@ -2931,14 +2934,12 @@ export async function dispatchRunOnSession(p: {
  * rendered against, so `@{arg:count}` reads the value the room says was used
  * (a default, or the subject's field), not a blank or a stale default.
  */
-async function withDeclaredDefaults(
+function withDeclaredDefaults(
   playbook: { params: unknown },
-  fill: Omit<Parameters<typeof fillRunParams>[0], "declared">
-): Promise<Record<string, unknown>> {
+  fill: Pick<RunParamFill, "values">
+): Record<string, unknown> {
   const declared = readPlaybookParams(playbook.params as never);
-  const out: Record<string, unknown> = {
-    ...(await fillRunParams({ ...fill, declared })).values,
-  };
+  const out: Record<string, unknown> = { ...fill.values };
   for (const p of declared) {
     if (isAbsentParamValue(out[p.name]) && !isAbsentParamValue(p.default)) {
       out[p.name] = p.default;

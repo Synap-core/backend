@@ -44,10 +44,8 @@ import {
   asc,
   desc,
   getDb,
-  eventRepository,
   RelationRepository,
   RelationDefRepository,
-  ProjectMemberRepository,
   SYSTEM_RELATION_TYPES,
   inArray,
   loadFacetSlugsBatch,
@@ -82,6 +80,7 @@ import { VISIBLE_TO, BELONGS_TO_PROJECT } from "../utils/project-scope.js";
 import { emitAiCorrection } from "../utils/ai-feedback-events.js";
 import { AI_KIND } from "../lib/ai-events.js";
 import { auditLog } from "../utils/audit-log.js";
+import { addProjectMemberOwing } from "../services/project-member-fact.js";
 import { resolveFanOutOrigin } from "../utils/fan-out-origin.js";
 import { commitEntityWrite } from "../services/entities/entity-fact.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
@@ -91,6 +90,7 @@ import { syncRelationToPropertyOnDelete } from "../utils/property-relation-sync.
 import { inheritRelationWorkspaceId } from "../lib/relation-workspace-inherit.js";
 import { readInverseLabel } from "../utils/relation-types.js";
 import {
+  createRelationOwing,
   rejectExposureEdge,
   resolveVisibleRelationEndpoints,
   writeRelation,
@@ -827,27 +827,17 @@ export const relationsRouter = router({
         return { status: "proposed" as const, proposalId: perm.proposalId };
       }
 
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const memberRepo = new ProjectMemberRepository(database, eventRepo);
-      const member = await memberRepo.add(
-        {
+      // The seat and its `projectMember.create` fact commit together; the log
+      // row is the fact's one events row.
+      const member = await addProjectMemberOwing({
+        member: {
           projectId: input.anchorId,
           userId: input.userId,
           role: input.role,
         },
-        ctx.userId
-      );
-      auditLog({
-        subjectType: "projectMember",
-        action: "create",
-        phase: "completed",
-        subjectId: member.id,
-        userId: ctx.userId,
+        actingUserId: ctx.userId,
         workspaceId: anchorRow.workspaceId,
-        data: {
+        auditData: {
           anchorId: input.anchorId,
           grantedUserId: input.userId,
           role: input.role,
@@ -1728,11 +1718,6 @@ export const relationsRouter = router({
         ctx.userId,
         endpointIds
       );
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const relationRepo = new RelationRepository(database, eventRepo);
       const relDefRepo = new RelationDefRepository(database);
 
       // 1. Ensure all relation definitions exist (auto-create missing ones)
@@ -1839,7 +1824,10 @@ export const relationsRouter = router({
             ],
             effectiveWorkspaceId
           );
-          await relationRepo.create(
+          // Each edge and its `relation.create` fact commit together. The
+          // origin is the door's own (a sync's import keeps the reactors'
+          // skip rules).
+          await createRelationOwing(
             {
               sourceEntityId: rel.sourceEntityId,
               targetEntityId: rel.targetEntityId,
@@ -1853,7 +1841,13 @@ export const relationsRouter = router({
               agentUserId: ctx.agentUserId ?? undefined,
               sourceProposalId: ctx.governanceProposalId,
             },
-            ctx.userId
+            {
+              actingUserId: ctx.userId,
+              agentUserId: ctx.agentUserId ?? null,
+              sessionId: ctx.sessionId ?? null,
+              origin: ctx.origin,
+              proposalId: ctx.governanceProposalId,
+            }
           );
           created++;
         } catch (err) {

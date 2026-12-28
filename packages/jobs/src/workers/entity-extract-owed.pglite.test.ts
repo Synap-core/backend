@@ -128,6 +128,18 @@ describe("a feed item's record and its fact", () => {
     );
   });
 
+  it("each new record also owes its `entity.create`, once, as a synced thing", async () => {
+    await deliver("https://a.test/1", "https://a.test/2");
+    const created = await owedOf("entity.create.completed");
+    expect(created.map((f) => f.payload)).toEqual([
+      expect.objectContaining({ delivery: "full", origin: "sync" }),
+      expect.objectContaining({ delivery: "full", origin: "sync" }),
+    ]);
+    expect(created.map((f) => f.payload.subjectId).sort()).toEqual(
+      (await records()).map((r) => r.id).sort()
+    );
+  });
+
   it("a fact that cannot be owed leaves no record", async () => {
     h.refuseOwe = true;
     // The job fails too, so its retry takes the item again.

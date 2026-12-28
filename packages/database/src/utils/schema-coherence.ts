@@ -1239,12 +1239,19 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "orchestrator_agent_id",
     addedBy: "0534_orchestrator_pointer.sql",
   },
-  // The person's "agents may push to GitHub" grant (0539). The github-pass
-  // door reads it on every pass, so a missing column 500s every agent push.
+  // The grant before it named a code host (0539). Read and written beside
+  // 0591's, so a missing column 500s every agent push.
   {
     table: "user_preferences",
     column: "agent_github_push",
     addedBy: "0539_agent_github_push.sql",
+  },
+  // The person's "agents may push" grant (0591). The code-pass door reads it
+  // on every pass, so a missing column 500s every agent push.
+  {
+    table: "user_preferences",
+    column: "agent_code_push",
+    addedBy: "0591_agent_code_push.sql",
   },
   // A webhook subscription's creating key (0335). Every delivery selects it
   // to decide liveness + grant, so a missing column stops every webhook.

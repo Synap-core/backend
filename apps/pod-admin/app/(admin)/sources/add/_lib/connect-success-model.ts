@@ -279,3 +279,77 @@ export function accountLineOf(
   const label = accounts[0]?.account?.trim();
   return label ? { kind: "one", label } : null;
 }
+
+// ─── A feed's address, and a webhook's first delivery ───────────────
+
+/** A query parameter whose name says it carries a credential. */
+const SECRET_PARAM = /key|token|secret|auth|sig|pass|pwd|credential|bearer/i;
+
+/**
+ * The address of a feed as the success step may show it: no userinfo
+ * (`user:pass@`), no query parameter that looks like a key or a token, no
+ * fragment. An address that cannot be read as a URL shows nothing (it could
+ * carry a key we cannot find), never the raw text.
+ */
+export function addressWithoutKeyOf(
+  raw: string | null | undefined
+): string | null {
+  const text = raw?.trim();
+  if (!text) return null;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  url.username = "";
+  url.password = "";
+  url.hash = "";
+  for (const name of [...url.searchParams.keys()]) {
+    if (SECRET_PARAM.test(name)) url.searchParams.delete(name);
+  }
+  return url.toString();
+}
+
+/**
+ * Has an incoming webhook received its first delivery? From
+ * `connectors.sources` (`services[].connections[].intakes[].lastArrivalAt`).
+ * Only an arrival the pod recorded is "arrived"; a source the list does not
+ * show yet is still "waiting" (nothing proven); a failed read is its own
+ * state, never "waiting".
+ */
+export type FirstDeliveryView =
+  | { state: "waiting" }
+  | { state: "arrived"; at: Date }
+  | { state: "readFailed" };
+
+export function firstDeliveryOf(
+  read: {
+    isError: boolean;
+    data?: {
+      services: ReadonlyArray<{
+        connections: ReadonlyArray<{
+          id: string;
+          intakes: ReadonlyArray<{ lastArrivalAt: string | null }>;
+        }>;
+      }>;
+    };
+  },
+  sourceId: string
+): FirstDeliveryView {
+  if (read.isError) return { state: "readFailed" };
+  const latest = (read.data?.services ?? [])
+    .flatMap((s) => s.connections)
+    .filter((c) => c.id === sourceId)
+    .flatMap((c) => c.intakes)
+    .map((i) => i.lastArrivalAt)
+    .filter((a): a is string => !!a)
+    .sort()
+    .at(-1);
+  return latest
+    ? { state: "arrived", at: new Date(latest) }
+    : { state: "waiting" };
+}
+
+/** How often the waiting webhook step asks again (gentle: it can wait for minutes). */
+export const FIRST_DELIVERY_POLL_MS = 5000;
