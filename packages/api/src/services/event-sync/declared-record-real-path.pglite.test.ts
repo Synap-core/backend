@@ -442,7 +442,7 @@ describe("a declared record's later source change lands, on the real writers", (
       data: {
         profileSlug: "track",
         source: PROVIDER,
-        sync: { connectionId: CONN, kind: KEY, externalId: "t1" },
+        sync: { connectionId: CONN, kind: KEY, externalId: "track:t1" },
       },
     });
 
