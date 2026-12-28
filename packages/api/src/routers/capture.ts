@@ -4517,6 +4517,7 @@ const captureBaseRouter = router({
               agentUserId: ctx.agentUserId ?? null,
               sessionId: ctx.sessionId ?? null,
               origin: ctx.origin,
+              proposalId: ctx.governanceProposalId,
             }
           ),
       };
@@ -5711,6 +5712,7 @@ const captureBaseRouter = router({
                   agentUserId: ctx.agentUserId ?? null,
                   sessionId: ctx.sessionId ?? null,
                   origin: ctx.origin,
+                  proposalId: ctx.governanceProposalId,
                 }
               ),
           },
