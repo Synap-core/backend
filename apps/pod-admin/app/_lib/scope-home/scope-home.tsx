@@ -37,6 +37,7 @@ import { useT } from "../../../lib/i18n/locale-provider";
 import { CopyButton, ErrorNote } from "../copy-button";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { CellByKey, RenderedObject } from "../object/content/rendered-object";
+import { FillGrowsContext } from "../object/content/fill-height";
 import { RendererSkeleton } from "../object/content/module-frame";
 import { readFailure, type DrawFailure } from "../object/content/draw-failure";
 import { HIDDEN_CODES } from "../object/content/markdown-model";
@@ -217,12 +218,20 @@ export function homeAccessOf(
 
 type ScopeHomeProps = Parameters<typeof DrawnHome>[0];
 
-/** The Home of a space, a project or a goal: what is bound, else the invitation. */
+/**
+ * The Home of a space, a project or a goal: what is bound, else the
+ * invitation. Its frame grows with its cell (`FillGrowsContext`): a Home is
+ * read by scrolling the page, never a box inside it.
+ */
 export function ScopeHome({
   read,
   ...props
 }: Omit<ScopeHomeProps, "read"> & { read?: HomeState }) {
-  return read ? <DrawnHome {...props} read={read} /> : <ReadHome {...props} />;
+  return (
+    <FillGrowsContext.Provider value={true}>
+      {read ? <DrawnHome {...props} read={read} /> : <ReadHome {...props} />}
+    </FillGrowsContext.Provider>
+  );
 }
 
 function ReadHome(props: Omit<ScopeHomeProps, "read">) {
