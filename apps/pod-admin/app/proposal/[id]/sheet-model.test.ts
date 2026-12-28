@@ -244,13 +244,59 @@ describe("sheetState", () => {
     expect(
       sheetState({ ...base, status: "pending", decidedHere: false })
     ).toEqual({ phase: "deciding" });
+    // decided here but the request is not re-read yet: still being sent
     expect(
       sheetState({ ...base, status: "pending", decidedHere: true })
-    ).toEqual({ phase: "deciding" });
-    // opened already decided: nothing is re-sent
+    ).toEqual({ phase: "waiting" });
+  });
+
+  it("opened on a decided request: it is told back as already decided", () => {
+    const s = sheetState({ ...base, status: "approved", decidedHere: false });
+    expect(s.phase).toBe("already");
+    expect(s.phase === "already" && s.handoff.post?.message).toEqual({
+      type: "synap:proposal-decided",
+      id: ID,
+      status: "approved",
+      already: true,
+    });
+    // Only approved or rejected go back: an expired request posts nothing.
+    const e = sheetState({ ...base, status: "expired", decidedHere: false });
+    expect(e).toEqual({
+      phase: "already",
+      handoff: NO_HANDOFF,
+      status: "expired",
+    });
     expect(
-      sheetState({ ...base, status: "approved", decidedHere: false })
-    ).toEqual({ phase: "deciding" });
+      sheetState({
+        ...base,
+        status: "approved",
+        decidedHere: false,
+        target: undefined,
+      })
+    ).toEqual({ phase: "waiting" });
+    expect(
+      sheetState({
+        ...base,
+        status: "approved",
+        decidedHere: false,
+        target: { trusted: false },
+      })
+    ).toEqual({ phase: "already", handoff: NO_HANDOFF, status: "approved" });
+  });
+
+  it("says a failed trust read or approval, and sends nothing", () => {
+    expect(
+      sheetState({
+        ...base,
+        status: "approved",
+        decidedHere: true,
+        target: undefined,
+        targetFailed: true,
+      })
+    ).toEqual({ phase: "failed", reason: "send" });
+    expect(
+      sheetState({ ...base, status: "approval_failed", decidedHere: true })
+    ).toEqual({ phase: "failed", reason: "approval" });
   });
 
   it("waits while the trust read is out, then hands off", () => {
