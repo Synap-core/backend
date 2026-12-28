@@ -114,10 +114,6 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getBoss: () => ({ send: async () => undefined }),

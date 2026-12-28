@@ -515,6 +515,12 @@ export interface AutomationRunContext {
   agentUserId: string | null;
   /** The agent that wrote the automation: attribution only (0466). */
   authorAgentUserId?: string | null;
+  /**
+   * The automation is stamped to ask first (`automationAsksFirst`, founder,
+   * 27 Dec 2026, session dacc0961): the gate proposes a WRITE verb even for the
+   * owner. Set by the executor from the automation row, never from a request.
+   */
+  asksFirst?: boolean;
 }
 
 /**
@@ -914,6 +920,8 @@ export async function executeCapability(input: {
     // A trial run's session refuses every write (the gate's trial rung).
     sessionId: input.sessionId ?? null,
     readOnly: autoRuns,
+    // A run of an automation stamped to ask first proposes a write verb.
+    asksFirstWrites: input.automationRun?.asksFirst === true,
     // An intent action proposes when it reaches outside the pod, whoever
     // asked (an app or an agent drafting for the person).
     intentRun: !!input.intentRequest,

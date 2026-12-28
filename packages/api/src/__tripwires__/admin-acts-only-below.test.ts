@@ -50,8 +50,6 @@ const GUARDED: Record<string, { file: string; effect: string }> = {
 
 /** Doors that name a userId but act on no account, with the reason. */
 const EXEMPT: Record<string, string> = {
-  "system.publishEvent":
-    "the userId is an event's author, not an account it changes",
   "system.listAuditLogs": "a read filter",
   "application-connections.unlinkAccount":
     "the service applies the same rank itself (unlink-account.ts, podAdminRoleOutranks)",

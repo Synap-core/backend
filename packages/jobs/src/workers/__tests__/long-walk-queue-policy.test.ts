@@ -27,6 +27,7 @@ import {
   IMPORT_CORPUS_EXPIRE_SECONDS,
   IMPORT_CORPUS_SEND_OPTIONS,
 } from "../import-corpus-worker.js";
+import { REACTIONS_RETRY } from "../reactions.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const indexSrc = readFileSync(join(here, "../index.ts"), "utf8");
@@ -115,5 +116,33 @@ describe("long-walk queue policy (import-corpus)", () => {
       retryLimit: 0,
       expireInSeconds: IMPORT_CORPUS_EXPIRE_SECONDS,
     });
+  });
+});
+
+describe("long-retry queue policy (reactions)", () => {
+  // A rule's job used the boss default (3 retries, about 35 to 70 seconds):
+  // a database restart longer than that lost the reaction for good. RED when
+  // `REACTIONS_RETRY.retryLimit` goes back to 3, or when the map's entry or
+  // its spread into the policy is removed.
+  it("keeps trying for about an hour, by pg-boss's own backoff", () => {
+    const { retryLimit, retryDelay, retryBackoff } = REACTIONS_RETRY;
+    expect(retryBackoff).toBe(true);
+    // pg-boss 10.4.2 `failJobs`: half of retryDelay * 2^(n+1), plus up to as
+    // much again, after the try whose `retry_count` is n.
+    let shortest = 0;
+    for (let n = 0; n < retryLimit; n++) {
+      shortest += (retryDelay * 2 ** Math.min(16, n + 1)) / 2;
+    }
+    expect(shortest).toBeGreaterThan(40 * 60);
+    expect(shortest * 2).toBeLessThan(90 * 60);
+  });
+
+  it("reaches the queue, through the same createQueue and updateQueue", () => {
+    expect(indexSrc).toMatch(
+      /const LONG_RETRY_QUEUES = new Map<[^>]*>\(\[\[REACTIONS_QUEUE, REACTIONS_RETRY\]\]\)/
+    );
+    expect(indexSrc).toMatch(
+      /const longRetry = LONG_RETRY_QUEUES\.get\(name\)[\s\S]*?\{ name, \.\.\.longRetry \}[\s\S]*?createQueue\(name, policy\)[\s\S]*?updateQueue\(name, policy\)/
+    );
   });
 });

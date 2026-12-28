@@ -270,6 +270,25 @@ describe("connectors.sources — everyone (pod admin)", () => {
     expect(wire).not.toContain("sek");
     expect(wire).not.toContain("vault://");
   });
+
+  it("a feed whose fetching stopped is failing, not waiting to be moved", async () => {
+    h.admins.add(ADMIN);
+    const stateOfFeed = async () =>
+      (await caller(ADMIN).sources({ whose: "everyone" })).sources.find(
+        (r) => r.store === "source_config"
+      )!.state;
+    const sub = randomUUID();
+    await q(
+      `insert into source_subscriptions (id, user_id, feed_id, source_config_id, status) values ($1, $2, $3, $4, 'active')`,
+      [sub, ADMIN, randomUUID(), CFG]
+    );
+    expect(await stateOfFeed()).toBe("needs_moving");
+    await q(`update source_subscriptions set status = 'error' where id = $1`, [
+      sub,
+    ]);
+    expect(await stateOfFeed()).toBe("failing");
+    await q(`delete from source_subscriptions where id = $1`, [sub]);
+  });
 });
 
 describe("listSources — the service refuses `everyone` itself", () => {

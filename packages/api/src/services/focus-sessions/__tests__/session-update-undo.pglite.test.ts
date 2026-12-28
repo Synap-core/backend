@@ -85,9 +85,6 @@ vi.mock("../block-guidelines.js", async (importOriginal) => ({
   guidanceForBlockedSlots: vi.fn(async () => undefined),
 }));
 // The undo engine's post-commit fan-out — not what this suite asserts.
-vi.mock("../../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => null),
-}));
 
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
@@ -290,6 +287,18 @@ describe("an agent's auto-approved session update can be undone", () => {
       progress: 10,
       project_id: null,
     });
+    // Rules and webhooks on the type hear the undo (revert that turns it red:
+    // owe it `delivery: "log"` in `oweUndoFacts`).
+    const { rows: facts } = await q<{ delivery: string; keys: string[] }>(
+      `select payload ->> 'delivery' as delivery, payload -> 'data' -> 'changedKeys' as keys
+         from event_outbox
+        where type = 'focus_session.update.completed'
+          and payload ->> 'subjectId' = $1`,
+      [sessionId]
+    );
+    expect(facts).toHaveLength(1);
+    expect(facts[0]!.delivery).toBe("full");
+    expect([...facts[0]!.keys].sort()).toEqual(["goal", "progress", "title"]);
   });
 
   it("a value the person edited since is kept, and nothing is restored", async () => {
@@ -420,7 +429,6 @@ describe("an approved session filing can be undone", () => {
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);

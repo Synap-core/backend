@@ -252,6 +252,8 @@ export async function moveStatusFromAutomation(input: {
     focusSessionId?: string | null;
     /** The authoring agent: the ladder judges it. */
     actorAgentUserId?: string | null;
+    /** The automation asks first (`automationAsksFirst`): its writes propose even for its owner. */
+    asksFirstWrites?: boolean;
   };
   stepRunId?: string;
   nodeId?: string;
@@ -266,6 +268,7 @@ export async function moveStatusFromAutomation(input: {
   const gate = await checkAutomationWriteOrPropose({
     ownerId: input.ownerId,
     actorAgentUserId: input.automationContext?.actorAgentUserId,
+    asksFirstWrites: input.automationContext?.asksFirstWrites,
     workspaceId: input.workspaceId,
     subjectType: "entity",
     action: "transition",

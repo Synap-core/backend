@@ -79,7 +79,9 @@ export function recordStandingDelivery(
             .where(inArray(skills.id, input.ruleIds))
         : [];
     const revisions = new Map(rows.map((r) => [r.id, r.revision]));
-    const owed = await oweEvent(db, {
+    // No write to share with: the fact is the record.
+    const owed = await db.transaction((tx) =>
+      oweEvent(tx, {
       subjectType: "standing",
       action: "send",
       type: STANDING_SENT_RECORD_TYPE,
@@ -98,7 +100,8 @@ export function recordStandingDelivery(
         })),
       },
       delivery: "log",
-    });
+    })
+    );
     await dispatchOwed(owed);
   })().catch((err) =>
     logger.warn(
@@ -117,7 +120,9 @@ export function recordSkillLoad(
 ): void {
   void (async () => {
     const sessionId = await knownSession(input);
-    const owed = await oweEvent(db, {
+    // No write to share with: the fact is the record.
+    const owed = await db.transaction((tx) =>
+      oweEvent(tx, {
       subjectType: "skill",
       action: "load",
       type: SKILL_LOAD_RECORD_TYPE,
@@ -133,7 +138,8 @@ export function recordSkillLoad(
         sessionId: sessionId ?? null,
       },
       delivery: "log",
-    });
+    })
+    );
     await dispatchOwed(owed);
   })().catch((err) =>
     logger.warn(

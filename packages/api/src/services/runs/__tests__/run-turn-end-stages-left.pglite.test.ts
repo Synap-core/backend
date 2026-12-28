@@ -85,10 +85,6 @@ vi.mock("../turn-effect.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   judgeTurnEffect: async () => "applied" as const,
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   settleParentAutomationRunFromChild: async (p: Record<string, unknown>) => {
@@ -114,7 +110,7 @@ vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => {
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
+  logRequested: async () => "evt",
 }));
 // Pass-through: the REAL locked slot write, except when a test makes the ask
 // fail to land (the M7 precondition) — the declaration then returns false,

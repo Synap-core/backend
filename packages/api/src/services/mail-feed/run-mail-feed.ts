@@ -10,7 +10,9 @@
  *   4. triage       — IS `mail_triage` skill scores relevance + category + summary
  *   5. post         — ONE message per relevant, non-muted email into the Synap
  *                     channel bound to Discord (auto-mirrors via the Wave-0
- *                     substrate; the mirror firewall blocks client-comms).
+ *                     substrate; the mirror firewall blocks client-comms). Its
+ *                     id is the email's (`mailMessageId`), so a run repeated
+ *                     after a crash posts only what is missing.
  *
  * Phase 1 = post summaries only (no entity creation). Lives in `@synap/api`
  * because gmail_search (executeCapability) + the IS triage call are api-side; the
@@ -29,6 +31,7 @@
 import { db, tools, eq, drizzleSql } from "@synap/database";
 import { ensureExternalChannel, insertChannelMessage } from "@synap/database";
 import { recordChannelOrigin } from "../channels/channel-origin.js";
+import { deterministicUuidV5 } from "@synap/events/deterministic-uuid";
 import { createLogger } from "@synap-core/core";
 import { executeCapability } from "../capabilities/execute-capability.js";
 import {
@@ -166,6 +169,11 @@ export function buildMailMessage(
   return lines.join("\n");
 }
 
+/** An email's message in the feed channel: the same id whichever run posts it. */
+export function mailMessageId(channelId: string, gmailId: string): string {
+  return deterministicUuidV5(`mail-feed:${channelId}:${gmailId}`);
+}
+
 // ── Watermark persistence (ATOMIC single-leaf write) ──────────────────────────
 // A targeted jsonb_set on `{discord,mailFeed,lastProcessedMs}` only — NOT a full
 // metadata overwrite. This avoids lost updates when the event-sync cron or an
@@ -299,6 +307,12 @@ export async function runMailFeed(): Promise<RunMailFeedResult> {
 
   // 4. triage via IS.
   const triaged = await triageEmails(surviving, mutedCategories);
+  // An empty answer for a non-empty batch is a malformed one (triageEmails):
+  // keep the watermark, so the next tick reads these emails again.
+  if (triaged.length === 0) {
+    logger.warn({ emails: surviving.length }, "mail triage answered nothing");
+    return { skipped: true, reason: "triage_empty" };
+  }
   const triageById = new Map(triaged.map((t) => [t.id, t]));
 
   // Resolve the Discord-bound feed channel ONCE (find-or-create), reused for
@@ -333,6 +347,7 @@ export async function runMailFeed(): Promise<RunMailFeedResult> {
   let posted = 0;
   let skippedMuted = 0;
   const processedCategories: string[] = [];
+  const failed: EmailHit[] = [];
 
   for (const email of surviving) {
     const t = triageById.get(email.id);
@@ -345,26 +360,36 @@ export async function runMailFeed(): Promise<RunMailFeedResult> {
       continue;
     }
 
-    await insertChannelMessage({
-      channelId: feedChannelId,
-      content: buildMailMessage(email, t),
-      userId: owner,
-      // authorType defaults to BOT in insertChannelMessage.
-      metadata: { mailFeed: true, gmailId: email.id, category: t.category },
-    });
-    posted += 1;
+    try {
+      const { inserted } = await insertChannelMessage({
+        id: mailMessageId(feedChannelId, email.id),
+        channelId: feedChannelId,
+        content: buildMailMessage(email, t),
+        userId: owner,
+        // authorType defaults to BOT in insertChannelMessage.
+        metadata: { mailFeed: true, gmailId: email.id, category: t.category },
+      });
+      if (inserted) posted += 1;
+    } catch (err) {
+      failed.push(email);
+      logger.error({ err, gmailId: email.id }, "mail feed: post failed");
+    }
   }
 
-  // Advance watermark past everything we processed this run.
-  const maxSeen = maxTimestamp(surviving);
-  if (maxSeen !== null) {
-    await updateWatermark(discordTool.id, maxSeen).catch((err) =>
+  // Advance the watermark past what this run handled, but not past an email it
+  // could not post: the next tick tries that one again, until it leaves the
+  // search window. The emails after it are read again and not posted twice.
+  const watermark = watermarkAfter(surviving, failed);
+  if (watermark !== null) {
+    await updateWatermark(discordTool.id, watermark).catch((err) =>
       logger.warn({ err }, "watermark update failed")
     );
   }
 
   // Optional: suggest muting a dominant category (never auto-mute).
-  const suggestion = suggestMuteCategory(processedCategories);
+  // Not on a run whose emails will be read again: it would suggest it twice.
+  const suggestion =
+    failed.length === 0 ? suggestMuteCategory(processedCategories) : null;
   if (suggestion && !mutedCategories.includes(suggestion)) {
     await insertChannelMessage({
       channelId: feedChannelId,
@@ -395,4 +420,18 @@ function maxTimestamp(emails: EmailHit[]): number | null {
     if (ms !== null && (max === null || ms > max)) max = ms;
   }
   return max;
+}
+
+/**
+ * The mark a run may leave: the newest email it read, or just before the
+ * oldest one it failed to post. Null = nothing to move (no parseable date).
+ */
+export function watermarkAfter(
+  read: EmailHit[],
+  failed: EmailHit[]
+): number | null {
+  const failedAt = failed
+    .map((e) => emailTimestampMs(e.date))
+    .filter((ms): ms is number => ms !== null);
+  return failedAt.length > 0 ? Math.min(...failedAt) - 1 : maxTimestamp(read);
 }

@@ -46,11 +46,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db };
 });
 
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@synap/events")>();
-  return { ...actual, emitSideEffects: vi.fn(async () => undefined) };
-});
-
 vi.mock("../../utils/automation-governance.js", async (importOriginal) => {
   const actual =
     await importOriginal<

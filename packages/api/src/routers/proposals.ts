@@ -4275,26 +4275,37 @@ export const proposalsRouter = router({
             materialized: mergeStamp as MergeMaterializedStamp,
             // The winner's update and the loser's restore are owed in the
             // unmerge's own transaction (durable events W-d1).
-            alsoOwe: async (tx): Promise<OwedEvent[]> => [
-              await oweEvent(tx, {
-                subjectType: "entity",
-                action: "update",
-                subjectId: winnerId,
-                userId: ownerUserId,
-                workspaceId,
-                data: { reason: "entity.unmerge", loserId },
-                delivery: "full",
-              }),
-              await oweEvent(tx, {
-                subjectType: "entity",
-                action: "restore",
-                subjectId: loserId,
-                userId,
-                workspaceId,
-                data: { reason: "entity.unmerge", winnerId },
-                delivery: "full",
-              }),
-            ],
+            alsoOwe: async (tx): Promise<OwedEvent[]> => {
+              const [winner] = await tx
+                .select({ type: entities.type })
+                .from(entities)
+                .where(eq(entities.id, winnerId))
+                .limit(1);
+              return [
+                await oweEvent(tx, {
+                  subjectType: "entity",
+                  action: "update",
+                  subjectId: winnerId,
+                  userId: ownerUserId,
+                  workspaceId,
+                  data: {
+                    reason: "entity.unmerge",
+                    loserId,
+                    profileSlug: winner?.type ?? undefined,
+                  },
+                  delivery: "full",
+                }),
+                await oweEvent(tx, {
+                  subjectType: "entity",
+                  action: "restore",
+                  subjectId: loserId,
+                  userId,
+                  workspaceId,
+                  data: { reason: "entity.unmerge", winnerId },
+                  delivery: "full",
+                }),
+              ];
+            },
           });
           unmerged = { winnerId: result.winnerId, loserId: result.loserId };
           await dispatchOwed(

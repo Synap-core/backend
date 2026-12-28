@@ -40,7 +40,6 @@ vi.mock("@synap/storage", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(),
   // Durable events: a door owes its fact in its write; not under test here.
   oweEvent: async () => ({
     id: "owed-1",

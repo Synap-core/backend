@@ -811,7 +811,7 @@ describe("(6) focus_session/create — the reference effect receipt", () => {
     // so the one-live-run conflict throws instead of reading as a replay; it
     // is still the statement's own `.returning()`.
     expect(writerSrc).toMatch(
-      /const \[kept\] = await \(\s*row\.oneLivePerSubject === true\s*\?\s*insert\.onConflictDoNothing\(\{ target: focusSessions\.id \}\)\s*:\s*insert\.onConflictDoNothing\(\)\s*\)\.returning\(\);\s*return kept \?\? null;/
+      /const \[kept\] = await \(\s*row\.oneLivePerSubject === true\s*\?\s*insert\.onConflictDoNothing\(\{ target: focusSessions\.id \}\)\s*:\s*insert\.onConflictDoNothing\(\)\s*\)\.returning\(\);\s*if \(kept\) await armSubjectEnd\(database, kept\);\s*return kept \?\? null;/
     );
   });
 

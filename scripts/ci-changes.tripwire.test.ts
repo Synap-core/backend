@@ -57,6 +57,7 @@ import {
   queuePrNumber,
   changedFiles,
   addedFiles,
+  withoutDeletedTests,
   collectionInert,
   sidesOf,
   reusableRun,
@@ -778,6 +779,18 @@ describe("ci-changes: the PR tier on the real graph", () => {
     // What the change ADDS: a rename's new path, never the edited or old one.
     expect(addedFiles(base, "HEAD", dir)).toEqual(["new.yml"]);
     expect(addedFiles(base, "nope", dir)).toEqual([]);
+  });
+
+  it("4e. a test file the PR deletes is not planned", () => {
+    const kept = "packages/api/src/routers/agent-runs.summary.test.ts";
+    const deleted = "packages/jobs/src/workers/gone.test.ts";
+    const t = selectTier([kept, deleted], graph);
+    // Non-vacuity: the tier names both, as it names any changed test.
+    expect(t.tests).toEqual(expect.arrayContaining([kept, deleted]));
+    const left = withoutDeletedTests(t, (f: string) => f !== deleted);
+    expect(left.tests).toContain(kept);
+    expect(left.tests).not.toContain(deleted);
+    expect(left.scope).toBe(t.scope);
   });
 
   it("4e. the test files a PR adds reach the plan (the judge's not-collected-new)", () => {

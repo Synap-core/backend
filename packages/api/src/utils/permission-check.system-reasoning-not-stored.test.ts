@@ -88,7 +88,7 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
 vi.mock("@synap/jobs", () => ({
   broadcastNotification: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../notifications/NotificationService.js", () => ({
   NotificationService: { fromProposal: vi.fn().mockResolvedValue(undefined) },
 }));
@@ -96,7 +96,7 @@ vi.mock("../notifications/notify-pod-wide-proposal.js", () => ({
   notifyPodWideProposal: vi.fn(),
 }));
 vi.mock("../lib/event-helpers.js", () => ({
-  logEvent: vi.fn().mockResolvedValue("event-1"),
+  logRequested: vi.fn().mockResolvedValue("event-1"),
 }));
 
 import { checkPermissionOrPropose } from "./permission-check.js";

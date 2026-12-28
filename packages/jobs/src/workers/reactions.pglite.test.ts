@@ -39,7 +39,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("@synap/events", () => ({
   dispatchLifecycleTransition: vi.fn(async () => true),
-  emitSideEffects: vi.fn(async () => undefined),
   registerReactor: vi.fn(),
   getBoss: () => ({
     send: async (...args: unknown[]) => {
@@ -58,14 +57,17 @@ import {
   proposals,
   waits,
 } from "@synap/database/schema";
-import { db, setRunStatus } from "@synap/database";
+import { db, registerWaitFactDoor, setRunStatus } from "@synap/database";
+import { historyWaitFactDoor } from "@synap/database/testing/fact-doors";
 import {
   REACTION_FACT_DEDUP_SECONDS,
   REACTIONS_QUEUE,
+  REACTIONS_RETRY,
   RECEIPT_REACTIONS_DELAY_S,
   handleReactions,
   queueReceiptReactions,
   reactionsReactor,
+  workReactionsJob,
 } from "./reactions.js";
 import {
   pauseSessionEffect,
@@ -180,6 +182,8 @@ const logOf = async (sourceTransitionId: string) =>
   ).rows;
 
 beforeAll(async () => {
+  // @synap/events is mocked whole here: its Wait door never registers.
+  registerWaitFactDoor(historyWaitFactDoor);
   for (const t of [
     events,
     focusSessions,
@@ -274,12 +278,41 @@ describe("the reactor", () => {
       reactionsReactor.match!({ ...payload, subjectType: "entity" } as never)
     ).toBe(true);
     expect(rulesHearing(running, "entity")).toEqual([
+      "builtin:moved-thing-told-in-its-rooms",
       MOOT_PROPOSALS_REACTION_ID,
     ]);
     expect(rulesHearing(running, "slot")).toEqual([
       "builtin:room-follows-outcome",
       MOOT_SLOT_PROPOSALS_REACTION_ID,
     ]);
+  });
+
+  // The revert that turns it red: read `podActs` alone in `actedOnByPod`.
+  it("an outside fact the previous release owed, with no `podActs` stamp, is heard when the pod would act on it", () => {
+    const heard = (
+      observationType: string,
+      trust: string,
+      data: Record<string, unknown> = {}
+    ) =>
+      reactionsReactor.match!({
+        subjectType: "observation",
+        action: "observed",
+        subjectId: "o1",
+        userId: "u1",
+        eventId: "f-1",
+        durable: true,
+        owedDelivery: "full",
+        observationType,
+        observationContext: { trust },
+        data: { trust, ...data },
+      } as never);
+    expect(heard("dev.pr_merged", "keyed")).toBe(true);
+    expect(heard("dev.pr_closed", "keyed")).toBe(true);
+    // A finished run counts when the pod, or a producer's key, reported it.
+    expect(heard("ci.finished", "keyed", { producerKey: true })).toBe(true);
+    expect(heard("ci.finished", "keyed")).toBe(false);
+    // Automations alone hear the rest.
+    expect(heard("dev.commit", "keyed")).toBe(false);
   });
 
   it("a thing's own close queues a job (recurring items); a role's close or a move between closed options does not", () => {
@@ -318,6 +351,7 @@ describe("the reactor", () => {
       reactionsReactor.match!({ ...close, data: betweenClosed } as never)
     ).toBe(true);
     expect(rulesHearing(betweenClosed, "entity")).toEqual([
+      "builtin:moved-thing-told-in-its-rooms",
       MOOT_PROPOSALS_REACTION_ID,
     ]);
   });
@@ -531,6 +565,215 @@ describe("the guards, end to end (a stubbed effect plans on purpose)", () => {
     );
   });
 
+  /**
+   * RED when `handleReactions` hands the whole `log` to
+   * `recordReactionOutcomes` on a retry: the refusal is logged at each try.
+   */
+  it("one rule failing on every try: the others' skip is logged once, each failure counted, and the last try still fails", async () => {
+    registerReactionSource({
+      id: "test",
+      subjectTypes: ["playbook_run"],
+      list: async () => [rule("refuses"), rule("fails", { order: 2 })],
+    });
+    stub(
+      async (_t, r) => [
+        target(r.id, "shipped"),
+        ...(r.id === "refuses" ? [target("other", "shipped")] : []),
+      ],
+      {
+        async apply(w, ctx) {
+          if (ctx.reaction.id === "fails") throw new Error("database is down");
+          return { status: "refused", detail: `not ${w.target.subjectId}` };
+        },
+      }
+    );
+    const t = await park(await run(await session([])));
+    const data = { transitionId: t.transitionId };
+    const { retryLimit } = REACTIONS_RETRY;
+    for (let retryCount = 0; retryCount <= retryLimit; retryCount++) {
+      await expect(
+        handleReactions(data, { retryCount, retryLimit })
+      ).rejects.toThrow("database is down");
+    }
+    const log = await logOf(t.transitionId);
+    // Two targets, two refusals: one row each, not one per try.
+    expect(
+      log
+        .filter((l) => l.data.code === "refused")
+        .map((l) => l.data.target)
+        .sort()
+    ).toEqual(["entity:other", "entity:refuses"]);
+    expect(log.filter((l) => l.data.code === "failed")).toHaveLength(
+      retryLimit + 1
+    );
+  });
+
+  /**
+   * RED for the person when `overtakenByAPerson` answers false; RED for the
+   * others when it takes any later move as a person's.
+   */
+  it.each([
+    ["a person", "human", null, null, 0],
+    ["a person's approval of an agent's move", "agent", "u1", null, 0],
+    ["an agent", "agent", null, null, 1],
+    ["the system", "system", null, null, 1],
+    ["a rule acting in the person's name", "human", null, { by: "rule" }, 1],
+  ])(
+    "what the plan reads was set after the fact by %s",
+    async (_who, actorKind, approvedBy, cause, applied) => {
+      registerReactionSource({
+        id: "test",
+        subjectTypes: ["playbook_run"],
+        list: async () => [rule("moves")],
+      });
+      const thing = randomUUID();
+      const effect = stub(async () => [target(thing, "shipped")]);
+      const move = (to: string, when: string) =>
+        q(
+          `insert into lifecycle_transition_outbox (transition_id, transition, created_at)
+           values ($1, $2::jsonb, now() + $3::interval)`,
+          [
+            randomUUID(),
+            JSON.stringify({
+              subjectType: "entity",
+              subjectId: thing,
+              to,
+              actorKind,
+              ...(approvedBy ? { approvedBy } : {}),
+              ...(cause ? { cause } : {}),
+            }),
+            when,
+          ]
+        );
+      const t = await park(await run(await session([])));
+      // Before the fact, or to another status than the plan reads: no matter.
+      await move("open", "-1 hour");
+      await move("shelved", "1 minute");
+      const data = { transitionId: t.transitionId };
+      expect((await handleReactions(data)).applied).toBe(1);
+
+      await move("open", "1 minute");
+      const later = await handleReactions(data);
+      expect(later.applied).toBe(applied);
+      expect(effect.applied).toHaveLength(1 + applied);
+      if (!applied) {
+        // Final: logged, the job does not fail.
+        expect((await logOf(t.transitionId)).at(-1)!.data).toMatchObject({
+          code: "moved_meanwhile",
+          detail: "a person set it to open after this happened",
+        });
+      }
+    }
+  );
+
+  /** RED when the plan loop has no catch: the second rule never acts. */
+  it("a rule whose plan throws stops only itself: the others act once, and its retry acts", async () => {
+    registerReactionSource({
+      id: "test",
+      subjectTypes: ["playbook_run"],
+      list: async () => [rule("breaks"), rule("works", { order: 2 })],
+    });
+    let down = true;
+    const done = new Set<string>();
+    stub(
+      async (_t, r) => {
+        if (r.id === "breaks" && down) throw new Error("database is down");
+        return [target(r.id, "shipped")];
+      },
+      {
+        async apply(w) {
+          const id = w.target.subjectId;
+          if (done.has(id)) return { status: "unchanged" };
+          done.add(id);
+          return { status: "applied", transitionIds: [] };
+        },
+      }
+    );
+    const t = await park(await run(await session([])));
+    const data = { transitionId: t.transitionId };
+    await expect(
+      handleReactions(data, { retryCount: 0, retryLimit: 9 })
+    ).rejects.toThrow("database is down");
+    expect([...done]).toEqual(["works"]);
+
+    down = false;
+    const again = await handleReactions(data, { retryCount: 1, retryLimit: 9 });
+    expect(again.applied).toBe(1);
+    expect([...done]).toEqual(["works", "breaks"]);
+    expect(
+      (await logOf(t.transitionId)).map((l) => [l.subject_id, l.data.code])
+    ).toEqual([
+      ["breaks", "failed"],
+      ["works", "applied"],
+      ["breaks", "applied"],
+    ]);
+  });
+
+  /**
+   * "Send again" on a job that failed days ago: the acts' own keys are purged,
+   * so the log says what is left. RED when `left` in `handleReactions` is
+   * always null: `works` acts a third time, and `new` acts on an old move.
+   */
+  it.each([
+    ["apply", 0],
+    ["plan", 1],
+  ])(
+    "a job sent again days later runs only the rule whose %s failed",
+    async (step, planned) => {
+      const rules = [rule("works"), rule("breaks", { order: 2 })];
+      registerReactionSource({
+        id: "test",
+        subjectTypes: ["playbook_run"],
+        list: async () => rules,
+      });
+      let down = true;
+      const acted: string[] = [];
+      stub(
+        async (_t, r) => {
+          if (r.id === "breaks" && down && step === "plan")
+            throw new Error("database is down");
+          return [target(r.id, "shipped")];
+        },
+        {
+          // No key of its own: it acts each time it is asked.
+          async apply(w, ctx) {
+            if (ctx.reaction.id === "breaks" && down)
+              throw new Error("database is down");
+            acted.push(w.target.subjectId);
+            return { status: "applied", transitionIds: [] };
+          },
+        }
+      );
+      const t = await park(await run(await session([])));
+      const data = { transitionId: t.transitionId };
+      for (const retryCount of [0, 1]) {
+        await expect(
+          handleReactions(data, { retryCount, retryLimit: 1 })
+        ).rejects.toThrow("database is down");
+      }
+      // Within the day a retry asks every rule: its act's key answers it.
+      expect(acted).toEqual(["works", "works"]);
+      expect(
+        (await logOf(t.transitionId)).filter(
+          (l) => l.data.code === "failed" && l.data.target === null
+        )
+      ).toHaveLength(planned * 2);
+
+      await q(
+        `update lifecycle_transition_outbox set created_at = now() - interval '3 days' where transition_id = $1`,
+        [t.transitionId]
+      );
+      rules.push(rule("new", { order: 3 }));
+      down = false;
+      const again = await handleReactions(data, {
+        retryCount: 2,
+        retryLimit: 2,
+      });
+      expect(again.applied).toBe(1);
+      expect(acted).toEqual(["works", "works", "breaks"]);
+    }
+  );
+
   it("D3: a move into done is PROPOSED; an effect that cannot propose skips it, logged", async () => {
     registerReactionSource({
       id: "test",
@@ -594,6 +837,31 @@ describe("the guards, end to end (a stubbed effect plans on purpose)", () => {
         }),
       ])
     );
+  });
+
+  // The revert that turns it red: return `result` without the throw in
+  // `workReactionsJob`.
+  it("a rule whose effect is not registered fails its job, and acts once it is", async () => {
+    resetReactionEffectsForTests();
+    let on = false;
+    registerReactionSource({
+      id: "test",
+      subjectTypes: ["playbook_run"],
+      list: async () => [rule("api-side", { order: 99 })],
+    });
+    registerReactionStateSource(async () => new Map([["api-side", on]]));
+    const t = await park(await run(await session([])));
+    const data = { transitionId: t.transitionId };
+    // Paused, the rule has nothing to do: its missing effect fails nothing.
+    await workReactionsJob({ data, retryCount: 0, retryLimit: 9 });
+    on = true;
+    await expect(
+      workReactionsJob({ data, retryCount: 1, retryLimit: 9 })
+    ).rejects.toThrow("no effect registered for");
+    stub(async () => [target("e9", "x")]);
+    expect(
+      await workReactionsJob({ data, retryCount: 2, retryLimit: 9 })
+    ).toMatchObject({ applied: 1 });
   });
 
   it("a write that throws is logged and fails the job (retried), after the others ran", async () => {

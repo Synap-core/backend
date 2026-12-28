@@ -63,6 +63,10 @@ vi.mock("../middleware/audit-log.js", async () => {
 });
 
 import { connectorsRouter } from "./connectors-trpc.js";
+import {
+  applySetupOffers,
+  type SetupOfferDoors,
+} from "../services/capabilities/apply-setup-offers.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import type { Context } from "../types/context.js";
 
@@ -81,19 +85,44 @@ const flow = (verbId: string) =>
     nodes: [{ id: "n1", type: "capability", data: { verbId } }],
     edges: [],
   });
-const automation = (name: string, status: string, verbId: string) =>
-  q(
-    `insert into automations (id, name, status, flow_definition) values ($1,$2,$3,$4::jsonb)`,
-    [randomUUID(), name, status, flow(verbId)]
+const automation = async (
+  name: string,
+  status: string,
+  verbId: string,
+  flowJson: string = flow(verbId)
+): Promise<string> => {
+  const id = randomUUID();
+  await q(
+    `insert into automations (id, name, status, flow_definition, created_by) values ($1,$2,$3,$4::jsonb,$5)`,
+    [id, name, status, flowJson, MEMBER]
   );
+  return id;
+};
+/** A space the member owns (a playbook offer lives in one: pod-wide ones are system-managed). */
+const space = async () => {
+  const ws = randomUUID();
+  await q(
+    `insert into workspaces (id, name, owner_id, settings, created_at, updated_at)
+     values ($1, 'Offers space', $2, '{}'::jsonb, now(), now())`,
+    [ws, MEMBER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role)
+     values ($1, $2, $3, 'owner')`,
+    [randomUUID(), ws, MEMBER]
+  );
+  return ws;
+};
+
 const playbook = (
   name: string,
   cols: { tools?: unknown; stages?: unknown; requires?: unknown },
-  status = "draft"
+  status = "draft",
+  workspaceId: string | null = null
 ) =>
   q(
-    `insert into playbooks (id, name, status, tools, stages, requires, created_by)
-     values ($1,$2,$3,$4::jsonb,$5::jsonb,$6::jsonb,$7)`,
+    `insert into playbooks (id, name, status, tools, stages, requires, created_by, workspace_id)
+     values ($1,$2,$3,$4::jsonb,$5::jsonb,$6::jsonb,$7,$8)`,
     [
       randomUUID(),
       name,
@@ -102,6 +131,7 @@ const playbook = (
       JSON.stringify(cols.stages ?? []),
       JSON.stringify(cols.requires ?? []),
       MEMBER,
+      workspaceId,
     ]
   );
 
@@ -178,9 +208,12 @@ describe("connectors.setupOffers, in the pod", () => {
   });
 
   it("offers a playbook that lists the verb in a stage's tools", async () => {
-    await playbook("Review PRs", {
-      stages: [{ name: "s", tools: ["gh_get"] }],
-    });
+    await playbook(
+      "Review PRs",
+      { stages: [{ name: "s", tools: ["gh_get"] }] },
+      "draft",
+      await space()
+    );
     const out = await offers({ toolId: TOOL });
     expect(out.inPod.ok && out.inPod.offers).toEqual([
       expect.objectContaining({
@@ -192,7 +225,12 @@ describe("connectors.setupOffers, in the pod", () => {
   });
 
   it("offers a playbook that requires the tool's capability key", async () => {
-    await playbook("Needs GitHub", { requires: ["gh"] }, "paused");
+    await playbook(
+      "Needs GitHub",
+      { requires: ["gh"] },
+      "paused",
+      await space()
+    );
     const out = await offers({ toolId: TOOL });
     expect(out.inPod.ok && out.inPod.offers).toEqual([
       expect.objectContaining({
@@ -201,6 +239,12 @@ describe("connectors.setupOffers, in the pod", () => {
         why: { type: "requires", value: "gh" },
       }),
     ]);
+  });
+
+  it("does not offer a pod-wide playbook: no one can switch it on from here", async () => {
+    await playbook("System review", { tools: ["gh_get"] });
+    const out = await offers({ toolId: TOOL });
+    expect(out.inPod.ok && out.inPod.offers).toEqual([]);
   });
 
   it("finds the tool by provider as well", async () => {
@@ -257,5 +301,434 @@ describe("connectors.setupOffers, from the catalog", () => {
     const out = await offers({ toolId: TOOL });
     expect(out.catalog).toEqual({ ok: false, reason: expect.any(String) });
     expect(out.inPod.ok && out.inPod.offers).toHaveLength(1);
+  });
+});
+
+describe("connectors.setupOffers, readOnly", () => {
+  const read = async () => {
+    const out = await offers({ toolId: TOOL });
+    const byName = new Map(
+      (out.inPod.ok ? out.inPod.offers : []).map((o) => [o.name, o.readOnly])
+    );
+    return byName;
+  };
+
+  it("is true when every verb it calls is a read verb of the tool", async () => {
+    await automation("Reads only", "draft", "gh_get");
+    await playbook("Reads too", { tools: ["gh_get"] }, "draft", await space());
+    const r = await read();
+    expect(r.get("Reads only")).toBe(true);
+    expect(r.get("Reads too")).toBe(true);
+  });
+
+  it("is false when it calls a write verb of the tool", async () => {
+    await automation("Merges", "draft", "gh_merge");
+    await playbook(
+      "Merges too",
+      { tools: ["gh_get", "gh_merge"] },
+      "draft",
+      await space()
+    );
+    const r = await read();
+    expect(r.get("Merges")).toBe(false);
+    expect(r.get("Merges too")).toBe(false);
+  });
+
+  it("is false when it also calls a verb of another tool", async () => {
+    await automation(
+      "Reads then posts",
+      "draft",
+      "gh_get",
+      JSON.stringify({
+        nodes: [
+          { id: "n1", type: "capability", data: { verbId: "gh_get" } },
+          { id: "n2", type: "capability", data: { verbId: "slack_post" } },
+        ],
+        edges: [],
+      })
+    );
+    await playbook(
+      "Reads then posts too",
+      {
+        tools: ["gh_get"],
+        stages: [{ name: "s", tools: ["slack_post"] }],
+      },
+      "draft",
+      await space()
+    );
+    const r = await read();
+    expect(r.get("Reads then posts")).toBe(false);
+    expect(r.get("Reads then posts too")).toBe(false);
+  });
+
+  it("is false for a step it cannot classify, and for no known verb", async () => {
+    await automation(
+      "Has an output step",
+      "draft",
+      "gh_get",
+      JSON.stringify({
+        nodes: [
+          { id: "n1", type: "capability", data: { verbId: "gh_get" } },
+          { id: "n2", type: "output", data: {} },
+        ],
+        edges: [],
+      })
+    );
+    await playbook(
+      "Requires only",
+      { requires: ["gh"] },
+      "draft",
+      await space()
+    );
+    const r = await read();
+    expect(r.get("Has an output step")).toBe(false);
+    expect(r.get("Requires only")).toBe(false);
+  });
+
+  it("is false for a catalog package", async () => {
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, definition)
+       values ('https://cp.test','automation','pr-digest','PR digest',$1::jsonb)`,
+      [
+        JSON.stringify({
+          dependencies: [
+            { kind: "capability", slug: "gh", relation: "require" },
+          ],
+        }),
+      ]
+    );
+    const out = await offers({ toolId: TOOL });
+    expect(out.catalog.ok && out.catalog.offers).toEqual([
+      expect.objectContaining({
+        slug: "pr-digest",
+        readOnly: false,
+        catalogKind: "automation",
+      }),
+    ]);
+  });
+});
+
+describe("connectors.applySetupOffers", () => {
+  const apply = (
+    offersIn: Array<{ kind: string; id?: string; slug?: string }>
+  ) =>
+    connectorsRouter
+      .createCaller({
+        authenticated: true,
+        userId: MEMBER,
+      } as unknown as Context)
+      .applySetupOffers({ toolId: TOOL, offers: offersIn as never });
+  const statusOf = async (id: string) =>
+    (
+      (await q(`select status from automations where id = $1`, [id])) as {
+        rows: Array<{ status: string }>;
+      }
+    ).rows[0]?.status;
+
+  it("switches an automation on through the automations door", async () => {
+    const id = await automation("Reads only", "draft", "gh_get");
+    const out = await apply([{ kind: "automation", id }]);
+    expect(out.results).toEqual([
+      expect.objectContaining({
+        kind: "automation",
+        id,
+        name: "Reads only",
+        readOnly: true,
+        status: "applied",
+      }),
+    ]);
+    expect(await statusOf(id)).toBe("active");
+  });
+
+  it("fails an id that is not offered, and touches nothing", async () => {
+    const live = await automation("Already on", "active", "gh_get");
+    const out = await apply([
+      { kind: "automation", id: randomUUID() },
+      { kind: "automation", id: live },
+    ]);
+    expect(out.results.map((r) => r.status)).toEqual(["failed", "failed"]);
+    expect(await statusOf(live)).toBe("active");
+  });
+
+  it("a name the read no longer offers is not switched on blind", async () => {
+    const other = await automation("Other tool", "draft", "slack_post");
+    const out = await apply([{ kind: "automation", id: other }]);
+    expect(out.results[0]).toMatchObject({ status: "failed" });
+    expect(await statusOf(other)).toBe("draft");
+  });
+
+  it("is NOT_FOUND for a tool the caller cannot see", async () => {
+    await expect(
+      connectorsRouter
+        .createCaller({
+          authenticated: true,
+          userId: MEMBER,
+        } as unknown as Context)
+        .applySetupOffers({
+          toolId: randomUUID(),
+          offers: [{ kind: "automation", id: randomUUID() }],
+        })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("applySetupOffers, results per door", () => {
+  const ctx = { authenticated: true, userId: MEMBER } as unknown as Context;
+  const doors = (over: Partial<SetupOfferDoors>): SetupOfferDoors => ({
+    activateAutomation: async () => ({ status: "activated" }),
+    activatePlaybook: async () => ({ status: "applied" }),
+    installPackage: async () => ({ status: "installed" }),
+    ...over,
+  });
+
+  it("returns proposed for a door that files a proposal, failed for one that throws, and goes on", async () => {
+    const a = await automation("Needs review", "draft", "gh_get");
+    const b = await automation("Breaks", "draft", "gh_merge");
+    const pb = randomUUID();
+    await q(
+      `insert into playbooks (id, name, status, tools, created_by, workspace_id) values ($1,'Digest','draft',$2::jsonb,$3,$4)`,
+      [pb, JSON.stringify(["gh_get"]), MEMBER, await space()]
+    );
+    const out = await applySetupOffers(
+      ctx,
+      {
+        toolId: TOOL,
+        offers: [
+          { kind: "automation", id: a },
+          { kind: "automation", id: b },
+          { kind: "playbook", id: pb },
+        ],
+      },
+      doors({
+        activateAutomation: async (id) => {
+          if (id === b) throw new Error("boom");
+          return { status: "proposed", proposalId: "p1" };
+        },
+      })
+    );
+    expect(out).not.toBe("not_found");
+    expect((out as { results: unknown[] }).results).toEqual([
+      expect.objectContaining({
+        id: a,
+        status: "proposed",
+        proposalId: "p1",
+        readOnly: true,
+      }),
+      expect.objectContaining({
+        id: b,
+        status: "failed",
+        reason: "boom",
+        readOnly: false,
+      }),
+      expect.objectContaining({ id: pb, status: "applied", readOnly: true }),
+    ]);
+  });
+
+  it("installs a catalog package with its catalog kind", async () => {
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, definition)
+       values ('https://cp.test','automation','pr-digest','PR digest',$1::jsonb)`,
+      [
+        JSON.stringify({
+          dependencies: [
+            { kind: "capability", slug: "gh", relation: "require" },
+          ],
+        }),
+      ]
+    );
+    const calls: unknown[] = [];
+    const out = await applySetupOffers(
+      ctx,
+      {
+        toolId: TOOL,
+        workspaceId: "11111111-1111-4111-8111-111111111111",
+        offers: [{ kind: "package", slug: "pr-digest" }],
+      },
+      doors({
+        installPackage: async (i) => {
+          calls.push(i);
+          return { status: "proposed", proposalId: "p2" };
+        },
+      })
+    );
+    expect(calls).toEqual([
+      {
+        kind: "automation",
+        slug: "pr-digest",
+        workspaceId: "11111111-1111-4111-8111-111111111111",
+      },
+    ]);
+    expect((out as { results: unknown[] }).results[0]).toMatchObject({
+      status: "proposed",
+      proposalId: "p2",
+      readOnly: false,
+    });
+  });
+});
+
+describe("applySetupOffers, what its writes do (founder, 27 Dec 2026)", () => {
+  const ctx = { authenticated: true, userId: MEMBER } as unknown as Context;
+  const seen: Array<{ id: string; mode: string | null }> = [];
+  const doors = (): SetupOfferDoors => ({
+    activateAutomation: async (id, mode) => {
+      seen.push({ id, mode });
+      return { status: "activated" };
+    },
+    activatePlaybook: async (id, mode) => {
+      seen.push({ id, mode });
+      return { status: "applied" };
+    },
+    installPackage: async () => ({ status: "installed" }),
+  });
+  beforeEach(() => {
+    seen.length = 0;
+  });
+
+  it("a write offer asks first by default, and `auto` is the person's choice", async () => {
+    const asks = await automation("Merges", "draft", "gh_merge");
+    const free = await automation("Merges 2", "draft", "gh_merge");
+    const out = (await applySetupOffers(
+      ctx,
+      {
+        toolId: TOOL,
+        offers: [
+          { kind: "automation", id: asks },
+          { kind: "automation", id: free, writes: "auto" },
+        ],
+      },
+      doors()
+    )) as { results: unknown[] };
+    expect(seen).toEqual([
+      { id: asks, mode: "ask_first" },
+      { id: free, mode: "auto" },
+    ]);
+    expect(out.results).toEqual([
+      expect.objectContaining({
+        id: asks,
+        writes: "ask_first",
+        writesApplied: true,
+      }),
+      expect.objectContaining({
+        id: free,
+        writes: "auto",
+        writesApplied: true,
+      }),
+    ]);
+  });
+
+  it("a read-only offer ignores the mode: nothing is stamped", async () => {
+    const id = await automation("Reads only", "draft", "gh_get");
+    const out = await applySetupOffers(
+      ctx,
+      {
+        toolId: TOOL,
+        offers: [{ kind: "automation", id, writes: "ask_first" }],
+      },
+      doors()
+    );
+    if (out === "not_found") throw new Error("the tool should be found");
+    expect(seen).toEqual([{ id, mode: null }]);
+    expect(out.results[0]).toMatchObject({
+      readOnly: true,
+      writesApplied: true,
+    });
+    expect(out.results[0]).not.toHaveProperty("writes");
+  });
+
+  it("a package never claims a mode it could not apply", async () => {
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, definition)
+       values ('https://cp.test','automation','pr-digest','PR digest',$1::jsonb)`,
+      [
+        JSON.stringify({
+          dependencies: [
+            { kind: "capability", slug: "gh", relation: "require" },
+          ],
+        }),
+      ]
+    );
+    const out = (await applySetupOffers(
+      ctx,
+      { toolId: TOOL, offers: [{ kind: "package", slug: "pr-digest" }] },
+      doors()
+    )) as { results: unknown[] };
+    expect(out.results[0]).toMatchObject({
+      writes: "ask_first",
+      writesApplied: false,
+      status: "applied",
+    });
+  });
+});
+
+describe("connectors.applySetupOffers, the stamp the doors write", () => {
+  const apply = (offersIn: unknown[]) =>
+    connectorsRouter
+      .createCaller({
+        authenticated: true,
+        userId: MEMBER,
+      } as unknown as Context)
+      .applySetupOffers({ toolId: TOOL, offers: offersIn as never });
+  const metaOf = async (table: string, id: string) =>
+    (
+      (await q(`select metadata from ${table} where id = $1`, [id])) as {
+        rows: Array<{ metadata: Record<string, unknown> | null }>;
+      }
+    ).rows[0]?.metadata ?? {};
+
+  it("stamps an automation that writes, before it is on; `auto` clears it", async () => {
+    const asks = await automation("Merges", "draft", "gh_merge");
+    const free = await automation("Merges 2", "draft", "gh_merge");
+    await apply([
+      { kind: "automation", id: asks },
+      { kind: "automation", id: free, writes: "auto" },
+    ]);
+    expect(await metaOf("automations", asks)).toMatchObject({
+      governance: { forceProposeWrites: true },
+    });
+    expect(await metaOf("automations", free)).toMatchObject({
+      governance: { forceProposeWrites: false },
+    });
+  });
+
+  it("does not stamp an automation that only reads", async () => {
+    const id = await automation("Reads only", "draft", "gh_get");
+    await apply([{ kind: "automation", id }]);
+    expect(await metaOf("automations", id)).not.toHaveProperty("governance");
+  });
+
+  it("stamps a playbook through the playbook's own field, keeping its other governance keys", async () => {
+    // A playbook is edited by a member of its space: `playbooks.update` refuses
+    // a pod-wide row (no owner given to `assertWorkspaceWrite`), so it lives in one.
+    const ws = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings, created_at, updated_at)
+       values ($1, 'Offers space', $2, '{}'::jsonb, now(), now())`,
+      [ws, MEMBER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values ($1, $2, $3, 'owner')`,
+      [randomUUID(), ws, MEMBER]
+    );
+    const id = randomUUID();
+    await q(
+      `insert into playbooks (id, name, status, tools, created_by, workspace_id, metadata)
+       values ($1,'Merge helper','draft',$2::jsonb,$3,$4,$5::jsonb)`,
+      [
+        id,
+        JSON.stringify(["gh_merge"]),
+        MEMBER,
+        ws,
+        JSON.stringify({ governance: { other: 1 } }),
+      ]
+    );
+    const out = await apply([{ kind: "playbook", id }]);
+    expect(out.results[0]).toMatchObject({
+      status: "applied",
+      writesApplied: true,
+    });
+    expect(await metaOf("playbooks", id)).toMatchObject({
+      governance: { other: 1, forceProposeWrites: true },
+    });
   });
 });

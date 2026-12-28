@@ -34,7 +34,7 @@
  * announce → after a run that COPIED something, ONE realtime `entity:updated`
  *            push (`emitHubRealtimeEvent`, the bridge door for direct writes)
  *            so a client holding the entity in cache refetches and draws the
- *            new cover. Deliberately NOT `recordDomainMutation`: that appends
+ *            new cover. Deliberately NOT an owed fact: that appends
  *            an `entity.update` event AND fans out side-effects — the media-copy
  *            reactor itself (a self-trigger), the automation matcher (an "on
  *            update" automation firing because a picture was cached), webhooks

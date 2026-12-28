@@ -59,7 +59,6 @@ import {
   type EchoReceipt,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
-import { ViewEvents } from "../lib/event-helpers.js";
 import { auditLog } from "../utils/audit-log.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { deleteDocumentAndBlobs } from "../utils/delete-document-and-blobs.js";
@@ -842,13 +841,6 @@ export const viewsRouter = router({
 
       // Compute category from view type (payload was validated above the gate).
       const category = getViewCategory(input.type);
-
-      // Audit: log the requested event
-      await ViewEvents.createRequested(ctx.userId, {
-        type: input.type,
-        name: input.name as string,
-        workspaceId: effectiveWorkspaceId ?? undefined,
-      });
 
       const viewId = reservedViewId;
 

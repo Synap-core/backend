@@ -139,7 +139,6 @@ vi.mock("../../../utils/domain-event-bridge.js", async (orig) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchOwed: async () => 0,
   getBoss: () => ({ send: async () => null }),
 }));

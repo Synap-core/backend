@@ -33,6 +33,12 @@ import {
   type WorkspaceDefinitionInput,
   type WorkspaceSettings,
 } from "@synap/database";
+import {
+  dispatchOwed,
+  oweEvent,
+  type OwedEvent,
+  type OweExecutor,
+} from "@synap/events";
 import { getBoss } from "@synap/jobs";
 import { createLogger } from "@synap-core/core";
 import {
@@ -76,6 +82,8 @@ export interface LayerOneInput {
   definition: WorkspaceDefinitionInput;
   /** Owning user — the space becomes member-owned by this user. */
   userId: string;
+  /** The agent that applies it, when one does (the creation fact names it). */
+  agentUserId?: string | null;
   /** Stable idempotency key (`provisioning_proposal_id`). */
   proposalId?: string;
   /** Name override (defaults to `definition.workspaceName`). */
@@ -224,6 +232,41 @@ async function stampKey(workspaceId: string, key: string): Promise<void> {
       "template apply: failed to stamp the idempotency key (non-fatal)"
     );
   }
+}
+
+/**
+ * The birth of a space built from a template: `owe` runs in the transaction
+ * that inserts its row (`createWorkspaceFromDefinition`), whatever door applied
+ * the template; `deliver` once it returned.
+ */
+function birthOf(by: {
+  userId: string;
+  agentUserId: string | null | undefined;
+  packageSlug: string | undefined;
+  createdBy: string;
+}) {
+  let owed: OwedEvent | undefined;
+  return {
+    owe: async (tx: OweExecutor, workspaceId: string) => {
+      owed = await oweEvent(tx, {
+        subjectType: "workspace",
+        action: "create",
+        subjectId: workspaceId,
+        userId: by.userId,
+        agentUserId: by.agentUserId ?? null,
+        workspaceId,
+        data: {
+          id: workspaceId,
+          packageSlug: by.packageSlug,
+          createdBy: by.createdBy,
+        },
+        delivery: "full",
+      });
+    },
+    deliver: async () => {
+      if (owed) await dispatchOwed(owed);
+    },
+  };
 }
 
 /** The catalog's freshest copy of the template; a failed read = unknown. */
@@ -431,6 +474,12 @@ export async function applyLayerOne(
       // passes the catalog version itself). A kind the definition borrows
       // from a dependency it `require`s resolves from that dependency's
       // declaration (Synap report ad4b96dc: crm → foundation's `offer`).
+      const birth = birthOf({
+        userId,
+        agentUserId: input.agentUserId,
+        packageSlug,
+        createdBy,
+      });
       const result = await createWorkspaceFromDefinition({
         definition: await withoutViewsElsewhere(definition, packageSlug, null),
         dependencyProfiles: await resolveDependencyProfiles(definition, {
@@ -446,6 +495,7 @@ export async function applyLayerOne(
         linkedAgentId,
         createdBy,
         onProgress,
+        oweBirth: birth.owe,
       }).catch(async (err: unknown) => {
         // A build that stopped half way left a space: its retry must know what
         // it was given too.
@@ -461,6 +511,7 @@ export async function applyLayerOne(
         throw err;
       });
       if (proposalId) await stampKey(result.workspaceId, proposalId);
+      await birth.deliver();
       await keepGiven(result.workspaceId, ownVersion);
       // `deferHome`: the caller applies it after layer two (`template-home.ts`).
       if (!input.deferHome)
@@ -610,6 +661,12 @@ export async function applyLayerOne(
           message:
             "This space's first setup did not finish: a pod admin finishes it. Nothing was written.",
         });
+      const birth = birthOf({
+        userId,
+        agentUserId: input.agentUserId,
+        packageSlug,
+        createdBy,
+      });
       const result = await createWorkspaceFromDefinition({
         definition: await withoutViewsElsewhere(definition, packageSlug, null),
         dependencyProfiles: await resolveDependencyProfiles(definition, {
@@ -626,8 +683,10 @@ export async function applyLayerOne(
         linkedAgentId,
         createdBy,
         onProgress,
+        oweBirth: birth.owe,
         resumeFrom: { workspaceId, completedSteps: action.completedSteps },
       });
+      await birth.deliver();
       await keepGiven(workspaceId, ownVersion, fresh?.version);
       await recordBirth(result.workspaceId, result.leftOut);
       // `deferHome`: the caller applies it after layer two (`template-home.ts`).

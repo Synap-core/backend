@@ -1,6 +1,6 @@
 /**
  * The LOGGED half of the fact catalog: event types the doors only append to
- * the `events` log (`auditLog`, `logEvent`, a repository append). No reaction,
+ * the `events` log (`auditLog`, `recordLogOnly`, a repository append). No reaction,
  * automation or webhook receives them today, so every entry is
  * `reach: "log"`, never offered as a trigger and never waitable.
  *
@@ -44,6 +44,22 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  CONNECTOR_AUTH_EXPIRED: {
+    type: "connector.auth_expire.completed",
+    label: "Connection expired",
+    domain: "Connectors",
+    description:
+      "A health probe found a connection that needs its person to sign in again.",
+    subject: {
+      type: "connector",
+      id: "the tool row that holds the connection",
+    },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   SKILL_LOADED: {
     type: "skill.load.recorded",
     label: "Skill loaded",
@@ -52,6 +68,45 @@ export const LoggedEventTypes = {
       "A skill was loaded through synap_load_skill, at one revision. No list, search or sync returns it.",
     subject: { type: "skill", id: "the skill" },
     payload: P.SkillLoadedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  INTELLIGENCE_DEGRADED: {
+    type: "intelligence.degrade.completed",
+    label: "Intelligence degraded",
+    domain: "Intelligence",
+    description:
+      "A health probe found an intelligence service degraded or down.",
+    subject: { type: "intelligence_service", id: "the intelligence service" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  ISSUER_APPROVAL_REQUESTED: {
+    type: "issuer.approval.requested",
+    label: "Issuer asks for trust",
+    domain: "Access",
+    description:
+      "An unknown issuer registered itself; a pod admin must approve it.",
+    subject: { type: "issuer", id: "the trusted-issuer row" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  DEPRECATED_INTAKE_PATH_USED: {
+    type: "deprecated_intake_path",
+    label: "Old intake path used",
+    domain: "Capture",
+    description:
+      "A person's app still sent a link, a file or a page to Capture (the count that says when the path can go).",
+    subject: { type: "intake", id: "the path, as its registry row names it" },
+    payload: P.UnreadPayload,
     source: "pod",
     class: "fact",
     reach: "log",
@@ -306,18 +361,6 @@ export const LoggedEventTypes = {
   // `utils/session-bookkeeping-receipt.ts`), not owed: the receipt is written
   // at the gate, before the write, and keeps `isAgent` + `ceiling_exempt`,
   // which an owed delivery does not carry. Owing it is a follow-up of W-a.
-  FOCUS_SESSION_UPDATED: {
-    type: "focus_session.update.completed",
-    label: "Session updated",
-    domain: "Focus sessions",
-    description: "A session's fields changed (title, goal, outputs…).",
-    subject: { type: "focus_session", id: "the session" },
-    payload: P.SessionUpdatedPayload,
-    source: "pod",
-    class: "fact",
-    reach: "log",
-    waitable: false,
-  },
   // TODO(E-wave W-e, capability runs, jobs, webhooks): read its doors, replace UnreadPayload.
   HUB_ACCESS_LOGGED: {
     type: "accessLogs.create",
@@ -585,19 +628,6 @@ export const LoggedEventTypes = {
     waitable: false,
   },
   // TODO(E-wave W-d, proposals and configuration objects): read its doors, replace UnreadPayload.
-  PROFILE_CREATED: {
-    type: "profile.create.completed",
-    label: "Kind created",
-    domain: "Profiles",
-    description: "A kind (entity profile) was defined.",
-    subject: { type: "profile", id: "the profile" },
-    payload: P.UnreadPayload,
-    source: "pod",
-    class: "fact",
-    reach: "log",
-    waitable: false,
-  },
-  // TODO(E-wave W-d, proposals and configuration objects): read its doors, replace UnreadPayload.
   PROFILE_RETIRED: {
     type: "profile.retire.completed",
     label: "Kind retired",
@@ -675,19 +705,6 @@ export const LoggedEventTypes = {
     domain: "Profiles",
     description: "A lifecycle's status options changed.",
     subject: { type: "property_def", id: "the field" },
-    payload: P.UnreadPayload,
-    source: "pod",
-    class: "fact",
-    reach: "log",
-    waitable: false,
-  },
-  // TODO(E-wave W-d, proposals and configuration objects): read its doors, replace UnreadPayload.
-  PROJECT_MEMBER_ADDED: {
-    type: "projectMember.create.completed",
-    label: "Project member added",
-    domain: "Members",
-    description: "A person was added to a project.",
-    subject: { type: "projectMember", id: "the membership" },
     payload: P.UnreadPayload,
     source: "pod",
     class: "fact",
@@ -793,19 +810,6 @@ export const LoggedEventTypes = {
     description:
       "A proposal that failed to apply was handed back to its author.",
     subject: { type: "proposal", id: "the proposal" },
-    payload: P.UnreadPayload,
-    source: "pod",
-    class: "fact",
-    reach: "log",
-    waitable: false,
-  },
-  // TODO(E-wave W-d, proposals and configuration objects): read its doors, replace UnreadPayload.
-  RELATION_DEF_CREATED: {
-    type: "relation_def.create.completed",
-    label: "Relation type created",
-    domain: "Profiles",
-    description: "A relation type was defined.",
-    subject: { type: "relation_def", id: "the relation type" },
     payload: P.UnreadPayload,
     source: "pod",
     class: "fact",

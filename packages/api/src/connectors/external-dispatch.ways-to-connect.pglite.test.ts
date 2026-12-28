@@ -99,9 +99,6 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
     return { id: "proposal-1" };
   },
 }));
-vi.mock("../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async () => undefined,
-}));
 
 import * as schema from "@synap/database/schema";
 import { triggerProviderAction } from "./external-dispatch.js";

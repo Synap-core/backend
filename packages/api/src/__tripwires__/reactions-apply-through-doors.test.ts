@@ -89,11 +89,16 @@ const DOORS = [
   "runPlaybook",
   // A repeating thing's next item: THE next-item door (unique index 0523).
   "createNextOccurrence",
+  // When you last spoke to someone: the one evidence reader, then its door
+  // (`noteInteraction`), which only moves the date forward.
+  "noteInteractionsFrom",
   // R5c's acts, through THE question kinds (`answer-router.ts`): a question
   // asked through its kind's own ask door (`askQuestion`), an answer handed
   // to the kind that asked it (`routeAnswer`), whose own doors act on it.
   "askQuestion",
   "routeAnswer",
+  // A decision's question: the slot, session and close doors.
+  "convergeDecisionAsk",
   // S4's act: the asks merged into one that ended, through the answer doors
   // (`answerSessionSlot`, `attestSessionSlot`) and the slot door.
   "settleMergedAsks",
@@ -107,6 +112,10 @@ const DOORS = [
   // A declined import run: its close through the close door
   // (`completeFocusSession` → `setSessionStatus`).
   "closeDeclinedImportRun",
+  // A connection kept in sync: the mint of its one standing rule.
+  "applyConnectionSyncApprovalForProposal",
+  // A room told: THE channel message writer, its row id derived from the fact.
+  "insertChannelMessage",
   // ── The notice and access acts ──
   // The needs-you push: the producer, then THE notification door.
   "pushNeedsYouRaised",
@@ -115,12 +124,17 @@ const DOORS = [
   // Wake through the status door, then THE notification door.
   "unblockAfterClose",
   "unblockAfterEntityDelivered",
+  "unblockAfterGoalEnded",
   // The criteria, grade-card and evidence doors (never a verdict).
   "recheckAnsweredTarget",
   // What a session's end owes. Grade an ended run: a pg-boss job send, nothing written here.
   "enqueueEndedRunGrade",
   // A goal counted again after an approval: a pg-boss job send too.
   "enqueueGoalCount",
+  // A session's recap: a pg-boss job send too.
+  "enqueueSessionRecap",
+  // An outside fact: the sweep, through the outcome doors.
+  "runDevLoopObservation",
   // Wake whoever waits on a session's news: the Waits door (`createWait`).
   "bindSessionNewsWakes",
   // The closing report: the session document's section door.
@@ -130,12 +144,17 @@ const DOORS = [
   // A proposal's late session: the insert door's own second step, which
   // writes only a row still marked and unbound.
   "bindPendingProposalSession",
+  // A proposal of no space: THE pod-wide fan-out, then THE notification door.
+  "notifyPodWideProposal",
+  // An automation turned off: its audience, then THE notification door.
+  "notifyAutomationBroken",
   // The room's question cards: THE room projector, their one writer.
   "projectRoomAsks",
 ];
 
 const RAW_WRITE = [
-  /\.update\(/,
+  // A hash is fed with `.update(` too: the one straight after `createHash(…)`.
+  /(?<!\bcreateHash\([^()]*\)\s*)\.update\(/,
   /\.delete\(/,
   /\bUPDATE\s+[a-z_"]+\s+SET\b/i,
   /\bDELETE\s+FROM\b/i,

@@ -10095,8 +10095,7 @@
                       "channel_message",
                       "external_message",
                       "external_webhook",
-                      "messaging_account",
-                      "inbox_item"
+                      "messaging_account"
                     ]
                   },
                   "profileSlug": {
@@ -10337,8 +10336,7 @@
                       "channel_message",
                       "external_message",
                       "external_webhook",
-                      "messaging_account",
-                      "inbox_item"
+                      "messaging_account"
                     ]
                   },
                   "profileSlug": {

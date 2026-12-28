@@ -27,6 +27,7 @@ import {
   and,
   eq,
   inArray,
+  isNull,
   ne,
   liveLinkWhere,
   drizzleSql,
@@ -73,8 +74,30 @@ export interface SetupOffer {
   level: "in_pod_off" | "installable";
   /** In-pod offers only: why it is not running. */
   state?: SetupOfferState;
+  /** The catalog kind of an installable offer (what the install door takes). */
+  catalogKind?: string;
+  /**
+   * TRUE only when every verb it is known to call is one of THIS tool's verbs
+   * declared `kind: "read"`, and nothing in it is unclassifiable. False for
+   * anything that calls another tool's verb, an unknown verb, or a step this
+   * reader cannot classify; false for every catalog package (its body is not
+   * read here). Never a guess: false is the safe answer.
+   */
+  readOnly: boolean;
   /** What links it to the tool: a verb it calls, a key it requires, a dependency it declares. */
   why: { type: ProcessUserVia["type"] | "dependency"; value: string };
+}
+
+/** True only when it calls at least one verb and every one is a read verb of the tool. */
+export function callsOnlyReads(
+  calls: { verbs: string[]; opaque: boolean },
+  readVerbs: ReadonlySet<string>
+): boolean {
+  return (
+    !calls.opaque &&
+    calls.verbs.length > 0 &&
+    calls.verbs.every((v) => readVerbs.has(v))
+  );
 }
 
 export type SetupOffersLevel<T> =
@@ -97,11 +120,18 @@ const NOT_ON_STATE: Record<string, SetupOfferState> = {
   paused: "paused",
 };
 
+interface ToolFacts {
+  verbs: string[];
+  capabilityKeys: string[];
+  /** The verbs of these tools declared `kind: "read"`. */
+  readVerbs: string[];
+}
+
 /** The verbs and capability keys of the tool(s) asked for, as the caller sees them. */
 async function resolveTool(
   ctx: Context,
   input: SetupOffersInput
-): Promise<{ verbs: string[]; capabilityKeys: string[] } | "not_found"> {
+): Promise<ToolFacts | "not_found"> {
   const visible = scopedDb(AccessContext.from(ctx)).predicate(tools);
   const rows = await db
     .select({
@@ -134,6 +164,20 @@ async function resolveTool(
   const verbs = matched.flatMap((t) =>
     (t.verbs ?? []).map((v) => v.id).filter((id): id is string => !!id)
   );
+  // A verb id may be declared by two matched tools: it is read only when no
+  // declaration of it says otherwise.
+  const declared = matched.flatMap((t) => t.verbs ?? []).filter((v) => !!v.id);
+  const readVerbs = [
+    ...new Set(
+      declared
+        .filter(
+          (v) =>
+            v.kind === "read" &&
+            declared.every((d) => d.id !== v.id || d.kind === "read")
+        )
+        .map((v) => v.id)
+    ),
+  ];
   // The capability keys: the template key of every container a matched tool is a
   // live member of, plus (by provider) the service id itself.
   const toolIds = matched.map((t) => t.id);
@@ -161,12 +205,12 @@ async function resolveTool(
       if (typeof key === "string" && key) keys.add(key);
     }
   }
-  return { verbs: [...new Set(verbs)], capabilityKeys: [...keys] };
+  return { verbs: [...new Set(verbs)], capabilityKeys: [...keys], readVerbs };
 }
 
 async function readInPod(
   ctx: Context,
-  tool: { verbs: string[]; capabilityKeys: string[] }
+  tool: ToolFacts
 ): Promise<{
   offers: SetupOffer[];
   alreadyOn: NonNullable<SetupOffersResult["inPod"]["alreadyOn"]>;
@@ -180,6 +224,28 @@ async function readInPod(
       playbooks: scopedDb(access).predicate(playbooks),
     },
   });
+  // A pod-wide playbook is system-managed: `playbooks.update` refuses it for
+  // everyone (`assertWorkspaceWrite`, no owner given), so it could never be
+  // switched on from here. It is not offered (offering it would always fail).
+  const playbookIds = users
+    .filter((u) => u.kind === "playbook" && u.status !== "active")
+    .map((u) => u.id);
+  const podWide = new Set(
+    playbookIds.length === 0
+      ? []
+      : (
+          await db
+            .select({ id: playbooks.id })
+            .from(playbooks)
+            .where(
+              and(
+                inArray(playbooks.id, playbookIds),
+                isNull(playbooks.workspaceId)
+              )
+            )
+        ).map((r) => r.id)
+  );
+  const readVerbs = new Set(tool.readVerbs);
   const offers: SetupOffer[] = [];
   const alreadyOn: NonNullable<SetupOffersResult["inPod"]["alreadyOn"]> = [];
   for (const u of users) {
@@ -187,6 +253,7 @@ async function readInPod(
       alreadyOn.push({ kind: u.kind, id: u.id, name: u.name });
       continue;
     }
+    if (u.kind === "playbook" && podWide.has(u.id)) continue;
     offers.push({
       kind: u.kind,
       id: u.id,
@@ -194,6 +261,7 @@ async function readInPod(
       description: u.description,
       level: "in_pod_off",
       state: NOT_ON_STATE[u.status] ?? "off",
+      readOnly: callsOnlyReads(u.calls, readVerbs),
       why: u.via[0]!,
     });
   }
@@ -202,7 +270,7 @@ async function readInPod(
 
 async function readCatalog(
   ctx: Context,
-  tool: { verbs: string[]; capabilityKeys: string[] }
+  tool: ToolFacts
 ): Promise<{ offers: SetupOffer[]; unmatchable: number }> {
   const slugs = new Set(tool.capabilityKeys);
   const rows = (await queryCatalogCache()).filter(
@@ -258,6 +326,8 @@ async function readCatalog(
       name: row.name,
       description: row.description,
       level: "installable",
+      catalogKind: row.kind,
+      readOnly: false,
       why: { type: "dependency", value: hit.slug },
     });
   }
@@ -290,5 +360,9 @@ export async function listSetupOffers(
       }
     ),
   ]);
-  return { tool, inPod, catalog };
+  return {
+    tool: { verbs: tool.verbs, capabilityKeys: tool.capabilityKeys },
+    inPod,
+    catalog,
+  };
 }

@@ -36,6 +36,28 @@ export interface ProcessUser {
   status: string;
   /** Every link found, a user may be linked by several. */
   via: ProcessUserVia[];
+  /**
+   * EVERY verb it calls (not only the asked-for ones), and whether it holds a
+   * step this reader cannot classify (`opaque`: any automation node that is
+   * neither inert nor a verb call). What "does it only read" is judged on.
+   */
+  calls: { verbs: string[]; opaque: boolean };
+}
+
+/** Automation node types that do nothing to the world by themselves. */
+const INERT_NODE_TYPES = new Set(["trigger", "condition", "delay"]);
+
+function automationCalls(flow: unknown): ProcessUser["calls"] {
+  const nodes = (flow as { nodes?: unknown })?.nodes;
+  const verbs = new Set<string>();
+  let opaque = !Array.isArray(nodes);
+  for (const n of Array.isArray(nodes) ? nodes : []) {
+    const node = n as { type?: unknown; data?: { verbId?: unknown } } | null;
+    const verbId = node?.data?.verbId;
+    if (typeof verbId === "string" && verbId) verbs.add(verbId);
+    else if (!INERT_NODE_TYPES.has(String(node?.type))) opaque = true;
+  }
+  return { verbs: [...verbs], opaque };
 }
 
 export interface ProcessUsersFloor {
@@ -123,6 +145,7 @@ export async function findProcessUsers(input: {
         description: a.description ?? null,
         status: a.status,
         via,
+        calls: automationCalls(a.flow),
       });
   }
   for (const p of books) {
@@ -155,6 +178,15 @@ export async function findProcessUsers(input: {
         description: p.description ?? null,
         status: p.status,
         via,
+        calls: {
+          verbs: [
+            ...new Set([
+              ...tools,
+              ...stages.flatMap((s) => stringsOf(s?.tools)),
+            ]),
+          ],
+          opaque: false,
+        },
       });
   }
   return out;

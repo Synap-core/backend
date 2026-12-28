@@ -91,7 +91,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       }
       return oweEvents(tx, facts);
     },
-    emitSideEffects: async () => undefined,
     // Delivered after commit on a pod; here the row stays owed to be read.
     dispatchOwed: async () => 0,
   };

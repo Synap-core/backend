@@ -13,27 +13,39 @@ to a surface.
 ## The two halves
 
 ```
-mutation
-  ├─ auditLog(...)            → events table: {subjectType}.{action}.{phase}
-  └─ emitSideEffects(...)     → registered reactors, each a pg-boss job:
-        search-index            Typesense
-        entity embedding        vector index (skipped where vector search is off)
-        webhook-delivery        outbound webhooks
-        cross-thread-notify     cross-thread notifications
-        automation-trigger-match  automations react
-        ...
+write, in one transaction
+  ├─ the row
+  └─ oweEvent(tx, fact)       → event_outbox
+        │ commit
+dispatchOwed                  → events table: {subjectType}.{action}.completed
+        └─ the reactors, each queueing pg-boss jobs:
+             reactions                 the built-in rules (BUILT_IN_REACTIONS)
+             automation-trigger-match  the person's automations
+             webhook-delivery          outbound webhooks
+             search-index, entity-embedding, ...
 ```
 
-- `auditLog()` (`packages/api/src/utils/audit-log.ts`) writes an event row;
-  repositories that extend `BaseRepository` write the `.completed` event
-  themselves (`emitCompleted`, `packages/database/src/repositories/base-repository.ts`).
-- `emitSideEffects()` (`packages/events/src/side-effects.ts`) runs the reactors
-  registered in `packages/events/src/reactors.ts` in registration order. A new
-  reaction is a new reactor, never an edit to the emit loop. If pg-boss is
-  unavailable the call logs and returns; it never fails the mutation.
+- **A fact somebody hears is owed** (`packages/events/src/owed-events.ts`):
+  `oweEvent()` writes it in the write's own transaction, so both commit or
+  neither does. `dispatchOwed()` delivers it after the commit: the one
+  `events` row, then the reactors. What a crash or a queue that is down left
+  undelivered, the sweeper delivers again.
+- **A record nobody reacts to** (`reach: "log"` in the catalog) is one row:
+  `recordLogOnly()` (`packages/events/src/log-only.ts`).
+- `auditLog()` (`packages/api/src/utils/audit-log.ts`) writes one event row, the
+  governance phases (`.requested`, `.validated`) among them, and reaches no
+  reactor. A failure is logged, and thrown only with `throwOnError`.
+  Repositories that extend `BaseRepository` also append a `.completed` row
+  (`emitCompleted`, `packages/database/src/repositories/base-repository.ts`);
+  its hooks drive realtime, SSE and peer sync, never a reactor.
+- The reactors registered by hand (`packages/events/src/reactors.ts`) are
+  plumbing, each named with its reason in the tripwire
+  `hand-wired-reactors-ratchet.test.ts`. A product reaction ("when X happens,
+  do Y") is a row of `BUILT_IN_REACTIONS`
+  (`packages/jobs/src/utils/reactions/built-ins/`), never a new reactor.
 - **Sync-origin writes** (`origin: "sync"`, a connector mirroring data in) do
-  not trigger outbound webhooks or cross-thread notifications. They still reach
-  the automation matcher, so an automation can opt in. A sync run reports once
+  not trigger outbound webhooks, nor a built-in rule that skips them
+  (`skipsSync`). They still reach the automation matcher, so an automation can opt in. A sync run reports once
   at its end with `connector_sync.complete.completed`.
 
 ## Proposals in the chain
@@ -72,8 +84,10 @@ rebuilding the trace.
 ## Automation-triggerable events
 
 `OperationalEventTypes` in `packages/events/src/event-types.ts` is the single
-list of event types that `emitSideEffects` can produce, that an automation's
-`eventPattern` can name, and that `GET /api/hub/events?types[]=...` can filter.
+list of the event types a door can owe or log, and that
+`GET /api/hub/events?types[]=...` can filter. An automation's `eventPattern` can
+fire on those with `reach: "fan-out"`, except the ones marked
+`reachesMatcher: false`; `reach: "log"` types only record.
 Each entry has a `type`, a label, a domain, a description and the `filterKeys`
 a trigger may filter on. The pattern is `{singular-domain}.{action}.{modifier}`,
 for example:
@@ -88,8 +102,8 @@ for example:
 | `connector_sync.complete.completed` | a connector sync run finished                                    |
 | `channel_message.created.completed` | a message was posted to a channel                                |
 
-Read the file for the full list (29 types on 2026-10-20). `GeneratedEventTypes`
-in `generator.ts` uses a different, table-based pattern for schema
+The full list is generated in
+[../reference/events.md](../reference/events.md). `GeneratedEventTypes` in `generator.ts` uses a different, table-based pattern for schema
 documentation; automations never match those strings.
 
 ## Automation trigger config
@@ -122,14 +136,8 @@ channel), `notification` (a notification row), `external` (a bound Discord,
 Telegram or other messaging channel, with `provider` and `channelRef`), and
 `suppress` (drop the signal).
 
-Two entry points share the preferences and defaults:
-
-- `routeSignal()` (`packages/api/src/utils/delivery-router.ts`) for
-  Intelligence Service and automation output. When the signal is
-  agent-initiated, external delivery goes through the external-send capability
-  gate. A caller may pass `externalOverride` to target a specific external
-  channel.
-- `routeProactiveMessage()` (`packages/jobs/src/utils/proactive-post.ts`) for
-  cron workers. Jobs cannot import the API package, so external delivery is
-  delegated to `routeSignal` through `registerSignalRouter`, which the API
-  registers at boot.
+The entry point is `routeSignal()`
+(`packages/api/src/utils/delivery-router.ts`). When the signal is
+agent-initiated, external delivery goes through the external-send capability
+gate. A caller may pass `externalOverride` to target a specific external
+channel.

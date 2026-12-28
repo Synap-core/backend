@@ -54,7 +54,6 @@ vi.mock("../../utils/split-brain-service.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(),
   oweEvent: async () => ({
     id: "owed-1",
     at: new Date(),

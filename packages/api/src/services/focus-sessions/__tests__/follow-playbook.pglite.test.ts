@@ -761,7 +761,6 @@ describe("the PROPOSED path is not a silent no-op", () => {
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);
@@ -1073,7 +1072,6 @@ describe("params on the follow path (E3, decision a93a7086 Q4)", () => {
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);

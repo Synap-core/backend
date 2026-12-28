@@ -1,13 +1,14 @@
 /**
- * Side-Effect Emitter
- *
- * Enqueues async side-effect jobs (search indexing, notifications, etc.)
- * after successful synchronous CRUD operations.
+ * The fan-out: hands a stored event to the reactors, each a queued job (search
+ * indexing, webhooks, the automation matcher). Only a delivery of a stored row
+ * runs it (`owed-events.ts`, `lifecycle-transition.ts`, `inbound-delivery.ts`):
+ * a door owes its fact (`oweEvent`).
  *
  * The individual reactions live in the reactor registry (reactors.ts). Each is
- * registered once at module load; `emitSideEffects` iterates them in
- * registration order. Adding a new reaction = `registerReactor(...)`, never an
- * edit to the emit loop below.
+ * registered once at module load; `fanOutSideEffects` iterates them in
+ * registration order. They are plumbing (an index, an engine), named in the
+ * tripwire `hand-wired-reactors-ratchet`: a new product reaction is a built-in
+ * rule (`@synap/jobs` `utils/reactions/built-ins/`), never a reactor.
  */
 
 import type PgBoss from "pg-boss";
@@ -17,11 +18,6 @@ import { createLogger, config } from "@synap-core/core";
 import { registerReactor, getReactors } from "./reactors.js";
 import { automationTriggerMatchReactor } from "./automation-trigger-match-reactor.js";
 import { hasOutboundWebhookSubscriber } from "./outbound-webhook-subscribers.js";
-import {
-  INTERACTION_RELATION_TYPES,
-  OUTREACH_INTERACTION_MOVES,
-  OUTREACH_TOUCH_KIND,
-} from "@synap/database/interaction-kinds";
 import type { Reactor } from "./reactors.js";
 import type {
   AutomationChainCause,
@@ -60,19 +56,17 @@ export interface SideEffectPayload {
   sessionId?: string | null;
   /**
    * THE `events` ROW this emit is about — the immutable audit record's id, not
-   * anything reconstructed. Set by `recordDomainMutation` from the `EventRecord`
-   * that `auditLog` has already returned by the time the fan-out runs, so it
-   * costs no extra query.
+   * anything reconstructed. An owed fact's delivery sets it: the row is
+   * appended before the fan-out, so it costs no extra query.
    *
    * Forwarded by the `automation-trigger-match` reactor and stamped onto every
    * run the event opens (`automation_runs.trigger_event_id`, 0256), which is
    * what lets a spawned session be walked back to the FACT that caused it
    * rather than to a rebuilt JSONB envelope.
    *
-   * Nullable: a bare `emitSideEffects` that fires WITHOUT a matching log row
-   * (a facet change's parent-entity refresh, document re-indexing) genuinely
-   * has no event to name, and so does a failed best-effort append. NULL means
-   * "no event is claimed", never "the event was lost".
+   * Nullable: an inbound delivery has no log row to name. NULL means "no event
+   * is claimed", never "the event was lost". A refresh names its owed row,
+   * which has no log row either.
    *
    * ⚠️ A TOP-LEVEL field, and it must NEVER be moved into `data`.
    * `resolveAutomationEventFingerprintId` reads `data.eventId` FIRST, so a
@@ -85,21 +79,17 @@ export interface SideEffectPayload {
   eventId?: string | null;
   /**
    * `eventId` names a DURABLE event (an `event_outbox` row, `oweEvent`,
-   * durable-events plan E2): the FACT's id, shared by every emit of that fact
-   * (the door's older emit and the owed delivery carry the same one). The
-   * automation matcher then fingerprints the event by `eventId` itself, so a
-   * rule fires once per fact whichever emit arrives first. Unset = `eventId`
+   * durable-events plan E2): the FACT's id, the same on every delivery of it.
+   * The automation matcher then fingerprints the event by `eventId` itself, so
+   * a rule fires once per fact however often it is delivered. Unset = `eventId`
    * is provenance only (one log row's id) and never feeds the fingerprint.
    */
   durable?: boolean;
   /**
    * Set ONLY by the event outbox's own delivery of an owed fact
    * (`owedSideEffect`, owed-events.ts): the delivery the fact was owed with.
-   * A door's older fire-and-forget emit (`recordDomainMutation`) never sets
-   * it, though it carries `durable` and the same `eventId`. A reactor that
-   * must hear a fact only through its durable delivery (reactions, R4)
-   * requires `"full"`: a `"shadow"` fact's only path to it is the older
-   * emit, which a crash between the commit and the emit loses. A `"signal"`
+   * A reactor that must hear a fact only through its durable delivery
+   * (reactions, R4) requires `"full"`. A `"signal"`
    * fact (a projection signal, merged per minute: W-b) fans out too, but is
    * not a rule's trigger (signal triggers come with the time plan). A `"log"`
    * fact never fans out, so it never carries this.
@@ -113,8 +103,9 @@ export interface SideEffectPayload {
    * A 200-contact first sync must not fan out 200 of anything. Consumers:
    *   - the automation-trigger matcher skips event automations unless the
    *     automation opted in (`triggerConfig.includeSyncOrigin === true`);
-   *   - outbound webhook delivery and cross-thread notifications skip it
-   *     (`SKIPS_SYNC_ORIGIN`). A webhook subscription has no opt-in field.
+   *   - outbound webhook delivery skips it (`SKIPS_SYNC_ORIGIN`): a webhook
+   *     subscription has no opt-in field;
+   *   - a built-in rule skips it when it says so (`skipsSync`).
    * Search index and embedding ignore it, so mirrored records stay searchable.
    * Pinned by `__tests__/side-effects.sync-origin.test.ts`.
    *
@@ -135,7 +126,7 @@ export interface SideEffectPayload {
    * lens AND across the actor's accessible spaces, each match running in its
    * own space — so a client attached from the CRM also starts the Operations
    * process that declares the client role. Set by the facet attach
-   * announcement (`registerFacetAttachEmitter`, @synap/api) only.
+   * announcement (`registerRoleAttachFacts`, @synap/api) only.
    *
    * TOP-LEVEL, never in `data` (`data` feeds the event fingerprint).
    */
@@ -159,6 +150,8 @@ export interface SideEffectPayload {
     trust?: string;
     /** The fact's key, when it has one: the trigger hop's fingerprint. */
     factKey?: string;
+    /** The pod itself acts on it (`OwedEventPayload.podActs`). */
+    podActs?: true;
     /**
      * When the fact says it happened (its row's time: the producer's
      * `occurredAt`, else when it was owed). What a recording of the same fact
@@ -169,13 +162,13 @@ export interface SideEffectPayload {
 }
 
 // Re-export the reactor registry surface so future reactions can register
-// without importing emitSideEffects' internals.
+// without importing the fan-out's internals.
 export { registerReactor, getReactors };
 export type { Reactor, ReactorDeps, ReactorPayload } from "./reactors.js";
 
 // ============================================================================
 // Built-in reactors — registered at module load, in their original order.
-// Each owns the EXACT guard + boss.send it had inline in emitSideEffects.
+// Each owns its guard and its boss.send.
 // ============================================================================
 
 // 1. Search indexing (Typesense)
@@ -251,10 +244,7 @@ const entityEmbeddingReactor: Reactor = {
 };
 
 /** Reactors that do not react to a sync-origin (bulk mirror) write. */
-export const SKIPS_SYNC_ORIGIN = [
-  "webhook-delivery",
-  "cross-thread-notify",
-] as const;
+export const SKIPS_SYNC_ORIGIN = ["webhook-delivery"] as const;
 
 // 3. Webhook delivery (every emit except a sync-origin write), only while the
 // pod has an active outbound subscription (finding 00156f49: 24k jobs a day
@@ -279,111 +269,11 @@ const webhookDeliveryReactor: Reactor = {
   },
 };
 
-// 4. Cross-thread notifications (for entity/document updates, not sync writes)
-const crossThreadNotifyReactor: Reactor = {
-  id: "cross-thread-notify",
-  match: (payload) =>
-    (payload.subjectType === "entity" || payload.subjectType === "document") &&
-    payload.action === "update" &&
-    payload.origin !== "sync",
-  async handler(payload, { boss }) {
-    await boss.send("cross-thread-notify", {
-      subjectType: payload.subjectType,
-      subjectId: payload.subjectId,
-      userId: payload.userId,
-      workspaceId: payload.workspaceId,
-    });
-  },
-};
-
-// 5. Automation trigger matching — THE trigger hop (load-bearing, byte-identical).
+// 4. Automation trigger matching — THE trigger hop (load-bearing, byte-identical).
 // Its own file (`automation-trigger-match-reactor.ts`, reactions plan R0);
 // registered HERE, in its place in the order below.
 
-// 6. Hydration summary — proactive welcome message after import review.
-// Fired from capture.executeWithSchema once the import pipeline completes.
-// The worker resolves the personal channel + inserts a single AI greeting
-// summarizing what was just imported. Fire-and-forget, no retries.
-const hydrationSummaryReactor: Reactor = {
-  id: "hydration-summary",
-  match: (payload) =>
-    payload.subjectType === "hydration" && payload.action === "imported",
-  async handler(payload, { boss }) {
-    await boss.send(
-      "hydration-summary-post",
-      {
-        userId: payload.userId,
-        workspaceId: payload.workspaceId ?? null,
-        data: payload.data ?? {},
-      },
-      {
-        // Delay so the user sees /home render before the message pops.
-        startAfter: new Date(Date.now() + 6_000),
-        // Welcome message is best-effort — do not retry on failure.
-        retryLimit: 0,
-      }
-    );
-  },
-};
-
-// 7. Session recap — event-mode recap trigger. When a focus session advances to
-// its `post` stage (in event mode: the bound event's endDate crossed and
-// run-event-end flipped the session), enqueue the recap worker. This is the ONE
-// decoupled seam: EVERY path that flips a session to `post` (cron, bridge,
-// manual) flows through a `focus_session.stage_changed` emit and lands here.
-// Fires pod-wide (no workspace required — sessions may be project-scoped).
-const sessionRecapReactor: Reactor = {
-  id: "session-recap-trigger",
-  match: (payload) =>
-    payload.subjectType === "focus_session" &&
-    payload.action === "stage_changed" &&
-    payload.data?.toStage === "post",
-  async handler(payload, { boss }) {
-    const sessionId =
-      (payload.data?.sessionId as string | undefined) ?? payload.subjectId;
-    await boss.send("session-recap", {
-      sessionId,
-      userId: payload.userId,
-      workspaceId: payload.workspaceId ?? null,
-    });
-  },
-};
-
-// 8. Connection sync approval — approving a connection's
-// first `import.graph` with "keep syncing" on mints the connection's `auto`
-// governance rule. Hangs off the proposal's TRANSITION into `approved` (the
-// proposal door owes one per move, a pod-wide proposal's too), so no approval
-// door needs to know about sync, and a re-stamp owes nothing. The old
-// `proposal.approved` event the review door still sends is for rules and
-// webhooks; this reactor does not read it, so an approval reaches it once.
-// The payload carries no proposal type, so every approval enqueues; the
-// worker loads the row and no-ops for anything that is not a connection sync.
-// Idempotent (`ensureConnectionAutoRule`), so a redelivered job cannot mint a
-// second rule. One job per approval: the key names it, and on this
-// standard-policy queue only `singletonSeconds` makes a key unique (pg-boss
-// 10.4.2 `job_i4`); an hour, as the other fact-keyed sends.
-/** One `connection-sync-approval` job per approval per hour. */
-const CONNECTION_SYNC_APPROVAL_DEDUP_SECONDS = 3600;
-
-const connectionSyncApprovalReactor: Reactor = {
-  id: "connection-sync-approval",
-  match: (payload) =>
-    payload.subjectType === "proposal" &&
-    payload.action === "transition" &&
-    payload.data?.to === "approved",
-  async handler(payload, { boss }) {
-    await boss.send(
-      "connection-sync-approval",
-      { proposalId: payload.subjectId, userId: payload.userId },
-      {
-        singletonKey: `connection-sync-approval:${payload.subjectId}`,
-        singletonSeconds: CONNECTION_SYNC_APPROVAL_DEDUP_SECONDS,
-      }
-    );
-  },
-};
-
-// 9. Document passages (recall plan A-W2): a document's create or update
+// 5. Document passages (recall plan A-W2): a document's create or update
 // rebuilds its recall passages, once the burst of saves is over. Skipped
 // where vector search is off, like the entity embedding.
 const documentPassagesReactor: Reactor = {
@@ -434,68 +324,14 @@ export async function enqueuePagePreview(
   });
 }
 
-// 10. Interaction note — "when did we last speak to them" (CRM recall C-W2).
-// An edge an interaction is read from (`attended_by`, `met_at`,
-// `discussed_with`, `sent_to`), or an outreach touch moving to `sent` /
-// `replied`, enqueues the worker that reads the evidence and moves the people
-// forward through `noteInteraction` (@synap/database). Whether the edge
-// really is an interaction (a PAST meeting, a DATED note, a touch that went
-// out) is the worker's rule, not this filter's. Sync-origin writes count: a
-// synced meeting that happened is an interaction.
-const interactionNoteReactor: Reactor = {
-  id: "interaction-note",
-  match: (payload) =>
-    (payload.subjectType === "relation" &&
-      payload.action === "create" &&
-      (INTERACTION_RELATION_TYPES as readonly string[]).includes(
-        String(payload.data?.relationType)
-      )) ||
-    (payload.subjectType === "entity" &&
-      payload.action === "transition" &&
-      payload.data?.profileSlug === OUTREACH_TOUCH_KIND &&
-      payload.data?.role == null &&
-      (OUTREACH_INTERACTION_MOVES as readonly string[]).includes(
-        String(payload.data?.to)
-      )),
-  async handler(payload, { boss }) {
-    await boss.send(
-      "interaction-note",
-      payload.subjectType === "relation"
-        ? { relationIds: [payload.subjectId] }
-        : { touchIds: [payload.subjectId] }
-    );
-  },
-};
-
 // Registration order === original inline order. Do not reorder.
 registerReactor(searchIndexReactor);
 registerReactor(entityEmbeddingReactor);
 registerReactor(webhookDeliveryReactor);
-registerReactor(crossThreadNotifyReactor);
 registerReactor(automationTriggerMatchReactor);
-registerReactor(hydrationSummaryReactor);
-registerReactor(sessionRecapReactor);
-registerReactor(connectionSyncApprovalReactor);
 registerReactor(documentPassagesReactor);
-registerReactor(interactionNoteReactor);
 
 // ============================================================================
-
-/**
- * Enqueue side-effect jobs after a successful CRUD operation.
- *
- * This is fire-and-forget — failures in side-effects don't affect
- * the CRUD response. pg-boss handles retries automatically.
- *
- * Error semantics: reactors run sequentially in registration order, each in
- * its OWN try/catch. A throwing reactor is logged (with its id) and skipped, so
- * it cannot starve the reactors after it.
- */
-export async function emitSideEffects(
-  payload: SideEffectPayload
-): Promise<void> {
-  await fanOutSideEffects(payload);
-}
 
 /** What one fan-out did, per reactor id (the transition outbox records it). */
 export interface FanOutResult {
@@ -506,7 +342,8 @@ export interface FanOutResult {
 }
 
 /**
- * The fan-out, reporting what it delivered. `skip` names reactors a previous
+ * The fan-out, reporting what it delivered. Reactors run one after the other in
+ * registration order, each in its own try/catch. `skip` names reactors a previous
  * attempt already delivered (the transition outbox's retry), so a retry never
  * re-sends them. Never throws: a failed reactor is logged and reported.
  */

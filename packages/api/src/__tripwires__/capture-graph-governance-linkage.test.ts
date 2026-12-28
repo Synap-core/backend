@@ -37,8 +37,8 @@ import { join } from "path";
  * MISSING wire between three files, which no single unit under test can observe.
  *
  * REACTOR STAYS OFF. The fix touches only the FACT spine (`events` via
- * `recordDomainMutation`'s log half, which the create door already called). It
- * adds no `emitSideEffects` call anywhere on the capture path — activating the
+ * the create fact's log row, which the create door already called). It
+ * owes no fact of its own anywhere on the capture path — activating the
  * automation trigger matcher on captures is a founder decision, not a side
  * effect of this fix. The last case asserts that.
  */
@@ -137,14 +137,15 @@ describe("capture/approval graph writes carry their governance receipt", () => {
   });
 
   it("does NOT wire the automation reactor into the capture path", () => {
-    // emitSideEffects is the REACTOR (automation trigger matcher). The capture
-    // graph path must not call it directly; whatever fan-out happens is the one
-    // the canonical create door already performs, unchanged by this fix.
-    expect(
-      read("services/capture-agent/submit-capture-graph.ts")
-    ).not.toContain("emitSideEffects");
-    expect(read("utils/event-backed-proposal.ts")).not.toContain(
-      "emitSideEffects"
-    );
+    // An owed `entity.*` fact reaches the automation matcher. The capture graph
+    // path must owe none of its own; whatever is heard is what the canonical
+    // create door owes.
+    for (const file of [
+      "services/capture-agent/submit-capture-graph.ts",
+      "utils/event-backed-proposal.ts",
+    ])
+      expect(read(file), file).not.toMatch(
+        /\boweEvents?\([^;]*subjectType:\s*"entity"/
+      );
   });
 });
