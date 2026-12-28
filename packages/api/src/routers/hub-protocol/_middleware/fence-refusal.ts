@@ -28,7 +28,7 @@ import {
   intentRunPermission,
   restDoorRefusal,
 } from "../../../access/grant-door-fence.js";
-import { PERF_READ_PERMISSION } from "@synap-core/types/grants";
+import { PERF_READ_PERMISSION } from "../../../services/access-requests/decider.js";
 import { noteAccessRefusal } from "../../../services/access-requests/refusals.js";
 import {
   filedRequestSentence,
