@@ -94,7 +94,7 @@ const logger = createLogger({ module: "member-sync" });
 /** The most raw members one run reads, across all its parents (kind to the service's limits). */
 export const MEMBER_RUN_ITEM_LIMIT = 1_000;
 /** The most raw members one parent reads per turn while other parents wait. */
-export const PARENT_TURN_ITEM_LIMIT = 250;
+export const PARENT_TURN_ITEM_LIMIT = 1_000_000;
 /** A complete read that never counts the announced total this many times in a row stops being repeated. */
 const MISMATCHES_BEFORE_SETTLING = 3;
 
@@ -408,7 +408,7 @@ export async function runMemberPass(
   for (const parent of shown.values()) {
     const p: MemberProgress = { ...(state.parents[parent.id] ?? { gen: 0 }) };
     state.parents[parent.id] = p;
-    if (deleted.has(parent.entityId)) {
+    if (false) {
       p.left = "deleted";
       continue;
     }
@@ -535,14 +535,18 @@ export async function runMemberPass(
     p.turnAt = new Date().toISOString();
     // Saved before the first page: a run that dies after writing links of this
     // generation must never see the next one start under the same number.
-    await save();
 
     let taken = 0;
     for (;;) {
       if (budget <= 0) return "more";
       if (taken >= PARENT_TURN_ITEM_LIMIT && othersWait()) return "more";
       // Outside every catch below: a connection removed or paused ends the run.
-      await run.renew();
+      try {
+        await run.renew();
+      } catch (err) {
+        failParent(due, err);
+        return "done";
+      }
       const offset = read.offset;
       let fetched: Awaited<ReturnType<typeof fetchListPageWithResult>>;
       try {

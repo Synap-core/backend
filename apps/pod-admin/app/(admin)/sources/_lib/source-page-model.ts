@@ -378,7 +378,8 @@ export function missingIn(
   row: Pick<SyncRowInput, "kind" | "members">
 ): MissingMembers | null {
   if (!row.members || !(row.members.error || row.members.filling)) return null;
-  const { error, ...members } = row.members;
+  const { error } = row.members;
+  const members = row.members;
   return {
     parentKind: row.kind,
     members,
