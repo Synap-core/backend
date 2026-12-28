@@ -206,6 +206,27 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
     });
   });
 
+  it("keeps the person's own ask to open it beside, and no other placement (frame contract 64)", () => {
+    const asked = (placement: unknown) =>
+      parseFrameOpen(
+        open({
+          kind: "object",
+          objectKind: "document",
+          objectId: ID,
+          placement,
+        })
+      )?.surface;
+    expect(asked("side")).toEqual({
+      kind: "object",
+      objectKind: "document",
+      objectId: ID,
+      placement: "side",
+    });
+    for (const other of ["main", "SIDE", true, null, undefined]) {
+      expect(asked(other), String(other)).not.toHaveProperty("placement");
+    }
+  });
+
   it("refuses anything else", () => {
     for (const data of [
       null,

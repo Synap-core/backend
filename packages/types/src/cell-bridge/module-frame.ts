@@ -180,6 +180,13 @@ export interface CellFrameInitContext {
    * after a timeout. Absent: a host before 48.
    */
   hostContract?: number;
+  /**
+   * Frame contract 64: the object kinds this host opens BESIDE the page when
+   * a frame asks for it (`synap:surface:open`, `placement: "side"`). Absent:
+   * nothing opens beside from this frame (no beside panel, or the frame is
+   * itself in it), or a host before 64.
+   */
+  besideKinds?: readonly string[];
 }
 
 const BASE64 =
