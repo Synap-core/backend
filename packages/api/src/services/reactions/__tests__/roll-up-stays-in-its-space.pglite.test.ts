@@ -306,6 +306,12 @@ beforeAll(async () => {
       }
     }
   }
+  // The link door upserts on the pair's composite key, which `ddlFor` (one
+  // column at a time) does not carry: the schema's `pk`, added here.
+  const pk = getTableConfig(schema.profileRelations).primaryKeys[0]!;
+  await h.client!.exec(
+    `alter table profile_relations add primary key (${pk.columns.map((c) => `"${c.name}"`).join(", ")});`
+  );
   for (const [id, name] of [
     [EDITOR_A, "Editor of A"],
     [OWNER_B, "Owner of B"],
