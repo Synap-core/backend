@@ -264,10 +264,9 @@ describe("/review?decisions=: the press asks, explains and receipts", () => {
     );
     // The press was swapped, not kept beside the question.
     expect(button("Accept all 2")).toBeUndefined();
-    expect([...host.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
-      "Confirm",
-      "Cancel",
-    ]);
+    expect(
+      [...host.querySelectorAll("button")].map((b) => b.textContent)
+    ).toEqual(["Confirm", "Cancel"]);
     await press("Cancel");
     expect(h.sent).toEqual([]);
     expect(button("Accept all 2")).toBeTruthy();
@@ -277,14 +276,19 @@ describe("/review?decisions=: the press asks, explains and receipts", () => {
     h.humanAccept = false;
     open({ [id(1)]: entity(1) });
     expect(button("Accept")).toBeUndefined();
-    expect(host.textContent).toContain("no accepted step reserved for a person");
+    expect(host.textContent).toContain(
+      "no accepted step reserved for a person"
+    );
   });
 
   it("after a full success: ONE receipt with a door back, not 'Nothing waits' beside 'no longer wait'", async () => {
     open({ [id(1)]: entity(1), [id(2)]: entity(2) });
     await acceptAll("Accept all 2");
     // The pod's re-read answers "accepted": the rows no longer wait.
-    h.reads = { [id(1)]: entity(1, { status: "accepted" }), [id(2)]: entity(2, { status: "accepted" }) };
+    h.reads = {
+      [id(1)]: entity(1, { status: "accepted" }),
+      [id(2)]: entity(2, { status: "accepted" }),
+    };
     act(() => root.render(<ReviewPage viewer={{} as never} />));
     expect(host.textContent).toContain("2 decisions accepted.");
     expect(host.querySelector("a[href='/review']")?.textContent).toBe(
@@ -302,10 +306,14 @@ describe("/review?decisions=: the press asks, explains and receipts", () => {
     };
     open({ [id(1)]: entity(1), [id(2)]: entity(2) });
     await acceptAll("Accept all 2");
-    expect(host.querySelector("[role=alert]")?.textContent).toContain("Decision 2");
+    expect(host.querySelector("[role=alert]")?.textContent).toContain(
+      "Decision 2"
+    );
     h.throwNext = true;
     await acceptAll("Accept");
-    expect(host.querySelector("[role=alert]")?.textContent).toContain("Decision 2");
+    expect(host.querySelector("[role=alert]")?.textContent).toContain(
+      "Decision 2"
+    );
     h.answer = undefined;
     await acceptAll("Accept");
     expect(host.querySelector("[role=alert]")).toBeNull();

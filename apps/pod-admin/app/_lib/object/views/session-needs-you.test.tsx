@@ -1112,7 +1112,11 @@ describe("A criterion's grade — once, in the rail", () => {
     expect(calls).toEqual([
       [
         "focusSessions.grade",
-        { sessionId: SESSION_ID, criterionKey: "gate-is-green", verdict: "pass" },
+        {
+          sessionId: SESSION_ID,
+          criterionKey: "gate-is-green",
+          verdict: "pass",
+        },
       ],
     ]);
     // Fail asks first (its own DOM test: session-criterion-verdict.dom.test).

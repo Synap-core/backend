@@ -418,7 +418,9 @@ function GradedLine({ verdict }: { verdict: "pass" | "fail" }) {
       data-graded={verdict}
       className="mt-1 type-meta text-foreground/70"
     >
-      {t(verdict === "pass" ? "act.grade.receipt.pass" : "act.grade.receipt.fail")}
+      {t(
+        verdict === "pass" ? "act.grade.receipt.pass" : "act.grade.receipt.fail"
+      )}
     </p>
   );
 }
