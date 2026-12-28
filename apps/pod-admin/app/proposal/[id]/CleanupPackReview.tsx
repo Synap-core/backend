@@ -32,7 +32,7 @@ import {
   DropdownMenu,
   DropdownTrigger,
 } from "@heroui/react";
-import { ChevronDown, Sparkles, UserCheck } from "lucide-react";
+import { ArrowRight, ChevronDown, Sparkles, UserCheck } from "lucide-react";
 import { trpc } from "../../../lib/trpc";
 import { kindIcon, kindLabel } from "../../_lib/object/kind-icon";
 import { StatusPill } from "../../(admin)/components/status-pill";
@@ -44,9 +44,11 @@ import {
   shownGroups,
   type CleanupPackReview as Review,
   type CleanupPackRow,
+  type PackLink,
   type PackItemDecision,
 } from "./cleanup-pack-model";
 import { proposalPageT } from "./copy";
+import { LinkPicture } from "./LinkPicture";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { readableError } from "../../../lib/format";
 
@@ -84,6 +86,49 @@ function Subject({ row }: { row: CleanupPackRow }) {
           {name}
         </span>
       )}
+    </span>
+  );
+}
+
+/**
+ * `[source] ─ verb → [target]`: the ONE drawing of a link row. The source is
+ * the row's subject; the connector says the verb in words (and is dashed when
+ * the agent could not confirm the link); the target is a door to its page.
+ */
+function LinkLine({ row, link }: { row: CleanupPackRow; link: PackLink }) {
+  return (
+    <span
+      data-pack-link={row.ref}
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
+    >
+      <Subject row={row} />
+      <span className="flex shrink-0 items-center gap-1 type-meta text-foreground/65">
+        <span
+          aria-hidden
+          className={
+            link.doubtful
+              ? "w-4 border-t border-dashed border-foreground/40"
+              : "w-4 border-t border-foreground/40"
+          }
+        />
+        {link.verb}
+        <ArrowRight aria-hidden size={12} />
+      </span>
+      <span className="flex min-w-0 items-center gap-2">
+        {link.target.href ? (
+          <a
+            href={link.target.href}
+            data-pack-target={link.target.id}
+            className="min-w-0 break-words type-caption text-foreground underline decoration-foreground/20 underline-offset-2 hover:decoration-foreground/60"
+          >
+            {link.target.name}
+          </a>
+        ) : (
+          <span className="min-w-0 break-words type-caption text-foreground">
+            {link.target.name}
+          </span>
+        )}
+      </span>
     </span>
   );
 }
@@ -289,7 +334,11 @@ function PackRow({
   return (
     <li data-pack-item={row.ref} className="flex min-w-0 flex-col gap-1 py-2.5">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <Subject row={row} />
+        {row.link ? (
+          <LinkLine row={row} link={row.link} />
+        ) : (
+          <Subject row={row} />
+        )}
         {review.decidable ? (
           <DecisionMenu
             proposalId={proposalId}
@@ -427,6 +476,22 @@ export function CleanupPackReview({
         )}
       </div>
       <Glance review={review} t={t} />
+      <LinkPicture
+        links={review.rows.flatMap((r) =>
+          r.link
+            ? [
+                {
+                  sourceId: r.subject.id,
+                  sourceName: r.subject.name,
+                  targetId: r.link.target.id,
+                  targetName: r.link.target.name,
+                  doubtful: r.link.doubtful,
+                  leftOut: r.decision !== "apply",
+                },
+              ]
+            : []
+        )}
+      />
       {groups.map((group) => (
         <div key={group.action} data-pack-group={group.action}>
           <h3 className="pt-1 type-meta font-medium text-foreground/80">
