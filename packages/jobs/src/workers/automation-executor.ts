@@ -154,6 +154,7 @@ import {
   isAiDispatchNode,
   type AutomationSkipReason,
   type PlaybookRunMode,
+  readAutomationSaveSpace,
 } from "@synap-core/types/automations";
 import {
   AiDispatchCapError,
@@ -319,7 +320,7 @@ function normalizeCommandId(raw: unknown): string | undefined {
 async function executeAutomationFlow(params: {
   automationId: string;
   runId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   ownerId: string;
   payload: Record<string, unknown>;
   automationContext: RunChainContext;
@@ -423,8 +424,14 @@ async function executeAutomationFlow(params: {
     chainProducerAgentUserId,
     requestedByAgentUserId: payloadAutomationContext.requestedByAgentUserId,
   });
+  const saveSpace = readAutomationSaveSpace(automation.triggerConfig);
   const automationContext: RunChainContext = {
     ...payloadAutomationContext,
+    // Always set, so a child never inherits its parent's choice.
+    saveWorkspaceId:
+      workspaceId === null && automation.workspaceId === null && saveSpace.ok
+        ? saveSpace.value
+        : null,
     actorAgentUserId: principal.governedAgentUserId,
     authorAgentUserId: principal.authorAgentUserId,
     asksFirstWrites:
@@ -1674,7 +1681,8 @@ async function executeAutomationFlow(params: {
                             includeDocuments?: boolean;
                           },
                           context,
-                          workspaceId
+                          workspaceId,
+                          ownerId
                         );
                         break;
                       case "runs_query":
@@ -1920,7 +1928,8 @@ async function executeAutomationFlow(params: {
                   limit?: number;
                 },
                 context,
-                workspaceId
+                workspaceId,
+                ownerId
               );
               break;
             }
@@ -1987,7 +1996,8 @@ async function executeAutomationFlow(params: {
               output = await executeMessagesQueryStep(
                 data,
                 context,
-                workspaceId
+                workspaceId,
+                ownerId
               );
               break;
             }
@@ -2666,7 +2676,7 @@ async function executeAutomationFlow(params: {
  */
 export async function previewAutomationRun(input: {
   automation: typeof automations.$inferSelect;
-  workspaceId: string;
+  workspaceId: string | null;
   triggerPayload: Record<string, unknown>;
   subjectEntityId: string | null;
   triggeredBy: string | null;

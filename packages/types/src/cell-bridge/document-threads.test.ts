@@ -1,5 +1,5 @@
 /**
- * `comments.threads` (frame contract 64): one document's `comments.list`
+ * `comments.threads` (frame contract 65): one document's `comments.list`
  * projected to the lean answer the frame's comment rail draws. Each row
  * rules out a wrong outcome:
  *  - a thread that asks keeps its ask whole, a plain thread has none (rules

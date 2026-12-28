@@ -81,7 +81,7 @@ export const CELL_BRIDGE_READ_OPS = {
   "lifecycle.moving": ["limit"],
   "documents.get": ["documentId", "format"],
   // The comment threads of THE document the frame is drawn for (frame
-  // contract 64, `document-threads.ts`): the viewer's own `comments.list`,
+  // contract 65, `document-threads.ts`): the viewer's own `comments.list`,
   // LEAN (`documentThreadsAnswer`): each thread's place, author, text,
   // replies and the question it asks. The document is the surface's (an html
   // page's own id, or the one the host draws a cell for), never a param: a
@@ -562,7 +562,7 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // Frame contract 63: the questions waiting on the person are their work,
     // listed only by Synap's own cells (each drawn by the ask card).
     "sessions.openAsks",
-    // Frame contract 64: what was said about a document is the person's
+    // Frame contract 65: what was said about a document is the person's
     // conversation, read only by Synap's own document page.
     "comments.threads",
   ]);
@@ -788,7 +788,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "entities.get": "unaffected",
   "profiles.list": "unaffected",
   "documents.get": "unaffected",
-  // One document's threads, by the surface's document (frame contract 64).
+  // One document's threads, by the surface's document (frame contract 65).
   "comments.threads": "unaffected",
   "sessions.get": "unaffected",
   // One question of one session by its id (frame contract 23).

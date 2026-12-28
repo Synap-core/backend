@@ -23,6 +23,7 @@
  */
 
 import { oauthConsentId, type PresenceProof } from "@synap-core/types/presence";
+import { personHoldsPodAccess } from "@synap/database/person-devices";
 import { assertPresenceForRequest } from "../../services/presence/gate.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
@@ -175,6 +176,7 @@ export type AuthorizeRefusal =
   | "redirect_uri_missing"
   | "redirect_uri_mismatch"
   | "no_shared_space"
+  | "no_pod_access"
   | "nothing_to_give"
   | "grant_changed"
   | "login_required"
@@ -1057,6 +1059,23 @@ export async function podConsentDecision(
   return { decision: "silent", approval, pairs };
 }
 
+/**
+ * A pod app connects only for a person who holds access to the pod: every
+ * mint asks it (`loadAppOAuthConnection`), so the consent says so first, on
+ * the screen and at the click, instead of approving a connection whose first
+ * token is then refused.
+ */
+async function assertHoldsPodAccess(
+  userId: string,
+  appName: string
+): Promise<void> {
+  if (await personHoldsPodAccess(db, userId)) return;
+  throw new AuthorizeUserError(
+    `You're in no open space on this pod, so ${appName} can't connect for you. Ask a pod admin to add you first.`,
+    "no_pod_access"
+  );
+}
+
 /** The person's live connection of this pod app, or null. */
 async function liveConnectionOf(ownerUserId: string, oauthClientId: string) {
   const [row] = await db
@@ -1435,6 +1454,7 @@ export async function getOAuthConsentContext(
   if (!callerUserId) {
     throw new Error("getOAuthConsentContext: a pod app needs the caller");
   }
+  await assertHoldsPodAccess(callerUserId, req.client.clientName);
 
   const { permissions, ignoredScopes } = appPermissions(req);
   // The pod's own decision for this member: `silent` = the screen Allows at
@@ -1618,6 +1638,10 @@ export async function decideOAuthAuthorization(
       code: "FORBIDDEN",
       message: "Only a human pod user can authorize an MCP connection.",
     });
+  }
+
+  if (req.client.clientKind === "cimd" && !isMcpClient(req.client)) {
+    await assertHoldsPodAccess(caller.id, req.client.clientName);
   }
 
   // `prompt=login` / `max_age`: a decision on an old sign-in is refused

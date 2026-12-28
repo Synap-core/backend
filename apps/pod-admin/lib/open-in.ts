@@ -63,7 +63,7 @@ export type AccountPage = (typeof ACCOUNT_PAGES)[number];
 export type ExitTarget =
   /**
    * An object addressed by kind + id: its page here (`/open/<kind>/<id>`, a
-   * proposal's `/proposal/<id>`). `params` are address parameters the page
+   * proposal's `/proposal/<id>`, a connection's `/sources/<id>`). `params` are address parameters the page
    * reads (a run's `flowType`).
    */
   | {
@@ -177,6 +177,12 @@ export function openIn(target: ExitTarget): Exit {
       // dispatcher 302s proposal links straight to it.
       if (target.objectKind === "proposal") {
         return web(`/proposal/${encodeURIComponent(target.id)}`);
+      }
+      // A connection's page is its source's (`/sources/<id>`, a member's own
+      // included): `/open` has no such kind and answered "Not found" to the
+      // history's "Synced <service>" line.
+      if (target.objectKind === "connection") {
+        return web(`/sources/${encodeURIComponent(target.id)}`);
       }
       // Every other kind: `/open/<kind>/<id>`. The page draws the kinds it
       // hosts (`HOST_TYPES`, app/open/open-params.ts) and says so plainly for

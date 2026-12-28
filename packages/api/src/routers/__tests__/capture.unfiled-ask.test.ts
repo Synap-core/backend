@@ -52,6 +52,7 @@ const resolve = (agentUserId: string | null) =>
     content: `Plan.\n\n${DEFINITION}\n`,
     userId: "person-1",
     workspaceId: null,
+    sessionId: null,
     // The body door opens a transaction for a new document and its fact.
     db: { transaction: async (fn: (tx: object) => unknown) => fn({}) } as never,
     agentUserId,

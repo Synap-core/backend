@@ -10,12 +10,13 @@
  * re-admits a person (identity-link receipts, the invite-is-the-consent
  * link). Membership is read on each use, never from the moment of linking.
  *
- * Access = a live space or project membership, the Pod owner/admin role, or a
- * LIVE `pod_members` row (a pod invite on a pod with no ordinary space yet;
+ * Access = a live space or project membership, OWNING a live space (its
+ * `owner_id`: a space's owner may hold no member row, and every read floor
+ * already counts them), the Pod owner/admin role, or a LIVE `pod_members` row (a pod invite on a pod with no ordinary space yet;
  * founder Q-B1, 0357). A removed person's row carries `removed_at`.
  */
 
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../client-pg.js";
 import { projectMembers } from "../schema/project-members.js";
 import { projects } from "../schema/projects.js";
@@ -24,7 +25,6 @@ import {
   workspaceMembers,
   workspaces,
 } from "../schema/workspaces.js";
-import { livePodMemberWhere } from "../utils/pod-membership.js";
 import { notePodRoleDrift } from "../utils/pod-role.js";
 
 export type PodUserAccess = {
@@ -118,13 +118,20 @@ export function projectPodUserAccess(
 }
 
 /**
- * `userId`'s current local memberships, projected. Three reads keyed by the
- * person's id (`workspace_members` and `project_members`, each joined to its
- * parent by primary key, and the `pod_members` unique index), so it costs
- * three index lookups per call. A failed read throws; it never reads as "no
+ * `userId`'s current local memberships, projected. Four reads keyed by the
+ * person's id: `workspace_members` and `project_members`, each joined to its
+ * parent by primary key, the `pod_members` unique index, and the spaces they
+ * own (a pod has few spaces). A failed read throws; it never reads as "no
  * access".
  *
- * `pod_members` counts only while LIVE (`livePodMemberWhere`): the row records
+ * A live space they OWN with no member row reads as a scope with the role
+ * `owner`; where a member row exists, its role is the answer. A system space
+ * never counts this way: the Pod role comes from a seat, never from `owner_id`.
+ * Nor does any space for a person REMOVED from the pod (`removed_at` set): the
+ * name a space still carries must not let them back in. A seat given since
+ * does, on its own; a new pod invite clears the removal.
+ *
+ * `pod_members` counts only while LIVE (`removed_at` null): the row records
  * how a person joined, and `removeFromPod` stamps `removed_at` instead of
  * deleting it.
  */
@@ -132,40 +139,63 @@ export async function readPodUserAccess(
   userId: string,
   conn: Pick<typeof db, "select"> = db
 ): Promise<PodUserAccess> {
-  const [memberships, projectMemberships, podMemberRows] = await Promise.all([
-    conn
-      .select({
-        workspaceId: workspaceMembers.workspaceId,
-        role: workspaceMembers.role,
-        systemSlug: workspaces.systemSlug,
-        workspaceArchivedAt: workspaces.archivedAt,
-      })
-      .from(workspaceMembers)
-      .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
-      .where(eq(workspaceMembers.userId, userId)),
-    conn
-      .select({
-        projectId: projectMembers.projectId,
-        workspaceId: projects.workspaceId,
-        role: projectMembers.role,
-        status: projects.status,
-        workspaceArchivedAt: workspaces.archivedAt,
-        workspaceSystemSlug: workspaces.systemSlug,
-      })
-      .from(projectMembers)
-      .innerJoin(projects, eq(projects.id, projectMembers.projectId))
-      .leftJoin(workspaces, eq(workspaces.id, projects.workspaceId))
-      .where(eq(projectMembers.userId, userId)),
-    conn
-      .select({ id: podMembers.id, podRole: podMembers.podRole })
-      .from(podMembers)
-      .where(livePodMemberWhere(userId))
-      .limit(1),
-  ]);
+  const [memberships, projectMemberships, podMemberRows, owned] =
+    await Promise.all([
+      conn
+        .select({
+          workspaceId: workspaceMembers.workspaceId,
+          role: workspaceMembers.role,
+          systemSlug: workspaces.systemSlug,
+          workspaceArchivedAt: workspaces.archivedAt,
+        })
+        .from(workspaceMembers)
+        .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+        .where(eq(workspaceMembers.userId, userId)),
+      conn
+        .select({
+          projectId: projectMembers.projectId,
+          workspaceId: projects.workspaceId,
+          role: projectMembers.role,
+          status: projects.status,
+          workspaceArchivedAt: workspaces.archivedAt,
+          workspaceSystemSlug: workspaces.systemSlug,
+        })
+        .from(projectMembers)
+        .innerJoin(projects, eq(projects.id, projectMembers.projectId))
+        .leftJoin(workspaces, eq(workspaces.id, projects.workspaceId))
+        .where(eq(projectMembers.userId, userId)),
+      conn
+        .select({
+          podRole: podMembers.podRole,
+          removedAt: podMembers.removedAt,
+        })
+        .from(podMembers)
+        .where(eq(podMembers.userId, userId))
+        .limit(1),
+      conn
+        .select({ workspaceId: workspaces.id })
+        .from(workspaces)
+        .where(
+          and(
+            eq(workspaces.ownerId, userId),
+            isNull(workspaces.archivedAt),
+            isNull(workspaces.systemSlug)
+          )
+        ),
+    ]);
+  const [podMember] = podMemberRows;
+  const removed = !!podMember?.removedAt;
+  const live = podMember && !removed ? podMember : null;
+  const seated = new Set(memberships.map((m) => m.workspaceId));
   const access = projectPodUserAccess(
-    memberships,
+    [
+      ...memberships,
+      ...owned
+        .filter((space) => !removed && !seated.has(space.workspaceId))
+        .map((space) => ({ ...space, role: "owner", systemSlug: null })),
+    ],
     projectMemberships,
-    podMemberRows.length > 0
+    live !== null
   );
   // The pod role answers from the Pod Admin space (R3 W2); the record
   // (`pod_members`, read just above) is compared in shadow and a
@@ -173,15 +203,15 @@ export async function readPodUserAccess(
   notePodRoleDrift(
     userId,
     access.podRole,
-    podMemberRows[0]?.podRole ?? null,
+    live?.podRole ?? null,
     "readPodUserAccess"
   );
   return access;
 }
 
 /**
- * Does `access` hold any live access on this Pod: a live space or project
- * membership, a live `pod_members` row, or the Pod owner/admin role (who may
+ * Does `access` hold any live access on this Pod: a live space (a seat, or
+ * owned) or project membership, a live `pod_members` row, or the Pod owner/admin role (who may
  * hold no ordinary space yet)?
  */
 export function hasActivePodAccess(access: PodUserAccess): boolean {

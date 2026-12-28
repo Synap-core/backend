@@ -54,6 +54,7 @@ import { flowDestination, signInHref } from "../../lib/sign-in-href";
 import { SignInCard } from "./sign-in-card";
 import { ResourceRowError } from "../(admin)/components/resource-row";
 import { personError } from "../_lib/person-error";
+import { NoWayHereYet } from "./no-way-here-yet";
 
 interface LoginFormProps {
   returnTo: string;
@@ -485,7 +486,12 @@ export function LoginForm({
       )}
 
       {/* The one door to every way back in that works on this pod. */}
-      {!loading && !isRefresh ? (
+      {!loading && podCredentialOnly ? (
+        // Signed in with Synap Cloud and holding nothing for this pod: the
+        // password and passkey fields here can never confirm them.
+        <NoWayHereYet />
+      ) : null}
+      {!loading && (!isRefresh || podCredentialOnly) ? (
         <a
           href="/recovery"
           className="self-start rounded-sm type-meta text-foreground/65 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"

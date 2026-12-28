@@ -183,6 +183,25 @@ const as = (userId: string, extra: Record<string, unknown> = {}) =>
     ...extra,
   } as never);
 
+/** An Allow as a page sends it: `shown` = what the request reads now. */
+const allowAs = async (
+  userId: string,
+  args: {
+    id: string;
+    levels?: Record<string, string>;
+    raiseComputer?: boolean;
+    shown?: {
+      permissions: string[];
+      computer: string[];
+      areas?: Record<string, string>;
+    };
+  }
+) =>
+  as(userId).requests.allow({
+    ...args,
+    shown: args.shown ?? shownIn(await as(ADMIN).requests.get({ id: args.id })),
+  } as never);
+
 const repo = () =>
   new GrantRepository(h.db as ConstructorParameters<typeof GrantRepository>[0]);
 
@@ -706,7 +725,7 @@ describe("access.requests", () => {
       ])
     ).rows;
 
-    const res = await as(OWNER).requests.allow({ id });
+    const res = await allowAs(OWNER, { id });
     expect(res.status).toBe("applied");
     expect(res.request).toMatchObject({ status: "allowed", missing: [] });
     // The key keeps what it had (stored as `entity.*.read`) and gains these.
@@ -719,7 +738,7 @@ describe("access.requests", () => {
       ])
     ).rows;
     expect(keysAfter).toEqual(keysBefore);
-    await expect(as(OWNER).requests.allow({ id })).rejects.toMatchObject({
+    await expect(allowAs(OWNER, { id })).rejects.toMatchObject({
       code: "CONFLICT",
     });
   });
@@ -754,7 +773,7 @@ describe("access.requests", () => {
     const read = await as(OWNER).requests.get({ id });
     expect(read.missing).toEqual(["document.update"]);
 
-    const res = await as(OWNER).requests.allow({ id });
+    const res = await allowAs(OWNER, { id });
     expect(res.status).toBe("applied");
     expect(res.request).toMatchObject({ status: "allowed", missing: [] });
     expect(await livePerms(w.macKey)).toContain("document.update");
@@ -775,7 +794,7 @@ describe("access.requests", () => {
     expect(read.missing).toEqual(["document.update"]);
     const keyBefore = await livePerms(w.macKey);
 
-    const res = await as(OWNER).requests.allow({ id });
+    const res = await allowAs(OWNER, { id });
     expect(res.status).toBe("applied");
     expect(res.change).toBeNull();
     expect(await livePerms(w.macKey)).toEqual(
@@ -805,13 +824,13 @@ describe("access.requests", () => {
       computer: { kind: "computer", id: w.mac },
       permissions: ["agent.read"],
     });
-    await expect(as(ADMIN).requests.allow({ id })).rejects.toMatchObject({
+    await expect(allowAs(ADMIN, { id })).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
     });
     expect(await livePerms(w.agentKey)).not.toContain("agent.read");
     expect(await livePerms(w.macKey)).not.toContain("agent.read");
 
-    const res = await as(ADMIN).requests.allow({
+    const res = await allowAs(ADMIN, {
       id,
       raiseComputer: true,
       shown: shownIn(read),
@@ -838,13 +857,13 @@ describe("access.requests", () => {
         permissions: [permission],
       });
       const macBefore = await livePerms(w.macKey);
-      await expect(as(ADMIN).requests.allow({ id })).rejects.toMatchObject({
+      await expect(allowAs(ADMIN, { id })).rejects.toMatchObject({
         code: "PRECONDITION_FAILED",
       });
       expect(await livePerms(w.macKey)).toEqual(macBefore);
       expect((await as(ADMIN).requests.get({ id })).status).toBe("open");
 
-      const res = await as(ADMIN).requests.allow({
+      const res = await allowAs(ADMIN, {
         id,
         raiseComputer: true,
         shown: shownIn(read),
@@ -867,10 +886,10 @@ describe("access.requests", () => {
     ]);
     const id = await filed(w.agentKey, ["tool.read", "document.update"]);
     const less = { id, levels: { agents: "see" as const } };
-    await expect(as(ADMIN).requests.allow(less)).rejects.toMatchObject({
+    await expect(allowAs(ADMIN, less)).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
     });
-    const res = await as(ADMIN).requests.allow({
+    const res = await allowAs(ADMIN, {
       ...less,
       raiseComputer: true,
       shown: shownIn(await as(ADMIN).requests.get({ id })),
@@ -906,7 +925,7 @@ describe("access.requests", () => {
         ]);
         return attachMany.call(this, rows);
       });
-    await expect(as(ADMIN).requests.allow({ id })).rejects.toMatchObject({
+    await expect(allowAs(ADMIN, { id })).rejects.toMatchObject({
       code: "CONFLICT",
       message: expect.stringContaining("did not reach its key"),
     });
@@ -917,7 +936,7 @@ describe("access.requests", () => {
   it("an agent held by its stored list keeps the read an Allow gives with a write", async () => {
     const w = await world();
     const id = await filed(w.macKey, ["perf.read", "document.update"]);
-    const res = await as(ADMIN).requests.allow({ id });
+    const res = await allowAs(ADMIN, { id });
     expect(res.request).toMatchObject({ status: "allowed", missing: [] });
     expect(await livePerms(w.macKey)).toEqual(
       expect.arrayContaining(["perf.read", "document.update"])
@@ -953,7 +972,7 @@ describe("access.requests", () => {
     const read = await as(ADMIN).requests.get({ id });
     expect(read.preview?.ceilingRaise?.permissions).toEqual(["perf.read"]);
 
-    const res = await as(ADMIN).requests.allow({
+    const res = await allowAs(ADMIN, {
       id,
       raiseComputer: true,
       shown: shownIn(read),
@@ -973,7 +992,7 @@ describe("access.requests", () => {
     const macBefore = await livePerms(w.macKey);
     const id = await filed(w.agentKey, ["agent.read"]);
     const read = await as(ADMIN).requests.get({ id });
-    await as(ADMIN).requests.allow({
+    await allowAs(ADMIN, {
       id,
       raiseComputer: true,
       shown: shownIn(read),
@@ -990,7 +1009,7 @@ describe("access.requests", () => {
     await filed(w.agentKey, ["document.delete"]);
     const before = [await livePerms(w.macKey), await livePerms(w.agentKey)];
     await expect(
-      as(ADMIN).requests.allow({ id, raiseComputer: true, shown })
+      allowAs(ADMIN, { id, raiseComputer: true, shown })
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect([await livePerms(w.macKey), await livePerms(w.agentKey)]).toEqual(
       before
@@ -998,8 +1017,38 @@ describe("access.requests", () => {
     expect((await as(ADMIN).requests.get({ id })).status).toBe("open");
     // A consent names what it was given for.
     await expect(
-      as(ADMIN).requests.allow({ id, raiseComputer: true })
+      as(ADMIN).requests.allow({ id, raiseComputer: true } as never)
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("Allow without what was shown is refused, and a list read before a later ask is not allowed", async () => {
+    const w = await world();
+    const id = await filed(w.macKey, ["agent.read"]);
+    const before = await livePerms(w.macKey);
+    await expect(
+      as(OWNER).requests.allow({ id } as never)
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // A row drawn now, then a later ask merges into the same open request.
+    const [row] = await as(OWNER).refused({
+      holder: { kind: "device", id: w.device },
+    });
+    expect(row!.requestPermissions).toEqual(["agent.read"]);
+    await filed(w.macKey, ["document.delete"]);
+    await expect(
+      as(OWNER).requests.allow({
+        id,
+        shown: { permissions: [...row!.requestPermissions!], computer: [] },
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await livePerms(w.macKey)).toEqual(before);
+    const rows = await as(OWNER).refused({
+      holder: { kind: "device", id: w.device },
+    });
+    for (const r of rows)
+      expect([...r.requestPermissions!].sort()).toEqual([
+        "agent.read",
+        "document.delete",
+      ]);
   });
 
   it("Allow less raises the computer's areas only as far as was shown", async () => {
@@ -1008,7 +1057,7 @@ describe("access.requests", () => {
     const shown = shownIn(await as(ADMIN).requests.get({ id }));
     const before = [await livePerms(w.macKey), await livePerms(w.agentKey)];
     const allowLess = (areas: { agents?: "see" }) =>
-      as(ADMIN).requests.allow({
+      allowAs(ADMIN, {
         id,
         levels: { agents: "see" },
         raiseComputer: true,
@@ -1028,7 +1077,7 @@ describe("access.requests", () => {
     // The limit check proposes for anyone who is not deciding the request
     // (agent.updateCapabilities is an admin-floor act).
     h.limitVerdict = "propose";
-    const res = await as(OWNER).requests.allow({ id });
+    const res = await allowAs(OWNER, { id });
     expect(res).toMatchObject({
       status: "applied",
       keyChanged: true,
@@ -1085,7 +1134,7 @@ describe("access.requests", () => {
     const w = await world();
     const id = await filed(w.macKey, ["document.update"]);
     h.limitVerdict = "deny";
-    await expect(as(OWNER).requests.allow({ id })).rejects.toMatchObject({
+    await expect(allowAs(OWNER, { id })).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
     expect(await livePerms(w.macKey)).not.toContain("document.update");
@@ -1097,7 +1146,7 @@ describe("access.requests", () => {
     // The computer's key allows seeing agents: only its LIMIT refuses the write.
     await grant(w.macKey, w.mac, ["agent.read"]);
     const id = await filed(w.agentKey, ["agent.read", "document.update"]);
-    const res = await as(ADMIN).requests.allow({
+    const res = await allowAs(ADMIN, {
       id,
       levels: { agents: "see" },
     });
@@ -1143,7 +1192,7 @@ describe("access.requests", () => {
   it("Allow less: the levels the person chose in the editor", async () => {
     const w = await world();
     const id = await filed(w.macKey, ["agent.read", "document.update"]);
-    const res = await as(OWNER).requests.allow({
+    const res = await allowAs(OWNER, {
       id,
       levels: { content: "see" },
     });
@@ -1193,7 +1242,7 @@ describe("access.requests", () => {
     await expect(as(OTHER).requests.get({ id })).rejects.toMatchObject({
       code: "NOT_FOUND",
     });
-    await expect(as(OTHER).requests.allow({ id })).rejects.toMatchObject({
+    await expect(allowAs(OTHER, { id })).rejects.toMatchObject({
       code: "NOT_FOUND",
     });
     await expect(as(OTHER).requests.dismiss({ id })).rejects.toMatchObject({
@@ -1261,12 +1310,12 @@ describe("who decides a request: the person if they hold it, else the admin (fou
     expect(open!.permissions).toEqual(["health.read"]);
     expect((await read(ADMIN)).map((r) => r.id)).toContain(open!.id);
     expect((await read(OWNER)).map((r) => r.id)).not.toContain(open!.id);
-    await expect(
-      as(OWNER).requests.allow({ id: open!.id })
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(allowAs(OWNER, { id: open!.id })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
     expect(await livePerms(w.macKey)).not.toContain("health.read");
     // The admin allows it: the same key gets it.
-    await as(ADMIN).requests.allow({ id: open!.id });
+    await allowAs(ADMIN, { id: open!.id });
     expect(await livePerms(w.macKey)).toContain("health.read");
   });
 
@@ -1314,7 +1363,7 @@ describe("access.refused — Refused lately", () => {
       as(OTHER).refused({ holder: { kind: "device", id: w.device } })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
 
-    await as(OWNER).requests.allow({ id: rows[0]!.requestId! });
+    await allowAs(OWNER, { id: rows[0]!.requestId! });
     expect(
       await as(OWNER).refused({ holder: { kind: "device", id: w.device } })
     ).toEqual([]);
@@ -1384,7 +1433,7 @@ describe("one limit per AI (founder decision 5): on a folded pod, Allow widens O
     expect(read.missing).toEqual(["document.update"]);
     const capsBefore = await capsOf(folded.mac);
 
-    const res = await as(OWNER).requests.allow({ id });
+    const res = await allowAs(OWNER, { id });
     expect(res.status).toBe("applied");
     expect(res.request).toMatchObject({ status: "allowed", missing: [] });
     expect(await livePerms(folded.macKey)).toContain("document.update");
@@ -1402,7 +1451,7 @@ describe("one limit per AI (founder decision 5): on a folded pod, Allow widens O
     expect((await as(OWNER).requests.get({ id })).missing).toEqual([
       "document.update",
     ]);
-    const res = await as(OWNER).requests.allow({ id });
+    const res = await allowAs(OWNER, { id });
     expect(res.status).toBe("applied");
     expect(await capsOf(held.mac)).toContain("document.update");
     expect((await gate(held.mac, "document", "update")).verdict).not.toBe(
@@ -1692,6 +1741,7 @@ describe("one card per missing permission (plan aad5dabc S1)", () => {
       allowAccessRequest({
         id: open!.id,
         actorId: OWNER,
+        shown: { permissions: ["agent.read"], computer: [] },
         onAllowed: async () => {
           ran += 1;
         },
@@ -1873,7 +1923,7 @@ describe("a session refused access is blocked until the person decides", () => {
     expect(await readOpenBlocks([r.sid])).toHaveLength(1);
 
     // Its computer lacks the permission too: the Allow raises its limit.
-    await as(OWNER).requests.allow({
+    await allowAs(OWNER, {
       id: r.id,
       raiseComputer: true,
       shown: shownIn(await as(OWNER).requests.get({ id: r.id })),

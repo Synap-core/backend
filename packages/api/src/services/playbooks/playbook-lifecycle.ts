@@ -415,7 +415,7 @@ export interface InstantiateInput {
    */
   stageOnly?: string;
   /** The workspace the session runs in (verified membership upstream). */
-  workspaceId: string;
+  workspaceId: string | null;
   /** The human/agent starting the run. */
   userId: string;
   params?: Record<string, unknown>;
@@ -581,7 +581,7 @@ export interface InstantiateInput {
 export async function resolveRunnablePlaybook(input: {
   playbookId?: string;
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
 }): Promise<Playbook> {
   const db = await getDb();
 

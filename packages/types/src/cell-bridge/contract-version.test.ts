@@ -61,6 +61,7 @@ import {
   SURFACE_CONTEXT_FIELDS,
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
   FRAME_CONNECT_SOURCE_KIND,
+  parseFrameOpen,
 } from "./index.js";
 import {
   ENGINE_PAGE_DEFAULT_SLOTS,
@@ -168,7 +169,9 @@ import {
  * 62 adds a live source (`source.live`, `source.image`) and from 62 also the
  * reads a person alone makes and the target "connect a source" (`liveSource`).
  * 63 adds the open questions for the viewer (`sessions.openAsks`).
- * 64 adds a document's comment threads (`comments.threads`).
+ * 64 adds the init's `besideKinds` and an open's `placement: "side"`, not the
+ * tables: its shape is 63's.
+ * 65 adds a document's comment threads (`comments.threads`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -240,8 +243,12 @@ const RECORDED_SHAPES: Record<number, string> = {
   62: "2b2d9fdd9135fa3d8846f85134963e5003657cfe025031356b2773423aef3a74",
   // 63: printed by this test on the devbox at 3fe6a665 (the Mac runs no tests).
   63: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
-  // 64: printed by this test on the devbox at 7fb57874 (the Mac runs no tests).
-  64: "1f59bf9a4807acc2773041b0c15be4cb58a917ea917150cfc3b2d1af4432c82a",
+  // 64 adds an init field and an open message's placement, neither in the
+  // tables hashed here: its shape is 63's.
+  64: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
+  // 65: 64's tables plus `comments.threads`: the hash printed on the devbox at 7fb57874,
+  // where those were the tables (64 changed no table).
+  65: "1f59bf9a4807acc2773041b0c15be4cb58a917ea917150cfc3b2d1af4432c82a",
 };
 
 describe("the frame contract's version", () => {
@@ -668,8 +675,25 @@ describe("the frame contract at 63", () => {
 });
 
 describe("the frame contract at 64", () => {
-  it("is at least 64 from a document's comment threads on (comments.threads: a state, Synap-only)", () => {
+  it("is at least 64 from open beside on (an open message keeps the person's ask)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(64);
+    expect(
+      parseFrameOpen({
+        type: "synap:surface:open",
+        surface: {
+          kind: "object",
+          objectKind: "view",
+          objectId: "11111111-1111-4111-8111-111111111111",
+          placement: "side",
+        },
+      })?.surface.placement
+    ).toBe("side");
+  });
+});
+
+describe("the frame contract at 65", () => {
+  it("is at least 65 from a document's comment threads on (comments.threads: a state, Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(65);
     expect(CELL_BRIDGE_READ_OPS["comments.threads"]).toEqual(["state"]);
     expect(isCellBridgeSynapOnlyReadOp("comments.threads")).toBe(true);
   });

@@ -147,6 +147,8 @@ export interface AppGrantRequest {
 }
 
 export interface ClaimedCode {
+  /** The code's row: a pod app sign-in starts only while it stands (refresh.ts). */
+  codeHash: string;
   clientId: string;
   userId: string;
   redirectUri: string;
@@ -299,6 +301,7 @@ export async function claimAuthorizationCode(
       )
     )
     .returning({
+      codeHash: oauthAuthorizationCodes.codeHash,
       clientId: oauthAuthorizationCodes.clientId,
       userId: oauthAuthorizationCodes.userId,
       redirectUri: oauthAuthorizationCodes.redirectUri,

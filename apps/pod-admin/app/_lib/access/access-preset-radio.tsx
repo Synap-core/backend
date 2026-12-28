@@ -76,7 +76,12 @@ export function PresetRadio({
       data-testid={testId}
     >
       {options.map((o) => (
-        <Radio key={o.id} value={o.id} description={o.line}>
+        <Radio
+          key={o.id}
+          value={o.id}
+          description={o.line}
+          classNames={{ base: "min-h-11" }}
+        >
           {o.name}
           {o.recommended ? (
             <span className="ml-1.5 text-tiny text-foreground/65">

@@ -142,7 +142,19 @@ export function isWebHostedOpenKind(
   );
 }
 
-export type OpenWebKind = "proposal" | WebHostedOpenKind;
+/**
+ * Kinds a signed-in human is sent to pod-admin for: the hosted ones, and a
+ * space. pod-admin keeps `workspace` among its bounce kinds, but its
+ * `/open/workspace/<id>` lands on the space's Home (decision 0aff1d8a; an
+ * admin goes on to the console page), so a space link must reach it.
+ */
+export function isWebLandedOpenKind(
+  value: string | undefined
+): value is "workspace" | WebHostedOpenKind {
+  return value === "workspace" || isWebHostedOpenKind(value);
+}
+
+export type OpenWebKind = "proposal" | "workspace" | WebHostedOpenKind;
 
 /** A catalog package's slug in a template-update link (`[a-z0-9-]` in practice). */
 const PACKAGE_SLUG_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -207,7 +219,7 @@ export function podAdminBrowserUrl(
   flowType?: string | null
 ): string | undefined {
   if (!adminBase) return undefined;
-  if (type === "proposal" || isWebHostedOpenKind(type)) {
+  if (type === "proposal" || isWebLandedOpenKind(type)) {
     return podAdminTarget(type, id, adminBase, addressQuery(type, flowType));
   }
   if (!type && isUuid(id)) return podAdminResolveTarget(id, adminBase);
@@ -313,7 +325,7 @@ function addressQuery(
 }
 
 // Proposal is web-first (review already lives on pod-admin, even for bots).
-// Hosted kinds (`WEB_HOSTED_OPEN_KINDS`) 302 only for humans —
+// Hosted kinds (`WEB_HOSTED_OPEN_KINDS`) and a space 302 only for humans —
 // unfurl HTML must never carry their bodies. A session addressed with a VIEW
 // (`?view=room`, the Intake Room) is a reading only the app has, so it keeps
 // bouncing with its view. An untyped uuid (the bare route's probe could not
@@ -356,7 +368,7 @@ export function dispatchOpen(opts: {
     adminBase &&
     !bot &&
     !mobile &&
-    isWebHostedOpenKind(type) &&
+    isWebLandedOpenKind(type) &&
     !(type === "session" && isOpenViewValue(view))
   ) {
     return {

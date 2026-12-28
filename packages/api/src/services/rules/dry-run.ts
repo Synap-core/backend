@@ -108,6 +108,7 @@ import {
 import { decideDispatch } from "@synap/jobs/utils/reactions.js";
 import { deriveEventSubjectEntityId } from "@synap/jobs/utils/run-subject.js";
 import { previewAutomationRun } from "@synap/jobs/workers/automation-executor.js";
+import { noSpaceEventReachesEverySpace } from "@synap/jobs/workers/automation-trigger-matcher.js";
 import type {
   DryRunReport,
   DryRunStepPreview,
@@ -890,15 +891,13 @@ export async function runAutomationDryRun(
     automation.triggerType === "cron" ||
     automation.triggerType === "manual"
   ) {
-    const workspaceId = automation.workspaceId ?? input.workspaceId ?? null;
+    // Where the live run happens: the scheduler hands the automation's own
+    // space, none for an all-spaces one; a person may run it from a space.
+    const workspaceId =
+      automation.triggerType === "cron"
+        ? automation.workspaceId
+        : (automation.workspaceId ?? input.workspaceId ?? null);
     const now = new Date().toISOString();
-    if (!workspaceId) {
-      return {
-        status: "not_replayable",
-        reason:
-          "This automation belongs to no space, so a run has nowhere to happen.",
-      };
-    }
     const triggerPayload: Record<string, unknown> =
       automation.triggerType === "cron"
         ? {
@@ -1032,18 +1031,37 @@ export async function runAutomationDryRun(
       });
       continue;
     }
-    // Where the matcher runs it: the event's space, else the automation's.
-    const workspaceId = row.workspaceId ?? automation.workspaceId ?? null;
-    if (!workspaceId) {
+    // The matcher's no-space rule: such an event starts only an all-spaces
+    // automation, and only its own person's (`everyone` included).
+    let noSpaceRefusal: string | null = null;
+    if (!row.workspaceId) {
+      if (
+        automation.workspaceId &&
+        !noSpaceEventReachesEverySpace({ eventType: physical.eventType })
+      ) {
+        noSpaceRefusal =
+          "This belongs to no space, so only an automation that covers all spaces starts on it.";
+      } else if (
+        !automation.workspaceId &&
+        !(await actorsOfSamePerson(db, row.userId ?? input.userId)).includes(
+          automation.createdBy
+        )
+      ) {
+        noSpaceRefusal =
+          "This belongs to no space and to another person, so it does not start this automation.";
+      }
+    }
+    if (noSpaceRefusal) {
       runs.push({
         ...base,
         outcome: "not_started",
-        reason:
-          "Neither the event nor the automation belongs to a space, so the run would not start.",
+        reason: noSpaceRefusal,
         steps: [],
       });
       continue;
     }
+    // Where the matcher runs it: the event's space, else the automation's.
+    const workspaceId = row.workspaceId ?? automation.workspaceId ?? null;
     const report = await previewAutomationRun({
       automation,
       workspaceId,

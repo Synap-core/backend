@@ -1083,8 +1083,8 @@ export const presenceWordsEn = {
     "Connecting an AI or an app, changing keys and rules, deploys and deletions",
   "presence.where":
     "You approve in pod admin with a passkey, in Relay with Face ID, or in the desktop app with Touch ID.",
-  "presence.lost": "I lost my passkey",
-  "presence.useCode": "Use a code instead",
+  "presence.lost": "Reset how you confirm it’s you (24 hours)",
+  "presence.useCode": "Use an app code or a recovery code",
   "presence.twoWays":
     "Keep two ways in, so losing one never locks you out: a passkey and an authenticator app, or a passkey and recovery codes.",
 } as const;
@@ -1098,8 +1098,8 @@ export const presenceWordsFr: Catalog<typeof presenceWordsEn> = {
     "Connecter une IA ou une app, modifier des clés et des règles, les déploiements et les suppressions",
   "presence.where":
     "Vous approuvez dans l’administration du pod avec une clé d’accès, dans Relay avec Face ID, ou dans l’app de bureau avec Touch ID.",
-  "presence.lost": "J’ai perdu ma clé d’accès",
-  "presence.useCode": "Utiliser un code",
+  "presence.lost": "Réinitialiser vos moyens de confirmation (24 h)",
+  "presence.useCode": "Utiliser un code d’app ou de récupération",
   "presence.twoWays":
     "Gardez deux moyens d’accès, pour qu’en perdre un ne vous bloque jamais : une clé d’accès et une app d’authentification, ou une clé d’accès et des codes de récupération.",
 };

@@ -100,6 +100,7 @@ export const GOVERNANCE_RUNGS = [
   "withdraws-persons-ask",
   "releases-blocker-not-its-own",
   "whole-rewrite",
+  "page-code",
   "approved-skill-edit",
   "criteria-change",
   "possible-duplicate",

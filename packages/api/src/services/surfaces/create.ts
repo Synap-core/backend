@@ -281,6 +281,7 @@ export async function createSurface(
     agentUserId: actor.agentUserId ?? null,
     data,
     proposalId: receiptId ?? null,
+    sessionId: actor.sessionId ?? null,
   });
   if (!applied.ok) return refuse(400, applied.why);
   await stampAutoApprovedCreate({
@@ -340,6 +341,8 @@ export async function applyCreateSurface(input: {
   agentUserId?: string | null;
   data: Record<string, unknown>;
   proposalId: string | null;
+  /** The session that asked for the object; null when there is none. */
+  sessionId: string | null;
 }): Promise<
   { ok: true; surface: SurfaceRef; linkId: string } | { ok: false; why: string }
 > {
@@ -402,6 +405,7 @@ export async function applyCreateSurface(input: {
     owner,
     agentUserId: input.agentUserId ?? null,
     proposalId: input.proposalId,
+    sessionId: input.sessionId,
   });
   if (!made.ok) return made;
   const workspaceId = await anchorWorkspaceId(anchor);
@@ -446,6 +450,7 @@ async function makeBody(input: {
   owner: string;
   agentUserId: string | null;
   proposalId: string | null;
+  sessionId: string | null;
 }): Promise<{ ok: true } | { ok: false; why: string }> {
   const { body, id, name, spec, workspaceId, owner } = input;
   try {
@@ -499,6 +504,7 @@ async function makeBody(input: {
           url: body === "document" ? (spec.url ?? null) : null,
           userId: owner,
           workspaceId,
+          sessionId: input.sessionId,
           sourceProposalId: input.proposalId,
           // The agent's words: a proposal filed before the door's refusal
           // that still holds a question definition is refused at approval.
