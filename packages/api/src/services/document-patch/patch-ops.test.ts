@@ -814,4 +814,36 @@ describe("changesPageCode: scripts and handlers, not text", () => {
       )
     ).toBe(true);
   });
+
+  it.each([
+    ["a handler after a slash", "<img/onerror=x()>"],
+    ["a handler after a quoted >", '<img alt=">" onerror="x()">'],
+    ["an entity in the scheme", '<a href="java&#115;cript:x()">x</a>'],
+    ["a newline in the scheme", '<a href="java\nscript:x()">x</a>'],
+    ["an SVG animation value", '<svg><set to="javascript:x()"/></svg>'],
+    ["srcdoc", '<iframe srcdoc="<script>x()</script>"></iframe>'],
+    ["a framed document", '<iframe src="https://a.example"></iframe>'],
+    ["a meta refresh", '<meta http-equiv="refresh" content="0;url=/x">'],
+    ["a script no tag closes", "<script>x()"],
+    ["a comment a browser ends early", "<!--><script>x()</script>-->"],
+    ["markup in an SVG style", "<svg><style><img onerror=x()></style></svg>"],
+  ])("%s: true", (_, code) => {
+    expect(changesPageCode("<p>a</p>", `<p>a</p>${code}`)).toBe(true);
+  });
+
+  it("text that names code, and plain styles, are not code", () => {
+    expect(
+      changesPageCode(
+        "<p>a</p>",
+        '<p data-one="1">onclick = &lt;script&gt;</p><style>p{margin:0}</style>'
+      )
+    ).toBe(false);
+  });
+
+  it("reads a large hostile page in linear time", () => {
+    const hostile = "<script ".repeat(60_000);
+    const started = performance.now();
+    changesPageCode("<p>a</p>", hostile);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
 });

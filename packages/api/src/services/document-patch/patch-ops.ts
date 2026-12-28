@@ -72,6 +72,7 @@ import {
 } from "@synap-core/types/blocks";
 import {
   HtmlBlockError,
+  htmlCodeMarks,
   htmlReadableText,
   replaceHtmlBlock,
 } from "./html-blocks.js";
@@ -605,44 +606,15 @@ export function isWholeRewrite(
 
 // ─── Does an edit change a page's code ──────────────────────────────────────
 
-/** The marks of a page's code, in document order, as comparable strings. */
-function pageCodeMarks(html: string): string[] {
-  const body = html.replace(/<!--[\s\S]*?-->/g, "");
-  const marks: string[] = [];
-  for (const m of body.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
-    marks.push(`script|${m[1]!.trim()}|${m[2]!.trim()}`);
-  }
-  for (const tag of body.matchAll(/<[a-z][^>]*>/gi)) {
-    for (const a of tag[0].matchAll(
-      /\s(on[a-z]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi
-    )) {
-      marks.push(`handler|${a[1]!.toLowerCase()}|${a[2]}`);
-    }
-    for (const a of tag[0].matchAll(
-      /\s(href|src|action|formaction|xlink:href)\s*=\s*["']?\s*(javascript:[^"'\s>]*)/gi
-    )) {
-      marks.push(`js-url|${a[1]!.toLowerCase()}|${a[2]}`);
-    }
-  }
-  return marks;
-}
-
 /**
- * Does `after` change the code of an HTML page: its `<script>` elements
- * (attributes or content), its `on*=` event-handler attributes, or a
- * `javascript:` URL in href/src/action? Compared as lists in document order,
- * so a moved, added, removed or edited script counts. Text, style and markup
- * that carry no code do not. Markdown has none: pass only an HTML body.
- *
- * A regex read, not a parser. It CANNOT see: code reached through other
- * attributes or elements (`srcdoc`, `<meta http-equiv=refresh>`,
- * `<object data>`, `data:` URLs), CSS that loads or runs something, a tag
- * whose attribute value holds a literal `>`, or a script inside a comment
- * (stripped on both sides, so uncommenting one DOES count).
+ * Does `after` change the code of an HTML page (`htmlCodeMarks` says what
+ * counts and what it cannot see)? Compared as lists in document order, so a
+ * moved, added, removed or edited script counts. Text, style and markup that
+ * carry no code do not. Markdown has none: pass only an HTML body.
  */
 export function changesPageCode(before: string, after: string): boolean {
-  const was = pageCodeMarks(before);
-  const now = pageCodeMarks(after);
+  const was = htmlCodeMarks(before);
+  const now = htmlCodeMarks(after);
   return was.length !== now.length || was.some((mark, i) => mark !== now[i]);
 }
 
