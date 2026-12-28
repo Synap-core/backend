@@ -514,6 +514,14 @@ export const PackageApplySchema = z.object({
   // each to the space's brief. Undeclared, zod STRIPS them and a Hub install
   // never links a skill — the same failure `rules` had. Untrusted on purpose.
   skills: z.array(z.unknown()).optional(),
+  // Personalities a template brings (package `personalities[]`). Carried so a
+  // marketplace install sees them (it parses its body through this schema);
+  // written ONLY by that install, under a person's click or approval
+  // (`services/personalities/personalities.ts`, founder 26 Dec 2026, option
+  // A; tripwire `personality-writes-person-only`). This
+  // door's layer 2 never writes one. Untrusted on purpose:
+  // `readPackagePersonalities` is the one parser.
+  personalities: z.array(z.unknown()).optional(),
   // Template-composition dependencies — resolved BEFORE the workspace step.
   // Mirrors TemplateDependency in @synap-core/workspace-templates verbatim.
   dependencies: z
@@ -1257,17 +1265,19 @@ export function registerPackagesRoutes(app: HubHono): void {
           : {}),
       };
     }
-    auditLog({
-      subjectType: "workspace",
-      subjectId: workspaceId,
-      action: applied.compose ? "update" : "create",
-      phase: "completed",
-      userId,
-      data: {
-        templateSlug: body._meta?.slug,
-        ...(applied.compose ? { composed: true } : {}),
-      },
-    });
+    // A space built just now is announced by the apply itself, log row included.
+    if (applied.outcome !== "created")
+      auditLog({
+        subjectType: "workspace",
+        subjectId: workspaceId,
+        action: applied.compose ? "update" : "create",
+        phase: "completed",
+        userId,
+        data: {
+          templateSlug: body._meta?.slug,
+          ...(applied.compose ? { composed: true } : {}),
+        },
+      });
 
     // Layer 2, as reported by the ONE apply: a failure is recorded on the
     // space (`failed`, layer 2) and answered — never a 500 once layer 1 exists.

@@ -73,7 +73,7 @@ export function ApproveConfirm({
           {t("decide.confirmCancel")}
         </Button>
       </div>
-      <p className="text-[12.5px] text-foreground/80">{undo.sentence}</p>
+      <p className="type-meta text-foreground/80">{undo.sentence}</p>
     </div>
   );
 }

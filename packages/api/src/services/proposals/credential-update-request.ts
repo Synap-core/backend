@@ -25,8 +25,6 @@ export interface CredentialUpdateRequest {
     | "isPodWide"
   >;
   newKeySecretId: string | null;
-  /** The secret was typed on this request, not picked from the vault. */
-  newKeyIsNew: boolean;
 }
 
 const rec = (v: unknown): Record<string, unknown> =>
@@ -64,29 +62,53 @@ export function credentialUpdateRequest(
     changes: rec(inner.changes) as CredentialUpdateRequest["changes"],
     newKeySecretId:
       typeof inner.newKeySecretId === "string" ? inner.newKeySecretId : null,
-    newKeyIsNew: inner.newKeyIsNew === true,
   };
 }
 
 /**
- * Did `userId`, acting themselves, put this secret on the request? The last
- * revision that wrote the ref must be theirs and not an agent's.
+ * The revision entry by which `userId`, acting themselves, put this secret on
+ * the request: the last entry that wrote the ref must be theirs and not an
+ * agent's. Null when there is none.
  */
+function handedOverEntry(
+  revisionHistory: unknown,
+  secretId: string,
+  userId: string
+): Record<string, unknown> | null {
+  if (!Array.isArray(revisionHistory)) return null;
+  for (let i = revisionHistory.length - 1; i >= 0; i--) {
+    const entry = rec(revisionHistory[i]);
+    const patch = rec(entry.patch);
+    if (!("newKeySecretId" in patch)) continue;
+    return patch.newKeySecretId === secretId &&
+      entry.by === userId &&
+      !entry.actingAgentUserId
+      ? patch
+      : null;
+  }
+  return null;
+}
+
+/** Did `userId`, acting themselves, put this secret on the request? */
 export function handedOverBy(
   revisionHistory: unknown,
   secretId: string,
   userId: string
 ): boolean {
-  if (!Array.isArray(revisionHistory)) return false;
-  for (let i = revisionHistory.length - 1; i >= 0; i--) {
-    const entry = rec(revisionHistory[i]);
-    const patch = rec(entry.patch);
-    if (!("newKeySecretId" in patch)) continue;
-    return (
-      patch.newKeySecretId === secretId &&
-      entry.by === userId &&
-      !entry.actingAgentUserId
-    );
-  }
-  return false;
+  return handedOverEntry(revisionHistory, secretId, userId) !== null;
+}
+
+/**
+ * Did that same hand-over type the key new on this request? Read from the
+ * person's own entry, never from the request's merged data, which the author
+ * may revise.
+ */
+export function handedOverAsNew(
+  revisionHistory: unknown,
+  secretId: string,
+  userId: string
+): boolean {
+  return (
+    handedOverEntry(revisionHistory, secretId, userId)?.newKeyIsNew === true
+  );
 }

@@ -34,7 +34,7 @@ export type ChannelAutomationBinding =
 
 /**
  * The event types a channel emits that an automation can bind to.
- *   `external_message.received.completed` — inbound-recorder's emitSideEffects.
+ *   `external_message.received.completed` — owed by inbound-recorder.
  *   `channel_message.created.completed`   — an in-pod channel message.
  * Both are `{subject}.{action}.completed`, the shape `matchPattern` walks.
  */

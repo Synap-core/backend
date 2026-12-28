@@ -129,7 +129,7 @@ export function ProactiveDefaultsSection() {
       }
     >
       {query.isLoading || isAuthRedirecting || !draft ? (
-        <div className="flex items-center gap-2 px-3 py-4 text-[12.5px] text-foreground/65">
+        <div className="flex items-center gap-2 px-3 py-4 type-meta text-foreground/65">
           <Spinner size="sm" /> Loading proactive defaults…
         </div>
       ) : query.isError ? (
@@ -141,10 +141,10 @@ export function ProactiveDefaultsSection() {
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3 rounded-medium ring-1 ring-inset ring-foreground/10 bg-foreground/[0.02] px-3 py-2.5">
             <div className="flex flex-col gap-0.5">
-              <span className="text-[12.5px] font-medium text-foreground">
+              <span className="type-meta font-medium text-foreground">
                 Proactive AI enabled by default
               </span>
-              <span className="text-[11px] text-foreground/65">
+              <span className="type-label text-foreground/65">
                 Whether new workspaces start with proactive nudges on
               </span>
             </div>
@@ -159,10 +159,10 @@ export function ProactiveDefaultsSection() {
 
           <div className="flex items-center justify-between gap-3 rounded-medium ring-1 ring-inset ring-foreground/10 bg-foreground/[0.02] px-3 py-2.5">
             <div className="flex flex-col gap-0.5">
-              <span className="text-[12.5px] font-medium text-foreground">
+              <span className="type-meta font-medium text-foreground">
                 Default nudge density
               </span>
-              <span className="text-[11px] text-foreground/65">
+              <span className="type-label text-foreground/65">
                 How chatty proactive AI is by default
               </span>
             </div>
@@ -189,10 +189,10 @@ export function ProactiveDefaultsSection() {
 
           <div className="flex items-center justify-between gap-3 rounded-medium ring-1 ring-inset ring-foreground/10 bg-foreground/[0.02] px-3 py-2.5">
             <div className="flex flex-col gap-0.5">
-              <span className="text-[12.5px] font-medium text-foreground">
+              <span className="type-meta font-medium text-foreground">
                 Morning briefing
               </span>
-              <span className="text-[11px] text-foreground/65">
+              <span className="type-label text-foreground/65">
                 Cron-driven daily summary in personal channel
               </span>
             </div>
@@ -207,10 +207,10 @@ export function ProactiveDefaultsSection() {
 
           <div className="flex items-center justify-between gap-3 rounded-medium ring-1 ring-inset ring-foreground/10 bg-foreground/[0.02] px-3 py-2.5">
             <div className="flex flex-col gap-0.5">
-              <span className="text-[12.5px] font-medium text-foreground">
+              <span className="type-meta font-medium text-foreground">
                 Weekly digest
               </span>
-              <span className="text-[11px] text-foreground/65">
+              <span className="type-label text-foreground/65">
                 A Sunday summary of the week
               </span>
             </div>
@@ -225,10 +225,10 @@ export function ProactiveDefaultsSection() {
 
           <div className="flex items-center justify-between gap-3 rounded-medium ring-1 ring-inset ring-foreground/10 bg-foreground/[0.02] px-3 py-2.5">
             <div className="flex flex-col gap-0.5">
-              <span className="text-[12.5px] font-medium text-foreground">
+              <span className="type-meta font-medium text-foreground">
                 Health check
               </span>
-              <span className="text-[11px] text-foreground/65">
+              <span className="type-label text-foreground/65">
                 Daily AI sanity sweep across the workspace
               </span>
             </div>

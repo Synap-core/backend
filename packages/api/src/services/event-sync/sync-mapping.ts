@@ -29,6 +29,7 @@
 
 import { z } from "zod";
 import { intakeTypeKeys } from "@synap-core/types/capability-intents";
+import { SAME_AS_SCHEMES, isSameAsScheme } from "./same-as.js";
 
 // ── Path language ───────────────────────────────────────────────────────────────
 //
@@ -684,6 +685,32 @@ const declaredRecord = z
     id: recordPath,
     title: recordPath,
     url: recordPath.optional(),
+    /** A live read only: the path of the record's picture (an https url). */
+    image: recordPath.optional(),
+    /**
+     * Universal codes the record carries (an ISRC for a recording), each read
+     * by a path: a record with no known link whose code matches an existing
+     * record OF THE SAME KIND lands on it (its link is added, nothing is
+     * created). `scheme` names how the code is read (`same-as.ts`); one entry
+     * per scheme.
+     */
+    sameAs: z
+      .array(
+        z
+          .object({
+            scheme: z.string().refine(isSameAsScheme, {
+              message: `a scheme is one of: ${Object.keys(SAME_AS_SCHEMES).join(", ")}`,
+            }),
+            path: recordPath,
+          })
+          .strict()
+      )
+      .max(4)
+      .refine(
+        (list) => new Set(list.map((c) => c.scheme)).size === list.length,
+        { message: "a scheme is named once" }
+      )
+      .optional(),
     /** property slug → where its value is read from (`propertySource`). */
     properties: z
       .record(recordPropertySlug, propertySource)
@@ -697,6 +724,84 @@ const declaredRecord = z
     skipWhen: z.array(condition).default([]),
   })
   .strict();
+
+/**
+ * A live kind's second level (a playlist's tracks): the verb that lists the
+ * children of one record (`{id}` in its params is the parent's id) and the
+ * paths each child is read by. One level only, and only for `mode: "live"`.
+ */
+const liveItems = z
+  .object({
+    read: readDecl,
+    record: declaredRecord.omit({
+      kind: true,
+      skipWhen: true,
+      sameAs: true,
+    }),
+  })
+  .strict();
+
+/**
+ * A KEPT record's members (a playlist's songs, a board's cards): the verb that
+ * lists the members of one record (`{id}` in its params is the parent's id),
+ * the member's own record (its kind, id, title, universal codes, properties),
+ * and the link type that joins the parent to each member.
+ *
+ * The member list pages by offset (`read.pageBy: "offset"`): a member's
+ * position in the parent is its offset in the list, so the order a person sees
+ * is the order of the service. Two optional paths make the read cheap and its
+ * gaps provable:
+ *   - `changeToken`, read on the PARENT record: a value that changes when the
+ *     parent's members change (Spotify's `snapshot_id`). The members are read
+ *     only when it differs from the last one fully read. Without it, every run
+ *     reads every parent again;
+ *   - `total`, read on a page of the MEMBERS' answer: how many members the
+ *     parent holds. A member is marked as gone only when a complete read
+ *     counted exactly that many. Without it, nothing is ever marked as gone.
+ * The `linkType` must be declared where the link lands (a relation def of the
+ * space); else the member pass fails with that reason and the parents sync on.
+ */
+const keptItems = z
+  .object({
+    read: readDecl.refine((r) => r.pageBy === "offset", {
+      message: "a member list pages by offset (pageBy: offset)",
+    }),
+    record: declaredRecord.omit({ image: true }),
+    linkType: z
+      .string()
+      .regex(/^[a-z][a-z0-9_-]{0,63}$/, "a link type is a slug"),
+    changeToken: recordPath.optional(),
+    total: recordPath.optional(),
+  })
+  .strict();
+export type KeptItems = z.output<typeof keptItems>;
+
+/**
+ * `read.items`: a live kind's second level or a kept kind's members, told apart
+ * by `linkType` so a mistake in either is reported by its own schema, not as
+ * "no variant matched".
+ */
+const itemsDecl = z
+  .unknown()
+  .transform(
+    (value, ctx): z.output<typeof liveItems> | z.output<typeof keptItems> => {
+      const kept =
+        !!value &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        "linkType" in value;
+      const parsed = (kept ? keptItems : liveItems).safeParse(value);
+      if (parsed.success) return parsed.data;
+      for (const issue of parsed.error.issues) {
+        ctx.addIssue({
+          code: "custom",
+          path: issue.path,
+          message: issue.message,
+        });
+      }
+      return z.NEVER;
+    }
+  );
 
 const common = {
   version: z.literal(1),
@@ -745,9 +850,44 @@ export const syncKindMappingSchema = z.discriminatedUnion("form", [
       ...common,
       shape: z.literal("record"),
       form: z.literal("declared"),
+      /**
+       * `keep` (default): the sync copies the records into the pod. `live`:
+       * the person reads the list on demand (`connectors.liveRecords`) and
+       * nothing is stored, indexed, embedded or readable by an agent, for
+       * a service that forbids copies. `record.image` only means something to
+       * a live kind; `read.items` is a live kind's second level, or a kept
+       * kind's members (`keptItems`).
+       */
+      mode: z.enum(["keep", "live"]).default("keep"),
+      read: z
+        .object({
+          ...readFields,
+          items: itemsDecl.optional(),
+        })
+        .strict(),
       record: declaredRecord,
     })
-    .strict(),
+    .strict()
+    .superRefine((m, ctx) => {
+      const items = m.read.items;
+      if (!items) return;
+      const kept = "linkType" in items;
+      if (m.mode === "live" && kept) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["read", "items"],
+          message: "a live kind's items are read live: no link type",
+        });
+      }
+      if (m.mode === "keep" && !kept) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["read", "items"],
+          message:
+            "a kept kind's members name their kind and link type (record.kind, linkType)",
+        });
+      }
+    }),
 ]);
 
 /** A mapping as authored (defaults optional). */

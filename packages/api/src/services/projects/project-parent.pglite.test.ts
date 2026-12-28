@@ -75,9 +75,6 @@ vi.mock("../../utils/permission-check.js", () => ({
   proposedMessageFor: () => "proposed",
 }));
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: () => {} }));
-vi.mock("../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async () => undefined,
-}));
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: async () => false,
 }));
@@ -89,7 +86,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (fact) =>
       h.owed.push(fact as unknown as Record<string, unknown>)
     ),
-    emitSideEffects: async () => undefined,
     dispatchOwed: async () => 0,
   };
 });

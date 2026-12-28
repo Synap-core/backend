@@ -84,8 +84,8 @@ export class EntityCreateRejectedError extends PropertyValidationError {
 export interface CreateEntityInput {
   /**
    * When the profile is a ROLE (the role adapter attaches it as a facet):
-   * what the caller knows about that attach — session, sync origin, the
-   * authorizing proposal, its lens. Rides the attach announcement.
+   * what the caller knows about that attach (session, sync origin, its lens).
+   * Rides the attach's facts.
    */
   facetEmitContext?: FacetAttachContext;
 
@@ -187,11 +187,9 @@ export interface UpdateEntityInput {
   /**
    * Suppress the repository's standard `entities.update.completed` event.
    *
-   * Callers that emit their own domain event (e.g. the automation executor
-   * wraps updates in an automation-context event via `emitSideEffects()`)
-   * pass `skipEvent: true` to avoid double-emission while still benefiting
-   * from validation, indexing, and the workspace lens. Downstream
-   * materializers react to the caller's event, not the repo's.
+   * A caller that owes its own fact in the same transaction (the automation
+   * executor's update, whose fact names the run as its cause) passes
+   * `skipEvent: true`: that fact's delivery appends the write's one row.
    */
   skipEvent?: boolean;
 }
@@ -326,7 +324,8 @@ export async function validateEntityCreateProperties(
           })),
           profile.id,
           refusedOptionsOf(facetValidation.issues),
-          data.workspaceId ?? null
+          data.workspaceId ?? null,
+          facetValidation.issues
         );
       }
       unmodeled.push(...facetValidation.unmodeled);
@@ -411,7 +410,8 @@ export async function validateEntityCreateProperties(
         errors,
         profileId,
         refusedOptionsOf(validationResult.issues),
-        data.workspaceId ?? null
+        data.workspaceId ?? null,
+        validationResult.issues
       );
     }
 
@@ -682,6 +682,7 @@ export class EntityRepository extends BaseRepository<
             properties: roleFacetProperties,
             skipValidation: true,
             skipEvent: true,
+            emitContext: data.facetEmitContext,
             createdByKind: provenance.createdByKind,
             createdByUserId: provenance.createdByUserId,
             agentUserId: provenance.agentUserId,
@@ -694,12 +695,7 @@ export class EntityRepository extends BaseRepository<
       });
       if (attachedFacet) {
         const outerFacetRepo = new FacetRepository(this.db, this.eventRepo);
-        await outerFacetRepo.emitAttachCompletedEvent(
-          attachedFacet,
-          roleFacetProfile.slug,
-          userId,
-          data.facetEmitContext
-        );
+        await outerFacetRepo.emitAttachCompletedEvent(attachedFacet, userId);
       }
     } else {
       const [row] = await this.db
@@ -971,7 +967,8 @@ export class EntityRepository extends BaseRepository<
             })),
             validationProfileId,
             refusedOptionsOf(blocking.issues),
-            lensWorkspaceId
+            lensWorkspaceId,
+            blocking.issues
           );
           refusal.message = `Property validation failed: ${blocking.errors.join(", ")}`;
           throw refusal;
@@ -1114,7 +1111,8 @@ export class EntityRepository extends BaseRepository<
   async delete(
     id: string,
     userId: string,
-    options: DeleteEntityOptions = {}
+    options: DeleteEntityOptions = {},
+    echo?: EchoReceipt
   ): Promise<void> {
     const { deleteDocument = true } = options;
 
@@ -1157,7 +1155,8 @@ export class EntityRepository extends BaseRepository<
         type: entity.type,
         // Document cascade info is in event data, not entity record
       },
-      userId
+      userId,
+      echo
     );
   }
 }

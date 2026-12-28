@@ -90,9 +90,7 @@ export function StatusPill({
       >
         <StatusDot kind={kind} label={label} />
         {time ? (
-          <span className="tabular text-[11.5px] text-foreground/65">
-            {time}
-          </span>
+          <span className="tabular type-meta text-foreground/65">{time}</span>
         ) : null}
       </span>
     );

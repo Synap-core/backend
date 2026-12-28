@@ -500,6 +500,8 @@ describe("the read allowlist", () => {
         "flow.of",
         "sessions.get",
         "sessions.ask",
+        // Frame contract 63.
+        "sessions.openAsks",
         "proposals.get",
         "playbook.process",
         "playbook.scorecard",
@@ -564,6 +566,9 @@ describe("the read allowlist", () => {
         // Frame contract 60: what a board places.
         "cellInstances.get",
         "page.read",
+        // Frame contract 62: a live source.
+        "source.live",
+        "source.image",
       ].sort()
     );
   });

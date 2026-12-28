@@ -14,9 +14,6 @@ import {
 
 export const en = {
   title: "Know-how",
-  description:
-    "Skills when the work calls for them, rules every time, personalities any agent can take on.",
-  processes: "Processes live in Engine",
   new: "New",
   "new.aria": "Add to Know-how",
   "new.skill": "Skill",
@@ -29,6 +26,10 @@ export const en = {
   "section.rules": "Rules",
   "section.personalities": "Personalities",
   showAll: "Show all {n}",
+  "look.title": "Needs a look",
+  "home.failed": "Couldn’t load Know-how.",
+  "home.whoTakes": "Who takes which",
+  "home.exceptions.empty": "No exceptions yet",
   "skills.description": "Know-how an agent loads when the work calls for it.",
   "skills.search": "Search skills",
   "skills.empty": "No skills yet",
@@ -68,6 +69,10 @@ export const en = {
   "mark.notPushed": "Not sent to this agent",
   "mark.tooLong": "Too long to send",
   "mark.noRoom": "No room left",
+  "mark.endsIn": "Ends in {n, plural, one {# day} other {# days}}",
+  "room.label": "Sent every turn",
+  "room.full": "{n}% full",
+  "room.almostFull": "Almost full",
   "fact.strength": "Strength",
   "strength.guidance": "Guidance",
   "strength.must": "Must",
@@ -83,6 +88,8 @@ export const en = {
   "reaches.notNow": "Not reaching now",
   "reaches.failed": "Couldn’t read which agents it reaches.",
   "reaches.capped": "More agents than shown here.",
+  "reaches.cappedOf":
+    "Who each skill and rule reaches is counted for {read} of your {total} agents.",
   "reaches.unread":
     "{n, plural, one {# agent couldn’t be read} other {# agents couldn’t be read}}",
   "reaches.always": "Every turn",
@@ -124,7 +131,6 @@ export const en = {
   "opened.undoFailed": "Couldn’t undo it. Nothing changed.",
   "opened.failed": "Couldn’t read who opened it to every space.",
   "skill.rules": "Rules that use it",
-  "skill.personalities": "Personalities that load it",
   "skill.rulesFailed": "Couldn’t read which rules use it.",
   "skill.personalitiesFailed": "Couldn’t read which personalities load it.",
   // A rule's page
@@ -237,13 +243,15 @@ export const en = {
     "It is gone for every agent, and the rules that link it lose it.",
   "edit.deleteRule": "No agent is held to it any more.",
   "edit.deleteProposed": "Filed for approval: it is deleted once approved.",
+  "object.inPersonalities": "In personalities",
+  "object.addToPersonality": "Add to a personality",
+  "personality.noSkills": "No skill yet.",
+  "personality.noRules": "No rule yet.",
+  "personality.addTo": "Add to “{list}”",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   title: "Savoir-faire",
-  description:
-    "Les compétences quand le travail en a besoin, les règles à chaque fois, les personnalités que tout agent peut adopter.",
-  processes: "Les processus sont dans Moteur",
   new: "Nouveau",
   "new.aria": "Ajouter au savoir-faire",
   "new.skill": "Compétence",
@@ -257,6 +265,10 @@ export const fr: Catalog<typeof en> = {
   "section.rules": "Règles",
   "section.personalities": "Personnalités",
   showAll: "Tout afficher ({n})",
+  "look.title": "À regarder",
+  "home.failed": "Impossible de charger le savoir-faire.",
+  "home.whoTakes": "Qui prend laquelle",
+  "home.exceptions.empty": "Aucune exception pour l’instant",
   "skills.description":
     "Le savoir-faire qu’un agent charge quand le travail le demande.",
   "skills.search": "Rechercher des compétences",
@@ -297,6 +309,10 @@ export const fr: Catalog<typeof en> = {
   "mark.notPushed": "Pas envoyée à cet agent",
   "mark.tooLong": "Trop longue pour être envoyée",
   "mark.noRoom": "Plus de place",
+  "mark.endsIn": "Se termine dans {n, plural, one {# jour} other {# jours}}",
+  "room.label": "Envoyé à chaque tour",
+  "room.full": "Rempli à {n} %",
+  "room.almostFull": "Presque plein",
   "fact.strength": "Force",
   "strength.guidance": "Conseil",
   "strength.must": "Impérative",
@@ -312,6 +328,8 @@ export const fr: Catalog<typeof en> = {
   "reaches.notNow": "Ne l’atteint pas maintenant",
   "reaches.failed": "Impossible de lire quels agents elle atteint.",
   "reaches.capped": "Plus d’agents que ceux affichés ici.",
+  "reaches.cappedOf":
+    "Ce qu’atteint chaque compétence et chaque règle est compté sur {read} de vos {total} agents.",
   "reaches.unread":
     "{n, plural, one {# agent n’a pas pu être lu} other {# agents n’ont pas pu être lus}}",
   "reaches.always": "À chaque tour",
@@ -352,7 +370,6 @@ export const fr: Catalog<typeof en> = {
   "opened.undoFailed": "Impossible d’annuler. Rien n’a changé.",
   "opened.failed": "Impossible de lire qui l’a ouvert à tous les espaces.",
   "skill.rules": "Règles qui l’utilisent",
-  "skill.personalities": "Personnalités qui la chargent",
   "skill.rulesFailed": "Impossible de lire quelles règles l’utilisent.",
   "skill.personalitiesFailed":
     "Impossible de lire quelles personnalités la chargent.",
@@ -471,6 +488,11 @@ export const fr: Catalog<typeof en> = {
   "edit.deleteRule": "Plus aucun agent n’y est tenu.",
   "edit.deleteProposed":
     "Envoyée pour validation : elle est supprimée une fois validée.",
+  "object.inPersonalities": "Dans les personnalités",
+  "object.addToPersonality": "Ajouter à une personnalité",
+  "personality.noSkills": "Aucune compétence pour l’instant.",
+  "personality.noRules": "Aucune règle pour l’instant.",
+  "personality.addTo": "Ajouter à « {list} »",
 };
 
 export const KNOWHOW_CATALOGS = { en, fr };

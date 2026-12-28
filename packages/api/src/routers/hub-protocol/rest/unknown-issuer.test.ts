@@ -29,7 +29,7 @@ const registry = vi.hoisted(() => ({
   list: vi.fn(),
 }));
 const notify = vi.hoisted(() => vi.fn());
-const appendEvent = vi.hoisted(() => vi.fn());
+const oweFact = vi.hoisted(() => vi.fn());
 const verifyIssuerJwt = vi.hoisted(() => vi.fn());
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -41,8 +41,9 @@ vi.mock("@synap/database", async (importOriginal) => {
       registerPending = registry.registerPending;
       list = registry.list;
     },
-    eventRepository: { append: appendEvent },
     db: {
+      // The registry and the fact share the transaction; both are mocked.
+      transaction: async (fn: (tx: object) => unknown) => fn({}),
       query: {
         workspaces: { findFirst: async () => ({ id: "ws-pod-admin" }) },
         workspaceMembers: {
@@ -52,6 +53,14 @@ vi.mock("@synap/database", async (importOriginal) => {
     },
   };
 });
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
+    oweFact(fact);
+    return { id: "fact-1", at: new Date(), type: fact.type, duplicate: false };
+  },
+  dispatchOwed: async () => 0,
+}));
 vi.mock("../../../notifications/NotificationService.js", () => ({
   NotificationService: { create: notify },
 }));
@@ -71,6 +80,8 @@ vi.mock("../../../services/api-keys.js", async (importOriginal) => {
     },
   };
 });
+
+import { NOTIFICATION_EVENT_TYPE_MAP } from "../../../notifications/notification-event-map.js";
 
 const { registerSetupRoutes } = await import("./setup.js");
 const { resetUnknownIssuerAttempts, UNKNOWN_ISSUER_ATTEMPTS_PER_SOURCE } =
@@ -141,7 +152,7 @@ beforeEach(() => {
       status: "pending",
     }));
   notify.mockReset();
-  appendEvent.mockReset();
+  oweFact.mockReset();
   verifyIssuerJwt
     .mockReset()
     .mockImplementation(async (token: string, iss: string, aud: string) => {
@@ -168,7 +179,7 @@ describe.each(DOORS)("%s — an unregistered issuer", (door) => {
     );
     expect(registry.registerPending).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
-    expect(appendEvent).not.toHaveBeenCalled();
+    expect(oweFact).not.toHaveBeenCalled();
   });
 
   it("a token signed by a key the issuer does not publish files no row", async () => {
@@ -207,7 +218,16 @@ describe.each(DOORS)("%s — an unregistered issuer", (door) => {
     expect(registry.registerPending).toHaveBeenCalledTimes(1);
     expect(registry.registerPending.mock.calls[0][0]).toBe(iss);
     expect(notify).toHaveBeenCalledTimes(2);
-    expect(appendEvent).toHaveBeenCalledTimes(1);
+    expect(oweFact).toHaveBeenCalledTimes(1);
+    // Same subject as the notices, the shared mapped type, the first admin.
+    expect(oweFact.mock.calls[0][0]).toMatchObject({
+      type: NOTIFICATION_EVENT_TYPE_MAP["system.issuer_pending_approval"],
+      subjectType: "issuer",
+      subjectId: notify.mock.calls[0][0].sourceId,
+      userId: "admin-1",
+      source: "system",
+      delivery: "log",
+    });
   });
 
   it("one source is capped; another source is not", async () => {

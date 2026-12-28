@@ -369,6 +369,9 @@ export async function executePlaybookRun(
         status: "skipped",
         reason: WORKER_SKIP_REASONS.subjectNotUsable,
         message: other.why,
+        // Whether it is the run's own record, never which one: the whole space
+        // reads this.
+        ownSubject: candidateSubjectId === context.trigger.subject,
       };
     }
     const subj = here ?? (other && "usable" in other ? other.usable : null);
@@ -645,7 +648,7 @@ export async function executePlaybookRun(
 
     // The slot this appointment is FOR. The cron scheduler stamps the due moment
     // onto the trigger payload as `scheduledAt`
-    // (automation-cron-scheduler.ts: `triggerPayload.scheduledAt`); read THAT
+    // (automation-schedule-waits.ts: `triggerPayload.scheduledAt`); read THAT
     // rather than the clock, so a worker that picked the job up late still
     // records the scheduled moment. Any other trigger origin (manual test-run,
     // an event) has no such stamp and falls back to now, which is the honest
@@ -846,8 +849,8 @@ function subjectPickedByRule(
   const from =
     resolved.entityId != null ? mapping?.entityId : mapping?.subjectId;
   if (typeof from !== "string") return false;
-  return [...from.matchAll(/\{\{(.+?)\}\}/g)].some(([, path]) =>
-    ["loop", "steps"].includes(parseContextPath(path!)?.[0] ?? "")
+  return [...from.matchAll(/\{\{([^{}\n\r\u2028\u2029]+)\}\}/g)].some(
+    ([, path]) => ["loop", "steps"].includes(parseContextPath(path!)?.[0] ?? "")
   );
 }
 

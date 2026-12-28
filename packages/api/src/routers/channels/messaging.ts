@@ -53,6 +53,7 @@ import { dispatchOwed, oweEvent } from "@synap/events";
 import { searchService } from "@synap/search";
 
 import { resolveContextItemNames } from "./helpers.js";
+import { leaveUnreadableRequestsUnnamed } from "../../services/proposals/record-gate.js";
 
 /**
  * A message the caller may read: its row when its channel passes the
@@ -209,6 +210,9 @@ export const messagingProcedures = {
               })
               .from(proposals)
               .where(inArray(proposals.sourceMessageId, userMessageIds))
+              .then((found) =>
+                leaveUnreadableRequestsUnnamed(found, { userId: ctx.userId })
+              )
           : [];
 
       // Group by sourceMessageId for O(1) lookup per turn

@@ -478,11 +478,11 @@ function AskAnswerCard({
   const headBlock = (
     <div className="flex flex-col gap-2">
       {showHeading && (
-        <h3 className="text-balance font-heading text-[17px] font-medium leading-snug text-foreground">
+        <h3 className="text-balance font-heading type-heading font-medium leading-snug text-foreground">
           {view.heading}
         </h3>
       )}
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-foreground/80">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 type-meta text-foreground/80">
         {view.asker && !story && (
           <>
             <AskerMark asker={view.asker} sessionDoor={sessionDoor} />
@@ -501,7 +501,7 @@ function AskAnswerCard({
         <AskContext context={view.context} clamp />
       )}
       {view.claimedDone && (
-        <p className="text-[13px] text-foreground/80">
+        <p className="type-caption text-foreground/80">
           {rt("ask.claimedDone")}
         </p>
       )}
@@ -561,7 +561,7 @@ function AskAnswerCard({
           {relayDropped && (
             // The one-line receipt: nothing was recorded, and the ask below
             // is the person's to answer in their own words.
-            <p role="status" className="text-[12.5px] text-foreground/70">
+            <p role="status" className="type-meta text-foreground/70">
               {ASK_COPY.relayRejectedReceipt}
             </p>
           )}
@@ -709,7 +709,7 @@ function AskAnswerCard({
     <div role="status" className="empty:hidden">
       {asked && (
         <div className="flex flex-col gap-1">
-          <p className="text-[13px] text-foreground/80">
+          <p className="type-caption text-foreground/80">
             {rt("ask.messageSent")}
           </p>
           {(roomId || sessionExit) && conversationLink}
@@ -769,7 +769,7 @@ function AskAnswerCard({
                 extra={
                   <span
                     data-ask-fate=""
-                    className={`text-[12.5px] ${toneTextClass(view.ageFate.tone)}`}
+                    className={`type-meta ${toneTextClass(view.ageFate.tone)}`}
                   >
                     {view.ageFate.fateLabel}
                   </span>
@@ -793,7 +793,7 @@ function AskAnswerCard({
                   <AskContext context={view.context} clamp />
                 )}
                 {view.claimedDone && (
-                  <p className="text-[13px] text-foreground/80">
+                  <p className="type-caption text-foreground/80">
                     {rt("ask.claimedDone")}
                   </p>
                 )}
@@ -839,18 +839,16 @@ function RelayWaiting({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
-        <p
-          className={`text-[12.5px] font-medium ${toneTextClass(view.mark.tone)}`}
-        >
+        <p className={`type-meta font-medium ${toneTextClass(view.mark.tone)}`}>
           {view.mark.label}
         </p>
         {view.recorded && (
-          <p className="text-pretty text-[15px] font-medium leading-snug text-foreground">
+          <p className="text-pretty type-body font-medium leading-snug text-foreground">
             {view.recorded}
           </p>
         )}
         {view.said && (
-          <blockquote className="text-pretty text-[13px] leading-relaxed text-foreground/80">
+          <blockquote className="text-pretty type-caption leading-relaxed text-foreground/80">
             {view.said}
           </blockquote>
         )}
@@ -959,7 +957,7 @@ function LookedAtChip({ item }: { item: LookedAtItem }) {
     <a
       href={href}
       {...externalProps(href)}
-      className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.04] px-2 py-1 text-[12.5px] text-foreground/85 ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-foreground/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.04] px-2 py-1 type-meta text-foreground/85 ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-foreground/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       <Icon className="h-3 w-3 shrink-0" aria-hidden />
       <span className="truncate">{item.label}</span>
@@ -1021,7 +1019,7 @@ function ControlFor(props: ControlsProps) {
               <a
                 href={control.url}
                 {...externalProps(control.url)}
-                className="inline-flex items-start gap-1.5 break-all rounded-sm font-mono text-[12px] rq-ink underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="inline-flex items-start gap-1.5 break-all rounded-sm font-mono type-meta rq-ink underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {control.url}
                 <ArrowUpRight
@@ -1032,7 +1030,7 @@ function ControlFor(props: ControlsProps) {
               </a>
             )}
             {control.steps.length > 0 && (
-              <ol className="ml-5 list-decimal space-y-1 text-[13px] leading-relaxed text-foreground/85">
+              <ol className="ml-5 list-decimal space-y-1 type-caption leading-relaxed text-foreground/85">
                 {control.steps.map((step, i) => (
                   <li key={i}>{step}</li>
                 ))}
@@ -1169,7 +1167,7 @@ function ConfirmControl({
         {refuse}
       </div>
       {facts.length > 0 && (
-        <ul className="flex flex-col gap-0.5 px-0.5 text-[12px] leading-snug text-foreground/70">
+        <ul className="flex flex-col gap-0.5 px-0.5 type-meta leading-snug text-foreground/70">
           {facts.map((a) => (
             <li key={a.key} className="text-pretty">
               <span className="font-medium text-foreground/80">{a.label}</span>{" "}
@@ -1220,7 +1218,7 @@ function CautionMark({ text }: { text: string }) {
   return (
     <span
       data-ask-caution=""
-      className={`inline-flex h-6 max-w-full items-center gap-1 rounded-full px-2 text-[11.5px] font-medium ring-1 ring-inset ${toneMarkClass("warning")}`}
+      className={`inline-flex h-6 max-w-full items-center gap-1 rounded-full px-2 type-meta font-medium ring-1 ring-inset ${toneMarkClass("warning")}`}
     >
       <TriangleAlert
         className="h-3 w-3 shrink-0"
@@ -1249,7 +1247,7 @@ function OptionFacts({
     return null;
   }
   return (
-    <p className="flex flex-wrap items-center gap-1.5 px-0.5 text-[12px] leading-snug text-foreground/70">
+    <p className="flex flex-wrap items-center gap-1.5 px-0.5 type-meta leading-snug text-foreground/70">
       {chip && <RecommendedChip />}
       {option.description && (
         <span className="text-pretty">{option.description}</span>
@@ -1420,7 +1418,7 @@ function ChooseList({
             classNames={RADIO_CARD}
           >
             <span className="flex flex-wrap items-center gap-2">
-              <span className="text-[13px] text-foreground">{o.label}</span>
+              <span className="type-caption text-foreground">{o.label}</span>
               {o.recommended && <RecommendedChip />}
               {o.caution && <CautionMark text={o.caution} />}
             </span>
@@ -1432,7 +1430,7 @@ function ChooseList({
             description={rt("ask.otherHint")}
             classNames={RADIO_CARD}
           >
-            <span className="text-[13px] text-foreground">
+            <span className="type-caption text-foreground">
               {rt("ask.other")}
             </span>
           </Radio>
@@ -1498,7 +1496,7 @@ function FormControl({
     >
       <div className={SECTION_LABEL}>{rt("ask.yourAnswer")}</div>
       {control.note && (
-        <p className="text-[12.5px] text-foreground/75">{control.note}</p>
+        <p className="type-meta text-foreground/75">{control.note}</p>
       )}
       {control.fields.map((f) => (
         <FieldInput
@@ -1558,7 +1556,7 @@ function FieldInput({
           onValueChange={onChange}
           isDisabled={disabled}
         >
-          <span className="text-[13px]">{field.label}</span>
+          <span className="type-caption">{field.label}</span>
         </Switch>
       );
     case "select":
@@ -1646,7 +1644,7 @@ function LegacyControl(props: ControlsProps) {
           {rt("ask.sendAnswer")}
         </Button>
       </div>
-      <p className="text-[12px] text-foreground/70">
+      <p className="type-meta text-foreground/70">
         Or, if there is nothing to say:
       </p>
       <DidThisPair {...props} />
@@ -1860,11 +1858,11 @@ function ConnectionProvide({
         aria-live="polite"
         className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10"
       >
-        <p className="flex items-center gap-2 text-[13px] font-medium text-foreground">
+        <p className="flex items-center gap-2 type-caption font-medium text-foreground">
           <Spinner size="sm" aria-hidden />
           {waitingWords(service)}
         </p>
-        <p className="text-[12.5px] leading-relaxed text-foreground/75">
+        <p className="type-meta leading-relaxed text-foreground/75">
           {ASK_COPY.provideWaitingForConnection(service)}
         </p>
         {wait.blocked && (
@@ -1872,7 +1870,7 @@ function ConnectionProvide({
             href={wait.link}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 self-start rounded-sm text-[13px] rq-ink underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="inline-flex items-center gap-1 self-start rounded-sm type-caption rq-ink underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             {rt("ask.signInOpen", { service })}
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
@@ -1919,7 +1917,7 @@ function ConnectionProvide({
                 isDisabled={!c.usable}
                 classNames={RADIO_CARD}
               >
-                <span className="break-all text-[13px] text-foreground">
+                <span className="break-all type-caption text-foreground">
                   {c.label}
                 </span>
               </Radio>
@@ -1961,7 +1959,7 @@ function ConnectionProvide({
         </div>
       ) : (
         sheet.unavailable && (
-          <p className="text-[12.5px] leading-relaxed text-foreground/75">
+          <p className="type-meta leading-relaxed text-foreground/75">
             {sheet.unavailable}
           </p>
         )
@@ -2020,7 +2018,7 @@ function FileProvide({
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
         <div className={SECTION_LABEL}>{ASK_COPY.provideUpload}</div>
-        <p className="text-[12.5px] text-foreground/75">{landing.landsIn}</p>
+        <p className="type-meta text-foreground/75">{landing.landsIn}</p>
       </div>
       <input
         ref={input}
@@ -2039,7 +2037,7 @@ function FileProvide({
       {file ? (
         <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg px-3 py-2.5 ring-1 ring-inset ring-foreground/10">
           <FileUp className="h-4 w-4 shrink-0 text-foreground/65" aria-hidden />
-          <span className="min-w-0 flex-1 break-all text-[13px] text-foreground">
+          <span className="min-w-0 flex-1 break-all type-caption text-foreground">
             {file.name}
             <span className="text-foreground/70">
               {" "}
@@ -2069,7 +2067,7 @@ function FileProvide({
         </div>
       )}
       {problem && (
-        <p role="alert" className="text-[12.5px] text-danger">
+        <p role="alert" className="type-meta text-danger">
           {problem}
         </p>
       )}

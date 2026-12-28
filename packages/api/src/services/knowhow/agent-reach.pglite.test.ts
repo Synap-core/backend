@@ -913,15 +913,15 @@ describe("Know-how overview", () => {
       `insert into workspaces (id, owner_id, name, settings) values ($1,$2,'Builder','{}')`,
       [SPACE, PERSON]
     );
-    for (const [revoked, expires] of [
-      [null, null],
-      [null, null],
-      ["2026-01-01", null],
-      [null, "2026-01-01"],
+    for (const [verdict, revoked, expires] of [
+      ["deny", null, null],
+      ["auto", null, null],
+      ["propose", "2026-01-01", null],
+      ["propose", null, "2026-01-01"],
     ]) {
       await h.client!.query(
-        `insert into governance_rules (id, scope_kind, workspace_id, revoked_at, expires_at) values ($1,'pod',null,$2,$3)`,
-        [randomUUID(), revoked, expires]
+        `insert into governance_rules (id, scope_kind, workspace_id, verdict, revoked_at, expires_at) values ($1,'pod',null,$2,$3,$4)`,
+        [randomUUID(), verdict, revoked, expires]
       );
     }
     extra.ended = await seed({
@@ -997,7 +997,10 @@ describe("Know-how overview", () => {
       delivery: "every-turn",
       everyTurnBecause: [{ kind: "space", workspaceId: SPACE }],
       when: "When writing in public",
+      description: "When writing in public",
     });
+    // The row's own words, or null: never left out.
+    expect(get(ids.mustProse).description).toBeNull();
     // Named by a personality, by its display name.
     expect(get(ids.persona)).toMatchObject({
       delivery: "every-turn",
@@ -1046,7 +1049,14 @@ describe("Know-how overview", () => {
       expect(used).toBeLessThanOrEqual(1);
     }
     expect(room.get(SPACE)!).toBeGreaterThanOrEqual(room.get(null)!);
-    expect(o.exceptions).toEqual({ total: 2 });
+    // Counted per verdict too: an ended one is in no count.
+    expect(o.exceptions).toEqual({
+      total: 2,
+      byVerdict: { auto: 1, propose: 0, deny: 1 },
+    });
+    // Every agent was walked: the roster's size is the agents named.
+    expect(o.capped).toBe(false);
+    expect(o.agentsTotal).toBe(o.agents.length);
     expect(JSON.stringify(o)).not.toMatch(/token/i);
   });
 

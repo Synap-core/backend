@@ -1,8 +1,10 @@
 /**
- * Hub Protocol REST — comments on an object, for an APP (plan 48854969 §10.1).
+ * Hub Protocol REST — comments on an object, for an APP (plan 48854969 §10.1),
+ * and screen comments in a work session's room (founder decision a918b09c).
  *
  *   POST /comments                       open a thread (anchor) or reply (parentId)
- *   GET  /comments?objectType=&objectId=&state=   an object's threads in one state
+ *   GET  /comments?objectType=&objectId=&state=   an object's (or a session's)
+ *                                        threads in one state
  *   POST /comments/:messageId/resolved   resolve or re-open a thread (a person only)
  *
  * A thin shell over the ONE comments service (`services/comments/comments.ts`),
@@ -62,7 +64,7 @@ const PostCommentReplySchema = z
   .openapi("PostCommentReply");
 
 const ListCommentsQuerySchema = z.object({
-  objectType: z.enum(OBJECT_ROOM_CONTEXT_TYPES),
+  objectType: z.enum([...OBJECT_ROOM_CONTEXT_TYPES, "session"]),
   objectId: z.string().uuid(),
   state: z.enum(["open", "resolved"]).default("open"),
 });
@@ -127,6 +129,13 @@ export function registerCommentsRoutes(app: HubHono): void {
       "or a story (`{surface:'story', storyId}`) with `viewport` " +
       "(desktop / tablet / phone), `point` `{x, y}` (fractions 0 to 1), " +
       "`contentVersion` and an optional `screenshot` (a pod file id). " +
+      "Or `{kind:'session', sessionId, screen}`: a comment on the screen the " +
+      "person saw while a work session ran, in that session's room; " +
+      "`screen` is `{shown: {kind:'page'} | {kind, id}, route (a path on the " +
+      "pod's own origin), build: {source:'local-pack', version?, setSha256?} " +
+      "| {source:'preview', tag, sha?}, viewport: {w, h}, selection?: {text}}`. " +
+      "It needs read access to the session; its room is opened only for the " +
+      "session's owner, and the owner's comment wakes the session's agent. " +
       "`parentId` replies in a thread instead (exactly one of the two). " +
       "Needs read access to the object; a scoped key, its grant's read " +
       "right on it (`entity.<kind>.read` or `document.read` in its space). " +
@@ -182,7 +191,9 @@ export function registerCommentsRoutes(app: HubHono): void {
     summary: "An object's comment threads in one state",
     description:
       "The threads on one object (`objectType` entity or document, " +
-      "`objectId`) that are `open` (default) or `resolved`, each with its " +
+      "`objectId`) that are `open` (default) or `resolved`; with " +
+      "`objectType` session, the screen comments in that work session's " +
+      "room (read access to the session). Each thread has its " +
       "anchor (a pin's `locator` included), its replies, `resolvedAt` / " +
       "`resolvedBy` and whether the caller may resolve it (`canResolve`), " +
       "plus both counts. `channelId` is null when nobody has commented yet. " +

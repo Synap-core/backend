@@ -96,17 +96,15 @@ export function AccessWhyDrawer({
       {holder && cell ? (
         <div className="flex flex-col gap-4 pb-4">
           {holder.state === "ended" ? (
-            <p className="text-[12.5px] text-foreground/75">{t("why.ended")}</p>
+            <p className="type-meta text-foreground/75">{t("why.ended")}</p>
           ) : cell.unread ? (
-            <p className="text-[12.5px] text-foreground/75">
-              {t("why.unread")}
-            </p>
+            <p className="type-meta text-foreground/75">{t("why.unread")}</p>
           ) : cell.level === "none" && !cell.clippedBy ? (
-            <p className="text-[12.5px] text-foreground/75">
+            <p className="type-meta text-foreground/75">
               {t("why.nothing", { area })}
             </p>
           ) : (
-            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-[12.5px]">
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 type-meta">
               {cell.level !== "none" ? (
                 <>
                   <dt className="text-foreground/65">{t("why.where")}</dt>
@@ -145,7 +143,7 @@ export function AccessWhyDrawer({
             </dl>
           )}
           {cell.unread !== true && cell.partial ? (
-            <p className="text-[12px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("why.partial", { area })}
             </p>
           ) : null}
@@ -232,9 +230,9 @@ function WhyActions({
   return (
     <div className="flex flex-col gap-2">
       {reading.changeDoor === "app-page" ? (
-        <p className="text-[12px] text-foreground/65">{t("why.app")}</p>
+        <p className="type-meta text-foreground/65">{t("why.app")}</p>
       ) : reading.changeDoor === "editor" && !reading.mayChange ? (
-        <p className="text-[12px] text-foreground/65">{t("why.whoMay")}</p>
+        <p className="type-meta text-foreground/65">{t("why.whoMay")}</p>
       ) : null}
       <div className="flex flex-wrap gap-2">
         {door ? (

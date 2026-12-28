@@ -88,7 +88,6 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   // The after-commit delivery of an owed fact is not run.
   dispatchOwed: async () => 0,
   getBoss: () => ({ send: async () => null }),

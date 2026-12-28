@@ -1251,8 +1251,8 @@ export function getHeldWritesApprovedBy(): string | undefined {
 //
 // A repository announces its write on the event bus (`emitCompleted`: the
 // `events` row and the realtime, SSE and peer-sync hooks) and a role attach
-// announces itself to the automation fan-out (`notifyFacetAttached`), each on
-// its OWN connection. Inside a caller's transaction that is a notice for a row
+// delivers the facts it owed (`insertOwingAttach`), each on its OWN
+// connection. Inside a caller's transaction that is a notice for a row
 // that may still roll back: a phantom. A door that runs repositories inside
 // its transaction (a connection sync owes each write's event in it) opens this
 // scope around the transaction: the notices are queued, dropped when the
@@ -1289,6 +1289,11 @@ export async function holdNoticesUntilCommit<T>(
       if (failure) throw failure.err;
     },
   };
+}
+
+/** Is a write's transaction holding its notices until the commit? */
+export function holdsNotices(): boolean {
+  return storage.getStore()?.heldNotices !== undefined;
 }
 
 /** Send `notice` now, or queue it while a write's transaction holds notices. */

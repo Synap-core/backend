@@ -916,6 +916,28 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     reason:
       "INTERNAL ONLY — same rule; a model must never file under the owner's name. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
   },
+  // ── `liveRead`: the one caller that may run a live source's verbs ──────────
+  {
+    service: "execute-capability",
+    param: "liveRead",
+    door: "routers/capabilities.ts:execute",
+    reason:
+      'INTERNAL ONLY. It marks the live read of a source (`connectors.liveRecords`), the one caller allowed to run a verb a `mode: "live"` mapping names; every other caller is refused those verbs. A client able to set it would lift the lock itself. CHECKABLE: it is one of `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`, and the schema-freshness test fails if it ever appears in the published client contract.',
+  },
+  {
+    service: "execute-capability",
+    param: "liveRead",
+    door: "routers/hub-protocol/rest/capabilities-execute.ts:/capabilities/execute",
+    reason:
+      "INTERNAL ONLY — the door an AGENT KEY reaches: an agent able to set it would read a live source's content, which the lock exists to prevent. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
+  },
+  {
+    service: "execute-capability",
+    param: "liveRead",
+    door: "routers/mcp/handlers/capability.ts:synap_run_capability",
+    reason:
+      "INTERNAL ONLY — same rule; the caller is a language model. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
+  },
   // ── `intentRequest`: what a POD APP asked, resolved by the Hub door only ──
   {
     service: "execute-capability",

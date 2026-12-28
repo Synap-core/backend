@@ -25,10 +25,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     readPodNumberSetting: async () => 5,
   };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 // `protectedProcedure`'s read-only guard reads `sync_generation` on every
 // mutation; stub only that read so the test needs no database.
 vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({

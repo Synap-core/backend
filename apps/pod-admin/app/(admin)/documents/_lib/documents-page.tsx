@@ -432,7 +432,7 @@ export function DocumentsPage({
                             }).href
                           }
                           prefetch={false}
-                          className={`block max-w-[10rem] truncate rounded-md bg-foreground/[0.06] px-2 py-0.5 text-[11px] text-foreground/75 hover:bg-foreground/10 ${FOCUS_OUTLINE}`}
+                          className={`block max-w-[10rem] truncate rounded-md bg-foreground/[0.06] px-2 py-0.5 type-label text-foreground/75 hover:bg-foreground/10 ${FOCUS_OUTLINE}`}
                         >
                           {spaceName}
                         </Link>
@@ -447,7 +447,7 @@ export function DocumentsPage({
           <>
             <div
               aria-hidden
-              className={`hidden ${listColumns(isPages)} gap-x-3 border-b border-foreground/[0.06] px-3 pb-2 pt-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65 sm:grid`}
+              className={`hidden ${listColumns(isPages)} gap-x-3 border-b border-foreground/[0.06] px-3 pb-2 pt-1 type-label font-medium uppercase tracking-wider text-foreground/65 sm:grid`}
             >
               <span className="w-6" />
               <span>{t("col.title")}</span>
@@ -478,7 +478,7 @@ export function DocumentsPage({
                       className={`grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-0.5 rounded-md px-3 py-2 hover:bg-content2/30 ${rowColumns(isPages)} ${FOCUS_OUTLINE}`}
                     >
                       <TypeGlyph Icon={mark.Icon} color={mark.color} />
-                      <span className="truncate text-[12.5px] text-foreground">
+                      <span className="truncate type-meta text-foreground">
                         {row.title?.trim() || (
                           <span className="italic text-foreground/65">
                             {words.untitled}
@@ -486,7 +486,7 @@ export function DocumentsPage({
                         )}
                       </span>
                       {/* Phone: one quiet line under the title. */}
-                      <span className="col-start-2 truncate text-[11px] text-foreground/65 sm:hidden">
+                      <span className="col-start-2 truncate type-label text-foreground/65 sm:hidden">
                         {[
                           where,
                           isPages ? null : type,
@@ -495,15 +495,15 @@ export function DocumentsPage({
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
-                      <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
+                      <span className="hidden truncate type-meta text-foreground/65 sm:block">
                         {where}
                       </span>
                       {!isPages && (
-                        <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
+                        <span className="hidden truncate type-meta text-foreground/65 sm:block">
                           {type}
                         </span>
                       )}
-                      <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
+                      <span className="hidden truncate type-meta text-foreground/65 sm:block">
                         {changed}
                       </span>
                     </Link>

@@ -159,6 +159,7 @@ function ProjectCard({
       )}
       mark={
         <IdentityMark
+          kind="project"
           place={{
             id: p.id,
             name: p.name,

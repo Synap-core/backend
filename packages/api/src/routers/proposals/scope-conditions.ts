@@ -37,6 +37,10 @@ import {
   proposalOnThingsWhere,
   type ThingsLens,
 } from "../../services/focus-sessions/session-subject-where.js";
+import {
+  recordOwnerDecidesWhere,
+  waitsWithNoOwnerForAdminWhere,
+} from "../../services/proposals/record-gate.js";
 import { authoredByUser } from "../../services/agent-identity-service.js";
 
 /**
@@ -79,7 +83,15 @@ import { authoredByUser } from "../../services/agent-identity-service.js";
  */
 export function proposalUserFloor(userId: string): SQL {
   const floor = and(
-    or(userVisibleWhere(proposals.workspaceId, userId), authoredByUser(userId)),
+    or(
+      userVisibleWhere(proposals.workspaceId, userId),
+      authoredByUser(userId),
+      // A request about THEIR record, filed in a space that does not hold it:
+      // theirs to decide, so theirs to see (`record-gate.ts`).
+      recordOwnerDecidesWhere(userId),
+      // One its owner cannot decide: a pod admin sees THAT it waits.
+      waitsWithNoOwnerForAdminWhere(userId)
+    ),
     ownLibraryProposalWhere(userId)
   ) as SQL;
   // W1 — the calling key's grant (`proposal` subject), narrow-only.

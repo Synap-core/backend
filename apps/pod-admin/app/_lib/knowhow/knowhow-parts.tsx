@@ -4,8 +4,7 @@
  * Know-how's shared parts: ONE look per object on every Know-how screen
  * (founder, 10 Dec 2026, "one object, one look"). A skill, a rule and a
  * personality are each drawn by one row here, on the home, on their list and
- * wherever another Know-how page names them; a section is a capped card with
- * "Show all N" (`rules/ui-composition` §4).
+ * wherever another Know-how page names them.
  *
  * How an object is delivered is ONE mark, `DeliveryMeter`: three bars, its
  * word in the tooltip and for a screen reader.
@@ -27,7 +26,6 @@ import { formatDate } from "../../../lib/format";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { HolderStack, type StackHolder } from "../access/holder-stack";
 import { kindIcon } from "../object/kind-icon";
-import { ListCard } from "../../(admin)/components/list-page";
 import { ResourceRow } from "../../(admin)/components/resource-row";
 import type { StatusKind } from "../../(admin)/components/status-pill";
 import { KNOWHOW_CATALOGS } from "./copy";
@@ -35,19 +33,15 @@ import { RenewRuleButton } from "./renew-rule";
 import {
   whereLabel,
   type Delivery,
-  type KnowhowSkillRow,
   type KnowhowSpaceLike,
   type PersonalityLike,
 } from "./knowhow-model";
-import { isMust, ruleMarkOf, type RuleRow } from "./rules-model";
+import { isMust, ruleDaysLeft, ruleMarkOf, type RuleRow } from "./rules-model";
 
 /** Each object draws its registry mark, as its page header does (`kindIcon`). */
 export const SkillIcon = kindIcon("instruction_skill");
 export const RuleIcon = kindIcon("rule");
 export const PersonalityIcon = kindIcon("personality");
-
-/** How many rows a section of the home shows before "Show all". */
-export const HOME_CAP = 4;
 
 /** A Where key in this reader's words, from the spaces they can see. */
 export function useWhereLabel(
@@ -124,6 +118,71 @@ export function DeliveryMeter({
   );
 }
 
+/** Above this share of the per-turn room, the bar takes a colour and a word. */
+const ROOM_WARN = 0.8;
+
+/**
+ * How full the per-turn room is (`knowhow.overview`'s `lenses[].roomUsed`): a
+ * thin bar. Neutral until it is nearly full; its words are for a screen reader
+ * and the tooltip.
+ */
+export function RoomBar({ used }: { used: number }) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const n = Math.min(100, Math.round(used * 100));
+  const high = used > ROOM_WARN;
+  const words = t("room.full", { n });
+  return (
+    <span className="inline-flex shrink-0 items-center gap-2">
+      {high && (
+        <span className="type-meta text-status-stale">
+          {t("room.almostFull")}
+        </span>
+      )}
+      <span
+        role="meter"
+        aria-label={t("room.label")}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={n}
+        aria-valuetext={words}
+        title={`${t("room.label")}: ${words}`}
+        className="block h-1 w-24 overflow-hidden rounded-full bg-foreground/10"
+      >
+        <span
+          aria-hidden
+          className={`block h-full ${high ? "bg-status-stale" : "bg-foreground/40"}`}
+          style={{ width: `${n}%` }}
+        />
+      </span>
+    </span>
+  );
+}
+
+/**
+ * What the overview could not read, in one quiet line: an agent it failed to
+ * read, or more agents than it walked, said with both numbers (the overview's
+ * `capped`: its `agents` are the first of `agentsTotal`). Absent when all was
+ * read.
+ */
+export function ReachGapLine({
+  unread = 0,
+  capped = null,
+}: {
+  unread?: number;
+  /** The overview walked `read` of the roster's `total` agents. */
+  capped?: { read: number; total: number } | null;
+}) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const words = [
+    unread > 0 ? t("reaches.unread", { n: unread }) : null,
+    capped ? t("reaches.cappedOf", capped) : null,
+  ].filter(Boolean);
+  if (words.length === 0) return null;
+  return (
+    <p className="px-1 pt-3 type-meta text-foreground/65">{words.join(" ")}</p>
+  );
+}
+
 /** One skill, as every Know-how list draws it. */
 export function SkillLine({
   row,
@@ -134,7 +193,9 @@ export function SkillLine({
   marks,
   actions,
 }: RowExtras & {
-  row: Pick<KnowhowSkillRow, "id" | "name"> & {
+  row: {
+    id: string;
+    name: string;
     /** Null: not said here (the group says it, or it does not reach). */
     delivery: Delivery | null;
     /** The "when" line, verbatim. */
@@ -186,6 +247,12 @@ export function SkillLine({
   );
 }
 
+/** The words key of a skip: every turn leaves the words out. */
+export const SKIP_WORD = {
+  "too-long": "mark.tooLong",
+  "no-room": "mark.noRoom",
+} as const;
+
 /**
  * A rule's strength when it is Must: a word in a quiet outlined chip, never a
  * status pill. A state (Off, Draft, its skill is off) is a pill with a dot;
@@ -194,7 +261,7 @@ export function SkillLine({
 export function MustChip() {
   const t = useT(KNOWHOW_CATALOGS);
   return (
-    <span className="inline-flex shrink-0 items-center rounded px-1.5 text-[11px] font-semibold leading-[18px] text-foreground/80 ring-1 ring-inset ring-foreground/25">
+    <span className="inline-flex shrink-0 items-center rounded px-1.5 type-label font-semibold leading-[18px] text-foreground/80 ring-1 ring-inset ring-foreground/25">
       {t("mark.must")}
     </span>
   );
@@ -209,6 +276,7 @@ export function RuleLine({
   renewable = false,
   actions,
   delivery,
+  skipped = null,
   notes = [],
   status,
 }: RowExtras & {
@@ -216,8 +284,11 @@ export function RuleLine({
     RuleRow,
     "id" | "name" | "workspaceId" | "approved" | "draft" | "until" | "strength"
   >;
-  where: string;
+  /** Null: not said here (the group says it). */
+  where: string | null;
   href: string | null;
+  /** The turns leave its words out (`knowhow.overview`). */
+  skipped?: "too-long" | "no-room" | null;
   /** It joins a skill that is off (`ruleSkillIsOff`). */
   skillOff?: boolean;
   /** The viewer may renew it (a pod admin): an ended rule offers Renew. */
@@ -230,9 +301,14 @@ export function RuleLine({
   const t = useT(KNOWHOW_CATALOGS);
   const router = useRouter();
   const m = ruleMarkOf(rule, skillOff);
+  // A skip outranks "ends soon": it is not reaching anyone now.
+  const skip = m === null || m === "ending" ? skipped : null;
+  const ending = m === "ending" && !skip ? ruleDaysLeft(rule) : null;
   const words = [
     where,
-    rule.until ? t("mark.until", { date: formatDate(rule.until) }) : null,
+    rule.until && ending === null
+      ? t("mark.until", { date: formatDate(rule.until) })
+      : null,
     ...notes,
   ]
     .filter(Boolean)
@@ -273,7 +349,11 @@ export function RuleLine({
                 ? mark("unknown", t("mark.draft"))
                 : m === "skill-off"
                   ? mark("stale", t("mark.skillOff"))
-                  : undefined)
+                  : skip
+                    ? mark("stale", t(SKIP_WORD[skip]))
+                    : ending !== null
+                      ? mark("stale", t("mark.endsIn", { n: ending }))
+                      : undefined)
         }
         onSelect={href ? () => router.push(href) : undefined}
         actions={
@@ -360,8 +440,8 @@ export function OffBanner({
         aria-hidden
       />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <p className="text-[13px] text-foreground">{lead}</p>
-        {detail && <p className="text-[12px] text-foreground/65">{detail}</p>}
+        <p className="type-caption text-foreground">{lead}</p>
+        {detail && <p className="type-meta text-foreground/65">{detail}</p>}
       </div>
       {href && (
         <Button
@@ -395,74 +475,9 @@ export function KnowhowEmpty({
 }) {
   return (
     <span className="flex flex-col items-center gap-2">
-      <span className="text-[13px] font-medium text-foreground">{title}</span>
+      <span className="type-caption font-medium text-foreground">{title}</span>
       <span>{hint}</span>
       {action}
     </span>
-  );
-}
-
-/**
- * A capped section of the home: its title and count, the first rows, and
- * "Show all N" to its own page when there are more. A failed read says so
- * with Retry (never a count); an empty one says what fills it.
- */
-export function KnowhowSection({
-  title,
-  total,
-  partial = false,
-  allHref,
-  loading,
-  isError,
-  onRetry,
-  errorMessage,
-  empty,
-  rowCount,
-  children,
-}: {
-  title: string;
-  /** How many in all; null while unknown (loading, failed). */
-  total: number | null;
-  /** The read stopped at its cap: the total is a floor ("500+"). */
-  partial?: boolean;
-  allHref: string;
-  loading: boolean;
-  isError: boolean;
-  onRetry: () => void;
-  errorMessage: string;
-  empty: ReactNode;
-  rowCount: number;
-  children: ReactNode;
-}) {
-  const t = useT(KNOWHOW_CATALOGS);
-  const more = total !== null && (partial || total > rowCount);
-  return (
-    <ListCard
-      title={title}
-      count={loading || isError || partial ? null : total}
-      loading={loading}
-      isError={isError}
-      onRetry={onRetry}
-      errorMessage={errorMessage}
-      rowCount={rowCount}
-      emptyMessage={empty}
-      skeletonRows={3}
-      actions={
-        more ? (
-          <Button
-            as={Link}
-            href={allHref}
-            size="sm"
-            variant="light"
-            radius="md"
-            className="text-primary"
-          >
-            {t("showAll", { n: partial ? `${total}+` : total })}
-          </Button>
-        ) : undefined
-      }
-    >
-      <div className="-mx-2 divide-y divide-foreground/[0.05]">{children}</div>
-    </ListCard>
   );
 }

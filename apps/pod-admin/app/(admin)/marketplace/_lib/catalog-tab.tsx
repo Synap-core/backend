@@ -230,7 +230,7 @@ export function CatalogTab({
             ))}
           </div>
           {page && page.total > entries.length && (
-            <p className="mt-4 text-[11.5px] text-foreground/65">
+            <p className="mt-4 type-meta text-foreground/65">
               {tm("showing", { shown: entries.length, total: page.total })}
             </p>
           )}
@@ -238,7 +238,7 @@ export function CatalogTab({
       )}
 
       {freshness && entries.length > 0 && (
-        <p className="mt-3 text-[11.5px] text-foreground/65">{freshness}</p>
+        <p className="mt-3 type-meta text-foreground/65">{freshness}</p>
       )}
     </div>
   );
@@ -294,7 +294,7 @@ export function EntryCard({
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06] text-foreground/70">
             <Icon size={14} />
           </span>
-          <span className="truncate text-[13.5px] font-medium tracking-tight text-foreground">
+          <span className="truncate type-caption font-medium tracking-tight text-foreground">
             {entry.name}
           </span>
         </div>
@@ -302,19 +302,19 @@ export function EntryCard({
           size="sm"
           radius="sm"
           variant="flat"
-          className="shrink-0 text-[11px]"
+          className="shrink-0 type-label"
         >
           {catalogKindLabel(entry.objectKind)}
         </Chip>
       </div>
 
       {description && (
-        <p className="line-clamp-2 text-[12px] leading-relaxed text-foreground/65">
+        <p className="line-clamp-2 type-meta leading-relaxed text-foreground/65">
           {description}
         </p>
       )}
 
-      <div className="mt-auto flex min-w-0 items-center gap-1.5 pt-1 text-[11px] text-foreground/65">
+      <div className="mt-auto flex min-w-0 items-center gap-1.5 pt-1 type-label text-foreground/65">
         {showSource && (
           <span className="shrink-0">
             {tm("from", { source: entry.sourceName })}

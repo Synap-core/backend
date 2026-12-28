@@ -12,7 +12,7 @@ import { CopyButton } from "./copy-button";
 export function CommandLine({ command }: { command: string }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <code className="min-w-0 max-w-full break-all rounded-md bg-foreground/[0.06] px-2.5 py-1.5 font-mono text-[12px] text-foreground">
+      <code className="min-w-0 max-w-full break-all rounded-md bg-foreground/[0.06] px-2.5 py-1.5 font-mono type-meta text-foreground">
         {command}
       </code>
       <CopyButton

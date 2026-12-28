@@ -99,7 +99,7 @@ export function ToolRuns({
     <>
       {runningFailed ? (
         <section className="flex flex-col gap-2">
-          <h2 className="text-[13px] font-medium text-foreground">
+          <h2 className="type-caption font-medium text-foreground">
             {t("running.title")}
           </h2>
           <ResourceRowError
@@ -112,7 +112,7 @@ export function ToolRuns({
         </section>
       ) : running.length > 0 ? (
         <section className="flex flex-col gap-2">
-          <h2 className="text-[13px] font-medium text-foreground">
+          <h2 className="type-caption font-medium text-foreground">
             {t("running.title")}
           </h2>
           <div className="-mx-2 divide-y divide-foreground/[0.05]">
@@ -135,7 +135,7 @@ export function ToolRuns({
       ) : null}
 
       <section className="flex flex-col gap-2">
-        <h2 className="text-[13px] font-medium text-foreground">
+        <h2 className="type-caption font-medium text-foreground">
           {t("history.title")}
         </h2>
         {history.isLoading ? (
@@ -168,7 +168,7 @@ export function ToolRuns({
         )}
         {/* Capped: a full page may not be all of it, so it says so. */}
         {runs.length >= HISTORY && (
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("history.latest", { n: HISTORY })}
           </p>
         )}

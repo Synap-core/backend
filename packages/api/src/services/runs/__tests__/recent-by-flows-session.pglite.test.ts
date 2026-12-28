@@ -104,6 +104,11 @@ beforeAll(async () => {
   await h.client!.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
   );
+  // A pod-wide row is read by a person with a seat (`podReaderWhere`).
+  await h.client!.query(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
+  );
   await h.client!.query(
     `insert into automations (id, name) values ($1, 'Enrich')`,
     [AUTO]

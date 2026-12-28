@@ -56,7 +56,7 @@ vi.mock("@synap/events", async (importOriginal) => {
   return {
     ...actual,
     dispatchLifecycleTransition: async () => undefined,
-    emitSideEffects: async () => undefined,
+    dispatchOwed: async () => 0,
   };
 });
 vi.mock("../../utils/automation-governance.js", async (importOriginal) => {
@@ -178,6 +178,10 @@ beforeAll(async () => {
     tables.map((t) => [getTableConfig(t).name, t])
   ).values())
     await h.client!.exec(pgliteTableDdl(t));
+  // The producer key's index (0502): what makes a second owe of it a no-op.
+  await h.client!.exec(
+    `create unique index event_outbox_dedupe on event_outbox (dedupe_key) where dedupe_key is not null`
+  );
   await h.client!.exec(`
     insert into profiles (id, slug, display_name, profile_kind, is_active, workspace_id) values
       ('${KIND}', 'thing', 'Thing', 'kind', true, null),

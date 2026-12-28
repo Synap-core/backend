@@ -47,7 +47,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../../notifications/notify-proposal-created-ordered.js", () => ({
@@ -92,6 +91,7 @@ import {
   isNoNextRungError,
 } from "@synap-core/types/trust-ladder";
 import type { Context } from "../../../types/context.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 type Database = typeof DatabaseHandle;
 
@@ -141,6 +141,8 @@ beforeEach(async () => {
   ]) {
     await client.exec(ddlFor(table as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await client.exec(pgliteRecordRuleDdl());
   await client.exec(`
     insert into users (id, email, user_type) values
       ('${OWNER}', 'o@x.test', 'human'),

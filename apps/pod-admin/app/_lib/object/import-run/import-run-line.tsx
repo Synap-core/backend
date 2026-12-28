@@ -43,7 +43,7 @@ export function ImportRunLine({
       <div className="flex flex-col gap-1" data-run="pod">
         <p
           role={moving ? "status" : undefined}
-          className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-foreground/80"
+          className="flex flex-wrap items-center gap-x-1.5 gap-y-1 type-caption text-foreground/80"
         >
           <RunMark tone={tone} label={t("run.onPod")} />
           {stage && (
@@ -59,8 +59,8 @@ export function ImportRunLine({
           <p
             className={
               progress?.kind === "failed"
-                ? "text-[12.5px] text-status-down"
-                : "text-[12.5px] tabular-nums text-foreground/65"
+                ? "type-meta text-status-down"
+                : "type-meta tabular-nums text-foreground/65"
             }
           >
             {detail}

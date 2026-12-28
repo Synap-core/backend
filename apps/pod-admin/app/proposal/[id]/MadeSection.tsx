@@ -75,7 +75,7 @@ export function MadeSection({
         <button
           type="button"
           onClick={() => setAll(true)}
-          className="self-start text-[13px] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground"
+          className="self-start type-caption text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground"
         >
           {t("made.showAll", { n: rows.length })}
         </button>

@@ -15,12 +15,14 @@ import {
   getDb,
   EventRepository,
   RoleRepository,
+  holdEchoes,
   sql,
 } from "@synap/database";
 import { roles } from "@synap/database/schema";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
-import { recordDomainMutation } from "../utils/domain-mutation.js";
+import { auditLog } from "../utils/audit-log.js";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { randomUUID } from "crypto";
 
 export const rolesRouter = router({
@@ -117,30 +119,46 @@ export const rolesRouter = router({
 
       // 2. Direct DB operation
       const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const roleRepo = new RoleRepository(database, eventRepo);
+      // The row and its fact commit together (durable events).
+      const echoes = holdEchoes(new EventRepository(sql));
+      const { role, owed } = await database.transaction(async (tx) => {
+        const created = await new RoleRepository(tx, echoes.repo).create(
+          {
+            name: input.name,
+            description: input.description,
+            workspaceId: input.workspaceId,
+            permissions: input.permissions,
+            filters: input.filters,
+            createdBy: ctx.userId,
+          },
+          ctx.userId
+        );
+        const owedFact = await oweEvent(tx, {
+          subjectType: "role",
+          action: "create",
+          subjectId: created.id,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+        return { role: created, owed: owedFact };
+      });
+      await echoes.flush();
 
-      const role = await roleRepo.create(
-        {
-          name: input.name,
-          description: input.description,
-          workspaceId: input.workspaceId,
-          permissions: input.permissions,
-          filters: input.filters,
-          createdBy: ctx.userId,
-        },
-        ctx.userId
-      );
-
-      // 3. Log + side-effects — ONE door (recordDomainMutation).
-      void recordDomainMutation({
+      // 3. The log row takes the owed id, so the delivery adopts it.
+      await auditLog({
         subjectType: "role",
         action: "create",
+        phase: "completed",
         subjectId: role.id,
         userId: ctx.userId,
         workspaceId: input.workspaceId,
-        logData: { name: input.name },
+        data: { name: input.name },
+        id: owed.id,
+        timestamp: owed.at,
       });
+      await dispatchOwed(owed);
 
       return {
         id: role.id,
@@ -193,8 +211,6 @@ export const rolesRouter = router({
 
       // 2. Direct DB operation
       const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const roleRepo = new RoleRepository(database, eventRepo);
 
       // Gate on the ROLE's real workspace — the permission check above keys off
       // the request workspaceId, which does NOT pin the role row to a workspace
@@ -212,26 +228,44 @@ export const rolesRouter = router({
         workspaceId: roleRow.workspaceId,
       });
 
-      await roleRepo.update(
-        input.id,
-        {
-          name: input.name,
-          description: input.description,
-          permissions: input.permissions,
-          filters: input.filters,
-        },
-        ctx.userId
-      );
+      // The change and its fact commit together (durable events).
+      const echoes = holdEchoes(new EventRepository(sql));
+      const owed = await database.transaction(async (tx) => {
+        await new RoleRepository(tx, echoes.repo).update(
+          input.id,
+          {
+            name: input.name,
+            description: input.description,
+            permissions: input.permissions,
+            filters: input.filters,
+          },
+          ctx.userId
+        );
+        return oweEvent(tx, {
+          subjectType: "role",
+          action: "update",
+          subjectId: input.id,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
 
-      // 3. Log + side-effects — ONE door (recordDomainMutation).
-      void recordDomainMutation({
+      // 3. The log row takes the owed id, so the delivery adopts it.
+      await auditLog({
         subjectType: "role",
         action: "update",
+        phase: "completed",
         subjectId: input.id,
         userId: ctx.userId,
         workspaceId: input.workspaceId,
-        logData: { name: input.name },
+        data: { name: input.name },
+        id: owed.id,
+        timestamp: owed.at,
       });
+      await dispatchOwed(owed);
 
       return {
         status: "updated" as const,
@@ -267,8 +301,6 @@ export const rolesRouter = router({
 
       // 2. Direct DB operation
       const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const roleRepo = new RoleRepository(database, eventRepo);
 
       // Gate on the ROLE's real workspace (see update — request workspaceId
       // doesn't pin the row).
@@ -285,17 +317,35 @@ export const rolesRouter = router({
         workspaceId: roleRow.workspaceId,
       });
 
-      await roleRepo.delete(input.id, ctx.userId);
+      // The delete and its fact commit together (durable events).
+      const echoes = holdEchoes(new EventRepository(sql));
+      const owed = await database.transaction(async (tx) => {
+        await new RoleRepository(tx, echoes.repo).delete(input.id, ctx.userId);
+        return oweEvent(tx, {
+          subjectType: "role",
+          action: "delete",
+          subjectId: input.id,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
 
-      // 3. Log + side-effects — ONE door (recordDomainMutation).
-      void recordDomainMutation({
+      // 3. The log row takes the owed id, so the delivery adopts it.
+      await auditLog({
         subjectType: "role",
         action: "delete",
+        phase: "completed",
         subjectId: input.id,
         userId: ctx.userId,
         workspaceId: input.workspaceId,
-        logData: { id: input.id },
+        data: { id: input.id },
+        id: owed.id,
+        timestamp: owed.at,
       });
+      await dispatchOwed(owed);
 
       return {
         status: "deleted" as const,

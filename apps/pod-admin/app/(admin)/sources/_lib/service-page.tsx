@@ -119,7 +119,7 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
           />
           <Link
             href={navHref("sources")}
-            className="self-start text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+            className="self-start type-meta font-medium text-primary underline-offset-2 hover:underline"
           >
             {t("notFound.back")}
           </Link>

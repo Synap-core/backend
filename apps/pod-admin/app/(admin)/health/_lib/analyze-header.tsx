@@ -129,7 +129,7 @@ export function AnalyzeHeaderView({
     case "live":
       return (
         <div
-          className="flex items-center gap-2 text-[13px]"
+          className="flex items-center gap-2 type-caption"
           aria-live="polite"
           data-testid="analyze-live"
         >

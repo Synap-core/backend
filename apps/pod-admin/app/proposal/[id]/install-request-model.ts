@@ -6,6 +6,10 @@
  * Only keys known to be plumbing leave the card, and the raw request keeps
  * them under Details. Anything else the pod sends (what it replaces, its
  * risks, a key added later) stays a row, so nothing new is approved unseen.
+ *
+ * The personalities a template adds pod-wide are said one row each, with
+ * their FULL words (founder, 26 Dec 2026, option A: "One card showing each
+ * personality's full words"): an approval writes only what this card showed.
  */
 
 import {
@@ -29,15 +33,41 @@ const RAW_KEYS: ReadonlySet<string> = new Set([
   "suite",
 ]);
 
-const row = (key: string, label: string, text: string): RecordField => ({
+const row = (
+  key: string,
+  label: string,
+  text: string,
+  long = false
+): RecordField => ({
   key,
   label,
   op: "add",
   before: undefined,
-  after: { kind: "text", text, long: false },
+  after: { kind: "text", text, long },
   stale: false,
-  wide: false,
+  wide: long,
 });
+
+/** The personalities the request carries, as the pod filed them. */
+function personalitiesOf(
+  value: unknown
+): { slug: string; name: string; instructions: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((p) => {
+    const item =
+      p && typeof p === "object" ? (p as Record<string, unknown>) : {};
+    return typeof item.slug === "string" && typeof item.name === "string"
+      ? [
+          {
+            slug: item.slug,
+            name: item.name,
+            instructions:
+              typeof item.instructions === "string" ? item.instructions : "",
+          },
+        ]
+      : [];
+  });
+}
 
 export function installRequestRecord(
   record: ProposedRecord,
@@ -70,8 +100,20 @@ export function installRequestRecord(
         ? request.spaceName
         : null;
   if (where) said.push(row("install.where", t("install.appliesTo"), where));
+  // Each personality it adds, its words whole (never a count or a summary).
+  for (const p of personalitiesOf(data.personalities))
+    said.push(
+      row(
+        `install.personality.${p.slug}`,
+        t("install.personality", { name: p.name }),
+        p.instructions,
+        true
+      )
+    );
 
-  const kept = record.fields.filter((f) => !RAW_KEYS.has(f.key));
+  const kept = record.fields.filter(
+    (f) => !RAW_KEYS.has(f.key) && f.key.split(".")[0] !== "personalities"
+  );
   const description = kept.filter((f) => f.key === "description");
   const rest = kept.filter((f) => f.key !== "description");
   const fields = [...description, ...said, ...rest];

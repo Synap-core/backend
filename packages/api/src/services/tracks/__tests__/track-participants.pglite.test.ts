@@ -27,7 +27,7 @@
  * agent's FORCED write and its hand-off propose; any other agent write is
  * granted, as the pod's default `@reversible` rule does; a person is
  * granted — the call is what is asserted), THE route (`route()` answers from
- * a fixed agent → person table), `createLinks`, `emitSideEffects`, the
+ * a fixed agent → person table), `createLinks`, the fan-out, the
  * EventRepository append.
  */
 
@@ -141,9 +141,6 @@ vi.mock("../../links/links-service.js", () => ({
 
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  // The goal's facts are OWED and delivered (durable-events E2, FULL).
-  oweAndDispatch: async () => null,
-  emitSideEffects: async () => {},
   // A notification's fact is owed in its transaction, then delivered
   // (E-β2): stubbed here, as the goal's are.
   oweEvent: async () => ({
@@ -192,6 +189,7 @@ import { AccessContext, scopedDb } from "../../../access/index.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 import { registerTrackExecutors } from "../../../routers/proposals/executors/track.js";
 import type { ProposalExecutorArgs } from "../../../routers/proposals/execution-registry.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const OWNER = "owner-1";
 const JUDGE = "judge-1";
@@ -342,6 +340,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The column default the pod has (a new notification is `unread`): the
   // settles compare `status <> 'actioned'`, which a NULL never satisfies.
   await h.client!.exec(

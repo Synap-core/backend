@@ -24,11 +24,11 @@
  *     (`entity_vectors`, `entity_facets`, `entity_property_index`,
  *     `entity_identity_signals`, `entity_centrality`, `enrichments`,
  *     `entity_external_links`, signal links — all `onDelete: "cascade"`).
- *   - Typesense: the soft-delete path fires a `search-index` delete job via
- *     `emitSideEffects`. A raw hard delete does not, so we enqueue the SAME
+ *   - Typesense: the soft-delete path fires a `search-index` delete job through
+ *     its owed fact. A raw hard delete does not, so we enqueue the SAME
  *     `search-index` delete job directly through pg-boss for each removed
  *     entity + document. We deliberately do NOT route through the full
- *     `emitSideEffects` chain — that would also fire webhooks, cross-thread
+ *     fan-out — that would also fire webhooks, cross-thread
  *     notifications and AI-correction feedback signals, none of which are
  *     wanted for a bulk one-time purge. If pg-boss is unreachable this step is
  *     skipped (recorded in the report); the periodic full search-reindex cron

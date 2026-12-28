@@ -1061,6 +1061,13 @@ export interface CompositeCreateEntityOp {
    * approve path unchanged). entities.create validates membership.
    */
   targetWorkspaceId?: string;
+  /**
+   * The space a POD-WIDE record is filed FOR (`home_workspace_id`), passed to
+   * entities.create as `homeWorkspaceId`. Never pins: the row still lands
+   * pod-wide, and only when this op creates it (a linked existing entity keeps
+   * its own home).
+   */
+  homeWorkspaceId?: string;
   title?: string;
   description?: string;
   properties?: Record<string, unknown>;
@@ -1128,6 +1135,13 @@ export interface CompositeCreateEntityOp {
      * source's own values from a person's edit.
      */
     syncHash?: string | null;
+    /**
+     * The universal codes this record carries (`same-as.ts`), as
+     * identity-signal values: registered on the entity when the link is, so a
+     * later record of the same kind holding one lands on it instead of making
+     * another.
+     */
+    sameAs?: string[];
   }>;
 }
 

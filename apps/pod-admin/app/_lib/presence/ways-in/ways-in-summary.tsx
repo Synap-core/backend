@@ -48,8 +48,8 @@ export function WaysInSummary() {
           <p
             className={
               mark?.tone === "stale"
-                ? "text-[13px] font-medium text-warning"
-                : "text-[13px] text-foreground/80"
+                ? "type-caption font-medium text-warning"
+                : "type-caption text-foreground/80"
             }
           >
             {mark ? t(mark.line) : null}

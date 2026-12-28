@@ -32,10 +32,8 @@ export function StopNote({ title, body, icon: Icon, note }: StopNoteProps) {
         />
       )}
       <div className="flex min-w-0 flex-col gap-1">
-        <p className="text-[13px] font-medium text-foreground">{title}</p>
-        <p className="text-[12.5px] leading-relaxed text-foreground/65">
-          {body}
-        </p>
+        <p className="type-caption font-medium text-foreground">{title}</p>
+        <p className="type-meta leading-relaxed text-foreground/65">{body}</p>
         {note && <p className="text-tiny text-foreground/55">{note}</p>}
       </div>
     </div>

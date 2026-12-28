@@ -53,7 +53,6 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
 vi.mock("../../../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: () => undefined,
   oweEvent: async () => ({
     id: "owed-1",
     at: new Date(),

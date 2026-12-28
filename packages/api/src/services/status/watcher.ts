@@ -37,7 +37,6 @@ import {
   entities,
   entityFacets,
   eq,
-  EventRepository,
   focusSessions,
   ilike,
   inArray,
@@ -50,9 +49,7 @@ import {
   ProfileResolutionService,
   projectTracks,
   relations,
-  releaseStatusSignal,
   repoState,
-  sql,
   statusSignalRaised,
   trackParticipants,
   users,
@@ -63,7 +60,7 @@ import {
 import type { ProjectTrack } from "@synap/database/schema";
 import { readEvents } from "@synap/database/read-events";
 import type { SQL } from "drizzle-orm";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { pushStatusSignal } from "./status-realtime.js";
 import { resumedSince } from "./hold-signal-run.js";
 import { createLogger } from "@synap-core/core";
@@ -101,7 +98,6 @@ import {
 } from "@synap-core/types";
 import { formatElapsed } from "@synap-core/types/value-format";
 import { WORK_CLOCK } from "@synap-core/types/work-clock";
-import { randomUUID } from "node:crypto";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
@@ -1261,8 +1257,7 @@ export async function runStatusWatcher(
     );
     return null;
   });
-  const claims = await claimStatusSignals(
-    db,
+  const open = await notRaisedYet(
     noticed.map((c) => ({
       subjectType: c.subjectType,
       subjectId: c.facetId ?? c.subjectId,
@@ -1278,64 +1273,80 @@ export async function runStatusWatcher(
     unrouted: dev.unrouted,
     waitEpisodes,
   };
-  if (claims.length === 0) return result;
-  oneDevPushPerRepo(claims.map((c) => c.candidate));
+  if (open.length === 0) return result;
+  oneDevPushPerRepo(open.map((e) => e.candidate));
 
-  // Every claim this tick does not raise is given back — whatever throws — so
-  // the next tick raises it; a claim kept for an unraised episode loses it.
-  const raised = new Set<(typeof claims)[number]>();
-  try {
-    // In chunks, so every `IN (…)` list downstream stays bounded.
-    for (const part of chunks(claims)) {
-      const fresh = part.map((e) => e.candidate);
-      const places = await resolvePlaces(fresh);
-      const recipients = await recipientsOf(fresh, places);
-      for (const claim of part) {
-        const c = claim.candidate;
-        const place = places.get(keyOf(c));
-        if (!place) continue; // deleted since it was read
-        const ownerId = recipients.get(keyOf(c)) ?? null;
-        try {
-          await raise(c, place, ownerId, now);
-          raised.add(claim);
-          result.raised++;
-          if (!ownerId) result.unowned++;
-        } catch (err) {
-          logger.warn(
-            {
-              err,
-              signal: c.signal,
-              subjectType: c.subjectType,
-              subjectId: c.subjectId,
-            },
-            "status signal not raised — its claim is given back, so the next tick raises it"
-          );
-        }
+  // In chunks, so every `IN (…)` list downstream stays bounded.
+  for (const part of chunks(open)) {
+    const fresh = part.map((e) => e.candidate);
+    const places = await resolvePlaces(fresh);
+    const recipients = await recipientsOf(fresh, places);
+    for (const episode of part) {
+      const c = episode.candidate;
+      const place = places.get(keyOf(c));
+      if (!place) continue; // deleted since it was read
+      const ownerId = recipients.get(keyOf(c)) ?? null;
+      try {
+        if (!(await raise(episode, place, ownerId, now))) continue;
+        result.raised++;
+        if (!ownerId) result.unowned++;
+      } catch (err) {
+        logger.warn(
+          {
+            err,
+            signal: c.signal,
+            subjectType: c.subjectType,
+            subjectId: c.subjectId,
+          },
+          "status signal not raised: nothing was claimed, so the next tick raises it"
+        );
       }
-    }
-  } finally {
-    for (const claim of claims) {
-      if (raised.has(claim)) continue;
-      await releaseStatusSignal(db, claim as StatusSignalEpisode).catch((err) =>
-        logger.error(
-          { err, signal: claim.signal, subjectId: claim.subjectId },
-          "status signal claim not given back — this episode will not be raised"
-        )
-      );
     }
   }
   if (result.raised > 0) logger.info(result, "Status signals raised");
   return result;
 }
 
-/** Log the episode, fan it out, tell the owner. A throw means nothing was logged. */
+type OpenEpisode = StatusSignalEpisode & { candidate: SignalCandidate };
+
+/** The episodes nobody raised yet (a read: {@link raise} makes the claim). */
+async function notRaisedYet(
+  episodes: readonly OpenEpisode[]
+): Promise<OpenEpisode[]> {
+  const key = (e: StatusSignalEpisode) =>
+    JSON.stringify([e.subjectType, e.subjectId, e.signal, e.episodeKey]);
+  const open = new Map(episodes.map((e) => [key(e), e]));
+  for (const part of chunks([...open.values()])) {
+    const raised = await db
+      .select({
+        subjectType: statusSignalRaised.subjectType,
+        subjectId: statusSignalRaised.subjectId,
+        signal: statusSignalRaised.signal,
+        episodeKey: statusSignalRaised.episodeKey,
+      })
+      .from(statusSignalRaised)
+      .where(
+        inArray(statusSignalRaised.subjectId, [
+          ...new Set(part.map((e) => e.subjectId)),
+        ])
+      );
+    for (const e of raised) open.delete(key(e));
+  }
+  return [...open.values()];
+}
+
+/**
+ * Claim the episode and owe its fact in ONE transaction, then deliver it and
+ * tell the owner. False: another tick claimed it first. A throw means nothing
+ * was claimed and nothing owed.
+ */
 async function raise(
-  c: SignalCandidate,
+  episode: OpenEpisode,
   place: Place,
   ownerId: string | null,
   now: Date
-): Promise<void> {
-  const eventId = randomUUID();
+): Promise<boolean> {
+  const c = episode.candidate;
   const workspaceId = place.workspaceId ?? c.workspaceId ?? null;
   // The person the event is about: who is told, else the thing's holder
   // (possibly an agent). `source: "system"` records that the watcher raised it.
@@ -1360,28 +1371,30 @@ async function raise(
     headline: words.headline,
     detail: words.detail,
   };
-  await new EventRepository(sql).append({
-    id: eventId,
-    version: "v1",
-    type: `${c.subjectType}.signal.completed`,
-    subjectId: c.subjectId,
-    subjectType: c.subjectType,
-    data,
-    metadata: {},
-    userId,
-    workspaceId: workspaceId ?? undefined,
-    source: "system",
-    timestamp: now,
-  } as Parameters<EventRepository["append"]>[0]);
-  await emitSideEffects({
-    subjectType: c.subjectType,
-    action: "signal",
-    subjectId: c.subjectId,
-    userId,
-    workspaceId,
-    eventId,
-    data: { ...data, profileSlug: place.profileSlug },
+  const owed = await db.transaction(async (tx) => {
+    const claimed = await claimStatusSignals(tx as unknown as typeof db, [
+      episode,
+    ]);
+    if (claimed.length === 0) return null;
+    return oweEvent(tx, {
+      subjectType:
+        c.subjectType === "entity"
+          ? "entity"
+          : c.subjectType === "track"
+            ? "track"
+            : "focus_session",
+      action: "signal",
+      subjectId: c.subjectId,
+      userId,
+      workspaceId,
+      source: "system",
+      at: now,
+      data: { ...data, profileSlug: place.profileSlug },
+      delivery: "full",
+    });
   });
+  if (!owed) return false;
+  await dispatchOwed(owed);
   // Realtime: `status:signal:raised` to each user who may read this status
   // (statusOf's floor, `status-realtime.ts`). Fire-and-forget; never throws.
   void pushStatusSignal({
@@ -1394,7 +1407,7 @@ async function raise(
     raisedAt: now,
   });
   // A dev signal's first raise is the agent's (the feed above): no person.
-  if (!ownerId || c.agentOnly) return;
+  if (!ownerId || c.agentOnly) return true;
   const { type, sourceType } = SIGNAL_NOTIFICATION[c.subjectType];
   // `create` logs its own failures and does not throw: a lost notification is
   // logged there, and not retried (the episode is raised).
@@ -1413,4 +1426,5 @@ async function raise(
       now.getTime() - Date.parse(c.beganAt) > SIGNAL_BACKLOG_AFTER_MS,
     data: words,
   });
+  return true;
 }

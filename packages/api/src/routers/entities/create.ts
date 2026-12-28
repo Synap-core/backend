@@ -84,14 +84,9 @@ import {
 import { auditLog } from "../../utils/audit-log.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import { assertKeyMayWrite } from "../../utils/assert-key-may-write.js";
-import { resolveFanOutOrigin } from "../../utils/domain-mutation.js";
-import {
-  dispatchOwed,
-  emitSideEffects,
-  getBoss,
-  oweEvent,
-  type OwedEvent,
-} from "@synap/events";
+import { resolveFanOutOrigin } from "../../utils/fan-out-origin.js";
+import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
+import { setBodyOwingFact } from "../../services/entity-body/create-document-fact.js";
 import {
   commitEntityWrite,
   entityFactReceipt,
@@ -892,10 +887,7 @@ export const createProcs = {
                   const matchWorkspaceId =
                     (visibleMatch as { workspaceId?: string | null })
                       .workspaceId ?? null;
-                  const body = await new EntityBodyService(
-                    resolveDb,
-                    eventRepository
-                  ).setBody({
+                  const body = await setBodyOwingFact(resolveDb, {
                     entityId: matchedId,
                     userId: ctx.userId,
                     workspaceId: matchWorkspaceId,
@@ -917,18 +909,6 @@ export const createProcs = {
                     ) {
                       recoveredBodyDocumentId = bodyDocId;
                     }
-                    emitSideEffects({
-                      subjectType: "document",
-                      action: "create",
-                      subjectId: bodyDocId,
-                      userId: ctx.userId,
-                      workspaceId: matchWorkspaceId ?? undefined,
-                    }).catch((err) =>
-                      logger.warn(
-                        { err, documentId: bodyDocId },
-                        "Document Typesense indexing failed (document still persisted)"
-                      )
-                    );
                   } else if (body.inlineContent !== undefined) {
                     const inlined = await enrichCaller.update({
                       id: matchedId,
@@ -1496,12 +1476,16 @@ export const createProcs = {
           validated.modeled
         );
         if (misnamed.length > 0) {
+          const issues = misnamed.map((m) => ({
+            key: m.key,
+            message: `not a field of this kind: its status field is '${m.field}'. Send the value as '${m.field}'.`,
+          }));
           throw new PropertyValidationError(
-            misnamed.map((m) => ({
-              field: m.key,
-              message: `not a field of this kind: its status field is '${m.field}'. Send the value as '${m.field}'.`,
-            })),
-            validated.profile.id
+            issues.map((i) => ({ field: i.key, message: i.message })),
+            validated.profile.id,
+            [],
+            null,
+            issues
           );
         }
       }
@@ -1608,13 +1592,13 @@ export const createProcs = {
       // → a versioned document linked via documentId, short → inline
       // properties.content. The document is scoped to the SAME workspace as the
       // entity so a workspace purge reclaims both. The service owns Document +
-      // Storage ONLY — documentId linking, properties.content, and the Typesense
-      // side-effect stay caller concerns here.
+      // Storage ONLY — documentId linking and properties.content stay caller
+      // concerns here; the new document's fact (search) is owed with it.
       const entityBodyService = new EntityBodyService(database, eventRepo);
       let contentDocumentId: string | undefined;
       let inlineContent: string | undefined;
       if (input.content) {
-        const body = await entityBodyService.setBody({
+        const body = await setBodyOwingFact(database, {
           entityId,
           userId: ctx.userId,
           workspaceId: entityWorkspaceId ?? null,
@@ -1627,23 +1611,6 @@ export const createProcs = {
         });
         contentDocumentId = body.documentId;
         inlineContent = body.inlineContent;
-        // Typesense index the new document (caller concern — the service is
-        // side-effect-free). Fire-and-forget; indexing failure never blocks.
-        if (contentDocumentId) {
-          const indexedDocumentId = contentDocumentId;
-          emitSideEffects({
-            subjectType: "document",
-            action: "create",
-            subjectId: indexedDocumentId,
-            userId: ctx.userId,
-            workspaceId: entityWorkspaceId ?? undefined,
-          }).catch((err) =>
-            logger.warn(
-              { err, documentId: indexedDocumentId },
-              "Document Typesense indexing failed (document still persisted)"
-            )
-          );
-        }
       }
       const documentId = contentDocumentId ?? input.documentId ?? undefined;
       const propertiesWithContent: Record<string, unknown> =
@@ -1732,15 +1699,11 @@ export const createProcs = {
                 // the human's name.
                 ...writeProvenance,
                 // A ROLE profile is attached as a facet by the repository's role
-                // adapter, which announces the attach (`notifyFacetAttached`) —
-                // this is what that announcement cannot know on its own.
+                // adapter, which owes the attach's facts: this is what they
+                // cannot know on their own.
                 facetEmitContext: {
                   sessionId: ctx.sessionId ?? null,
-                  origin: ctx.origin,
-                  proposalId:
-                    ("granted" in perm
-                      ? perm.autoApprovedProposalId
-                      : undefined) ?? ctx.governanceProposalId,
+                  origin: factOrigin,
                   entityTitle: input.title ?? null,
                   fallbackWorkspaceId: governanceWorkspaceId,
                 },
@@ -1750,6 +1713,7 @@ export const createProcs = {
             );
             const owed = await oweEvent(tx, {
               ...owedOfReceipt(fact),
+              sessionId: fact.sessionId ?? ctx.sessionId ?? null,
               subjectType: "entity",
               action: "create",
               subjectId: row.id,
@@ -1757,7 +1721,11 @@ export const createProcs = {
               workspaceId: factWorkspaceId,
               routeWorkspaceId: factWorkspaceId ?? governanceWorkspaceId,
               ...(factOrigin ? { origin: factOrigin } : {}),
-              data: { profileSlug, title: input.title },
+              data: {
+                profileSlug,
+                title: input.title,
+                ...(ctx.factSource ? { source: ctx.factSource } : {}),
+              },
               delivery: "full",
             });
             return { row, owed };

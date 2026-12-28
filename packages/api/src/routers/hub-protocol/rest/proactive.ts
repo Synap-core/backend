@@ -206,6 +206,7 @@ export function registerProactiveRoutes(app: HubHono): void {
         domain: "ai_insight",
         postId,
         agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
+        sessionId: (c.get("sessionId") as string | undefined) ?? null,
         content: body.content,
         userId,
         workspaceId,
