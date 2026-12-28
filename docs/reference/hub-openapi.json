@@ -2949,6 +2949,7 @@
           },
           "relationType": { "type": "string", "minLength": 1, "maxLength": 64 },
           "aiStructure": { "type": "boolean", "default": false },
+          "engine": { "type": "string", "enum": ["draw", "units"] },
           "items": {
             "type": "array",
             "items": {
@@ -16456,6 +16457,7 @@
                     "maxLength": 64
                   },
                   "aiStructure": { "type": "boolean", "default": false },
+                  "engine": { "type": "string", "enum": ["draw", "units"] },
                   "sessionId": { "type": "string", "format": "uuid" },
                   "projectId": { "type": ["string", "null"], "format": "uuid" },
                   "forceSession": { "type": "boolean" },

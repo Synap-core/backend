@@ -31,6 +31,8 @@ export type QualityFoldedRecord = {
   reason: string;
   /** The record its section gave instead, when there is one. */
   keptTitle?: string;
+  /** Units engine: the unit left out, by its place in its note. */
+  unit?: number;
 };
 
 export type ImportQualityReport = {
@@ -104,6 +106,18 @@ export type ImportQualityReport = {
     drawnMade?: number;
     drawnMerged?: number;
     drawnFolded?: number;
+    /**
+     * Units engine (plan 4ad38d8f): the notes' units, each made into a
+     * record, merged into one (of the run or of the pod), or skipped with its
+     * reason (`foldedRecords`). The same numbers as `drawn*`, under the
+     * engine's own words: units = made + merged + skipped.
+     */
+    units?: number;
+    unitsMade?: number;
+    unitsMerged?: number;
+    unitsSkipped?: number;
+    /** Units engine: records whose kind the evidence table changed from the label's. */
+    kindDisagreements?: number;
   };
   hierarchy: {
     containerCount: number;
@@ -389,7 +403,10 @@ function foldReason(f: {
   reason: string;
   keptTitle?: string;
   keptPastCap?: boolean;
+  skipReason?: string;
 }): string {
+  if (f.reason === "skipped")
+    return `left out: ${f.skipReason ?? "no reason given"}`;
   if (f.reason !== "section-limit")
     return FOLD_REASON_LABELS[f.reason] ?? f.reason;
   if (!f.keptTitle) return "its section is too short to give a record";
@@ -787,6 +804,8 @@ export function buildImportQualityReport(
           reason: string;
           keptTitle?: string;
           keptPastCap?: boolean;
+          skipReason?: string;
+          unit?: number;
         } =>
           typeof f === "object" &&
           f !== null &&
@@ -801,8 +820,24 @@ export function buildImportQualityReport(
     reason: foldReason(f),
     // Named as kept only when it is made.
     ...(f.keptTitle && !f.keptPastCap ? { keptTitle: f.keptTitle } : {}),
+    ...(typeof f.unit === "number" ? { unit: f.unit } : {}),
   }));
-  if (foldedRecords.length > 0) {
+  // The units engine (plan 4ad38d8f) folds nothing: it leaves units out, each
+  // with the model's reason (founder decision 4), said in its own words.
+  const unitsEngine =
+    typeof stats.units === "object" && stats.units !== null
+      ? (stats.units as Record<string, unknown>)
+      : undefined;
+  if (unitsEngine && foldedRecords.length > 0) {
+    findings.push({
+      id: "units-left-out",
+      severity: "info",
+      message: `${foldedRecords.length} unit(s) of the notes were left out, each with its reason: ${listed(
+        foldedRecords.map((f) => `"${f.title}" (${f.file}: ${f.reason})`)
+      )}.${foldedRecords.length > LISTED_MAX ? " This report's folded records list every one of them." : ""}`,
+      metric: foldedRecords.length,
+    });
+  } else if (foldedRecords.length > 0) {
     findings.push({
       id: "folded-records",
       severity: "info",
@@ -836,6 +871,46 @@ export function buildImportQualityReport(
       severity: "warn",
       message: `The records drawn out of notes do not add up: ${account.drawn} drawn, ${account.made} made, ${account.merged} merged into another record of the run, ${account.folded} folded into their note. ${Math.abs(account.drawn - accounted)} record(s) ${accounted < account.drawn ? "were neither made nor listed" : "were counted twice"}.`,
       metric: Math.abs(account.drawn - accounted),
+    });
+  }
+
+  // The units engine was asked for and did not read the notes: said.
+  if (typeof stats.engineFallback === "string" && stats.engineFallback) {
+    findings.push({
+      id: "engine-fallback",
+      severity: "warn",
+      message: `The units engine was asked for, but ${stats.engineFallback}.`,
+    });
+  }
+  const notLabelled = num(unitsEngine?.notLabelled);
+  if (notLabelled && notLabelled > 0) {
+    findings.push({
+      id: "units-not-labelled",
+      severity: "warn",
+      message: `${notLabelled} note(s) were not read by the units engine: ${
+        typeof stats.unitsStopped === "string" && stats.unitsStopped
+          ? stats.unitsStopped
+          : "the pinned model went away"
+      }. They are imported as their own notes only; no other model or engine read them.`,
+      metric: notLabelled,
+    });
+  }
+  const invalidKinds = num(unitsEngine?.invalidKinds);
+  if (invalidKinds && invalidKinds > 0) {
+    findings.push({
+      id: "units-invalid-kinds",
+      severity: "info",
+      message: `${invalidKinds} unit(s) were labelled with a kind the AI was not offered: they were made as notes.`,
+      metric: invalidKinds,
+    });
+  }
+  const kindDisagreements = num(unitsEngine?.kindDisagreements);
+  if (kindDisagreements && kindDisagreements > 0) {
+    findings.push({
+      id: "kind-disagreements",
+      severity: "info",
+      message: `${kindDisagreements} record(s) were given another kind than the AI's label: the note's own words are evidence of the kind they were made as.`,
+      metric: kindDisagreements,
     });
   }
 
@@ -1004,6 +1079,15 @@ export function buildImportQualityReport(
             drawnFolded: account.folded,
           }
         : {}),
+      ...(account && unitsEngine
+        ? {
+            units: account.drawn,
+            unitsMade: account.made,
+            unitsMerged: account.merged,
+            unitsSkipped: account.folded,
+          }
+        : {}),
+      ...(kindDisagreements !== undefined ? { kindDisagreements } : {}),
     },
     hierarchy: {
       containerCount: containers,
