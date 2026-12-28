@@ -237,9 +237,18 @@ export function PersonAvatar({
   );
 }
 
-/** "Antoine Servant" → "AS"; one word → its first two letters. */
+/**
+ * "Antoine Servant" → "AS"; one word → its first two letters. Bracketed parts
+ * and signs are passed over ("Claude (Web)" → "CL"), unless nothing is left.
+ */
 export function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
+  const split = (text: string) => text.split(/\s+/).filter(Boolean);
+  const plain = split(
+    name
+      .replace(/\([^)]*\)|\[[^\]]*\]|\{[^}]*\}/g, " ")
+      .replace(/[^\p{L}\p{M}\p{N}\s]/gu, "")
+  );
+  const words = plain.length > 0 ? plain : split(name);
   if (words.length === 0) return "?";
   if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
   return `${words[0]![0]}${words[words.length - 1]![0]}`.toUpperCase();
