@@ -122,7 +122,9 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
 vi.mock("@synap/jobs", () => ({
   broadcastNotification: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({
+  recordLogOnly: async () => ({ id: "event-1", at: new Date() }),
+}));
 vi.mock("../notifications/NotificationService.js", () => ({
   NotificationService: { fromProposal: vi.fn().mockResolvedValue(undefined) },
 }));

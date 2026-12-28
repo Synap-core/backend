@@ -21,7 +21,6 @@ const {
   resolveDecisionMock,
   insertPendingProposalMock,
   broadcastMock,
-  emitSideEffectsMock,
 } = vi.hoisted(() => ({
   verifyPermissionMock: vi.fn(async () => ({ allowed: true })),
   // Verdict keyed by the principal the ladder is resolved against.
@@ -80,7 +79,6 @@ const {
     deduped: false,
   })),
   broadcastMock: vi.fn(async () => undefined),
-  emitSideEffectsMock: vi.fn(),
 }));
 
 /**
@@ -121,7 +119,7 @@ vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: resolveDecisionMock,
 }));
 
-vi.mock("@synap/events", () => ({ emitSideEffects: emitSideEffectsMock }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../realtime-broadcast.js", () => ({
   broadcastNotification: broadcastMock,
 }));
@@ -155,7 +153,6 @@ beforeEach(() => {
     deduped: false,
   });
   broadcastMock.mockClear();
-  emitSideEffectsMock.mockClear();
 });
 
 describe("confused-deputy guard", () => {

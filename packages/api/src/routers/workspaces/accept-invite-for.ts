@@ -53,7 +53,6 @@ import {
   ensureTeamPersonForMember,
   recordInviteAcceptance,
   listPodInviteSpaces,
-  ProjectMemberRepository,
   projectMembers,
   projects,
   inArray,
@@ -68,6 +67,7 @@ import {
 import { TRPCError } from "@trpc/server";
 import { isOwnershipInvite } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
+import { addProjectMemberOwing } from "../../services/project-member-fact.js";
 import { notifyPodOwnershipHandedOver } from "../../notifications/pod-ownership-notice.js";
 import {
   backfillManagedPodSynapAiReach,
@@ -318,19 +318,13 @@ async function seatProjectGuest(
       resource,
     };
   }
-  const dbConn = await getDb();
-  const member = await new ProjectMemberRepository(dbConn, eventRepository).add(
-    { projectId, userId, role: "guest", invitedBy: invite.invitedBy },
-    userId
-  );
-  await auditLog({
-    subjectType: "projectMember",
-    action: "create",
-    phase: "completed",
-    subjectId: member.id,
-    userId,
-    workspaceId: project.workspaceId ?? undefined,
-    data: {
+  // The seat and its `projectMember.create` fact commit together; the log row
+  // is the fact's one events row.
+  await addProjectMemberOwing({
+    member: { projectId, userId, role: "guest", invitedBy: invite.invitedBy },
+    actingUserId: userId,
+    workspaceId: project.workspaceId ?? null,
+    auditData: {
       projectId,
       role: "guest",
       inviteId: invite.id,

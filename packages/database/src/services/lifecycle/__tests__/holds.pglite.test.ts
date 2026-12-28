@@ -31,6 +31,8 @@ import { HoldRefusedError, listHolds } from "../holds.js";
 import { TrackRepository } from "../../../repositories/track-repository.js";
 import { buildStoredConstraints } from "../../../utils/property-enum.js";
 import * as schema from "../../../schema/index.js";
+import { registerWaitFactDoor } from "../../waits/waits-service.js";
+import { historyWaitFactDoor } from "../../../testing/fact-doors.js";
 
 let h: Awaited<ReturnType<typeof makeLifecyclePglite>>;
 let db: any;
@@ -51,6 +53,7 @@ const outboxCount = async (subjectId: string) =>
   ).rows[0]!.n;
 
 beforeAll(async () => {
+  registerWaitFactDoor(historyWaitFactDoor);
   h = await makeLifecyclePglite();
   db = h.db;
   for (const t of [

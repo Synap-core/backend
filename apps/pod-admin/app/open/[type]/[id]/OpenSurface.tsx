@@ -7,8 +7,8 @@
  * (`app/_lib/object`), one file each under `../../_views/`. Every other known
  * kind is a BOUNCE: a card that names the object (from
  * `diagnose.resolveOpen`, the same user-floored resolver the desktop uses)
- * and hands it to the app, except a space this reader sees, whose map is
- * drawn here (`MapView`, decision 2fc8b713). A project is hosted: its page
+ * and hands it to the app, except a space this reader sees, whose Home and
+ * map are drawn here (`MapView`, decision 0aff1d8a). A project is hosted: its page
  * opens on its Home (`ProjectView`, lane G2). This file keeps
  * only the parse outcome, the identity frame and the routing.
  */

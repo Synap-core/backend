@@ -79,6 +79,7 @@ vi.mock("@synap/database", () => {
     // doors at load.
     registerMessageFactDoor: () => undefined,
     registerWaitFactDoor: () => undefined,
+    registerNextItemFactDoor: () => undefined,
     registerProposalFactDoor: () => undefined,
   };
 });
@@ -140,6 +141,12 @@ vi.mock("../../../services/skills/search.js", () => ({
     total: 0,
     matches: new Map(),
   }),
+}));
+
+// Same reason: the agent-type warning reads the user table through the real
+// schema. The warning is pinned in `services/knowhow/` tests, not here.
+vi.mock("../../../services/knowhow/agent-type-names.js", () => ({
+  agentTypesWarning: async () => null,
 }));
 
 // Same reason: the reserved-slug lookup reads the real schema. Refusal is

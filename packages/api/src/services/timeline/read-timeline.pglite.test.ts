@@ -124,7 +124,7 @@ async function devFact(
   );
 }
 
-/** A slot history row as the ask doors write it (`logEvent`, on the session). */
+/** A slot history row as the ask doors write it (on the session). */
 async function slotRow(
   sessionId: string,
   user: string,

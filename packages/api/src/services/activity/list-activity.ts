@@ -118,6 +118,7 @@ import {
 } from "@synap-core/types/proposals";
 import { normalizeObjectKind } from "@synap-core/types/vocabulary";
 import { scopedDb, type AccessContext } from "../../access/index.js";
+import { grantReadPredicate } from "../../access/grant-read.js";
 import type { Lens } from "../../access/context.js";
 import { playbookRunTexts } from "../runs/playbook-run-texts.js";
 import { listedError } from "../runs/run-content.js";
@@ -373,7 +374,7 @@ const proposalInTrack = (trackId: string) =>
  * pod-wide — a feed of everyone's acts must not read personal rows.
  */
 function proposalFloor(viewer: string, lens: Lens): SQL {
-  const floor = or(
+  const owned = or(
     and(
       isNotNull(proposals.workspaceId),
       userVisibleWhere(proposals.workspaceId, viewer)
@@ -381,6 +382,11 @@ function proposalFloor(viewer: string, lens: Lens): SQL {
     authoredByUser(viewer),
     eq(proposals.subjectUserId, viewer)
   )!;
+  // The calling key's grant (`proposal` subject), narrow-only: a key bounded
+  // to a space reads that space's acts, never the person's others. No grant
+  // (a person, a full-access key) = the floor unchanged.
+  const granted = grantReadPredicate(proposals);
+  const floor = granted ? and(owned, granted)! : owned;
   if (lens === undefined) return floor;
   if (lens === null) return and(floor, isNull(proposals.workspaceId))!;
   const ids = Array.isArray(lens) ? lens : [lens];

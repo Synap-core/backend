@@ -602,6 +602,8 @@ export async function runFrameReadOp(
      * person's whole floor.
      */
     inSpaces?: readonly string[];
+    /** The reader is the command bar: `palette.search` names every space. */
+    commandBar?: boolean;
   }
 ): Promise<unknown> {
   if (projectFilter) {
@@ -1206,7 +1208,13 @@ export async function runFrameReadOp(
       return paletteSearchAnswer(
         await runPaletteSearch(
           viewerCtx,
-          workspaceId ? { kind: "space", workspaceId } : { kind: "pod" },
+          workspaceId
+            ? {
+                kind: "space",
+                workspaceId,
+                everySpace: surface?.commandBar === true,
+              }
+            : { kind: "pod" },
           p
         )
       );

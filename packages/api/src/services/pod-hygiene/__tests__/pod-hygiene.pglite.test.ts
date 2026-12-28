@@ -120,10 +120,6 @@ vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: vi.fn(async () => null),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-}));
 vi.mock(
   "../../../notifications/mark-proposal-notifications-actioned.js",
   () => ({ markProposalNotificationsActioned: vi.fn() })

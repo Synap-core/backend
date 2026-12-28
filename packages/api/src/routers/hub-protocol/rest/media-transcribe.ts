@@ -134,11 +134,15 @@ export function registerMediaTranscribeRoutes(app: HubHono): void {
     tags: ["Media"],
     summary: "Transcribe one recording (dictation)",
     description:
-      "multipart/form-data: `file` (audio/*, at most 25 MB), `language?` (ISO-639-1). Stores nothing. " +
+      "multipart/form-data: `file` (audio/*, at most 25 MB), `language?` (ISO-639-1), `lane?` (`instant`, the default, for words a person waits on; `pack` for one piece of a long recording: it may wait up to five minutes in the pod's engine line and is decoded more carefully). Stores nothing. " +
       "Requires hub-protocol.read and chat.stream; takes one unit of the person's AI limit.",
     responses: {
       200: { description: "Transcript", schema: TranscriptSchema },
-      400: { description: "No `file` part", schema: ErrorSchema },
+      400: {
+        description:
+          "No `file` part, or a `lane` that is not `instant` or `pack`",
+        schema: ErrorSchema,
+      },
       413: { description: "Audio too large", schema: ErrorSchema },
       415: { description: "Not audio", schema: ErrorSchema },
       429: {

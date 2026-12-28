@@ -46,7 +46,6 @@ import {
 } from "../../../services/proposals/stamp-materialized.js";
 import {
   applyEntityMerge,
-  emitEntityMergeEffects,
   type AppliedEntityMerge,
   type EntityMergeStamp,
 } from "../../../services/entities/entity-merge.js";
@@ -1239,6 +1238,7 @@ export function registerEntityExecutors(): void {
           loserId: raw.loserId,
           ownerUserId,
           deciderId: userId,
+          factWorkspaceId: proposal.workspaceId ?? null,
         });
       } catch (err) {
         // A role that may never delete is said in its own words.
@@ -1298,15 +1298,6 @@ export function registerEntityExecutors(): void {
           data: nextData as unknown as Record<string, unknown>,
         },
         where: eq(proposals.id, input.proposalId),
-      });
-
-      // Search/embeddings/realtime — mergeEntities is data-plane only.
-      emitEntityMergeEffects({
-        winnerId: applied.winnerId,
-        loserId: applied.loserId,
-        profileSlug: applied.profileSlug,
-        ownerUserId,
-        workspaceId: proposal.workspaceId ?? null,
       });
 
       // Report to IS telemetry (fire-and-forget — never blocks)
@@ -1539,8 +1530,8 @@ export function registerEntityExecutors(): void {
   // `belongs_to_project` AI-CORRECTION feedback signal (`emitAiCorrection` —
   // how the project-placement recommender learns it was wrong), the
   // relation→property REVERSE SYNC (`syncRelationToPropertyOnDelete`, which
-  // clears the mirrored entity_id property), and `recordDomainMutation`
-  // (audit + reactor bus). Writing the row delete here would have silently
+  // clears the mirrored entity_id property), and the owed
+  // `relation.delete` fact (audit row + reactors). Writing the row delete here would have silently
   // dropped three of them. So this replays through `relationsRouter.delete`.
   //
   // IDENTITY: acts as the relation's OWNER. `RelationRepository.delete` gates
@@ -1642,7 +1633,7 @@ export function registerEntityExecutors(): void {
   // SECOND EFFECT: the direct path is `assertWorkspaceWrite` →
   // `relationRepo.update` (row + the `relation.update` event through the SHARED
   // `eventRepository` singleton, whose hooks drive realtime/materialization) →
-  // `recordDomainMutation` (audit + reactor bus). A direct `db.update(relations)`
+  // the owed `relation.update` fact (audit row + reactors). A direct `db.update(relations)`
   // here would drop the event hooks and the reactor — the same trap
   // `relation/delete` above documents.
   //

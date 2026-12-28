@@ -100,7 +100,8 @@ vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
+  // The create owes its fact; it is not under test here (no outbox table).
+  ...(await import("../../__tests__/owed-facts.js")).stubOwedFacts(),
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";

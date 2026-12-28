@@ -671,6 +671,7 @@ async function previewOutputStep(
   const gateOpts = {
     ownerId: env.ownerId,
     actorAgentUserId: env.runContext.actorAgentUserId,
+    asksFirstWrites: env.runContext.asksFirstWrites,
     workspaceId: env.workspaceId,
     producerAgentUserId: env.producerAgentUserId,
   };

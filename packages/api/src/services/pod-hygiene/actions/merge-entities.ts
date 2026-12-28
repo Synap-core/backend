@@ -21,7 +21,6 @@ import type { CleanupItemFact } from "@synap-core/types/pod-hygiene";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import {
   applyEntityMerge,
-  emitEntityMergeEffects,
   revertEntityMerge,
   type AppliedEntityMerge,
 } from "../../entities/entity-merge.js";
@@ -232,13 +231,6 @@ registerCleanupAction<"merge_entities">({
       loserId: item.subject.id,
       ownerUserId: ctx.ownerUserId,
       deciderId: ctx.approverUserId,
-    });
-    emitEntityMergeEffects({
-      winnerId: applied.winnerId,
-      loserId: applied.loserId,
-      profileSlug: applied.profileSlug,
-      ownerUserId: ctx.ownerUserId,
-      workspaceId: applied.workspaceId,
     });
     return { materialized: applied };
   },

@@ -8,14 +8,19 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { databaseMock } from "@synap/database/testing";
 
-const h = vi.hoisted(() => ({
-  rows: new Map<string, any>(),
-  settled: [] as any[],
-  fanned: [] as any[],
-  /** Reactor ids that fail on their next call (then succeed). */
-  failOnce: new Set<string>(),
-  queueDown: false,
-}));
+const h = vi.hoisted(() => {
+  // The real module is spread under the mock: it reads its config on load.
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  return {
+    rows: new Map<string, any>(),
+    settled: [] as any[],
+    fanned: [] as any[],
+    /** Reactor ids that fail on their next call (then succeed). */
+    failOnce: new Set<string>(),
+    queueDown: false,
+    prunes: 0,
+  };
+});
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
     db: {},
@@ -27,7 +32,10 @@ vi.mock("@synap/database", (importOriginal) =>
       if (row) row.delivered = r.delivered;
     },
     listDueInboundDeliveries: async () => [...h.rows.keys()],
-    pruneInboundDeliveries: async () => 0,
+    pruneInboundDeliveries: async () => {
+      h.prunes++;
+      return 0;
+    },
   })
 );
 vi.mock("@synap-core/core", async (importOriginal) => ({
@@ -56,7 +64,6 @@ import {
   dispatchInboundDelivery,
   dispatchDueInboundDeliveries,
   INBOUND_NO_WORKSPACE,
-  N8N_INBOX_SOURCE,
   CODE_HOST_EVENTS_SOURCE,
   inboundSourceHandlerMissing,
   registerInboundSourceHandler,
@@ -179,55 +186,20 @@ describe("dispatchInboundDelivery", () => {
     expect(r).toEqual({ due: 2, delivered: 2, pruned: 0 });
   });
 
-  it("an n8n inbox row fans out inbox_item.received FROM the row (0500)", async () => {
-    h.rows.set(
-      "row-n",
-      row({
-        id: "row-n",
-        subscriptionId: null,
-        source: N8N_INBOX_SOURCE,
-        deliveryId: "gmail:me@x:msg-1",
-        event: "inbox_item",
-        payload: {
-          provider: "gmail",
-          account: "me@x",
-          externalId: "msg-1",
-          type: "email",
-          title: "Invoice",
-          timestamp: "2026-12-09T10:00:00.000Z",
-          data: { from: "a@b" },
-        },
-      })
-    );
-    expect(await dispatchInboundDelivery("row-n")).toBe(true);
-    const trigger = h.fanned.find(
-      (f) => f.reactor === "automation-trigger-match"
-    );
-    expect(trigger?.payload).toMatchObject({
-      subjectType: "inbox_item",
-      action: "received",
-      subjectId: "row-n",
-      userId: "owner-1",
-      workspaceId: "ws-1",
-      data: {
-        provider: "gmail",
-        externalId: "msg-1",
-        title: "Invoice",
-        rawData: { from: "a@b" },
-        inboundDeliveryId: "row-n",
-      },
-    });
-    expect(h.settled[0]).toMatchObject({ complete: true });
-  });
-
-  it("an n8n inbox row the queue did not take stays owed", async () => {
-    h.queueDown = true;
-    h.rows.set(
-      "row-n",
-      row({ id: "row-n", subscriptionId: null, source: N8N_INBOX_SOURCE })
-    );
-    expect(await dispatchInboundDelivery("row-n")).toBe(false);
-    expect(h.settled[0]).toMatchObject({ complete: false });
+  // The revert that turns it red: prune at every sweep again.
+  it("the sweeper prunes once an hour, not every minute", async () => {
+    const start = Date.now() + 10 * 3_600_000;
+    const at = vi.spyOn(Date, "now");
+    try {
+      h.prunes = 0;
+      for (const minute of [0, 1, 59, 60, 61]) {
+        at.mockReturnValue(start + minute * 60_000);
+        await dispatchDueInboundDeliveries();
+      }
+      expect(h.prunes).toBe(2);
+    } finally {
+      at.mockRestore();
+    }
   });
 
   describe("a door with its own act (github-app)", () => {
@@ -277,17 +249,34 @@ describe("dispatchInboundDelivery", () => {
       ]);
     });
 
-    it("a source with no handler in this process stays owed", async () => {
-      h.rows.set(
-        "row-x",
-        row({ id: "row-x", subscriptionId: null, source: "unregistered-door" })
-      );
-      expect(await dispatchInboundDelivery("row-x")).toBe(false);
+    // Revert `inboundFailureText` to `err.message` and the body is on the row.
+    it("a failed query leaves its database code on the row, never its parameters", async () => {
+      registerInboundSourceHandler(CODE_HOST_EVENTS_SOURCE, async () => {
+        throw new Error(
+          'Failed query: insert into "messages" values ($1)\nparams: a private message',
+          { cause: { code: "23505" } }
+        );
+      });
+      h.rows.set("row-c", codeHostRow());
+      expect(await dispatchInboundDelivery("row-c")).toBe(false);
       expect(h.settled[0]).toMatchObject({
         complete: false,
-        error: inboundSourceHandlerMissing("unregistered-door"),
+        error: "database query failed (23505)",
       });
-      expect(h.fanned).toEqual([]);
     });
+
+    // "n8n": a pod may still hold rows of the removed inbox door.
+    it.each(["unregistered-door", "n8n"])(
+      "a row of a door with no handler (%s) stays owed with the reason",
+      async (source) => {
+        h.rows.set("row-x", row({ id: "row-x", subscriptionId: null, source }));
+        expect(await dispatchInboundDelivery("row-x")).toBe(false);
+        expect(h.settled[0]).toMatchObject({
+          complete: false,
+          error: inboundSourceHandlerMissing(source),
+        });
+        expect(h.fanned).toEqual([]);
+      }
+    );
   });
 });

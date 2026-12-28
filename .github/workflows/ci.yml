@@ -1451,9 +1451,11 @@ jobs:
   # COMPANION: a change the dependent must follow (a new union member its
   # exhaustive floor must list) names the dependent's branch in the PR body,
   # `Companion: app-bases@<branch>` (or `<repo>#<n>`, browser, relay): this job
-  # typechecks that repo at the companion instead of main. The backend PR lands
-  # first, the companion right after (it cannot land first: it references what
-  # this PR adds). `Depends-On:` is the other order (it must land first).
+  # typechecks that repo at the companion instead of main. An app-bases
+  # companion lands FIRST (founder, 2026-12-27): the merge bot enqueues this PR
+  # only once it is on app-bases main, so write it to build with and without
+  # what this PR adds. A browser or relay companion lands right after this PR.
+  # `Depends-On:` names a change this one needs to be right.
   # NEVER SKIPPED: a PR that changes no linked path, a merge-queue entry (the
   # PR's own run of this check had to be green to enter the queue, and an entry
   # has no PR body to name a companion) and a push (the devbox baseline
@@ -1625,7 +1627,8 @@ jobs:
         if: ${{ env.RUN_WORK == 'true' }}
         working-directory: ..
         run: |
-          pnpm --filter "@synap-core/web^..." --filter "./browser^..." --filter "./relay-app^..." \
+          pnpm --filter "@synap-core/web^..." --filter "@synap-core/react^..." \
+            --filter "./browser^..." --filter "./relay-app^..." \
             --filter '!./synap-backend/**' --filter '!./browser' --filter '!./relay-app' \
             --no-bail --workspace-concurrency=2 run --if-present build \
             || echo "::warning::an app package did not build; its importers' errors read at head and at base"

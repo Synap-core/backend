@@ -24,12 +24,15 @@
  */
 
 import { z } from "zod";
-import { db, eq, and, or, isNull, desc } from "@synap/database";
+import { db, eq, and, or, isNull, desc, drizzleSql } from "@synap/database";
 import { sourceSubscriptions, sourceConfigs } from "@synap/database/schema";
 import { router, protectedProcedure } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
-import { followSource } from "../services/sources/follow-source.js";
+import {
+  callerParams,
+  followSource,
+} from "../services/sources/follow-source.js";
 
 const logger = createLogger({ module: "source-subs-router" });
 
@@ -52,6 +55,16 @@ const updateInputSchema = z.object({
     cursor: z.string().optional(),
   }),
 });
+
+/**
+ * Switching a source on starts it afresh: no failure counted, no reason shown.
+ * The items it handled stay handled.
+ */
+const RESUMED = {
+  status: "active",
+  errorMessage: null,
+  params: drizzleSql`(${sourceSubscriptions.params} - 'fetchFailures') - 'givenUpItems'`,
+} as const;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -189,7 +202,8 @@ export const sourceSubscriptionsRouter = router({
     }),
 
   /**
-   * Update a subscription: patch params, status, or cursor.
+   * Update a subscription: patch params, status, or cursor. The params given
+   * are merged over the stored ones: a key left out keeps its value.
    */
   update: protectedProcedure
     .input(updateInputSchema)
@@ -208,12 +222,18 @@ export const sourceSubscriptionsRouter = router({
         });
       }
 
+      const { params, status, cursor } = input.patch;
+      const resumed = status === "active" && existing.status !== "active";
+      const base = resumed ? RESUMED.params : sourceSubscriptions.params;
       const [row] = await db
         .update(sourceSubscriptions)
         .set({
-          params: input.patch.params ?? existing.params,
-          status: input.patch.status ?? existing.status,
-          cursor: input.patch.cursor ?? existing.cursor,
+          ...(status && { status }),
+          ...(resumed && RESUMED),
+          ...(params && {
+            params: drizzleSql`${base} || ${JSON.stringify(callerParams(params))}::jsonb`,
+          }),
+          ...(cursor !== undefined && { cursor }),
           updatedAt: new Date(),
         })
         .where(eq(sourceSubscriptions.id, input.id))
@@ -310,11 +330,7 @@ export const sourceSubscriptionsRouter = router({
 
       const [row] = await db
         .update(sourceSubscriptions)
-        .set({
-          status: "active",
-          errorMessage: null,
-          updatedAt: new Date(),
-        })
+        .set({ ...RESUMED, updatedAt: new Date() })
         .where(eq(sourceSubscriptions.id, input.id))
         .returning();
 

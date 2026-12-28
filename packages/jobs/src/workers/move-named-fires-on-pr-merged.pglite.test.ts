@@ -62,7 +62,7 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...actual,
     getBoss: () => ({ send: async () => "job" }),
     dispatchLifecycleTransition: async () => undefined,
-    emitSideEffects: async () => undefined,
+    dispatchOwed: async () => 0,
   };
 });
 vi.mock("../utils/automation-fire.js", async (importOriginal) => {
@@ -149,6 +149,10 @@ beforeAll(async () => {
     tables.map((t) => [getTableConfig(t).name, t])
   ).values())
     await h.client!.exec(pgliteTableDdl(t));
+  // The producer key's index (0502): what makes a second owe of it a no-op.
+  await h.client!.exec(
+    `create unique index event_outbox_dedupe on event_outbox (dedupe_key) where dedupe_key is not null`
+  );
   await h.client!.query(
     `insert into users (id, email, user_type, created_by_user_id) values
        ($1, 'founder@example.test', 'human', null),

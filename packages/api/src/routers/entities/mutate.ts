@@ -84,7 +84,7 @@ import {
   replacesDoNotContactEvidence,
   touchesOptOut,
 } from "../../services/channels/do-not-contact-fields.js";
-import { resolveFanOutOrigin } from "../../utils/domain-mutation.js";
+import { resolveFanOutOrigin } from "../../utils/fan-out-origin.js";
 import {
   commitEntityWrite,
   entityFactReceipt,
@@ -780,6 +780,11 @@ export const mutateProcs = {
         source: input.source,
         issuer,
         forcePropose,
+        // Words only: a home space filed by an AI changes where the record
+        // shows, not what it is. A kind change keeps the generic reason.
+        ...(aiHomesRecord && !changesProfileType && !appOrAgentChangesOptOut
+          ? { forcedForMemberReason: "HOME_SPACE_CHANGE" }
+          : {}),
         reasoning: input.reasoning,
         correlationId,
         requestedEventId: requestedEvent?.id,
@@ -1023,6 +1028,7 @@ export const mutateProcs = {
 
         const owed = await oweEvent(tx, {
           ...owedOfReceipt(fact),
+          sessionId: fact.sessionId ?? ctx.sessionId ?? null,
           subjectType: "entity",
           action: "update",
           subjectId: input.id,

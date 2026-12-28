@@ -80,7 +80,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
   // Owed for real (`event_outbox`); the after-commit delivery is not run.
   dispatchOwed: async () => 0,

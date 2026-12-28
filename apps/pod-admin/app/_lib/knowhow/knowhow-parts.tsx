@@ -160,19 +160,22 @@ export function RoomBar({ used }: { used: number }) {
 
 /**
  * What the overview could not read, in one quiet line: an agent it failed to
- * read, or more agents than it walked. Absent when all was read.
+ * read, or more agents than it walked, said with both numbers (the overview's
+ * `capped`: its `agents` are the first of `agentsTotal`). Absent when all was
+ * read.
  */
 export function ReachGapLine({
   unread = 0,
-  capped = false,
+  capped = null,
 }: {
   unread?: number;
-  capped?: boolean;
+  /** The overview walked `read` of the roster's `total` agents. */
+  capped?: { read: number; total: number } | null;
 }) {
   const t = useT(KNOWHOW_CATALOGS);
   const words = [
     unread > 0 ? t("reaches.unread", { n: unread }) : null,
-    capped ? t("reaches.capped") : null,
+    capped ? t("reaches.cappedOf", capped) : null,
   ].filter(Boolean);
   if (words.length === 0) return null;
   return (

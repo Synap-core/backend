@@ -116,6 +116,12 @@ export interface SyncKindContext {
   owner: string;
   /** Effective workspace lens of the connection's tool row (null = pod-wide). */
   workspaceId: string | null;
+  /**
+   * The space the tool row itself is used in (null = pod-wide), kept when a
+   * kind's own landing replaces `workspaceId`: another kind landed by the same
+   * run (a parent's members) starts its own search from it.
+   */
+  toolWorkspaceId?: string | null;
   /** The `secrets` connection row id. */
   connectionId: string;
   /**

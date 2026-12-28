@@ -73,7 +73,7 @@ const RAW_READ_BASELINE: Record<string, number> = {
   "api/src/routers/system.ts": 2,
   "api/src/routers/typesense.ts": 1,
   "api/src/routers/views.ts": 1,
-  "api/src/routers/workspaces.ts": 4,
+  "api/src/routers/workspaces.ts": 3,
   "api/src/routers/workspaces/accept-invite-for.ts": 1,
   "api/src/routers/workspaces/invites.ts": 9,
   "api/src/scripts/create-admin-user.ts": 2,

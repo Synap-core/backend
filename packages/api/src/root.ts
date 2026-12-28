@@ -18,7 +18,6 @@ import { healthRouter } from "./routers/health.js";
 import { webhooksRouter } from "./routers/webhooks.js";
 import { documentsRouter } from "./routers/documents.js";
 import { capturesRouter } from "./routers/captures.js";
-import { contentRouter } from "./routers/content.js";
 import { filesRouter } from "./routers/files.js";
 import { inboxRouter } from "./routers/inbox.js";
 import { intelligenceRegistryRouter } from "./routers/intelligence-registry.js";
@@ -154,7 +153,6 @@ export const coreRouter = router({
   integrations: webhooksRouter,
   documents: documentsRouter,
   captures: capturesRouter,
-  content: contentRouter,
   storage: filesRouter,
   notifications: inboxRouter,
   intelligenceRegistry: intelligenceRegistryRouter,

@@ -54,6 +54,7 @@ import {
   AUTOMATION_OWNER_LEFT_SPACE,
   setAutomationStatus,
   resolveAutomationPrincipal,
+  automationAsksFirst,
   runInsideAutomationRun,
 } from "@synap/database";
 import type {
@@ -426,6 +427,9 @@ async function executeAutomationFlow(params: {
     ...payloadAutomationContext,
     actorAgentUserId: principal.governedAgentUserId,
     authorAgentUserId: principal.authorAgentUserId,
+    asksFirstWrites:
+      automationAsksFirst(automation.metadata) ||
+      payloadAutomationContext.asksFirstWrites === true,
   };
   const producerAgentUserId = principal.producerAgentUserId;
   // The connection this automation runs its capability steps against, when its
@@ -591,6 +595,7 @@ async function executeAutomationFlow(params: {
           sessionId,
           agentUserId: principal.governedAgentUserId,
           authorAgentUserId: principal.authorAgentUserId,
+          ...(automationContext.asksFirstWrites ? { asksFirst: true } : {}),
         }
       : null;
   let automationRun = automationRunOf(runSessionId);

@@ -25,6 +25,8 @@ export const GOVERNANCE_POLICY_SENTENCES = {
   CAPABILITY_PROPOSE: "Running this tool needs your OK first.",
   SCOPE_IDENTITY_CHANGE:
     "This changes what the record is or where it shows, so it waits for you.",
+  HOME_SPACE_CHANGE:
+    "This files the record in a space, so that space's members see it, and you approve it.",
   PROJECT_FILING:
     "Filing these into a project shows them to its members, so you approve it.",
   CRITERIA_CHANGE:
@@ -101,6 +103,7 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
   USER_OBSERVATION_INFERENCE: "A guess about you",
   CAPABILITY_PROPOSE: "Runs a tool",
   SCOPE_IDENTITY_CHANGE: "Changes its kind",
+  HOME_SPACE_CHANGE: "Changes where it shows",
   PROJECT_FILING: "Shares with a project",
   CRITERIA_CHANGE: "Changes its own criteria",
   POSSIBLE_DUPLICATE: "Possible duplicate",

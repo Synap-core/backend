@@ -533,6 +533,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     try {
       answer = await batchReject.mutateAsync({
         proposalIds,
+        // As batch approve: a request revised since the list read it is kept.
+        expectedRevisions: expectedRevisionsOf(proposalIds, facts),
         ...(reason ? { reason } : {}),
       });
     } catch {

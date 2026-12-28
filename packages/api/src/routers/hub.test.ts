@@ -35,9 +35,6 @@ vi.mock("@synap/database", async () => {
     gte: drizzleOrm.gte,
     lte: drizzleOrm.lte,
     getDb: vi.fn(async () => ({})),
-    getEventRepository: vi.fn(() => ({
-      append: vi.fn(),
-    })),
     db: {
       select: vi.fn(() => ({
         from: vi.fn(() => ({
@@ -90,6 +87,7 @@ vi.mock("./hub-utils.js", () => ({
     expiresAt: new Date(Date.now() + 300000),
   })),
   logHubAccess: vi.fn(),
+  recordInsightAction: vi.fn(async () => "event-1"),
 }));
 
 vi.mock("./hub-transform.js", () => ({

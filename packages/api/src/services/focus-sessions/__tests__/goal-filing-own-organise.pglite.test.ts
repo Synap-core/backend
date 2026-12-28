@@ -89,9 +89,6 @@ vi.mock("../block-guidelines.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   guidanceForBlockedSlots: vi.fn(async () => undefined),
 }));
-vi.mock("../../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => null),
-}));
 
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";

@@ -88,6 +88,8 @@ export const en = {
   "reaches.notNow": "Not reaching now",
   "reaches.failed": "Couldn’t read which agents it reaches.",
   "reaches.capped": "More agents than shown here.",
+  "reaches.cappedOf":
+    "Who each skill and rule reaches is counted for {read} of your {total} agents.",
   "reaches.unread":
     "{n, plural, one {# agent couldn’t be read} other {# agents couldn’t be read}}",
   "reaches.always": "Every turn",
@@ -194,9 +196,9 @@ export const en = {
   "personality.steps": "Playbook steps",
   "personality.default": "Default",
   "personality.defaultFor": "Default for {names}",
-  "personality.grid": "Personalities by agent",
-  "personality.grid.cell": "{personality}, {agent}: {state}",
-  "personality.grid.open": "What {name} brings",
+  "personality.noAgent": "No agent yet",
+  "personality.addAgent": "Add an agent to {name}",
+  "personality.removeAgent": "Remove {agent} from {name}",
   "personality.unnamedAgent": "An agent with no name",
   "personality.usageFailed": "Couldn’t read who uses it.",
   // The New forms
@@ -326,6 +328,8 @@ export const fr: Catalog<typeof en> = {
   "reaches.notNow": "Ne l’atteint pas maintenant",
   "reaches.failed": "Impossible de lire quels agents elle atteint.",
   "reaches.capped": "Plus d’agents que ceux affichés ici.",
+  "reaches.cappedOf":
+    "Ce qu’atteint chaque compétence et chaque règle est compté sur {read} de vos {total} agents.",
   "reaches.unread":
     "{n, plural, one {# agent n’a pas pu être lu} other {# agents n’ont pas pu être lus}}",
   "reaches.always": "À chaque tour",
@@ -434,9 +438,9 @@ export const fr: Catalog<typeof en> = {
   "personality.steps": "Étapes de playbook",
   "personality.default": "Par défaut",
   "personality.defaultFor": "Par défaut pour {names}",
-  "personality.grid": "Personnalités par agent",
-  "personality.grid.cell": "{personality}, {agent} : {state}",
-  "personality.grid.open": "Ce que {name} apporte",
+  "personality.noAgent": "Aucun agent pour l’instant",
+  "personality.addAgent": "Ajouter un agent à {name}",
+  "personality.removeAgent": "Retirer {agent} de {name}",
   "personality.unnamedAgent": "Un agent sans nom",
   "personality.usageFailed": "Impossible de lire qui l’utilise.",
   "create.skill.title": "Nouvelle compétence",

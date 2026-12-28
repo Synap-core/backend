@@ -96,9 +96,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
 vi.mock("../../utils/audit-log.js", () => ({
   auditLog: async () => ({ id: randomUUID() }),
 }));
-vi.mock("../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async () => undefined,
-}));
 
 import { and, db, eq } from "@synap/database";
 import { skills } from "@synap/database/schema";

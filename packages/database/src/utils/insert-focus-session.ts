@@ -2,6 +2,7 @@ import { buildDerivedSessionTitle } from "@synap-core/types/focus-sessions";
 import { nameSharedKeyOutputs, stampSlotKeys } from "@synap-core/types/units";
 import { db } from "../client-pg.js";
 import { focusSessions, type FocusSession } from "../schema/focus-sessions.js";
+import { armEventEndWait } from "../services/waits/event-end-waits.js";
 import { stampProbeMarker } from "./request-write-context.js";
 
 /**
@@ -229,11 +230,22 @@ export async function insertFocusSessionRow(
         ? insert.onConflictDoNothing({ target: focusSessions.id })
         : insert.onConflictDoNothing()
     ).returning();
+    if (kept) await armSubjectEnd(database, kept);
     return kept ?? null;
   }
   const [session] = await insert.returning();
   // Unreachable for Postgres (an INSERT that does not throw returns its row);
   // said rather than asserted, so a driver that ever drops it is loud.
   if (!session) throw new Error("focus_sessions insert returned no row");
+  await armSubjectEnd(database, session);
   return session;
+}
+
+/** Bound to an event: its end is awaited from birth (`event-end-waits.ts`). */
+async function armSubjectEnd(
+  database: typeof db,
+  session: FocusSession
+): Promise<void> {
+  if (!session.subjectEntityId) return;
+  await armEventEndWait(database, session.subjectEntityId, session.createdAt);
 }

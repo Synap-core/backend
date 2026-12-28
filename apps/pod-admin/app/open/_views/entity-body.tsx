@@ -68,6 +68,7 @@ import { prepareContent } from "../../_lib/object/content/markdown-model";
 import { useDocumentContent } from "../../_lib/object/content/use-document-content";
 import { entityPageMedia, entitySummary } from "../open-model";
 import { ConnectedObjects } from "../../_lib/object/connected-objects";
+import { MembersSection } from "../../_lib/object/members-section";
 import { ServiceDoors } from "../../_lib/object/service-doors";
 import { useWorkRead, WorkSection } from "../../_lib/object/views/work-section";
 import { NextStepBlock } from "../../_lib/object/next-step";
@@ -437,6 +438,8 @@ export function EntityBody({
           what it is connected to: each opens its own page, or this page on
           it. Omitted when none. */}
       <SurfacesSection anchor={{ kind: "entity", id }} />
+      {/* What a service lists inside it, in order; omitted when none. */}
+      <MembersSection key={`members:${id}`} entityId={id} />
       {/* With a body of its own, what it is connected to follows the body. */}
       <ConnectedObjects
         key={id}

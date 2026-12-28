@@ -37,6 +37,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   const fakeDb = {
     query: { channels: { findFirst: async () => null } },
     select: () => ({ from: () => ({ where }) }),
+    transaction: async (fn: (tx: unknown) => unknown) => fn(fakeDb),
   };
   return {
     ...actual,
@@ -64,12 +65,13 @@ vi.mock("./index.js", async (importOriginal) => ({
   getMessagingConnector: async () => ({ sendMessage }),
 }));
 
-vi.mock("../utils/domain-mutation.js", async (importOriginal) => ({
+vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: async (opts: Record<string, unknown>) => {
-    h.audits.push(opts);
-    return null;
+  oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
+    h.audits.push(fact);
+    return { id: "row-1", at: new Date(), type: "", duplicate: false };
   },
+  dispatchOwed: async () => 1,
 }));
 
 const { sendExternalMessage, triggerProviderAction, EXTERNAL_DISPATCH_SOURCE } =

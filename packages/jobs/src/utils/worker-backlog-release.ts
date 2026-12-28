@@ -45,6 +45,7 @@ import {
 } from "@synap/database";
 import { getBoss } from "@synap/events";
 import { rootRunCause, startAutomationRun } from "./automation-start.js";
+import { sendIn } from "./send-in-transaction.js";
 import {
   limitWithOwnValue,
   resolveCeiling,
@@ -135,56 +136,64 @@ export async function releaseHeldWorkerRuns(
     const workspaceId = h.workspaceId ?? automation.workspaceId;
     if (!workspaceId) continue;
     try {
-      const [run] = await db
-        .insert(automationRuns)
-        .values({
-          automationId,
-          workspaceId,
-          subjectEntityId: h.subjectEntityId ?? undefined,
-          triggeredBy: "system",
-          triggerEventId: h.triggerEventId ?? undefined,
-          triggerPayload: h.triggerPayload,
-          replayOf: h.runId,
-          status: "running",
-        })
-        .returning({ id: automationRuns.id });
-      const [claimed] = await db
-        .insert(automationClaims)
-        .values({
-          workspaceId,
-          namespace: WORKER_RELEASE_CLAIM_NAMESPACE,
-          claimKey: h.runId,
-          ownerRunId: run!.id,
-        })
-        .onConflictDoNothing()
-        .returning({ id: automationClaims.id });
-      if (!claimed) {
-        await db
-          .update(automationRuns)
-          .set({
-            status: "skipped",
-            errorMessage: AUTOMATION_SKIP_REASONS.eventClaimAlreadyHeld,
-            completedAt: new Date(),
+      // One commit: a release that dies leaves the held fire to be released.
+      const runId = await db.transaction(async (tx) => {
+        const [run] = await tx
+          .insert(automationRuns)
+          .values({
+            automationId,
+            workspaceId,
+            subjectEntityId: h.subjectEntityId ?? undefined,
+            triggeredBy: "system",
+            triggerEventId: h.triggerEventId ?? undefined,
+            triggerPayload: h.triggerPayload,
+            replayOf: h.runId,
+            status: "running",
           })
-          .where(eq(automationRuns.id, run!.id));
-        continue;
-      }
-      // Through the one starter: a released fire roots its own chain.
-      await startAutomationRun(getBoss(), {
-        runId: run!.id,
-        automationId,
-        workspaceId,
-        cause: rootRunCause(run!.id, automationId),
-        runContext: {
-          ...(h.triggerEventId ? { triggerEventId: h.triggerEventId } : {}),
-          // The agent that asked for the held run keeps its rules (0466).
-          ...(h.requestedByAgentUserId
-            ? { requestedByAgentUserId: h.requestedByAgentUserId }
-            : {}),
-        },
-        producerAgentUserId: h.producerAgentUserId,
+          .returning({ id: automationRuns.id });
+        const [claimed] = await tx
+          .insert(automationClaims)
+          .values({
+            workspaceId,
+            namespace: WORKER_RELEASE_CLAIM_NAMESPACE,
+            claimKey: h.runId,
+            ownerRunId: run!.id,
+          })
+          .onConflictDoNothing()
+          .returning({ id: automationClaims.id });
+        if (!claimed) {
+          await tx
+            .update(automationRuns)
+            .set({
+              status: "skipped",
+              errorMessage: AUTOMATION_SKIP_REASONS.eventClaimAlreadyHeld,
+              completedAt: new Date(),
+            })
+            .where(eq(automationRuns.id, run!.id));
+          return null;
+        }
+        // Through the one starter: a released fire roots its own chain.
+        await startAutomationRun(
+          getBoss(),
+          {
+            runId: run!.id,
+            automationId,
+            workspaceId,
+            cause: rootRunCause(run!.id, automationId),
+            runContext: {
+              ...(h.triggerEventId ? { triggerEventId: h.triggerEventId } : {}),
+              // The agent that asked for the held run keeps its rules (0466).
+              ...(h.requestedByAgentUserId
+                ? { requestedByAgentUserId: h.requestedByAgentUserId }
+                : {}),
+            },
+            producerAgentUserId: h.producerAgentUserId,
+          },
+          { db: sendIn(tx) }
+        );
+        return run!.id;
       });
-      released.push(run!.id);
+      if (runId) released.push(runId);
     } catch (err) {
       logger.warn(
         { err, automationId, heldRunId: h.runId },

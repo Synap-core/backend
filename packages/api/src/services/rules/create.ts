@@ -569,6 +569,27 @@ export async function createRuleGoverned(
 
   const materializedId = row?.id ?? ruleId;
 
+  // An agent's rule is born switched off (`approved` above) and no person
+  // reviewed it when a governance rule granted the create. File the ONE
+  // "turn this on?" request (the same path an agent's skill takes), so a rule
+  // that reaches every AI turn never sits off unseen. A person's rule, and the
+  // replay of a create a person approved, are born on: nothing is filed.
+  {
+    const { requestAgentSkillTurnOn } =
+      await import("../capabilities/request-skill-turn-on.js");
+    await requestAgentSkillTurnOn({
+      skill: {
+        id: materializedId,
+        name: ruleNameFromIntent(intent),
+        approved: !input.agentUserId,
+      },
+      authorAgentUserId: input.agentUserId,
+      personReviewed: false,
+      userId: input.userId,
+      workspaceId,
+    });
+  }
+
   // ── Lineage edges — NOT best-effort ──────────────────────────────────────
   // The `skill --activates--> automation` edge IS the rule's membership store
   // (`services/rules/lineage.ts` is the reader; divergence detection and

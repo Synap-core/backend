@@ -123,7 +123,7 @@ export function UrlTabs({
       >
         {tabs.map((t) => (
           <Tab key={t.key} title={t.label}>
-            <div className="pt-5">{t.content}</div>
+            <div className="pt-3">{t.content}</div>
           </Tab>
         ))}
       </Tabs>

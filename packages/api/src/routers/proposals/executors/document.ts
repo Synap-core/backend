@@ -196,10 +196,10 @@ export function registerDocumentExecutors(): void {
       // under the id reserved at filing (idempotent: a re-approval finds it).
       // A placement that fails takes back the page this run wrote, so the
       // proposal is left as it was (no page, nothing placed) and can be
-      // approved again. Not one transaction: the create door announces
-      // `document.create.completed` after its own commit and uploads the
-      // body outside any transaction, so an outer rollback could not take
-      // those back.
+      // approved again. Not one transaction: the create door commits its row
+      // and owes `document.create.completed` in its own transaction and
+      // uploads the body outside any transaction, so an outer rollback could
+      // not take those back.
       let placed: string | null = null;
       if (placement) {
         try {

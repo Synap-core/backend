@@ -310,6 +310,10 @@ export const en = {
   // A field the request sets to another item the pod did not name (a bare
   // reference): the row is still drawn, so nothing is approved unseen.
   "record.otherItem": "Another item (not named here)",
+  // The space a pod-wide record is filed for, and its two empty readings.
+  "record.filedIn": "Filed in",
+  "record.noSpace": "No space",
+  "record.noDocument": "No document",
   // On the object, a request whose change draws nothing: its rows by name,
   // and its own page, never the verbs over an empty view.
   "emptyChange.text": "The details can’t be shown here.",
@@ -684,6 +688,9 @@ export const fr: Catalog<typeof en> = {
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : {objG, select, f {elle n’est pas affichée} other {il n’est pas affiché}} ici.",
   "live.failed": "Le chargement a échoué.",
   "record.otherItem": "Un autre élément (non nommé ici)",
+  "record.filedIn": "Rangé dans",
+  "record.noSpace": "Aucun espace",
+  "record.noDocument": "Aucun document",
   "emptyChange.text": "Les détails ne peuvent pas être affichés ici.",
   "emptyChange.fields": "Il modifie : {fields}",
   "emptyChange.door": "Voir la demande",

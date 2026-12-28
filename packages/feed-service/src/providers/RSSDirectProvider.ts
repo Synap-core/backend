@@ -26,6 +26,7 @@ import type {
   SourceProviderMeta,
   TestConnectionResult,
 } from "./ISourceProvider.js";
+import { SourceFetchError, sourceAnswerError } from "./ISourceProvider.js";
 
 export const RSSDirectConfigSchema = z.object({
   /** The feed's address (RSS 2.0 or Atom). */
@@ -188,13 +189,14 @@ export class RSSDirectProvider implements ISourceProvider {
       PUBLIC_FETCH_REDIRECT_HOPS
     );
     if (!response.ok) {
-      throw new Error(
-        `The feed answered ${response.status} ${response.statusText}`.trim()
-      );
+      throw sourceAnswerError("The feed answered", response);
     }
     const items = parseFeed(await readFeedText(response));
     if (items === null) {
-      throw new Error("This address is not an RSS or Atom feed");
+      throw new SourceFetchError(
+        "This address is not an RSS or Atom feed",
+        true
+      );
     }
     return { items: items.slice(0, params.limit ?? items.length) };
   }

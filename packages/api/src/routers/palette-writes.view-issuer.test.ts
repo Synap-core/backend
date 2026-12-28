@@ -74,14 +74,12 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(),
   oweEvent: vi.fn(async () => ({
     id: "owed-1",
     type: "owed",
     duplicate: false,
   })),
   dispatchOwed: vi.fn(async () => 0),
-  oweAndDispatch: vi.fn(async () => null),
 }));
 vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

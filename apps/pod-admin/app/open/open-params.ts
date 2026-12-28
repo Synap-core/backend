@@ -169,7 +169,7 @@ export function parseOpenParams(type: string, id: string): ParsedOpen {
  * Where `/open/:type/:id` goes instead of drawing a card, or `null` to draw
  * it. A proposal has its review page; a space, a project, an agent, an
  * automation and a process (playbook) have their console page, which only a pod admin may open (a member stays on
- * `/open`: a space's map drawn there, decision 2fc8b713, `opensOnMap`; a
+ * `/open`: a space's Home drawn there, decision 0aff1d8a, `opensOnMap`; a
  * project's Home, `ProjectView`; the agent's receiver page). The link's
  * `?layer=` map focus goes along to a space's and a project's page (plan
  * d6587451; `layer`, already checked by `parseMapLayer`), and a project's

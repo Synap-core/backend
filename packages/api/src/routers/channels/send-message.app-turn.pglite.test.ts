@@ -64,7 +64,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
   dispatchOwed: () => h.deliver(),
 }));
 
@@ -155,6 +154,15 @@ describe("an app's turn on the person's own thread with no agent", () => {
       [req.agentUserId]
     );
     expect(agent).toHaveLength(1);
+  });
+
+  it("the assistant is not told it speaks in a group", async () => {
+    const id = await thread();
+
+    await ask(id, { appTurn: true });
+
+    expect(h.streamRequests.at(-1)).toMatchObject({ threadId: id });
+    expect(h.streamRequests.at(-1)).not.toHaveProperty("channelKind");
   });
 
   it("an existing conversation that stayed silent is answered on its next turn", async () => {

@@ -705,6 +705,12 @@ export const ImportRequestSchema = z
      * import is deterministic unless the caller opts in.
      */
     aiStructure: z.boolean().optional().default(false),
+    /**
+     * How a deep import draws records out of prose (plan 4ad38d8f): `draw`
+     * (default) or `units` (segment first, the AI labels each unit). Read
+     * only with `aiStructure: true`.
+     */
+    engine: z.enum(["draw", "units"]).optional(),
     items: z
       .array(
         z.object({

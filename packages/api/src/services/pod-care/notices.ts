@@ -11,7 +11,9 @@
  */
 import {
   formatAbsoluteDate,
+  formatBytes,
   formatDuration,
+  formatNumber,
 } from "@synap-core/types/value-format";
 import { ASK_LIMITS } from "@synap-core/types/ask";
 import { humanizeToken } from "@synap-core/types/vocabulary";
@@ -22,6 +24,7 @@ import type {
 } from "../pod-health/evaluate.js";
 import {
   SCHEDULED_QUEUE_METRIC_PREFIX,
+  EVENT_LOG_METRIC,
   TIMESCALE_EXTENSION_METRIC,
   TIMESCALE_JOB_METRIC_PREFIX,
   VAULT_KEY_METRIC,
@@ -46,7 +49,8 @@ export function isNoticeMetric(metric: string): boolean {
     metric.startsWith(TIMESCALE_JOB_METRIC_PREFIX) ||
     metric.startsWith(SCHEDULED_QUEUE_METRIC_PREFIX) ||
     metric === TIMESCALE_EXTENSION_METRIC ||
-    metric === VAULT_KEY_METRIC
+    metric === VAULT_KEY_METRIC ||
+    metric === EVENT_LOG_METRIC
   );
 }
 
@@ -194,6 +198,25 @@ function vaultKeyCard(r: ResourceReading): NoticeCondition["card"] {
   };
 }
 
+function eventLogCard(r: ResourceReading): NoticeCondition["card"] {
+  const rows = num(r.detail.rows);
+  const bytes = r.value;
+  const pct = num(r.detail.usedPct);
+  if (rows === null || bytes === null || pct === null) return null;
+  return {
+    label: podCareText("podCare.events.label"),
+    why: podCareText("podCare.events.why", {
+      rows: formatNumber(rows),
+      size: formatBytes(bytes),
+      pct: String(pct),
+    }),
+    steps: [
+      podCareText("podCare.events.step.decide"),
+      podCareText("podCare.events.step.tell"),
+    ],
+  };
+}
+
 /** The notice conditions of an evaluation, with their cards' words. */
 export function noticeConditionsOf(
   evaluation: Evaluation,
@@ -210,13 +233,15 @@ export function noticeConditionsOf(
         ? null
         : metric === "backup"
           ? backupCard(r, now)
-          : metric === VAULT_KEY_METRIC
-            ? vaultKeyCard(r)
-            : metric === TIMESCALE_EXTENSION_METRIC
-              ? extensionCard(r)
-              : metric.startsWith(SCHEDULED_QUEUE_METRIC_PREFIX)
-                ? queueCard(r, now)
-                : jobCard(r, extensionBehind, now);
+          : metric === EVENT_LOG_METRIC
+            ? eventLogCard(r)
+            : metric === VAULT_KEY_METRIC
+              ? vaultKeyCard(r)
+              : metric === TIMESCALE_EXTENSION_METRIC
+                ? extensionCard(r)
+                : metric.startsWith(SCHEDULED_QUEUE_METRIC_PREFIX)
+                  ? queueCard(r, now)
+                  : jobCard(r, extensionBehind, now);
     out.push({
       metric,
       level: m.level,

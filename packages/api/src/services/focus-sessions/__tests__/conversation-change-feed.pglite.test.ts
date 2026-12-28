@@ -62,10 +62,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     }),
   };
 });
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
-});
 vi.mock("../../../notifications/expo-push.js", () => ({
   sendExpoPush: async () => ({ sent: 1, revoked: 0, failed: 0 }),
 }));

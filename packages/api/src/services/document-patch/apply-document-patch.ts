@@ -57,7 +57,7 @@ import {
   assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { storage } from "@synap/storage";
-import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { documentWriteActor } from "./document-write-actor.js";
 import { createLogger } from "@synap-core/core";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
@@ -353,29 +353,53 @@ async function writeFieldsOnly(args: {
   base: PatchBase;
   rename: PatchRename | null;
   fields: DocumentScopeFields;
+  actor: { userId: string; agentUserId: string | null };
+  sessionId: string | null;
+  decision?: { proposalId: string; reviewedBy?: string };
 }): Promise<AppliedPatchWrite> {
-  const { doc, base, rename, fields } = args;
-  const [renamed] = await db
-    .update(documents)
-    .set({
-      ...(rename ? { title: rename.after } : {}),
-      ...fields,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(documents.id, doc.id),
-        ...(rename ? [eq(documents.title, rename.before)] : []),
-        base.revision !== undefined
-          ? eq(documents.contentRevision, base.revision)
-          : eq(documents.currentVersion, base.version)
+  const { doc, base, rename, fields, actor } = args;
+  const { renamed, owed } = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(documents)
+      .set({
+        ...(rename ? { title: rename.after } : {}),
+        ...fields,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(documents.id, doc.id),
+          ...(rename ? [eq(documents.title, rename.before)] : []),
+          base.revision !== undefined
+            ? eq(documents.contentRevision, base.revision)
+            : eq(documents.currentVersion, base.version)
+        )
       )
-    )
-    .returning({
-      contentRevision: documents.contentRevision,
-      currentVersion: documents.currentVersion,
-      workspaceId: documents.workspaceId,
+      .returning({
+        contentRevision: documents.contentRevision,
+        currentVersion: documents.currentVersion,
+        workspaceId: documents.workspaceId,
+      });
+    if (!row) return { renamed: undefined, owed: null };
+    // THE FACT: the fields and their `document.update.completed` commit
+    // together (search re-indexes under the new name).
+    const owedUpdate = await oweEvent(tx, {
+      subjectType: "document",
+      action: "update",
+      subjectId: doc.id,
+      userId: actor.userId,
+      agentUserId: actor.agentUserId,
+      workspaceId: row.workspaceId ?? null,
+      sessionId: args.sessionId,
+      data: {
+        id: doc.id,
+        title: rename?.after ?? doc.title,
+        ...args.decision,
+      },
+      delivery: "full",
     });
+    return { renamed: row, owed: owedUpdate };
+  });
   if (!renamed) {
     const [now] = await db
       .select({ title: documents.title })
@@ -388,15 +412,7 @@ async function writeFieldsOnly(args: {
       "This document changed after the edit was drafted. Nothing was applied — reload the document and draft it again."
     );
   }
-  // Re-index (under the new name, when renamed).
-  void emitSideEffects({
-    subjectType: "document",
-    action: "update",
-    subjectId: doc.id,
-    userId: doc.userId,
-    workspaceId: renamed.workspaceId,
-    data: { id: doc.id, title: rename?.after ?? doc.title },
-  });
+  if (owed) await dispatchOwed(owed);
   return {
     revision: renamed.contentRevision,
     version: renamed.currentVersion,
@@ -424,10 +440,18 @@ export async function writePatch(args: {
   const { doc, base, baseContent, newContent, author, message, rename } = args;
   const fields = args.fields ?? {};
   const hasFields = Object.keys(fields).length > 0;
-  if ((rename || hasFields) && newContent === baseContent) {
-    return writeFieldsOnly({ doc, base, rename, fields });
-  }
   const actor = await documentWriteActor(db, doc.userId, author);
+  if ((rename || hasFields) && newContent === baseContent) {
+    return writeFieldsOnly({
+      doc,
+      base,
+      rename,
+      fields,
+      actor,
+      sessionId: args.sessionId ?? null,
+      ...(args.decision ? { decision: args.decision } : {}),
+    });
+  }
   const { claimed, owed } = await db.transaction(async (tx) => {
     // The name first: compare-and-set on the name renamed from (row-locking
     // it), so a refusal lands BEFORE the claim uploads any content.
@@ -511,15 +535,6 @@ export async function writePatch(args: {
       );
     }
   }
-  // Re-index the new text (search reads the stored body) and re-diagnose.
-  void emitSideEffects({
-    subjectType: "document",
-    action: "update",
-    subjectId: doc.id,
-    userId: doc.userId,
-    workspaceId: claimed.workspaceId,
-    data: { id: doc.id, title: rename?.after ?? doc.title },
-  });
   return {
     revision: claimed.revision,
     version: claimed.currentVersion,
@@ -1407,6 +1422,9 @@ export async function applyApprovedDocumentPatch(
     });
   }
 
+  // The approver writes the document: their own edit floor on it, as the
+  // direct save asks, whatever space the request was filed in.
+  await loadEditableDocument(approverUserId, proposal.targetId);
   const doc = await loadPatchDocument(proposal.targetId);
   // The rename as DRAFTED (what the reviewer approved): the write compares
   // its `before` with the name as it is now, so a name changed since is a

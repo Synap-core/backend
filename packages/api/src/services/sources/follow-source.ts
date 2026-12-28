@@ -15,7 +15,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { db, eq, and, or, isNull } from "@synap/database";
-import { sourceConfigs, sourceSubscriptions } from "@synap/database/schema";
+import {
+  sourceConfigs,
+  sourceSubscriptions,
+  SUBSCRIPTION_PROGRESS_KEYS,
+} from "@synap/database/schema";
 import { getBoss } from "@synap/events";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
@@ -24,6 +28,16 @@ const logger = createLogger({ module: "follow-source" });
 
 /** The queue a scheduled fetch is sent to (`FEED_SOURCE_EXECUTE_QUEUE`). */
 export const FIRST_SYNC_QUEUE = "feed-source-execute";
+
+/** A caller's `params`, without the keys only the feed workers write. */
+export function callerParams(
+  params: Record<string, unknown>
+): Record<string, unknown> {
+  const own: ReadonlySet<string> = new Set(SUBSCRIPTION_PROGRESS_KEYS);
+  return Object.fromEntries(
+    Object.entries(params).filter(([key]) => !own.has(key))
+  );
+}
 
 export interface FollowSourceInput {
   userId: string;
@@ -67,7 +81,7 @@ export async function followSource(input: FollowSourceInput) {
       workspaceId: input.workspaceId ?? null,
       feedId: input.feedId ?? randomUUID(),
       sourceConfigId: input.sourceConfigId,
-      params: input.params ?? {},
+      params: callerParams(input.params ?? {}),
     })
     .returning();
   logger.info(

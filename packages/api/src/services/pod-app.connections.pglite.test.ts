@@ -1016,7 +1016,11 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
     );
   });
 
-  const authorizeAt = (clientId: string, redirectUri: string) =>
+  const authorizeAt = (
+    clientId: string,
+    redirectUri: string,
+    prompt?: string
+  ) =>
     oauthApp.request(
       `/authorize?${new URLSearchParams({
         response_type: "code",
@@ -1026,6 +1030,7 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
         state: "st",
         code_challenge: CHALLENGE,
         code_challenge_method: "S256",
+        ...(prompt ? { prompt } : {}),
       }).toString()}`
     );
 
@@ -1179,6 +1184,30 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
     expect(await podConsentDecision(team, fresh, {})).toMatchObject({
       decision: "silent",
     });
+  });
+
+  it('"Update access" in an approved app shows the screen: /authorize hands prompt=consent on', async () => {
+    await caller(ADMIN).adminApprovePodApp({ clientId: TEAM });
+    const team = await resolveAuthorizeRequest(teamParams());
+    const fresh = { userId: MEMBER, signInTooOld: false };
+    // What the consent screen reads back from its own address, then sends.
+    const screenPrompt = async (prompt?: string) => {
+      const res = await authorizeAt(TEAM, TEAM_CB, prompt);
+      expect(res.status).toBe(302);
+      return new URL(res.headers.get("location")!).searchParams.get("prompt");
+    };
+    expect(await screenPrompt("consent")).toBe("consent");
+    expect(
+      await podConsentDecision(team, fresh, {
+        prompt: await screenPrompt("consent"),
+      })
+    ).toMatchObject({ decision: "consent", reason: "prompt_consent" });
+    // An ordinary sign-in stays silent, and an unknown value is not passed on.
+    expect(await screenPrompt()).toBeNull();
+    expect(await screenPrompt("select_account")).toBeNull();
+    expect(
+      await podConsentDecision(team, fresh, { prompt: await screenPrompt() })
+    ).toMatchObject({ decision: "silent" });
   });
 
   it("a changed document lapses the approval: the screen shows, the admin sees it flagged", async () => {

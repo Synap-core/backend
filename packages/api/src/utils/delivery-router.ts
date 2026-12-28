@@ -119,6 +119,8 @@ export interface RouteSignalInput {
    * external) leaves it to the caller (`factOwed` tells which wrote one).
    */
   oweNudge?: boolean;
+  /** The session the signal comes from (`FeedDeliveryOptions.sessionId`). */
+  sessionId?: string | null;
   /** One id for this post on every surface: what the limits count. */
   postId?: string;
 }
@@ -200,6 +202,7 @@ async function deliverToFeed(
       // or Space change without inventing a second message store.
       createNotification: true,
       oweNudge: input.oweNudge === true,
+      sessionId: input.sessionId ?? null,
     },
   });
 

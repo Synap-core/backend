@@ -10,7 +10,9 @@
  */
 
 import type PgBoss from "pg-boss";
+import { randomUUID } from "node:crypto";
 import { createLogger } from "@synap-core/core";
+import { dispatchOwed, oweEvent } from "@synap/events";
 
 const logger = createLogger({ module: "ai-workers" });
 
@@ -26,8 +28,17 @@ export async function handleAiAnalysis(
   logger.info({ entityId }, "AI entity classification job received");
 
   // 1. Fetch entity via Drizzle ORM
-  const { db, entities, eq, and, getDb, EventRepository, EntityRepository } =
-    await import("@synap/database");
+  const {
+    db,
+    entities,
+    eq,
+    and,
+    getDb,
+    EventRepository,
+    EntityRepository,
+    holdEchoes,
+    holdNoticesUntilCommit,
+  } = await import("@synap/database");
   const { sql: dbSql } = await import("@synap/database");
 
   const [entity] = await db
@@ -38,6 +49,8 @@ export async function handleAiAnalysis(
       properties: entities.properties,
       profileId: entities.profileId,
       type: entities.type,
+      workspaceId: entities.workspaceId,
+      homeWorkspaceId: entities.homeWorkspaceId,
     })
     .from(entities)
     .where(and(eq(entities.id, entityId), eq(entities.userId, userId)))
@@ -108,21 +121,74 @@ export async function handleAiAnalysis(
     ...(classified.properties ?? {}),
   };
 
-  const database = await getDb();
-  const eventRepo = new EventRepository(dbSql);
-  const entityRepo = new EntityRepository(database, eventRepo);
+  // The change, flat, under the catalog's filter keys (`changedKeys`,
+  // `changed.<key>`, `previous.<key>` and the new values), as every
+  // `entity.update` fact carries it.
+  const changedProperties: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(classified.properties ?? {})) {
+    if (JSON.stringify(props[key]) !== JSON.stringify(value)) {
+      changedProperties[key] = value;
+    }
+  }
+  const changedKeys = Object.keys(changedProperties);
 
-  await entityRepo.update(
-    entityId,
-    {
-      title: classified.title || undefined,
-      properties: mergedProperties,
-      profileSlug: classified.profileSlug,
-      // Thread workspace lens so overlay props validate/index correctly
-      workspaceId,
-    },
-    userId
+  // The update and its `entity.update` fact commit together (durable events):
+  // the automations, webhooks and the search index hear that an AI
+  // reclassified the record. The echo is held to the commit and appended
+  // under the fact's id and time, so the delivery adopts it (ONE events row).
+  // No loop: this job starts only from `entities.create` of a "capture"
+  // record, and runs only while the record is still one (it is not after).
+  const database = await getDb();
+  const echoes = holdEchoes(new EventRepository(dbSql));
+  const fact = { id: randomUUID(), at: new Date() };
+  const factWorkspaceId = entity.workspaceId ?? entity.homeWorkspaceId ?? null;
+  const { result: owed, release } = await holdNoticesUntilCommit(() =>
+    database.transaction(async (tx: unknown) => {
+      await new EntityRepository(tx as typeof database, echoes.repo).update(
+        entityId,
+        {
+          title: classified.title || undefined,
+          properties: mergedProperties,
+          profileSlug: classified.profileSlug,
+          // Thread workspace lens so overlay props validate/index correctly
+          workspaceId,
+        },
+        userId,
+        {
+          ...fact,
+          workspaceId: factWorkspaceId,
+          data: { profileSlug: classified.profileSlug },
+        }
+      );
+      return oweEvent(tx as Parameters<typeof oweEvent>[0], {
+        ...fact,
+        subjectType: "entity",
+        action: "update",
+        subjectId: entityId,
+        userId,
+        workspaceId: factWorkspaceId,
+        routeWorkspaceId: factWorkspaceId ?? workspaceId ?? null,
+        source: "system",
+        data: {
+          profileSlug: classified.profileSlug,
+          changedKeys,
+          ...Object.fromEntries(changedKeys.map((k) => [`changed.${k}`, true])),
+          ...Object.fromEntries(
+            changedKeys.map((k) => [`previous.${k}`, props[k] ?? null])
+          ),
+          ...changedProperties,
+        },
+        delivery: "full",
+      });
+    })
   );
+  try {
+    await release();
+  } catch (err) {
+    logger.warn({ err, entityId }, "a held entity notice failed after commit");
+  }
+  await echoes.flush();
+  await dispatchOwed(owed);
 
   logger.info(
     {

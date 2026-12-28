@@ -8,6 +8,9 @@
  * the same run an event started: same claim, same caps, same executor, same
  * governance.
  *
+ * The run row, its claim and its job are ONE commit: a process that dies, or
+ * a send that fails, leaves none of them, and the caller's retry fires it.
+ *
  * Moved out of the matcher (`automation-trigger-matcher.ts`) unchanged; the
  * matcher still decides WHICH automations fire and in which space, and names
  * the claim (its event fingerprint). Do NOT hand-roll a second insertion
@@ -37,9 +40,24 @@ import {
   startAutomationRun,
   type AutomationStartSender,
 } from "./automation-start.js";
+import { sendIn } from "./send-in-transaction.js";
 import { triggerIsUnverifiedSource } from "./observation-door.js";
 
 const logger = createLogger({ module: "automation-fire" });
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * One rule's fires take turns before they count: a fire still open in another
+ * transaction is invisible to the count, and two would pass one last place.
+ */
+async function takeTurn(tx: Tx, automationId: string): Promise<void> {
+  await tx
+    .select({ id: automations.id })
+    .from(automations)
+    .where(eq(automations.id, automationId))
+    .for("no key update");
+}
 
 /**
  * Claim namespace for exactly-once event→automation fire (D5). A schedule
@@ -54,11 +72,14 @@ export const AUTOMATION_EVENT_CLAIM_NAMESPACE = "automation-event";
  * hand-edited row can carry it) is logged and ignored — the rule keeps firing
  * exactly as it did before caps existed.
  */
-async function isOverDailyCap(input: {
-  automationId: string;
-  triggerConfig: unknown;
-  excludeRunId: string;
-}): Promise<{ over: boolean; cap: number | null }> {
+async function isOverDailyCap(
+  tx: Tx,
+  input: {
+    automationId: string;
+    triggerConfig: unknown;
+    excludeRunId: string;
+  }
+): Promise<{ over: boolean; cap: number | null }> {
   const read = readMaxRunsPerDay(input.triggerConfig);
   if (!read.ok) {
     logger.warn(
@@ -68,8 +89,9 @@ async function isOverDailyCap(input: {
     return { over: false, cap: null };
   }
   if (read.value === null) return { over: false, cap: null };
+  await takeTurn(tx, input.automationId);
   const since = new Date(Date.now() - DAILY_CAP_WINDOW_MS);
-  const [row] = await db
+  const [row] = await tx
     .select({ n: drizzleSql<number>`count(*)::int` })
     .from(automationRuns)
     .where(
@@ -89,13 +111,17 @@ async function isOverDailyCap(input: {
  * decided. Asked only for an event a chain caused. Indexed reads
  * (`automation_runs_subject_entity_id_idx`).
  */
-async function isOverCausedRunRate(input: {
-  automationId: string;
-  subjectEntityId: string;
-  excludeRunId: string;
-}): Promise<{ over: boolean; runs: number }> {
+async function isOverCausedRunRate(
+  tx: Tx,
+  input: {
+    automationId: string;
+    subjectEntityId: string;
+    excludeRunId: string;
+  }
+): Promise<{ over: boolean; runs: number }> {
+  await takeTurn(tx, input.automationId);
   const since = new Date(Date.now() - CAUSED_RUN_RATE_WINDOW_MS);
-  const [row] = await db
+  const [row] = await tx
     .select({ n: drizzleSql<number>`count(*)::int` })
     .from(automationRuns)
     .where(
@@ -144,9 +170,8 @@ export interface AutomationFire {
    */
   durable?: boolean;
   /**
-   * A cron tick, not something that happened in a chain: the run roots its
-   * own chain (`rootRunCause`), and if the job cannot be sent its claim is
-   * released so the next tick retries the slot.
+   * A cron slot, not something that happened in a chain: the run roots its
+   * own chain (`rootRunCause`).
    */
   tick?: boolean;
   /** The causal-chain producer (`ExecutionPayload.producerAgentUserId`). */
@@ -170,18 +195,7 @@ export type AutomationFireOutcome =
 export async function fireAutomationRun(
   f: AutomationFire
 ): Promise<AutomationFireOutcome> {
-  const {
-    automationId,
-    runWorkspaceId,
-    triggerPayload,
-    runSubjectEntityId,
-    triggerConfig,
-    claimKey,
-    cause,
-    triggerEventId,
-    producerAgentUserId,
-    logContext,
-  } = f;
+  const { automationId, triggerEventId, logContext } = f;
 
   // A DURABLE event fires a rule once per fact, for good: the claim below
   // dedupes two deliveries that race, but the executor releases a claim
@@ -212,11 +226,48 @@ export async function fireAutomationRun(
     }
   }
 
+  const outcome = await db.transaction((tx) => openRun(tx, f));
+
+  // Update automation stats. `runCount` is the executor's: it counts a run
+  // once, when it ends (ticket 85133a81 — counting the dispatch too doubled
+  // every automation's runs).
+  if (outcome.status === "started") {
+    await db
+      .update(automations)
+      .set({
+        lastRunAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(automations.id, automationId));
+  }
+  return outcome;
+}
+
+/** The run, its claim, the guards and the job, in the caller's transaction. */
+async function openRun(
+  tx: Tx,
+  f: AutomationFire
+): Promise<AutomationFireOutcome> {
+  const {
+    automationId,
+    runWorkspaceId,
+    triggerPayload,
+    runSubjectEntityId,
+    triggerConfig,
+    claimKey,
+    cause,
+    triggerEventId,
+    producerAgentUserId,
+    logContext,
+  } = f;
+
   // D5 event fingerprint: claim before side effects (enqueue). owner_run_id
   // FK requires a run row first — insert run, then claim; loser marks the
   // run skipped and does NOT enqueue. Unique index on automation_claims is
-  // the concurrency boundary (namespace=automation-event).
-  const [run] = await db
+  // the concurrency boundary (namespace=automation-event): a second fire waits
+  // here for the first one's commit, then loses the claim, or takes it when
+  // the first one rolled back.
+  const [run] = await tx
     .insert(automationRuns)
     .values({
       automationId,
@@ -229,7 +280,7 @@ export async function fireAutomationRun(
     })
     .returning({ id: automationRuns.id });
 
-  const [claimed] = await db
+  const [claimed] = await tx
     .insert(automationClaims)
     .values({
       workspaceId: runWorkspaceId,
@@ -241,7 +292,7 @@ export async function fireAutomationRun(
     .returning({ id: automationClaims.id });
 
   if (!claimed) {
-    await db
+    await tx
       .update(automationRuns)
       .set({
         status: "skipped",
@@ -260,13 +311,13 @@ export async function fireAutomationRun(
   // After the claim, so a duplicate delivery reads "claim already held"
   // rather than consuming the cap; the capped run row IS the record (the
   // Rules trace shows "Daily cap reached").
-  const cap = await isOverDailyCap({
+  const cap = await isOverDailyCap(tx, {
     automationId,
     triggerConfig,
     excludeRunId: run.id,
   });
   if (cap.over) {
-    await db
+    await tx
       .update(automationRuns)
       .set({
         status: "skipped",
@@ -288,13 +339,13 @@ export async function fireAutomationRun(
   // A person's own events are never limited here. After the claim, like
   // the daily cap; the skipped run row is the record.
   if (cause && runSubjectEntityId) {
-    const rate = await isOverCausedRunRate({
+    const rate = await isOverCausedRunRate(tx, {
       automationId,
       subjectEntityId: runSubjectEntityId,
       excludeRunId: run.id,
     });
     if (rate.over) {
-      await db
+      await tx
         .update(automationRuns)
         .set({
           status: "skipped",
@@ -320,8 +371,9 @@ export async function fireAutomationRun(
   // ── Enqueue execution, through the one starter ───────────────────────
   // The run is the next link of the event's chain: one deeper, same chain,
   // this automation added to the self-cycle list.
-  try {
-    await startAutomationRun(f.boss, {
+  await startAutomationRun(
+    f.boss,
+    {
       runId: run.id,
       automationId,
       workspaceId: runWorkspaceId,
@@ -341,25 +393,8 @@ export async function fireAutomationRun(
       // against the agent that fired this trigger (closing the confused-deputy
       // hole). `null` for a run with no agent producer (manual/webhook/human).
       producerAgentUserId: producerAgentUserId ?? null,
-    });
-  } catch (err) {
-    if (f.tick) {
-      await db
-        .delete(automationClaims)
-        .where(eq(automationClaims.ownerRunId, run.id));
-    }
-    throw err;
-  }
-
-  // Update automation stats. `runCount` is the executor's: it counts a run
-  // once, when it ends (ticket 85133a81 — counting the dispatch too doubled
-  // every automation's runs).
-  await db
-    .update(automations)
-    .set({
-      lastRunAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(automations.id, automationId));
+    },
+    { db: sendIn(tx) }
+  );
   return { status: "started", runId: run.id };
 }

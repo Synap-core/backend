@@ -54,7 +54,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   return {
     ...actual,
     dispatchLifecycleTransition: async () => undefined,
-    emitSideEffects: async () => undefined,
   };
 });
 vi.mock("../../utils/automation-governance.js", async (importOriginal) => {

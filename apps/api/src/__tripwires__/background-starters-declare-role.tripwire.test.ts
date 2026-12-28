@@ -202,7 +202,8 @@ describe("background starters declare their process role", () => {
       "a registerReactor call the scan cannot resolve (register a const with a literal id, in the same file or imported from a relative file, from a named function or the fan-out's module)"
     ).toEqual([]);
     const ids = scan.registrations.map((r) => r.id);
-    expect(ids.length).toBeGreaterThanOrEqual(20);
+    // Low on purpose: each reactor that becomes a built-in rule takes one away.
+    expect(ids.length).toBeGreaterThanOrEqual(10);
     expect(ids).toContain("hold-resume");
     expect(ids).toContain("reactions");
     const packages = new Set(

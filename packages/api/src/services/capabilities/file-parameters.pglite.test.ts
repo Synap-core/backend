@@ -107,7 +107,10 @@ vi.mock("@synap/storage", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
+  recordLogOnly: async (_on: unknown, record: Record<string, unknown>) => {
+    h.events.push(record);
+    return { id: globalThis.crypto.randomUUID(), at: new Date() };
+  },
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("@synap/ai-embeddings", () => ({

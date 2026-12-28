@@ -115,7 +115,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const real = await importOriginal<typeof import("@synap/events")>();
   return {
     ...real,
-    emitSideEffects: async () => undefined,
     getBoss: () => ({
       send: async (
         queue: string,
@@ -127,7 +126,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       },
     }),
     dispatchOwed: async () => 0,
-    oweAndDispatch: async () => null,
     oweEvent: async (...args: Parameters<typeof real.oweEvent>) => {
       if (h.oweFails) throw new Error("the outbox is away");
       return real.oweEvent(...args);

@@ -43,7 +43,8 @@ export const en = {
   "space.notFound": "This space couldn’t be found.",
   "space.notFoundHint": "It may have been deleted, or the link is stale.",
   "space.loadFailed": "This space couldn’t be loaded.",
-  // A member's map on /open (decision 2fc8b713): the name read failed.
+  // A member's space or project page on /open (decision 0aff1d8a): the name
+  // read failed.
   "open.map.loadFailed":
     "{kind, select, project {This project couldn’t be loaded.} other {This space couldn’t be loaded.}}",
 } as const;

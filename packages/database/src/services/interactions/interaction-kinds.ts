@@ -1,8 +1,8 @@
 /**
  * The edges and the outreach moves an interaction is read from (CRM recall
  * C-W2). Dependency-free — exported as `@synap/database/interaction-kinds` so
- * the side-effect reactor (`@synap/events`) filters on the SAME set the
- * evidence rule (`interaction-evidence.ts`) reads, without loading the
+ * the built-in rules (`@synap/jobs` `built-ins/things.ts`) filter on the SAME
+ * set the evidence rule (`interaction-evidence.ts`) reads, without loading the
  * database client.
  */
 export const ATTENDED_BY = "attended_by";

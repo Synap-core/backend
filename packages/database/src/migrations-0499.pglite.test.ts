@@ -33,9 +33,11 @@ import {
   createWait,
   fireWait,
   lapseWait,
+  registerWaitFactDoor,
   supersedeWait,
   type CreateWaitInput,
 } from "./services/waits/waits-service.js";
+import { historyWaitFactDoor } from "./testing/fact-doors.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
@@ -63,7 +65,7 @@ function ownBlock(header: string): string {
   );
 }
 
-/** `events` as the drizzle schema declares it (the door appends to it). */
+/** `events` as the drizzle schema declares it (the test door appends to it). */
 const EVENTS_DDL = `CREATE TABLE events (${getTableConfig(events)
   .columns.map((c) => `"${c.name}" ${c.getSQLType()}`)
   .join(", ")})`;
@@ -71,6 +73,7 @@ const EVENTS_DDL = `CREATE TABLE events (${getTableConfig(events)
 let pg: PGlite;
 let db: never;
 beforeAll(async () => {
+  registerWaitFactDoor(historyWaitFactDoor);
   pg = new PGlite();
   await pg.exec(M0499);
   await pg.exec(M0499);

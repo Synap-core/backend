@@ -17,7 +17,7 @@
  *  - `updateFocusSession` / `setTrackDirection` — the field patches have
  *    their own suites; captured so a blocker-only call is proven NEVER to
  *    reach them.
- *  - `recordDomainMutation` — the event spine's own connection.
+ *  - the owed facts' delivery (the event spine's own connection).
  */
 
 import {
@@ -76,10 +76,6 @@ vi.mock("../../hub-protocol/rest/link-endpoint-visibility.js", () => ({
 
 vi.mock("../../../utils/workspace-write-access.js", () => ({
   assertWorkspaceWrite: async () => undefined,
-}));
-
-vi.mock("../../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async () => null,
 }));
 
 vi.mock("../../../services/focus-sessions/update-session.js", async (orig) => {

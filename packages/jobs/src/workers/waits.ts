@@ -1076,7 +1076,9 @@ export async function evaluateWait(
       hold: current,
       cause,
       settledEventId,
-      now,
+      // Its claim compares `until_at` with this: the raw clock, a few ms
+      // early, would find the slot leased until its own due time.
+      now: judgedAt,
       log,
     });
   }

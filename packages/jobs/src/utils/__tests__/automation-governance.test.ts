@@ -15,7 +15,6 @@ const {
   insertPendingProposalMock,
   findExistingPendingDuplicateMock,
   broadcastMock,
-  emitSideEffectsMock,
 } = vi.hoisted(() => {
   // proposeAutomationWrite now delegates the row INSERT to the shared
   // insertPendingProposal (SSOT in @synap/database); assert on its call args.
@@ -39,7 +38,6 @@ const {
       async (): Promise<{ id: string } | null> => null
     ),
     broadcastMock: vi.fn(async () => undefined),
-    emitSideEffectsMock: vi.fn(),
   };
 });
 
@@ -87,9 +85,7 @@ vi.mock("@synap/database/agent-governance", () => ({
   }),
 }));
 
-vi.mock("@synap/events", () => ({
-  emitSideEffects: emitSideEffectsMock,
-}));
+vi.mock("@synap/events", () => ({}));
 
 vi.mock("../realtime-broadcast.js", () => ({
   broadcastNotification: broadcastMock,
@@ -125,7 +121,6 @@ beforeEach(() => {
   findExistingPendingDuplicateMock.mockReset();
   findExistingPendingDuplicateMock.mockResolvedValue(null);
   broadcastMock.mockClear();
-  emitSideEffectsMock.mockClear();
   // Owning-user lookup returns an agent user (so agent governance applies and
   // the propose branch is reachable), then the workspace lookup.
   selectQueue.rows = [

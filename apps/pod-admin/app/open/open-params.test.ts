@@ -218,7 +218,7 @@ describe("openRedirect", () => {
   });
 });
 
-describe("a member's space link draws the map on /open (decision 2fc8b713)", () => {
+describe("a member's space link draws its page on /open (decision 0aff1d8a)", () => {
   const source = (path: string) =>
     readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
