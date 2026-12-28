@@ -30,6 +30,8 @@ import {
   focusSessions,
   eq,
   and,
+  or,
+  proposals,
   drizzleSql,
   LifecycleConflictError,
   oweSlotTransitions,
@@ -3153,10 +3155,71 @@ async function adoptionGoalCriteria(
   }
 }
 
+/**
+ * `ask.nextTime.proposalId` is the door "Automate this next time" opens, and
+ * an agent supplies it. Kept only when that proposal exists, is PENDING and was
+ * filed by this author on this session; otherwise just the proposalId is
+ * dropped (the card and its line stay) and the sentence names what was dropped.
+ * ONE check for every door that files an ask through `updateFocusSession`
+ * (synap_ask_person, synap_update_session).
+ */
+export async function vetAskNextTimeProposals(
+  params: UpdateFocusSessionParams
+): Promise<{ params: UpdateFocusSessionParams; notes: string[] }> {
+  const notes: string[] = [];
+  const author = params.agentUserId ?? params.userId;
+  const vet = async (item: OutputItem): Promise<OutputItem> => {
+    const ask = item?.ask;
+    if (!ask || ask.mode !== "act" || !ask.nextTime?.proposalId) return item;
+    const proposalId = ask.nextTime.proposalId;
+    const valid = z.string().uuid().safeParse(proposalId).success;
+    const [row] = valid
+      ? await db
+          .select({ id: proposals.id })
+          .from(proposals)
+          .where(
+            and(
+              eq(proposals.id, proposalId),
+              eq(proposals.status, "pending"),
+              eq(proposals.sessionId, params.sessionId),
+              or(
+                eq(proposals.agentUserId, author),
+                eq(proposals.createdBy, author)
+              )
+            )
+          )
+          .limit(1)
+      : [];
+    if (row) return item;
+    notes.push(
+      `"${item.label}": ask.nextTime.proposalId was dropped: ${proposalId} is not a pending proposal you filed on this session, so "Automate this next time" would open nothing of yours. The line stays on the card. File the proposal on this session first, then send its id.`
+    );
+    const { proposalId: _dropped, ...nextTime } = ask.nextTime;
+    return { ...item, ask: { ...ask, nextTime } };
+  };
+  const expectedOutputs = params.expectedOutputs
+    ? await Promise.all(params.expectedOutputs.map(vet))
+    : undefined;
+  const addOutput = params.addOutput ? await vet(params.addOutput) : undefined;
+  return {
+    params: {
+      ...params,
+      ...(expectedOutputs ? { expectedOutputs } : {}),
+      ...(addOutput ? { addOutput } : {}),
+    },
+    notes,
+  };
+}
+
 export async function updateFocusSession(
   params: UpdateFocusSessionParams
 ): Promise<UpdateFocusSessionResult> {
   const goalNotes: string[] = [];
+  // An act's "Automate this next time" door opens a proposal: only one this
+  // author filed on this session (said back when dropped, never silent).
+  const vetted = await vetAskNextTimeProposals(params);
+  params = vetted.params;
+  goalNotes.push(...vetted.notes);
   const result = await applySessionUpdate(params, goalNotes);
   if (result.status !== "updated" && result.status !== "proposed") {
     return result;
