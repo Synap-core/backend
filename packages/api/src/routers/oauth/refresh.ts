@@ -817,6 +817,22 @@ export async function revokeRefreshFamily(
 }
 
 /**
+ * Revoke every live refresh token of every pod app this person connected:
+ * they were removed from the pod. Their keys are the caller's to revoke, after
+ * this (a refresh already minting then fails its rotation). Adding the person
+ * back later revives none of them: they sign in to each app again.
+ */
+export async function revokePersonAppRefreshTokens(
+  userId: string
+): Promise<void> {
+  const connections = await db
+    .select({ id: apps.id })
+    .from(apps)
+    .where(and(eq(apps.ownerUserId, userId), eq(apps.mode, "oauth")));
+  for (const { id } of connections) await revokeConnectionRefreshTokens(id);
+}
+
+/**
  * Revoke every live refresh token of a connection (the app revoked). Its
  * keys are the caller's to revoke (`revokeApp` revokes them with their
  * grants).

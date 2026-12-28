@@ -510,6 +510,73 @@ describe("R4 — a revoked app gets no key", () => {
   });
 });
 
+describe("a person with no access to the pod gets no key", () => {
+  /** Out of every space, by a door that knows nothing of app sign-ins. */
+  const withoutAccess = async <T>(run: () => Promise<T>): Promise<T> => {
+    const seats = (
+      await q<{ id: string; workspace_id: string; role: string }>(
+        `delete from workspace_members where user_id = $1 returning id, workspace_id, role`,
+        [OWNER]
+      )
+    ).rows;
+    expect(seats.length).toBeGreaterThan(0);
+    // Owning a live space is access too: their spaces go to someone else.
+    const owned = (
+      await q<{ id: string }>(
+        `update workspaces set owner_id = 'someone-else' where owner_id = $1 returning id`,
+        [OWNER]
+      )
+    ).rows;
+    try {
+      return await run();
+    } finally {
+      for (const w of owned) {
+        await q(`update workspaces set owner_id = $1 where id = $2`, [
+          OWNER,
+          w.id,
+        ]);
+      }
+      for (const s of seats) {
+        await q(
+          `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+          [s.id, s.workspace_id, OWNER, s.role]
+        );
+      }
+    }
+  };
+  const keyCount = async () =>
+    (await q(`select id from api_keys where instance_id = $1`, [SLOT()])).rows
+      .length;
+
+  it("a refresh is refused and mints nothing; the spent token stays spent once they are back", async () => {
+    const { refresh: rt } = await connect();
+    const before = await keyCount();
+    const refused = await withoutAccess(() => refresh(rt));
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe("invalid_grant");
+    expect(await keyCount()).toBe(before);
+    await usedSecondsAgo(rt, 31);
+    expect((await refresh(rt)).body.error).toBe("invalid_grant");
+  });
+
+  it("a sign-in approved before the removal redeems to nothing", async () => {
+    const code = await consent([{ permission: READ, workspaceId: BRAND }]);
+    const before = await keyCount();
+    const refused = await withoutAccess(() =>
+      tokenRequest({
+        grant_type: "authorization_code",
+        code,
+        client_id: STUDIO,
+        redirect_uri: STUDIO_CB,
+        code_verifier: VERIFIER,
+      })
+    );
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe("invalid_grant");
+    expect(await keyCount()).toBe(before);
+  });
+});
+
 describe("a server failure mid-refresh leaves the token unspent (review S1)", () => {
   // The failures are the pod's own (a table gone, a constraint): a DB blip
   // AFTER the claim, once inside the mint (the key exists by then) and once

@@ -629,6 +629,8 @@ describe("a request this person may not decide: why, in place of every button", 
       /<p data-cannot-decide=""[\s\S]*?<\/p>/.exec(html)?.[0] ?? "(none)"
     ).trim();
   const CANNOT = "You can’t decide this request.";
+  const IN_JOB =
+    "You can’t decide this because you aren’t part of the job it was filed in.";
 
   it.each([
     [
@@ -647,20 +649,15 @@ describe("a request this person may not decide: why, in place of every button", 
       "filed in a session, an admin is not enough: in it too",
       "not-authorized: requires admin",
       { sessionId: "77777777-7777-4777-8777-777777777777" },
-      `${CANNOT} An admin of Sales who is in the job it belongs to can.`,
+      `${IN_JOB} An admin of Sales who is in it can.`,
     ],
     [
       "filed in a session, an editor is not enough: in it too",
       "not-authorized: requires editor",
       { sessionId: "77777777-7777-4777-8777-777777777777" },
-      `${CANNOT} An editor of Sales who is in the job it belongs to can.`,
+      `${IN_JOB} An editor of Sales who is in it can.`,
     ],
-    [
-      "only the people of its session",
-      "session-only",
-      {},
-      `${CANNOT} Only people in the job it belongs to can.`,
-    ],
+    ["only the people of its session", "session-only", {}, IN_JOB],
     [
       "a record they cannot open: nobody is promised",
       "record-only",
@@ -728,13 +725,12 @@ describe("a request this person may not decide: why, in place of every button", 
   });
 
   const NON = "Vous ne pouvez pas décider de cette demande.";
+  const IN_JOB_FR =
+    "Vous ne pouvez pas décider de cela, car vous ne participez pas au travail dans lequel la demande a été déposée.";
   it.each([
     ["not-authorized: requires admin", `${NON} Un admin de Sales le peut.`],
     ["not-authorized: requires editor", `${NON} Un éditeur de Sales le peut.`],
-    [
-      "session-only",
-      `${NON} Seules les personnes du travail auquel elle appartient le peuvent.`,
-    ],
+    ["session-only", IN_JOB_FR],
     [
       "record-only",
       `${NON} Elle porte sur quelque chose que vous ne pouvez pas ouvrir.`,
@@ -751,20 +747,14 @@ describe("a request this person may not decide: why, in place of every button", 
   });
 
   it.each([
-    [
-      "admin",
-      "Un admin de Sales qui participe au travail auquel elle appartient le peut.",
-    ],
-    [
-      "editor",
-      "Un éditeur de Sales qui participe au travail auquel elle appartient le peut.",
-    ],
+    ["admin", "Un admin de Sales qui y participe le peut."],
+    ["editor", "Un éditeur de Sales qui y participe le peut."],
   ])("speaks French, filed in a session: %s", (role, who) => {
     setAmbientCatalogLocale("fr");
     state.proposal = refused(`not-authorized: requires ${role}`, {
       sessionId: "77777777-7777-4777-8777-777777777777",
     });
-    expect(sentence(render())).toBe(`${NON} ${who}`);
+    expect(sentence(render())).toBe(`${IN_JOB_FR} ${who}`);
   });
 
   it("already decided: nothing about deciding it", () => {

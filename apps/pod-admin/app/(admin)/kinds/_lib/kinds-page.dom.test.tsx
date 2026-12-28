@@ -46,7 +46,7 @@ const SLUGS = ["deal", "note", "recipe", "workout"];
 vi.mock("../../../../lib/trpc", () => {
   const answers: Record<string, unknown> = {
     "profiles.list": () => ({ profiles: SLUGS.map(profile) }),
-    "entities.adminListProfiles": () => [],
+    "entities.countByProfileAll": () => ({ counts: {} }),
     "diagnose.global": () => ({
       sections: pod.tidy
         ? [

@@ -50,6 +50,7 @@ import {
   proposals,
   entities,
   eq,
+  isNull,
   and,
   inArray,
   drizzleSql,
@@ -59,6 +60,7 @@ import {
   desc,
   or,
   standsDeclinedSql,
+  personOfOwner,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
@@ -147,7 +149,13 @@ export interface AutomationGovernanceOpts {
    * `RunChainContext.asksFirstWrites`, never from a payload.
    */
   asksFirstWrites?: boolean;
-  workspaceId: string;
+  workspaceId: string | null;
+  /**
+   * The write changes the owner's record that is in no space. `workspaceId`
+   * still judges it; a request and its receipt are filed in no space, for the
+   * owner, so the space's members never read the record's new values.
+   */
+  privateRecord?: boolean;
   subjectType: string;
   /** "create" | "update" — the write action being governed. */
   action: string;
@@ -200,6 +208,12 @@ export interface AutomationGovernanceOpts {
   producerAgentUserId?: string | null;
 }
 
+export const AUTOMATION_WRITE_NEEDS_SPACE =
+  "This run is in no space, and saving or changing a record needs one. Choose the space it saves to in the automation, or start it on something that belongs to a space.";
+
+const PRIVATE_REQUEST_NOT_POSSIBLE =
+  "This change to your record that is in no space needs approval, and the request would be shown to another person, so nothing was filed or changed.";
+
 /**
  * The VERDICT half of {@link checkAutomationWriteOrPropose}: RBAC, the agent
  * ladder and the confused-deputy guard, read-only. It files nothing: the
@@ -228,6 +242,20 @@ export type AutomationWriteDecision =
   | { verdict: "granted"; receiptAgentUserId?: string };
 
 export async function decideAutomationWrite(
+  opts: Parameters<typeof judgeAutomationWrite>[0]
+): Promise<AutomationWriteDecision> {
+  const decision = await judgeAutomationWrite(opts);
+  if (decision.verdict !== "propose" || !opts.privateRecord) return decision;
+  // A request in no space is also read, and decided, by the person behind the
+  // AI that files it (`unplacedRequestVisibleWhere`): only the owner's own.
+  const by = decision.propose.agentUserId;
+  if (by === opts.ownerId || (await personOfOwner(db, by)) === opts.ownerId) {
+    return decision;
+  }
+  return { verdict: "denied", reason: PRIVATE_REQUEST_NOT_POSSIBLE };
+}
+
+async function judgeAutomationWrite(
   opts: Omit<
     AutomationGovernanceOpts,
     | "reasoning"
@@ -257,7 +285,7 @@ export async function decideAutomationWrite(
   const rbac = await verifyPermission({
     db,
     userId: ownerId,
-    workspace: { id: workspaceId },
+    workspace: workspaceId ? { id: workspaceId } : undefined,
     requiredPermission,
   });
 
@@ -268,7 +296,10 @@ export async function decideAutomationWrite(
     );
     return {
       verdict: "denied",
-      reason: rbac.reason || "Permission denied",
+      // No space to judge in: say what the person can act on.
+      reason: workspaceId
+        ? rbac.reason || "Permission denied"
+        : AUTOMATION_WRITE_NEEDS_SPACE,
     };
   }
 
@@ -474,10 +505,18 @@ export async function checkAutomationWriteOrPropose(
     return { denied: true, reason: decision.reason };
   }
 
+  const { ownerId } = opts;
+  // Where the request and receipt are filed: see `privateRecord`.
+  const filedIn = opts.privateRecord ? null : workspaceId;
+
   if (decision.verdict === "propose") {
     return proposeAutomationWrite({
       ...decision.propose,
-      workspaceId,
+      // `sourceId` is the person it is for: the review ladder's owner rung.
+      ...(opts.privateRecord
+        ? { subjectUserId: ownerId, sourceId: ownerId }
+        : {}),
+      workspaceId: filedIn,
       subjectType,
       action,
       data,
@@ -498,7 +537,7 @@ export async function checkAutomationWriteOrPropose(
     await recordAutomationAutoApproveReceipt({
       agentUserId: decision.receiptAgentUserId,
       ownerId: opts.ownerId,
-      workspaceId,
+      workspaceId: filedIn,
       subjectType,
       action,
       automationRunId,
@@ -570,7 +609,7 @@ async function recordAutomationAutoApproveReceipt(opts: {
   agentUserId: string;
   /** Whose automation ran: they find the receipt, whichever AI set it off. */
   ownerId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   subjectType: string;
   action: string;
   automationRunId?: string;
@@ -721,7 +760,7 @@ export async function guardProducerEffect(opts: {
    * `actingUserId` for the facet/relation output verbs.
    */
   principalUserId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   subjectType: string;
   action: string;
   subjectProfileSlug?: string | null;
@@ -815,7 +854,7 @@ export async function guardProducerEffect(opts: {
 export async function guardAgentOutwardEffect(opts: {
   /** The run's governed agent: `RunChainContext.actorAgentUserId`. */
   governedAgentUserId?: string | null;
-  workspaceId: string;
+  workspaceId: string | null;
   /** An outward key only: each is on the engine's outward floor. */
   subjectType: "webhook" | "channel_message";
   action: "send";
@@ -892,7 +931,7 @@ async function announceProposal(p: {
  */
 async function proposeAutomationWrite(opts: {
   agentUserId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   subjectType: string;
   action: string;
   data: Record<string, unknown>;
@@ -922,6 +961,8 @@ async function proposeAutomationWrite(opts: {
    * column contract in `schema/proposals.ts`.
    */
   subjectUserId?: string | null;
+  /** The person a request about their private record is for. */
+  sourceId?: string;
 }): Promise<{ proposed: true; proposalId: string; deduped?: boolean }> {
   const {
     agentUserId,
@@ -998,6 +1039,7 @@ async function proposeAutomationWrite(opts: {
     ...(policyReason ? { policyReason } : {}),
     correlationId: resolvedCorrelationId,
     ...(automationRunId ? { automationRunId } : {}),
+    ...(opts.sourceId ? { sourceId: opts.sourceId } : {}),
   };
 
   // Only a NEW pending proposal opens the run's session (decision d475fb8c
@@ -1159,7 +1201,7 @@ async function proposeAutomationWrite(opts: {
 export async function proposeRulePlaybookRun(opts: {
   ownerId: string;
   actorAgentUserId?: string | null;
-  workspaceId: string;
+  workspaceId: string | null;
   automationId: string;
   automationRunId?: string;
   playbookId?: string;
@@ -1232,7 +1274,9 @@ export async function proposeRulePlaybookRun(opts: {
     .from(proposals)
     .where(
       and(
-        eq(proposals.workspaceId, workspaceId),
+        workspaceId
+          ? eq(proposals.workspaceId, workspaceId)
+          : isNull(proposals.workspaceId),
         eq(proposals.targetType, "playbook"),
         eq(proposals.proposalType, "run"),
         mindsDeclines ? or(pendingWhere, sameAct) : pendingWhere,
@@ -1352,7 +1396,7 @@ type BatchTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 async function coalesceIntoBatchProposal(
   tx: BatchTx,
   input: {
-    workspaceId: string;
+    workspaceId: string | null;
     automationId: string;
     batchId: string;
     subjectId: string;
@@ -1365,7 +1409,9 @@ async function coalesceIntoBatchProposal(
     .from(proposals)
     .where(
       and(
-        eq(proposals.workspaceId, input.workspaceId),
+        input.workspaceId
+          ? eq(proposals.workspaceId, input.workspaceId)
+          : isNull(proposals.workspaceId),
         eq(proposals.targetType, "playbook"),
         eq(proposals.proposalType, "run"),
         eq(proposals.status, ProposalStatus.PENDING),

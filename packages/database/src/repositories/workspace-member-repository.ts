@@ -9,6 +9,7 @@ import { workspaceMembers, invites } from "../schema/index.js";
 import { eq, and } from "drizzle-orm";
 import { pauseAutomationsOfRemovedMember } from "../utils/automation-owner-access.js";
 import { mirrorPodRoleFromSpace } from "../utils/pod-role.js";
+import { handOverNamedSpaces } from "../utils/space-owner.js";
 
 export interface AddMemberInput {
   workspaceId: string;
@@ -82,14 +83,19 @@ export class WorkspaceMemberRepository {
   async remove(input: RemoveMemberInput, actingUserId: string): Promise<void> {
     // Agents hold no seat: an agent acting for this person loses the space
     // with the person's membership, because it acts through it.
-    await this.db
-      .delete(workspaceMembers)
-      .where(
-        and(
-          eq(workspaceMembers.workspaceId, input.workspaceId),
-          eq(workspaceMembers.userId, input.userId)
-        )
-      );
+    // The space stops naming them its owner with the seat, in one
+    // transaction: the name alone would let them back in.
+    await this.db.transaction(async (tx: any) => {
+      await tx
+        .delete(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, input.workspaceId),
+            eq(workspaceMembers.userId, input.userId)
+          )
+        );
+      await handOverNamedSpaces(tx, input);
+    });
 
     // Leaving the pod-admin space ends the pod role (R3 W1 dual-write).
     await mirrorPodRoleFromSpace(this.db, input);
@@ -116,16 +122,23 @@ export class WorkspaceMemberRepository {
     input: UpdateRoleInput,
     actingUserId: string
   ): Promise<WorkspaceMemberRow> {
-    const [member] = await this.db
-      .update(workspaceMembers)
-      .set({ role: input.newRole })
-      .where(
-        and(
-          eq(workspaceMembers.workspaceId, input.workspaceId),
-          eq(workspaceMembers.userId, input.userId)
-        )
-      )
-      .returning();
+    const member: WorkspaceMemberRow = await this.db.transaction(
+      async (tx: any) => {
+        const [row] = await tx
+          .update(workspaceMembers)
+          .set({ role: input.newRole })
+          .where(
+            and(
+              eq(workspaceMembers.workspaceId, input.workspaceId),
+              eq(workspaceMembers.userId, input.userId)
+            )
+          )
+          .returning();
+        // A demoted owner is no longer the owner the space names.
+        if (input.newRole !== "owner") await handOverNamedSpaces(tx, input);
+        return row;
+      }
+    );
 
     // A role in the pod-admin space is the pod role (R3 W1 dual-write).
     await mirrorPodRoleFromSpace(this.db, input);

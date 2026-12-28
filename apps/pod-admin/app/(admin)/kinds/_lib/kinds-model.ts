@@ -4,7 +4,7 @@
  *
  * PURE: the page's three reads in, rows out — tested at the seam.
  *   • `profiles.list` — every active kind the viewer can see.
- *   • `entities.adminListProfiles` — pod-wide live-record counts BY SLUG.
+ *   • `entities.countByProfileAll` — pod-wide live-record counts BY SLUG.
  *     Twins (several rows on one slug) therefore share ONE count: the records
  *     carry a slug, not a row, so the count is said once per slug and every
  *     twin row says it is shared.
@@ -21,8 +21,9 @@ export const KINDS_TITLE = "Kinds";
 export const KINDS_DESCRIPTION =
   "The kinds of things your pod holds, how many of each, and what needs tidying.";
 
-/** The pill of a kind with no live record (the card shows it instead of "0 records"). */
-export const NO_RECORDS_PILL = "No records";
+/** Why a kind carries a pill; its words come from the catalog (`pill.<reason>`). */
+export type KindPillReason = "reserved" | "duplicate" | "noRecords";
+export type KindPill = { kind: StatusKind; reason: KindPillReason };
 
 export interface ProfileLike {
   id: string;
@@ -138,7 +139,7 @@ export interface KindRow {
   records: number | null;
   /** Other rows on the same slug — the count above is theirs too. */
   twinCount: number;
-  pill: { kind: StatusKind; label: string } | null;
+  pill: KindPill | null;
   profile: ProfileLike;
 }
 
@@ -150,10 +151,10 @@ export function kindPill(
   id: string,
   slug: string,
   f: SchemaFindings
-): { kind: StatusKind; label: string } | null {
-  if (f.reservedIds.has(id)) return { kind: "down", label: "Reserved" };
-  if (f.twins.has(slug)) return { kind: "stale", label: "Duplicate slug" };
-  if (f.zeroRecordIds.has(id)) return { kind: "stale", label: NO_RECORDS_PILL };
+): KindPill | null {
+  if (f.reservedIds.has(id)) return { kind: "down", reason: "reserved" };
+  if (f.twins.has(slug)) return { kind: "stale", reason: "duplicate" };
+  if (f.zeroRecordIds.has(id)) return { kind: "stale", reason: "noRecords" };
   return null;
 }
 

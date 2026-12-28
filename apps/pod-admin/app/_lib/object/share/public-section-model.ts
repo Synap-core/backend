@@ -56,6 +56,8 @@ export type PublicCopyFailure = PublicCopyAction | "refresh";
 
 export interface PublicSectionInput {
   document: PublicCopyDocumentRead;
+  /** A page made from a document (`offersPublicCopy`). */
+  madePage?: boolean;
   status: PublicCopyStatusState;
   /** The page link a publish handed out in this page's life, if any. */
   heldLink: string | null;
@@ -87,6 +89,22 @@ export type PublicSectionView =
     }
   | { kind: "confirmStop" };
 
+/**
+ * Is a public copy offered here at all? A text document its reader may share,
+ * or a page made from a document: it holds no live read, so publishing it
+ * freezes nothing it does not show. Who may publish a made page is asked of
+ * the pod (`shares.publicCopy`): `canShare` cannot tell "not you" from "not
+ * in this space", and only the second has a next step.
+ */
+export function offersPublicCopy(
+  document: { canShare: boolean; type: string },
+  madePage: boolean
+): boolean {
+  return madePage
+    ? document.type === "html"
+    : document.canShare && isPublicCopyText(document.type);
+}
+
 function asDate(value: Date | string | null): Date | null {
   if (!value) return null;
   const d = value instanceof Date ? value : new Date(value);
@@ -100,8 +118,9 @@ export function publicSectionView(
   const { document } = input;
   if (document.state === "loading") return { kind: "checking" };
   if (document.state === "failed") return { kind: "unread" };
-  if (!document.canShare) return { kind: "notAllowed" };
-  if (!isPublicCopyText(document.type)) return { kind: "notText" };
+  if (!offersPublicCopy(document, input.madePage ?? false)) {
+    return { kind: document.canShare ? "notText" : "notAllowed" };
+  }
   const { status } = input;
   if (status.state === "idle" || status.state === "loading") {
     return { kind: "checking" };

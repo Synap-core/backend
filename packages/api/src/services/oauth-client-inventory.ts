@@ -11,8 +11,11 @@
  * are read THROUGH those keys: who connected one, how many keys it holds, when
  * one was last used.
  *
- * Revoke = stop every key minted for the client (and their grants) and burn
- * any authorization code still waiting to be exchanged. The client row is
+ * Revoke = stop every key minted for the client (and their grants), burn any
+ * authorization code still waiting to be exchanged, and end whatever would
+ * renew one: a client of any kind may be named here, and a pod app holds
+ * refresh tokens (per connection), or a signed-in device when it signs people
+ * in on their computers. The client row is
  * KEPT: deleting it would only make the next registration a new row (claude.ai
  * re-registers on demand) while erasing the record of what was cut off. A
  * revoked client reaches nothing until a person consents again — the same
@@ -33,16 +36,20 @@ import {
 } from "@synap/database";
 import {
   apiKeys,
+  apps,
   oauthAuthorizationCodes,
   oauthClients,
+  personDevices,
   users,
 } from "@synap/database/schema";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
+import { revokePersonDevice } from "@synap/database/person-devices";
 import { auditLog } from "../utils/audit-log.js";
 import {
   oauthClientInstancePrefix,
   parseOauthKeyInstanceId,
 } from "../routers/oauth/config.js";
+import { revokeConnectionRefreshTokens } from "../routers/oauth/refresh.js";
 
 /** Keys whose `instance_id` starts with `prefix` (one client, or every client). */
 const mintedWhere = (prefix: string) =>
@@ -198,8 +205,9 @@ export async function getOauthClient(clientId: string) {
 
 /**
  * Cut a client off: burn every authorization code not yet exchanged (so a
- * consent already in flight cannot mint a fresh key after this returns), then
- * revoke every live key minted for it and their grants. The client row stays
+ * consent already in flight cannot mint a fresh key after this returns), end
+ * every refresh token and device it holds (a refresh already minting then
+ * fails and revokes the key it minted), then revoke every live key minted for it and their grants. The client row stays
  * (see the file header). Idempotent.
  */
 export async function revokeOauthClient(args: {
@@ -223,6 +231,28 @@ export async function revokeOauthClient(args: {
       )
     )
     .returning({ codeHash: oauthAuthorizationCodes.codeHash });
+  const connections = await db
+    .select({ id: apps.id })
+    .from(apps)
+    .where(
+      and(eq(apps.oauthClientId, client.clientId), eq(apps.mode, "oauth"))
+    );
+  for (const { id } of connections) await revokeConnectionRefreshTokens(id);
+  const devices = await db
+    .select({ id: personDevices.id })
+    .from(personDevices)
+    .where(
+      and(
+        eq(personDevices.clientId, client.clientId),
+        isNull(personDevices.revokedAt)
+      )
+    );
+  for (const { id } of devices) {
+    await revokePersonDevice(db, {
+      deviceId: id,
+      reason: `OAuth client revoked: ${client.clientName}`,
+    });
+  }
   const revoked = await revokeApiKeys(db, {
     where: and(
       mintedWhere(oauthClientInstancePrefix(client.clientId)),

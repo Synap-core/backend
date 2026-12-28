@@ -86,7 +86,7 @@ export async function recordObservationFromAutomation(
     // holds only a shared secret (a webhook delivery, or an `asserted` fact):
     // the agent owning the flow does not vouch for what the sender said.
     trust: actorAgentUserId && !input.unverifiedSource ? "keyed" : "asserted",
-    workspaceId: input.workspaceId,
+    workspaceId: input.workspaceId ?? undefined,
     ...(obs.occurredAt ? { occurredAt: obs.occurredAt } : {}),
     automationContext: input.automationContext,
     triggerProducerUserId: actorAgentUserId ?? input.ownerId,
