@@ -37,6 +37,7 @@ import {
   setSessionStatus,
 } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
+import { isSetAside } from "@synap-core/types/needs-you";
 import {
   isOwedSlot,
   slotEndsWithSession,
@@ -84,7 +85,11 @@ export async function staleStoppedSession(input: {
     );
     // The SQL said every owed slot ends with the session; the rule says so
     // again here, in the lock, before anything is stamped.
-    if (owed.length === 0 || !owed.every(slotEndsWithSession)) return null;
+    // An ask the person set aside (Later, still in the future) is theirs, not
+    // the reaper's: it is no candidate and is never stamped.
+    const reapable = (o: ExpectedOutput): boolean =>
+      slotEndsWithSession(o) && !isSetAside(o.laterUntil, now);
+    if (owed.length === 0 || !owed.every(reapable)) return null;
 
     const at = now.toISOString();
     let closedQuestions = 0;
@@ -118,7 +123,7 @@ export async function staleStoppedSession(input: {
           outputs,
           "session_ended",
           now,
-          slotEndsWithSession
+          reapable
         ),
       },
     });
