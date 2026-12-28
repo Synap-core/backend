@@ -142,7 +142,6 @@ import {
   entityVectors,
   entities as entitiesTable,
   drizzleSql,
-  RelationRepository,
   ProfileResolutionService,
   PropertyDefRepository,
   EntityUpsertService,
@@ -209,6 +208,7 @@ import { searchService } from "@synap/search";
 import { createLogger } from "@synap-core/core";
 import { randomUUID } from "crypto";
 import { writeRelationAsDependency } from "../services/links/dependency-links.js";
+import { createRelationOwing } from "../services/links/relation-fact.js";
 import { nameCapturedSubject } from "../services/captures/captured-subject.js";
 import { computeCaptureGraphIdempotencyKey } from "../utils/pending-capture-dedup.js";
 import { markServiceCredentialError } from "../utils/credential-auto-repair.js";
@@ -223,7 +223,6 @@ import { oweWithNoWrite } from "../utils/nudge-fact.js";
 import { commitEntityWrite, echoAs } from "../services/entities/entity-fact.js";
 import { setBodyOwingFact } from "../services/entity-body/create-document-fact.js";
 import {
-  eventRepository,
   linkEntityToProject,
   getRequestGrant,
   assertNoUnfiledAskDefinition,
@@ -3560,11 +3559,6 @@ const captureBaseRouter = router({
             : {}),
         },
       };
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const relationRepo = new RelationRepository(database, eventRepo);
       const entitiesCaller = entitiesRouter.createCaller({
         ...ctx,
         factSource: "capture",
@@ -4504,7 +4498,8 @@ const captureBaseRouter = router({
               ? { proposalId: captureReceiptId }
               : {},
           })) ??
-          relationRepo.create(
+          // The edge and its `relation.create` fact commit together.
+          createRelationOwing(
             {
               id: randomUUID(),
               sourceEntityId: rel.sourceEntityId,
@@ -4517,7 +4512,12 @@ const captureBaseRouter = router({
                 ? { sourceProposalId: captureReceiptId }
                 : {}),
             },
-            userId
+            {
+              actingUserId: userId,
+              agentUserId: ctx.agentUserId ?? null,
+              sessionId: ctx.sessionId ?? null,
+              origin: ctx.origin,
+            }
           ),
       };
 
@@ -5477,13 +5477,8 @@ const captureBaseRouter = router({
       const workspaceId = ctx.workspaceId;
 
       const database = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
       const profileService = new ProfileResolutionService(database);
       const propDefRepo = new PropertyDefRepository(database);
-      const relationRepo = new RelationRepository(database, eventRepo);
       // ONE batch: every role this apply attaches announces it, so a
       // propose-mode activator ("Qualify a lead") files ONE proposal for the
       // whole graph instead of one per record.
@@ -5702,7 +5697,7 @@ const captureBaseRouter = router({
             }) =>
               // `blocks` / `depends_on` ⇒ THE dependency edge.
               (await writeRelationAsDependency({ ...rel, userId })) ??
-              relationRepo.create(
+              createRelationOwing(
                 {
                   id: randomUUID(),
                   sourceEntityId: rel.sourceEntityId,
@@ -5711,7 +5706,12 @@ const captureBaseRouter = router({
                   workspaceId,
                   userId,
                 },
-                userId
+                {
+                  actingUserId: userId,
+                  agentUserId: ctx.agentUserId ?? null,
+                  sessionId: ctx.sessionId ?? null,
+                  origin: ctx.origin,
+                }
               ),
           },
           {
