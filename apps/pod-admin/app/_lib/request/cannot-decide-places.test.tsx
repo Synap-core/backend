@@ -175,7 +175,9 @@ describe("Resume, on the toast of a stopped approval", () => {
       data: { viewerCanReview: false, viewerCanReviewReason: "session-only" },
     };
     const html = toast();
-    expect(text(html)).toContain("You can’t decide this because you aren’t part of the job it was filed in.");
+    expect(text(html)).toContain(
+      "You can’t decide this because you aren’t part of the job it was filed in."
+    );
     expect(html).not.toContain("<button");
   });
 

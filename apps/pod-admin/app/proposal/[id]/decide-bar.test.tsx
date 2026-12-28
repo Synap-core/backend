@@ -657,12 +657,7 @@ describe("a request this person may not decide: why, in place of every button", 
       { sessionId: "77777777-7777-4777-8777-777777777777" },
       `${IN_JOB} An editor of Sales who is in it can.`,
     ],
-    [
-      "only the people of its session",
-      "session-only",
-      {},
-      IN_JOB,
-    ],
+    ["only the people of its session", "session-only", {}, IN_JOB],
     [
       "a record they cannot open: nobody is promised",
       "record-only",
@@ -735,10 +730,7 @@ describe("a request this person may not decide: why, in place of every button", 
   it.each([
     ["not-authorized: requires admin", `${NON} Un admin de Sales le peut.`],
     ["not-authorized: requires editor", `${NON} Un éditeur de Sales le peut.`],
-    [
-      "session-only",
-      IN_JOB_FR,
-    ],
+    ["session-only", IN_JOB_FR],
     [
       "record-only",
       `${NON} Elle porte sur quelque chose que vous ne pouvez pas ouvrir.`,
@@ -755,14 +747,8 @@ describe("a request this person may not decide: why, in place of every button", 
   });
 
   it.each([
-    [
-      "admin",
-      "Un admin de Sales qui y participe le peut.",
-    ],
-    [
-      "editor",
-      "Un éditeur de Sales qui y participe le peut.",
-    ],
+    ["admin", "Un admin de Sales qui y participe le peut."],
+    ["editor", "Un éditeur de Sales qui y participe le peut."],
   ])("speaks French, filed in a session: %s", (role, who) => {
     setAmbientCatalogLocale("fr");
     state.proposal = refused(`not-authorized: requires ${role}`, {

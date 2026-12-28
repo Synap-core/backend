@@ -104,10 +104,7 @@ import {
   goalSummaryText,
   goalWriteNotice,
 } from "../goal-page-model";
-import {
-  useConsoleLocale,
-  useT,
-} from "../../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import {
   ASK_VERB_KEY,
   goalPageLayout,
