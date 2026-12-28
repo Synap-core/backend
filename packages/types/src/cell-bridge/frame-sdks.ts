@@ -248,7 +248,8 @@ export const SYNAP_VIEW_SDK: string = `
           // leave it) too: a host sends it only to a cell that declared it.
           // Contract 37's 'placement' and 'hostInset' (page-cell.ts): sent
           // only to a cell that IS the object's page (presentation: page).
-          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand', 'proposed', 'placement', 'hostInset'];
+          // Contract 64's 'besideKinds': the kinds the host opens beside.
+          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand', 'proposed', 'placement', 'hostInset', 'besideKinds'];
           for (var i = 0; i < V3_FIELDS.length; i++) {
             if (Object.prototype.hasOwnProperty.call(ctx, V3_FIELDS[i])) context[V3_FIELDS[i]] = ctx[V3_FIELDS[i]];
           }

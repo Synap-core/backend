@@ -31,6 +31,8 @@ import { formatRelative, isUuid } from "../../../lib/format";
 import { objectWebAlternative } from "../../../lib/open-in";
 import { OpenLoading, OpenObject } from "../open-shell";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
+import type { ObjectPageProps } from "../../_lib/object/object-page";
+import type { ObjectFrame } from "../../_lib/object/views/object-frame";
 
 const PLACEHOLDER_UUID = "00000000-0000-4000-8000-000000000000";
 
@@ -38,10 +40,13 @@ export function BounceView({
   type,
   id,
   viewerIsPodAdmin,
+  frame,
 }: {
   type: KnownOpenType;
   id: string;
   viewerIsPodAdmin: boolean;
+  /** Where it draws; absent: the receiver card. */
+  frame?: ObjectFrame;
 }) {
   const lookup = isUuid(id) && type !== "cell";
   const resolved = trpc.diagnose.resolveOpen.useQuery(
@@ -63,7 +68,8 @@ export function BounceView({
 
   useReauthOnUnauthorized(resolved.error);
 
-  if (lookup && resolved.isLoading) return <OpenLoading />;
+  if (lookup && resolved.isLoading)
+    return frame ? frame.loading("Loading…") : <OpenLoading />;
 
   const facts = [
     ...(spaceName ? [{ label: "Space", value: spaceName }] : []),
@@ -79,29 +85,28 @@ export function BounceView({
     viewerIsPodAdmin ? "admin" : "member"
   );
   const card = bounceCard({ consolePage: !!consolePage });
-  return (
-    <OpenObject
-      header={{
-        kind: type,
-        title: receipt?.title ?? noun,
-        summary: card.summary ?? undefined,
-        status: card.status ? { kind: "unknown", label: card.status } : null,
-        primaryAction: consolePage ? (
-          <Button
-            as={Link}
-            href={consolePage.href}
-            size="sm"
-            radius="md"
-            color="primary"
-          >
-            {consolePage.label}
-          </Button>
-        ) : undefined,
-      }}
-      facts={facts.length > 0 ? facts : undefined}
-      advanced={
-        receipt ? { ids: [{ label: `${noun} id`, value: id }] } : undefined
-      }
-    />
-  );
+  const page: ObjectPageProps = {
+    header: {
+      kind: type,
+      title: receipt?.title ?? noun,
+      summary: card.summary ?? undefined,
+      status: card.status ? { kind: "unknown", label: card.status } : null,
+      primaryAction: consolePage ? (
+        <Button
+          as={Link}
+          href={consolePage.href}
+          size="sm"
+          radius="md"
+          color="primary"
+        >
+          {consolePage.label}
+        </Button>
+      ) : undefined,
+    },
+    facts: facts.length > 0 ? facts : undefined,
+    advanced: receipt
+      ? { ids: [{ label: `${noun} id`, value: id }] }
+      : undefined,
+  };
+  return frame ? frame.object(page) : <OpenObject {...page} />;
 }

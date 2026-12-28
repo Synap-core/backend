@@ -4,6 +4,7 @@ import {
   FRAME_OPEN_SLUG_KINDS,
 } from "@synap-core/types/cell-bridge";
 import {
+  FRAME_BESIDE_KINDS,
   handleFrameConnectSource,
   handleFrameLink,
   handleFrameOpen,
@@ -11,6 +12,7 @@ import {
 } from "./html-frame-links";
 import {
   BESIDE_KINDS,
+  PAGE_FIRST_KINDS,
   besideTarget,
   opensBeside,
 } from "../../beside/beside-model";
@@ -346,9 +348,9 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
   describe("beside the page (the beside host's `beside`)", () => {
     // The real host decision, minus the window: on, wide, listed kind.
     const host = (on: boolean, calls: string[]) =>
-      function beside(kind: string, id: string): boolean {
+      function beside(kind: string, id: string, asked?: boolean): boolean {
         const target = besideTarget(kind, id);
-        if (!opensBeside(target, on, true)) return false;
+        if (!opensBeside(target, on, true, asked)) return false;
         calls.push(`beside ${kind}:${id}`);
         return true;
       };
@@ -356,8 +358,11 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
     // The beside kinds a frame may name (`FRAME_OPEN_KINDS`). A room
     // (`channel`) opens beside from the console's own doors, not yet from a
     // frame: the frame contract does not list it (checked below).
-    const frameBesideKinds = BESIDE_KINDS.filter((kind) =>
-      (FRAME_OPEN_KINDS as readonly string[]).includes(kind)
+    // A document and a view wait to be asked (below).
+    const frameBesideKinds = BESIDE_KINDS.filter(
+      (kind) =>
+        (FRAME_OPEN_KINDS as readonly string[]).includes(kind) &&
+        !PAGE_FIRST_KINDS.includes(kind)
     );
 
     it("a listed kind opens beside, and the page stays where it is", () => {
@@ -402,6 +407,37 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
         });
         expect(calls, kind).toEqual([`here /open/${kind}/${ID}`]);
       }
+    });
+
+    it("a document or a view asked for beside (`placement: side`, frame contract 64) opens beside", () => {
+      for (const kind of ["document", "view"]) {
+        const { e, calls } = env();
+        e.beside = host(true, calls);
+        const data = {
+          type: "synap:surface:open",
+          surface: {
+            kind: "object",
+            objectKind: kind,
+            objectId: ID,
+            placement: "side",
+          },
+        };
+        const done = handleFrameOpen({ source: FRAME, data }, FRAME, e);
+        expect(done?.action, kind).toBe("beside");
+        expect(calls, kind).toEqual([`beside ${kind}:${ID}`]);
+      }
+    });
+
+    it("a frame is told the panel's own kinds it may name, documents and views among them", () => {
+      expect(FRAME_BESIDE_KINDS).toEqual([
+        "entity",
+        "session",
+        "track",
+        "playbook",
+        "channel",
+        "document",
+        "view",
+      ]);
     });
 
     it("switched off, the page opens as before", () => {

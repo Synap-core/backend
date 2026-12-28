@@ -239,6 +239,7 @@ vi.mock("../../../lib/trpc", async () => ({
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { governanceReasonMark } from "@synap-core/types/proposals";
 import { DocumentView } from "./document-view";
+import { BESIDE_FRAME } from "../../_lib/beside/beside-frame";
 
 const APPROVE = resolveActionLabel("approve");
 const NOTE = "AGENT-NOTE-ABOUT-THE-PAGE";
@@ -407,6 +408,20 @@ describe("an HTML page's update, waiting, on the page's own /open page", () => {
     expect(iframes(main)).toHaveLength(0);
     expect(main).not.toContain(LIVE);
     expect(main).toContain(LOADING);
+  });
+
+  it("beside another page, the address is that page's: its ?change= opens nothing here", () => {
+    const p = pageReplace();
+    state.proposals[ids.CHANGE] = p;
+    state.waiting = [p];
+    const html = renderToStaticMarkup(
+      <DocumentView id={ids.DOC} frame={BESIDE_FRAME} />
+    );
+    expect(html).toContain("OLD-HEADLINE");
+    expect(html).not.toContain(BAR);
+    // In the panel, never the page's own window inside it.
+    expect(html).toContain("D2 design preview");
+    expect(html).not.toContain("data-reader");
   });
 
   it("deciding it on the page reads the request again, not only the list", async () => {
