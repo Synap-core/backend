@@ -13,6 +13,7 @@ what a pod is, start with [../ARCHITECTURE-OVERVIEW.md](../ARCHITECTURE-OVERVIEW
 | [realtime.md](realtime.md)                                 | Presence, domain events, Yjs co-editing, persistence                      |
 | [hub-protocol.md](hub-protocol.md)                         | The `/api/hub` REST surface: middleware, idempotency, sub-tokens, streams |
 | [api-keys.md](api-keys.md)                                 | Key types, scopes, grants, mint sites                                     |
+| [script-once.md](script-once.md)                           | A script an agent files, run once on a computer with a key the agent never reads |
 | [auth-and-federation.md](auth-and-federation.md)           | Sessions, federated sign-in, trusted issuers, federation routes           |
 | [webhooks.md](webhooks.md)                                 | Inbound providers and outbound delivery                                   |
 | [sync-sources.md](sync-sources.md)                         | Adding a connector sync source                                            |
