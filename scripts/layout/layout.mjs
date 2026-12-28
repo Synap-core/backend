@@ -51,12 +51,12 @@
  * (closed unmerged, missing) HOLDS: it never reads as landed.
  *
  * `Companion:` lines (same grammar, a backend pull request body) name the
- * OTHER order: the dependent repo's change that lands AFTER this one, because
- * it uses what this change adds (a new type member app-bases cannot reference
- * before backend main has it). Only ci.yml's "Dependent repos typecheck" reads
- * them (companionRefs): it typechecks that repo at the companion's ref instead
- * of main. A companion never holds a merge and never moves the other jobs'
- * siblings; after this PR lands, the companion lands next.
+ * dependent repo's change that answers what this change adds. ci.yml's
+ * "Dependent repos typecheck" typechecks that repo at the companion's ref
+ * instead of main (companionRefs), and a companion never moves the other jobs'
+ * siblings. An app-bases companion lands FIRST: the merge bot (merge-bot.mjs,
+ * companionHolds) enqueues this PR only once it is on app-bases main. A
+ * companion in another repo holds nothing and lands right after this PR.
  *   Companion: app-bases@fix/new-filter-field   a branch (or a commit)
  *   Companion: app-bases#412                    a pull request (its head)
  *

@@ -37,6 +37,7 @@ import { DAY_MS } from "@synap-core/types/time";
 import type { IntakeRules } from "./sync-mapping.js";
 import type { SkipSamples } from "./skip-samples.js";
 import type { SyncPace } from "./sync-pacing.js";
+import type { MemberState } from "./member-sync.js";
 import type {
   SyncCounts,
   SyncFailure,
@@ -133,6 +134,12 @@ export interface KindSyncState {
    * run state on a disconnect. Absent / false = not paused.
    */
   paused?: boolean | null;
+  /**
+   * The members read inside each parent record of this kind, and why the pass
+   * stopped when it did (`member-sync.ts`). Absent = the kind declares no
+   * members, or none was read yet.
+   */
+  members?: MemberState | null;
 }
 
 export interface KindStateKey {
