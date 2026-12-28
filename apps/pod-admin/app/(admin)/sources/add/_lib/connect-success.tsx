@@ -44,11 +44,7 @@ import { useProviderConnect } from "../../../../_lib/connect/provider-connect";
 import { isCodeHostProvider } from "../../../../_lib/connect/provider-connect-model";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
 import { KEY_USE_CATALOGS, type KeyUseLine } from "./key-use";
-import {
-  capRows,
-  flowHref,
-  type FirstSyncView,
-} from "./add-source-model";
+import { capRows, flowHref, type FirstSyncView } from "./add-source-model";
 import { readableError } from "../../../../../lib/format";
 import {
   accountLineOf,
@@ -715,10 +711,7 @@ function useFirstDelivery(sourceId: string | null) {
   const view =
     sourceId === null
       ? null
-      : firstDeliveryOf(
-          { isError: read.isError, data: read.data },
-          sourceId
-        );
+      : firstDeliveryOf({ isError: read.isError, data: read.data }, sourceId);
   return { read, view };
 }
 
@@ -758,13 +751,7 @@ function ArrivalRow({
   );
 }
 
-function FeedArrival({
-  proof,
-  href,
-}: {
-  proof: FeedProof;
-  href: string;
-}) {
+function FeedArrival({ proof, href }: { proof: FeedProof; href: string }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const locale = useConsoleLocale();
   const router = useRouter();

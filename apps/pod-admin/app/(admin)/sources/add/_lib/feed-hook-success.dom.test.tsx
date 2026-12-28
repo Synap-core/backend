@@ -162,9 +162,9 @@ describe("a followed feed", () => {
       expect(host.textContent).not.toContain(secret);
     }
     expect(
-      host.querySelector("[data-first-arrival]")?.getAttribute(
-        "data-first-arrival"
-      )
+      host
+        .querySelector("[data-first-arrival]")
+        ?.getAttribute("data-first-arrival")
     ).toBe("arrived");
     expect(host.textContent).toContain("Read for the first time");
     // No verbs, no offers.
@@ -179,9 +179,9 @@ describe("a followed feed", () => {
     open("step=synced&service=cfg-1");
     expect(host.querySelector("[data-success=success]")).not.toBeNull();
     expect(
-      host.querySelector("[data-first-arrival]")?.getAttribute(
-        "data-first-arrival"
-      )
+      host
+        .querySelector("[data-first-arrival]")
+        ?.getAttribute("data-first-arrival")
     ).toBe("waiting");
     expect(host.textContent).toContain("Reading it for the first time");
   });
@@ -207,7 +207,9 @@ describe("a followed feed", () => {
     };
     open("step=synced&service=cfg-1");
     expect(host.querySelector("[data-first-arrival]")).toBeNull();
-    expect(host.textContent).toContain("Whether it was read couldn’t be checked");
+    expect(host.textContent).toContain(
+      "Whether it was read couldn’t be checked"
+    );
   });
 });
 
@@ -235,15 +237,15 @@ describe("an incoming webhook", () => {
     expect(host.textContent).not.toContain("s3cret-once");
     expect(host.textContent).toContain("Acme hook is ready");
     expect(
-      host.querySelector("[data-success-mark]")?.getAttribute(
-        "data-success-mark"
-      )
+      host
+        .querySelector("[data-success-mark]")
+        ?.getAttribute("data-success-mark")
     ).toBe("waiting");
     expect(host.querySelector(".cs-glyph")).toBeNull();
     expect(
-      host.querySelector("[data-first-arrival]")?.getAttribute(
-        "data-first-arrival"
-      )
+      host
+        .querySelector("[data-first-arrival]")
+        ?.getAttribute("data-first-arrival")
     ).toBe("waiting");
     expect(host.textContent).toContain("Waiting for the first delivery");
     act(() => button("Done for now")!.click());
@@ -257,9 +259,9 @@ describe("an incoming webhook", () => {
     act(() => button("I’ve saved it")!.click());
     expect(host.textContent).toContain("First event arrived");
     expect(
-      host.querySelector("[data-success-mark]")?.getAttribute(
-        "data-success-mark"
-      )
+      host
+        .querySelector("[data-success-mark]")
+        ?.getAttribute("data-success-mark")
     ).toBe("success");
     expect(host.textContent).not.toContain("Waiting for the first delivery");
   });

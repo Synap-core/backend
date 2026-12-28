@@ -232,8 +232,7 @@ export const en = {
   "success.hook.ready": "{name} is ready",
   "success.hook.waiting": "Waiting for the first delivery",
   "success.hook.arrived": "First event arrived",
-  "success.hook.readFailed":
-    "Whether anything arrived couldn’t be checked.",
+  "success.hook.readFailed": "Whether anything arrived couldn’t be checked.",
   "success.hook.doneForNow": "Done for now",
 } as const;
 
