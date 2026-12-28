@@ -39838,12 +39838,25 @@ export interface KnowhowOverview {
 		unavailable?: true;
 		workspaceId: string | null;
 	}>;
-	/** The live exceptions the viewer can see (`governanceRules.listAll`). */
+	/**
+	 * The live exceptions the viewer can see (`governanceRules.listAll`), and
+	 * how many of them carry each verdict (the Exceptions page's Type filter).
+	 */
 	exceptions: {
+		byVerdict: {
+			auto: number;
+			deny: number;
+			propose: number;
+		};
 		total: number;
 	};
-	/** True when the roster was longer than the walk's cap. */
+	/**
+	 * True when the roster was longer than the walk's cap: reach is then read
+	 * for the first `agents.length` of `agentsTotal` agents.
+	 */
 	capped: boolean;
+	/** Every agent of the viewer's roster, walked or not. */
+	agentsTotal: number;
 	unreadAgents: number;
 	unavailable: AgentReach$1["unavailable"];
 }

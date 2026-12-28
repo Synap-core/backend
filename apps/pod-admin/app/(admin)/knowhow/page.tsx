@@ -20,8 +20,13 @@ import { AlertTriangle, ChevronRight, Globe, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo } from "react";
+import { resolveActionRunModeLabel } from "@synap-core/types/vocabulary";
 import { navHref } from "../../../lib/console-nav";
-import { useT } from "../../../lib/i18n/locale-provider";
+import {
+  approvalMode,
+  type ApprovalVerdict,
+} from "../../../lib/governance-rules/approvals-model";
+import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { HolderStack } from "../../_lib/access/holder-stack";
 import { KNOWHOW_CATALOGS } from "../../_lib/knowhow/copy";
@@ -48,12 +53,16 @@ import { kindIcon } from "../../_lib/object/kind-icon";
 import { ListCard } from "../components/list-page";
 import { PageHeader, PageShell } from "../components/page-header";
 import { ResourceRow, ResourceRowError } from "../components/resource-row";
+import { VerdictIcon } from "../components/verdict-mark";
 import { KnowhowNewButton } from "./_lib/new-menu";
 
 const SpaceIcon = kindIcon("workspace");
+/** The Exceptions lane's rows, the strongest first, as Exceptions lists them. */
+const VERDICT_ORDER: readonly ApprovalVerdict[] = ["deny", "propose", "auto"];
 
 export default function KnowhowHomePage() {
   const t = useT(KNOWHOW_CATALOGS);
+  const locale = useConsoleLocale();
   const router = useRouter();
   const overview = useKnowhowOverview();
   const spaces = trpc.workspaces.list.useQuery(undefined, {
@@ -261,14 +270,44 @@ export default function KnowhowHomePage() {
                   : undefined
               }
             >
-              {null}
+              {/* Each verdict with an exception, a door to Exceptions filtered
+                  to it, in that page's words. */}
+              <div className="-mx-2 divide-y divide-foreground/[0.05]">
+                {VERDICT_ORDER.map((verdict) => {
+                  const n = overview.data?.exceptions.byVerdict[verdict] ?? 0;
+                  if (n === 0) return null;
+                  const mode = approvalMode(verdict);
+                  return (
+                    <ResourceRow
+                      key={verdict}
+                      leading={<VerdictIcon mode={mode} />}
+                      primary={resolveActionRunModeLabel(mode, locale)}
+                      marks={
+                        <span className="type-meta tabular-nums text-foreground/65">
+                          {n}
+                        </span>
+                      }
+                      onSelect={() =>
+                        router.push(navHref("approvals", { verdict }))
+                      }
+                    />
+                  );
+                })}
+              </div>
             </ListCard>
           </div>
         )}
 
         <ReachGapLine
           unread={overview.data?.unreadAgents}
-          capped={overview.data?.capped}
+          capped={
+            overview.data?.capped
+              ? {
+                  read: overview.data.agents.length,
+                  total: overview.data.agentsTotal,
+                }
+              : null
+          }
         />
       </div>
     </PageShell>

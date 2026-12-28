@@ -88,6 +88,8 @@ export const en = {
   "reaches.notNow": "Not reaching now",
   "reaches.failed": "Couldn’t read which agents it reaches.",
   "reaches.capped": "More agents than shown here.",
+  "reaches.cappedOf":
+    "Who each skill and rule reaches is counted for {read} of your {total} agents.",
   "reaches.unread":
     "{n, plural, one {# agent couldn’t be read} other {# agents couldn’t be read}}",
   "reaches.always": "Every turn",
@@ -326,6 +328,8 @@ export const fr: Catalog<typeof en> = {
   "reaches.notNow": "Ne l’atteint pas maintenant",
   "reaches.failed": "Impossible de lire quels agents elle atteint.",
   "reaches.capped": "Plus d’agents que ceux affichés ici.",
+  "reaches.cappedOf":
+    "Ce qu’atteint chaque compétence et chaque règle est compté sur {read} de vos {total} agents.",
   "reaches.unread":
     "{n, plural, one {# agent n’a pas pu être lu} other {# agents n’ont pas pu être lus}}",
   "reaches.always": "À chaque tour",
