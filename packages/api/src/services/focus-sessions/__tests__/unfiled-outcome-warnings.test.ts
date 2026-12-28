@@ -4,6 +4,7 @@
  * is proven through the handler in `update-session-silent-drop.door.pglite.test.ts`.
  */
 import { describe, it, expect } from "vitest";
+import { AskSchema, ASK_MODES } from "@synap-core/types/ask";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { unfiledOutcomeWarnings } from "../outcome-declarations.js";
 import {
@@ -123,5 +124,30 @@ describe("unknownAskKeyWarnings", () => {
     expect(
       unknownAskKeyWarnings({ label: "x", ask: { mode: "zzz", q: 1 } })
     ).toEqual([]);
+  });
+});
+
+describe("unknownAskKeyWarnings is not vacuous", () => {
+  // `if (!arm) return []` turns a schema refactor into silent "no warnings":
+  // every mode the schema declares must resolve to an arm, so a stray key in
+  // it is named.
+  it.each([...ASK_MODES])("mode %s yields an arm and names a stray key", (mode) => {
+    expect(
+      unknownAskKeyWarnings({ label: "x", ask: { mode, zzStray: 1 } })
+    ).toEqual([
+      '"x": ask.zzStray is not an ask field and was not read (`zzStray`).',
+    ]);
+  });
+
+  it("the modes the schema declares are exactly ASK_MODES, none missing", () => {
+    const arms = (
+      AskSchema as unknown as {
+        options?: Array<{ shape: { mode: { value?: unknown } } }>;
+      }
+    ).options;
+    expect(arms?.length).toBeGreaterThan(3);
+    expect(arms!.map((o) => o.shape.mode.value).sort()).toEqual(
+      [...ASK_MODES].sort()
+    );
   });
 });
