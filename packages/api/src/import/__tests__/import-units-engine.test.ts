@@ -362,10 +362,12 @@ describe("units engine: a unit left out", () => {
         file: "Alpha.md",
         reason: "left out: a remark with no idea of its own",
         unit: 2,
+        text: "The design work stays small for now.",
       },
     ]);
     const ids = quality.findings.map((f) => f.id);
-    expect(ids).toContain("units-left-out");
+    // Listed by the review from `foldedRecords`, not said again as a finding.
+    expect(ids).not.toContain("units-left-out");
     expect(ids).not.toContain("folded-records");
     expect(ids).not.toContain("drawn-unaccounted");
   });
@@ -743,5 +745,36 @@ describe("units engine: one pin and one engine for a whole import", () => {
     expect(second.stats.engineFallback).toBeUndefined();
     expect(second.stats.notStructured).toEqual(["Beta.md"]);
     expect(second.stats.units).toMatchObject({ notLabelled: 1 });
+  });
+});
+
+describe("quality report: a passage left out", () => {
+  it("is carried, cut at a word boundary at 600 characters", () => {
+    const report = (text: string) =>
+      buildImportQualityReport({
+        operations: [],
+        stats: {
+          units: { units: 1, skipped: 1 },
+          extractedFolded: [
+            {
+              title: "Lanterns",
+              file: "Fair.md",
+              reason: "skipped",
+              skipReason: "a greeting",
+              unit: 1,
+              text,
+            },
+          ],
+        },
+        aiStructured: true,
+      }).foldedRecords?.[0]?.text;
+
+    expect(report("Lanterns are lit at dusk.")).toBe(
+      "Lanterns are lit at dusk."
+    );
+    // 100 words of eight characters with their space: 75 whole words fit.
+    expect(report("lantern ".repeat(100).trim())).toBe(
+      `${"lantern ".repeat(75).trim()}…`
+    );
   });
 });

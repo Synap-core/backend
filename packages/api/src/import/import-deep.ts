@@ -302,6 +302,8 @@ export interface ImportFoldedRecord {
   skipReason?: string;
   /** Under "skipped": the unit's place in its note (`NoteUnit.n`). */
   unit?: number;
+  /** Under "skipped": the unit's passage, shown to the reviewer. */
+  text?: string;
 }
 
 /**
@@ -1329,6 +1331,7 @@ export async function deepStructureImportItems(
               "no reason given"
             : UNIT_UNANSWERED_REASON,
           unit: unit.n,
+          text: unit.text,
         });
         continue;
       }
@@ -1366,6 +1369,7 @@ export async function deepStructureImportItems(
           reason: "skipped",
           skipReason: `the import's checks left it out (${verdict.dropReason ?? "no-own-content"})`,
           unit: unit.n,
+          text: unit.text,
         });
         continue;
       }
