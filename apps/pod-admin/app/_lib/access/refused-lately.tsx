@@ -8,8 +8,8 @@
  *  - One row per level a refusal tried ("Tried to see agents and tools"),
  *    with how often and when (`refusedRowsView`). Each row is a door to its
  *    request's Review page.
- *  - Allow (the remedy beside the problem) when the key's open request asks
- *    exactly what the row shows. When it asks otherwise, or the pod holds it
+ *  - Allow (the remedy beside the problem) on a "see" row when the key's open
+ *    request asks exactly what it shows. Otherwise, or when the pod holds it
  *    back (its computer's limit must rise), the row offers Review instead,
  *    where the page says it first. No request → neither.
  *  - No refusal → no section. A failed read is a small line with Retry,

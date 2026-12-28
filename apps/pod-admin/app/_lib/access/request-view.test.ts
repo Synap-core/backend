@@ -480,7 +480,8 @@ describe("what Allow answered", () => {
     expect(allowRefusal({ data: { code: "PRECONDITION_FAILED" } })).toBe(
       "review"
     );
-    expect(allowRefusal({ data: { code: "CONFLICT" } })).toBe("failed");
+    expect(allowRefusal({ data: { code: "CONFLICT" } })).toBe("review");
+    expect(allowRefusal({ data: { code: "FORBIDDEN" } })).toBe("failed");
     expect(allowRefusal(null)).toBe("failed");
   });
 
@@ -524,6 +525,33 @@ describe("refusedRowsView — Refused lately (2A)", () => {
       canAllow: false,
       href: "/access/requests/r1",
     });
+  });
+
+  it("allows from the row only a sentence that names what is granted", () => {
+    // "Tried to approve …" would grant delete; "Tried to change …" reads the
+    // same for create and update.
+    for (const permission of [
+      "entity.note.delete",
+      "entity.note.create",
+      "entity.note.update",
+    ]) {
+      const [row] = refusedRowsView(
+        t,
+        [
+          refusal({
+            lines: requestLines([permission]),
+            missing: [permission],
+            requestPermissions: [permission],
+          }),
+        ],
+        "en",
+        NOW
+      );
+      expect(row).toMatchObject({
+        canAllow: false,
+        href: "/access/requests/r1",
+      });
+    }
   });
 
   it("no refusal, no rows: the panel omits the section", () => {

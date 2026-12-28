@@ -97,12 +97,15 @@ export function useAllowRequestFromRow() {
     } catch (err) {
       const e = err as DecisionError;
       if (redirectToLoginIfUnauthorized(e)) return "failed";
-      if (allowRefusal(e) === "review") return "review";
-      showReceipt(failureReceipt(t("access.request.failed"), e));
-      // The request may have changed since the row was read: read it again.
-      void utils.access.invalidate();
-      void utils.signals.invalidate();
-      return "failed";
+      const next = allowRefusal(e);
+      // A CONFLICT's message says what happened (and what was saved, if
+      // anything): say it, then send them to the page.
+      if (next === "failed" || e.data?.code === "CONFLICT") {
+        showReceipt(failureReceipt(t("access.request.failed"), e));
+        void utils.access.invalidate();
+        void utils.signals.invalidate();
+      }
+      return next;
     } finally {
       setBusyId(null);
     }

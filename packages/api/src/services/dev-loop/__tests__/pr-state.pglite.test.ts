@@ -435,6 +435,48 @@ describe("readPullRequestStates — the load it puts on the events hypertable", 
   });
 });
 
+describe("readPullRequestStates — a read that never settles", () => {
+  it("is joined up to 30 s, then left behind: the next read queries for itself", async () => {
+    let selects = 0;
+    // The first query never answers, however it is chained.
+    const hung: unknown = new Proxy(function () {}, {
+      get: (_t, prop) => (prop === "then" ? () => {} : () => hung),
+    });
+    const stuckOnce = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop === "select") {
+          return (...args: unknown[]) =>
+            ++selects === 1 ? hung : Reflect.apply(target.select, target, args);
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const read = () =>
+      readPullRequestStates(
+        [{ repo: REPO, number: 285 }],
+        reader,
+        stuckOnce,
+        SINCE
+      );
+    const t0 = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(t0);
+    try {
+      void read();
+      clock.mockReturnValue(t0 + 30_000);
+      void read();
+      await new Promise((r) => setImmediate(r));
+      expect(selects).toBe(1);
+      clock.mockReturnValue(t0 + 30_001);
+      const states = await read();
+      expect(
+        states.get(pullRequestKey({ repo: REPO, number: 285 }))?.state
+      ).toBe("merged");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
+
 describe("readPullRequestStates — one read per request, bounded, projected", () => {
   const DAY = 24 * 60 * 60 * 1000;
   const counting = () => {

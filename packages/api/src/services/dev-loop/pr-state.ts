@@ -70,6 +70,7 @@ import {
   eventVisibleWhere,
   type EventReader,
 } from "../../access/event-visibility.js";
+import { SESSION_READ_JOIN_MAX_MS } from "../focus-sessions/session-read-flight.js";
 
 export { pullRequestKey };
 
@@ -264,6 +265,8 @@ interface RunningRead {
   prs: ReadonlySet<string>;
   /** Its `since` in ms. */
   since: number;
+  /** When it began: a read that never settles is not joined for ever. */
+  startedAt: number;
   answer: Promise<Map<string, PullRequestStateFacts>>;
 }
 
@@ -302,7 +305,9 @@ export async function readPullRequestStates(
   });
   const byFloor = inFlight.get(database) ?? new Map<string, RunningRead[]>();
   inFlight.set(database, byFloor);
-  const running = byFloor.get(floor) ?? [];
+  const running = (byFloor.get(floor) ?? []).filter(
+    (r) => Date.now() - r.startedAt <= SESSION_READ_JOIN_MAX_MS
+  );
   let read = running.find(
     (r) => r.since <= since && [...unique.keys()].every((k) => r.prs.has(k))
   );
@@ -310,6 +315,7 @@ export async function readPullRequestStates(
     const entry: RunningRead = {
       prs: new Set(unique.keys()),
       since,
+      startedAt: Date.now(),
       answer: readStates(
         unique,
         reader,

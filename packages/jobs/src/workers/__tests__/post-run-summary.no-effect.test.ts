@@ -22,6 +22,8 @@ const h = vi.hoisted(() => ({
   run: null as unknown,
   /** The previous settled run, read by the `changes` gate. */
   previous: null as unknown,
+  /** The `where` of that second read. */
+  previousWhere: null as unknown,
   reads: 0,
   automation: null as unknown,
   steps: [] as unknown[],
@@ -37,7 +39,11 @@ vi.mock("@synap/database", async (importOriginal) => {
         // First read: the run itself. A second read is the `changes` gate
         // peeking the previous settled run.
         automationRuns: {
-          findFirst: async () => (h.reads++ === 0 ? h.run : h.previous),
+          findFirst: async (query: { where?: unknown }) => {
+            if (h.reads++ === 0) return h.run;
+            h.previousWhere = query.where;
+            return h.previous;
+          },
         },
         automations: { findFirst: async () => h.automation },
         automationStepRuns: { findMany: async () => h.steps },
@@ -47,6 +53,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+import { PgDialect } from "drizzle-orm/pg-core";
+import type { SQL } from "drizzle-orm";
 import { ChannelRepository } from "@synap/database";
 import {
   postRunSummary,
@@ -207,6 +215,45 @@ describe("postRunSummary: a run that did nothing posts nothing", () => {
     h.steps = [step("route", "completed"), step("write", "skipped")];
     await postRunSummary("run-1");
     expect(h.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("a recovery says so, in its text, with or without an effect; a plain success does not", async () => {
+    const posted: string[] = [];
+    h.transaction = (async (write: (tx: unknown) => Promise<unknown>) =>
+      write({
+        update: () => ({
+          set: () => ({
+            where: () => ({ returning: async () => [{ id: "run-1" }] }),
+          }),
+        }),
+        insert: () => ({
+          values: async (v: { content: string }) => void posted.push(v.content),
+        }),
+      })) as never;
+    for (const [previous, node] of [
+      ["failed", "route"],
+      ["failed", "write"],
+      ["completed", "write"],
+    ] as const) {
+      h.reads = 0;
+      h.previous = { status: previous };
+      h.run = runWith("completed");
+      h.steps = [step(node, "completed")];
+      await postRunSummary("run-1");
+    }
+    expect(posted).toHaveLength(3);
+    expect(posted[0]).toContain(" recovered — ");
+    expect(posted[1]).toContain(" recovered — ");
+    expect(posted[2]).toContain(" ran — ");
+  });
+
+  it("looks past a cancelled run for the one that says whether it recovered", async () => {
+    h.run = runWith("completed");
+    h.steps = [step("write", "completed")];
+    await postRunSummary("run-1");
+    expect(new PgDialect().sqlToQuery(h.previousWhere as SQL).params).toContain(
+      "cancelled"
+    );
   });
 
   it("default mode: a success that did nothing after a success stays quiet", async () => {

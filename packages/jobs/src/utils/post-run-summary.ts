@@ -431,8 +431,10 @@ export function renderSummary(input: {
   run: AutomationRun;
   steps: AutomationStepRun[];
   status: SummaryStatus;
+  /** A success that is the first after a failure: said as a recovery. */
+  recovered?: boolean;
 }): string {
-  const { automation, run, steps, status } = input;
+  const { automation, run, steps, status, recovered } = input;
   const name = chip("automation", automation.id, automation.name ?? "");
 
   if (status === "timeout") {
@@ -469,9 +471,10 @@ export function renderSummary(input: {
   // success
   const duration = formatDuration(run);
   const stepLabel = `${run.stepsCompleted} ${run.stepsCompleted === 1 ? "step" : "steps"}`;
+  const verb = recovered ? "recovered" : "ran";
   const header = duration
-    ? `✅ ${name} ran — ${stepLabel}, ${duration}`
-    : `✅ ${name} ran — ${stepLabel}`;
+    ? `✅ ${name} ${verb} — ${stepLabel}, ${duration}`
+    : `✅ ${name} ${verb} — ${stepLabel}`;
   const created = harvestCreatedChips(steps);
   return created.length ? `${header}\nCreated ${created.join(", ")}` : header;
 }
@@ -483,7 +486,8 @@ export function renderSummary(input: {
  * "change", so it stays quiet.
  *
  * Looks past `skipped` runs: they did no work, so a rule that failed, then had
- * nothing to do, then worked is back to green with the last one.
+ * nothing to do, then worked is back to green with the last one. Past
+ * `cancelled` ones too: someone stopped them, nothing failed.
  */
 export async function isFirstSuccessAfterFailure(
   run: AutomationRun
@@ -494,6 +498,7 @@ export async function isFirstSuccessAfterFailure(
       ne(automationRuns.id, run.id),
       settledRunStatusWhere(automationRuns.status),
       ne(automationRuns.status, "skipped"),
+      ne(automationRuns.status, "cancelled"),
       lt(automationRuns.startedAt, run.startedAt)
     ),
     orderBy: desc(automationRuns.startedAt),
@@ -599,9 +604,10 @@ export async function postRunSummary(
     const mode = resolveNarrationMode(automation.metadata);
     if (mode === "off") return;
     if (mode === "failures" && !isFailureClass) return;
-    if (mode === "changes" && !isFailureClass) {
-      if (!(await isFirstSuccessAfterFailure(run))) return;
-    }
+    // Back to green: news in every mode, and said as such.
+    const recovered =
+      !isFailureClass && (await isFirstSuccessAfterFailure(run));
+    if (mode === "changes" && !isFailureClass && !recovered) return;
 
     // Load step rows once — used for entity harvest, failure detail, and counts.
     const storedSteps = await db.query.automationStepRuns.findMany({
@@ -610,18 +616,16 @@ export async function postRunSummary(
     });
 
     // A success that did nothing is not news: no message (the run row and its
-    // steps stay the record in the runs UI). Failures always narrate, and so
-    // does a recovery, in every mode (back to green is news even when it wrote
-    // nothing: else the room's last word stays the failure). Classified against the flow that RAN (the run's snapshot).
+    // steps stay the record in the runs UI). Failures narrate, and so does a
+    // recovery that did nothing: else the room's last word stays the failure. Classified against the flow that RAN (the run's snapshot).
     if (
       status === "success" &&
-      mode !== "changes" &&
+      !recovered &&
       ranWithoutEffect(
         storedSteps,
         (run.definitionSnapshot as { flowDefinition?: unknown } | null)
           ?.flowDefinition ?? automation.flowDefinition
-      ) &&
-      !(await isFirstSuccessAfterFailure(run))
+      )
     ) {
       return;
     }
@@ -647,6 +651,7 @@ export async function postRunSummary(
       run: told.run,
       steps,
       status,
+      recovered,
     }).trim();
     if (!content) return;
 
