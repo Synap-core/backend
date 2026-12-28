@@ -62,6 +62,26 @@ export function signInHintFor(
   return cleanSignInHint(consentRequest(returnTo)?.get("synap_sign_in"));
 }
 
+/**
+ * May `/login` press Synap Cloud by itself: the page-level conditions (no flow
+ * id, no refresh, a Cloud-allowed credential). Here, not beside the start it
+ * allows (`lib/cloud-auto-start.ts`): the page asks it on the server, and that
+ * file reads browser-only code.
+ */
+export function autoStartsCloud(opts: {
+  hint: string | null;
+  flowId: string | null;
+  refresh: boolean;
+  podCredentialOnly: boolean;
+}): boolean {
+  return (
+    cleanSignInHint(opts.hint) === "cloud" &&
+    opts.flowId === null &&
+    !opts.refresh &&
+    !opts.podCredentialOnly
+  );
+}
+
 interface FlowNodes {
   ui: { nodes: Array<{ type?: string; attributes?: { name?: unknown } }> };
 }

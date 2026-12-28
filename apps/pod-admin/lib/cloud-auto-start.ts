@@ -12,31 +12,19 @@
  * (cancelled, account not linked, refused), `/login` must show its form, never
  * start again: a loop would trap the person on Cloud's door. Two things stop
  * it. Kratos' own failures return with `?flow=<id>`, which never auto-starts
- * (`autoStartsCloud`). A return with neither session nor flow (cancelled on
+ * (`autoStartsCloud`, lib/login-hint.ts). A return with neither session nor flow (cancelled on
  * Cloud, Back, reload) is caught by a mark in this tab's sessionStorage, kept
  * per `return` URL (it holds the app's own `state`, new for every sign-in),
  * written BEFORE leaving and never cleared. Storage that cannot be read or
  * written counts as "already tried".
  */
-import { cleanSignInHint } from "@synap-core/types/sign-in";
-import { CLOUD_PROVIDER, flowOffersCloud, type KratosFlow } from "./kratos-flow";
+import {
+  CLOUD_PROVIDER,
+  flowOffersCloud,
+  type KratosFlow,
+} from "./kratos-flow";
 
 const MARK_KEY = "synap.cloud-sign-in.started";
-
-/** The page-level conditions (no flow id, no refresh, a Cloud-allowed credential). */
-export function autoStartsCloud(opts: {
-  hint: string | null;
-  flowId: string | null;
-  refresh: boolean;
-  podCredentialOnly: boolean;
-}): boolean {
-  return (
-    cleanSignInHint(opts.hint) === "cloud" &&
-    opts.flowId === null &&
-    !opts.refresh &&
-    !opts.podCredentialOnly
-  );
-}
 
 /**
  * Claim this sign-in's one automatic start. True exactly once per `key` in a

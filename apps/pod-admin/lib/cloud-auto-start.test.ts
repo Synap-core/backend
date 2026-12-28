@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  autoStartsCloud,
-  claimCloudAutoStart,
-  cloudSignInBody,
-} from "./cloud-auto-start";
+import { claimCloudAutoStart, cloudSignInBody } from "./cloud-auto-start";
+import { autoStartsCloud } from "./login-hint";
 import type { KratosFlow } from "./kratos-flow";
 
 const base = {

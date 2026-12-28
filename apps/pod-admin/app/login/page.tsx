@@ -22,8 +22,11 @@
 import { headers } from "next/headers";
 import { checkSession } from "../../lib/kratos";
 import { safeReturnTo } from "../../lib/safe-return-to";
-import { loginHintFor, signInHintFor } from "../../lib/login-hint";
-import { autoStartsCloud } from "../../lib/cloud-auto-start";
+import {
+  autoStartsCloud,
+  loginHintFor,
+  signInHintFor,
+} from "../../lib/login-hint";
 import { LoginForm } from "./LoginForm";
 import { CloudPasskeyStep } from "./CloudPasskeyStep";
 

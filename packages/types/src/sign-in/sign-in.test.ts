@@ -30,12 +30,17 @@ describe("cleanSignInHint", () => {
   it("accepts exactly `cloud`", () => {
     expect(cleanSignInHint("cloud")).toBe("cloud");
   });
-  it.each([[undefined], [null], [""], ["Cloud"], [" cloud"], ["password"], [1]])(
-    "drops %j",
-    (raw) => {
-      expect(cleanSignInHint(raw)).toBeNull();
-    }
-  );
+  it.each([
+    [undefined],
+    [null],
+    [""],
+    ["Cloud"],
+    [" cloud"],
+    ["password"],
+    [1],
+  ])("drops %j", (raw) => {
+    expect(cleanSignInHint(raw)).toBeNull();
+  });
 });
 
 describe("signedInDeviceView", () => {
