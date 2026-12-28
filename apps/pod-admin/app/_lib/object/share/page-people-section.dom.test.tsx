@@ -327,6 +327,34 @@ afterEach(() => {
 });
 
 describe("inviting one person", () => {
+  it.each([
+    ["no_mailer", "This pod can’t send email", /No email was sent|may still/],
+    ["no_answer", "The email may still arrive", /No email was sent|can’t send/],
+    ["not_sent", "No email was sent", /can’t send|may still/],
+  ])(
+    "%s: says what is known of the email, with the link and no other door",
+    async (emailIssue, words, never) => {
+      h.person = { ...(h.person as object), emailIssue };
+      await opened();
+      await typeEmail("ana@x.io");
+      await click("Invite");
+      expect(text()).toContain(words);
+      expect(text()).not.toMatch(never);
+      expect(said.at(-1)).toContain(words);
+      expect(named("Copy invite link")).toBeTruthy();
+      expect(host.querySelectorAll("a")).toHaveLength(0);
+    }
+  );
+
+  it("an email that went is said, with no link to copy", async () => {
+    h.person = { status: "invited", emailSent: true, emailIssue: null };
+    await opened();
+    await typeEmail("ana@x.io");
+    await click("Invite");
+    expect(text()).toContain("Invitation sent to ana@x.io.");
+    expect(named("Copy invite link")).toBeUndefined();
+  });
+
   it("sends the page's NEWEST version, says no email went, and hands the link over", async () => {
     const copied: string[] = [];
     vi.stubGlobal("navigator", {

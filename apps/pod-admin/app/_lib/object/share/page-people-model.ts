@@ -92,15 +92,22 @@ export function endDateToSend(input: {
   return input.typed ?? (input.noEnd ? null : input.held);
 }
 
+type PersonInvite = Exclude<Out["sharePage"], { status: "proposed" }>["person"];
+/** What the pod knows of an email it can't say went. */
+export type InviteMailIssue = NonNullable<PersonInvite["emailIssue"]>;
+
 /** What the last invitation, or the last new version sent, came to. */
 export type PageInvite =
   | { kind: "emailed"; email: string }
   /**
-   * No email went: the link is here, once. `token: null` = not handed out.
+   * No email is known to have gone: the link is here, once. `issue`: this pod
+   * can't send, nobody answered (it may still arrive), or it did not go.
+   * `token: null` = not handed out.
    * `until`: the day it stops, with the invitation or with their access.
    */
   | {
       kind: "copyLink";
+      issue: InviteMailIssue;
       email: string;
       token: string | null;
       until: Date | null;
@@ -125,6 +132,7 @@ export function pageInviteOf(
         ? { kind: "emailed", email: result.email }
         : {
             kind: "copyLink",
+            issue: person.emailIssue ?? "not_sent",
             email: result.email,
             token: person.token ?? null,
             until: earliest(person.expiresAt, result.expiresAt),

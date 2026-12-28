@@ -7,8 +7,10 @@
  * (`shares.sharePage`, `updatePage`, `unsharePage`, `listPageShares`).
  *
  * What it says plainly, because the person would otherwise assume the reverse:
- *   - no email is sent today: the invite link is here, ONCE, to send by hand
- *     (kept per address while the page is open, in that person's ⋯);
+ *   - whether the invitation was emailed, as the pod answered it. When it
+ *     can't say so (it has no way to send, nobody answered, it did not go) the
+ *     invite link is here, ONCE, to send by hand (kept per address while the
+ *     page is open, in that person's ⋯);
  *   - only who joined can open it: an invited person is said to be invited;
  *   - a page made again changes nothing for them until it is sent;
  *   - stopping closes the page for them, and a copy already open in their
@@ -409,6 +411,8 @@ function outcomeWords(invite: PageInvite, sent: boolean): string {
   const t = exportT();
   const words = t((sent ? SENT_WORDS : INVITE_WORDS)[invite.kind], {
     email: invite.email,
+    mail:
+      invite.kind === "copyLink" ? t(`share.page.mail.${invite.issue}`) : "",
   });
   return invite.kind === "copyLink" && invite.until
     ? `${words} ${t("share.page.copyLink.until", { date: onDay(invite.until) })}`

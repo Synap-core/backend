@@ -16,6 +16,13 @@ export const en = {
   "approve.partialHint":
     "{n, plural, one {# part wasn’t applied.} other {# parts weren’t applied.}}",
   "approve.already": "Already approved: nothing changed",
+  // An approved share: what is known of the invitation's email.
+  "approve.mail.no_mailer":
+    "The person invited hasn’t been told: this pod can’t send email. For a link to send yourself, stop sharing with them, then invite them again.",
+  "approve.mail.no_answer":
+    "The invitation email may still arrive, but nothing confirmed it. For a link to send yourself, stop sharing with them, then invite them again.",
+  "approve.mail.not_sent":
+    "The person invited hasn’t been told: the invitation email didn’t go. For a link to send yourself, stop sharing with them, then invite them again.",
   // A capture that filed part of itself: what landed and what needs the
   // person, never "nothing changed" (founder, 3 Dec 2026).
   "approve.partialApply": "{filed} of {total} filed",
@@ -63,6 +70,8 @@ export const en = {
     "{n, plural, one {# couldn’t be approved: the reason is listed on the page.} other {# couldn’t be approved: the reasons are listed on the page.}}",
   "batchApprove.needsInputHint":
     "{n, plural, one {# needs your input: it is listed on the page.} other {# need your input: they are listed on the page.}}",
+  "batchApprove.unmailedHint":
+    "{n, plural, one {# invitation may not have been emailed.} other {# invitations may not have been emailed.}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -72,6 +81,12 @@ export const fr: Catalog<typeof en> = {
   "approve.partialHint":
     "{n, plural, one {# élément n’a pas été appliqué.} other {# éléments n’ont pas été appliqués.}}",
   "approve.already": "Déjà approuvée : rien n’a changé",
+  "approve.mail.no_mailer":
+    "La personne invitée n’est pas prévenue : ce pod ne peut pas envoyer d’e-mail. Pour un lien à envoyer vous-même, arrêtez le partage avec elle, puis invitez-la à nouveau.",
+  "approve.mail.no_answer":
+    "L’e-mail d’invitation peut encore arriver, mais rien ne le confirme. Pour un lien à envoyer vous-même, arrêtez le partage avec la personne, puis invitez-la à nouveau.",
+  "approve.mail.not_sent":
+    "La personne invitée n’est pas prévenue : l’e-mail d’invitation n’est pas parti. Pour un lien à envoyer vous-même, arrêtez le partage avec elle, puis invitez-la à nouveau.",
   "approve.partialApply": "{filed} sur {total} classés",
   "approve.needsYou":
     "{n, plural, one {# attend votre action} other {# attendent votre action}} : ouvrez la demande pour corriger.",
@@ -117,6 +132,8 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# n’a pas pu être approuvée : la raison est indiquée sur la page.} other {# n’ont pas pu être approuvées : les raisons sont indiquées sur la page.}}",
   "batchApprove.needsInputHint":
     "{n, plural, one {# attend votre réponse : elle est indiquée sur la page.} other {# attendent votre réponse : elles sont indiquées sur la page.}}",
+  "batchApprove.unmailedHint":
+    "{n, plural, one {# invitation n’a peut-être pas été envoyée par e-mail.} other {# invitations n’ont peut-être pas été envoyées par e-mail.}}",
 };
 
 /** The receipt's translator, in the ambient catalog locale. */

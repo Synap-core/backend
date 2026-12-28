@@ -71,6 +71,7 @@ import {
   decisionFailure,
   decisionReceipt,
   readApproveAnswer,
+  unmailedIn,
   readRejectAnswer,
   typedDetail,
   type DecisionError,
@@ -419,6 +420,7 @@ function AlwaysSheetContent({
                 batchApproveReceipt({
                   approved,
                   failed: answer.results.length - approved,
+                  unmailed: unmailedIn(answer.results),
                 })
               );
             } catch (err) {

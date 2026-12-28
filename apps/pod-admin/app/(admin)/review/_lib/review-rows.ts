@@ -36,6 +36,7 @@
  * Words come from the vocabulary door; nothing here names a kind by hand.
  */
 
+import type { InvitationAnswer } from "../../../_lib/receipt/decision-receipt";
 import { proposalSubjectKind } from "@synap-core/types/proposals/readings";
 import {
   lensRowOfNeedsYou,
@@ -1120,6 +1121,8 @@ export interface BatchItemResult {
   proposalId: string;
   success: boolean;
   error?: string;
+  /** A share's new invitation: did its email go (`unmailedIn`). */
+  invitation?: InvitationAnswer;
 }
 
 /**

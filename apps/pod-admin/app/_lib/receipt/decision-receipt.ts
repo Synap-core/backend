@@ -13,8 +13,9 @@
  *   - "Approved" is said only when the answer says it applied: a no-op
  *     (`effect.applied: "none"`) or an approve of an already-approved request
  *     says nothing changed, a partial application (`refusals`,
- *     `relationsFailed`) says not all of it landed, and `success: false` is a
- *     failure.
+ *     `relationsFailed`) says not all of it landed, an approved share whose
+ *     invitation email is not known to have gone says so (`invitation`), and
+ *     `success: false` is a failure.
  *   - Undo is offered only for an applied decision the pod can take back: an
  *     approve whose request the pod marked `revertable`, or any reject
  *     (`proposals.reopen` puts it back). An Undo with nothing behind it would
@@ -41,8 +42,13 @@ export interface PartialApplyFix {
   provider?: string;
 }
 
+/** What the pod knows of an invitation's email it can't say went. */
+export type InviteMailIssue = "no_mailer" | "no_answer" | "not_sent";
+
 export type DecisionOutcome =
   | { state: "applied"; verb: DecisionVerb }
+  /** An applied share whose invitation is not known to have been emailed. */
+  | { state: "unmailed"; verb: "approve"; issue: InviteMailIssue }
   | {
       state: "partial_apply";
       verb: "approve";
@@ -55,6 +61,18 @@ export type DecisionOutcome =
   | { state: "no_effect"; verb: DecisionVerb; already: boolean }
   | { state: "failed"; verb: DecisionVerb; detail?: string };
 
+export interface InvitationAnswer {
+  emailSent: boolean;
+  emailIssue: InviteMailIssue | null;
+}
+
+/** How many approved shares made an invitation not known to be emailed. */
+export function unmailedIn(
+  results: ReadonlyArray<{ invitation?: InvitationAnswer | null }>
+): number {
+  return results.filter((r) => r.invitation && !r.invitation.emailSent).length;
+}
+
 /**
  * The part of `proposals.approve`'s answer a receipt reads
  * (`ProposalExecutorResult`). `entitiesSkipped` is not read: those records
@@ -66,6 +84,8 @@ export interface ApproveAnswer {
   effect?: { applied: string } | null;
   /** Parts the pod declined to apply, each a sentence for the reviewer. */
   refusals?: readonly string[];
+  /** A share that made a new invitation: did its email go. */
+  invitation?: InvitationAnswer | null;
   /** Links of a composite that did not land. */
   relationsFailed?: readonly unknown[];
   /**
@@ -109,6 +129,13 @@ export function readApproveAnswer(answer: ApproveAnswer): DecisionOutcome {
     return detail
       ? { state: "partial", verb: "approve", left, detail }
       : { state: "partial", verb: "approve", left };
+  }
+  if (answer.invitation && !answer.invitation.emailSent) {
+    return {
+      state: "unmailed",
+      verb: "approve",
+      issue: answer.invitation.emailIssue ?? "not_sent",
+    };
   }
   return { state: "applied", verb: "approve" };
 }
@@ -187,6 +214,13 @@ export function decisionReceipt(
             undo,
           };
     }
+    case "unmailed":
+      return {
+        title: t("approve.applied"),
+        description: t(`approve.mail.${outcome.issue}`),
+        tone: "default",
+        undo: revertable === true,
+      };
     case "partial":
       return {
         title: t("approve.partial"),
@@ -313,15 +347,18 @@ export function batchApproveReceipt(outcome: {
   approved: number;
   failed: number;
   needsInput?: number;
+  unmailed?: number;
 }): Receipt {
   const t = receiptT();
   const { approved, failed } = outcome;
   const needsInput = outcome.needsInput ?? 0;
+  const unmailed = outcome.unmailed ?? 0;
   const hints = [
     ...(failed > 0 ? [t("batchApprove.failedHint", { n: failed })] : []),
     ...(needsInput > 0
       ? [t("batchApprove.needsInputHint", { n: needsInput })]
       : []),
+    ...(unmailed > 0 ? [t("batchApprove.unmailedHint", { n: unmailed })] : []),
   ];
   const description = hints.length > 0 ? hints.join(" ") : undefined;
   if (approved === 0) {

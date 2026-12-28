@@ -106,6 +106,7 @@ describe("what an invitation came to", () => {
         expiresAt: null,
         emailSent: false,
         emailError: "not yet",
+        emailIssue: "not_sent",
         ...over,
       },
     }) as Parameters<typeof pageInviteOf>[0];
@@ -113,6 +114,7 @@ describe("what an invitation came to", () => {
   it("no email sent: the link, once; an email sent is said only when it was", () => {
     expect(pageInviteOf(result({ token: "tok" }), "A@x.io")).toEqual({
       kind: "copyLink",
+      issue: "not_sent",
       email: "a@x.io",
       token: "tok",
       until: null,

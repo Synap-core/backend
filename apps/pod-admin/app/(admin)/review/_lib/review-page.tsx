@@ -133,6 +133,7 @@ import {
   batchFailureReceipt,
   batchRejectReceipt,
   failureReceipt,
+  unmailedIn,
 } from "../../../_lib/receipt/decision-receipt";
 import { showReceipt } from "../../../_lib/receipt/decision-receipt-toast";
 
@@ -463,6 +464,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       batchApproveReceipt({
         approved: outcome.approved,
         failed: outcome.failures.length,
+        unmailed: unmailedIn(res.results),
       })
     );
     setSelected(new Set());
@@ -492,6 +494,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           approved: done,
           failed: results.length - done,
           needsInput: confirmed.stays,
+          unmailed: unmailedIn(results),
         })
       );
     } else if (outcome.approved > 0 || outcome.failures.length === 0) {
@@ -499,6 +502,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         batchApproveReceipt({
           approved: outcome.approved,
           failed: outcome.failures.length,
+          unmailed: unmailedIn(results),
         })
       );
     }
