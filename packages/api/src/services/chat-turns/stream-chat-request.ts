@@ -47,6 +47,7 @@ import { createSseReplyCollector } from "./sse-reply-collector.js";
 import { ensurePersonalAgentUser } from "../../utils/personal-agent-user.js";
 import { synapAiGate } from "../synap-ai-ceiling.js";
 import { listEnabledModels } from "./enabled-models.js";
+import { proactiveWorkspaceSettingsForTurn } from "./proactive-nudge.js";
 import { resolveTurnPersonalityForDoor } from "../personalities/personalities.js";
 
 const logger = createLogger({ module: "external-chat" });
@@ -466,6 +467,8 @@ export async function handleChatStream<E extends Env>(
       { [SYNAP_TURN_ID_HEADER]: durableTurn.id }
     );
   }
+  const workspaceSettings =
+    await proactiveWorkspaceSettingsForTurn(resolvedWorkspaceId);
   const isBody = {
     query: input.query,
     threadId: resolvedChannelId, // IS calls channels "threads"
@@ -475,6 +478,7 @@ export async function handleChatStream<E extends Env>(
     agentType,
     ...getPodCallback(),
     stream: true,
+    ...(workspaceSettings ? { workspaceSettings } : {}),
     ...(input.model
       ? {
           agentOverrides: {
