@@ -189,13 +189,13 @@ describe("a followed feed", () => {
   it("a failed first read stays a success, the row says so and opens the source", () => {
     h.reads = {
       ...FEED,
-      ...sub({ status: "error", errorMessage: "The server answered 404." }),
+      ...sub({ status: "error", errorMessage: "The feed address no longer exists." }),
     };
     open("step=synced&service=cfg-1");
     expect(host.querySelector("[data-success=success]")).not.toBeNull();
     const row = host.querySelector("[data-first-arrival=failed]")!;
     expect(row.textContent).toContain("The first read failed.");
-    expect(row.textContent).toContain("The server answered 404.");
+    expect(row.textContent).toContain("The feed address no longer exists.");
     act(() => button("Open the source")!.click());
     expect(h.pushed).toEqual(["/sources/cfg-1"]);
   });
