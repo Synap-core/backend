@@ -24,7 +24,12 @@ const queries: string[] = [];
 beforeAll(async () => {
   pg = new PGlite();
   await pg.exec(pgliteAllTablesDdl());
-  db = drizzle(pg, { logger: { logQuery: (q: string) => queries.push(q) } });
+  db = drizzle(pg, {
+    logger: {
+      logQuery: (q: string, params: unknown[]) =>
+        queries.push(`${q} ${JSON.stringify(params)}`),
+    },
+  });
 }, 120_000);
 
 afterAll(async () => {
