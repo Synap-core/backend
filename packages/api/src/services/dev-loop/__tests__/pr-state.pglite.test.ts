@@ -879,7 +879,9 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
       );
     };
     await cliSnapshot(90_000, [], "system");
-    await cliSnapshot(30_000, [CLI_MERGE.slice(0, 12)], "asserted");
+    // Keyed with no producer-key stamp: it may act, so it moves the repo's
+    // pointer (0559), but the pod did not record it.
+    await cliSnapshot(30_000, [CLI_MERGE.slice(0, 12)], "keyed");
     const key = pullRequestKey({ repo: CLI, number: 601 });
     const read = (podRecorded: boolean) =>
       readPullRequestStates([{ repo: CLI, number: 601 }], reader, db, {

@@ -537,6 +537,7 @@ describe("refusedRowsView — Refused lately (2A)", () => {
         refusal({
           lines: requestLines(["agent.read", "tool.read", "agent.update"]),
           missing: ["agent.read", "agent.update", "tool.read"],
+          requestPermissions: ["agent.read", "agent.update", "tool.read"],
         }),
       ],
       "en",
