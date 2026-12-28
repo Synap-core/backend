@@ -85,6 +85,9 @@ import {
   deleteRelationOwing,
 } from "../links/relation-fact.js";
 import { addProjectMemberOwing } from "../project-member-fact.js";
+import { writeSettingsOwing } from "../workspace-settings-fact.js";
+import { recordLogOnly } from "@synap/events";
+import { commitEntityWrite } from "../entities/entity-fact.js";
 import { generateShareToken, hashToken } from "../../utils/share-token.js";
 import {
   inviteTokenColumns,
@@ -1319,10 +1322,31 @@ async function removeGuestsGrantedBy(
         eq(projectMembers.role, "guest")
       )
     );
-  const repo = new ProjectMemberRepository(database, eventRepository);
-  for (const g of guests) {
-    await repo.remove({ projectId: anchor.id, userId: g.userId }, actor.userId);
-  }
+  // Each seat's removal and its `projectMember.delete` record (the catalog
+  // binds it to the log: nobody reacts to it) commit together.
+  const removed = await commitEntityWrite(database, async (tx, events) => {
+    const repo = new ProjectMemberRepository(tx, events);
+    for (const g of guests) {
+      await repo.remove(
+        { projectId: anchor.id, userId: g.userId },
+        actor.userId
+      );
+      await recordLogOnly(tx, {
+        type: "projectMember.delete.completed",
+        subjectType: "projectMember",
+        subjectId: g.userId,
+        userId: actor.userId,
+        agentUserId: agentOf(actor),
+        workspaceId: anchor.workspaceId,
+        data: {
+          projectId: anchor.id,
+          role: "guest",
+          revokedShareId: shareId,
+        },
+      });
+    }
+  });
+  await removed.afterCommit();
   return guests.length;
 }
 
@@ -2096,10 +2120,19 @@ export async function setExposurePolicy(
   if (doors !== null) {
     stored = { ...(stored ?? {}), [PUBLIC_DOORS_KEY]: doors };
   }
-  const updated = await new WorkspaceRepository(
-    database,
-    eventRepository
-  ).setExposurePolicy(workspaceId, stored, actor.userId);
+  const { value: updated } = await writeSettingsOwing({
+    workspaceId,
+    userId: actor.userId,
+    agentUserId: agentOf(actor),
+    changedKeys: ["exposurePolicy"],
+    write: async (tx, events) => ({
+      wrote: true,
+      value: await new WorkspaceRepository(
+        tx as never,
+        events
+      ).setExposurePolicy(workspaceId, stored, actor.userId),
+    }),
+  });
   auditLog({
     subjectType: "sharing",
     action: "update",
@@ -2152,14 +2185,23 @@ export async function setPublicDoors(
     ) ?? {};
   const next: Record<string, unknown> =
     enabled === null ? rest : { ...rest, [PUBLIC_DOORS_KEY]: enabled };
-  const updated = await new WorkspaceRepository(
-    database,
-    eventRepository
-  ).setExposurePolicy(
+  const { value: updated } = await writeSettingsOwing({
     workspaceId,
-    Object.keys(next).length > 0 ? next : null,
-    actor.userId
-  );
+    userId: actor.userId,
+    agentUserId: agentOf(actor),
+    changedKeys: ["exposurePolicy"],
+    write: async (tx, events) => ({
+      wrote: true,
+      value: await new WorkspaceRepository(
+        tx as never,
+        events
+      ).setExposurePolicy(
+        workspaceId,
+        Object.keys(next).length > 0 ? next : null,
+        actor.userId
+      ),
+    }),
+  });
   auditLog({
     subjectType: "sharing",
     action: "update",

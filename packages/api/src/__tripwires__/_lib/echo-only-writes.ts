@@ -55,6 +55,8 @@ const parse = (code: string): ts.SourceFile =>
     ts.ScriptKind.TS
   );
 
+/** A repository method that owes its fact itself. */
+const OWES_INSIDE = /\b(oweEvent|oweEvents|insertOwing\w*)\s*\(/;
 const EMITS = /\bemit\w*Completed\s*\(|\beventRepo\s*\.\s*append\s*\(/;
 
 /** The echoing methods of every class in one repository source. */
@@ -71,13 +73,17 @@ export function echoingMethodsOf(code: string): EchoingRepos {
       }
       const echoing = new Set<string>();
       for (const [name, m] of direct) {
-        if (EMITS.test(m.body!.getText(sf))) echoing.add(name);
+        const body = m.body!.getText(sf);
+        // A method that owes its own fact (`insertOwingAttach`...) is not echo-only.
+        if (EMITS.test(body) && !OWES_INSIDE.test(body)) echoing.add(name);
       }
       // A method that calls an echoing method of its own class echoes too.
       for (let grew = true; grew;) {
         grew = false;
         for (const [name, m] of direct) {
-          if (echoing.has(name)) continue;
+          if (echoing.has(name) || OWES_INSIDE.test(m.body!.getText(sf))) {
+            continue;
+          }
           const calls = [...echoing].some((e) =>
             new RegExp(`\\bthis\\s*\\.\\s*${e}\\s*\\(`).test(
               m.body!.getText(sf)
@@ -113,7 +119,7 @@ export function readEchoingRepos(repositoriesDir: string): EchoingRepos {
 }
 
 const OWES_BY_NAME =
-  /^(oweEvent|oweEvents|commitEntityWrite|commitTrackWrite|echoAs|owe[A-Z]\w*|\w*Owing\w*|\w*FactReceipt|\w*Receipt)$/;
+  /^(oweEvent|oweEvents|commitEntityWrite|commitTrackWrite|echoAs|owe[A-Z]\w*|recordLogOnly|\w*Owing\w*|\w*FactReceipt|\w*Receipt)$/;
 const RECEIPT_ARG = /^(fact|receipt|echo|\w*Receipt)$/;
 
 const unwrap = (e: ts.Expression): ts.Expression => {
@@ -161,6 +167,14 @@ const typeOf = (t: ts.TypeNode | undefined, repos: EchoingRepos) => {
 
 /** How many calls to an echoing method sit in a function that owes nothing. */
 export function echoOnlyWrites(code: string, repos: EchoingRepos): number {
+  return echoOnlyWriteLines(code, repos).length;
+}
+
+/** The 1-based line of each such call. */
+export function echoOnlyWriteLines(
+  code: string,
+  repos: EchoingRepos
+): number[] {
   const sf = parse(code);
   const bound = new Map<string, string>();
   const bind = (name: string, cls: string | null) => {
@@ -220,7 +234,7 @@ export function echoOnlyWrites(code: string, repos: EchoingRepos): number {
     return owes;
   };
 
-  let count = 0;
+  const lines: number[] = [];
   const sites = (n: ts.Node) => {
     if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
       const { expression: target, name } = n.expression;
@@ -235,11 +249,13 @@ export function echoOnlyWrites(code: string, repos: EchoingRepos): number {
         const passesReceipt = n.arguments.some(
           (a) => ts.isIdentifier(a) && RECEIPT_ARG.test(a.text)
         );
-        if (!passesReceipt && !scopeOwes(outermostFunction(n))) count++;
+        if (!passesReceipt && !scopeOwes(outermostFunction(n))) {
+          lines.push(sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1);
+        }
       }
     }
     ts.forEachChild(n, sites);
   };
   sites(sf);
-  return count;
+  return lines;
 }

@@ -17,11 +17,9 @@ import { randomBytes } from "node:crypto";
 import { aiDefaultCapabilities } from "@synap-core/types/grants";
 import {
   and,
-  ApiKeyRepository,
   asc,
   db,
   drizzleSql,
-  EventRepository,
   eq,
   gt,
   isNull,
@@ -29,7 +27,6 @@ import {
   podMembers,
   podSettings,
   readPodManagedMark,
-  sql,
   type KeyGrant,
 } from "@synap/database";
 import {
@@ -43,6 +40,7 @@ import { ensurePersonalAgentUser } from "../utils/personal-agent-user.js";
 import { toPodAdminOrigin } from "../utils/pod-admin-origin.js";
 import { replaceKeyGrants } from "./key-grant-change.js";
 import { resolvePodOwnerUserId } from "./capabilities/pod-owner.js";
+import { owingKeyStore } from "./person-key-mint.js";
 import { SYNAP_AI_KEY_INSTANCE } from "./agent-dispatch/agent-binding.js";
 
 /** The `client` a Synap AI turn acts as (attribution only; the grants themselves carry no client). */
@@ -156,7 +154,9 @@ export async function ensureSynapAiKey(
   // gate ensures this key first) answered 500 (2026-11-27). Same shape as an
   // app connection's key (`app-connect.ts`).
   const secret = `${KEY_PREFIXES.USER}${randomBytes(32).toString("hex")}`;
-  const key = await new ApiKeyRepository(db, new EventRepository(sql)).create(
+  // The key and its `apiKey.create` fact commit together.
+  const keys = owingKeyStore();
+  const key = await keys.store.create(
     {
       keyName: "Synap AI",
       keyPrefix: KEY_PREFIXES.USER,
@@ -171,6 +171,7 @@ export async function ensureSynapAiKey(
     },
     operatorUserId
   );
+  await keys.deliver(operatorUserId);
   // Nothing is unique on the held key, so two first turns racing each made one. Converge on the OLDEST, every racer the
   // same way, and retire ours: the person must never see two "Synap AI" rows where revoking one leaves the other's grants live.
   const winner = await oldestHeld();

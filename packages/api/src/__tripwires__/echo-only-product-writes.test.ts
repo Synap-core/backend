@@ -49,8 +49,192 @@ const matcher: Matcher = {
   prefilter: ["Repository"],
 };
 
-/** Why a write that echoes and owes nothing may stay. */
-const NAMED: Record<string, { count: number; why: string }> = {};
+/** Why a write that echoes and owes nothing may stay (the reason is checked at the site). */
+const R = {
+  SIBLING:
+    "Fixed on branch chain/owe-goals-documents, which lands first: this entry leaves when main is merged.",
+  SEED: "A seed or template body: the space or package install that writes it already owes its own fact.",
+  MEMBER:
+    "A space member: the catalog binds workspaceMember.* to the log (reach log), and the log row is written beside the write.",
+  SECRET:
+    "A server-held secret or internal key: nobody is to hear it, and its value must never reach a payload.",
+  DERIVED:
+    "A derived copy or mirror of something that already owes (a look, a start-page mirror, a projection): not a product change.",
+  CURSOR:
+    "A bookkeeping cursor (an item count, a run's own channel): nothing a person would react to.",
+  CHANNEL:
+    "The person's or a run's own channel, made on first use: the catalog logs channel traffic only (message.sent / message.received).",
+  SCRIPT:
+    "A script or one-off backfill, run by an operator: not a door a person acts through.",
+  BACKING: "A backing document of a record: its parent write owes the fact.",
+  BRIEF:
+    "A template apply's ordering of the space brief: the template install owes the fact for the whole apply.",
+  LAYOUT:
+    "A project's layout stamped by a package install: the install is the event; only automations and webhooks hear project.update, and a layout is a look, not a change anyone acts on.",
+} as const;
+
+const NAMED: Record<string, { count: number; why: string }> = {
+  "apps/api/src/startup/backfill-workspace-identity.ts": {
+    count: 1,
+    why: `${R.SCRIPT} a startup backfill of the space subtype, run once.`,
+  },
+  "packages/api/src/routers/entities/create.ts": {
+    count: 1,
+    why: `${R.SIBLING} entities.batchCreate.`,
+  },
+  "packages/api/src/routers/hub-protocol/rest/packages.ts": {
+    count: 1,
+    why: R.LAYOUT,
+  },
+  "packages/api/src/routers/workspaces/accept-invite-for.ts": {
+    count: 1,
+    why: `${R.MEMBER} a person joining a space by invite.`,
+  },
+  "packages/api/src/routers/workspaces/definition-engine.ts": {
+    count: 1,
+    why: `${R.SEED} a definition's suggested relations.`,
+  },
+  "packages/api/src/routers/workspaces/invites.ts": {
+    count: 7,
+    why: `${R.MEMBER} invite acceptance, role changes and removal of space members.`,
+  },
+  "packages/api/src/routers/workspaces/template-door.ts": {
+    count: 2,
+    why: `${R.SEED} a template's entity bodies, set on entities the template create just made.`,
+  },
+  "packages/api/src/services/backups/destination-vault.ts": {
+    count: 1,
+    why: `${R.SECRET} a backup destination's credentials.`,
+  },
+  "packages/api/src/services/capabilities/marketplace-install.ts": {
+    count: 1,
+    why: R.LAYOUT,
+  },
+  "packages/api/src/services/capabilities/set-capability-renderer.ts": {
+    count: 1,
+    why: `${R.DERIVED} a space's chosen look for a capability.`,
+  },
+  "packages/api/src/services/captures/structure-capture-again.ts": {
+    count: 1,
+    why: `${R.BACKING} the raw capture document's run bookkeeping.`,
+  },
+  "packages/api/src/services/definition-seeds.ts": {
+    count: 2,
+    why: `${R.SEED} a definition's seed entities and relations.`,
+  },
+  "packages/api/src/services/event-sync/migrate-gcal-events.ts": {
+    count: 1,
+    why: `${R.SCRIPT} a one-off migration of calendar events.`,
+  },
+  "packages/api/src/services/extensions/switch.ts": {
+    count: 2,
+    why: "The space's own lists (its home view and settings), edited inside applyExtensionSwitch, which owes workspace.update in the same transaction: all three callers call oweSpaceUpdate.",
+  },
+  "packages/api/src/services/hub-integration-registration.ts": {
+    count: 1,
+    why: `${R.SECRET} the key store is injected: callers pass owingKeyStore (api-keys, setup/service, machine-connect, agent-identity). Known gap, left on purpose: app-person-token.ts mints a short-lived pod-app token on every refresh and does not owe apiKey.create.`,
+  },
+  "packages/api/src/services/installations/locations.ts": {
+    count: 1,
+    why: `${R.CURSOR} the engine stamp of an existing library, re-pointed when the tool behind it changes.`,
+  },
+  "packages/api/src/services/intake/stage-intake-source.ts": {
+    count: 1,
+    why: `${R.BACKING} the staged source document's plan keys.`,
+  },
+  "packages/api/src/services/libraries/add.ts": {
+    count: 1,
+    why: `${R.CURSOR} a library's item count after an add.`,
+  },
+  "packages/api/src/services/messaging/open-process-channel.ts": {
+    count: 1,
+    why: `${R.CHANNEL} a run's own channel.`,
+  },
+  "packages/api/src/services/profiles/set-profile-renderer.ts": {
+    count: 1,
+    why: `${R.DERIVED} a space's chosen look for a kind.`,
+  },
+  "packages/api/src/services/proposals/materialize-approved-document.ts": {
+    count: 1,
+    why: `${R.SIBLING} the approved-document materializer.`,
+  },
+  "packages/api/src/services/reactions/welcome-import-effect.ts": {
+    count: 1,
+    why: `${R.CHANNEL} the person's own chat channel.`,
+  },
+  "packages/api/src/services/rules/template-rules.ts": {
+    count: 1,
+    why: `${R.BRIEF} the brief's rule order.`,
+  },
+  "packages/api/src/services/sharing/share-service.ts": {
+    count: 1,
+    why: `${R.MEMBER} removeGuest: the catalog binds projectMember.delete to the log (reach log) and the log row is written beside the removal.`,
+  },
+  "packages/api/src/services/skills/template-skills.ts": {
+    count: 1,
+    why: `${R.BRIEF} the brief's skill order.`,
+  },
+  "packages/api/src/services/workspace-projection-service.ts": {
+    count: 1,
+    why: `${R.DERIVED} the public projection copy of a space.`,
+  },
+  "packages/api/src/services/workspace-start-page.ts": {
+    count: 1,
+    why: `${R.DERIVED} the retired start-page mirror, only removed.`,
+  },
+  "packages/api/src/utils/store-entity-source-blob.ts": {
+    count: 3,
+    why: `${R.BACKING} a source file's document and the sourceFile properties set right after the entity's own create (which owes); the discard removes a document nobody had linked.`,
+  },
+  "packages/database/src/services/entity-body-service.ts": {
+    count: 4,
+    why: `${R.BACKING} KNOWN GAP to fix: callers routers/file-upload.ts and routers/file-upload-presign.ts store a standalone document and owe no document.create; the other callers (entities.create, template-door, capture, hub entities) have a parent that owes.`,
+  },
+  "packages/database/src/services/entity-merge-service.ts": {
+    count: 3,
+    why: `${R.BACKING} facet moves inside a merge or unmerge: entities/entity-merge.ts and the revert in routers/proposals.ts owe entity.update for both, in the same transaction.`,
+  },
+  "packages/database/src/services/team-person-bridge.ts": {
+    count: 2,
+    why: `${R.MEMBER} the silent bridge from a space member to a person record, best effort and never reported.`,
+  },
+  "packages/database/src/utils/claim-document-revision.ts": {
+    count: 1,
+    why: `${R.SIBLING} a document's new revision: the document doors own that fact (chain/owe-goals-documents for documents.ts and the materializer).`,
+  },
+  "packages/database/src/utils/materialize-entity.ts": {
+    count: 1,
+    why: `${R.BACKING} KNOWN GAP to fix: callers routers/file-upload.ts, jobs entity-extract-worker.ts, routers/devplane.ts (a provisioning seed) and repeat-deps.ts owe no entity.create; the materializer job, automation output and sync callers go through a door that owes.`,
+  },
+  "packages/database/src/utils/reconcile-workspace-from-definition.ts": {
+    count: 7,
+    why: `${R.SEED} the reconcile of a space from its definition, run by the template apply or install, which owes.`,
+  },
+  "packages/database/src/utils/template-names.ts": {
+    count: 2,
+    why: `${R.SEED} a template apply's renaming of its own space.`,
+  },
+  "packages/database/src/utils/template-state.ts": {
+    count: 1,
+    why: `${R.SEED} the template version stamp of a space.`,
+  },
+  "packages/jobs/src/utils/post-run-summary.ts": {
+    count: 1,
+    why: `${R.CHANNEL} an automation's run channel.`,
+  },
+  "packages/jobs/src/workers/crm-daily-digest.ts": {
+    count: 1,
+    why: `${R.CHANNEL} the person's own chat channel.`,
+  },
+  "packages/jobs/src/workers/entity-extract-worker.ts": {
+    count: 1,
+    why: `${R.CHANNEL} the person's feed channel.`,
+  },
+  "packages/jobs/src/workers/materializer.ts": {
+    count: 1,
+    why: `${R.BACKING} a facet detach inside the approved write's commit(), which owes the fact in the same transaction (materialize-commit.ts).`,
+  },
+};
 
 describe("every echo-only product write is named, with its reason", () => {
   it("reads the echoing methods and the call sites, and says so on a sample", () => {

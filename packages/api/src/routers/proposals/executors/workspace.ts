@@ -958,15 +958,22 @@ export function registerWorkspaceExecutors(): void {
             message: "Icon proposal has an invalid icon",
           });
         }
-        const { getDb, eventRepository, WorkspaceRepository } =
-          await import("@synap/database");
-        const dbConn = await getDb();
-        const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
-        await workspaceRepo.setIdentityIcon(
-          targetWorkspaceId,
-          parsedIcon.data,
-          userId
-        );
+        const { WorkspaceRepository } = await import("@synap/database");
+        const { writeSettingsOwing } =
+          await import("../../../services/workspace-settings-fact.js");
+        await writeSettingsOwing({
+          workspaceId: targetWorkspaceId,
+          userId,
+          agentUserId: proposal.agentUserId ?? null,
+          changedKeys: ["identity"],
+          write: async (tx, events) => ({
+            wrote: true,
+            value: await new WorkspaceRepository(
+              tx as never,
+              events
+            ).setIdentityIcon(targetWorkspaceId, parsedIcon.data, userId),
+          }),
+        });
 
         await approve();
         return { success: true, primaryId: targetWorkspaceId };
@@ -993,16 +1000,27 @@ export function registerWorkspaceExecutors(): void {
             message: `Health ignore proposal is invalid: ${ignore.refusal}`,
           });
         }
-        const { getDb, eventRepository, WorkspaceRepository } =
-          await import("@synap/database");
-        const dbConn = await getDb();
-        const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
-        await workspaceRepo.setHealthIgnore(
-          targetWorkspaceId,
-          ignore.key,
-          ignore.reason,
-          userId
-        );
+        const { WorkspaceRepository } = await import("@synap/database");
+        const { writeSettingsOwing } =
+          await import("../../../services/workspace-settings-fact.js");
+        await writeSettingsOwing({
+          workspaceId: targetWorkspaceId,
+          userId,
+          agentUserId: proposal.agentUserId ?? null,
+          changedKeys: ["healthIgnores"],
+          write: async (tx, events) => ({
+            wrote: true,
+            value: await new WorkspaceRepository(
+              tx as never,
+              events
+            ).setHealthIgnore(
+              targetWorkspaceId,
+              ignore.key,
+              ignore.reason,
+              userId
+            ),
+          }),
+        });
 
         await approve();
         return { success: true, primaryId: targetWorkspaceId };
