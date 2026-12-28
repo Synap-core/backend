@@ -244,12 +244,14 @@ export async function readRecordMemberProgress(
   readable: SQL | undefined
 ): Promise<RecordMemberProgress[]> {
   const L = entityExternalLinks;
+  // A declared record's link is `<kind>:<provider id>` (`shape-writers.ts`); its
+  // progress is kept under the provider id alone.
   const rows = await db
     .select({
       provider: tools.name,
       kind: S.kind,
       toolMetadata: tools.metadata,
-      progress: drizzleSql<MemberProgress | null>`${S.state} -> 'members' -> 'parents' -> ${L.externalId}`,
+      progress: drizzleSql<MemberProgress | null>`${S.state} -> 'members' -> 'parents' -> substr(${L.externalId}, length(${entities.type}) + 2)`,
     })
     .from(entities)
     .innerJoin(L, eq(L.entityId, entities.id))
@@ -258,6 +260,7 @@ export async function readRecordMemberProgress(
       and(
         drizzleSql`${S.connectionId}::text = ${L.nangoConnectionId}`,
         drizzleSql`${S.kind} = 'record.' || ${entities.type}`,
+        drizzleSql`starts_with(${L.externalId}, ${entities.type} || ':')`,
         isNotNull(S.state)
       )
     )

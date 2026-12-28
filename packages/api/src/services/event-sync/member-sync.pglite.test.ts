@@ -1568,7 +1568,7 @@ describe("the ordered read says how far the source is", () => {
       [randomUUID(), OWNER, WS]
     );
     await q(
-      `insert into entity_external_links (id, entity_id, provider, external_id, nango_connection_id) values (gen_random_uuid(), $1, $2, 'P1', $3)`,
+      `insert into entity_external_links (id, entity_id, provider, external_id, nango_connection_id) values (gen_random_uuid(), $1, $2, 'playlist:P1', $3)`,
       [await parentId(), PROVIDER, CONN_A]
     );
     await store();
@@ -1662,7 +1662,7 @@ describe("the ordered read says how far the source is", () => {
         );
       }
       await q(
-        `insert into profile_properties (id, profile_id, property_def_id, required, display_order) values (gen_random_uuid(), $1, $2, false, $3)`,
+        `insert into profile_properties (profile_id, property_def_id, required, display_order) values ($1, $2, false, $3)`,
         // The link is declared first: it is left out, not merely behind.
         [kind!.id, id, slug === "sourceUrl" ? -1 : i]
       );
