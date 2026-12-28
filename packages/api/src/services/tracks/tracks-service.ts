@@ -70,6 +70,7 @@ import {
   workUnitActorOf,
   firstStageKey,
   type WorkUnitActor,
+  type EchoReceipt,
 } from "@synap/database";
 import {
   DEFAULT_PLAYBOOK_STAGE_CATEGORY,
@@ -3020,7 +3021,7 @@ export async function setTrackParams(input: {
       }) + " — proposed for review"
     );
   }
-  return applyTrackParams(track, input.params, input.actor.userId);
+  return applyTrackParams(track, project, input.params, input.actor.userId);
 }
 
 function mergeTrackParams(
@@ -3041,9 +3042,96 @@ function mergeTrackParams(
   };
 }
 
+/** The project a goal sits in, as far as its fact needs it. */
+async function loadGoalProject(
+  projectId: string
+): Promise<{ id: string; workspaceId: string | null }> {
+  const db = await getDb();
+  const [project] = await db
+    .select({ id: projects.id, workspaceId: projects.workspaceId })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  if (!project) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
+  }
+  return project;
+}
+
+/** The project a goal sits in, as far as its fact needs it. */
+async function loadGoalProject(
+  projectId: string
+): Promise<{ id: string; workspaceId: string | null }> {
+  const db = await getDb();
+  const [project] = await db
+    .select({ id: projects.id, workspaceId: projects.workspaceId })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  if (!project) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
+  }
+  return project;
+}
+
+/**
+ * One edit of a goal and its `track.update` fact, in ONE transaction: the
+ * write, the fact it owes (`oweEvent`), the repository echo held to the
+ * commit under the fact's id and time (so the delivery adopts it: ONE
+ * `events` row). The fact is delivered after the commit and its echo. A
+ * write that lands nothing (`null`: the goal is gone, or its compare-and-set
+ * lost) owes nothing, and a throw leaves neither the row nor the fact.
+ * `data` rides beside `trackId` and `projectId` (what changed); a built-in
+ * rule that reads a key (`toStatus`, `recounted`) never finds one here, so
+ * only the rules that hear every goal change (`HEARS_EVERY_FACT`) react.
+ */
+async function commitGoalEdit(input: {
+  project: { id: string; workspaceId: string | null };
+  userId: string;
+  by?: { agentUserId?: string | null; sessionId?: string | null };
+  data?: Record<string, unknown>;
+  write: (w: TrackWrite, echo: EchoReceipt) => Promise<ProjectTrack | null>;
+}): Promise<ProjectTrack | null> {
+  const { project, userId, by } = input;
+  const echo: EchoReceipt = {
+    id: randomUUID(),
+    at: new Date(),
+    workspaceId: project.workspaceId,
+    sessionId: by?.sessionId ?? null,
+    agentUserId: by?.agentUserId ?? null,
+  };
+  return commitTrackWrite(async (w) => {
+    const updated = await input.write(w, echo);
+    if (!updated) return null;
+    const owed = await oweEvent(w.tx, {
+      id: echo.id,
+      at: echo.at,
+      subjectType: "track",
+      action: "update",
+      subjectId: updated.id,
+      userId,
+      workspaceId: project.workspaceId,
+      sessionId: echo.sessionId ?? null,
+      agentUserId: echo.agentUserId ?? null,
+      data: {
+        trackId: updated.id,
+        projectId: project.id,
+        workspaceId: project.workspaceId,
+        ...(input.data ?? {}),
+      },
+      delivery: "full",
+    });
+    w.held.afterCommit(async () => {
+      await dispatchOwed(owed);
+    });
+    return updated;
+  });
+}
+
 /** The params write. Callers: `setTrackParams` and the `track/update` replay. */
 export async function applyTrackParams(
   track: ProjectTrack,
+  project: { id: string; workspaceId: string | null },
   patch: Record<string, unknown>,
   userId: string
 ): Promise<{ status: "updated"; track: ProjectTrack }> {
@@ -3054,9 +3142,13 @@ export async function applyTrackParams(
     Object.entries(patch).filter(([, v]) => v !== null)
   );
   const set = resolveTrackParams(track.definitionSnapshot?.params, answers);
-  const updated = await (
-    await repo()
-  ).patchParams(track.id, { set, clear }, userId);
+  const updated = await commitGoalEdit({
+    project,
+    userId,
+    data: { changedKeys: Object.keys(set).concat(clear) },
+    write: (w, echo) =>
+      trackRepositoryIn(w).patchParams(track.id, { set, clear }, userId, echo),
+  });
   if (!updated) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
   }
@@ -3528,22 +3620,27 @@ export async function applyTrackDirection(
       who.userId,
       directionFact
     );
-    // Switched on (or on again): the loop looks now, through its one seam —
-    // the `builtin:changed-goal-looks-for-next` rule — not a call here.
-    const loopFact =
-      patched && goal?.loop && readGoalLoop(goal.loop).on
-        ? await oweEvent(w.tx, {
-            id: directionFact.id,
-            at: directionFact.at,
-            subjectType: "track",
-            action: "update",
-            subjectId: patched.id,
-            userId: who.userId,
+    // Every edit of the goal is announced. Switched on (or on again) it says
+    // `loop: "on"`: the loop looks now, through its one seam, the
+    // `builtin:changed-goal-looks-for-next` rule, not a call here.
+    const loopFact = patched
+      ? await oweEvent(w.tx, {
+          id: directionFact.id,
+          at: directionFact.at,
+          subjectType: "track",
+          action: "update",
+          subjectId: patched.id,
+          userId: who.userId,
+          workspaceId: project.workspaceId,
+          data: {
+            trackId: patched.id,
+            projectId: project.id,
             workspaceId: project.workspaceId,
-            data: { trackId: patched.id, projectId: project.id, loop: "on" },
-            delivery: "full",
-          })
-        : null;
+            ...(goal?.loop && readGoalLoop(goal.loop).on ? { loop: "on" } : {}),
+          },
+          delivery: "full",
+        })
+      : null;
     return { updated: patched, loopFact };
   });
   if (!updated) {
@@ -3728,19 +3825,26 @@ export async function acceptGoalCriterion(input: {
     signedIn: input.actor.signedIn === true,
   });
   if (stand) throw new TRPCError({ code: "BAD_REQUEST", message: stand });
-  const updated = await (
-    await repo()
-  ).setCriterionAcceptance(
-    track.id,
-    criterion.key,
-    {
-      decision: input.decision,
-      by: input.actor.userId,
-      at: new Date().toISOString(),
-      ...(note ? { note } : {}),
-    },
-    input.actor.userId
-  );
+  const project = await loadGoalProject(track.projectId);
+  const updated = await commitGoalEdit({
+    project,
+    userId: input.actor.userId,
+    by: input.actor,
+    data: { criterion: criterion.key, decision: input.decision },
+    write: (w, echo) =>
+      trackRepositoryIn(w).setCriterionAcceptance(
+        track.id,
+        criterion.key,
+        {
+          decision: input.decision,
+          by: input.actor.userId,
+          at: new Date().toISOString(),
+          ...(note ? { note } : {}),
+        },
+        input.actor.userId,
+        echo
+      ),
+  });
   if (!updated) {
     throw new TRPCError({
       code: "CONFLICT",
@@ -3836,6 +3940,7 @@ export async function addTrackStage(input: {
   }
   return applyTrackStageAdd(
     track,
+    project,
     { ...stage, key },
     {
       userId: input.actor.userId,
@@ -3896,26 +4001,32 @@ function resolveEmergentStageKey(
  */
 export async function applyTrackStageAdd(
   track: ProjectTrack,
+  project: { id: string; workspaceId: string | null },
   stage: AddTrackStageInput & { key: string },
   who: { userId: string; addedBy: string }
 ): Promise<{ status: "added"; track: ProjectTrack; stageKey: string }> {
   const key = resolveEmergentStageKey(track, stage);
   const current = track.definitionSnapshot?.stages;
-  const updated = await (
-    await repo()
-  ).appendStage(
-    track.id,
-    {
-      key,
-      name: stage.name,
-      category: DEFAULT_PLAYBOOK_STAGE_CATEGORY,
-      ...(stage.goal ? { goal: stage.goal } : {}),
-      addedAt: new Date().toISOString(),
-      addedBy: who.addedBy,
-    },
-    Array.isArray(current) ? current.length : 0,
-    who.userId
-  );
+  const updated = await commitGoalEdit({
+    project,
+    userId: who.userId,
+    data: { addedStage: key },
+    write: (w, echo) =>
+      trackRepositoryIn(w).appendStage(
+        track.id,
+        {
+          key,
+          name: stage.name,
+          category: DEFAULT_PLAYBOOK_STAGE_CATEGORY,
+          ...(stage.goal ? { goal: stage.goal } : {}),
+          addedAt: new Date().toISOString(),
+          addedBy: who.addedBy,
+        },
+        Array.isArray(current) ? current.length : 0,
+        who.userId,
+        echo
+      ),
+  });
   if (!updated) {
     throw new TRPCError({
       code: "CONFLICT",

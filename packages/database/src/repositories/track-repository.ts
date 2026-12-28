@@ -491,7 +491,8 @@ export class TrackRepository extends BaseRepository<
   async patchParams(
     id: string,
     patch: { set: Record<string, unknown>; clear: string[] },
-    userId: string
+    userId: string,
+    echo?: EchoReceipt
   ): Promise<ProjectTrack | null> {
     const [track] = await this.db
       .update(projectTracks)
@@ -502,7 +503,7 @@ export class TrackRepository extends BaseRepository<
       .where(eq(projectTracks.id, id))
       .returning();
     if (!track) return null;
-    await this.emitCompleted("update", track, userId);
+    await this.emitCompleted("update", track, userId, echo);
     return track as ProjectTrack;
   }
 
@@ -563,7 +564,8 @@ export class TrackRepository extends BaseRepository<
     id: string,
     criterionKey: string,
     acceptance: Record<string, unknown>,
-    userId: string
+    userId: string,
+    echo?: EchoReceipt
   ): Promise<ProjectTrack | null> {
     const entries = sql`(CASE WHEN jsonb_typeof(${projectTracks.criteria}) = 'array' THEN ${projectTracks.criteria} ELSE '[]'::jsonb END)`;
     const [track] = await this.db
@@ -580,7 +582,7 @@ export class TrackRepository extends BaseRepository<
       )
       .returning();
     if (!track) return null;
-    await this.emitCompleted("update", track, userId);
+    await this.emitCompleted("update", track, userId, echo);
     return track as ProjectTrack;
   }
 
@@ -598,7 +600,8 @@ export class TrackRepository extends BaseRepository<
     id: string,
     stage: AppendedTrackStage,
     expectedCount: number,
-    userId: string
+    userId: string,
+    echo?: EchoReceipt
   ): Promise<ProjectTrack | null> {
     const stages = sql`COALESCE(${projectTracks.definitionSnapshot} -> 'stages', '[]'::jsonb)`;
     const [track] = await this.db
@@ -616,7 +619,7 @@ export class TrackRepository extends BaseRepository<
       )
       .returning();
     if (!track) return null;
-    await this.emitCompleted("update", track, userId);
+    await this.emitCompleted("update", track, userId, echo);
     return track as ProjectTrack;
   }
 
