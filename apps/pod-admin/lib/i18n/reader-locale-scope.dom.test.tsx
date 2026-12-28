@@ -37,11 +37,12 @@ describe("<html lang> under the console's provider", () => {
   it("a French reader on the invite: lang is fr, not the console's en", async () => {
     await act(async () => {
       root.render(
-        createElement(
-          ConsoleLocaleProvider,
-          null,
-          createElement(ReaderLocaleScope, { readerLocale: "fr" }, "x")
-        )
+        createElement(ConsoleLocaleProvider, {
+          children: createElement(ReaderLocaleScope, {
+            readerLocale: "fr",
+            children: "x",
+          }),
+        })
       );
     });
     expect(document.documentElement.lang).toBe("fr");
@@ -49,7 +50,7 @@ describe("<html lang> under the console's provider", () => {
 
   it("every other page: the console's own write, unchanged", async () => {
     await act(async () => {
-      root.render(createElement(ConsoleLocaleProvider, null, "x"));
+      root.render(createElement(ConsoleLocaleProvider, { children: "x" }));
     });
     expect(document.documentElement.lang).toBe("en");
   });
