@@ -56,6 +56,7 @@ import {
   type CurrentHold,
   type StatusSignalEpisode,
   type SubjectMove,
+  liveRelationWhere,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
 import { readEvents } from "@synap/database/read-events";
@@ -901,7 +902,8 @@ async function resolvePlaces(
       .where(
         and(
           inArray(relations.sourceEntityId, entityIds),
-          eq(relations.type, BELONGS_TO_PROJECT)
+          eq(relations.type, BELONGS_TO_PROJECT),
+          liveRelationWhere()
         )
       )
       .orderBy(relations.sourceEntityId, relations.createdAt);

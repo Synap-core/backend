@@ -36,6 +36,7 @@ import {
   eq,
   and,
   isNull,
+  liveRelationWhere,
 } from "@synap/database";
 import type { ExpectedOutput, SlotSubjectEdge } from "@synap/playbooks";
 import { isBuiltinRelationType } from "../../utils/relation-types.js";
@@ -211,7 +212,8 @@ async function linkInner(
         and(
           eq(relations.sourceEntityId, outputEntityId),
           eq(relations.targetEntityId, subject.id),
-          eq(relations.type, relationType)
+          eq(relations.type, relationType),
+          liveRelationWhere()
         )
       )
       .limit(1);

@@ -30,6 +30,7 @@ import {
   or,
   listableEntityWhere,
   usableInSpaceWhere,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   automations,
@@ -560,6 +561,7 @@ export async function readGraphSkeleton(
           isNotNull(relations.sourceEntityId),
           isNotNull(relations.targetEntityId),
           relationFloor,
+          liveRelationWhere(),
           inSpaces ? inArray(relations.workspaceId, [...inSpaces]) : undefined,
           // Only relations between two things of the lens: the read is
           // bounded by the answer's things (a project reads its own links,
@@ -700,6 +702,7 @@ export async function readDataSpaces(
           eq(relations.sourceKind, "entity"),
           eq(relations.targetKind, "entity"),
           relationFloor,
+          liveRelationWhere(),
           only ? inArray(relations.workspaceId, [...only]) : undefined,
           inArray(relations.sourceEntityId, thingIds),
           inArray(relations.targetEntityId, thingIds)

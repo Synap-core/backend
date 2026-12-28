@@ -48,6 +48,7 @@ import {
   drizzleSql,
   listableEntityWhere,
   UNDECIDED_PROPOSAL_STATUSES,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   channelMembers,
@@ -240,6 +241,7 @@ export async function listSpaceConversations(
     .where(
       and(
         eq(relations.type, "works_at"),
+        liveRelationWhere(),
         inArray(
           relations.targetEntityId,
           database
@@ -494,6 +496,7 @@ export async function listSpaceConversations(
       .where(
         and(
           eq(relations.type, "works_at"),
+          liveRelationWhere(),
           inArray(relations.sourceEntityId, pageIds),
           isNull(entities.deletedAt),
           entityReadVisibleWhere(userId)
@@ -511,6 +514,7 @@ export async function listSpaceConversations(
       .where(
         and(
           eq(relations.type, "works_at"),
+          liveRelationWhere(),
           inArray(relations.sourceEntityId, pageIds),
           leadCompanyWhere
         )

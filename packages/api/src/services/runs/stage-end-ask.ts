@@ -41,6 +41,7 @@ import {
   isNull,
   playbookRuns,
   relations,
+  liveRelationWhere,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { askPromptOf } from "@synap-core/types/ask";
@@ -194,6 +195,7 @@ async function relatedOptions(
       and(
         eq(relations.targetEntityId, subjectEntityId),
         eq(relations.type, relation),
+        liveRelationWhere(),
         eq(entities.userId, userId),
         isNull(entities.deletedAt)
       )

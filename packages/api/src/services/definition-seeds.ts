@@ -49,6 +49,7 @@ import {
   onboardingSeedSystemData,
   ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY,
   seedRefAliasIndex,
+  liveRelationWhere,
 } from "@synap/database";
 import { sql as drizzleSql } from "drizzle-orm";
 import { inheritRelationWorkspaceId } from "../lib/relation-workspace-inherit.js";
@@ -292,7 +293,10 @@ export async function applyDefinitionSeeds(opts: {
   const ids = Array.from(new Set(refToId.values()));
   const existingRels = ids.length
     ? await database.query.relations.findMany({
-        where: inArray(relations.sourceEntityId, ids),
+        where: and(
+          inArray(relations.sourceEntityId, ids),
+          liveRelationWhere()
+        ),
         columns: { sourceEntityId: true, targetEntityId: true, type: true },
       })
     : [];

@@ -75,6 +75,7 @@ import {
   messagingAccounts,
   profiles,
   users,
+  liveRelationWhere,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
 import type { Context } from "../../context.js";
@@ -1393,7 +1394,7 @@ const graphRelationsHandler: BuiltinVerbHandler = async (params, ctx) => {
     metadata: unknown;
     createdAt: Date;
   }>(relations, {
-    where: and(...conditions),
+    where: and(...conditions, liveRelationWhere()),
     columns: {
       id: true,
       sourceEntityId: true,
