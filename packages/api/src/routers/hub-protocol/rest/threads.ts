@@ -350,7 +350,17 @@ export function registerThreadsRoutes(app: HubHono): void {
     path: "/threads/{threadId}/context",
     tags: ["Threads"],
     summary: "Get a thread's context summary + linked items",
-    request: { params: z.object({ threadId: z.string() }) },
+    request: {
+      params: z.object({ threadId: z.string() }),
+      query: z.object({
+        recentEntities: z
+          .enum(["true", "false"])
+          .optional()
+          .describe(
+            "`false`: the caller's 10 recent entities are not read and `recentEntities` is empty. Default: read."
+          ),
+      }),
+    },
     responses: {
       200: {
         description: "Context envelope",
@@ -382,7 +392,12 @@ export function registerThreadsRoutes(app: HubHono): void {
     const { threadId } = c.req.valid("param");
     try {
       const caller = await getCaller(c);
-      const result = await caller.context.getThreadContext({ threadId });
+      const result = await caller.context.getThreadContext({
+        threadId,
+        ...(c.req.valid("query").recentEntities === "false"
+          ? { includeRecentEntities: false }
+          : {}),
+      });
       return c.json(result as Record<string, unknown>, 200);
     } catch (err) {
       logger.error({ err, threadId }, "getThreadContext failed");
