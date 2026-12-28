@@ -14,27 +14,29 @@ const SLUGS = new Set(["note", "knowledge", "company"]);
 
 const NOTE = [
   "3 services:",
-  "- clients: simple storage, paid outside crypto",
-  "- pro: a different contract with no owner",
+  "- clients: simple lending, paid outside the app",
+  "- pro: a different contract with no deposit",
   "",
   "## Ambitions",
-  "Create a platform of file sharing organisations for companies and libraries.",
-  "Each library keeps its own keys. Files stay readable by their owner only.",
+  "Create a platform of tool sharing organisations for schools and workshops.",
+  "Each school keeps its own lockers. Tools stay visible to their owner only.",
   "",
-  "## Bosons: force => 4",
-  ">Each force as is own boson",
-  "- Photons, responsible of electromagnetism",
+  "## Starters: levain => 4",
+  ">Each dough as is own starter",
+  "- Poolish, responsible of fermentation",
   "",
   "## Notes",
   // Long enough that no record is taken for the note restated.
-  "An unrelated paragraph about wallets, keys and their rotation. ".repeat(12),
+  "An unrelated paragraph about memberships, lockers and their rotation. ".repeat(
+    12
+  ),
 ].join("\n");
 
 const AMBITIONS = {
   tempId: "a",
   profileSlug: "note",
-  title: "Hashguard product ambitions for file sharing platform",
-  description: "Ambitions list for Hashguard: a file-sharing platform.",
+  title: "Lantern product ambitions for tool sharing platform",
+  description: "Ambitions list for Lantern: a tool-sharing platform.",
   confidence: 1,
 };
 
@@ -43,13 +45,13 @@ const run = async (
   resolveExisting?: () => Promise<string | null>
 ) => {
   const item: ImportItem = {
-    title: "Hashguard",
+    title: "Lantern",
     path: [],
     metadata: {},
     body: NOTE,
     links: [],
     labels: [],
-    sourceFile: "Hashguard.md",
+    sourceFile: "Lantern.md",
   };
   const client: StructureCapableClient = {
     async structure() {
@@ -83,7 +85,7 @@ describe("a record drawn out of a note carries its passage", () => {
 
   it("with its passage it is made", async () => {
     const passage =
-      "Create a platform of file sharing organisations for companies and libraries.";
+      "Create a platform of tool sharing organisations for schools and workshops.";
     const out = await run([{ ...AMBITIONS, excerpt: passage }]);
     expect(out.drawn.map((o) => o.content)).toEqual([passage]);
   });
@@ -92,12 +94,12 @@ describe("a record drawn out of a note carries its passage", () => {
     const v = reviewExtractedRecord(
       {
         slug: "knowledge",
-        title: "Keys are split",
+        title: "Deposits are split",
         description: "A rewording of the note.",
       },
-      sourceText("Each key is split in two parts."),
+      sourceText("Each deposit is split in two parts."),
       SLUGS,
-      { sourceTitle: "Keys" }
+      { sourceTitle: "Deposits" }
     );
     expect(v.dropReason).toBe("restates-note");
   });
@@ -113,7 +115,7 @@ describe("a claim states no number its passage does not", () => {
     reviewExtractedRecord(
       {
         slug: "knowledge",
-        title: "Each fundamental force is carried by its own boson",
+        title: "Each regular dough is raised by its own starter",
         excerpt,
         properties: { ek_claim },
       },
@@ -122,11 +124,11 @@ describe("a claim states no number its passage does not", () => {
     );
 
   it.each([
-    "Each of the four fundamental forces is mediated by its own boson.",
-    "Each of the 4 fundamental forces has a boson.",
-    "Chacune des quatre forces a son boson.",
+    "Each of the four regular doughs is raised by its own starter.",
+    "Each of the 4 regular doughs has a starter.",
+    "Chacune des quatre doughs a son starter.",
   ])("drops the claim, keeps the record: %s", (claim) => {
-    const v = review(claim, ">Each force as is own boson");
+    const v = review(claim, ">Each dough as is own starter");
     expect(v.keep).toBe(true);
     expect(v.properties).not.toHaveProperty("ek_claim");
     expect(v.inventedFields).toEqual(["ek_claim"]);
@@ -134,12 +136,12 @@ describe("a claim states no number its passage does not", () => {
 
   it.each([
     [
-      "Hashguard offers three service tiers for storage.",
-      "3 services:\n- clients: simple storage, paid outside crypto",
+      "Lantern offers three service tiers for lending.",
+      "3 services:\n- clients: simple lending, paid outside the app",
     ],
     [
-      "There are 4 forces among the bosons.",
-      "## Bosons: force => 4\n>Each force as is own boson",
+      "There are 4 doughs among the starters.",
+      "## Starters: levain => 4\n>Each dough as is own starter",
     ],
   ])("keeps a claim whose number is in its passage: %s", (claim, excerpt) => {
     const v = review(claim, excerpt);

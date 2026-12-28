@@ -66,7 +66,7 @@ export function itemPathString(it: CorpusMapItem): string {
         : null;
   if (segs && segs.length > 0) {
     // Segments are the FOLDERS (ImportItem.path); the title is the file. A
-    // note named like its folder (`WineSafe/WineSafe.md`) still sits IN it.
+    // note named like its folder (`TrailMate/TrailMate.md`) still sits IN it.
     const base = segs.join(SEP);
     return it.title ? `${base}${SEP}${it.title}` : base;
   }
@@ -132,7 +132,7 @@ export function inferFolderIntent(
     if (parentIntent === "project" && /chapter|chapitre/.test(stripped)) {
       return "chapter";
     }
-    // Named instance folders under Projects (WineSafe, Empire, …)
+    // Named instance folders under Projects (TrailMate, Harbour, …)
     if (stripped.length >= 2 && !/^(tmp|temp|misc|other|old)$/.test(stripped)) {
       return "project";
     }
@@ -430,7 +430,7 @@ export function planFolderHandling(
 /**
  * Which note may be its folder's note when the identity step LINKED it to a
  * pod record by name (`planRunIdentities`), shared by every import path:
- *  - a note named like its folder (`Hashguard/Hashguard.md`) matched to a pod
+ *  - a note named like its folder (`Lantern/Lantern.md`) matched to a pod
  *    record of that name IS that folder's subject: it stays the folder note,
  *    and the folder keeps its confirmation (finding 8f4a7a2c: such a folder
  *    lost its project, or was folded into the folder around it);

@@ -1781,7 +1781,7 @@ export class ImportOrchestrator {
 
     // Dry-run / previewOnly: return the full graph + quality without filing a
     // durable proposal. Dogfood showed every --dry-run left a pending
-    // import.graph clone in the inbox (WineSafe × N).
+    // import.graph clone in the inbox (TrailMate × N).
     let proposalId: string | null = null;
     let deduplicated = false;
     // IDEMPOTENCY: identical graph already proposed by THIS user → hand back the

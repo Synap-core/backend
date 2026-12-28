@@ -83,10 +83,10 @@ describe("the vault guidance reaches the model", () => {
 
 describe("a record drawn out of a note meets the contract", () => {
   const body = [
-    "# Physique",
-    "## The strong force",
-    "- Holds the nucleus together, stronger than electromagnetism.",
-    "- Carried by gluons between quarks.",
+    "# Cuisine",
+    "## The stiff dough",
+    "- Holds the dough ball together, stronger than fermentation.",
+    "- Carried by bigas between grains.",
   ].join("\n");
 
   it("a note copying a section is not made; its links land on the source note, never on itself", async () => {
@@ -98,9 +98,9 @@ describe("a record drawn out of a note meets the contract", () => {
             {
               tempId: "copy",
               profileSlug: "note",
-              title: "The strong force",
+              title: "The stiff dough",
               content:
-                "- Holds the nucleus together, stronger than electromagnetism.\n- Carried by gluons between quarks.",
+                "- Holds the dough ball together, stronger than fermentation.\n- Carried by bigas between grains.",
               confidence: 1,
             },
             {

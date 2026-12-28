@@ -120,13 +120,13 @@ const NO_PRODUCT_KIND = new Set(
 /** Lines of the S3 notes the round-14 companies were drawn from. */
 const MANIFESTO = sourceText(
   [
-    "## L'IA qui n'a rien compris",
-    "GitHub Copilot, Cursor, et leurs cousins promettent de révolutionner le développement.",
-    "Replit enferme le code dans son environnement cloud.",
-    "**Partenaires :** Écosystème tech français (Station F, 42 School) pour lancer la révolution européenne.",
-    "• Souveraineté numérique (Europe vs GAFAM).",
-    "Les organisations non gouvernementales constituent une autre catégorie d'acteurs transnationaux. Greenpeace peut influencer les politiques environnementales mondiales. Médecins Sans Frontières intervient dans des zones de conflit.",
-    "I Googled incubators and found 1kubator in France.",
+    "## Le vélo connecté mal compris",
+    "GitHub Copilot, Cursor, et leurs cousins aident à écrire le code du site du club.",
+    "Replit garde le code du site dans son environnement cloud.",
+    "**Partenaires :** Tissu associatif français (Station F, 42 School) pour lancer la saison régionale.",
+    "• Indépendance numérique (Europe vs GAFAM).",
+    "Les organisations non gouvernementales soutiennent aussi la sortie annuelle. Greenpeace tient un stand sur l'environnement. Médecins Sans Frontières assure les secours au départ.",
+    "We looked up incubators and found 1kubator in France.",
   ].join("\n")
 );
 
@@ -150,7 +150,7 @@ describe("kind evidence: an organisation needs evidence of one (finding 6dfcf36d
       {
         industry: "SaaS",
         description:
-          "Concurrent direct cité : IDE intégré, généraliste vs agents spécialisés.",
+          "Outil souvent cité : IDE intégré, généraliste vs agents spécialisés.",
       },
     ],
     [
@@ -159,7 +159,7 @@ describe("kind evidence: an organisation needs evidence of one (finding 6dfcf36d
         website: "https://github.com/features/copilot",
         industry: "SaaS",
         description:
-          "Concurrent direct cité : adoption massive Microsoft, assistance plutôt que génération complète.",
+          "Outil souvent cité : adoption massive Microsoft, assistance plutôt que génération complète.",
       },
     ],
     [
@@ -167,7 +167,7 @@ describe("kind evidence: an organisation needs evidence of one (finding 6dfcf36d
       {
         industry: "SaaS",
         description:
-          "Concurrent direct cité : environnement cloud, vendor lock-in.",
+          "Outil souvent cité : environnement cloud, vendor lock-in.",
       },
     ],
   ])(
@@ -190,7 +190,7 @@ describe("kind evidence: an organisation needs evidence of one (finding 6dfcf36d
       "Cursor",
       {
         industry: "SaaS",
-        description: "Concurrent direct cité : IDE intégré.",
+        description: "Outil souvent cité : IDE intégré.",
       },
       {},
       NO_PRODUCT_KIND
@@ -200,7 +200,7 @@ describe("kind evidence: an organisation needs evidence of one (finding 6dfcf36d
       slug: "note",
       retypedFrom: "company",
     });
-    expect(v.description).toBe("Concurrent direct cité : IDE intégré.");
+    expect(v.description).toBe("Outil souvent cité : IDE intégré.");
   });
 
   it("a group named as a company, with nothing of its own, is not made", () => {
@@ -227,7 +227,8 @@ describe("kind evidence: an organisation needs evidence of one (finding 6dfcf36d
     [
       "Station F",
       {
-        description: "Écosystème tech français cité comme partenaire potentiel",
+        description:
+          "Tissu associatif français cité comme partenaire potentiel",
       },
       "its text calls it a partner",
     ],
@@ -235,12 +236,12 @@ describe("kind evidence: an organisation needs evidence of one (finding 6dfcf36d
       "1kubator",
       {
         location: "Bordeaux, France",
-        description: "Incubator (Bordeaux pole) the author applied to.",
+        description: "Incubator (Bordeaux pole) the club wrote to.",
       },
       "its text calls it an incubator",
     ],
     [
-      "Smart Chain",
+      "Bright Loop",
       {
         industry: "SaaS",
         description:
@@ -316,7 +317,7 @@ describe("kind evidence: a kind made of lists needs one of them (finding 6dfcf36
   const source = sourceText("Notes sur des projets et des idées.");
   const review = (slug: string, properties: Record<string, unknown>) =>
     reviewExtractedRecord(
-      { slug, title: "Bourse humaine", properties },
+      { slug, title: "Troc humain", properties },
       source,
       SLUGS,
       { kinds: KINDS }
@@ -324,7 +325,7 @@ describe("kind evidence: a kind made of lists needs one of them (finding 6dfcf36
 
   it("an idea typed as a launch sequence, with no stage, gate or task, is a note", () => {
     const v = review("launch-playbook", {
-      name: "Bourse humaine",
+      name: "Troc humain",
       type: "brand-campaign",
       isactive: true,
       description:
