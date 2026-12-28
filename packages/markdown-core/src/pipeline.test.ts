@@ -15,6 +15,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import * as core from "./index.js";
+import { PAGE_TYPES, defaultRecipe, renderPage } from "./made-page/index.js";
 
 const PROSE =
   "Meet at 10:30 today; the ratio:high case, a ==highlighted== word, it costs $5 and $10.";
@@ -254,6 +255,22 @@ describe("prose survives every reader", () => {
       expect(read).toContain("$5 and $10");
     });
   }
+
+  // The made page's renderer is exported on its own subpath, so the index's
+  // classification never sees it: it reads prose all the same.
+  it.each(PAGE_TYPES)(
+    `renderPage, %s: "10:30", "ratio:high" and "$5 and $10" come back`,
+    (type) => {
+      const read = renderPage({
+        title: "T",
+        markdown: DOC,
+        recipe: defaultRecipe(type),
+      });
+      expect(read).toContain("10:30");
+      expect(read).toContain("ratio:high");
+      expect(read).toContain("$5 and $10");
+    }
+  );
 
   // listSections / segmentSlides hand back SOURCE slices (a reader renders
   // them later), so a raw `==` there is correct; every other reader must

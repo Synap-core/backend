@@ -1,15 +1,17 @@
 /**
  * A document's versions as its panel shows them: releases first by number
- * (none dropped by a page of drafts), the current one marked, "newer
- * revisions" when a saved row came after it, an agent's consecutive drafts
- * folded into one run (a release or another author ends it), the next
- * release number said ahead, and a failed read kept apart from loading and
- * from stale data.
+ * (none dropped by a page of drafts), the current one marked, every version
+ * on one line oldest first, an agent's consecutive drafts folded into one run
+ * (a release or another author ends it), the next release number said ahead,
+ * and a failed read kept apart from loading and from stale data.
  */
 import { describe, expect, it } from "vitest";
 import {
+  LINE_DRAFTS,
+  foldLine,
   foldRevisions,
   versionsModel,
+  type LineMark,
   type VersionListPage,
   type VersionListRow,
   type VersionsRead,
@@ -84,26 +86,41 @@ describe("the versions model", () => {
       previousNumber: 1,
     });
     expect(m.releases[0]!.by).toMatchObject({ kind: "person", you: true });
-    expect(m.current).toEqual({
-      id: "r-2",
-      number: 2,
-      label: "Pricing agreed",
-    });
     expect(m.nextReleaseNumber).toBe(3);
   });
 
-  it("says newer revisions exist when the newest saved row is not the release", () => {
+  it("puts every version on one line, oldest first, with what its save changed", () => {
+    const said = { ...r2, message: " Prices updated " };
     const m = versionsModel(
-      { releases: ok(page([r2], "r-2")), all: ok(page(all, "r-2")) },
+      {
+        releases: ok(page([said, r1], "r-2")),
+        all: ok(page([agent("a-3", 10), agent("a-2", 20), said, r1], "r-2")),
+      },
       null
     );
-    expect(m.newerThanCurrent).toBe(true);
     expect(m.lastSaved).toEqual({ id: "a-3", at: at(10) });
-    const fresh = versionsModel(
-      { releases: ok(page([r2], "r-2")), all: ok(page([r2, r1], "r-2")) },
+    expect(m.line.map((l) => `${l.kind}:${l.id}`)).toEqual([
+      "release:r-1",
+      "release:r-2",
+      "draft:a-2",
+      "draft:a-3",
+    ]);
+    expect(m.line[1]).toMatchObject({
+      message: "Prices updated",
+      release: { number: 2, label: "Pricing agreed" },
+    });
+  });
+
+  it("an old draft released later keeps its place in time", () => {
+    const late = { ...release("r-3", 200, 3), releasedAt: at(1) };
+    const m = versionsModel(
+      {
+        releases: ok(page([late, r2, r1], "r-3")),
+        all: ok(page([r2, late, r1], "r-3")),
+      },
       null
     );
-    expect(fresh.newerThanCurrent).toBe(false);
+    expect(m.line.map((l) => l.id)).toEqual(["r-1", "r-3", "r-2"]);
   });
 
   it("keeps releases a page of drafts does not reach", () => {
@@ -117,6 +134,8 @@ describe("the versions model", () => {
     );
     expect(m.releases).toHaveLength(2);
     expect(m.moreRevisions).toBe(true);
+    // On the line: the older releases, the gap of unread rows, then the rows.
+    expect(m.line.map((l) => l.id)).toEqual(["r-1", "r-2", "gap", "a-9"]);
   });
 
   it("no release yet: number 1 comes next, nothing is current", () => {
@@ -125,8 +144,6 @@ describe("the versions model", () => {
       null
     );
     expect(m.releases).toEqual([]);
-    expect(m.current).toBeNull();
-    expect(m.newerThanCurrent).toBe(false);
     expect(m.nextReleaseNumber).toBe(1);
   });
 
@@ -160,6 +177,41 @@ describe("the versions model", () => {
     expect(stale.status).toBe("ok");
     expect(stale.stale).toBe(true);
     expect(stale.releases).toHaveLength(1);
+  });
+});
+
+describe("folding a long stretch of the line", () => {
+  const drafts = (n: number): LineMark[] =>
+    Array.from({ length: n }, (_, i) => ({
+      kind: "draft" as const,
+      id: `d-${i}`,
+      at: at(100 - i),
+      actor: { kind: "agent" as const, name: "Claude", you: false },
+      message: null,
+    }));
+
+  it("keeps the newest drafts and counts the older ones behind one mark", () => {
+    const out = foldLine(drafts(LINE_DRAFTS + 3), false);
+    expect(out[0]).toEqual({ kind: "more", id: "more:start", n: 3 });
+    expect(out.slice(1).map((i) => i.id)).toEqual([
+      "d-3",
+      "d-4",
+      "d-5",
+      "d-6",
+      "d-7",
+    ]);
+  });
+
+  it("open, the mark stays (it closes the stretch) and every draft shows", () => {
+    const out = foldLine(drafts(LINE_DRAFTS + 3), true);
+    expect(out).toHaveLength(LINE_DRAFTS + 4);
+    expect(out[0]!.kind).toBe("more");
+  });
+
+  it("a stretch that would fold only one draft is drawn whole", () => {
+    expect(foldLine(drafts(LINE_DRAFTS + 1), false)).toHaveLength(
+      LINE_DRAFTS + 1
+    );
   });
 });
 

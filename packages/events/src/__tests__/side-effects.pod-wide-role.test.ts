@@ -8,8 +8,8 @@
  * The matcher already matches a null-workspace event across the user's spaces
  * and runs it in the automation's own space; the reactor must hand it over.
  *
- * Not widened, pinned below: any other pod-wide event (an entity create, a
- * facet update or detach) still does not reach the matcher.
+ * Since 2026-12-28 every no-space event reaches the matcher; what it may
+ * start is decided there.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -91,7 +91,9 @@ describe("automation matcher reactor — pod-wide role attach", () => {
     expect(spaceBound).not.toHaveProperty("podWideSubject");
   });
 
-  it("still keeps other pod-wide events away from the matcher", async () => {
+  // Which automations such an event may start is the matcher's rule
+  // (`noSpaceEventReachesEverySpace`), so the reactor hands every one over.
+  it("hands every other no-space event to the matcher too, origin kept", async () => {
     for (const [subjectType, action] of [
       ["entity", "create"],
       ["entity_facet", "update"],
@@ -103,9 +105,14 @@ describe("automation matcher reactor — pod-wide role attach", () => {
         subjectId: "x",
         userId: "user-1",
         workspaceId: null,
+        origin: "sync",
         data: {},
       });
     }
-    expect(matcherJobs()).toHaveLength(0);
+    const jobs = matcherJobs();
+    expect(jobs).toHaveLength(3);
+    for (const job of jobs) {
+      expect(job).toMatchObject({ workspaceId: null, origin: "sync" });
+    }
   });
 });

@@ -37,6 +37,7 @@ import {
   type EchoReceipt,
   type EventRepository,
 } from "@synap/database";
+import type { SynapEventSource } from "@synap-core/core";
 import { createLogger } from "@synap-core/core";
 import { randomUUID } from "node:crypto";
 
@@ -146,6 +147,48 @@ export function echoAs(
           ? { ...event, id: fact.id, timestamp: fact.at }
           : event
       ),
+  } as unknown as EventRepository;
+}
+
+/** The columns and keys a door's log row would have carried beside the record. */
+export type EchoRow = EchoReceipt & { source?: SynapEventSource };
+
+/**
+ * `echoAs` for a door whose echo must be the fact's WHOLE `events` row, where
+ * the repository call takes no receipt, or the row is known only after it (a
+ * sync landing's chain): the echo of `type` takes every column and key of
+ * `row()`. `row` is read when the echo is APPENDED, so under `holdEchoes` /
+ * `holdNoticesUntilCommit` the write fills it in its transaction, once the
+ * fact is owed. Null: the echo is appended as the repository built it. The
+ * record's own keys win over the row's.
+ */
+export function echoAsRow(
+  target: EventRepository,
+  type: string,
+  row: () => EchoRow | null
+): EventRepository {
+  return {
+    append: (event: Parameters<EventRepository["append"]>[0]) => {
+      const fact = event.type === type ? row() : null;
+      if (!fact) return target.append(event);
+      return target.append({
+        ...event,
+        id: fact.id,
+        timestamp: fact.at,
+        ...(fact.source ? { source: fact.source } : {}),
+        ...(fact.workspaceId ? { workspaceId: fact.workspaceId } : {}),
+        ...(fact.sessionId ? { sessionId: fact.sessionId } : {}),
+        ...(fact.correlationId ? { correlationId: fact.correlationId } : {}),
+        ...(fact.appId ? { appId: fact.appId } : {}),
+        ...(fact.agentUserId ? { agentUserId: fact.agentUserId } : {}),
+        ...(fact.proposalId ? { proposalId: fact.proposalId } : {}),
+        ...(fact.isAgent !== undefined ? { isAgent: fact.isAgent } : {}),
+        data: {
+          ...fact.data,
+          ...(event.data as Record<string, unknown> | undefined),
+        },
+      });
+    },
   } as unknown as EventRepository;
 }
 

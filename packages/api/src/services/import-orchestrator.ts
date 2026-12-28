@@ -2962,7 +2962,9 @@ export class ImportOrchestrator {
       ...(engineFallback ? { engineFallback } : {}),
       ...(unitsStopped ? { unitsStopped } : {}),
       ...(Object.keys(notStructuredWhy).length > 0 ? { notStructuredWhy } : {}),
-      ...(unitsStats ? { units: unitsStats } : {}),
+      ...(unitsStats
+        ? { units: unitsStats, unitsModel: unitsRun.pin.model ?? null }
+        : {}),
       ...matched.stats,
       sourceDocCount,
       byType,

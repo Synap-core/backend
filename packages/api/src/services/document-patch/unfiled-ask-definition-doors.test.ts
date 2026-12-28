@@ -176,6 +176,7 @@ describe("the approval writer refuses the drafting agent's unfiled definition", 
       content: BODY,
       userId: "person-1",
       workspaceId: null,
+      sessionId: null,
       sourceProposalId: null,
       draftedByAgentUserId,
     });

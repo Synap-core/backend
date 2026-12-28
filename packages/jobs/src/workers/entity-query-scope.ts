@@ -59,11 +59,13 @@ import type { SQL } from "drizzle-orm";
  * every user's private pod-wide entities.
  */
 export function entityQueryVisibilityWhere(args: {
-  workspaceId: string;
+  /** Null: a run in no space, which has no space rows to read. */
+  workspaceId: string | null;
   ownerId?: string;
   podOnly?: boolean;
 }): SQL {
-  const { workspaceId, ownerId, podOnly = false } = args;
+  const { workspaceId, ownerId } = args;
+  const podOnly = args.podOnly === true;
 
   // Pod-wide rows the run owner may see: their OWN (owner floor), plus the
   // SHARED ones — a pod-wide entity carrying a LIVE pod-wide facet whose role is
@@ -96,9 +98,7 @@ export function entityQueryVisibilityWhere(args: {
           homeShared
         )
       : undefined;
-  const workspaceOwn = eq(entities.workspaceId, workspaceId);
-
-  if (podOnly) {
+  if (podOnly || workspaceId === null) {
     // Owner-gate the pod-wide rows (or pod-membership + an explicit pod-wide
     // facet) so this never returns another user's PRIVATE pod-wide entities.
     // Fail closed when the owner is unknown.
@@ -107,6 +107,8 @@ export function entityQueryVisibilityWhere(args: {
     }
     return podWide;
   }
+
+  const workspaceOwn = eq(entities.workspaceId, workspaceId);
 
   // Default = the workspace-lens union. Fail closed to workspace-only when the
   // owner is unknown (never emit an un-floored NULL-workspace read).
@@ -123,11 +125,5 @@ export function runEntityVisibilityWhere(
   workspaceId: string | null,
   ownerId: string
 ): SQL {
-  return workspaceId
-    ? entityQueryVisibilityWhere({ workspaceId, ownerId })
-    : entityQueryVisibilityWhere({
-        workspaceId: ownerId,
-        ownerId,
-        podOnly: true,
-      });
+  return entityQueryVisibilityWhere({ workspaceId, ownerId });
 }

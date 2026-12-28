@@ -436,6 +436,26 @@ describe("stubs (decision 3)", () => {
     );
   });
 
+  it("a short link list with words beside its links is cut, line by line", () => {
+    const body = [
+      "Links kept for later.",
+      "",
+      "- https://example.net/compost : a compost guide, to read before Tuesday.",
+      "- https://example.com/typing : a typing speed test.",
+    ].join("\n");
+    expect(body.length).toBeLessThan(STUB_NOTE_MAX_CHARS);
+    const units = noteUnits(body, PATH);
+    expectSpans(body, units);
+    expect(units.map((u) => u.text)).toEqual(
+      body.split("\n\n").flatMap((b) => b.split("\n"))
+    );
+  });
+
+  it("a short list of bare links stays a note", () => {
+    const bare = "- https://example.org/a\n- <https://example.org/b>";
+    expect(noteUnits(bare, PATH)).toEqual([]);
+  });
+
   it("two headings, or 600 characters, are enough to cut", () => {
     expect(noteUnits("## One\nText.\n## Two\nMore.", PATH)).toHaveLength(2);
     const long = "Words of a long note. ".repeat(30);
@@ -541,5 +561,15 @@ describe("one walk for sections and units", () => {
         noteSections(body).map((s) => [s.sentences, s.titled])
       );
     }
+  });
+});
+
+describe("a long note", () => {
+  it("is cut in linear time", () => {
+    const body = `a b c d${". ".repeat(99_000)}`;
+    const started = performance.now();
+    const units = noteUnits(body, PATH);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expectSpans(body, units);
   });
 });

@@ -83,6 +83,13 @@ vi.mock("../../../../lib/trpc", () => ({
       },
     },
     shares: {
+      // A made page shared by name (`page-people-section.dom.test.tsx`).
+      listPageShares: {
+        useQuery: () => ({ data: undefined, error: null }),
+      },
+      sharePage: { useMutation: () => ({}) },
+      updatePage: { useMutation: () => ({}) },
+      unsharePage: { useMutation: () => ({}) },
       publicCopy: {
         useQuery: (_input: unknown, options: { enabled?: boolean }) => {
           h.queryOptions.push(options);

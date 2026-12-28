@@ -30,6 +30,7 @@ import {
   type PasskeyPlacement,
 } from "../../../lib/passkey";
 import { presenceT } from "../../_lib/presence/copy";
+import { inviteT } from "./copy";
 import { personError } from "../../_lib/person-error";
 
 export type JoinOutcome =
@@ -37,8 +38,8 @@ export type JoinOutcome =
   | { kind: "joined"; signedIn: boolean }
   /** Synap Cloud: send the browser here; it comes back to `returnTo`. */
   | { kind: "redirect"; to: string }
-  /** The person closed the passkey prompt: nothing to report. */
-  | { kind: "cancelled" }
+  /** The prompt ended with no passkey: said calmly, never silent. */
+  | { kind: "cancelled"; detail: string | null }
   /** This browser is already signed in: the page re-reads who. */
   | { kind: "signed-in" }
   /**
@@ -66,23 +67,25 @@ export interface JoinDeps {
   ): Promise<string>;
 }
 
-export const JOIN_FAILED =
-  "Joining did not work. Try again, or choose another way.";
-const PASSKEY_UNAVAILABLE =
-  "This pod can't create a passkey right now. Choose another way.";
+/** Read at use, so it speaks the page's language at that moment. */
+export const joinFailed = (): string => inviteT()("join.failed");
+const passkeyUnavailable = (): string => inviteT()("join.passkeyUnavailable");
 
 function refusedBy(flow: KratosFlow): JoinOutcome {
   const messages = collectErrorMessages(flow);
-  return { kind: "refused", message: messages.join(" ") || JOIN_FAILED };
+  return { kind: "refused", message: messages.join(" ") || joinFailed() };
 }
 
 /** A submit's answer when it is not the one the step expected. */
 function unexpected(result: SubmitFlowResult): JoinOutcome {
   if (result.kind === "flow") return refusedBy(result.flow);
   if (result.kind === "error") {
-    return { kind: "refused", message: personError(result.error, JOIN_FAILED) };
+    return {
+      kind: "refused",
+      message: personError(result.error, joinFailed()),
+    };
   }
-  return { kind: "refused", message: JOIN_FAILED };
+  return { kind: "refused", message: joinFailed() };
 }
 
 async function startFlow(
@@ -92,7 +95,7 @@ async function startFlow(
   const started = await deps.createFlow(returnTo);
   if ("existingSession" in started) return { kind: "signed-in" };
   if ("signInRequired" in started)
-    return { kind: "refused", message: JOIN_FAILED };
+    return { kind: "refused", message: joinFailed() };
   return started.flow;
 }
 
@@ -132,7 +135,7 @@ export async function joinWithPasskey(
   if (!createData) {
     return collectErrorMessages(flow).length
       ? refusedBy(flow)
-      : { kind: "refused", message: PASSKEY_UNAVAILABLE };
+      : { kind: "refused", message: passkeyUnavailable() };
   }
 
   let passkey: string;
@@ -142,13 +145,14 @@ export async function joinWithPasskey(
       displayName: input.name || input.email,
     });
   } catch (err) {
-    if (err instanceof PasskeyCancelled) return { kind: "cancelled" };
+    if (err instanceof PasskeyCancelled)
+      return { kind: "cancelled", detail: err.detail };
     if (err instanceof PasskeyCreateFailed) {
       return { kind: "refused", message: presenceT()(`create.${err.reason}`) };
     }
     return {
       kind: "refused",
-      message: personError(err, JOIN_FAILED),
+      message: personError(err, joinFailed()),
     };
   }
 

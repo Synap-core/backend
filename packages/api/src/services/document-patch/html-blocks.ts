@@ -317,3 +317,79 @@ export function replaceHtmlBlock(
   }
   return next;
 }
+
+/** Attributes that load another document, or point the page at one. */
+const DOCUMENT_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = {
+  iframe: ["src"],
+  frame: ["src"],
+  embed: ["src"],
+  object: ["data"],
+  base: ["href"],
+};
+
+/** Elements this parser reads as plain text where a browser may read markup (inside an `<svg>`). */
+const RAW_TEXT_ELEMENTS = new Set(["style", "title", "textarea"]);
+
+/**
+ * The marks of a page's CODE, in document order, as comparable strings: each
+ * `<script>` (attributes and content), each `on*` handler, each `javascript:`
+ * value, each `srcdoc`, each address of a framed document, `<base>`, and a
+ * `<meta http-equiv>`.
+ *
+ * Read with the parser, never by pattern: `<img/onerror=x>` and a `>` inside a
+ * quoted value are ordinary markup to it. Where a browser may read markup and
+ * this parser reads text (`<!-->`, `--!>`, a tag inside an SVG's `<style>`),
+ * the text itself is a mark: when in doubt, it counts as code.
+ *
+ * It CANNOT see what a script already on the page does with new text or data
+ * (a page that runs its own text is not caught by a text edit).
+ */
+export function htmlCodeMarks(html: string): string[] {
+  const marks: string[] = [];
+  // The open script or raw-text element, with what it holds so far.
+  let raw: { name: string; attributes: string; text: string } | null = null;
+
+  const parser = new Parser(
+    {
+      onopentag(name, attribs) {
+        for (const [attribute, value] of Object.entries(attribs)) {
+          const isCode =
+            attribute.startsWith("on") ||
+            attribute === "srcdoc" ||
+            // A browser drops spaces and control characters inside the scheme.
+            // eslint-disable-next-line no-control-regex
+            /javascript:/i.test(value.replace(/[\u0000-\u0020]/g, "")) ||
+            (DOCUMENT_ATTRIBUTES[name]?.includes(attribute) ?? false);
+          if (isCode) marks.push(`${name}|${attribute}|${value}`);
+        }
+        if (name === "meta" && "http-equiv" in attribs) {
+          marks.push(`meta|${JSON.stringify(attribs)}`);
+        }
+        if (name === "script" || RAW_TEXT_ELEMENTS.has(name)) {
+          raw = { name, attributes: JSON.stringify(attribs), text: "" };
+        }
+      },
+      ontext(text) {
+        if (raw) raw.text += text;
+      },
+      oncomment(text) {
+        if (/^-?>/.test(text) || text.includes("--!>")) {
+          marks.push(`comment|${text}`);
+        }
+      },
+      onclosetag(name) {
+        if (!raw || raw.name !== name) return;
+        if (name === "script") {
+          marks.push(`script|${raw.attributes}|${raw.text.trim()}`);
+        } else if (raw.text.includes("<")) {
+          marks.push(`${name}|${raw.text}`);
+        }
+        raw = null;
+      },
+    },
+    { decodeEntities: true, lowerCaseTags: true, lowerCaseAttributeNames: true }
+  );
+  parser.write(html);
+  parser.end();
+  return marks;
+}

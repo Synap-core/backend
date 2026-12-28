@@ -72,6 +72,10 @@ import {
 } from "./ended-run-grade-worker.js";
 import { GOAL_COUNT_QUEUE, handleGoalCount } from "./goal-count-worker.js";
 import {
+  CP_INVITE_LIFECYCLE_RETRY_QUEUE,
+  handleCpInviteLifecycleRetry,
+} from "./cp-invite-lifecycle-retry.js";
+import {
   handlePlaybookRunReaper,
   PLAYBOOK_RUN_REAPER_QUEUE,
 } from "./playbook-run-reaper.js";
@@ -436,6 +440,8 @@ const ALL_QUEUES = [
   ENDED_RUN_GRADE_QUEUE,
   // A goal's checks, counted again after an approval (goal-count-worker.ts).
   GOAL_COUNT_QUEUE,
+  // The CP's "invite accepted / new owner" notice, tried again after a failed first try.
+  CP_INVITE_LIFECYCLE_RETRY_QUEUE,
   PLAYBOOK_RUN_REAPER_QUEUE,
   CHAT_TURN_REAPER_QUEUE,
   "relation-backfill",
@@ -969,6 +975,12 @@ export async function registerAllWorkers(): Promise<void> {
     handleEndedRunGrade(job)
   );
   logger.info("Registered worker: ended-run-grade");
+
+  // The CP's invite notice, retried with backoff (on-demand, self-contained).
+  await boss.work(CP_INVITE_LIFECYCLE_RETRY_QUEUE, async ([job]: any[]) =>
+    handleCpInviteLifecycleRetry(job)
+  );
+  logger.info("Registered worker: cp-invite-lifecycle-retry");
 
   // A goal counted again after an approval (on-demand, api-side runner).
   await boss.work(GOAL_COUNT_QUEUE, async ([job]: any[]) =>

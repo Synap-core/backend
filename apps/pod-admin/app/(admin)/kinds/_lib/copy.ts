@@ -35,6 +35,9 @@ export const en = {
   "view.map": "Map",
   "card.records": "{n, plural, one {# record} other {# records}}",
   "card.role": "Role",
+  "pill.reserved": "Reserved",
+  "pill.duplicate": "Duplicate slug",
+  "pill.noRecords": "No records",
   "card.noLifecycle": "No lifecycle",
   "card.notLinked": "Linked to no other kind",
   "card.spaces":
@@ -235,6 +238,9 @@ export const fr: Catalog<typeof en> = {
   "view.map": "Carte",
   "card.records": "{n, plural, one {# fiche} other {# fiches}}",
   "card.role": "Rôle",
+  "pill.reserved": "Réservé",
+  "pill.duplicate": "Slug en double",
+  "pill.noRecords": "Aucune fiche",
   "card.noLifecycle": "Sans cycle de vie",
   "card.notLinked": "Relié à aucun autre type",
   "card.spaces":

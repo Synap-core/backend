@@ -18,7 +18,9 @@
  *   ("section").
  * Front matter, blank lines, tags-only lines, rules ("---") and lone embeds
  * are no unit. A short note (under STUB_NOTE_MAX_CHARS characters, fewer than
- * STUB_NOTE_MIN_HEADINGS headings) stays a note: no unit.
+ * STUB_NOTE_MIN_HEADINGS headings) stays a note: no unit. A list line with a
+ * link AND words of its own lifts that rule: a short link list is a list of
+ * separate things to read or do, not one small thought.
  */
 import { createHash } from "node:crypto";
 import { walkNoteSections, type WalkedSection } from "./extracted-records.js";
@@ -78,6 +80,8 @@ const KEY_VALUE = /^\s*[\p{L}\p{N}][\p{L}\p{N}_' -]{0,30}:[ \t]+\S/u;
 /** A line of tags only: "#topic #other_topic". */
 const TAGS_ONLY =
   /^\s*#[\p{L}\p{N}_][\p{L}\p{N}_/-]*(?:\s+#[\p{L}\p{N}_][\p{L}\p{N}_/-]*)*\s*$/u;
+/** A web address. */
+const URL_IN_TEXT = /https?:\/\/[^\s<>()[\]]+/gi;
 /** A lone embed or image: "![[file.png]]", "![alt](url)". */
 const EMBED_ONLY = /^\s*!\[\[[^\]\n]*\]\]\s*$|^\s*!\[[^\]\n]*\]\([^)\n]*\)\s*$/;
 /** A sentence end: ".", "!", "?" or "…", then closing marks. */
@@ -98,6 +102,14 @@ const itemText = (line: string): string =>
  */
 const isBreakLine = (line: string): boolean =>
   TAGS_ONLY.test(line) || EMBED_ONLY.test(line) || !hasWords(itemText(line));
+
+/** A list line that says something besides its link. */
+const isDescribedLinkLine = (line: string): boolean => {
+  if (!LIST_ITEM.test(line) || EMBED_ONLY.test(line)) return false;
+  const text = itemText(line);
+  const rest = text.replace(URL_IN_TEXT, "");
+  return rest !== text && hasWords(rest);
+};
 
 /** A one-line label: a few words ending in ":", or a line wholly in bold. */
 const isLabelLine = (line: string): boolean => {
@@ -147,14 +159,20 @@ function sentenceSpans(
   const out: Array<[number, number]> = [];
   const boundary = /[.!?…]["'»”’)\]]*\s+/gu;
   let from = 0;
+  // text[from, checked) is known to hold no word: a piece without one joins
+  // the next sentence, and each character is read once.
+  let checked = 0;
   for (const m of text.matchAll(boundary)) {
     const stop = m.index! + m[0].trimEnd().length;
-    if (hasWords(text.slice(from, stop))) {
+    if (hasWords(text.slice(checked, stop))) {
       out.push([start + from, start + stop]);
       from = m.index! + m[0].length;
+      checked = from;
+    } else {
+      checked = stop;
     }
   }
-  if (hasWords(text.slice(from))) out.push([start + from, end]);
+  if (hasWords(text.slice(checked))) out.push([start + from, end]);
   return out;
 }
 
@@ -187,7 +205,11 @@ export function noteUnits(body: string, notePath: string): NoteUnit[] {
     0
   );
   const content = lines.slice(bodyFrom).join("\n").normalize("NFC").trim();
-  if (content.length < STUB_NOTE_MAX_CHARS && headings < STUB_NOTE_MIN_HEADINGS)
+  if (
+    content.length < STUB_NOTE_MAX_CHARS &&
+    headings < STUB_NOTE_MIN_HEADINGS &&
+    !lines.slice(bodyFrom).some(isDescribedLinkLine)
+  )
     return [];
 
   /** Offset of the first non-space character of line i. */

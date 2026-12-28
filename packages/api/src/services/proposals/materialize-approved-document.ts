@@ -52,6 +52,8 @@ export async function materializeApprovedDocument(input: {
   url?: string | null;
   userId: string;
   workspaceId: string | null;
+  /** The session the document is written for; null when there is none. */
+  sessionId: string | null;
   /** Lineage — null when no proposal row exists to point at (FK). */
   sourceProposalId: string | null;
   /** Scope / refresher (0387), already read through the floor by the caller. */
@@ -74,6 +76,7 @@ export async function materializeApprovedDocument(input: {
   const owing = {
     userId: input.userId,
     workspaceId: input.workspaceId,
+    sessionId: input.sessionId,
     agentUserId: input.draftedByAgentUserId ?? null,
   };
   if (typeof input.url === "string" && input.url) {

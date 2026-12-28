@@ -3164,6 +3164,12 @@ export type LensScope = {
  */
 export interface NeedsYouAccessRequest {
 	/**
+	 * A request to widen a key only: the permissions it asks, when the card's
+	 * title names every one of them. A row's Allow sends exactly these; absent,
+	 * the card opens the request's page instead.
+	 */
+	asks?: readonly string[];
+	/**
 	 * What would be granted: issuer trust, an application's browser origin, or
 	 * an API key one of the person's computers asked them for (`api_key`, read
 	 * for its person, not only for admins; decision 68d37853, answer 25).
@@ -8085,13 +8091,30 @@ export interface GraphPreferences {
 	};
 	showMinimap?: boolean;
 }
+/** One repository on its code host. */
+export interface CodeRepo {
+	/** The code host (`github.com`). */
+	host: string;
+	/** The repository on that host (`owner/name`). */
+	repo: string;
+}
 /**
- * `user_preferences.agent_github_push` (0539, design 2763e190 G2b): the
- * person lets their agents push to GitHub from their computers, through a
- * token the pod hands to one live claimed run at a time (`POST
- * /api/hub/focus-sessions/:id/github-pass`). Null = not allowed. Written only
- * by the person-only door (`preferences.setAgentGithubPush`); an agent never
- * grants it.
+ * `user_preferences.agent_code_push` (0591, Plan 3 D1): the person lets their
+ * agents push code from their computers, through a token the pod hands to one
+ * live claimed run at a time (`POST /api/hub/focus-sessions/:id/code-pass`).
+ * Null = not allowed. Written only by the person-only door
+ * (`preferences.setAgentCodePush`); an agent never grants it.
+ */
+export interface AgentCodePushGrant {
+	/** The repositories agents may push to, 1 to 20. */
+	repos: CodeRepo[];
+	/** When the person allowed it (ISO). */
+	grantedAt: string;
+}
+/**
+ * `user_preferences.agent_github_push` (0539): the grant before it named a
+ * code host. Written beside {@link AgentCodePushGrant}; the later of the two
+ * is the person's word.
  */
 export interface AgentGithubPushGrant {
 	/** The repositories (`owner/name`) agents may push to, 1 to 20. */
@@ -8359,6 +8382,11 @@ export interface AutomationTriggerConfig {
 	 * reader: `readAutomationAudience` (./rule-run-policy.ts), decision 782c862e.
 	 */
 	audience?: "everyone" | "me";
+	/**
+	 * The space a POD-WIDE automation saves to when its run is in no space.
+	 * Grammar and reader: `readAutomationSaveSpace` (./rule-run-policy.ts).
+	 */
+	saveWorkspaceId?: string;
 	/** Cron expression (e.g. "0 9 * * MON") */
 	expression?: string;
 	/** Webhook subscription ID to listen on */
@@ -21854,6 +21882,29 @@ declare const OperationalEventTypes: {
 		readonly waitable: false;
 		readonly webhookOptIn: true;
 	};
+	readonly CODE_PASS_MINTED: {
+		readonly class: "fact";
+		readonly description: "A live run of a session got a code host token narrowed to the repositories its person allowed (never the token itself).";
+		readonly domain: "Focus sessions";
+		readonly label: "Code pass handed to a run";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			epoch: import("zod").ZodNumber;
+			expiresAt: import("zod").ZodString;
+			host: import("zod").ZodString;
+			permissions: import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodString>;
+			process: import("zod").ZodString;
+			repos: import("zod").ZodArray<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "code.pass_minted";
+		readonly waitable: false;
+	};
 	readonly COMMAND_EXECUTED: {
 		readonly class: "fact";
 		readonly description: "Fires after a command finishes execution.";
@@ -23215,28 +23266,6 @@ declare const OperationalEventTypes: {
 			readonly type: "focus_session";
 		};
 		readonly type: "focus_session.update.completed";
-		readonly waitable: false;
-	};
-	readonly GITHUB_PASS_MINTED: {
-		readonly class: "fact";
-		readonly description: "A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself).";
-		readonly domain: "Focus sessions";
-		readonly label: "GitHub pass handed to a run";
-		readonly payload: import("zod").ZodObject<{
-			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
-			epoch: import("zod").ZodNumber;
-			expiresAt: import("zod").ZodString;
-			permissions: import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodString>;
-			process: import("zod").ZodString;
-			repositories: import("zod").ZodArray<import("zod").ZodString>;
-		}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
-		readonly source: "pod";
-		readonly subject: {
-			readonly id: "the session";
-			readonly type: "focus_session";
-		};
-		readonly type: "github.pass_minted";
 		readonly waitable: false;
 	};
 	readonly HUB_ACCESS_LOGGED: {
@@ -31020,6 +31049,11 @@ export interface RefusedLatelyRow {
 	readonly door: string;
 	/** The key's open request, the row's Allow and its door; null = none open. */
 	readonly requestId: string | null;
+	/**
+	 * What that request asks: it can be more than this refusal (a later ask
+	 * merges in), so a row allows only when it shows all of it.
+	 */
+	readonly requestPermissions: readonly string[] | null;
 }
 export interface RoleReapplyResult {
 	/** Agents written now. */
@@ -31262,10 +31296,273 @@ export interface DocumentExportStatus {
 	 */
 	keep: "ok" | "read_only" | "unread";
 }
+declare const PAGE_TYPES: readonly [
+	"page",
+	"slides",
+	"pdf"
+];
+export type PageType = (typeof PAGE_TYPES)[number];
+declare const PAGE_TEMPLATES: {
+	readonly page: readonly [
+		"blank",
+		"report",
+		"update",
+		"onepager"
+	];
+	readonly pdf: readonly [
+		"blank",
+		"report",
+		"memo",
+		"brief"
+	];
+	readonly slides: readonly [
+		"blank",
+		"pitch",
+		"status",
+		"recap"
+	];
+};
+export type PageTemplate = (typeof PAGE_TEMPLATES)[PageType][number];
+export type PageSettings = Readonly<Record<string, string | boolean>>;
+export interface PageRecipe {
+	type: PageType;
+	template: PageTemplate;
+	/** Every setting of the type, in its declared order. */
+	settings: PageSettings;
+}
+/** What the document says about itself, that a template may show. */
+export interface PageVariables {
+	/** Who wrote the document; null when nobody can be named. */
+	owner: string | null;
+	/** When the document last changed (ISO); null when unknown. */
+	date: string | null;
+}
 export interface MakePageResult {
 	pageId: string;
 	/** "created" = a new page; "regenerated" = a new version of the page made before. */
 	outcome: "created" | "regenerated";
+}
+declare const SHARE_KINDS: readonly [
+	"entity",
+	"document",
+	"view",
+	"project"
+];
+export type ShareKind = (typeof SHARE_KINDS)[number];
+declare const ReadMode: z.ZodEnum<{
+	denied: "denied";
+	direct: "direct";
+}>;
+declare const CreateMode: z.ZodEnum<{
+	denied: "denied";
+	direct: "direct";
+	proposal: "proposal";
+}>;
+type ReadMode$1 = z.infer<typeof ReadMode>;
+type CreateMode$1 = z.infer<typeof CreateMode>;
+export interface ResolvedCell {
+	read: ReadMode$1;
+	create: CreateMode$1;
+}
+/** The public cell also carries its publish allowlist ({@link resolvePublicFields}). */
+export interface ResolvedPublicCell extends ResolvedCell {
+	fields: string[];
+}
+export interface ResolvedKindPolicy {
+	guest: ResolvedCell;
+	link: ResolvedCell;
+	public: ResolvedPublicCell;
+}
+/** The EFFECTIVE policy — `shares.getPolicy`'s answer. The owner is its only
+ *  reader, so it carries everything the stored policy holds (incl. `fields`). */
+export type ResolvedExposurePolicy = Record<ShareKind, ResolvedKindPolicy>;
+export interface PublicDoorsState {
+	/** Do this workspace's public pages and forms answer right now? */
+	enabled: boolean;
+	/** The owner's explicit choice; null = the pod default applies. */
+	ownerChoice: boolean | null;
+	/** The pod cannot tell visitors apart (the reason the default is off). */
+	sharedClientIp: boolean;
+}
+declare const SHARE_AUDIENCES: readonly [
+	"guest",
+	"link"
+];
+export type ShareAudience = (typeof SHARE_AUDIENCES)[number];
+/** A share target after resolution. `document` resolves to its entity. */
+export type Target = {
+	id: string;
+	kind: "entity";
+	ownerId: string;
+	workspaceId: string | null;
+} | {
+	exposedAt: Date | null;
+	id: string;
+	kind: "view";
+	metadata: Record<string, unknown>;
+	ownerId: string;
+	projectId: string | null;
+	workspaceId: string | null;
+} | {
+	id: string;
+	kind: "project";
+	ownerId: string;
+	workspaceId: string | null;
+};
+export type ShareResult = {
+	proposalId: string;
+	status: "proposed";
+} | {
+	anchorProjectId: string;
+	audience: ShareAudience;
+	/** The person invited, for a share with `inviteEmail`. */
+	invite?: PersonInvite;
+	resourceId: string;
+	resourceType: Target["kind"];
+	/** Rows the write statements reported (0 when everything existed). */
+	rowsWritten: number;
+	/** The link row, for a link share. */
+	shareId?: string;
+	status: "created" | "exists";
+	/** Plaintext link token — present ONCE, on a human's fresh link only. */
+	token?: string;
+};
+/**
+ * What a share with `inviteEmail` did about the person. `invited` = a new
+ * project invite, emailed (or not: `emailSent` false WITH `emailError`, the
+ * invite still made and its link copyable); `already_invited` = an open
+ * invite to this project and address exists (no new email: "Copy a new link"
+ * is `workspaces.regenerateInvite`); `already_member` = an account with this
+ * email already holds a seat on the project (it sees the record now).
+ */
+export interface PersonInvite {
+	status: "already_invited" | "already_member" | "invited";
+	email: string;
+	/** The invite row (`invited`, `already_invited`), else null. */
+	inviteId: string | null;
+	expiresAt: Date | null;
+	/** Did the invite email go? False when no email was attempted. */
+	emailSent: boolean;
+	/** Why the email of a NEW invite did not go; null when it went or none was attempted. */
+	emailError: string | null;
+	/**
+	 * The invite link's token — present ONCE, on a signed-in person's fresh
+	 * invite only (never for an agent's approved share or an API key), so the
+	 * owner can copy the link when no email went.
+	 */
+	token?: string;
+}
+/** One person a project's shares reach (`ShareListing.people`). */
+export interface SharePerson {
+	/** `joined`: holds a guest seat. `invited`: an open invite, not yet accepted. */
+	status: "invited" | "joined";
+	/** The seated person (`joined`); null for an invite. What `removeGuest({userId})` takes. */
+	userId: string | null;
+	/** The open invite (`invited`); null for a seat. What `removeGuest({inviteId})` takes. */
+	inviteId: string | null;
+	/** Their name, else their email. */
+	displayName: string;
+	email: string | null;
+	/** Up to two letters for an avatar. */
+	initials: string;
+	role: "guest";
+	/** When the seat was given (`joined`) or the invite sent (`invited`). */
+	invitedAt: Date;
+	/** When an open invite stops working; null for a seat. */
+	expiresAt: Date | null;
+}
+export interface ShareListing {
+	exposures: Array<{
+		anchorProjectId: string;
+		resourceId: string;
+		resourceType: "entity" | "view";
+	}>;
+	links: Array<{
+		anchorProjectId: string | null;
+		createdAt: Date;
+		createdBy: string;
+		expiresAt: Date | null;
+		hasToken: boolean;
+		id: string;
+		resourceId: string;
+		resourceType: string;
+		revokedAt: Date | null;
+		tokenPrefix: string | null;
+	}>;
+	/**
+	 * The record's PUBLIC rows — current and past publications, so a
+	 * surface can mark "on the public web" for a publish made in any session.
+	 * Newest first, capped like the rest. A resource listing only: a
+	 * publication is never anchored on a project, so an anchor listing's is
+	 * always `[]`. Never a token, its hash, or a snapshot VALUE — the snapshot's
+	 * keys only.
+	 */
+	publications: Array<{
+		createdAt: Date;
+		createdBy: string;
+		/** False after an agent's approved publish until the owner mints the url. */
+		hasToken: boolean;
+		id: string;
+		/**
+		 * THE one derivation of "served on the public web right now": published,
+		 * not revoked, not expired, and a url exists. Consumers read this, never
+		 * re-derive it from state + revokedAt.
+		 */
+		live: boolean;
+		publishedAt: Date | null;
+		/** The snapshot's keys (never its values). */
+		publishedFields: string[];
+		resourceId: string;
+		resourceType: string;
+		revokedAt: Date | null;
+		/**
+		 * The site this row publishes the record into (0336), or null for the
+		 * record's standalone publication. A member row has no token of its own:
+		 * it is live through its site.
+		 */
+		siteShareId: string | null;
+		/** 'published' | 'draft' (unpublished, or revoked — a revoke also drafts). */
+		state: string;
+		tokenPrefix: string | null;
+	}>;
+	/**
+	 * How many PEOPLE can see what this project shares: its distinct GUEST
+	 * members, however they joined (invite or any link). A share to a project
+	 * is a share to all of them, so the owner needs this number to know how far
+	 * a share reaches. A count only — never who.
+	 *
+	 * `null` on a resource listing: a record can be exposed to several projects,
+	 * so there is no single number; ask the anchor listing of each project.
+	 */
+	guestCount: number | null;
+	/**
+	 * WHO this project's shares reach, for its owner/admin to manage: its GUEST
+	 * members ("joined", however they came: an invite or a link) and the open
+	 * person invites to it ("invited", not yet accepted, unexpired). Newest
+	 * first, each half capped at {@link LIST_SHARES_CAP} (`truncated`). Only on
+	 * an ANCHOR listing, whose caller administers the anchor
+	 * ({@link assertAnchorAdmin}): a guest, or a person who only writes a
+	 * record, never reads who else it reaches. `null` on a resource listing
+	 * (a record can be exposed to several projects: ask each anchor's listing).
+	 */
+	people: SharePerson[] | null;
+	/**
+	 * Does this pod hand out a page people read a publication on
+	 * (`sharePageBase`: a showcase site, `SYNAP_SHARE_PAGE_URL`; or, for a
+	 * record whose body pod admin's page draws, pod admin's own `/d/` page)?
+	 * False = a publication has only its developer address, so a surface must
+	 * not promise a page.
+	 */
+	publicPage: boolean;
+	/** True when any list hit {@link LIST_SHARES_CAP}. */
+	truncated: boolean;
+}
+export interface MadePage {
+	pageId: string;
+	recipe: PageRecipe;
+	/** The caller's own: the page their next make of this type and template renews. */
+	mine: boolean;
+	public: "live" | "off" | "unknown";
 }
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
@@ -37272,221 +37569,6 @@ export interface MembersRead {
 	/** Rows in all pages (a record at two positions counts twice). */
 	total: number;
 }
-declare const SHARE_KINDS: readonly [
-	"entity",
-	"document",
-	"view",
-	"project"
-];
-export type ShareKind = (typeof SHARE_KINDS)[number];
-declare const ReadMode: z.ZodEnum<{
-	denied: "denied";
-	direct: "direct";
-}>;
-declare const CreateMode: z.ZodEnum<{
-	denied: "denied";
-	direct: "direct";
-	proposal: "proposal";
-}>;
-type ReadMode$1 = z.infer<typeof ReadMode>;
-type CreateMode$1 = z.infer<typeof CreateMode>;
-export interface ResolvedCell {
-	read: ReadMode$1;
-	create: CreateMode$1;
-}
-/** The public cell also carries its publish allowlist ({@link resolvePublicFields}). */
-export interface ResolvedPublicCell extends ResolvedCell {
-	fields: string[];
-}
-export interface ResolvedKindPolicy {
-	guest: ResolvedCell;
-	link: ResolvedCell;
-	public: ResolvedPublicCell;
-}
-/** The EFFECTIVE policy — `shares.getPolicy`'s answer. The owner is its only
- *  reader, so it carries everything the stored policy holds (incl. `fields`). */
-export type ResolvedExposurePolicy = Record<ShareKind, ResolvedKindPolicy>;
-export interface PublicDoorsState {
-	/** Do this workspace's public pages and forms answer right now? */
-	enabled: boolean;
-	/** The owner's explicit choice; null = the pod default applies. */
-	ownerChoice: boolean | null;
-	/** The pod cannot tell visitors apart (the reason the default is off). */
-	sharedClientIp: boolean;
-}
-declare const SHARE_AUDIENCES: readonly [
-	"guest",
-	"link"
-];
-export type ShareAudience = (typeof SHARE_AUDIENCES)[number];
-/** A share target after resolution. `document` resolves to its entity. */
-export type Target = {
-	id: string;
-	kind: "entity";
-	ownerId: string;
-	workspaceId: string | null;
-} | {
-	exposedAt: Date | null;
-	id: string;
-	kind: "view";
-	metadata: Record<string, unknown>;
-	ownerId: string;
-	projectId: string | null;
-	workspaceId: string | null;
-} | {
-	id: string;
-	kind: "project";
-	ownerId: string;
-	workspaceId: string | null;
-};
-export type ShareResult = {
-	proposalId: string;
-	status: "proposed";
-} | {
-	anchorProjectId: string;
-	audience: ShareAudience;
-	/** The person invited, for a share with `inviteEmail`. */
-	invite?: PersonInvite;
-	resourceId: string;
-	resourceType: Target["kind"];
-	/** Rows the write statements reported (0 when everything existed). */
-	rowsWritten: number;
-	/** The link row, for a link share. */
-	shareId?: string;
-	status: "created" | "exists";
-	/** Plaintext link token — present ONCE, on a human's fresh link only. */
-	token?: string;
-};
-/**
- * What a share with `inviteEmail` did about the person. `invited` = a new
- * project invite, emailed (or not: `emailSent` false WITH `emailError`, the
- * invite still made and its link copyable); `already_invited` = an open
- * invite to this project and address exists (no new email: "Copy a new link"
- * is `workspaces.regenerateInvite`); `already_member` = an account with this
- * email already holds a seat on the project (it sees the record now).
- */
-export interface PersonInvite {
-	status: "already_invited" | "already_member" | "invited";
-	email: string;
-	/** The invite row (`invited`, `already_invited`), else null. */
-	inviteId: string | null;
-	expiresAt: Date | null;
-	/** Did the invite email go? False when no email was attempted. */
-	emailSent: boolean;
-	/** Why the email of a NEW invite did not go; null when it went or none was attempted. */
-	emailError: string | null;
-	/**
-	 * The invite link's token — present ONCE, on a signed-in person's fresh
-	 * invite only (never for an agent's approved share or an API key), so the
-	 * owner can copy the link when no email went.
-	 */
-	token?: string;
-}
-/** One person a project's shares reach (`ShareListing.people`). */
-export interface SharePerson {
-	/** `joined`: holds a guest seat. `invited`: an open invite, not yet accepted. */
-	status: "invited" | "joined";
-	/** The seated person (`joined`); null for an invite. What `removeGuest({userId})` takes. */
-	userId: string | null;
-	/** The open invite (`invited`); null for a seat. What `removeGuest({inviteId})` takes. */
-	inviteId: string | null;
-	/** Their name, else their email. */
-	displayName: string;
-	email: string | null;
-	/** Up to two letters for an avatar. */
-	initials: string;
-	role: "guest";
-	/** When the seat was given (`joined`) or the invite sent (`invited`). */
-	invitedAt: Date;
-	/** When an open invite stops working; null for a seat. */
-	expiresAt: Date | null;
-}
-export interface ShareListing {
-	exposures: Array<{
-		anchorProjectId: string;
-		resourceId: string;
-		resourceType: "entity" | "view";
-	}>;
-	links: Array<{
-		anchorProjectId: string | null;
-		createdAt: Date;
-		createdBy: string;
-		expiresAt: Date | null;
-		hasToken: boolean;
-		id: string;
-		resourceId: string;
-		resourceType: string;
-		revokedAt: Date | null;
-		tokenPrefix: string | null;
-	}>;
-	/**
-	 * The record's PUBLIC rows — current and past publications, so a
-	 * surface can mark "on the public web" for a publish made in any session.
-	 * Newest first, capped like the rest. A resource listing only: a
-	 * publication is never anchored on a project, so an anchor listing's is
-	 * always `[]`. Never a token, its hash, or a snapshot VALUE — the snapshot's
-	 * keys only.
-	 */
-	publications: Array<{
-		createdAt: Date;
-		createdBy: string;
-		/** False after an agent's approved publish until the owner mints the url. */
-		hasToken: boolean;
-		id: string;
-		/**
-		 * THE one derivation of "served on the public web right now": published,
-		 * not revoked, not expired, and a url exists. Consumers read this, never
-		 * re-derive it from state + revokedAt.
-		 */
-		live: boolean;
-		publishedAt: Date | null;
-		/** The snapshot's keys (never its values). */
-		publishedFields: string[];
-		resourceId: string;
-		resourceType: string;
-		revokedAt: Date | null;
-		/**
-		 * The site this row publishes the record into (0336), or null for the
-		 * record's standalone publication. A member row has no token of its own:
-		 * it is live through its site.
-		 */
-		siteShareId: string | null;
-		/** 'published' | 'draft' (unpublished, or revoked — a revoke also drafts). */
-		state: string;
-		tokenPrefix: string | null;
-	}>;
-	/**
-	 * How many PEOPLE can see what this project shares: its distinct GUEST
-	 * members, however they joined (invite or any link). A share to a project
-	 * is a share to all of them, so the owner needs this number to know how far
-	 * a share reaches. A count only — never who.
-	 *
-	 * `null` on a resource listing: a record can be exposed to several projects,
-	 * so there is no single number; ask the anchor listing of each project.
-	 */
-	guestCount: number | null;
-	/**
-	 * WHO this project's shares reach, for its owner/admin to manage: its GUEST
-	 * members ("joined", however they came: an invite or a link) and the open
-	 * person invites to it ("invited", not yet accepted, unexpired). Newest
-	 * first, each half capped at {@link LIST_SHARES_CAP} (`truncated`). Only on
-	 * an ANCHOR listing, whose caller administers the anchor
-	 * ({@link assertAnchorAdmin}): a guest, or a person who only writes a
-	 * record, never reads who else it reaches. `null` on a resource listing
-	 * (a record can be exposed to several projects: ask each anchor's listing).
-	 */
-	people: SharePerson[] | null;
-	/**
-	 * Does this pod hand out a page people read a publication on
-	 * (`sharePageBase`: a showcase site, `SYNAP_SHARE_PAGE_URL`; or, for a
-	 * record whose body pod admin's page draws, pod admin's own `/d/` page)?
-	 * False = a publication has only its developer address, so a surface must
-	 * not promise a page.
-	 */
-	publicPage: boolean;
-	/** True when any list hit {@link LIST_SHARES_CAP}. */
-	truncated: boolean;
-}
 /**
  * Shared shape and pure helpers for the entity-data half of the object graph.
  *
@@ -38280,6 +38362,11 @@ export type ExternalApp = {
 } | Extract<YourApp, {
 	kind: "website";
 }>;
+export interface SavedPageTemplate {
+	id: string;
+	name: string;
+	recipe: PageRecipe;
+}
 export interface ConsoleView {
 	/** `owner` / `admin` of the pod-admin space, or null. */
 	podRole: PodAdminRoleName | null;
@@ -40468,6 +40555,8 @@ export type ImportQualityReport = {
 		units?: number;
 		unitsMade?: number;
 		unitsMerged?: number;
+		/** Units engine: the model that labelled them; null when no batch was answered. */
+		unitsModel?: string | null;
 		unitsSkipped?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
@@ -41911,8 +42000,11 @@ export type UnlinkImpact = "email_recovery_only" | "keeps_a_way_in" | "no_way_in
  * are read THROUGH those keys: who connected one, how many keys it holds, when
  * one was last used.
  *
- * Revoke = stop every key minted for the client (and their grants) and burn
- * any authorization code still waiting to be exchanged. The client row is
+ * Revoke = stop every key minted for the client (and their grants), burn any
+ * authorization code still waiting to be exchanged, and end whatever would
+ * renew one: a client of any kind may be named here, and a pod app holds
+ * refresh tokens (per connection), or a signed-in device when it signs people
+ * in on their computers. The client row is
  * KEPT: deleting it would only make the next registration a new row (claude.ai
  * re-registers on demand) while erasing the record of what was cut off. A
  * revoked client reaches nothing until a person consents again — the same
@@ -47193,7 +47285,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "recovery_code";
 					} | undefined;
 					raiseComputer?: boolean | undefined;
-					shown?: {
+					shown: {
 						areas?: {
 							activity?: "change" | "full" | "none" | "see" | undefined;
 							agents?: "change" | "full" | "none" | "see" | undefined;
@@ -47205,7 +47297,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						} | undefined;
 						computer: string[];
 						permissions: string[];
-					} | undefined;
+					};
 				};
 				meta: object;
 				output: AllowAccessRequestResult;
@@ -57978,10 +58070,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 			};
 		}>;
+		madePages: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				pages: MadePage[];
+				truncated: boolean;
+			};
+		}>;
 		makePage: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId: string;
-				look: "page" | "report" | "slides";
+				lang?: "en" | "fr" | undefined;
+				replaceEdits?: boolean | undefined;
+				settings?: Record<string, string | boolean> | undefined;
+				template: string;
+				type: string;
 			};
 			meta: object;
 			output: MakePageResult;
@@ -57999,7 +58105,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changed: boolean;
 				madeFrom: {
 					documentId: string;
-					look: "page" | "report" | "slides";
+					lang: "en" | "fr";
+					recipe: PageRecipe;
 					revision: number;
 				};
 				source: {
@@ -58008,6 +58115,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					title: string;
 				} | null;
 			};
+		}>;
+		pageVariables: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: PageVariables;
 		}>;
 		restoreVersion: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -73939,11 +74053,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-		agentGithubPush: import("@trpc/server").TRPCQueryProcedure<{
+		agentCodePush: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
 			output: {
-				grant: AgentGithubPushGrant | null;
+				grant: AgentCodePushGrant | null;
 			};
 		}>;
 		codeHostConnections: import("@trpc/server").TRPCQueryProcedure<{
@@ -74000,6 +74114,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				agentCodePush: AgentCodePushGrant | null;
 				agentGithubPush: AgentGithubPushGrant | null;
 				customEntityTypes: CustomEntityType[] | null;
 				customTheme: CustomTheme | null;
@@ -74048,6 +74163,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				homeLastSeenAt: string;
 			};
 		}>;
+		pageTemplates: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				templates: SavedPageTemplate[];
+			};
+		}>;
 		pinSurface: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId?: string | undefined;
@@ -74073,6 +74195,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				pins: RailPin[];
 			};
 		}>;
+		removePageTemplate: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+			};
+			meta: object;
+			output: {
+				templates: SavedPageTemplate[];
+			};
+		}>;
 		reorderRailPins: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				includeDocuments?: boolean | undefined;
@@ -74084,13 +74215,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				pins: RailPin[];
 			};
 		}>;
-		setAgentGithubPush: import("@trpc/server").TRPCMutationProcedure<{
+		savePageTemplate: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				repositories: string[] | null;
+				name: string;
+				settings?: Record<string, string | boolean> | undefined;
+				template: string;
+				type: string;
 			};
 			meta: object;
 			output: {
-				grant: AgentGithubPushGrant | null;
+				templates: SavedPageTemplate[];
+			};
+		}>;
+		setAgentCodePush: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				repos: {
+					host: "github.com";
+					repo: string;
+				}[] | null;
+			};
+			meta: object;
+			output: {
+				grant: AgentCodePushGrant | null;
 			};
 		}>;
 		setCodeHostSpace: import("@trpc/server").TRPCMutationProcedure<{

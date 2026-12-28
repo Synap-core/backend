@@ -61,6 +61,7 @@ import {
   SURFACE_CONTEXT_FIELDS,
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
   FRAME_CONNECT_SOURCE_KIND,
+  parseFrameOpen,
 } from "./index.js";
 import {
   ENGINE_PAGE_DEFAULT_SLOTS,
@@ -168,6 +169,8 @@ import {
  * 62 adds a live source (`source.live`, `source.image`) and from 62 also the
  * reads a person alone makes and the target "connect a source" (`liveSource`).
  * 63 adds the open questions for the viewer (`sessions.openAsks`).
+ * 64 adds the init's `besideKinds` and an open's `placement: "side"`, not the
+ * tables: its shape is 63's.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -239,6 +242,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   62: "2b2d9fdd9135fa3d8846f85134963e5003657cfe025031356b2773423aef3a74",
   // 63: printed by this test on the devbox at 3fe6a665 (the Mac runs no tests).
   63: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
+  // 64 adds an init field and an open message's placement, neither in the
+  // tables hashed here: its shape is 63's.
+  64: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
 };
 
 describe("the frame contract's version", () => {
@@ -661,5 +667,22 @@ describe("the frame contract at 63", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(63);
     expect(CELL_BRIDGE_READ_OPS["sessions.openAsks"]).toEqual(["limit"]);
     expect(isCellBridgeSynapOnlyReadOp("sessions.openAsks")).toBe(true);
+  });
+});
+
+describe("the frame contract at 64", () => {
+  it("is at least 64 from open beside on (an open message keeps the person's ask)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(64);
+    expect(
+      parseFrameOpen({
+        type: "synap:surface:open",
+        surface: {
+          kind: "object",
+          objectKind: "view",
+          objectId: "11111111-1111-4111-8111-111111111111",
+          placement: "side",
+        },
+      })?.surface.placement
+    ).toBe("side");
   });
 });

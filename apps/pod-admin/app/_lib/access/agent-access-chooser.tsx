@@ -212,6 +212,7 @@ export function AgentAccessChooser(props: AgentAccessChooserProps) {
           isOpen={(props.isOpen ?? true) && editor === null}
           onOpenChange={(open) => !open && close()}
           size="xl"
+          classNames={{ closeButton: "min-h-11 min-w-11" }}
           scrollBehavior="inside"
         >
           <ModalContent>
@@ -281,6 +282,7 @@ function AreasEditor({
       isOpen
       onOpenChange={(open) => !open && onClose()}
       size="xl"
+      classNames={{ closeButton: "min-h-11 min-w-11" }}
       data-testid="chooser-areas-pending"
     >
       <ModalContent>
@@ -302,7 +304,13 @@ function AreasEditor({
           )}
         </ModalBody>
         <ModalFooter>
-          <Button size="sm" variant="flat" radius="md" onPress={onClose}>
+          <Button
+            size="sm"
+            variant="flat"
+            radius="md"
+            className="min-h-11 min-w-11"
+            onPress={onClose}
+          >
             {t("chooser.back")}
           </Button>
         </ModalFooter>
@@ -584,6 +592,7 @@ function ChooserForm(
                   size="sm"
                   radius="md"
                   variant="flat"
+                  className="min-h-11 min-w-11"
                   isDisabled={pending || !picked}
                   endContent={
                     <ChevronDown aria-hidden className="h-3.5 w-3.5" />
@@ -621,7 +630,9 @@ function ChooserForm(
                 ]}
               >
                 {(item) => (
-                  <DropdownItem key={item.id}>{item.name}</DropdownItem>
+                  <DropdownItem key={item.id} className="min-h-11">
+                    {item.name}
+                  </DropdownItem>
                 )}
               </DropdownMenu>
             </Dropdown>
@@ -680,7 +691,7 @@ function ChooserForm(
           href={navHref("settings")}
           target="_blank"
           rel="noopener"
-          className="self-start rounded-sm type-meta text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="inline-flex min-h-11 min-w-11 items-center self-start rounded-sm type-meta text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           data-testid="chooser-mode-door"
         >
           {mode
@@ -697,7 +708,7 @@ function ChooserForm(
             radius="md"
             aria-expanded={customising}
             onPress={() => setCustomising((c) => !c)}
-            className="px-0 type-meta text-foreground/75"
+            className="min-h-11 min-w-11 px-0 type-meta text-foreground/75"
             data-testid="chooser-customise"
           >
             {customising ? t("chooser.customise.hide") : t("chooser.customise")}
@@ -744,6 +755,7 @@ function ChooserForm(
             size="sm"
             variant="flat"
             radius="md"
+            className="min-h-11 min-w-11"
             onPress={() => props.onClose?.()}
           >
             {t("chooser.cancel")}
@@ -754,6 +766,7 @@ function ChooserForm(
             size="md"
             color="primary"
             radius="md"
+            className="min-h-11 min-w-11"
             isLoading={pending}
             onPress={() => void save()}
           >
@@ -791,7 +804,13 @@ function CustomiseDoor({
 }) {
   return (
     <div className="flex flex-col items-start gap-0.5">
-      <Button size="sm" variant="flat" radius="md" onPress={onPress}>
+      <Button
+        size="sm"
+        variant="flat"
+        radius="md"
+        className="min-h-11 min-w-11"
+        onPress={onPress}
+      >
         {label}
       </Button>
       <span className="type-meta text-foreground/65">{line}</span>

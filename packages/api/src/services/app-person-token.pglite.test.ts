@@ -712,6 +712,126 @@ describe("a registered, approved app signs the owner in", () => {
     expect(outside.status).toBe(403);
     expect(((await outside.json()) as any).error).toMatch(/grant/i);
   });
+
+  // ── B1: an "act" ask is closed through attest, a classified write ─────────
+  describe("attest an act ask (POST /focus-sessions/:id/outputs/attest)", () => {
+    const LABEL = "Signed contract";
+    /** A session of `ws` owing the person one slot with `ask` (null: none). */
+    async function owed(
+      ws: string,
+      ask: Record<string, unknown> | null,
+      over: Record<string, unknown> = {}
+    ) {
+      const id = randomUUID();
+      const slot = {
+        kind: "document",
+        label: LABEL,
+        owner: "human",
+        blockedReason: ask?.mode === "confirm" ? "decision" : "credential",
+        why: "Sign and send it back",
+        owedSince: "2026-12-01T09:00:00.000Z",
+        ...(ask ? { ask } : {}),
+        ...over,
+      };
+      await q(
+        `insert into focus_sessions (id, user_id, workspace_id, title, status, expected_outputs)
+         values ($1,$2,$3,'Contract','active',$4::jsonb)`,
+        [id, OWNER, ws, JSON.stringify([slot])]
+      );
+      return id;
+    }
+    const attest = (bearer: string, session: string, body: unknown) =>
+      hub(bearer, "POST", `/focus-sessions/${session}/outputs/attest`, body);
+    const slotOf = async (session: string) =>
+      (
+        await q<{ expected_outputs: Array<Record<string, unknown>> }>(
+          `select expected_outputs from focus_sessions where id = $1`,
+          [session]
+        )
+      ).rows[0]!.expected_outputs[0]!;
+    const ACT = { mode: "act", url: "https://example.com/sign" };
+
+    it("a person's app token with session.update closes an owed act ask", async () => {
+      const session = await owed(SALES, ACT);
+      const res = await attest(ownerToken, session, { expectedLabel: LABEL });
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+      expect(await res.json()).toMatchObject({
+        ok: true,
+        expectedLabel: LABEL,
+      });
+      expect(await slotOf(session)).toMatchObject({
+        status: "done",
+        attestedBy: OWNER,
+      });
+    });
+
+    it("an ask-less slot a person owes closes the same way", async () => {
+      const session = await owed(SALES, null);
+      const res = await attest(ownerToken, session, { expectedLabel: LABEL });
+      expect(res.status).toBe(200);
+      expect(await slotOf(session)).toMatchObject({ status: "done" });
+    });
+
+    it("a token whose grant lacks session.update in that space gets 403 and the slot stays owed", async () => {
+      // Marketing: the owner may write by role; this token's grant has no
+      // session.update there.
+      const session = await owed(MARKETING, ACT);
+      const res = await attest(ownerToken, session, { expectedLabel: LABEL });
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as any).error).toMatch(/grant/i);
+      expect((await slotOf(session)).status).toBeUndefined();
+    });
+
+    it("the app's own agent key is refused, even in-grant", async () => {
+      const session = await owed(SALES, ACT);
+      const res = await attest(appKey, session, { expectedLabel: LABEL });
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as any).error).toMatch(/only the person/i);
+      expect((await slotOf(session)).status).toBeUndefined();
+    });
+
+    it("an ask that wants an answer is refused with ask_invalid: and stays owed", async () => {
+      const session = await owed(SALES, {
+        mode: "confirm",
+        prompt: "Ship it?",
+      });
+      const res = await attest(ownerToken, session, { expectedLabel: LABEL });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as any).error).toMatch(/^ask_invalid:/);
+      expect((await slotOf(session)).status).toBeUndefined();
+    });
+
+    it("an ask already settled comes back 409, never a 500", async () => {
+      const session = await owed(SALES, ACT);
+      expect(
+        (await attest(ownerToken, session, { expectedLabel: LABEL })).status
+      ).toBe(200);
+      const again = await attest(ownerToken, session, {
+        expectedLabel: LABEL,
+      });
+      expect(again.status).toBe(409);
+      expect(((await again.json()) as any).error).toContain(LABEL);
+    });
+
+    it("a tap bound to an ask that has since changed is a 409 ask_changed:", async () => {
+      const session = await owed(SALES, ACT);
+      const res = await attest(ownerToken, session, {
+        expectedLabel: LABEL,
+        askFingerprint: "not-the-fingerprint",
+      });
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as any).error).toMatch(/^ask_changed:/);
+      expect((await slotOf(session)).status).toBeUndefined();
+    });
+
+    it("an unknown label is a 404 and a body with no label a 400", async () => {
+      const session = await owed(SALES, ACT);
+      expect(
+        (await attest(ownerToken, session, { expectedLabel: "Nope" })).status
+      ).toBe(404);
+      expect((await attest(ownerToken, session, {})).status).toBe(400);
+    });
+  });
 });
 
 // ─── the person's reach narrows the grant ───────────────────────────────────

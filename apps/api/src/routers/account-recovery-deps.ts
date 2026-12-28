@@ -277,7 +277,7 @@ async function presenceForNewCodes(
         error: "reauth_required",
         reasonCode: "STEP_UP_REQUIRED",
         message:
-          "Sign in again with your password or an email code, then create your codes within 10 minutes.",
+          "Sign in again on this pod with a passkey, your password or an email code, then create your codes within 10 minutes. A Synap Cloud sign-in does not count. With none of these yet, add a passkey first.",
       };
     }
     return null;

@@ -11,6 +11,7 @@ export const en = {
   "page.title": "Finish setting up",
   "page.lead": "A few short steps. Skip any of them and come back later.",
   "state.loading": "Checking what is left to do",
+  "state.ready": "Ready. Step {n} of {of}: {title}",
   "done.title": "You’re all set",
   "done.line": "Everything here is done or set aside. Your home is ready.",
   "done.home": "Go to your home",
@@ -51,6 +52,7 @@ export const fr: Catalog<typeof en> = {
   "page.lead":
     "Quelques courtes étapes. Passez celles que vous voulez, vous y reviendrez plus tard.",
   "state.loading": "Vérification de ce qu’il reste à faire",
+  "state.ready": "Prêt. Étape {n} sur {of} : {title}",
   "done.title": "Tout est prêt",
   "done.line": "Tout est fait ou mis de côté ici. Votre accueil est prêt.",
   "done.home": "Aller à votre accueil",

@@ -104,7 +104,7 @@ import {
   goalSummaryText,
   goalWriteNotice,
 } from "../goal-page-model";
-import { useT } from "../../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import {
   ASK_VERB_KEY,
   goalPageLayout,
@@ -947,7 +947,9 @@ function DoneWhen({
   return (
     <section className="flex flex-col gap-3" data-testid="goal-done-when">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="type-caption font-medium text-foreground">Done when</h2>
+        <h2 className="type-caption font-medium text-foreground">
+          {t("goal.doneWhen.title")}
+        </h2>
         {count.label && (
           <span className="tabular type-meta text-foreground/65">
             {count.label}
@@ -1010,25 +1012,25 @@ const NOTE_ASKS = {
   send_back: {
     label: GOAL_VIEW_COPY.sendBackAsk,
     decision: "changes_asked",
-    act: "Send back",
+    act: "send_back",
     optional: false,
   },
   source: {
     label: GOAL_VIEW_COPY.sourceAsk,
     decision: "accepted",
-    act: "Accept",
+    act: "accept",
     optional: false,
   },
   own: {
     label: GOAL_VIEW_COPY.acceptOwnAsk,
     decision: "accepted",
-    act: "Accept",
+    act: "accept",
     optional: true,
   },
   take_back: {
     label: GOAL_VIEW_COPY.takeBackOwnAsk,
     decision: "changes_asked",
-    act: "Take back",
+    act: "take_back",
     optional: false,
   },
 } as const;
@@ -1049,6 +1051,7 @@ function CriterionItem({
   work: CriterionWork | null;
 }) {
   const t = useT(GOAL_WORK_CATALOGS);
+  const locale = useConsoleLocale();
   const move = work ? criterionMove(row) : null;
   // The page leads with this row: it is open at rest and holds the filled
   // button. Every other one is a press away, and so are they all while
@@ -1144,7 +1147,7 @@ function CriterionItem({
       {row.acceptance && (
         <p className="type-meta text-foreground/80">
           <span className="font-medium">{row.acceptance.label}</span>
-          {row.acceptance.note ? ` — ${row.acceptance.note}` : ""}
+          {row.acceptance.note ? `: ${row.acceptance.note}` : ""}
         </p>
       )}
       {row.claim && (
@@ -1276,7 +1279,9 @@ function CriterionItem({
               isLoading={busy}
               onPress={() => void run(ask.decision, note)}
             >
-              {ask.act}
+              {ask.act === "take_back"
+                ? t("goal.act.takeBack")
+                : resolveActionLabel(ask.act, "imperative", locale)}
             </Button>
             <Button
               size="sm"
@@ -1287,7 +1292,7 @@ function CriterionItem({
                 setNote("");
               }}
             >
-              Cancel
+              {resolveActionLabel("cancel", "imperative", locale)}
             </Button>
           </div>
         </div>

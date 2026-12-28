@@ -572,7 +572,12 @@ export const documentsRouter = router({
         // webhooks) is owed in the create's transaction.
         const created = await createDocumentOwingFact(
           db,
-          { userId, agentUserId: actingAgent },
+          {
+            userId,
+            agentUserId: actingAgent,
+            workspaceId: input.workspaceId ?? null,
+            sessionId: ctx.sessionId ?? null,
+          },
           (tx, events) =>
             new DocumentRepository(tx, events).create(
               {
@@ -653,7 +658,12 @@ export const documentsRouter = router({
       };
       const created = await createDocumentOwingFact(
         db,
-        { userId, agentUserId: actingAgent },
+        {
+          userId,
+          agentUserId: actingAgent,
+          workspaceId: input.workspaceId ?? null,
+          sessionId: ctx.sessionId ?? null,
+        },
         (tx, events) =>
           page
             ? createHtmlPage(tx, events, {

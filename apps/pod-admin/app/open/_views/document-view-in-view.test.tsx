@@ -182,6 +182,9 @@ vi.mock("../../../lib/trpc", async () => ({
     documents: {
       // "Make a page": the door's mutation and a made page's source note
       // (not under test here; a page made from no document says nothing).
+      madePages: {
+        useQuery: () => ({ data: undefined, isError: false, refetch() {} }),
+      },
       makePage: {
         useMutation: () => ({
           mutate() {},
@@ -199,7 +202,7 @@ vi.mock("../../../lib/trpc", async () => ({
           refetch() {},
         }),
       },
-      // The header's release mark (versions plan b24e4f1a): none read here.
+      // The version line under the title: still loading here, none drawn.
       versions: {
         list: {
           useQuery: () => ({ data: undefined, isError: false, refetch() {} }),

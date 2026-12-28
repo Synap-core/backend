@@ -81,9 +81,24 @@ vi.mock("@synap/database", async (importOriginal) => {
     readControlPlaneLink: async () => ({ issuer: "https://cp.test.invalid" }),
   });
 });
-vi.mock("@synap/database/api-key-revocation", () => ({
+vi.mock("@synap/database/api-key-revocation", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   revokeApiKeys: vi.fn(async () => undefined),
 }));
+const { mintIsHubKey, isHubKeyLive } = vi.hoisted(() => ({
+  mintIsHubKey: vi.fn(),
+  isHubKeyLive: vi.fn(),
+}));
+vi.mock("./provision-hub-key-mint.js", () => ({ mintIsHubKey, isHubKeyLive }));
+let mintCount = 0;
+function mintOk() {
+  mintCount += 1;
+  return {
+    plaintext: `synap_hub_test_${String(mintCount).padStart(64, "0")}`,
+    keyPrefix: "synap_hub_test_",
+    apiKeyId: `key-${mintCount}`,
+  };
+}
 const { handHubKeyToIntelligence } = vi.hoisted(() => ({
   handHubKeyToIntelligence: vi.fn(async () => ({
     delivered: true,
@@ -114,7 +129,21 @@ async function register(claims: Record<string, unknown> | null) {
   });
 }
 
-beforeEach(() => handHubKeyToIntelligence.mockClear());
+const CLAIMS = {
+  type: "provision",
+  podId: "pod-1",
+  controlPlaneUrl: "https://cp.test.invalid",
+  intelligenceHubUrl: IS_URL,
+};
+
+beforeEach(async () => {
+  handHubKeyToIntelligence.mockClear();
+  mintCount = 0;
+  mintIsHubKey.mockReset().mockImplementation(async () => mintOk());
+  isHubKeyLive.mockReset().mockResolvedValue(true);
+  const { attachFullAccessGrant } = await import("@synap/api");
+  vi.mocked(attachFullAccessGrant).mockReset().mockResolvedValue(undefined);
+});
 
 describe("POST /register-intelligence hands the minted Hub key to the IS", () => {
   it("the key it returns goes to the IS it registered, under the IS service key", async () => {
@@ -128,11 +157,41 @@ describe("POST /register-intelligence hands the minted Hub key to the IS", () =>
     const body = (await res.json()) as { hubProtocolApiKey: string };
     expect(body.hubProtocolApiKey).toMatch(/^synap_hub_[a-z]+_[0-9a-f]{64}$/);
     expect(handHubKeyToIntelligence).toHaveBeenCalledTimes(1);
-    expect(handHubKeyToIntelligence).toHaveBeenCalledWith({
-      serviceUrl: IS_URL,
-      serviceApiKey: SERVICE_KEY,
-      hubProtocolApiKey: body.hubProtocolApiKey,
-    });
+    expect(handHubKeyToIntelligence).toHaveBeenCalledWith(
+      {
+        serviceUrl: IS_URL,
+        serviceApiKey: SERVICE_KEY,
+        hubProtocolApiKey: body.hubProtocolApiKey,
+      },
+      { stillLive: expect.any(Function) }
+    );
+  });
+
+  it("a failed mint hands out nothing: an error to retry, no key, no hand-over", async () => {
+    mintIsHubKey.mockRejectedValueOnce(new Error("insert failed"));
+    const res = await register(CLAIMS);
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.hubProtocolApiKey).toBeUndefined();
+    expect(body.success).toBeUndefined();
+    expect(handHubKeyToIntelligence).not.toHaveBeenCalled();
+  });
+
+  it("a replaced key answers 409 with no key; the registration that follows gets the live one", async () => {
+    isHubKeyLive.mockResolvedValueOnce(false);
+    const first = await register(CLAIMS);
+    expect(first.status).toBe(409);
+    const firstBody = (await first.json()) as Record<string, unknown>;
+    expect(firstBody.hubProtocolApiKey).toBeUndefined();
+    expect(handHubKeyToIntelligence).not.toHaveBeenCalled();
+
+    const second = await register(CLAIMS);
+    expect(second.status).toBe(200);
+    const body = (await second.json()) as { hubProtocolApiKey: string };
+    expect(body.hubProtocolApiKey).toBe(
+      `synap_hub_test_${String(2).padStart(64, "0")}`
+    );
+    expect(handHubKeyToIntelligence).toHaveBeenCalledTimes(1);
   });
 
   it("a refused registration (bad token) hands nothing over", async () => {
@@ -209,6 +268,38 @@ describe("handHubKeyToIntelligence", () => {
     });
     expect(out).toEqual({ delivered: false, attempts: 3, reason: "HTTP 502" });
     expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it("a key replaced by a later registration is not handed over", async () => {
+    const fetchImpl = vi.fn(async () => answer(200));
+    const out = await real.handHubKeyToIntelligence(params, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      sleep: async () => undefined,
+      stillLive: async () => false,
+    });
+    expect(out).toEqual({
+      delivered: false,
+      attempts: 0,
+      reason: "superseded",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("a key replaced while a retry waits is dropped on the next attempt", async () => {
+    const fetchImpl = vi.fn(async () => answer(503));
+    const live = [true, false];
+    const out = await real.handHubKeyToIntelligence(params, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      sleep: async () => undefined,
+      delaysMs: [1, 2],
+      stillLive: async () => live.shift() ?? false,
+    });
+    expect(out).toEqual({
+      delivered: false,
+      attempts: 1,
+      reason: "superseded",
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("a refusal (4xx) is final: not retried", async () => {

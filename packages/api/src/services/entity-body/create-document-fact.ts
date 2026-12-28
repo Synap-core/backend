@@ -25,9 +25,14 @@ export async function createDocumentOwingFact<T>(
   database: Pick<typeof db, "transaction">,
   fact: {
     userId: string;
-    workspaceId?: string | null;
+    /**
+     * The space the document is saved in, and the session that wrote it.
+     * Required, so a door cannot forget them: a fact with no space starts no
+     * automation. Null only where there is none.
+     */
+    workspaceId: string | null;
+    sessionId: string | null;
     agentUserId?: string | null;
-    sessionId?: string | null;
   },
   create: (tx: typeof db, events: EventRepository) => Promise<T>,
   documentIdOf: (made: T) => string | undefined
@@ -50,9 +55,9 @@ export async function createDocumentOwingFact<T>(
             action: "create",
             subjectId: documentId,
             userId: fact.userId,
-            workspaceId: fact.workspaceId ?? null,
+            workspaceId: fact.workspaceId,
             agentUserId: fact.agentUserId ?? null,
-            sessionId: fact.sessionId ?? null,
+            sessionId: fact.sessionId,
             data: {},
             delivery: "full",
           })
@@ -68,11 +73,17 @@ export async function createDocumentOwingFact<T>(
 /** The one body door (`EntityBodyService.setBody`), owing a new document's create. */
 export function setBodyOwingFact(
   database: Pick<typeof db, "transaction">,
-  params: SetBodyParams
+  params: SetBodyParams,
+  /** The session that writes the body; null when there is none. */
+  sessionId: string | null
 ): Promise<SetBodyResult> {
   return createDocumentOwingFact(
     database,
-    params,
+    {
+      userId: params.userId,
+      workspaceId: params.workspaceId ?? null,
+      sessionId,
+    },
     (tx, events) => new EntityBodyService(tx, events).setBody(params),
     (body) => body.documentId
   );
