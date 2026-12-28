@@ -192,6 +192,7 @@ export const SERVER_DERIVED_PARAMS = [
   "liveRead",
   "intentRequest",
   "automationRun",
+  "asksFirstWrites",
 ] as const;
 
 /**

@@ -975,6 +975,28 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     reason:
       "INTERNAL ONLY — same rule; a model must never claim an automation run's identity. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
   },
+  // ── `asksFirstWrites`: the run is a step of an automation that asks first ──
+  {
+    service: "execute-capability",
+    param: "asksFirstWrites",
+    door: "routers/capabilities.ts:execute",
+    reason:
+      "INTERNAL ONLY. It says the run is a step of an automation stamped to ask first (`automationAsksFirst`), which makes the gate propose a write verb even for its owner AND makes the door file that proposal although the automation executor suppresses proposals. Only the executor, through the jobs IoC slot, reads the stamp from the automation row. A browser run is the person acting in person and is never forced to propose itself. CHECKABLE: it is one of `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`, and the schema-freshness test fails if it ever appears in the published client contract.",
+  },
+  {
+    service: "execute-capability",
+    param: "asksFirstWrites",
+    door: "routers/hub-protocol/rest/capabilities-execute.ts:/capabilities/execute",
+    reason:
+      "INTERNAL ONLY — the door an AGENT KEY reaches. An agent's write verb already proposes at the approval rows; the field belongs to an automation run, which a key is not. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
+  },
+  {
+    service: "execute-capability",
+    param: "asksFirstWrites",
+    door: "routers/mcp/handlers/capability.ts:synap_run_capability",
+    reason:
+      "INTERNAL ONLY — same rule; a model is never an automation run. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
+  },
   // ── `viewContext`: a framed view's identity, stamped by a FRAME HOST ──────
   {
     service: "execute-capability",
