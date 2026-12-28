@@ -83,18 +83,28 @@ describe("a refusal says who can help", () => {
     );
   });
 
-  it("every refusal reason carries the help sentence, in French too", () => {
+  it("each reason gets the help that fits it, in French too", () => {
     const tFr = createT("fr", { en, fr });
-    for (const reason of [
-      "pinned",
-      "waiting",
-      "channel",
-      "policy",
-      "other",
-    ] as const) {
-      const s = { kind: "refused" as const, at: null, reason };
-      expect(updateNowLine(t, s, true)).toContain("Your adviser");
-      expect(updateNowLine(tFr, s, false)).toContain("La personne qui gère");
-    }
+    const of = (reason: "waiting" | "channel" | "policy") => ({
+      kind: "refused" as const,
+      at: null,
+      reason,
+    });
+    // A wait ends by itself: nobody to ask.
+    const waiting = updateNowLine(t, of("waiting"), true)!;
+    expect(waiting).toContain("nothing to do");
+    expect(waiting).not.toMatch(/ask|adviser/i);
+    expect(updateNowLine(tFr, of("waiting"), false)).toContain("rien à faire");
+    // Pinned is a hold to lift; channel and policy are not.
+    expect(updateNowLine(t, pinned, true)).toContain("lift the hold");
+    const channel = updateNowLine(t, of("channel"), true)!;
+    expect(channel).toContain("where this pod’s updates come from");
+    expect(channel).not.toContain("hold");
+    const policy = updateNowLine(t, of("policy"), false)!;
+    expect(policy).toContain("Whoever runs this server can check it");
+    expect(policy).not.toContain("hold");
+    expect(updateNowLine(tFr, of("policy"), false)).toContain(
+      "La personne qui gère ce serveur peut vérifier"
+    );
   });
 });

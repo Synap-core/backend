@@ -12,9 +12,17 @@ import { useState } from "react";
 import { formatRelative } from "../../../../lib/format";
 import { ConfirmModal } from "../../components/confirm-modal";
 import type { en } from "./copy";
-import type { UpdateNowState } from "./updates-model";
+import type { UpdateNowRefusal, UpdateNowState } from "./updates-model";
 
 type T = TFunction<typeof en>;
+
+/** Who can help with this refusal, when anyone can: none for a wait that ends by itself. */
+function helpLine(t: T, reason: UpdateNowRefusal, cpLinked: boolean): string {
+  if (reason === "waiting") return t("now.help.waiting.any");
+  const topic =
+    reason === "pinned" ? "pinned" : reason === "channel" ? "channel" : "check";
+  return t(`now.help.${topic}.${cpLinked ? "managed" : "host"}`);
+}
 
 export function updateNowLine(
   t: T,
@@ -32,10 +40,13 @@ export function updateNowLine(
     case "started":
       return t("now.started", { when });
     case "refused":
-      // Every refusal names who can help: the team that looks after a linked
-      // pod, else whoever runs the server. The pod sends no name or address.
-      return `${t(`now.refused.${s.reason}`, { when })} ${t(
-        cpLinked ? "now.refused.help.managed" : "now.refused.help.host"
+      // A refusal someone can help with names who: the adviser of a linked
+      // pod, else whoever runs the server (the pod sends no name or address).
+      // A wait that ends by itself says so instead.
+      return `${t(`now.refused.${s.reason}`, { when })} ${helpLine(
+        t,
+        s.reason,
+        cpLinked
       )}`;
     case "failed":
       return t("now.failed", { when });
