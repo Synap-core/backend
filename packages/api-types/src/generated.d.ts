@@ -46660,6 +46660,12 @@ export interface LensPageWire {
 	/** The health read failed: `status: null` then means NOT MEASURED. */
 	statusUnreadable: boolean;
 	/**
+	 * Halves NOT read because the request's key is bounded by a grant (the
+	 * needs-you rule `needsYouWithheld`, plus Happened's data `events`). Absent
+	 * = the whole read (a person, a full-access key).
+	 */
+	withheld?: SignalSubRead[];
+	/**
 	 * The next-hour START tier (`readNextMovePicks`), ranked by THE ranking
 	 * (`rankNextMoves`) — only when asked (`picks: true`) at pod / workspace
 	 * scope. Absent = not asked.
