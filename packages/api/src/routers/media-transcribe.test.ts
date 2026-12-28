@@ -225,6 +225,34 @@ describe("POST /api/media/transcribe", () => {
     expect((await res.json()).code).toBe("engine_busy");
   });
 
+  it("the lane field picks where the clip waits for the pod's engine: pack decodes carefully, instant and no lane decode fast", async () => {
+    podEngineOn({
+      health: () => isAnswer(200, { ok: true, model: "small" }),
+      transcribe: () => isAnswer(200, { text: "piece", model: "small" }),
+    });
+    for (const extra of [{ lane: "pack" }, { lane: "instant" }, {}]) {
+      const res = await postAudio(
+        new Uint8Array([1]),
+        "audio/webm",
+        extra as Record<string, string>
+      );
+      expect(res.status).toBe(200);
+    }
+    const modes = fetchMock.mock.calls
+      .filter(([url]) => url === "http://speech.test/transcribe")
+      .map(([, init]) => (init.body as FormData).get("mode"));
+    expect(modes).toEqual(["best", "fast", "fast"]);
+  });
+
+  it("a lane that is neither instant nor pack: 400 invalid_request, the clip goes nowhere", async () => {
+    const res = await postAudio(new Uint8Array([1]), "audio/webm", {
+      lane: "turbo",
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("invalid_request");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("settings that cannot be read: refused, the clip goes nowhere", async () => {
     settingsMock.mockRejectedValue(new Error("db down"));
     const res = await postAudio(new Uint8Array([1]));
