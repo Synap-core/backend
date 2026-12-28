@@ -49,10 +49,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "@synap/database";
-import {
-  declaredRecordKinds,
-  recordKindOfIntakeKey,
-} from "@synap-core/types/capability-intents";
+import { recordKindOfIntakeKey } from "@synap-core/types/capability-intents";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import { accessScopeWhere } from "../../utils/project-scope.js";
 import { sameAsSignals } from "./same-as.js";
@@ -88,13 +85,6 @@ export function declaredRecordKeys(
   return Object.keys(kinds).filter(
     (key) => recordKindOfIntakeKey(key) !== undefined
   );
-}
-
-/** The kinds a tool row brings in as records: "who brings kind X" asks this. */
-export function recordKindsOfTool(
-  toolMetadata: Record<string, unknown> | null | undefined
-): string[] {
-  return declaredRecordKinds(declaredRecordKeys(toolMetadata));
 }
 
 // ── What the pod says about spaces and kinds (a seam: tests replace it) ─────────
@@ -939,10 +929,15 @@ function declaredRecordHandler(
           properties: entities.properties,
           title: entities.title,
           updatedAt: entities.updatedAt,
+          userId: entities.userId,
+          workspaceId: entities.workspaceId,
         })
         .from(entities)
         .where(eq(entities.id, entityId))
         .limit(1);
+      // The link was made when the owner could write this record; it is
+      // written only while they still may.
+      if (!row || !(await ownerMayWrite(row, ctx.owner))) return false;
       const [link] = await tx
         .select({
           id: entityExternalLinks.id,

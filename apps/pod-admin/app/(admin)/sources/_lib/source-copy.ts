@@ -17,6 +17,16 @@ export const en = {
   "summary.synced": "Up to date. Last brought in {when}.",
   "summary.synced.never": "Up to date.",
   "summary.paused": "It brings nothing in while paused.",
+  // The records inside the records it brings (the songs of each playlist).
+  "members.progress":
+    "Bringing in {members}: {read} so far, {done} of {known} {parents} done.",
+  "members.progressOf":
+    "Bringing in {members}: {read} of {announced} so far, {done} of {known} {parents} done.",
+  "members.notStarted": "Its {members} have not been read yet.",
+  "members.stopped":
+    "Some {members} did not come in: {done} of {known} {parents} done.",
+  "members.failed":
+    "{n, plural, one {# could not be read and is tried again.} other {# could not be read and are tried again.}}",
   // A failure: ONE sentence per remedy, never the raw error (Sources wave
   // 9783abbc, defect 5); the raw text is only behind "Details".
   "failure.reconnect":
@@ -203,6 +213,14 @@ export const fr: Catalog<typeof en> = {
   "summary.synced": "À jour. Dernier apport {when}.",
   "summary.synced.never": "À jour.",
   "summary.paused": "Elle n’apporte rien tant qu’elle est en pause.",
+  "members.progress":
+    "Apporte les {members} : {read} pour l’instant. {parents} : {done} sur {known}.",
+  "members.progressOf":
+    "Apporte les {members} : {read} sur {announced} pour l’instant. {parents} : {done} sur {known}.",
+  "members.notStarted": "Pas encore lu : {members}.",
+  "members.stopped": "Il manque des {members}. {parents} : {done} sur {known}.",
+  "members.failed":
+    "{n, plural, one {# n’a pas pu être lu, nouvel essai au prochain passage.} other {# n’ont pas pu être lus, nouvel essai au prochain passage.}}",
   "failure.reconnect":
     "Sa connexion à {service} ne fonctionne plus : connectez-la à nouveau.",
   "failure.provider_setup":

@@ -117,6 +117,35 @@ describe("sourceState", () => {
     expect(s.lastRunAt).toBe("2026-12-17");
   });
 
+  it("is not up to date while the records inside its records are missing", () => {
+    const members = {
+      kind: "record.track",
+      parents: { done: 1, known: 3 },
+      read: 10,
+      announced: null,
+      filling: true,
+      failed: 0,
+    };
+    const phaseOf = (over: Partial<SyncRowInput>) =>
+      sourceState([row({ phase: "synced", ...over })], { rulesOffered: false });
+    expect(phaseOf({ members })).toMatchObject({
+      phase: "fetching",
+      missing: { parentKind: "email.thread", members },
+    });
+    expect(phaseOf({ members: { ...members, error: "held" } }).phase).toBe(
+      "waiting"
+    );
+    expect(phaseOf({ members: { ...members, filling: false } })).toMatchObject({
+      phase: "synced",
+      missing: null,
+    });
+    // A kind turned off, or something more pressing, is not about them.
+    expect(phaseOf({ members, enabled: false }).missing).toBeNull();
+    expect(
+      phaseOf({ members, phase: "review_ready", proposalId: "p" }).missing
+    ).toBeNull();
+  });
+
   it("puts one waiting import first, with its proposal as the door", () => {
     const s = sourceState(
       [

@@ -30,16 +30,20 @@
  * marked.
  *
  * Rules kept here: at most {@link MEMBER_RUN_ITEM_LIMIT} raw items are read
- * per run; a member of the page that the rule does not let this connection
+ * per run, in turns ({@link PARENT_TURN_ITEM_LIMIT} per parent while others
+ * wait; the never read first); a parent the person deleted in the pod is not
+ * read; a member of the page that the rule does not let this connection
  * write stops the pass at that page (nothing is written past the gate, the
- * offset stays); a read failure of one parent never stops the others, a rate
- * limit or a dead connection stops the pass and keeps the offset; the link
+ * offset stays); a page of one parent that fails (its read or its write) never
+ * stops the others, and that parent goes last next time; a rate limit or a
+ * dead connection stops the pass and keeps the offset; the link
  * type must be declared where the links land, else the pass alone fails with
  * that reason and the parents keep syncing; positions count the items that
  * were skipped, so the order of the others stays true.
  */
 
-import { getDb } from "@synap/database";
+import { and, entities, getDb, inArray, isNotNull } from "@synap/database";
+import { createLogger } from "@synap-core/core";
 import { EXPOSURE_RELATION_TYPES } from "../../utils/project-scope.js";
 import {
   isBuiltinRelationType,
@@ -56,7 +60,16 @@ import {
   isShapeSkip,
   writeDeclaredRecordShape,
 } from "./shape-writers.js";
-import { markMembersGone, writeMemberPage } from "./member-edges.js";
+import {
+  countPlaces,
+  markMembersGone,
+  writeMemberPage,
+} from "./member-edges.js";
+import type {
+  MemberPlan,
+  MemberProgress,
+  MemberState,
+} from "./member-progress.js";
 import { emptySyncGraph, mergeSyncGraph } from "./sync-graph.js";
 import { SyncReadError } from "./sync-kind-registry.js";
 import type {
@@ -67,100 +80,23 @@ import type {
   SyncKindHandler,
 } from "./sync-kind-registry.js";
 import {
-  readKindMapping,
   readPath,
   readText,
   type DeclaredRecordMapping,
-  type KeptItems,
 } from "./sync-mapping.js";
 import { readConnectionSync } from "./sync-state-store.js";
 import type { KindSyncState } from "./sync-state-store.js";
 import type { SyncProfileCounts } from "./sync-kind-registry.js";
 import type { SyncWriteGate } from "./connection-sync.js";
 
+const logger = createLogger({ module: "member-sync" });
+
 /** The most raw members one run reads, across all its parents (kind to the service's limits). */
 export const MEMBER_RUN_ITEM_LIMIT = 1_000;
+/** The most raw members one parent reads per turn while other parents wait. */
+export const PARENT_TURN_ITEM_LIMIT = 250;
 /** A complete read that never counts the announced total this many times in a row stops being repeated. */
 const MISMATCHES_BEFORE_SETTLING = 3;
-
-/** One parent's progress, kept in the sync state of the parent's kind. */
-export interface MemberProgress {
-  /** The last generation a read of this parent used. */
-  gen: number;
-  /** The change token of the last read that was complete (and, if provable, proven). */
-  done?: string | null;
-  /**
-   * A read in progress or stopped: where it resumes. A read is never
-   * abandoned when the parent's token moves under it (a long parent that
-   * changes would restart for ever and eat the whole budget): it is marked
-   * `tainted` and finished from its offset. A tainted read proves nothing:
-   * it leaves no `verify` and no `done`, so the parent is read again later,
-   * and it stays tainted even if the token returns to its first value.
-   */
-  read?: {
-    token: string | null;
-    gen: number;
-    offset: number;
-    seen: number;
-    tainted?: true;
-  };
-  /** When the last read of this parent ended (ISO): the least recently finished goes first. */
-  finishedAt?: string;
-  /** A complete, counted read waiting for the next listing to show the same token. */
-  verify?: { token: string; gen: number };
-  /** Complete reads in a row whose count was not the announced total. */
-  mismatches?: number;
-  error?: string | null;
-}
-
-export interface MemberState {
-  /**
-   * The space the member links live in (`linkSpaceOf`), chosen by the first
-   * pass and kept: links are unique per space, so another space on a later run
-   * would write every link a second time beside the old one.
-   */
-  linkSpace?: string | null;
-  parents: Record<string, MemberProgress>;
-  /** The pass could not run (or was stopped): its named reason. Parents are unaffected. */
-  error?: string | null;
-  failure?: SyncFailure | null;
-  lastRunAt?: string;
-  lastRun?: {
-    parents: number;
-    read: number;
-    created: number;
-    linked: number;
-    gone: number;
-    held: number;
-    skipped: number;
-  };
-}
-
-/** What a kept kind's mapping says about its members, or null when it declares none. */
-export interface MemberPlan {
-  mapping: DeclaredRecordMapping;
-  items: KeptItems;
-}
-
-export function memberPlanOf(
-  ctx: Pick<
-    SyncKindContext,
-    "provider" | "kind" | "toolMetadata" | "connectionSync"
-  >
-): MemberPlan | null {
-  const read = readKindMapping(
-    ctx.provider,
-    ctx.kind,
-    ctx.toolMetadata,
-    ctx.connectionSync?.intake
-  );
-  if (read.status !== "declared") return null;
-  const { mapping } = read;
-  if (mapping.form !== "declared" || mapping.mode !== "keep") return null;
-  const items = mapping.read.items;
-  if (!items || !("linkType" in items)) return null;
-  return { mapping, items };
-}
 
 /** A parent a run listed and landed: what the pass needs to read its members. */
 export interface ListedParent {
@@ -384,15 +320,49 @@ export interface MemberPassResult {
   byProfile: SyncProfileCounts;
 }
 
+/** A parent whose members are to be read in this run. */
+interface DueParent {
+  parent: ListedParent;
+  p: MemberProgress;
+}
+
+/** What one turn of a parent leaves: nothing more to do now, more pages, or the whole pass over. */
+type TurnEnd = "done" | "more" | "stop";
+
 /**
- * Run the member pass for the parents this run listed and landed. Never
- * throws for what concerns the members alone (it records it in the state's
- * `members`); `stop` carries a failure the whole connection shares.
+ * Who reads first: the parents never read, then the one whose last turn is
+ * oldest (in progress or to read again alike), and last a parent whose last
+ * page failed.
+ */
+function turnRank(p: MemberProgress): [number, string] {
+  if (p.failed) return [2, ""];
+  if (p.gen === 0) return [0, ""];
+  return [1, p.turnAt ?? p.finishedAt ?? ""];
+}
+
+/** The records of these the person deleted in the pod. */
+async function deletedAmong(entityIds: string[]): Promise<Set<string>> {
+  if (entityIds.length === 0) return new Set();
+  const rows = await (
+    await getDb()
+  )
+    .select({ id: entities.id })
+    .from(entities)
+    .where(and(inArray(entities.id, entityIds), isNotNull(entities.deletedAt)));
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * Run the member pass for the parents this run listed and landed (`whole`:
+ * the listing was the entire list, so a parent absent from it left the
+ * service). Never throws for what concerns the members alone (it records it in
+ * the state's `members`); `stop` carries a failure the whole connection
+ * shares. A connection removed or paused meanwhile throws (`run.renew`).
  */
 export async function runMemberPass(
   run: MemberRun,
   plan: MemberPlan,
-  listed: readonly ListedParent[],
+  listing: { parents: readonly ListedParent[]; whole: boolean },
   parentGate: SyncWriteGate,
   env: MemberEnv
 ): Promise<MemberPassResult> {
@@ -405,16 +375,37 @@ export async function runMemberPass(
       : {}),
     parents: { ...(run.state.members?.parents ?? {}) },
   };
-  const stats = {
-    parents: 0,
-    read: 0,
-    created: 0,
-    linked: 0,
-    gone: 0,
-    held: 0,
-    skipped: 0,
-  };
   const save = () => env.patchKindState(run.ctx, { members: state });
+
+  // Every parent listed is known from here on, read or not: what is still
+  // missing is said even when this run reads none of it.
+  const shown = new Map(listing.parents.map((l) => [l.id, l]));
+  const deleted = await deletedAmong(
+    [...shown.values()].map((l) => l.entityId)
+  );
+  const listed: DueParent[] = [];
+  for (const parent of shown.values()) {
+    const p: MemberProgress = { ...(state.parents[parent.id] ?? { gen: 0 }) };
+    state.parents[parent.id] = p;
+    if (deleted.has(parent.entityId)) {
+      p.left = "deleted";
+      continue;
+    }
+    delete p.left;
+    listed.push({ parent, p });
+  }
+  if (listing.whole) {
+    for (const [id, p] of Object.entries(state.parents)) {
+      if (!shown.has(id)) state.parents[id] = { ...p, left: "unlisted" };
+    }
+  }
+  state.error = null;
+  state.failure = null;
+  if (listed.length === 0) {
+    state.lastRunAt = new Date().toISOString();
+    await save();
+    return result;
+  }
 
   let side: MemberSide;
   try {
@@ -426,13 +417,11 @@ export async function runMemberPass(
     await save();
     return result;
   }
-  state.error = null;
-  state.failure = null;
 
   const { items } = plan;
   const type = items.linkType;
   let budget = MEMBER_RUN_ITEM_LIMIT;
-  let held: string | null = null;
+  let held = null as string | null;
   const pageSize = items.read.pageMax;
   state.linkSpace = linkSpace;
   const edgeScope = {
@@ -441,75 +430,91 @@ export async function runMemberPass(
     connectionId: run.ctx.connectionId,
   };
 
-  // Due parents in turn: a read in progress first, then the never read, then
-  // the least recently finished (one that just ended, tainted or not, goes to
-  // the back), so a parent that never ends cannot starve the others.
-  const rank = (parent: ListedParent): [number, string] => {
-    const known = state.parents[parent.id];
-    if (known?.read) return [0, ""];
-    if (!known || (known.gen === 0 && !known.finishedAt)) return [1, ""];
-    return [2, known.finishedAt ?? ""];
+  /** One parent's page or proof failed on its own: said on it, tried last next time, the others go on. */
+  const failParent = (due: DueParent, err: unknown) => {
+    const { message } = env.classifyKindFailure(err);
+    due.p.error = message;
+    due.p.failed = true;
+    logger.warn(
+      {
+        err,
+        provider: run.ctx.provider,
+        kind: run.ctx.kind,
+        connectionId: run.ctx.connectionId,
+        parent: due.parent.id,
+      },
+      "member pass: a parent failed; the others go on"
+    );
   };
-  const turn = listed
-    .map((parent, i) => ({ parent, i, r: rank(parent) }))
-    .sort(
-      (a, b) =>
-        a.r[0] - b.r[0] ||
-        (a.r[1] < b.r[1] ? -1 : a.r[1] > b.r[1] ? 1 : 0) ||
-        a.i - b.i
-    )
-    .map((x) => x.parent);
 
-  parents: for (const parent of turn) {
-    if (result.stop !== null || held !== null) break;
-    const p: MemberProgress = { ...(state.parents[parent.id] ?? { gen: 0 }) };
-    state.parents[parent.id] = p;
-    stats.parents += 1;
-
-    // 1. A finished read waiting for the listing that proves it.
+  /**
+   * What a parent owes before any read: a finished read whose proof this
+   * listing gives (or drops). True: its members are to be read.
+   */
+  const settle = async ({ parent, p }: DueParent): Promise<boolean> => {
     if (p.verify) {
-      const proven = parent.token !== null && p.verify.token === parent.token;
-      if (proven) {
+      if (parent.token !== null && p.verify.token === parent.token) {
         if (!(await parentGate("relation", "update"))) {
           held = `The rule of this connection does not let it mark members as gone: ${plan.mapping.record.kind} members wait`;
-          break;
+          return false;
         }
-        stats.gone += await markMembersGone({
+        await markMembersGone({
           parentId: parent.entityId,
           type,
           ...edgeScope,
           gen: p.verify.gen,
         });
         p.done = parent.token;
+        p.error = null;
         delete p.verify;
-        await save();
-        continue;
+        delete p.failed;
+        return false;
       }
       // The parent changed since the read: nothing is marked, it is read again.
       delete p.verify;
     }
-
-    // 2. Unchanged since the last complete read: nothing to read.
-    let read = p.read;
-    if (read) {
-      // Finished from its offset, never abandoned; a moved token taints it.
-      if (read.token !== parent.token) read.tainted = true;
-    } else {
-      if (parent.token !== null && p.done === parent.token) continue;
-      if (budget <= 0) continue;
-      // A new read: what the last complete one proved no longer holds.
-      delete p.done;
-      read = { token: parent.token, gen: p.gen + 1, offset: 0, seen: 0 };
+    if (p.read) return true;
+    // Unchanged since the last complete read: nothing to read.
+    if (parent.token !== null && p.done === parent.token) {
+      // Read before its places were counted here: counted once from its links.
+      p.count ??= await countPlaces({
+        parentId: parent.entityId,
+        type,
+        ...edgeScope,
+      });
+      return false;
     }
-    p.gen = read.gen;
-    p.read = read;
+    // It changed: what the last complete read proved no longer holds, whether
+    // or not this run reaches it.
+    if (parent.token !== null) delete p.done;
+    return true;
+  };
 
-    // 3. Read its members, a page at a time.
+  /** Read one parent, a page at a time, until its end, its cap or the budget. */
+  const takeTurn = async (
+    due: DueParent,
+    othersWait: () => boolean
+  ): Promise<TurnEnd> => {
+    const { parent, p } = due;
+    if (p.read) {
+      // Finished from its offset, never abandoned; a moved token taints it.
+      if (p.read.token !== parent.token) p.read.tainted = true;
+    } else {
+      delete p.done;
+      p.read = { token: parent.token, gen: p.gen + 1, offset: 0, seen: 0 };
+    }
+    const read = p.read;
+    p.gen = read.gen;
+    p.turnAt = new Date().toISOString();
+    // Saved before the first page: a run that dies after writing links of this
+    // generation must never see the next one start under the same number.
+    await save();
+
+    let taken = 0;
     for (;;) {
-      if (budget <= 0) {
-        await save();
-        continue parents;
-      }
+      if (budget <= 0) return "more";
+      if (taken >= PARENT_TURN_ITEM_LIMIT && othersWait()) return "more";
+      // Outside every catch below: a connection removed or paused ends the run.
       await run.renew();
       const offset = read.offset;
       let fetched: Awaited<ReturnType<typeof fetchListPageWithResult>>;
@@ -529,106 +534,55 @@ export async function runMemberPass(
         );
       } catch (err) {
         const { message, failure } = env.classifyKindFailure(err);
-        p.error = message;
-        await save();
         if (STOPS_THE_PASS.has(failure.errorClass)) {
+          p.error = message;
           result.stop = err;
           state.error = message;
           state.failure = failure;
-          break parents;
+          await save();
+          return "stop";
         }
-        continue parents;
+        failParent(due, err);
+        await save();
+        return "done";
       }
       const { page, result: answer } = fetched;
-      budget -= Math.max(1, page.items.length);
+      const cost = Math.max(1, page.items.length);
+      budget -= cost;
+      taken += cost;
+      const total = announcedTotal(answer, items.total);
+      if (total !== null) p.announced = total;
 
-      // The page's members: their records, and each one's positions.
-      const graph = emptySyncGraph();
-      const positions = new Map<string, number[]>();
-      page.items.forEach((item, i) => {
-        const written = writeDeclaredRecordShape(
-          side.mapping,
-          item,
-          run.ctx.provider,
-          side.ctx.landing?.valueTypes
-        );
-        if (isShapeSkip(written)) {
-          stats.skipped += 1;
-          return;
-        }
-        mergeSyncGraph(graph, written.graph);
-        const ref = written.graph.entities[0]!.ref;
-        positions.set(ref, [...(positions.get(ref) ?? []), offset + i]);
-      });
-      stats.read += page.items.length;
-
-      let entityIds: ReadonlyMap<string, string> = new Map();
-      let pageHeld = 0;
-      if (graph.entities.length > 0) {
-        const landed = await env.upsertSyncGraph(
-          graph,
-          [side.handler],
-          side.ctx,
-          side.gate
-        );
-        entityIds = landed.entityIds;
-        pageHeld += landed.deferred.entities.length;
-        for (const [slug, t] of Object.entries(landed.byProfile)) {
-          const into = (result.byProfile[slug] ??= { created: 0, merged: 0 });
-          into.created += t.created;
-          into.merged += t.merged;
-        }
-      }
-      const members = [...positions].flatMap(([ref, at]) => {
-        const entityId = entityIds.get(ref);
-        return entityId ? [{ entityId, positions: at }] : [];
-      });
-      if (members.length > 0) {
-        const wrote = await writeMemberPage({
-          parentId: parent.entityId,
-          type,
-          ...edgeScope,
-          gen: read.gen,
-          members,
-          may: {
-            create: () => parentGate("relation", "create"),
-            stamp: () => parentGate("relation", "update"),
-          },
-          createEdge: (targetId, metadata) =>
-            env.createEdge(linkCtx, {
-              sourceId: parent.entityId,
-              targetId,
-              type,
-              metadata,
-            }),
-        });
-        stats.created += wrote.created;
-        stats.linked += wrote.created + wrote.stamped + wrote.unchanged;
-        pageHeld += wrote.held;
+      let pageHeld: number;
+      try {
+        pageHeld = await writePage(parent, read.gen, offset, page.items);
+      } catch (err) {
+        // The offset stays: the page is read again on its next turn.
+        failParent(due, err);
+        await save();
+        return "done";
       }
       if (pageHeld > 0) {
         // Nothing past the gate: the offset stays, a later run reads this page again.
-        stats.held += pageHeld;
         held = `The rule of this connection does not let it write ${pageHeld} of the "${items.record.kind}" in ${plan.mapping.record.kind}: they wait for a rule that allows it`;
-        p.read = read;
-        break parents;
+        return "stop";
       }
 
       // The page is landed: its offset is checkpointed.
       read.seen += page.items.length;
+      p.error = null;
+      delete p.failed;
       const next = page.nextPageToken;
       read.offset = next !== null ? Number(next) : offset + page.items.length;
       if (next !== null) {
-        p.error = null;
         await save();
         continue;
       }
 
       // The last page.
-      const total = announcedTotal(answer, items.total);
       delete p.read;
-      p.error = null;
       p.finishedAt = new Date().toISOString();
+      p.count = read.seen;
       if (read.tainted) {
         // The parent moved while this was read: its order may mix two states.
         // It proves nothing and is read again.
@@ -649,16 +603,113 @@ export async function runMemberPass(
         p.done = read.token;
       }
       await save();
-      break;
+      return "done";
+    }
+  };
+
+  /** Land one page: its records, then their links with their places. Returns how many the rule held. */
+  const writePage = async (
+    parent: ListedParent,
+    gen: number,
+    offset: number,
+    pageItems: readonly unknown[]
+  ): Promise<number> => {
+    const graph = emptySyncGraph();
+    const positions = new Map<string, number[]>();
+    pageItems.forEach((item, i) => {
+      const written = writeDeclaredRecordShape(
+        side.mapping,
+        item,
+        run.ctx.provider,
+        side.ctx.landing?.valueTypes
+      );
+      if (isShapeSkip(written)) return;
+      mergeSyncGraph(graph, written.graph);
+      const ref = written.graph.entities[0]!.ref;
+      positions.set(ref, [...(positions.get(ref) ?? []), offset + i]);
+    });
+
+    let entityIds: ReadonlyMap<string, string> = new Map();
+    let pageHeld = 0;
+    if (graph.entities.length > 0) {
+      const landed = await env.upsertSyncGraph(
+        graph,
+        [side.handler],
+        side.ctx,
+        side.gate
+      );
+      entityIds = landed.entityIds;
+      pageHeld += landed.deferred.entities.length;
+      for (const [slug, t] of Object.entries(landed.byProfile)) {
+        const into = (result.byProfile[slug] ??= { created: 0, merged: 0 });
+        into.created += t.created;
+        into.merged += t.merged;
+      }
+    }
+    const members = [...positions].flatMap(([ref, at]) => {
+      const entityId = entityIds.get(ref);
+      return entityId ? [{ entityId, positions: at }] : [];
+    });
+    if (members.length > 0) {
+      const wrote = await writeMemberPage({
+        parentId: parent.entityId,
+        type,
+        ...edgeScope,
+        gen,
+        members,
+        may: {
+          create: () => parentGate("relation", "create"),
+          stamp: () => parentGate("relation", "update"),
+        },
+        createEdge: (targetId, metadata) =>
+          env.createEdge(linkCtx, {
+            sourceId: parent.entityId,
+            targetId,
+            type,
+            metadata,
+          }),
+      });
+      pageHeld += wrote.held;
+    }
+    return pageHeld;
+  };
+
+  const queue: DueParent[] = [];
+  for (const due of listed) {
+    try {
+      if (await settle(due)) queue.push(due);
+    } catch (err) {
+      failParent(due, err);
     }
   }
+  await save();
+  const rank = new Map(queue.map((due) => [due, turnRank(due.p)]));
+  queue.sort((a, b) => {
+    const [ra, ta] = rank.get(a)!;
+    const [rb, tb] = rank.get(b)!;
+    // A stable sort: two that tie keep the order they are listed in.
+    return ra - rb || (ta < tb ? -1 : ta > tb ? 1 : 0);
+  });
+
+  // In turns: while others wait a parent reads PARENT_TURN_ITEM_LIMIT, then
+  // goes to the back, so one very large parent never keeps the others out.
+  const waiting = new Set(queue);
+  while (queue.length > 0 && budget > 0) {
+    const due = queue.shift()!;
+    waiting.delete(due);
+    const end = await takeTurn(due, () => queue.length > 0);
+    if (end === "stop") break;
+    if (end === "more") queue.push(due);
+  }
+  // Last once, not for ever: a failed parent this run never reached waits its
+  // turn with the others on the next one.
+  for (const { p } of waiting) delete p.failed;
 
   if (held !== null) {
     state.error = held;
     state.failure = { errorClass: "validation" };
   }
   state.lastRunAt = new Date().toISOString();
-  state.lastRun = stats;
   await save();
   return result;
 }

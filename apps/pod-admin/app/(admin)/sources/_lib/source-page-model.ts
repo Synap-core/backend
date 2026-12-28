@@ -14,13 +14,36 @@
  * door, the sentences from `source-copy.ts`.
  */
 
-import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
+import {
+  humanizeToken,
+  resolveObjectNoun,
+  resolveObjectNounPlural,
+} from "@synap-core/types/vocabulary";
 import { remedyWaits, type SourceRemedy } from "@synap-core/types/failures";
 import { DAY_MS } from "@synap-core/types/time";
 import type { TFunction } from "@synap-core/types/i18n";
 import type { en as sourceCopy } from "./source-copy";
 
 // ─── The connection's state ─────────────────────────────────────────
+
+/** How far the records inside a kind's records are (`syncStatus` → `members`). */
+export interface SourceMembers {
+  /** The members' own intake key. */
+  kind: string;
+  parents: { done: number; known: number };
+  read: number;
+  announced: number | null;
+  filling: boolean;
+  failed: number;
+  /** The raw reason they stopped: the detail, never the headline. */
+  error?: string;
+}
+
+/** A kind whose members are still missing, with the kind that lists them. */
+export interface MissingMembers {
+  parentKind: string;
+  members: SourceMembers;
+}
 
 /** One row of `connectors.syncStatus` (the fields this page reads). */
 export interface SyncRowInput {
@@ -49,6 +72,8 @@ export interface SyncRowInput {
   /** The person paused this kind's sync: nothing is read or written until they resume. */
   paused?: boolean;
   counts?: { unchanged?: number };
+  /** The records inside this kind's records: how far bringing them in is. */
+  members?: SourceMembers;
   failure?: {
     remedy?: SourceRemedy;
     retryAt?: string;
@@ -129,6 +154,11 @@ export interface SourceStateView {
   lastRunAt: string | null;
   /** What failed and what to do about it; null unless the source is failing. */
   failure: SourceFailureView | null;
+  /**
+   * What is still missing inside the records it brought, when nothing more
+   * pressing is to be said (a failure, a review, a pause).
+   */
+  missing: MissingMembers | null;
   primary: SourcePrimary;
 }
 
@@ -284,6 +314,14 @@ export function sourceState(
     phase = "not_started";
   }
 
+  // "Up to date" is said only when what is inside the records is here too. One
+  // that stopped is waiting (its reason is the detail), else it is coming in.
+  const missing =
+    phase === "synced" || phase === "fetching" ? missingMembers(rows) : null;
+  if (missing && phase === "synced") {
+    phase = missing.members.error ? "waiting" : "fetching";
+  }
+
   // A dead sign-in is the connection's, whichever kind said it: reconnecting
   // fixes every kind.
   const failure: SourceFailureView | null =
@@ -319,8 +357,40 @@ export function sourceState(
     tone: TONE[phase],
     lastRunAt,
     failure,
+    missing,
     primary,
   };
+}
+
+/** The first kind still missing members, one that stopped before one coming in. */
+function missingMembers(rows: readonly SyncRowInput[]): MissingMembers | null {
+  const open = rows.flatMap((r) =>
+    r.enabled && r.members && (r.members.error || r.members.filling)
+      ? [{ parentKind: r.kind, members: r.members }]
+      : []
+  );
+  return open.find((m) => m.members.error) ?? open[0] ?? null;
+}
+
+/** Where the members are, in one or two plain sentences. */
+export function membersSentence(
+  { parentKind, members }: MissingMembers,
+  t: TFunction<typeof sourceCopy>
+): string {
+  const words = {
+    members: resolveObjectNounPlural(members.kind).toLowerCase(),
+    parents: resolveObjectNounPlural(parentKind).toLowerCase(),
+    ...members.parents,
+  };
+  const { read, announced, failed } = members;
+  const where = members.error
+    ? t("members.stopped", words)
+    : members.parents.known === 0
+      ? t("members.notStarted", words)
+      : announced !== null && announced > read
+        ? t("members.progressOf", { ...words, read, announced })
+        : t("members.progress", { ...words, read });
+  return failed > 0 ? `${where} ${t("members.failed", { n: failed })}` : where;
 }
 
 // ─── What comes in, per kind ────────────────────────────────────────
