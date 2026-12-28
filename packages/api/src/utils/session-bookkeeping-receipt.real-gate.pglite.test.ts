@@ -81,13 +81,9 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("./audit-log.js", () => ({ auditLog: auditSpy }));
-vi.mock("./domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => undefined),
-}));
 vi.mock("./split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));

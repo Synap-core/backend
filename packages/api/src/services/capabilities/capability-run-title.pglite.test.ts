@@ -179,7 +179,9 @@ describe('read time — legacy "Run entity.delete" rows re-derive', () => {
     const out = await enrich(
       runRow({ summary: "Run entity.delete", entityId: Q_HIDDEN })
     );
-    expect(out.review.summary).toBe("Delete entity");
+    expect(out.review.summary).toBe(
+      "A request about a record you cannot open waits for its owner, or for somebody who may open it."
+    );
     expect(JSON.stringify(out)).not.toContain(HIDDEN_TITLE);
   });
 

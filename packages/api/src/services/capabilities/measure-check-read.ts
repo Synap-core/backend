@@ -28,7 +28,12 @@ import {
   TIME_READ_CAPS,
   pickBridgeParams,
 } from "@synap-core/types/cell-bridge";
+import {
+  nounInSentence,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
 import type { Context } from "../../context.js";
+import type { BoardColumn } from "../tracks/goal-not-filed.js";
 import type { BuiltinVerbContext } from "./builtin-verbs.js";
 import {
   MEASURE_CHECK_VERB,
@@ -59,6 +64,16 @@ function defined<T extends Record<string, unknown>>(input: T): T {
 /** The read ran and no number can be trusted from it: never a failed read. */
 export class NotMeasurable extends Error {}
 
+/** It was counted, and things the reader may not see could change the result. */
+export class NotAllSeen extends NotMeasurable {}
+
+/** It was counted, and records of the goal's job not filed there could change it. */
+export class NotAllFiled extends NotAllSeen {}
+
+/** What a goal's check says while its project holds nothing of that kind. */
+export const nothingToCountYet = (profileSlug: string): string =>
+  `Nothing to count yet: this goal's project holds no ${nounInSentence(resolveObjectNoun(profileSlug))}. File each one into this project, and the check counts them.`;
+
 /** What a pod read refuses BY NAME. tRPC wraps a plain failure in another code. */
 const REFUSED: ReadonlySet<TRPCError["code"]> = new Set([
   "BAD_REQUEST",
@@ -83,7 +98,8 @@ export function isNotMeasurable(err: unknown): err is Error {
 async function readOp(
   op: MeasureOp,
   p: Params,
-  lens: { userId: string; workspaceId: string | null }
+  lens: { userId: string; workspaceId: string | null },
+  { boardDays, notBefore }: MeasureOptions = {}
 ): Promise<unknown> {
   const callerCtx = {
     db,
@@ -114,22 +130,32 @@ async function readOp(
       );
     }
     case "lifecycle.board": {
+      const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
+      const input = defined({
+        profileSlug: str(p.profileSlug)!,
+        trackId: str(p.trackId),
+        window: days ? { days } : undefined,
+        // Counts only: no cards.
+        firstN: 0,
+        column: str(p.column),
+        limit: str(p.column) ? 1 : undefined,
+        workedBy: bool(p.workedBy),
+        workspaceId: ws,
+      });
+      if (boardDays || notBefore) {
+        // What the procedure does not take: the same read, called itself.
+        const { boardInput, readBoard } = await import("../lifecycle/board.js");
+        const parsed = boardInput.parse(input);
+        return readBoard(
+          boardDays ? { ...parsed, window: { days: boardDays } } : parsed,
+          { userId: lens.userId, workspaceId: null },
+          undefined,
+          notBefore
+        );
+      }
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
       const lifecycle = lifecycleRouter.createCaller(callerCtx);
-      const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
-      return lifecycle.board(
-        defined({
-          profileSlug: str(p.profileSlug)!,
-          trackId: str(p.trackId),
-          window: days ? { days } : undefined,
-          // Counts only: no cards.
-          firstN: 0,
-          column: str(p.column),
-          limit: str(p.column) ? 1 : undefined,
-          workedBy: bool(p.workedBy),
-          workspaceId: ws,
-        })
-      );
+      return lifecycle.board(input);
     }
     case "lifecycle.throughput": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
@@ -166,13 +192,35 @@ async function readOp(
   }
 }
 
+export interface MeasureOptions {
+  /**
+   * `lifecycle.board`: the done/lost window in days, in place of the check's.
+   * The pod's own re-count sets it (`tracks/goal-measured.ts`), never a wire
+   * input.
+   */
+  boardDays?: number;
+  /**
+   * `lifecycle.board`: a done/lost column counts nothing that entered it
+   * before this moment, whatever the window. The pod's own first count sets
+   * it (`tracks/goal-first-count.ts`), never a wire input.
+   */
+  notBefore?: Date;
+  /**
+   * An empty project passes "none is left", as it did before 26 December
+   * 2026. Only for counting again a check that reads as met
+   * (`tracks/goal-measured.ts`): the rule alone takes no "met" back.
+   */
+  emptyPasses?: boolean;
+}
+
 /**
  * The verb: parse the measure, read the op, compare. Returns
  * `{ passed, detail: { value, threshold, comparator, op } }`.
  */
 export async function runMeasureCheck(
   raw: Record<string, unknown>,
-  ctx: Pick<BuiltinVerbContext, "userId" | "workspaceId">
+  ctx: Pick<BuiltinVerbContext, "userId" | "workspaceId">,
+  opts: MeasureOptions = {}
 ): Promise<{ passed: boolean; detail: MeasureDetail }> {
   const parsed = measureCheckParams.safeParse(raw);
   if (!parsed.success) {
@@ -186,10 +234,15 @@ export async function runMeasureCheck(
   const spec = parsed.data;
   const comparator = spec.comparator ?? "gte";
   const params = pickBridgeParams(spec.op, spec.params ?? {});
-  const answer = await readOp(spec.op, params, {
-    userId: ctx.userId,
-    workspaceId: ctx.workspaceId,
-  });
+  const answer = await readOp(
+    spec.op,
+    params,
+    {
+      userId: ctx.userId,
+      workspaceId: ctx.workspaceId,
+    },
+    opts
+  );
   const measured = measureValue(spec.op, answer, params);
   if ("reason" in measured) throw new NotMeasurable(measured.reason);
   const trackId = str(params.trackId);
@@ -207,10 +260,39 @@ export async function runMeasureCheck(
       ctx.userId
     );
     if (unread.size > 0) {
-      throw new NotMeasurable(
+      throw new NotAllSeen(
         `Not all of it can be seen: this project holds "${profileSlug}" records that the owner of this run may not read.`
       );
     }
+  }
+  if (trackId && spec.op === "lifecycle.board") {
+    const { whyNotCountedYet } = await import("../tracks/goal-not-filed.js");
+    const why = await whyNotCountedYet({
+      goalId: trackId,
+      profileSlug: str(params.profileSlug)!,
+      readerUserId: ctx.userId,
+      column: str(params.column),
+      columns: (answer as { columns?: BoardColumn[] }).columns ?? [],
+      value: measured.value,
+      passes: (value) => compareMeasure(value, comparator, spec.threshold),
+      moreCouldChange: moreCouldChange(
+        measured.value,
+        comparator,
+        spec.threshold
+      ),
+    });
+    if (why) throw new NotAllFiled(why);
+  }
+  // "None is open" of a project that holds none at all says nothing of work
+  // done: the records may stand in the project above (finding fe896431).
+  if (
+    trackId &&
+    !opts.emptyPasses &&
+    spec.op === "lifecycle.board" &&
+    (answer as { total?: unknown }).total === 0 &&
+    compareMeasure(measured.value, comparator, spec.threshold)
+  ) {
+    throw new NotMeasurable(nothingToCountYet(str(params.profileSlug)!));
   }
   return {
     passed: compareMeasure(measured.value, comparator, spec.threshold),

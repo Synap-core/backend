@@ -96,6 +96,7 @@ import {
   readAllWorkUnits,
   workUnitsSection,
 } from "../continuation-packet.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const BASIC =
@@ -203,6 +204,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The needs-you clock reads the agent clock's projection (0550): its
   // table and triggers, from the migrations, as on a pod.
   await installEventProjections((s) => h.client!.exec(s));

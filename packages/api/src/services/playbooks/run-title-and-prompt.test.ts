@@ -91,9 +91,12 @@ function makeDb() {
         },
       };
     },
-    // The run birth's owner read: no users row, so the writer owns it.
+    // The run birth's owner read: no users row, so the writer owns it. The
+    // start also locks its session's row (`for("update")`): no room yet.
     select: () => ({
-      from: () => ({ where: () => ({ limit: async () => [] }) }),
+      from: () => ({
+        where: () => ({ limit: async () => [], for: async () => [] }),
+      }),
     }),
     update() {
       // `.set().where()` is awaited on its own in one place and chained into
@@ -155,18 +158,14 @@ vi.mock("../links/links-service.js", () => ({
   resolveGrantedCapabilities: async () => [],
 }));
 
-// Promote's tail (conversion receipt + event log) writes through its own
-// connections; stubbed so the PROMOTE insert is observable here.
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
+// Promote's tail (the conversion receipt) writes through its own connection;
+// stubbed so the PROMOTE insert is observable here.
 vi.mock("../focus-sessions/session-conversion.js", () => ({
   recordConversion: async () => ({}),
 }));
 vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 
 // The session's declared work type is read through the join (work-fit.ts),
@@ -324,6 +323,7 @@ describe("runPlaybook seam: the row gets a title, the agent gets the prompt", ()
         where: () => ({
           limit: async () =>
             table === playbooks ? [{ name: "Consolidate findings" }] : [],
+          for: async () => [],
         }),
       }),
     });

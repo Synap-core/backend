@@ -69,7 +69,7 @@ export function DeviceLinkRequests({
     >
       {shown === "failed" ? (
         <div className="flex flex-wrap items-center gap-3">
-          <p className="flex items-start gap-2 text-[12.5px] text-foreground/60">
+          <p className="flex items-start gap-2 type-meta text-foreground/60">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             {t("requests.readFailed")}
           </p>
@@ -94,13 +94,13 @@ export function DeviceLinkRequests({
                     className="mt-0.5 h-5 w-5 shrink-0 text-warning"
                   />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <p className="text-[13.5px] font-medium text-foreground">
+                    <p className="type-caption font-medium text-foreground">
                       {t("requests.title", { label: row.label })}
                     </p>
-                    <p className="text-[12.5px] text-foreground/65">
+                    <p className="type-meta text-foreground/65">
                       {t("requests.pick")}
                     </p>
-                    <p className="text-[12px] tabular-nums text-foreground/55">
+                    <p className="type-meta tabular-nums text-foreground/55">
                       {t("requests.left", { minutes: row.minutesLeft })}
                     </p>
                   </div>
@@ -114,7 +114,7 @@ export function DeviceLinkRequests({
                       variant="flat"
                       isDisabled={busyId !== null}
                       aria-label={t("requests.number.aria", { number: n })}
-                      className="min-w-14 font-heading text-[17px] font-semibold tabular-nums"
+                      className="min-w-14 font-heading type-heading font-semibold tabular-nums"
                       onPress={() => void pick(row.id, n)}
                     >
                       {n}
@@ -144,7 +144,7 @@ export function DeviceLinkRequests({
           <div
             key={id}
             role={failure ? "alert" : "status"}
-            className="flex items-start gap-2 rounded-medium bg-content2/40 px-3 py-2 text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/[0.06]"
+            className="flex items-start gap-2 rounded-medium bg-content2/40 px-3 py-2 type-meta text-foreground/80 ring-1 ring-inset ring-foreground/[0.06]"
           >
             <Icon
               aria-hidden

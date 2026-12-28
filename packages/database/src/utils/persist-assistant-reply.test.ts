@@ -30,7 +30,7 @@ vi.mock("../client-pg.js", () => ({
 
 // Mock the keystone fact door so these tests assert on the calls, not a live
 // outbox/DB write.
-const OWED = { door: "outbox", owed: "owed-1" };
+const OWED = { id: "owed-1" };
 const oweMessageEventMock = vi.fn().mockResolvedValue(OWED);
 const dispatchMessageEventMock = vi.fn().mockResolvedValue(undefined);
 vi.mock("./emit-message-event.js", () => ({

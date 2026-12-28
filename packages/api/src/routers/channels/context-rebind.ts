@@ -35,6 +35,7 @@ import {
   proposals,
   views,
 } from "@synap/database/schema";
+import { isUuid } from "@synap-core/types/property-render";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import {
   isObjectRoomType,
@@ -105,6 +106,32 @@ const TABLE_OF = {
   view: { table: views, id: views.id },
   proposal: { table: proposals, id: proposals.id },
 } as const satisfies Record<ContextObjectType, { table: object; id: unknown }>;
+
+/**
+ * May this caller link a channel to that item? `missing` = no such item (yet:
+ * a record still waiting for its approval is linked by its id). The item's own
+ * read floor decides, never the channel's.
+ */
+export async function contextTargetFor(
+  type: string,
+  id: string,
+  ctx: { userId: string; agentUserId?: string | null }
+): Promise<"readable" | "hidden" | "missing"> {
+  const target = (
+    TABLE_OF as Record<string, (typeof TABLE_OF)[ContextObjectType]>
+  )[type];
+  if (!target || !isUuid(id)) return "missing";
+  const [seen] = await scopedDb(AccessContext.from(ctx)).findMany<{
+    id: string;
+  }>(target.table, { where: eq(target.id, id), columns: { id: true } });
+  if (seen) return "readable";
+  const [row] = await db
+    .select({ id: target.id })
+    .from(target.table)
+    .where(eq(target.id, id))
+    .limit(1);
+  return row ? "hidden" : "missing";
+}
 
 export interface ContextChange {
   contextObjectType?: ContextObjectType | null;

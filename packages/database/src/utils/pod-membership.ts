@@ -33,6 +33,7 @@ import {
   type AnyColumn,
   type SQL,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "../client-pg.js";
 import {
   podMembers,
@@ -41,6 +42,7 @@ import {
 } from "../schema/workspaces.js";
 import { projectMembers } from "../schema/project-members.js";
 import { users } from "../schema/users.js";
+import { resourceShares } from "../schema/sharing.js";
 
 /** The project role a guest membership carries (`project_members.role`). */
 export const GUEST_PROJECT_ROLE = "guest";
@@ -53,16 +55,21 @@ export const GUEST_PROJECT_ROLE = "guest";
 // `"<t>"."user_id"` there. Builder subqueries keep their own qualification.
 const ONE = drizzleSql`1`;
 
-function hasGuestProjectRole(userId: string | AnyColumn) {
+/** The person's own project seats, of one `role` when given. */
+function projectSeats(userId: string | AnyColumn, role?: string) {
   return db
     .select({ one: ONE })
     .from(projectMembers)
     .where(
       and(
         eq(projectMembers.userId, userId),
-        eq(projectMembers.role, GUEST_PROJECT_ROLE)
+        role ? eq(projectMembers.role, role) : undefined
       )
     );
+}
+
+function hasGuestProjectRole(userId: string | AnyColumn) {
+  return projectSeats(userId, GUEST_PROJECT_ROLE);
 }
 
 /**
@@ -126,16 +133,46 @@ export function podGuestWhere(userId: string | AnyColumn): SQL {
 }
 
 /**
+ * A PAGE RECIPIENT (0588): was sent at least one page by name, takes part in
+ * nothing on the pod and holds no project seat. The doors treat one as a guest
+ * (`AccessContext.audience`): they open their page and change nothing.
+ *
+ * REVOKED rows count: taking a page back must never leave the person with more
+ * than they had while they could read it. A participant, or a person with a
+ * project seat, keeps exactly what they have: being sent a page takes no right
+ * away.
+ *
+ * NOT in the read floors, on purpose: a person with no seat is already no pod
+ * reader (`podReaderWhere`), so no floor needs to know these rows.
+ */
+export function podPageRecipientWhere(userId: string | AnyColumn): SQL {
+  return and(
+    exists(
+      db
+        .select({ one: ONE })
+        .from(resourceShares)
+        .where(eq(resourceShares.granteeUserId, userId))
+    ),
+    notExists(projectSeats(userId)),
+    not(podParticipantWhere(userId))
+  )!;
+}
+
+/**
  * A POD READER: may read the pod-level (non-exposure) floor — pod-visible /
  * pod-joinable workspaces and pod-wide (NULL-workspace) global rows.
  *
  *   participant                                   → reader
  *   not a participant, holds a guest role         → NOT a reader (a guest)
- *   not a participant, no guest role, KNOWN user  → reader (today's behaviour
- *                                                    for project-only viewer /
- *                                                    editor members and for a
- *                                                    signed-in user who has
- *                                                    joined nothing yet)
+ *   project-only viewer / editor, no guest role   → reader
+ *   a PERSON with no seat at all                  → NOT a reader: an account
+ *                                                    says who someone is, not
+ *                                                    that they belong here
+ *                                                    (founder, 26 Dec 2026)
+ *   an AGENT                                      → reader (it holds no seat of
+ *                                                    its own by design; its
+ *                                                    key's grant and its
+ *                                                    person's seats bound it)
  *   an id with no `users` row at all              → NOT a reader (an unknown /
  *                                                    anonymous principal reads
  *                                                    nothing)
@@ -147,7 +184,47 @@ export function podReaderWhere(userId: string): SQL {
     podParticipantWhere(userId),
     and(
       notExists(hasGuestProjectRole(userId)),
-      exists(db.select({ one: ONE }).from(users).where(eq(users.id, userId)))
+      or(
+        exists(projectSeats(userId)),
+        // `user_type` is NOT NULL, 'human' or 'agent'.
+        exists(
+          db
+            .select({ one: ONE })
+            .from(users)
+            .where(
+              and(
+                eq(users.id, userId),
+                drizzleSql`${users.userType} IS DISTINCT FROM 'human'`
+              )
+            )
+        )
+      )
+    )
+  )!;
+}
+
+/**
+ * HOLDS A SEAT: takes part in the pod, sits on a project (whatever the role),
+ * or is an agent. The seat half of {@link podReaderWhere} for a caller that may
+ * be a COLUMN (`users.id`, an audience completed per user): `users` is aliased,
+ * so the probe never compares the inner table with itself. It does not exclude
+ * a guest; the caller ANDs `not(podGuestWhere(...))`.
+ */
+export function podSeatWhere(userId: string | AnyColumn): SQL {
+  const account = alias(users, "seat_account");
+  return or(
+    podParticipantWhere(userId),
+    exists(projectSeats(userId)),
+    exists(
+      db
+        .select({ one: ONE })
+        .from(account)
+        .where(
+          and(
+            eq(account.id, userId),
+            drizzleSql`${account.userType} IS DISTINCT FROM 'human'`
+          )
+        )
     )
   )!;
 }

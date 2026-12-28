@@ -62,6 +62,8 @@ export interface MirrorMessageParams {
   /** authorType of the inserted message — drives the echo guard + rides the
    * intent as a FACT the bridge firewall reads. */
   authorType: string;
+  /** The transaction that inserts the message: the two then commit together. */
+  tx?: Pick<Awaited<ReturnType<typeof getDb>>, "insert" | "query">;
 }
 
 export interface MirrorResult {
@@ -71,9 +73,8 @@ export interface MirrorResult {
 
 /**
  * Mirror a just-inserted channel message out to its bound external platform by
- * ENQUEUEING an agnostic egress intent. Never throws — a mirror failure must
- * never break the producer that inserted the message. Returns a structured
- * result for logging/tests.
+ * ENQUEUEING an agnostic egress intent. A guard that stops it returns a
+ * structured result; only a database failure throws.
  */
 export async function mirrorMessageToBoundExternal(
   params: MirrorMessageParams
@@ -88,7 +89,7 @@ export async function mirrorMessageToBoundExternal(
 
   let channel = params.channel;
   if (!channel && params.channelId) {
-    const database = await getDb();
+    const database = params.tx ?? (await getDb());
     const row = await database.query.channels.findFirst({
       where: eq(channels.id, params.channelId),
       columns: {
@@ -156,6 +157,7 @@ export async function mirrorMessageToBoundExternal(
       branchPurpose: channel.branchPurpose ?? null,
     },
     workspaceId: channel.workspaceId ?? null,
+    tx: params.tx,
   });
   return { mirrored: true };
 }

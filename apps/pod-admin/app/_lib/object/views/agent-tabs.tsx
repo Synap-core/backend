@@ -39,7 +39,6 @@ import {
 import { trpc } from "../../../../lib/trpc";
 import { navHref, navSection } from "../../../../lib/console-nav";
 import { formatRelative } from "../../../../lib/format";
-import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { personModelWords } from "../../../(admin)/intelligence/_lib/overrides-model";
 import { AgentAccessChooser } from "../../access/agent-access-chooser";
 import type { LiveGrant } from "../../access/agent-access-model";
@@ -55,6 +54,7 @@ import { connectsLineKey, type ReachSentBy } from "../../knowhow/knowhow-model";
 import { DoorChip } from "../door-chip";
 import { SectionTitle } from "../../../(admin)/components/section-title";
 import { useT } from "../../../../lib/i18n/locale-provider";
+import { useAgentPersonalityWrites } from "../../knowhow/agent-personality-writes";
 import { KNOWHOW_CATALOGS } from "../../knowhow/copy";
 import {
   RuleLine,
@@ -87,7 +87,7 @@ export function TabSection({
 }
 
 const DOOR =
-  "inline-flex min-h-6 items-center text-[12.5px] font-medium text-primary underline-offset-2 hover:underline";
+  "inline-flex min-h-6 items-center type-meta font-medium text-primary underline-offset-2 hover:underline";
 
 /** A section's door to the object's home (Know-how, Permissions, AI providers). */
 export function TabDoor({ href, label }: { href: string; label: string }) {
@@ -131,10 +131,10 @@ export function RunsOnChoice({
         <Icon className="h-4 w-4" strokeWidth={1.75} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="text-[13px] font-medium text-foreground">
+        <span className="type-caption font-medium text-foreground">
           {resolveAgentRunsOnLabel(runsOn)}
         </span>
-        <span className="text-[12px] text-foreground/65">
+        <span className="type-meta text-foreground/65">
           {line ?? t(`agent.runsOn.line.${runsOn}`)}
         </span>
       </div>
@@ -360,20 +360,20 @@ export function AgentKnowsTab({
       ) : (
         <>
           {data.agent.delivery === "connects" && (
-            <p className="text-[12.5px] text-foreground/70">
+            <p className="type-meta text-foreground/70">
               {t(connectsLineKey(data.sentBy))}
               {data.lastSentAt &&
                 ` ${tk("reaches.lastSent", { when: formatRelative(data.lastSentAt) })}.`}
             </p>
           )}
           {data.unavailable.length > 0 && (
-            <p className="text-[12.5px] text-status-stale">
+            <p className="type-meta text-status-stale">
               {t("agent.knows.partial")}
             </p>
           )}
           {skills.length === 0 && rules.length === 0 ? (
             <div className="flex flex-col items-start gap-2">
-              <p className="text-[12.5px] text-foreground/65">
+              <p className="type-meta text-foreground/65">
                 {t("agent.knows.none")}
               </p>
               <TabDoor href={KNOWHOW_HREF} label={t("agent.knows.open")} />
@@ -405,7 +405,7 @@ export function AgentKnowsTab({
             </>
           )}
           {data.hiddenPersonal > 0 && (
-            <p className="text-[12px] text-foreground/55">
+            <p className="type-meta text-foreground/55">
               {t("agent.knows.hidden", { n: data.hiddenPersonal })}
             </p>
           )}
@@ -462,18 +462,13 @@ function ReachList({
             reach === "always"
               ? ("every-turn" as const)
               : reach === "when-it-fits"
-                ? ("fits" as const)
+                ? ("when-it-fits" as const)
                 : null;
           return r.kind === "skill" ? (
             <SkillLine
               key={r.id}
               {...shared}
-              row={{
-                id: r.id,
-                name: r.name,
-                on: true,
-                reach: how && { how, when: null },
-              }}
+              row={{ id: r.id, name: r.name, delivery: how, when: null }}
               notes={notes}
               status={
                 status ??
@@ -497,7 +492,8 @@ function ReachList({
                 strength: r.strength ?? "guidance",
               }}
               skillOff={r.blockedBy === "skill-off"}
-              notes={[how === "fits" ? tk("reach.fits") : null, ...notes]}
+              delivery={how === "when-it-fits" ? how : null}
+              notes={notes}
               status={status}
             />
           );
@@ -530,14 +526,17 @@ export function PersonalityChip({
   p,
   onRemove,
   removeLabel,
+  readOnly = false,
 }: {
   p: PersonalityLike;
+  /** The reader may not open its page (a member): the chip, with no door. */
+  readOnly?: boolean;
   onRemove?: () => void;
   removeLabel?: string;
 }) {
   return (
     <DoorChip
-      href={personalityHref(p.slug)}
+      href={readOnly ? null : personalityHref(p.slug)}
       Icon={VenetianMask}
       label={p.name}
       onRemove={onRemove}
@@ -576,7 +575,6 @@ export function AgentPersonalities({
 }) {
   const t = objectViewsT();
   const tk = useT(KNOWHOW_CATALOGS);
-  const utils = trpc.useUtils();
   const read = trpc.personalities.forAgent.useQuery(
     { agentUserId },
     { staleTime: 30_000, retry: false }
@@ -588,26 +586,8 @@ export function AgentPersonalities({
     staleTime: 60_000,
     retry: false,
   });
-  const refresh = () => {
-    void utils.personalities.forAgent.invalidate({ agentUserId });
-    void utils.agentUsers.list.invalidate();
-  };
-  const onError = (err: { data?: { code?: string | null } | null }) => {
-    redirectToLoginIfUnauthorized(err);
-  };
-  const setDefault = trpc.personalities.setAgentDefault.useMutation({
-    onSuccess: refresh,
-    onError,
-  });
-  const add = trpc.personalities.addToAgent.useMutation({
-    onSuccess: refresh,
-    onError,
-  });
-  const remove = trpc.personalities.removeFromAgent.useMutation({
-    onSuccess: refresh,
-    onError,
-  });
-  const failed = setDefault.error ?? add.error ?? remove.error;
+  const { setDefault, add, remove, pending, failed } =
+    useAgentPersonalityWrites();
 
   if (read.error?.data?.code === "NOT_FOUND") return null;
   if (read.isLoading)
@@ -645,11 +625,10 @@ export function AgentPersonalities({
     (p) => !p.archived
   );
   const addable = choices.filter((p) => !held.has(p.slug));
-  const pending = setDefault.isPending || add.isPending || remove.isPending;
   return (
     <TabSection title={t("agent.pers.title")}>
       <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 rounded-lg px-3 py-3 ring-1 ring-inset ring-foreground/10">
-        <dt className="text-[12px] text-foreground/65">
+        <dt className="type-meta text-foreground/65">
           {t("agent.pers.default")}
         </dt>
         <dd className="flex flex-wrap items-center justify-between gap-2">
@@ -658,13 +637,13 @@ export function AgentPersonalities({
               <PersonalityChip p={view.default} />
             ) : view.defaultSlug ? (
               // A value its person can no longer wear: shown as it is.
-              <span className="text-[12px] text-status-stale">
+              <span className="type-meta text-status-stale">
                 {t("agent.pers.unresolved", {
                   name: humanizeToken(view.defaultSlug),
                 })}
               </span>
             ) : (
-              <span className="text-[12px] text-foreground/55">
+              <span className="type-meta text-foreground/55">
                 {t("agent.pers.none")}
               </span>
             )}
@@ -699,7 +678,7 @@ export function AgentPersonalities({
         </dd>
         {(view.available.length > 0 || (mayChange && addable.length > 0)) && (
           <>
-            <dt className="text-[12px] text-foreground/65">
+            <dt className="type-meta text-foreground/65">
               {t("agent.pers.canAlso")}
             </dt>
             <dd className="flex flex-wrap items-center justify-between gap-2">
@@ -799,9 +778,7 @@ export function SynapAiConnect({
   const utils = trpc.useUtils();
   return (
     <TabSection title={t("agent.connect.title")}>
-      <p className="text-[12.5px] text-foreground/70">
-        {t("agent.connect.lead")}
-      </p>
+      <p className="type-meta text-foreground/70">{t("agent.connect.lead")}</p>
       <AgentAccessChooser
         variant="inline"
         keyId={keyId}

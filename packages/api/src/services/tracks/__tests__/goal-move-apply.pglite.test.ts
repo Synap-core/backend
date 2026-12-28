@@ -101,7 +101,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       (fact) => h.owed.push(fact as unknown as Record<string, unknown>),
       { failType: () => h.refuseOwe }
     ),
-    emitSideEffects: async () => undefined,
     dispatchOwed: (owed: unknown) => h.deliver(owed),
   };
 });

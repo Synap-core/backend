@@ -79,6 +79,9 @@ beforeAll(async () => {
       database.podMembers,
       database.playbooks,
       database.playbookAutomations,
+      database.waits,
+      database.events,
+      database.eventOutbox,
     ])
   );
   await h.client!.query(
@@ -113,6 +116,60 @@ const refused = (p: Promise<unknown>) =>
     code: "PRECONDITION_FAILED",
     message: expect.stringContaining("Weekly review"),
   });
+
+describe("a schedule's Wait follows the router's doors", () => {
+  const waiting = async () =>
+    (
+      await h.client!.query<{ slot: string }>(
+        `select "then"->'params'->>'slot' as slot from waits where subject_id = $1 and state = 'waiting'`,
+        [AUTOMATION]
+      )
+    ).rows.map((w) => w.slot);
+  const slot = async () =>
+    (
+      await h.client!.query<{ next_run_at: Date | null }>(
+        `select next_run_at from automations where id = $1`,
+        [AUTOMATION]
+      )
+    ).rows[0]!.next_run_at?.toISOString();
+
+  it("activate and update arm the next slot, an edit moves it, pause and archive leave nothing", async () => {
+    await seed(null, "paused");
+    await h.client!.exec(
+      `update automations set trigger_type = 'cron', trigger_config = '{"expression":"0 9 * * *","timezone":"UTC"}'`
+    );
+    const me = caller(PERSON);
+
+    await me.activate({ id: AUTOMATION });
+    const first = await slot();
+    expect(await waiting()).toEqual([first]);
+
+    await me.update({
+      id: AUTOMATION,
+      triggerConfig: { expression: "30 17 * * *", timezone: "UTC" },
+    });
+    const edited = await slot();
+    expect(edited).toMatch(/T17:30:00/);
+    expect(await waiting()).toEqual([edited]);
+
+    await me.pause({ id: AUTOMATION });
+    expect(await waiting()).toEqual([]);
+
+    await me.update({ id: AUTOMATION, status: "active" });
+    expect(await waiting()).toEqual([edited]);
+
+    // Paused past its slot: an update restarts it as activate does.
+    await me.pause({ id: AUTOMATION });
+    await h.client!.exec(
+      `update automations set next_run_at = '2026-01-05T17:30:00Z'`
+    );
+    await me.update({ id: AUTOMATION, status: "active" });
+    expect(await waiting()).toEqual([edited]);
+
+    await me.archive({ id: AUTOMATION });
+    expect(await waiting()).toEqual([]);
+  });
+});
 
 describe("an automation a playbook activator compiled is edited on the process", () => {
   for (const role of ["activator", "link"]) {

@@ -48,7 +48,7 @@ describe("chooseHealthyDefault", () => {
     expect(move).toEqual({ demoteId: "dead", promoteId: "live" });
   });
 
-  it("picks the NEWEST healthy pointer (agrees with what dispatch picks)", () => {
+  it("picks the OLDEST healthy pointer (the first account)", () => {
     const move = chooseHealthyDefault(
       [
         row({ id: "dead", isDefault: true, connectionState: "needs_reauth" }),
@@ -57,7 +57,7 @@ describe("chooseHealthyDefault", () => {
       ],
       []
     );
-    expect(move?.promoteId).toBe("newest");
+    expect(move?.promoteId).toBe("older");
   });
 
   it("never promotes another dead connection", () => {

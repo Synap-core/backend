@@ -9,16 +9,29 @@
  * is the page's business (Tools: this browser; Display: the person's
  * preferences); the words are the page's, given as `labels`.
  */
-import { LayoutGrid, List, Network, type LucideIcon } from "lucide-react";
+import {
+  Kanban,
+  LayoutGrid,
+  List,
+  Network,
+  Table2,
+  type LucideIcon,
+} from "lucide-react";
 
 export type ListLayout = "list" | "gallery";
-/** Every layout a switch may offer: a list page's two, and a map. */
-export type SwitchLayout = ListLayout | "map";
+/**
+ * Every layout a switch may offer: a list page's two, a map, and a record
+ * view's Table / Board / Grid (a kind's Records tab).
+ */
+export type SwitchLayout = ListLayout | "map" | "table" | "board" | "grid";
 
 const ICONS: Record<SwitchLayout, LucideIcon> = {
   list: List,
   gallery: LayoutGrid,
   map: Network,
+  table: Table2,
+  board: Kanban,
+  grid: LayoutGrid,
 };
 const LIST_LAYOUTS: readonly ListLayout[] = ["list", "gallery"];
 

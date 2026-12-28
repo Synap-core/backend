@@ -76,7 +76,6 @@ vi.mock("@synap/storage", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(),
   // Durable events: a door owes its fact in its write; not under test here.
   oweEvent: async () => ({
     id: "owed-1",
@@ -108,11 +107,6 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
 
 vi.mock("../utils/audit-log.js", () => ({
   auditLog: vi.fn().mockResolvedValue({ id: "evt-1" }),
-}));
-
-vi.mock("../lib/event-helpers.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../lib/event-helpers.js")>()),
-  ViewEvents: { createRequested: vi.fn().mockResolvedValue(undefined) },
 }));
 
 import { viewsRouter } from "./views.js";

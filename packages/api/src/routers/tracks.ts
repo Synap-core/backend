@@ -44,6 +44,7 @@ import {
 } from "../services/tracks/tracks-service.js";
 import { readCriterionPlaybooks } from "../services/tracks/goal-criterion-playbooks.js";
 import { listMemberWorkspaces } from "../utils/workspace-membership.js";
+import { isSignedInPerson } from "../utils/signed-in-person.js";
 import {
   compactPlaybookMatches,
   MATCH_PLAYBOOKS_MAX_LIMIT,
@@ -628,7 +629,8 @@ export const tracksRouter = router({
         criterionKey: input.criterionKey,
         decision: input.decision,
         note: input.note,
-        actor: actorOf(ctx),
+        // Their own check, with no run behind it, is answered in person.
+        actor: { ...actorOf(ctx), signedIn: isSignedInPerson(ctx) },
       });
       return {
         status: result.status,

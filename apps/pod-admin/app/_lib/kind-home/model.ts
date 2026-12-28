@@ -39,6 +39,8 @@ export interface StageOptionLike {
 export interface BoardColumnLike {
   key: string;
   count: number;
+  /** A done/lost column counts only what entered it within the board's window. */
+  windowed?: boolean;
   items: ReadonlyArray<{
     id: string;
     name: string | null;
@@ -56,6 +58,12 @@ export interface StageRow {
   category: string | null;
   /** null = the board did not answer for this stage (unmeasured, not 0). */
   count: number | null;
+  /**
+   * The count covers only the last N days (a done/lost stage on the board);
+   * null = it is the stage's whole count. Said beside the number, never shown
+   * as a total (founder, 27 Dec 2026).
+   */
+  windowDays: number | null;
 }
 
 /**
@@ -65,7 +73,8 @@ export interface StageRow {
  */
 export function stageRows(
   options: readonly StageOptionLike[],
-  columns: readonly BoardColumnLike[] | null
+  columns: readonly BoardColumnLike[] | null,
+  windowDays: number | null = null
 ): StageRow[] {
   const byKey = new Map((columns ?? []).map((c) => [c.key, c] as const));
   const rows: StageRow[] = options.map((o) => ({
@@ -74,6 +83,7 @@ export function stageRows(
     tone: o.tone,
     category: o.category,
     count: columns === null ? null : (byKey.get(o.key)?.count ?? 0),
+    windowDays: byKey.get(o.key)?.windowed ? windowDays : null,
   }));
   const stray = byKey.get(UNCLASSIFIED_KEY);
   if (stray && stray.count > 0) {
@@ -83,6 +93,7 @@ export function stageRows(
       tone: "neutral",
       category: null,
       count: stray.count,
+      windowDays: null,
     });
   }
   return rows;

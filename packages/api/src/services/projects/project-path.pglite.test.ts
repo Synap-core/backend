@@ -79,6 +79,7 @@ import type {
   HubVariables,
 } from "../../routers/hub-protocol/rest/_shared.js";
 import { installEventProjections } from "@synap/database/testing/event-projections";
+import { pgliteRecordRuleDdl } from "../../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const STRANGER = "user-2";
@@ -204,6 +205,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The events log's projections (0548), as a pod has them: triggers and keys.
   await installEventProjections((s) => h.client!.exec(s));
   await h.client!.exec(
@@ -301,9 +304,15 @@ beforeAll(async () => {
   await edge(S.strangers, S.b, "blocked_by");
   await edge(S.e, S.c, "spawned_from");
   await q(
-    `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
-     values ($1, $2, 'pending', 'create', 'company', $3, $4::jsonb, now(), now())`,
-    [randomUUID(), S.b, randomUUID(), JSON.stringify({ targetName: "Acme" })]
+    `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, data, created_by, created_at, updated_at)
+     values ($1, $2, 'pending', 'create', 'company', $3, $4::jsonb, $5, now(), now())`,
+    [
+      randomUUID(),
+      S.b,
+      randomUUID(),
+      JSON.stringify({ targetName: "Acme" }),
+      USER,
+    ]
   );
   await q(
     `insert into artifacts (id, user_id, kind, ref_id, title, origin_kind, session_id, state, props, created_at, updated_at)

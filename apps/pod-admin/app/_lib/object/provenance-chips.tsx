@@ -21,7 +21,7 @@ import type { Exit } from "../../../lib/open-in";
 import { externalProps } from "../../../lib/exit-link";
 
 const PILL =
-  "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-foreground/[0.04] px-2.5 text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10";
+  "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-foreground/[0.04] px-2.5 type-meta text-foreground/80 ring-1 ring-inset ring-foreground/10";
 const PILL_DOOR =
   "transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 /**
@@ -30,7 +30,7 @@ const PILL_DOOR =
  * are similar … create priority on the chips").
  */
 const PILL_ACCENT =
-  "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-primary/[0.08] px-2.5 text-[12.5px] text-primary ring-1 ring-inset ring-primary/25";
+  "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-primary/[0.08] px-2.5 type-meta text-primary ring-1 ring-inset ring-primary/25";
 const PILL_ACCENT_DOOR =
   "transition-colors hover:bg-primary/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
@@ -136,7 +136,7 @@ export function SplitPill({
       role="group"
       aria-label={label}
       data-split-pill=""
-      className="inline-flex h-7 max-w-full items-center divide-x divide-foreground/10 rounded-full bg-foreground/[0.04] text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10"
+      className="inline-flex h-7 max-w-full items-center divide-x divide-foreground/10 rounded-full bg-foreground/[0.04] type-meta text-foreground/80 ring-1 ring-inset ring-foreground/10"
     >
       {parts.map((part) => (
         <PillSegment key={part.key} exit={part.exit}>
@@ -150,8 +150,8 @@ export function SplitPill({
 /** The agent mark's sizes: a chip's (xs), a list row's (sm), a page header's (lg). */
 const AGENT_MARK_SIZE = {
   xs: { box: "h-[18px] w-[18px] rounded-[5px] text-[8.5px]", glyph: "h-3 w-3" },
-  sm: { box: "h-7 w-7 rounded-md text-[10.5px]", glyph: "h-3.5 w-3.5" },
-  lg: { box: "h-11 w-11 rounded-lg text-[15px]", glyph: "h-5 w-5" },
+  sm: { box: "h-7 w-7 rounded-md type-label", glyph: "h-3.5 w-3.5" },
+  lg: { box: "h-11 w-11 rounded-lg type-body", glyph: "h-5 w-5" },
 } as const;
 
 /**
@@ -216,7 +216,7 @@ export function AgentMark({
 /** A person's sizes: a chip's (xs), a list row's (sm, the agent mark's). */
 const PERSON_SIZE = {
   xs: "h-[18px] w-[18px] text-[9px]",
-  sm: "h-7 w-7 text-[10.5px]",
+  sm: "h-7 w-7 type-label",
 } as const;
 
 export function PersonAvatar({

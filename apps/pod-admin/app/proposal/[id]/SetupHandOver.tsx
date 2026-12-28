@@ -84,12 +84,12 @@ function SetupRow({
   return (
     <li data-setup-row={row.name} className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[13.5px] font-medium text-foreground">
+        <span className="inline-flex items-center gap-1.5 type-caption font-medium text-foreground">
           {row.secret && <KeyRound aria-hidden className="h-3.5 w-3.5" />}
           {row.label}
         </span>
         {row.description && (
-          <span className="text-[12.5px] text-foreground/75">
+          <span className="type-meta text-foreground/75">
             {row.description}
           </span>
         )}
@@ -241,7 +241,7 @@ export function SetupHandOver({
         aria-busy="true"
         className="flex flex-col gap-2"
       >
-        <span className="text-[13px] font-medium text-foreground/80">
+        <span className="type-caption font-medium text-foreground/80">
           {t("story.needs")}
         </span>
         <span className="h-4 w-40 animate-pulse rounded bg-foreground/[0.08]" />
@@ -274,19 +274,19 @@ export function SetupHandOver({
       aria-label={t("story.needs")}
       className="flex flex-col gap-4"
     >
-      <span className="text-[13px] font-medium text-foreground/80">
+      <span className="type-caption font-medium text-foreground/80">
         {t("story.needs")}
       </span>
       {block?.kind === "connect" && providerConnect && (
         <div data-setup-connect="" className="flex flex-col gap-2">
-          <p className="text-[13.5px]">{block.hint}</p>
+          <p className="type-caption">{block.hint}</p>
           <ProviderConnectSection connect={providerConnect} withAction />
         </div>
       )}
       {block?.kind === "connect" && !providerConnect && (
         <p
           data-setup-connect=""
-          className="flex flex-wrap items-center gap-2 text-[13.5px]"
+          className="flex flex-wrap items-center gap-2 type-caption"
         >
           {block.hint}
           {block.url && (
@@ -317,7 +317,7 @@ export function SetupHandOver({
             ))}
           </ul>
           {stepUp && (
-            <p className="text-[13px] text-foreground/80">
+            <p className="type-caption text-foreground/80">
               {t("setup.signInAgain")}{" "}
               <a
                 href={signInHref(here, { refresh: true })}

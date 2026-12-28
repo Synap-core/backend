@@ -77,6 +77,7 @@ const GROUP_BY_HINT = {
   work: "groupBy.hint.work",
   agent: "groupBy.hint.agent",
   time: "groupBy.hint.time",
+  project: "groupBy.hint.project",
 } as const;
 
 export function ReviewSettings() {
@@ -127,7 +128,7 @@ export function ReviewSettings() {
                 key={pkg}
                 className="flex min-h-12 flex-wrap items-center gap-3 px-3 py-2"
               >
-                <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">
+                <span className="min-w-0 flex-1 type-caption font-medium text-foreground">
                   {resolveReviewPackageLabel(pkg)}
                 </span>
                 <SegmentedChoice
@@ -283,10 +284,10 @@ function HandOffRules() {
                 key={a.id}
                 className="flex min-h-12 items-center gap-3 px-3 py-2"
               >
-                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+                <span className="min-w-0 flex-1 truncate type-caption font-medium text-foreground">
                   {name}
                 </span>
-                <span className="text-[12px] text-foreground/65">
+                <span className="type-meta text-foreground/65">
                   {on ? t("handOffs.on") : t("handOffs.off")}
                 </span>
                 <Switch

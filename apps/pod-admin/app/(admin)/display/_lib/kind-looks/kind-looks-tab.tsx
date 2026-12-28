@@ -226,7 +226,7 @@ function DefaultLooksLine({
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => setOpen((v) => !v)}
-        className={`flex items-center gap-1.5 rounded-sm py-1 text-left text-[12.5px] text-foreground/65 hover:text-foreground ${FOCUS_OUTLINE}`}
+        className={`flex items-center gap-1.5 rounded-sm py-1 text-left type-meta text-foreground/65 hover:text-foreground ${FOCUS_OUTLINE}`}
       >
         <ChevronRight
           aria-hidden
@@ -241,7 +241,7 @@ function DefaultLooksLine({
             <li key={row.slug}>
               <Link
                 href={kindPageHref(row.slug)}
-                className={`text-[12.5px] text-foreground ${LINK_UNDERLINE}`}
+                className={`type-meta text-foreground ${LINK_UNDERLINE}`}
               >
                 {row.name}
               </Link>

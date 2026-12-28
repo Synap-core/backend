@@ -17,6 +17,9 @@
  *    role) declares no lifecycle. A process that names none follows the
  *    declared lifecycle — `loadSessionProcess` resolves it, once, for every
  *    reader (finding bfae3b84);
+ *  - the subject is not of the kind the process runs on (`not_its_kind`): a
+ *    playbook that does not require its record can be started on another one,
+ *    whose status is not this process's to move;
  *  - the subject ALREADY holds the value (`already_set`).
  * A caller's reply carries the outcome as `subjectMove`
  * ({@link reportedSubjectMove}) whenever the stage asked for a move.
@@ -104,7 +107,10 @@ import {
 } from "@synap-core/types/vocabulary";
 // The ONE reader of a session's process definition — shared with the reverse
 // half in @synap/jobs (`process-sync.ts`).
-import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
+import {
+  loadSessionProcess,
+  type SessionProcess,
+} from "@synap/jobs/utils/session-process.js";
 import {
   readCriteria,
   resolveStageGate,
@@ -115,6 +121,7 @@ import {
   type PlaybookStage,
 } from "@synap/playbooks";
 import type { Context } from "../../types/context.js";
+import { refusalCodeInCause } from "../../utils/trpc-cause-code.js";
 import { moveStatus, type MoveStatusResult } from "../lifecycle/move-status.js";
 import { readSubjectProfile } from "../playbooks/playbook-activators.js";
 import { deriveSlotKeys } from "@synap-core/types/units";
@@ -145,6 +152,7 @@ export type StageSubjectStatusOutcome =
       reason:
         | "no_subject"
         | "no_status_property"
+        | "not_its_kind"
         | "stage_has_no_subject_status"
         | "stage_has_no_on_approved"
         | "already_set"
@@ -396,6 +404,17 @@ export function moveHoldSentence(input: {
   }`;
 }
 
+/** The subject is of another kind: its status is not this process's to move. */
+function notItsKind(proc: SessionProcess): StageSubjectStatusOutcome {
+  const noun = (slug: string | null | undefined) =>
+    (resolveObjectNoun(slug) || "record").toLowerCase();
+  return {
+    status: "skipped",
+    reason: "not_its_kind",
+    say: `This record is not of the kind the playbook works on (it is of kind "${noun(proc.offKind?.is)}", the playbook works on "${noun(proc.profileSlug)}"), so its steps do not move its status.`,
+  };
+}
+
 /**
  * Write the entered stage's `subjectStatus` onto the session's subject, through
  * the governed entity-update door. See the header for every skip.
@@ -439,6 +458,8 @@ export async function writeStageSubjectStatus(input: {
    * else checked here against where the subject stands.
    */
   personsWord?: true | PersonsWord;
+  /** Throw a fault (never a refusal), for a caller that is tried again. */
+  rethrowFault?: boolean;
 }): Promise<StageSubjectStatusOutcome> {
   const { session } = input;
   if (!session.subjectEntityId)
@@ -457,6 +478,7 @@ export async function writeStageSubjectStatus(input: {
         : null;
     if (!value)
       return { status: "skipped", reason: "stage_has_no_subject_status" };
+    if (proc.offKind) return notItsKind(proc);
     // The stage asks for a value, but the process names no status property
     // and its subject kind declares no lifecycle (`loadSessionProcess`
     // resolves the declared one): nothing to write it on.
@@ -500,6 +522,7 @@ export async function writeStageSubjectStatus(input: {
         : {}),
     });
   } catch (err) {
+    if (input.rethrowFault) throw err;
     const reason = err instanceof Error ? err.message : String(err);
     logger.warn(
       { err, sessionId: session.id, toStage: input.toStage },
@@ -532,6 +555,12 @@ export async function writeBirthStageSubjectStatus(
       sessionId: session.id,
       playbookId: session.playbookId,
     });
+    // Said once, at the start, whichever step would have moved it.
+    if (
+      proc?.offKind &&
+      proc.stages.some((s) => s?.subjectStatus?.trim() || stageOnApproved(s))
+    )
+      return notItsKind(proc);
     const stage = proc?.stages.find((s) => s?.key === input.toStage);
     if (stage && resolveStageGate(stage)) return undefined;
   } catch (err) {
@@ -574,7 +603,9 @@ export function approverActor(a: StageApprover): StatusMoveActor {
  * the session. Never moves the subject back from a status the process puts
  * after this stage's approval, done and lost included (`subject_ahead`).
  * `userId` with no `agentUserId` is the APPROVING PERSON: a humanOnly value
- * is theirs to write, so it is written, never re-proposed. Never throws.
+ * is theirs to write, so it is written, never re-proposed. Throws on a fault
+ * that is no refusal ({@link writeSubjectStatusValue}): the rule that calls it
+ * is tried again.
  */
 export async function writeStageReachedStatus(input: {
   session: {
@@ -602,49 +633,40 @@ export async function writeStageReachedStatus(input: {
   const { session } = input;
   if (!session.subjectEntityId)
     return { status: "skipped", reason: "no_subject" };
-  try {
-    const proc = await loadSessionProcess({
-      sessionId: session.id,
-      playbookId: session.playbookId,
-    });
-    if (!proc) return { status: "skipped", reason: "no_process" };
-    const stage = proc.stages.find((s) => s?.key === input.stageKey);
-    if (!stage) return { status: "skipped", reason: "stage_not_found" };
-    const value = stageOnApproved(stage);
-    if (!value)
-      return { status: "skipped", reason: "stage_has_no_on_approved" };
-    if (!proc.statusProperty)
-      return { status: "skipped", reason: "no_status_property" };
-    const why =
-      input.signal === "gate_passed"
-        ? "the next stage's gate passed"
-        : "its outputs were approved";
-    const reasoning = `The work of stage "${stage.name ?? stage.key}" was approved (${why}), which is "${value}".`;
-    const notBackFrom = statusesAheadOfStage(proc.stages, stage.key, {
-      reached: true,
-    });
-    return await writeSubjectStatusValue({
-      session,
-      entityId: session.subjectEntityId,
-      process: { ...proc, statusProperty: proc.statusProperty },
-      value,
-      reason: reasoning,
-      actor: input.actor ?? approverActor(input.approver),
-      at: { moment: "step", stages: proc.stages, stage },
-      ...(notBackFrom.size > 0 ? { notBackFrom } : {}),
-      ...(input.cause ? { cause: input.cause } : {}),
-      ...(input.expectedFrom !== undefined && input.expectedFrom !== null
-        ? { expectedFrom: input.expectedFrom }
-        : {}),
-    });
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    logger.warn(
-      { err, sessionId: session.id, stageKey: input.stageKey },
-      "stage reached-status write failed — the approval stands"
-    );
-    return { status: "failed", reason };
-  }
+  const proc = await loadSessionProcess({
+    sessionId: session.id,
+    playbookId: session.playbookId,
+  });
+  if (!proc) return { status: "skipped", reason: "no_process" };
+  const stage = proc.stages.find((s) => s?.key === input.stageKey);
+  if (!stage) return { status: "skipped", reason: "stage_not_found" };
+  const value = stageOnApproved(stage);
+  if (!value) return { status: "skipped", reason: "stage_has_no_on_approved" };
+  if (proc.offKind) return notItsKind(proc);
+  if (!proc.statusProperty)
+    return { status: "skipped", reason: "no_status_property" };
+  const why =
+    input.signal === "gate_passed"
+      ? "the next stage's gate passed"
+      : "its outputs were approved";
+  const reasoning = `The work of stage "${stage.name ?? stage.key}" was approved (${why}), which is "${value}".`;
+  const notBackFrom = statusesAheadOfStage(proc.stages, stage.key, {
+    reached: true,
+  });
+  return await writeSubjectStatusValue({
+    session,
+    entityId: session.subjectEntityId,
+    process: { ...proc, statusProperty: proc.statusProperty },
+    value,
+    reason: reasoning,
+    actor: input.actor ?? approverActor(input.approver),
+    at: { moment: "step", stages: proc.stages, stage },
+    ...(notBackFrom.size > 0 ? { notBackFrom } : {}),
+    ...(input.cause ? { cause: input.cause } : {}),
+    ...(input.expectedFrom !== undefined && input.expectedFrom !== null
+      ? { expectedFrom: input.expectedFrom }
+      : {}),
+  });
 }
 
 /**
@@ -654,7 +676,8 @@ export async function writeStageReachedStatus(input: {
  * that order, both named with the session, so the subject's history reads
  * "Scripted, then In Draft". The entered write expects the reached value when
  * it was written (the door's compare-and-set). `reached` is absent when the
- * stage left declares no `onApproved` (or none was left). Never throws.
+ * stage left declares no `onApproved` (or none was left). Never throws, unless
+ * `rethrowFault`: a caller that is tried again.
  */
 export async function writeGatePassStatuses(input: {
   session: Parameters<typeof writeStageSubjectStatus>[0]["session"];
@@ -672,6 +695,7 @@ export async function writeGatePassStatuses(input: {
    * not covered: the record stays.
    */
   personsWord?: PersonsWord;
+  rethrowFault?: boolean;
 }): Promise<{
   reached?: StageSubjectStatusOutcome;
   entered: StageSubjectStatusOutcome;
@@ -681,11 +705,12 @@ export async function writeGatePassStatuses(input: {
   const left = await stageLeftForGate(
     input.session,
     input.gatedStage,
-    input.fromStage
+    input.fromStage,
+    input.rethrowFault
   );
   const reached = left
     ? reportedSubjectMove(
-        await writeStageReachedStatus({
+        await (input.rethrowFault ? writeStageReachedStatus : reachAtGatePass)({
           session: input.session,
           stageKey: left,
           signal: "gate_passed",
@@ -707,11 +732,30 @@ export async function writeGatePassStatuses(input: {
     userId: input.userId,
     agentUserId: input.agentUserId ?? null,
     ...(reached?.status === "written" ? { expectedFrom: reached.value } : {}),
+    ...(input.rethrowFault ? { rethrowFault: true } : {}),
     ...(personsWord ? { personsWord: true } : {}),
     ...(input.actor ? { actor: input.actor } : {}),
     ...(input.cause ? { cause: input.cause } : {}),
   });
   return { ...(reached ? { reached } : {}), entered };
+}
+
+/** {@link writeStageReachedStatus} for a gate's answer, which stands whatever fails. */
+async function reachAtGatePass(
+  input: Parameters<typeof writeStageReachedStatus>[0]
+): Promise<StageSubjectStatusOutcome> {
+  try {
+    return await writeStageReachedStatus(input);
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: input.session.id, stageKey: input.stageKey },
+      "stage reached-status write failed — the approval stands"
+    );
+    return {
+      status: "failed",
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 /** Does the person's word cover what entering the gated stage does NOW? */
@@ -742,7 +786,8 @@ async function wordCoversEntry(input: {
 async function stageLeftForGate(
   session: { id: string; playbookId: string | null },
   gatedStage: string,
-  fromStage: string | null | undefined
+  fromStage: string | null | undefined,
+  rethrowFault = false
 ): Promise<string | null> {
   if (typeof fromStage === "string" && fromStage && fromStage !== gatedStage)
     return fromStage;
@@ -753,7 +798,8 @@ async function stageLeftForGate(
     });
     const at = proc?.stages.findIndex((s) => s?.key === gatedStage) ?? -1;
     return at > 0 ? (proc!.stages[at - 1]?.key ?? null) : null;
-  } catch {
+  } catch (err) {
+    if (rethrowFault) throw err;
     return null;
   }
 }
@@ -935,7 +981,8 @@ export async function readReachedMoveTarget(input: {
  *    force a proposal for anyone (OR-ed, never a downgrade);
  *  - a kind with NO lifecycle keeps the legacy governed `entities.update`.
  * Every move names the session (`sessionId`), so its transition does too.
- * Never throws: a write that could not happen is `failed`, with why.
+ * A write a door refused is `failed`, with why; any other fault (a database
+ * blip) is thrown, never told as a refusal: the caller says what stands.
  */
 async function writeSubjectStatusValue(input: {
   session: { id: string; workspaceId: string | null };
@@ -1099,10 +1146,11 @@ async function writeSubjectStatusValue(input: {
     }
     return { status: "written", property: proc.statusProperty, value };
   } catch (err) {
+    if (!refusalCodeInCause(err)) throw err;
     const why = err instanceof Error ? err.message : String(err);
     logger.warn(
       { err, sessionId: session.id, entityId, value },
-      "process status write failed — what triggered it stands"
+      "process status write refused — what triggered it stands"
     );
     return { status: "failed", reason: why };
   }

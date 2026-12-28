@@ -113,7 +113,7 @@ async function decision(props: Record<string, unknown>): Promise<string> {
   return id;
 }
 
-/** The write's audit row, as `recordDomainMutation` lands it. */
+/** The write's audit row, as its owed fact lands it. */
 async function writeEvent(decisionId: string, agentUserId: string | null) {
   const id = randomUUID();
   await q(

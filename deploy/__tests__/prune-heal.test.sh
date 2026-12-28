@@ -754,6 +754,21 @@ heal_tick
 [ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = disabled ] && jq -e '.pod.read == "invalid" and .source.auto == "default"' "$DEPLOY/state/auto-update.json" >/dev/null \
   && ok "timer: an invalid pod file, timer disabled ⇒ untouched (the default does not turn it on)" || { bad "timer-invalid-off: calls=$(timer_calls) state=$(timer_state)"; show; }
 
+# A lab pod's channel default is fast, as the pod itself reports it; an owner's
+# explicit choice and SYNAP_UPDATE_CHANNEL still win over that default.
+heal_units chan-lab; echo "SYNAP_LAB_POD=1" >> "$DEPLOY/.env"
+heal_tick
+jq -e '.effective.channel == "fast" and .source.channel == "default"' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ok "channel: a lab with no setting and no SYNAP_UPDATE_CHANNEL follows fast (default)" || { bad "chan-lab: $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
+heal_units chan-lab-chosen; echo "SYNAP_LAB_POD=1" >> "$DEPLOY/.env"; podset "$(podjson true true)"
+heal_tick
+jq -e '.effective.channel == "stable" and .source.channel == "pod"' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ok "channel: a lab whose owner chose stable stays stable" || { bad "chan-lab-chosen: $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
+heal_units chan-notlab
+heal_tick
+jq -e '.effective.channel == "stable" and .source.channel == "default"' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ok "channel: a pod that is not a lab keeps the stable default" || { bad "chan-notlab: $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
+
 heal_units timer-operator; echo '{"auto": false}' > "$DEPLOY/state/update-policy.json"; podset "$(podjson true true)"
 heal_tick
 [ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = disabled ] && jq -e '.source.auto == "operator" and .effective.auto == false and .operator == "ok"' "$DEPLOY/state/auto-update.json" >/dev/null \

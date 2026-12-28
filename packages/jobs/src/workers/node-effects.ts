@@ -49,3 +49,80 @@ export const READ_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
   "runs_query",
   "proposals_query",
 ]);
+
+/**
+ * AN UNVERIFIED RUN ACTS ON NOTHING (decision bc17d17f, "nothing acts on an
+ * unverified fact"). A run whose trigger fact is `asserted`, or whose chain
+ * passed through one (`automationContext.unverified`), holds every step that
+ * writes, wakes, starts or reaches outside; the person is asked once to accept
+ * the fact (`propose-asserted-pr.ts`) and the verified copy runs the
+ * automation in full. Read-only steps run.
+ *
+ * The step types: every node type is either read-only (above) or held. An
+ * `output` step is classified by its output type below.
+ */
+
+/** Output types an unverified run still runs, each with its reason. */
+export const UNVERIFIED_RUN_OUTPUT_TYPES: ReadonlySet<string> = new Set([
+  // Records the observation as `asserted` itself (`steps/output.ts`).
+  "record_observation",
+  // Run-local cursor: writes nothing outside the run.
+  "set_state",
+  // Holds itself and reports each record it would have moved
+  // (`steps/move-named.ts`, #2623).
+  "move_named",
+]);
+
+/** Output types an unverified run holds: each one writes or sends. */
+export const UNVERIFIED_HELD_OUTPUT_TYPES: ReadonlySet<string> = new Set([
+  "entity_create",
+  "entity_update",
+  "facet_attach",
+  "facet_update",
+  "facet_detach",
+  "relation_create",
+  "webhook",
+  "channel_message",
+  "notification",
+  "session_update",
+  "complete_outcome",
+  "post_evidence",
+  "reevaluate_criterion",
+]);
+
+/**
+ * Whether a step is held on an unverified run. Fails closed: a node or output
+ * type in no list is held, so a new step must be classified to run.
+ */
+export function heldOnUnverifiedRun(
+  nodeType: string | undefined,
+  outputType?: unknown
+): boolean {
+  if (typeof nodeType === "string" && READ_ONLY_NODE_TYPES.has(nodeType))
+    return false;
+  if (nodeType === "output") {
+    return !(
+      typeof outputType === "string" &&
+      UNVERIFIED_RUN_OUTPUT_TYPES.has(outputType)
+    );
+  }
+  return true;
+}
+
+export const UNVERIFIED_STEP_REASON =
+  "This run started from a fact the pod cannot verify. The step did nothing; accept the fact and this runs again in full.";
+
+/**
+ * The output a held step records instead of running, or null when the step
+ * runs (a verified run, or a step that is not held).
+ */
+export function unverifiedHoldOutput(
+  runContext: { unverified?: boolean },
+  node: { type: string; data?: unknown }
+): { status: "unverified"; held: true; reason: string } | null {
+  if (!runContext.unverified) return null;
+  const outputType = (node.data as { outputType?: unknown } | undefined)
+    ?.outputType;
+  if (!heldOnUnverifiedRun(node.type, outputType)) return null;
+  return { status: "unverified", held: true, reason: UNVERIFIED_STEP_REASON };
+}

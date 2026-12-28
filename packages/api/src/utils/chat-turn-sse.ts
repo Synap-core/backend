@@ -204,6 +204,11 @@ export function createChatTurnFrameSequencer() {
         ...(failure?.actor ? { actor: failure.actor } : {}),
         ...(failure?.action ? { action: failure.action } : {}),
         ...(readout?.cancelled ? { cancelled: true } : {}),
+        // Seconds to wait, when a limit of ours refused the turn. Additive: a
+        // client that does not read it still has `code` and `message`.
+        ...(readout?.retryAfterSeconds !== undefined
+          ? { retryAfterSeconds: readout.retryAfterSeconds }
+          : {}),
       });
     },
   };

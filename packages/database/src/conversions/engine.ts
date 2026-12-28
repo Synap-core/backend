@@ -2057,11 +2057,14 @@ async function applyReconcileEntityScope(
   op: ReconcileEntityScopeOp
 ): Promise<OpCounts> {
   // Pod→NULL only: an entity on a pod-scope profile that still carries a stamped
-  // workspace_id gets it re-nulled. Optional slug narrows to one kind.
+  // workspace_id gets it re-nulled. Optional slug narrows to one kind. The space
+  // it leaves becomes its home (0355), so that space's members still read it; a
+  // space that no longer exists is no home (the column has a foreign key).
+  const home = tx`(SELECT w.id FROM workspaces w WHERE w.id = e.workspace_id)`;
   const res = op.slug
     ? await tx`
         UPDATE entities e
-        SET workspace_id = NULL, updated_at = now()
+        SET workspace_id = NULL, home_workspace_id = ${home}, updated_at = now()
         FROM profiles p
         WHERE e.profile_id = p.id AND p.entity_scope = 'pod'
           AND p.slug = ${op.slug}
@@ -2070,7 +2073,7 @@ async function applyReconcileEntityScope(
       `
     : await tx`
         UPDATE entities e
-        SET workspace_id = NULL, updated_at = now()
+        SET workspace_id = NULL, home_workspace_id = ${home}, updated_at = now()
         FROM profiles p
         WHERE e.profile_id = p.id AND p.entity_scope = 'pod'
           AND e.workspace_id IS NOT NULL AND e.deleted_at IS NULL

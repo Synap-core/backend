@@ -167,6 +167,16 @@
  *      `FRAME_READ_UNDECLARED`): it runs without anyone opening it, unlike on
  *      its own page (3).
  *
+ *  18. A LIVE SOURCE (`CELL_BRIDGE_PERSON_ONLY_READ_OPS`: `source.live`,
+ *      `source.image`, frame contract 62): what a service lets the pod show
+ *      and forbids it to keep or give to an AI. Answered for a signed-in
+ *      PERSON's own session only: an agent, any key and every caller of the
+ *      Hub REST door are refused (403 `FRAME_READ_PERSON_ONLY`, logged
+ *      refused, nothing read). And only for a surface that DECLARES it: a
+ *      page or a draft that declares nothing, answered for other reads, is
+ *      refused here (403 `FRAME_READ_UNDECLARED`). The log keeps the params'
+ *      hash, never an answer.
+ *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
  * and reads live with that person's access, logged `surface_kind = "draft"`
@@ -218,6 +228,7 @@ import {
   COMMAND_BAR_SLOT,
   FRAME_READ_UNDECLARED,
   FRAME_ROOM_SOURCE,
+  isCellBridgePersonOnlyReadOp,
   isCellBridgePodLensOp,
   isCellBridgeReadOp,
   isCellBridgeSynapOnlyReadOp,
@@ -231,6 +242,7 @@ import {
 import type { Context } from "../../types/context.js";
 import { canRead, userPrincipal, type Principal } from "../../access/door.js";
 import { isAgentCaller } from "../library/agent-door.js";
+import { isPersonSession } from "../capabilities/market-source-visibility.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
 import { assertLoadedProposalVisibleTo } from "../../utils/proposal-visibility.js";
@@ -251,6 +263,7 @@ import {
   readProjectDataSpaces,
   readProjectGraphSkeleton,
   readProjectWorkGraph,
+  readProjectOpenAsks,
   readProjectEntitiesCount,
   readProjectEntitiesWindow,
   readProjectAskAnswer,
@@ -301,7 +314,8 @@ export const FRAME_READ_SYNAP_ONLY = "FRAME_READ_SYNAP_ONLY" as const;
 
 /**
  * `withMyData: true` on a review surface from a caller that is not a person
- * (an agent, or a key handed to another app): refused (12).
+ * (an agent, or a key handed to another app): refused (12). Also a live
+ * source read by anyone but a signed-in person (18).
  */
 export const FRAME_READ_PERSON_ONLY = "FRAME_READ_PERSON_ONLY" as const;
 
@@ -723,6 +737,7 @@ async function loadProposalCandidate(
       workspaceId: proposals.workspaceId,
       agentUserId: proposals.agentUserId,
       subjectUserId: proposals.subjectUserId,
+      createdBy: proposals.createdBy,
       sourceId: drizzleSql<string | null>`${proposals.data} ->> 'sourceId'`,
       reads:
         drizzleSql<unknown>`${proposals.data} -> 'data' -> 'reads'`.mapWith(
@@ -1454,11 +1469,16 @@ export async function frameRead(
   });
 
   const declared = surface.logDeclared ?? surface.declared !== null;
+  // A live source: a signed-in person's alone, and only when declared (18).
+  const personOnly = isCellBridgePersonOnlyReadOp(op);
+  const personOnlyRefused =
+    personOnly && !(isPersonSession(ctx) && personMayOptIn(ctx));
   // A page drawn in a frame that declares nothing reads nothing (17).
   const undeclaredInFrame = asPage !== undefined && surface.declared === null;
   const inDeclaration =
     !undeclaredInFrame &&
-    (surface.declared === null || isReadDeclared(surface.declared, op, params));
+    ((surface.declared === null && !personOnly) ||
+      isReadDeclared(surface.declared ?? [], op, params));
   // A review frame reads sample data unless the viewer opted in (B1), and
   // only a person may opt in (12).
   const reviewNoun = surface.reviewNoun;
@@ -1495,6 +1515,7 @@ export async function frameRead(
     roomVerdict.ok &&
     !sampleOnly &&
     !notAPerson &&
+    !personOnlyRefused &&
     !synapOnlyRefused;
 
   // Logged before anything is answered: a refused read is a fact too.
@@ -1542,6 +1563,13 @@ export async function frameRead(
       roomVerdict.code,
       roomVerdict.message,
       roomVerdict.missing
+    );
+  }
+  if (personOnlyRefused) {
+    throw new FrameReadError(
+      403,
+      FRAME_READ_PERSON_ONLY,
+      `Only a person signed in to this pod reads a live source ("${op}" refused): the service does not let an agent or a key read it.`
     );
   }
   if (notAPerson) {
@@ -1673,6 +1701,11 @@ export async function frameRead(
     }
     if (op === "work.graph") {
       return readProjectWorkGraph(ctx, input.projectId, params);
+    }
+    if (op === "sessions.openAsks") {
+      // The questions waiting on the viewer in the project's sessions (frame
+      // contract 63): read once by the sessions' project.
+      return readProjectOpenAsks(ctx, input.projectId, params, inSpaces);
     }
     if (op === "entities.count") {
       return readProjectEntitiesCount(ctx, input.projectId, params, inSpaces);

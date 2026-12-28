@@ -8,6 +8,7 @@ import {
   and,
   isNull,
   entities,
+  entityFacets,
   links,
   workspaces,
   getWorkspaceMembership,
@@ -35,15 +36,16 @@ import {
   entitiesRouter as regularEntitiesRouter,
   mergeSystemData,
 } from "../../entities.js";
+import { approverSeat } from "../../../services/proposals/record-gate.js";
 import { reconcileApprovedProperties } from "../../../services/proposals/reconcile-proposal-properties.js";
 import { completeKnowledgeProposalProperties } from "../../../services/proposals/complete-knowledge-proposal.js";
 import {
   readEntityUndoSnapshot,
   stampEntityUpdate,
+  stampFacetUpdate,
 } from "../../../services/proposals/stamp-materialized.js";
 import {
   applyEntityMerge,
-  emitEntityMergeEffects,
   type AppliedEntityMerge,
   type EntityMergeStamp,
 } from "../../../services/entities/entity-merge.js";
@@ -69,6 +71,7 @@ import {
 } from "./identity-resolution.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { isPodAdmin } from "../../../utils/workspace-role.js";
+import { mayDecideOnRecord } from "../../../utils/record-write-rule.js";
 import { purgeEntityForGood } from "../../../services/entities/purge-entity.js";
 import { markProposalNotificationsActioned } from "../../../notifications/mark-proposal-notifications-actioned.js";
 import {
@@ -115,10 +118,12 @@ async function entityApproverCaller(
    * (`governanceProposalId`) `entities.update` reads, so its write-time retire
    * never ends the very proposal being approved.
    */
-  governanceProposalId?: string
+  governanceProposalId?: string,
+  /** Their role there, when the caller has just read it (`approverSeat`). */
+  knownRole?: string
 ): Promise<EntityApproverCaller> {
-  let workspaceRole = "owner";
-  if (workspaceId) {
+  let workspaceRole = knownRole ?? "owner";
+  if (workspaceId && !knownRole) {
     const membership = await getWorkspaceMembership(db, workspaceId, userId);
     if (!membership) {
       throw new TRPCError({
@@ -716,6 +721,7 @@ export function registerEntityExecutors(): void {
         .select({
           systemData: entities.systemData,
           workspaceId: entities.workspaceId,
+          userId: entities.userId,
         })
         .from(entities)
         .where(and(eq(entities.id, entityId), isNull(entities.deletedAt)))
@@ -726,6 +732,8 @@ export function registerEntityExecutors(): void {
           message: "Entity no longer exists",
         });
       }
+      // As the direct door: in no space, its owner's or a pod admin's.
+      await mayDecideOnRecord(row, userId, "record.look");
 
       // The SAME merge the direct door uses — siblings (`viewMode`,
       // `bentoViewId`, `onboardingScaffold`, `mergedInto`) must survive, and a
@@ -790,10 +798,12 @@ export function registerEntityExecutors(): void {
       // (`can-apply.ts`), so a change to a deleted record fails the same way.
       await assertEntityTargetLive({ entityId });
       // Membership + pod-wide rules: see `entityApproverCaller`.
+      const seat = await approverSeat(proposal, userId);
       const entityCaller = await entityApproverCaller(
         userId,
-        proposal.workspaceId ?? null,
-        input.proposalId
+        seat.workspaceId,
+        input.proposalId,
+        seat.workspaceRole
       );
 
       // A governed MOVE (`entities.moveToWorkspace`) files under this same
@@ -856,7 +866,7 @@ export function registerEntityExecutors(): void {
         }
       }
 
-      const { undoBefore, undoAfter } = await applyApprovedEntityPatch({
+      const { undoBefore, undoAfter, status } = await applyApprovedEntityPatch({
         caller: entityCaller,
         userId,
         proposalId: input.proposalId,
@@ -865,6 +875,7 @@ export function registerEntityExecutors(): void {
         patch: innerData,
         propertyDecisions: input.propertyDecisions,
       });
+      assertApplied({ status });
 
       const approved = {
         to: ProposalStatus.APPROVED,
@@ -994,8 +1005,8 @@ export function registerEntityExecutors(): void {
   // Materialize an approved delete proposal (agents can't delete directly —
   // their role gates auto-execution, so a delete is proposed; this executor is
   // what makes approval actually delete). The APPROVER (userId) authorizes it
-  // with their own role; the delete procedure re-checks and soft-deletes inline
-  // (owner holds `delete`). Without this, an approved delete proposal was a
+  // by their yes (`runApprovedAct`); the delete procedure re-checks and
+  // soft-deletes inline. Without this, an approved delete proposal was a
   // silent no-op.
   registerProposalExecutor({
     key: "entity/delete",
@@ -1008,18 +1019,9 @@ export function registerEntityExecutors(): void {
       await assertEntityTargetLive({ entityId });
       // Workspace-scoped: verify the approver's membership + role. Pod-wide
       // (null workspace): the approver owns the pod, run at pod scope.
-      const wsId = proposal.workspaceId ?? undefined;
-      let workspaceRole = "owner";
-      if (wsId) {
-        const membership = await getWorkspaceMembership(db, wsId, userId);
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
-        workspaceRole = membership.role;
-      }
+      const seat = await approverSeat(proposal, userId);
+      const wsId = seat.workspaceId ?? undefined;
+      const workspaceRole = seat.workspaceRole;
       const entityCaller = regularEntitiesRouter.createCaller({
         db,
         authenticated: true as const,
@@ -1027,7 +1029,9 @@ export function registerEntityExecutors(): void {
         ...(wsId ? { workspaceId: wsId } : {}),
         workspaceRole,
       } as unknown as Context);
-      await entityCaller.delete({ id: entityId, source: "system" });
+      assertApplied(
+        await entityCaller.delete({ id: entityId, source: "system" })
+      );
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -1233,6 +1237,7 @@ export function registerEntityExecutors(): void {
           winnerId: raw.winnerId,
           loserId: raw.loserId,
           ownerUserId,
+          factWorkspaceId: proposal.workspaceId ?? null,
         });
       } catch (err) {
         logger.warn(
@@ -1292,15 +1297,6 @@ export function registerEntityExecutors(): void {
         where: eq(proposals.id, input.proposalId),
       });
 
-      // Search/embeddings/realtime — mergeEntities is data-plane only.
-      emitEntityMergeEffects({
-        winnerId: applied.winnerId,
-        loserId: applied.loserId,
-        profileSlug: applied.profileSlug,
-        ownerUserId,
-        workspaceId: proposal.workspaceId ?? null,
-      });
-
       // Report to IS telemetry (fire-and-forget — never blocks)
       reportApproved(deps, proposal, input.proposalId);
 
@@ -1331,18 +1327,9 @@ export function registerEntityExecutors(): void {
           message: "Facet attach proposal is missing entityId",
         });
       }
-      const wsId = proposal.workspaceId ?? undefined;
-      let workspaceRole = "owner";
-      if (wsId) {
-        const membership = await getWorkspaceMembership(db, wsId, userId);
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
-        workspaceRole = membership.role;
-      }
+      const seat = await approverSeat(proposal, userId);
+      const wsId = seat.workspaceId ?? undefined;
+      const workspaceRole = seat.workspaceRole;
       const entityCaller = regularEntitiesRouter.createCaller({
         db,
         authenticated: true as const,
@@ -1350,7 +1337,7 @@ export function registerEntityExecutors(): void {
         ...(wsId ? { workspaceId: wsId } : {}),
         workspaceRole,
       } as unknown as Context);
-      await entityCaller.attachFacet({
+      const applied = await entityCaller.attachFacet({
         entityId,
         profileSlug: innerData.profileSlug as string | undefined,
         profileId: innerData.profileId as string | undefined,
@@ -1362,6 +1349,7 @@ export function registerEntityExecutors(): void {
         properties: innerData.properties as Record<string, unknown> | undefined,
         source: "system",
       });
+      assertApplied(applied);
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -1400,18 +1388,9 @@ export function registerEntityExecutors(): void {
           message: "Facet update proposal is missing facetId",
         });
       }
-      const wsId = proposal.workspaceId ?? undefined;
-      let workspaceRole = "owner";
-      if (wsId) {
-        const membership = await getWorkspaceMembership(db, wsId, userId);
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
-        workspaceRole = membership.role;
-      }
+      const seat = await approverSeat(proposal, userId);
+      const wsId = seat.workspaceId ?? undefined;
+      const workspaceRole = seat.workspaceRole;
       const entityCaller = regularEntitiesRouter.createCaller({
         db,
         authenticated: true as const,
@@ -1419,7 +1398,13 @@ export function registerEntityExecutors(): void {
         ...(wsId ? { workspaceId: wsId } : {}),
         workspaceRole,
       } as unknown as Context);
-      await entityCaller.updateFacet({
+      const readRole = () =>
+        db.query.entityFacets.findFirst({
+          where: eq(entityFacets.id, facetId),
+          columns: { entityId: true, properties: true },
+        });
+      const undoBefore = await readRole();
+      const done = await entityCaller.updateFacet({
         facetId,
         status: innerData.status as string | undefined,
         properties: innerData.properties as Record<string, unknown> | undefined,
@@ -1427,16 +1412,37 @@ export function registerEntityExecutors(): void {
           (innerData.workspaceId as string | null | undefined) ?? undefined,
         source: "system",
       });
+      assertApplied(done);
 
-      await transitionProposal(db, {
+      const approved = {
         to: ProposalStatus.APPROVED,
         set: {
           reviewedBy: userId,
           reviewedAt: new Date(),
           updatedAt: new Date(),
         },
-        where: eq(proposals.id, input.proposalId),
-      });
+      };
+      const undoAfter =
+        done.status === "updated" && innerData.status == null
+          ? await readRole()
+          : undefined;
+      if (undoBefore && undoAfter) {
+        // One statement: the status flip and the undo record land together.
+        await stampFacetUpdate({
+          proposalId: input.proposalId,
+          entityId: undoAfter.entityId,
+          facetId,
+          before: undoBefore.properties,
+          after: undoAfter.properties,
+          baseData: (proposal.data ?? null) as Record<string, unknown> | null,
+          transition: approved,
+        });
+      } else {
+        await transitionProposal(db, {
+          ...approved,
+          where: eq(proposals.id, input.proposalId),
+        });
+      }
 
       // Report to IS telemetry (fire-and-forget — never blocks)
       reportApproved(deps, proposal, input.proposalId);
@@ -1465,18 +1471,9 @@ export function registerEntityExecutors(): void {
           message: "Facet detach proposal is missing facetId",
         });
       }
-      const wsId = proposal.workspaceId ?? undefined;
-      let workspaceRole = "owner";
-      if (wsId) {
-        const membership = await getWorkspaceMembership(db, wsId, userId);
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
-        workspaceRole = membership.role;
-      }
+      const seat = await approverSeat(proposal, userId);
+      const wsId = seat.workspaceId ?? undefined;
+      const workspaceRole = seat.workspaceRole;
       const entityCaller = regularEntitiesRouter.createCaller({
         db,
         authenticated: true as const,
@@ -1484,7 +1481,9 @@ export function registerEntityExecutors(): void {
         ...(wsId ? { workspaceId: wsId } : {}),
         workspaceRole,
       } as unknown as Context);
-      await entityCaller.detachFacet({ facetId, source: "system" });
+      assertApplied(
+        await entityCaller.detachFacet({ facetId, source: "system" })
+      );
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -1528,8 +1527,8 @@ export function registerEntityExecutors(): void {
   // `belongs_to_project` AI-CORRECTION feedback signal (`emitAiCorrection` —
   // how the project-placement recommender learns it was wrong), the
   // relation→property REVERSE SYNC (`syncRelationToPropertyOnDelete`, which
-  // clears the mirrored entity_id property), and `recordDomainMutation`
-  // (audit + reactor bus). Writing the row delete here would have silently
+  // clears the mirrored entity_id property), and the owed
+  // `relation.delete` fact (audit row + reactors). Writing the row delete here would have silently
   // dropped three of them. So this replays through `relationsRouter.delete`.
   //
   // IDENTITY: acts as the relation's OWNER. `RelationRepository.delete` gates
@@ -1631,7 +1630,7 @@ export function registerEntityExecutors(): void {
   // SECOND EFFECT: the direct path is `assertWorkspaceWrite` →
   // `relationRepo.update` (row + the `relation.update` event through the SHARED
   // `eventRepository` singleton, whose hooks drive realtime/materialization) →
-  // `recordDomainMutation` (audit + reactor bus). A direct `db.update(relations)`
+  // the owed `relation.update` fact (audit row + reactors). A direct `db.update(relations)`
   // here would drop the event hooks and the reactor — the same trap
   // `relation/delete` above documents.
   //

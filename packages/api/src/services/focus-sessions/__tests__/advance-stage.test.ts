@@ -28,8 +28,6 @@ let playbookStages: unknown[] = [];
 const proposalCalls: Array<Record<string, unknown>> = [];
 /** Every fact the advance OWES (`oweEvent`, FULL delivery): its event. */
 const emits: Array<Record<string, unknown>> = [];
-/** Every fire-and-forget `emitSideEffects` call: none since the switch. */
-const olderEmits: Array<Record<string, unknown>> = [];
 /** Every `dispatchOwed` call. */
 const dispatched: unknown[] = [];
 
@@ -108,9 +106,6 @@ vi.mock("../../../utils/event-backed-proposal.js", () => ({
 }));
 
 vi.mock("@synap/events", () => ({
-  emitSideEffects: async (input: Record<string, unknown>) => {
-    olderEmits.push(input);
-  },
   // The durable event door (plan E2, FULL): the advance owes its
   // `stage_changed` in its transaction and dispatches it after; the owed
   // fact IS the event (its delivery reaches every reactor).
@@ -179,7 +174,6 @@ beforeEach(() => {
   updates.length = 0;
   proposalCalls.length = 0;
   emits.length = 0;
-  olderEmits.length = 0;
   dispatched.length = 0;
   playbookStages = STAGES;
   runRow = {
@@ -236,7 +230,7 @@ describe("advanceSessionStage — the gated path", () => {
     });
   });
 
-  it("FULL: the move's one event is the owed fact, dispatched; nothing fires beside it", async () => {
+  it("FULL: the move's one event is the owed fact, dispatched", async () => {
     await advanceSessionStage({
       session: session("draft"),
       toStage: "review",
@@ -252,9 +246,6 @@ describe("advanceSessionStage — the gated path", () => {
       delivery: "full",
     });
     expect(dispatched).toEqual([expect.objectContaining({ id: "owed-1" })]);
-    // The older fire-and-forget emit is gone: every reactor gets the fact
-    // once, from the owed delivery.
-    expect(olderEmits).toEqual([]);
   });
 
   it("the owed fact carries the chain the move came with (bySystem), so a fact rule counts it", async () => {

@@ -27,6 +27,8 @@ const logger = createLogger({ module: "connector-sync-kinds" });
 export interface ProviderSyncKind {
   kind: string;
   profileSlugs: string[];
+  /** `live`: the person reads it on demand and the pod keeps nothing of it. */
+  mode?: "live";
 }
 
 interface HandlerLike {
@@ -46,7 +48,10 @@ export function deriveProviderSyncKinds(
         metadata?: {
           sync?: {
             enabled?: boolean;
-            kinds?: Record<string, { enabled?: boolean }>;
+            kinds?: Record<
+              string,
+              { enabled?: boolean; mapping?: { mode?: unknown } }
+            >;
           };
         } | null;
       }
@@ -60,7 +65,13 @@ export function deriveProviderSyncKinds(
     // in code: the declaration is the promise, and it lands as that kind.
     const declared = recordKindOfIntakeKey(kind);
     if (declared !== undefined) {
-      if (cfg?.enabled !== false) out.push({ kind, profileSlugs: [declared] });
+      if (cfg?.enabled !== false) {
+        out.push({
+          kind,
+          profileSlugs: [declared],
+          ...(cfg?.mapping?.mode === "live" ? { mode: "live" as const } : {}),
+        });
+      }
       continue;
     }
     const handler = handlers.find((h) => h.kind === kind);

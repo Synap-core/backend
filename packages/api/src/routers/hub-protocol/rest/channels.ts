@@ -39,7 +39,15 @@ import {
 } from "../../../utils/context-card.js";
 // Note: channelsTable.externalId is the canonical dedup field — same as externalChannelId at insert time.
 
-import { resolveOrCreateExternalChannel } from "../../../services/connectors/inbound-recorder.js";
+import {
+  ExternalChannelOwnershipError,
+  resolveOrCreateExternalChannel,
+} from "../../../services/connectors/inbound-recorder.js";
+import {
+  CHANNEL_LINK_REFUSED,
+  mayLinkExternalChannel,
+} from "../../../services/channels/may-link-external-channel.js";
+import { AccessContext, scopedDb } from "../../../access/index.js";
 import { listProposedMessages } from "../../../services/channels/person-channels.js";
 import { sessionContextStampRefusal } from "../../../services/focus-sessions/session-context-stamp.js";
 import { channelVisibilityWhere } from "../../../utils/channel-visibility.js";
@@ -960,6 +968,33 @@ export function registerChannelsRoutes(app: HubHono): void {
       );
     }
 
+    // Asked before any write, one answer for all: the space it goes to and the
+    // one it is in are the caller's to write in, and the item and the parent it
+    // is linked to are theirs to read.
+    try {
+      if (
+        !(await mayLinkExternalChannel({
+          userId,
+          agentUserId: c.get("agentUserId") as string | undefined,
+          workspaceId,
+          provider: body.externalSource,
+          externalId: body.externalChannelId,
+          context:
+            body.contextObjectId && body.contextObjectType
+              ? { type: body.contextObjectType, id: body.contextObjectId }
+              : null,
+          parentChannelId: body.parentChannelId ?? null,
+        }))
+      )
+        return c.json({ error: CHANNEL_LINK_REFUSED }, 403);
+    } catch (err) {
+      logger.error(
+        { err, externalSource: body.externalSource },
+        "POST /channels: the right to link could not be read"
+      );
+      return c.json({ error: "Internal error" }, httpStatusForTrpcError(err));
+    }
+
     try {
       // 1. Create-or-find the canonical EXTERNAL channel (race-safe upsert on the
       //    (externalSource, externalId) partial unique index).
@@ -1092,6 +1127,9 @@ export function registerChannelsRoutes(app: HubHono): void {
         channel,
       });
     } catch (err) {
+      // Taken by somebody else between the question and the write.
+      if (err instanceof ExternalChannelOwnershipError)
+        return c.json({ error: CHANNEL_LINK_REFUSED }, 403);
       logger.error(
         {
           err,
@@ -1223,6 +1261,15 @@ export function registerChannelsRoutes(app: HubHono): void {
         .limit(1);
       if (!channel) return c.json({ error: "Channel not found" }, 404);
 
+      // Seeing the channel is not reading what is around it: the item it is
+      // about, its automations and the playbooks each follow their own rule.
+      const reader = scopedDb(
+        AccessContext.from({
+          userId,
+          agentUserId: c.get("agentUserId") as string | undefined,
+        })
+      );
+
       // 1. Linked subject entity.
       let linkedEntity: {
         id: string;
@@ -1236,12 +1283,15 @@ export function registerChannelsRoutes(app: HubHono): void {
         properties: Record<string, unknown>;
       } | null = null;
       if (channel.contextObjectId && channel.contextObjectType === "entity") {
-        const e = await db.query.entities.findFirst({
-          where: and(
-            eq(entitiesTable.id, channel.contextObjectId),
-            isNull(entitiesTable.deletedAt)
-          ),
-        });
+        const e = await reader.findFirst<typeof entitiesTable.$inferSelect>(
+          entitiesTable,
+          {
+            where: and(
+              eq(entitiesTable.id, channel.contextObjectId),
+              isNull(entitiesTable.deletedAt)
+            ),
+          }
+        );
         if (e) {
           linkedEntity = {
             id: e.id,
@@ -1271,7 +1321,10 @@ export function registerChannelsRoutes(app: HubHono): void {
         })
         .from(automationsTable)
         .where(
-          drizzleSql`${automationsTable.triggerConfig} ->> 'channelId' = ${channel.id}`
+          and(
+            drizzleSql`${automationsTable.triggerConfig} ->> 'channelId' = ${channel.id}`,
+            reader.predicate(automationsTable)
+          )
         );
       const automations = autoRows.map((a) => ({
         id: a.id,
@@ -1327,12 +1380,13 @@ export function registerChannelsRoutes(app: HubHono): void {
         .select({ id: playbooksTable.id, name: playbooksTable.name })
         .from(playbooksTable)
         .where(
-          channel.workspaceId
-            ? and(
-                eq(playbooksTable.status, "active"),
-                drizzleSql`(${playbooksTable.workspaceId} = ${channel.workspaceId} OR ${playbooksTable.workspaceId} IS NULL)`
-              )
-            : eq(playbooksTable.status, "active")
+          and(
+            eq(playbooksTable.status, "active"),
+            reader.predicate(playbooksTable),
+            channel.workspaceId
+              ? drizzleSql`(${playbooksTable.workspaceId} = ${channel.workspaceId} OR ${playbooksTable.workspaceId} IS NULL)`
+              : undefined
+          )
         )
         .limit(25);
 

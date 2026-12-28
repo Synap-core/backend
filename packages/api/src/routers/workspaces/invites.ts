@@ -21,8 +21,10 @@ import {
   inArray,
   or,
   gt,
-  ne,
   isNull,
+  notInArray,
+  READ_ONLY_INVITE_TYPES,
+  isReadOnlyInviteType,
   workspaces,
   workspaceMembers,
   invites,
@@ -50,6 +52,8 @@ import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import {
+  assertMayAddPeople,
+  assertMayGiveOwnerSeat,
   assertMayManageMember,
   assertPodOwnerForPodAdminSpace,
   getPodAdminRole,
@@ -60,7 +64,14 @@ import {
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
+import { isKnownInviteType } from "./invite-type.js";
 import { assertAnchorAdmin } from "../../services/sharing/anchor-admin.js";
+import {
+  assertMayManagePageInvite,
+  endPageInvite,
+  readPageInviteSubject,
+  revokePageSharesOf,
+} from "../../services/sharing/page-share-rows.js";
 import { readPersonInviteSubject } from "../../services/sharing/share-service.js";
 import {
   findInviteByToken,
@@ -189,7 +200,9 @@ async function assertCanManageInvite(
     }
     return;
   }
-  if (invite.type === "project") {
+  if (invite.type === "page") {
+    await assertMayManagePageInvite(invite, userId);
+  } else if (invite.type === "project") {
     // A person invite is the share door's: whoever administers its anchor
     // (the people who may share into it, `assertAnchorAdmin`).
     const [anchor] = invite.projectId
@@ -266,6 +279,10 @@ export const inviteProcedures = {
         };
       }
 
+      await assertMayAddPeople({
+        actorId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
       // The pod-admin space: only its owner adds anyone there, and never a
       // second owner (ownership moves only with `changeOwner`; 0528 refuses
       // the row anyway).
@@ -274,6 +291,10 @@ export const inviteProcedures = {
         workspaceId: input.workspaceId,
       });
       if (input.role === "owner") {
+        await assertMayGiveOwnerSeat({
+          actorId: ctx.userId,
+          workspaceId: input.workspaceId,
+        });
         const ws = await db.query.workspaces.findFirst({
           where: eq(workspaces.id, input.workspaceId),
           columns: { systemSlug: true },
@@ -488,6 +509,11 @@ export const inviteProcedures = {
         ctx.userId
       );
 
+      // That was their last place on the pod: the pages sent to them end too.
+      if (!hasActivePodAccess(await readPodUserAccess(input.userId, db))) {
+        await revokePageSharesOf(input.userId, ctx.userId);
+      }
+
       // Team roster → person bridge: soft-detach team-member facet (best-effort)
       void detachTeamMemberFacet(dbConn, {
         memberUserId: input.userId,
@@ -691,18 +717,10 @@ export const inviteProcedures = {
     )
     .mutation(async ({ input, ctx }) => {
       if (input.type === "workspace") {
-        const membership = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.workspaceId, input.workspaceId),
-            eq(workspaceMembers.userId, ctx.userId)
-          ),
+        await assertMayAddPeople({
+          actorId: ctx.userId,
+          workspaceId: input.workspaceId,
         });
-        if (!membership || !["owner", "admin"].includes(membership.role)) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Only owners/admins can invite",
-          });
-        }
         // An invite into the pod-admin space makes a pod admin once
         // accepted: the owner's call alone, as `addMember` (founder,
         // 15 Dec 2026).
@@ -784,8 +802,8 @@ export const inviteProcedures = {
 
   /**
    * List invites addressed to the current user email (recipient inbox): the
-   * invites to a space or to the pod. A record shared with this person by
-   * email (type `project`) is not one: the apps would draw it as "Join this
+   * invites to a space or to the pod. A record or a page shared with this
+   * person by email (`READ_ONLY_INVITE_TYPES`) is not one: the apps would draw it as "Join this
    * pod"; it reaches the person by its email and link (the population the
    * needs-you space-invite signal reads, `services/signals/space-invites.ts`).
    */
@@ -798,7 +816,7 @@ export const inviteProcedures = {
     return db.query.invites.findMany({
       where: and(
         eq(invites.email, me.email.toLowerCase()),
-        ne(invites.type, "project")
+        notInArray(invites.type, [...READ_ONLY_INVITE_TYPES])
       ),
       // The recipient's own links (the apps accept by token); never a digest.
       columns: { tokenDigest: false },
@@ -913,9 +931,10 @@ export const inviteProcedures = {
         throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
       await assertCanManageInvite(invite, ctx.userId);
 
-      await db.delete(invites).where(eq(invites.id, input.id));
-      // A person invite (type project) is pod-local: the CP holds no record.
-      if (invite.type !== "project") {
+      if (invite.type === "page") await endPageInvite(invite, ctx.userId);
+      else await db.delete(invites).where(eq(invites.id, input.id));
+      // A person invite (project, page) is pod-local: the CP holds no record.
+      if (!isReadOnlyInviteType(invite.type)) {
         void notifyCpInviteLifecycle({
           inviteToken: invite.token,
           event: "revoked",
@@ -953,8 +972,8 @@ export const inviteProcedures = {
 
       // The Control Plane keys its copy by token: the old one is revoked
       // there, the new one synced (no email: the inviter copies the link).
-      // A person invite (type project) is pod-local: the CP holds no record.
-      if (invite.type !== "project") {
+      // A person invite (project, page) is pod-local: the CP holds no record.
+      if (!isReadOnlyInviteType(invite.type)) {
         void notifyCpInviteLifecycle({
           inviteToken: invite.token,
           event: "revoked",
@@ -1586,6 +1605,8 @@ export const inviteProcedures = {
             .update(podMembers)
             .set({ removedAt: new Date() })
             .where(livePodMemberWhere(input.userId));
+          // The pages sent to them by name end with it.
+          await revokePageSharesOf(input.userId, ctx.userId);
           // Nothing else lets them in (a project membership would): their
           // keys and Kratos sessions end too (founder Q-B3). The request-time
           // pod-access floor is the guarantee (`access/pod-access.ts`); this
@@ -1677,6 +1698,8 @@ export const inviteProcedures = {
     .query(async ({ input }) => {
       const invite = await findInviteByToken(input.token);
       if (!invite) return null;
+      // Never drawn as a pod invite (the last branch below).
+      if (!isKnownInviteType(invite.type)) return null;
       if (invite.expiresAt < new Date()) return { expired: true as const };
       const workspace = invite.workspaceId
         ? await db.query.workspaces.findFirst({
@@ -1689,6 +1712,8 @@ export const inviteProcedures = {
         where: eq(users.id, invite.invitedBy),
         columns: { name: true, email: true },
       });
+      // The one place an address stands in for a name to somebody else: the
+      // person invited must recognise who writes to them.
       const inviterName = inviter?.name ?? inviter?.email ?? "A Synap user";
 
       // The token already grants the holder permission to consume this
@@ -1704,6 +1729,21 @@ export const inviteProcedures = {
           role: invite.role,
           email: invite.email,
           expiresAt: invite.expiresAt,
+        };
+      } else if (invite.type === "page") {
+        // One page shared with this person. A share stopped or past its date
+        // reads as no invite: there is nothing left to accept.
+        const share = await readPageInviteSubject(invite);
+        if (!share) return null;
+        return {
+          expired: false as const,
+          type: "page" as const,
+          inviterName,
+          role: invite.role,
+          email: invite.email,
+          expiresAt: invite.expiresAt,
+          resourceTitle: share.title,
+          shareId: share.shareId,
         };
       } else if (invite.type === "project") {
         // A record shared with this person by email. The token holder may
@@ -1768,8 +1808,9 @@ export const inviteProcedures = {
           message: "Invite is not addressed to current user",
         });
       }
-      await db.delete(invites).where(eq(invites.id, input.id));
-      if (invite.type !== "project") {
+      if (invite.type === "page") await endPageInvite(invite, ctx.userId);
+      else await db.delete(invites).where(eq(invites.id, input.id));
+      if (!isReadOnlyInviteType(invite.type)) {
         void notifyCpInviteLifecycle({
           inviteToken: invite.token,
           event: "rejected",

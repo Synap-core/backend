@@ -50,7 +50,7 @@ function FieldFrame({
     return (
       <div className="flex items-center justify-between gap-3 py-0.5">
         <div className="flex flex-col gap-0.5 min-w-0">
-          <span className="text-[12.5px] font-medium text-foreground">
+          <span className="type-meta font-medium text-foreground">
             {spec.label}
             {spec.required && (
               <span className="text-danger ml-0.5" aria-hidden>
@@ -59,11 +59,11 @@ function FieldFrame({
             )}
           </span>
           {spec.description && (
-            <span className="text-[11px] text-foreground/65">
+            <span className="type-label text-foreground/65">
               {spec.description}
             </span>
           )}
-          {error && <span className="text-[11px] text-danger">{error}</span>}
+          {error && <span className="type-label text-danger">{error}</span>}
         </div>
         {children}
       </div>
@@ -72,7 +72,7 @@ function FieldFrame({
 
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-[12.5px] font-medium text-foreground">
+      <span className="type-meta font-medium text-foreground">
         {spec.label}
         {spec.required && (
           <span className="text-danger ml-0.5" aria-hidden>
@@ -81,12 +81,12 @@ function FieldFrame({
         )}
       </span>
       {spec.description && (
-        <span className="text-[11px] text-foreground/65">
+        <span className="type-label text-foreground/65">
           {spec.description}
         </span>
       )}
       {children}
-      {error && <span className="text-[11px] text-danger">{error}</span>}
+      {error && <span className="type-label text-danger">{error}</span>}
     </div>
   );
 }
@@ -124,7 +124,7 @@ function StringListField({
   return (
     <div className="flex flex-col gap-2">
       {value.length === 0 ? (
-        <span className="text-[11px] text-foreground/65 italic">
+        <span className="type-label text-foreground/65 italic">
           No values yet
         </span>
       ) : (
@@ -147,7 +147,7 @@ function StringListField({
         </div>
       )}
       {dupFlash && (
-        <span className="text-[11px] text-warning">Already in list</span>
+        <span className="type-label text-warning">Already in list</span>
       )}
       <Input
         size="sm"
@@ -322,9 +322,7 @@ function JsonField({
             </Button>
           </div>
           {dupIds.has(entry.id) && (
-            <span className="text-[10.5px] text-danger ml-1">
-              Duplicate key
-            </span>
+            <span className="type-label text-danger ml-1">Duplicate key</span>
           )}
         </div>
       ))}
@@ -508,7 +506,7 @@ export function ConfigForm({
             key="advanced"
             aria-label="Advanced settings"
             title={
-              <span className="text-[12px] text-foreground/65">Advanced</span>
+              <span className="type-meta text-foreground/65">Advanced</span>
             }
           >
             <div className="flex flex-col gap-3 pt-1 pb-2">
@@ -527,13 +525,13 @@ export function ConfigForm({
 
       {/* Global error */}
       {form.errors._global && (
-        <p className="text-[11.5px] text-danger">{form.errors._global}</p>
+        <p className="type-meta text-danger">{form.errors._global}</p>
       )}
 
       {/* Save bar — visible when dirty or flashing */}
       {(form.dirty || form.savedFlash) && (
         <div className="flex items-center justify-between gap-3 rounded-medium ring-1 ring-inset ring-foreground/10 bg-foreground/[0.02] px-3 py-2">
-          <span className="text-[11.5px]">
+          <span className="type-meta">
             {form.savedFlash ? (
               <span className="flex items-center gap-1.5 text-success">
                 <Check className="h-3.5 w-3.5" aria-hidden />

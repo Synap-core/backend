@@ -15,7 +15,6 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
-  emitted: [] as Array<Record<string, unknown>>,
   owed: [] as Array<Record<string, unknown>>,
   dispatched: [] as string[],
   followUps: [] as Array<Record<string, unknown>>,
@@ -57,9 +56,6 @@ vi.mock("@synap/events", () => ({
     },
   }),
   dispatchLifecycleTransition: vi.fn(async () => true),
-  emitSideEffects: vi.fn(async (p: Record<string, unknown>) => {
-    h.emitted.push(p);
-  }),
   // A goal's resume owes its `track.update` (FULL; the outbox itself is
   // pinned in api goal-resume-owed-once.pglite.test.ts): recorded here.
   oweEvent: vi.fn(async (_tx: unknown, fact: Record<string, unknown>) => {
@@ -92,8 +88,10 @@ import {
   db,
   HoldRefusedError,
   setSessionStatus,
+  registerWaitFactDoor,
   TrackRepository,
 } from "@synap/database";
+import { historyWaitFactDoor } from "@synap/database/testing/fact-doors";
 import {
   AI_HOLD_RETRY_AFTER_S,
   HOLD_RESUME_FACT_DEDUP_SECONDS,
@@ -153,6 +151,8 @@ const lastOwed = async (id: string) =>
   ).rows[0]!.transition;
 
 beforeAll(async () => {
+  // @synap/events is mocked whole here: its Wait door never registers.
+  registerWaitFactDoor(historyWaitFactDoor);
   // The api's follow-ups (judgement notices, stale runs), recorded.
   registerHoldResumeFollowUp(async (r) => {
     h.followUps.push(r);
@@ -271,7 +271,7 @@ describe("the hourly sweep (until.date)", () => {
       expect.objectContaining({ subjectType: "track", subjectId: trackId })
     );
     // Its `track.update` owed (FULL) in the move's transaction, then
-    // dispatched once the move committed; no fire-and-forget emit.
+    // dispatched once the move committed.
     expect(h.owed.at(-1)).toMatchObject({
       subjectType: "track",
       action: "update",
@@ -284,9 +284,6 @@ describe("the hourly sweep (until.date)", () => {
       at: expect.any(Date),
     });
     expect(h.dispatched).toContain(`owed-${h.owed.length}`);
-    expect(h.emitted).not.toContainEqual(
-      expect.objectContaining({ subjectType: "track", subjectId: trackId })
-    );
   });
 });
 

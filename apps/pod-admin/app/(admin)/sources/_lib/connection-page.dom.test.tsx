@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
  * `/sources/<id>` draws ONE connection page for every kind: its read's own
- * answers (not yours, failed), the key drawn in place with its moves from the
+ * answers (not found, failed), an account with no sync row (own: what comes
+ * in and Disconnect; another member's: read-only), the key drawn in place with its moves from the
  * server's `actions`, and every other kind's body carrying the same closing
  * sections (last used, what uses it). A failed "what uses it" read is said,
  * never "nothing uses it".
@@ -18,6 +19,8 @@ import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 const h = vi.hoisted(() => ({
   ID: "7d6b3f0a-0000-4000-8000-000000000001",
   result: { current: null as unknown },
+  syncRows: { current: [] as unknown[] },
+  disconnect: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -38,6 +41,9 @@ vi.mock("./webhook-source-page", () => ({
     </div>
   ),
 }));
+vi.mock("../../../_lib/object/use-reauth", () => ({
+  useReauthOnUnauthorized: () => {},
+}));
 vi.mock("../../components/side-nav-role", () => ({
   useConsoleRole: () => "member",
 }));
@@ -45,6 +51,18 @@ vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     connectors: {
       connection: { useQuery: () => h.result.current },
+      syncStatus: {
+        useQuery: () => ({
+          data: h.syncRows.current,
+          isLoading: false,
+          isError: false,
+          refetch: vi.fn(),
+        }),
+      },
+      allConnections: { useQuery: () => ({ data: undefined }) },
+      disconnect: {
+        useMutation: () => ({ mutate: h.disconnect, isPending: false }),
+      },
       removeKeySource: {
         useMutation: () => ({ mutate: vi.fn(), isPending: false }),
       },
@@ -67,6 +85,8 @@ const base = {
   binding: null,
   workspaceId: null,
   ownerUserId: "u1",
+  ownerName: "Ada",
+  ownedByCaller: true,
   href: `/sources/${h.ID}`,
   state: "live",
 };
@@ -178,6 +198,57 @@ describe("/sources/<id> of an events hook", () => {
     expect(text).toContain("Status hook");
     expect(text).toContain("Last used");
     expect(text).toContain("What uses it");
+  });
+});
+
+const accountRead = (over: Record<string, unknown>, actions: string[]) =>
+  ok({
+    connection: {
+      ...base,
+      store: "connection",
+      kind: "account",
+      provider: "spotify",
+      name: "Spotify",
+      intakes: [],
+      ...over,
+    },
+    connectionIds: [h.ID],
+    disconnectId: actions.includes("disconnect") ? "brk-1" : null,
+    service: { key: "spotify", name: "Spotify" },
+    usedBy: { status: "ok", items: [] },
+    actions,
+    lastUsedAt: null,
+  });
+
+describe("/sources/<id> of an account nothing syncs", () => {
+  it("own: a page that says nothing comes in, with its Disconnect behind ⋯", async () => {
+    h.syncRows.current = [];
+    h.result.current = accountRead({}, ["disconnect"]);
+    await render();
+    const text = host.textContent ?? "";
+    expect(text).toContain("Spotify");
+    expect(text).toContain("You");
+    expect(text).toContain(
+      "Nothing comes into the pod from this connection yet."
+    );
+    expect(text).toContain("What uses it");
+    expect(text).not.toContain("Not one of your sources");
+    expect(
+      host.querySelector('button[aria-label="More actions"]')
+    ).not.toBeNull();
+  });
+
+  it("another member's: read-only, saying whose it is", async () => {
+    h.result.current = accountRead(
+      { ownedByCaller: false, account: "bo@x.test", ownerName: "Bo" },
+      []
+    );
+    await render();
+    const text = host.textContent ?? "";
+    expect(text).toContain("Belongs to Bo");
+    expect(text).toContain("bo@x.test");
+    expect(text).not.toContain("Nothing comes into the pod");
+    expect(host.querySelector('button[aria-label="More actions"]')).toBeNull();
   });
 });
 

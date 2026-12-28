@@ -793,7 +793,7 @@ function buildNote(
       ? lensConceptNote(projectCount)
       : // The one lens rule agents get wrong at CREATE time (a space per
         // project/brand) rides on every orient, in its budgeted reflex form.
-        `${ONE_SPACE_PER_DOMAIN_REFLEX} How workspaces and projects place a write: load the skill named in startHere.learnMore, or re-run with explain:true.`)
+        `${ONE_SPACE_PER_DOMAIN_REFLEX} A space never ends; a project is the work on a big thing, never a space over again; a goal becomes true. How workspaces and projects place a write: load the skill named in startHere.learnMore, or re-run with explain:true.`)
   );
 }
 

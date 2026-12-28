@@ -112,7 +112,7 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 const EDITOR = randomUUID();
-/** A person who decided a request: named, and one known only by email. */
+/** A person who decided a request: named, and one who set no name. */
 const DECIDER = randomUUID();
 const NAMELESS = randomUUID();
 const VIEWER = randomUUID();
@@ -296,7 +296,8 @@ describe("the frame read proposals.get: the card, on the viewer's floor", () => 
       decidedBy: "Ada Lovelace",
       decidedAt: at,
     });
-    // A decider known only by email: the card names nobody, never the email.
+    // A decider who set no name reads as everywhere else: "Member", never
+    // their email.
     const byEmail = await fileProposal(0);
     await q(
       `update proposals set status = 'rejected', reviewed_by = $2, reviewed_at = $3 where id = $1`,
@@ -304,7 +305,7 @@ describe("the frame read proposals.get: the card, on the viewer's floor", () => 
     );
     const rejected = await readCard(person(EDITOR), byEmail);
     expect(rejected).toMatchObject({ status: "rejected", decidedAt: at });
-    expect((rejected as { decidedBy: unknown }).decidedBy).toBeNull();
+    expect((rejected as { decidedBy: unknown }).decidedBy).toBe("Member");
     expect(JSON.stringify(rejected)).not.toContain("@");
     // A failed approval is still undecided (retried or ended): no decider.
     const failed = await fileProposal(0);

@@ -81,6 +81,8 @@ export interface KnowhowItem {
   kind: "skill" | "rule";
   name: string;
   slug: string | null;
+  /** The skill row's own description: what a search also matches. */
+  description: string | null;
   /** When it is used: the space's "when" line, else its description. */
   when: string | null;
   /** A skill with neither: nothing tells an agent when to load it. */
@@ -128,10 +130,21 @@ export interface KnowhowOverview {
     roomUsed?: number;
     unavailable?: true;
   }>;
-  /** The live exceptions the viewer can see (`governanceRules.listAll`). */
-  exceptions: { total: number };
-  /** True when the roster was longer than the walk's cap. */
+  /**
+   * The live exceptions the viewer can see (`governanceRules.listAll`), and
+   * how many of them carry each verdict (the Exceptions page's Type filter).
+   */
+  exceptions: {
+    total: number;
+    byVerdict: { auto: number; propose: number; deny: number };
+  };
+  /**
+   * True when the roster was longer than the walk's cap: reach is then read
+   * for the first `agents.length` of `agentsTotal` agents.
+   */
   capped: boolean;
+  /** Every agent of the viewer's roster, walked or not. */
+  agentsTotal: number;
   unreadAgents: number;
   unavailable: AgentReach["unavailable"];
 }
@@ -144,8 +157,8 @@ export async function readKnowhowOverview(input: {
 }): Promise<KnowhowOverview> {
   const { viewerUserId } = input;
 
-  const [rows, spaces, personalities, roster, [exceptions]] = await Promise.all(
-    [
+  const [rows, spaces, personalities, roster, exceptionRows] =
+    await Promise.all([
       // OWNER-FACING: an ended or off row is listed, to renew or turn on.
       db
         .select()
@@ -167,16 +180,18 @@ export async function readKnowhowOverview(input: {
       listPersonalities(input.access),
       readRoster(viewerUserId),
       db
-        .select({ total: count() })
+        .select({ verdict: governanceRules.verdict, total: count() })
         .from(governanceRules)
         .where(
           and(
             activeRulePredicate(),
             userVisibleWhere(governanceRules.workspaceId, viewerUserId)
           )
-        ),
-    ]
-  );
+        )
+        .groupBy(governanceRules.verdict),
+    ]);
+  const byVerdict = { auto: 0, propose: 0, deny: 0 };
+  for (const r of exceptionRows) byVerdict[r.verdict] = Number(r.total);
 
   const refs = new Map<string, SpaceBriefSkillRef[]>(
     spaces.map((s) => [s.id, readSpaceBrief(s.settings)?.skills ?? []])
@@ -311,6 +326,7 @@ export async function readKnowhowOverview(input: {
       kind: rule ? "rule" : "skill",
       name: row.name,
       slug: row.slug ?? null,
+      description: row.description?.trim() || null,
       when,
       ...(!rule && !when ? { noTrigger: true as const } : {}),
       appliesIn: appliesIn(row),
@@ -346,8 +362,12 @@ export async function readKnowhowOverview(input: {
         : {}),
       ...(r.unread.size ? { unavailable: true as const } : {}),
     })),
-    exceptions: { total: Number(exceptions?.total ?? 0) },
+    exceptions: {
+      total: byVerdict.auto + byVerdict.propose + byVerdict.deny,
+      byVerdict,
+    },
     capped: roster.length > walked.length,
+    agentsTotal: roster.length,
     unreadAgents: new Set(
       [...reachByLens.values()].flatMap((r) => [...r.unread])
     ).size,

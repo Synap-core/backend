@@ -21,6 +21,9 @@ export const KINDS_TITLE = "Kinds";
 export const KINDS_DESCRIPTION =
   "The kinds of things your pod holds, how many of each, and what needs tidying.";
 
+/** The pill of a kind with no live record (the card shows it instead of "0 records"). */
+export const NO_RECORDS_PILL = "No records";
+
 export interface ProfileLike {
   id: string;
   slug: string;
@@ -150,7 +153,7 @@ export function kindPill(
 ): { kind: StatusKind; label: string } | null {
   if (f.reservedIds.has(id)) return { kind: "down", label: "Reserved" };
   if (f.twins.has(slug)) return { kind: "stale", label: "Duplicate slug" };
-  if (f.zeroRecordIds.has(id)) return { kind: "stale", label: "No records" };
+  if (f.zeroRecordIds.has(id)) return { kind: "stale", label: NO_RECORDS_PILL };
   return null;
 }
 
@@ -245,12 +248,17 @@ export function tidyItems(
     const row = byId.get(id);
     if (!row) continue;
     const ws = row.profile.workspaceId;
+    // Retire files its proposal in the kind's own space: a kind that belongs
+    // to no one space (shared, system, personal) has none to file it in.
+    const retirable = row.profile.scope === "workspace" && !!ws;
     items.push({
       key: `zero:${id}`,
       title: row.name,
-      sentence: `No record in the pod is a ${row.name}. Retiring hides the kind everywhere; nothing is deleted and it can be brought back.`,
+      sentence: retirable
+        ? `${row.name} has no records in the pod. Retiring hides the kind everywhere; nothing is deleted and it can be brought back.`
+        : `${row.name} has no records in the pod. It belongs to no single space, so it can’t be retired from this page.`,
       action:
-        row.profile.scope === "workspace" && ws
+        retirable && ws
           ? { kind: "retire", profileId: id, workspaceId: ws }
           : { kind: "none" },
       focusId: id,

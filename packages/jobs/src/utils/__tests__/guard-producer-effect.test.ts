@@ -55,7 +55,7 @@ vi.mock("@synap/database", (importOriginal) =>
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: resolveDecisionMock,
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../realtime-broadcast.js", () => ({
   broadcastNotification: vi.fn(),
 }));

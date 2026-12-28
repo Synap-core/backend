@@ -85,13 +85,13 @@ export function SubjectActivity({
             key={e.id}
             className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-2"
           >
-            <span className="min-w-0 text-[12.5px] text-foreground">
+            <span className="min-w-0 type-meta text-foreground">
               {line(e)}
               {viewerId && e.userId === viewerId && (
                 <span className="text-foreground/65"> · by you</span>
               )}
             </span>
-            <span className="shrink-0 text-[12px] text-foreground/65">
+            <span className="shrink-0 type-meta text-foreground/65">
               {formatRelative(e.timestamp)}
             </span>
           </li>

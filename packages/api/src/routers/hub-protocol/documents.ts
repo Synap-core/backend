@@ -26,7 +26,6 @@ import {
   db,
   normalizeDocumentType,
   DocumentRepository,
-  eventRepository,
   createDocumentWithContent,
   createHtmlPage,
   namedDocumentBody,
@@ -37,7 +36,7 @@ import {
   assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { auditLog } from "../../utils/audit-log.js";
-import { emitSideEffects } from "@synap/events";
+import { createDocumentOwingFact } from "../../services/entity-body/create-document-fact.js";
 import {
   checkPermissionOrPropose,
   type PermissionCheckOpts,
@@ -61,7 +60,12 @@ import {
 } from "../../services/document-patch/apply-document-patch.js";
 import { DocumentPatchOpsSchema } from "../../services/document-patch/patch-ops.js";
 import { materializeAskDefinitions } from "../../services/document-patch/materialize-asks.js";
+import { stampDocumentAskAnchors } from "../../services/focus-sessions/slot-anchor.js";
 import { askNudgeFor } from "../../services/document-patch/ask-nudge.js";
+import {
+  documentHomeFor,
+  onceApproved,
+} from "../../services/document-home/document-home.js";
 import {
   podDocumentScopeFloor,
   resolveDocumentScopeFields,
@@ -141,7 +145,13 @@ export const documentsRouter = router({
     .input(
       z.object({
         userId: z.string(),
+        /**
+         * The space the caller NAMED; null = kept without one on purpose.
+         * Absent = where an AI's document goes by itself (`document-home.ts`).
+         */
         workspaceId: z.string().uuid().nullable().optional(),
+        /** The caller's focus: used only when neither it nor the session says. */
+        focusWorkspaceId: z.string().uuid().optional(),
         title: z.string().min(1),
         content: z.string().default(""),
         type: z
@@ -275,6 +285,14 @@ export const documentsRouter = router({
       const userId = ctx.userId!;
       const actingAgent = await actingAgentUserId(ctx, input.agentUserId);
       const agentUserId = actingAgent ?? userId;
+      const home = await documentHomeFor({
+        userId,
+        agentUserId: actingAgent,
+        named: input.workspaceId,
+        sessionId: ctx.sessionId,
+        focus: input.focusWorkspaceId,
+      });
+      input.workspaceId = home.workspaceId;
       // The page placed as a cell (`placeAs`), once the page exists: under an
       // id reserved HERE (a caller's `cellId` is ignored), or the cell that
       // already places this page. `placeHtmlPage` refuses any page but the
@@ -453,6 +471,15 @@ export const documentsRouter = router({
           input.content = materialized.texts[0]!;
           gateOpts.data.content = input.content;
         }
+        if (materialized.filed) {
+          // `documentId` is chosen above, before the row exists, so the card
+          // can link back to the passage from the start.
+          await stampDocumentAskAnchors({
+            documentId,
+            markdown: input.content!,
+            ...materialized.filed,
+          });
+        }
       }
       const perm = await checkPermissionOrPropose(gateOpts);
 
@@ -484,7 +511,16 @@ export const documentsRouter = router({
         normalizeDocumentType(input.type, "markdown") === "markdown"
           ? askNudgeFor([input.content ?? ""])
           : null;
+      const waitsForSpace =
+        "proposalId" in perm && home.fromSession
+          ? " It waits for a yes: that space's rules decide what an AI may write there. With `workspaceId: null` it is kept for the person alone, under the pod's own rules."
+          : "";
       const receiptWarnings = {
+        ...(home.said
+          ? {
+              storedIn: `${"proposalId" in perm ? onceApproved(home.said) : home.said}${waitsForSpace}`,
+            }
+          : {}),
         ...(warnings.length > 0 ? { warnings } : {}),
         ...(nudge ? { nudge } : {}),
       };
@@ -525,44 +561,44 @@ export const documentsRouter = router({
       // pointing at the external URL (storageKey NULL, metadata.external) and
       // skip the MinIO upload + version snapshot entirely. Link via
       // entities.documentId like any document (caller's responsibility).
-      const docRepo = new DocumentRepository(db, eventRepository);
       if (input.url) {
+        const externalUrl = input.url;
         // External reference: storageKey NULL, no bytes, no version snapshot.
         // Routed through the ONE document door (DocumentRepository.create) instead
         // of a raw insert. NOTE: create() emits `document.create.completed` itself
         // (source "api"), so the manual auditLog(completed, source:"intelligence")
         // is dropped to avoid a double completed event; agent authorship is now
-        // carried on the row's provenance columns. Typesense emitSideEffects kept.
-        const created = await docRepo.create(
-          {
-            id: documentId,
-            title: input.title,
-            type: normalizeDocumentType(
-              input.type,
-              "markdown"
-            ) as CreateDocumentInput["type"],
-            storageUrl: input.url,
-            storageKey: null,
-            size: 0,
-            mimeType: null,
-            metadata: { external: true, idempotencyKey },
-            ...scoped,
-            userId,
-            workspaceId: input.workspaceId ?? null,
-            createdByKind: "ai_agent",
-            createdByUserId: userId,
-            agentUserId: actingAgent,
-            correlationId,
-          },
-          userId
+        // carried on the row's provenance columns. The fact (search indexing,
+        // webhooks) is owed in the create's transaction.
+        const created = await createDocumentOwingFact(
+          db,
+          { userId, agentUserId: actingAgent },
+          (tx, events) =>
+            new DocumentRepository(tx, events).create(
+              {
+                id: documentId,
+                title: input.title,
+                type: normalizeDocumentType(
+                  input.type,
+                  "markdown"
+                ) as CreateDocumentInput["type"],
+                storageUrl: externalUrl,
+                storageKey: null,
+                size: 0,
+                mimeType: null,
+                metadata: { external: true, idempotencyKey },
+                ...scoped,
+                userId,
+                workspaceId: input.workspaceId ?? null,
+                createdByKind: "ai_agent",
+                createdByUserId: userId,
+                agentUserId: actingAgent,
+                correlationId,
+              },
+              userId
+            ),
+          (doc) => doc.id
         );
-
-        emitSideEffects({
-          subjectType: "document",
-          action: "create",
-          subjectId: created.id,
-          userId: agentUserId,
-        });
 
         // OUTPUT LEDGER — see `record-session-artifact.ts`. Until this, a
         // document created inside a session was attributed to nothing:
@@ -598,7 +634,7 @@ export const documentsRouter = router({
       // Auto-approved (matches workspace autoApproveFor whitelist): the ONE
       // create door writes the body (fresh key), the row and the v1 checkpoint
       // (authored `ai` — provenance), and emits `document.create.completed`, so
-      // no manual auditLog(completed). Typesense emitSideEffects kept.
+      // no manual auditLog(completed). The fact is owed in its transaction.
       // An html page: the HTML page door (`createHtmlPage`: checked again,
       // stored as `html` / `text/html`, its reads on `metadata.reads`).
       const createInput = {
@@ -615,26 +651,25 @@ export const documentsRouter = router({
           correlationId,
         },
       };
-      const created = page
-        ? await createHtmlPage(db, eventRepository, {
-            ...createInput,
-            metadata: { idempotencyKey },
-            reads: declaredReads,
-          })
-        : await createDocumentWithContent(db, eventRepository, {
-            ...createInput,
-            type: normalizeDocumentType(input.type, "markdown"),
-            mimeType: "text/markdown",
-            metadata: { idempotencyKey },
-          });
+      const created = await createDocumentOwingFact(
+        db,
+        { userId, agentUserId: actingAgent },
+        (tx, events) =>
+          page
+            ? createHtmlPage(tx, events, {
+                ...createInput,
+                metadata: { idempotencyKey },
+                reads: declaredReads,
+              })
+            : createDocumentWithContent(tx, events, {
+                ...createInput,
+                type: normalizeDocumentType(input.type, "markdown"),
+                mimeType: "text/markdown",
+                metadata: { idempotencyKey },
+              }),
+        (doc) => doc.id
+      );
       const placedCell = await placeCell(created.id);
-
-      emitSideEffects({
-        subjectType: "document",
-        action: "create",
-        subjectId: created.id,
-        userId: agentUserId,
-      });
 
       // OUTPUT LEDGER — same reason as the external-reference path above.
       await recordSessionArtifact({

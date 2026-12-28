@@ -50,6 +50,7 @@ import {
 } from "../../utils/materialize-composite.js";
 import {
   computeEntityUpdateDiff,
+  diffTargetKey,
   entityBodyChange,
   entityBodyFields,
   type EntityDiffField,
@@ -987,8 +988,9 @@ export function mergeMaterializedRecords(
     ...(older?.propertyDiffs ?? []),
     ...(newer.propertyDiffs ?? []),
   ]) {
-    const prior = diffs.get(diff.entityId);
-    diffs.set(diff.entityId, prior ? mergeDiff(prior, diff) : diff);
+    const target = diffTargetKey(diff);
+    const prior = diffs.get(target);
+    diffs.set(target, prior ? mergeDiff(prior, diff) : diff);
   }
   merged.propertyDiffs = [...diffs.values()];
   if (older?.rowPatches || newer.rowPatches) {
@@ -1616,10 +1618,10 @@ export function subtractFromRecord(
     );
   }
   const undoneDiffs = new Map(
-    (undone.propertyDiffs ?? []).map((d) => [d.entityId, d])
+    (undone.propertyDiffs ?? []).map((d) => [diffTargetKey(d), d])
   );
   remaining.propertyDiffs = (record.propertyDiffs ?? []).flatMap((diff) => {
-    const gone = undoneDiffs.get(diff.entityId);
+    const gone = undoneDiffs.get(diffTargetKey(diff));
     if (!gone) return [diff];
     const keys = Object.keys(diff.after).filter((k) => !(k in gone.after));
     const goneAbsentAfter = new Set(gone.absentAfter ?? []);
@@ -1647,6 +1649,7 @@ export function subtractFromRecord(
     return [
       {
         entityId: diff.entityId,
+        ...(diff.facetId ? { facetId: diff.facetId } : {}),
         before: Object.fromEntries(
           beforeKeys
             .filter((k) => k in diff.before)
@@ -1702,6 +1705,14 @@ export async function stampMaterialized(args: {
   baseData?: Record<string, unknown> | null;
   dataPatch?: Record<string, unknown>;
   transition?: StampTransition;
+  /**
+   * What commits with the record's UPDATE or not at all: a fact this record is
+   * the write of. The two then share one transaction of the pod db, so a caller
+   * naming its own `database` runs its own.
+   */
+  alsoInTransaction?: (
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0]
+  ) => Promise<void>;
 }): Promise<CompleteMaterializedRecord> {
   const database = args.database ?? db;
   const currentData = (args.baseData ??
@@ -1721,17 +1732,28 @@ export async function stampMaterialized(args: {
     ...(args.dataPatch ?? {}),
     materialized: merged,
   };
-  if (args.transition) {
-    await transitionProposal(database, {
-      to: args.transition.to,
-      set: { ...(args.transition.set ?? {}), data: nextData },
-      where: eq(proposals.id, args.proposalId),
+  const write = async (on: StampDatabase) => {
+    if (args.transition) {
+      await transitionProposal(on, {
+        to: args.transition.to,
+        set: { ...(args.transition.set ?? {}), data: nextData },
+        where: eq(proposals.id, args.proposalId),
+      });
+    } else {
+      await on
+        .update(proposals)
+        .set({ data: nextData })
+        .where(eq(proposals.id, args.proposalId));
+    }
+  };
+  const alsoInTransaction = args.alsoInTransaction;
+  if (alsoInTransaction) {
+    await db.transaction(async (tx) => {
+      await write(tx);
+      await alsoInTransaction(tx);
     });
   } else {
-    await database
-      .update(proposals)
-      .set({ data: nextData })
-      .where(eq(proposals.id, args.proposalId));
+    await write(database);
   }
 
   const sourceDocumentIds = readSourceDocumentIds(nextData.sourceDocumentIds);
@@ -1811,6 +1833,35 @@ export async function stampEntityUpdate(args: {
   return stampMaterialized({
     proposalId: args.proposalId,
     record: { propertyDiffs: diff ? [diff] : [] },
+    ...(args.database ? { database: args.database } : {}),
+    ...(args.baseData !== undefined ? { baseData: args.baseData } : {}),
+    ...(args.transition ? { transition: args.transition } : {}),
+  });
+}
+
+/**
+ * Stamp what a change to a ROLE's fields changed: the role twin of
+ * {@link stampEntityUpdate}, the same record with the role's row named.
+ */
+export async function stampFacetUpdate(args: {
+  proposalId: string;
+  entityId: string;
+  facetId: string;
+  before: unknown;
+  after: unknown;
+  database?: StampDatabase;
+  baseData?: Record<string, unknown> | null;
+  transition?: StampTransition;
+}): Promise<CompleteMaterializedRecord> {
+  const columns = { title: null, preview: null };
+  const diff = computeEntityUpdateDiff(
+    args.entityId,
+    { ...columns, properties: args.before },
+    { ...columns, properties: args.after }
+  );
+  return stampMaterialized({
+    proposalId: args.proposalId,
+    record: { propertyDiffs: diff ? [{ ...diff, facetId: args.facetId }] : [] },
     ...(args.database ? { database: args.database } : {}),
     ...(args.baseData !== undefined ? { baseData: args.baseData } : {}),
     ...(args.transition ? { transition: args.transition } : {}),

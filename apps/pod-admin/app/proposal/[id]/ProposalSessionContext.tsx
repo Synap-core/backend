@@ -98,7 +98,7 @@ export function AfterDecision({
   return (
     <p
       data-review-next="none"
-      className="inline-flex items-center gap-1.5 text-[12.5px] text-foreground/70"
+      className="inline-flex items-center gap-1.5 type-meta text-foreground/70"
     >
       <Check aria-hidden className="h-3.5 w-3.5 text-success" />
       Nothing else is waiting on you.
@@ -117,9 +117,7 @@ function QueueRow({ label, children }: { label: string; children: ReactNode }) {
       data-review-queue=""
       className="mt-1 flex min-w-0 flex-col gap-1.5 border-t border-foreground/[0.06] pt-3"
     >
-      <span className="text-[12.5px] font-medium text-foreground/70">
-        {label}
-      </span>
+      <span className="type-meta font-medium text-foreground/70">{label}</span>
       {children}
     </div>
   );

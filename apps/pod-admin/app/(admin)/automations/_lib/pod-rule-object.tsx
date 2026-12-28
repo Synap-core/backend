@@ -75,7 +75,7 @@ export function PodRuleObject({ id }: { id: string }) {
         )}
         <Link
           href={navHref("automations")}
-          className="mt-4 inline-block text-[13px] underline underline-offset-2"
+          className="mt-4 inline-block type-caption underline underline-offset-2"
         >
           {t("obj.back")}
         </Link>
@@ -108,7 +108,7 @@ export function PodRuleObject({ id }: { id: string }) {
     <PageShell>
       <Link
         href={navHref("automations")}
-        className="mb-3 inline-block text-[12.5px] text-foreground/65 hover:text-foreground"
+        className="mb-3 inline-block type-meta text-foreground/65 hover:text-foreground"
       >
         {t("obj.crumb")}
       </Link>
@@ -140,7 +140,7 @@ export function PodRuleObject({ id }: { id: string }) {
 
       <div className="flex flex-col gap-6">
         <SectionCard variant="flat" title={t("obj.what")}>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 type-caption">
             <dt className="text-foreground/65">{t("obj.when")}</dt>
             <dd className="text-foreground">{rule.when}</dd>
             <dt className="text-foreground/65">{t("obj.then")}</dt>
@@ -166,7 +166,7 @@ export function PodRuleObject({ id }: { id: string }) {
                     className="flex flex-wrap items-baseline gap-x-3 gap-y-1"
                   >
                     <StatusPill kind={line.tone} label={line.label} />
-                    <span className="min-w-0 flex-1 text-[13px] text-foreground/80 [overflow-wrap:anywhere]">
+                    <span className="min-w-0 flex-1 type-caption text-foreground/80 [overflow-wrap:anywhere]">
                       {line.detail}
                       {o.outcome === "proposed" && o.proposalId && (
                         <>
@@ -183,7 +183,7 @@ export function PodRuleObject({ id }: { id: string }) {
                         </>
                       )}
                     </span>
-                    <span className="text-[12px] text-foreground/65">
+                    <span className="type-meta text-foreground/65">
                       {line.when}
                     </span>
                   </li>
@@ -194,7 +194,7 @@ export function PodRuleObject({ id }: { id: string }) {
         )}
 
         <SectionCard variant="flat" title={t("obj.about")}>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 type-caption">
             <dt className="text-foreground/65">{t("obj.owner")}</dt>
             <dd className="text-foreground">
               {rule.owner?.name ??
@@ -237,7 +237,7 @@ export function PodRuleObject({ id }: { id: string }) {
         confirmColor="warning"
         isPending={setRule.isPending}
       >
-        {error && <p className="text-[12.5px] text-status-down">{error}</p>}
+        {error && <p className="type-meta text-status-down">{error}</p>}
       </ConfirmModal>
     </PageShell>
   );

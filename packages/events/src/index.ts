@@ -3,7 +3,7 @@
  *
  * Two sets of event type constants live here:
  *
- * 1. OperationalEventTypes — the strings that emitSideEffects() produces and
+ * 1. OperationalEventTypes — the strings an owed fact's delivery fans out and
  *    that automation triggers match against. THIS is the single source of truth
  *    for event-driven automation in Synap.
  *
@@ -76,10 +76,9 @@ export {
 } from "./process-role.js";
 
 export {
-  emitSideEffects,
-  fanOutSideEffects,
   factJobId,
   enqueueDocumentPassages,
+  enqueuePagePreview,
   enqueueSearchIndex,
   type SideEffectPayload,
 } from "./side-effects.js";
@@ -99,12 +98,11 @@ export {
 // The delivery of a stored inbound webhook (0372, pipeline-health W1).
 export {
   inboundDeliverySideEffect,
-  n8nInboxItemSideEffect,
-  N8N_INBOX_SOURCE,
   CODE_HOST_EVENTS_SOURCE,
   registerInboundSourceHandler,
   registerInboundSubscriptionAct,
   inboundSourceHandlerMissing,
+  inboundFailureText,
   type InboundSourceHandler,
   type InboundSubscriptionAct,
   dispatchInboundDelivery,
@@ -118,18 +116,24 @@ export {
 export {
   oweEvent,
   oweEvents,
-  oweAndDispatch,
   dispatchOwed,
   dispatchDueOwedEvents,
   dispatchFreshOwedEvents,
   MESSAGE_FACT_DOOR,
   WAIT_FACT_DOOR,
   PROPOSAL_FACT_DOOR,
+  NEXT_ITEM_FACT_DOOR,
   AUTOMATION_MATCHER_REACTOR_ID,
   type OwedFact,
   type OwedEvent,
   type OweExecutor,
 } from "./owed-events.js";
+// The door of a record nobody reacts to: its `events` row is the write.
+export {
+  recordLogOnly,
+  type LogOnlyEventType,
+  type LogOnlyRecord,
+} from "./log-only.js";
 export {
   startOutboxOwedListener,
   OUTBOX_OWED_CHANNEL,
@@ -137,8 +141,14 @@ export {
   type OutboxOwedListenerOptions,
 } from "./outbox-owed-listener.js";
 
-// Reactor registry — a new reaction = registerReactor(...), never an edit to
-// emitSideEffects. getReactors() is exposed for tests/introspection.
+export {
+  listenWithHeartbeat,
+  postgresSource as postgresNotifySource,
+  type NotifySource,
+} from "./notify-listener.js";
+
+// Reactor registry, for plumbing only: a product reaction is a built-in rule
+// (@synap/jobs utils/reactions). getReactors() is exposed for tests.
 export {
   registerReactor,
   getReactors,

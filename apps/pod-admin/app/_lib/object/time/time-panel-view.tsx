@@ -113,7 +113,7 @@ export function TimePanelView({
       <div
         data-time-panel="failed"
         role="alert"
-        className="flex flex-col items-start gap-2 text-[13px]"
+        className="flex flex-col items-start gap-2 type-caption"
       >
         <h3 className="font-medium text-foreground">{t("failed.title")}</h3>
         <p className="text-foreground/70">{t("failed.body")}</p>
@@ -149,7 +149,7 @@ export function TimePanelView({
         data-time-day={day.key}
         aria-label={dayLabel(day.day, t)}
       >
-        <h3 className="pb-1 pt-2 text-[12px] text-foreground/60">
+        <h3 className="pb-1 pt-2 type-meta text-foreground/60">
           {dayLabel(day.day, t)}
         </h3>
         <ol className="flex flex-col">
@@ -176,7 +176,7 @@ export function TimePanelView({
         <div
           data-time-part="offline"
           role="status"
-          className="flex items-center gap-2 rounded-md bg-foreground/[0.05] px-3 py-1.5 text-[12px] text-foreground/70"
+          className="flex items-center gap-2 rounded-md bg-foreground/[0.05] px-3 py-1.5 type-meta text-foreground/70"
         >
           <WifiOff aria-hidden className="h-3.5 w-3.5" />
           {t("offline")}
@@ -190,7 +190,7 @@ export function TimePanelView({
       {model.waitingCount > 0 ? (
         <div
           data-time-part="waiting-count"
-          className="inline-flex w-fit items-center gap-1.5 rounded-full border border-dashed border-primary/70 px-2.5 py-0.5 text-[12.5px] rq-ink"
+          className="inline-flex w-fit items-center gap-1.5 rounded-full border border-dashed border-primary/70 px-2.5 py-0.5 type-meta rq-ink"
         >
           <PenLine aria-hidden className="h-3.5 w-3.5" />
           {t("head.waiting", { n: model.waitingCount })}
@@ -198,10 +198,7 @@ export function TimePanelView({
       ) : (
         model.settled &&
         model.rows.length > 0 && (
-          <p
-            data-time-part="clear"
-            className="text-[12.5px] text-foreground/70"
-          >
+          <p data-time-part="clear" className="type-meta text-foreground/70">
             {t("head.clear")}
           </p>
         )
@@ -238,14 +235,14 @@ export function TimePanelView({
             versions && filter === "all" ? (
               <p
                 data-time-part="empty-feed"
-                className="text-[13px] text-foreground/70"
+                className="type-caption text-foreground/70"
               >
                 {t("empty.feed")}
               </p>
             ) : (
               <div
                 data-time-part="empty"
-                className="flex flex-col gap-1 text-[13px]"
+                className="flex flex-col gap-1 type-caption"
               >
                 <h3 className="font-medium text-foreground">
                   {t("empty.title")}
@@ -256,7 +253,7 @@ export function TimePanelView({
           ) : total === 0 && model.settled ? (
             <p
               data-time-part="empty-filter"
-              className="text-[13px] text-foreground/70"
+              className="type-caption text-foreground/70"
             >
               {t(
                 `empty.${filter === "all" ? "changes" : filter}` as keyof typeof en
@@ -272,7 +269,7 @@ export function TimePanelView({
                   aria-expanded={all}
                   data-time-part="show-all"
                   onClick={() => setAll((a) => !a)}
-                  className="self-start rounded-sm py-2 text-[12.5px] text-primary underline decoration-primary/40 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="self-start rounded-sm py-2 type-meta text-primary underline decoration-primary/40 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   {all ? t("show.fewer") : t("show.all", { n: total })}
                 </button>
@@ -324,14 +321,14 @@ function TimeEntry({ row, t }: { row: TimeRow; t: T }) {
     case "waiting":
       return (
         <div data-time-row="waiting" className="flex flex-col gap-1.5">
-          <div className="flex items-start gap-1.5 text-[13px] text-foreground">
+          <div className="flex items-start gap-1.5 type-caption text-foreground">
             <PenLine
               aria-hidden
               className="mt-0.5 h-3.5 w-3.5 shrink-0 rq-ink"
             />
             <span>{t("waiting.line", { who: actorName(row.actor, t) })}</span>
           </div>
-          <div className="text-[12.5px] text-foreground/70">{row.heading}</div>
+          <div className="type-meta text-foreground/70">{row.heading}</div>
           <div>
             <Button
               as="a"
@@ -355,18 +352,18 @@ function TimeEntry({ row, t }: { row: TimeRow; t: T }) {
     case "comment":
       return (
         <div data-time-row="comment" className="flex flex-col gap-1">
-          <div className="flex items-start gap-1.5 text-[13px] text-foreground/90">
+          <div className="flex items-start gap-1.5 type-caption text-foreground/90">
             <MessageSquare
               aria-hidden
               className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground/60"
             />
             <span>{t("comment.line", { who: actorName(row.actor, t) })}</span>
           </div>
-          <blockquote className="border-l-2 border-foreground/15 pl-2 text-[12.5px] text-foreground/70">
+          <blockquote className="border-l-2 border-foreground/15 pl-2 type-meta text-foreground/70">
             {row.quote}
           </blockquote>
           {row.replies > 0 && (
-            <div className="text-[12px] text-foreground/60">
+            <div className="type-meta text-foreground/60">
               {t("comment.replies", { n: row.replies })}
             </div>
           )}
@@ -389,7 +386,7 @@ function SourceFailed({
       data-time-part="source-failed"
       data-time-source={source}
       role="alert"
-      className="flex flex-wrap items-center gap-2 text-[12.5px] text-status-stale"
+      className="flex flex-wrap items-center gap-2 type-meta text-status-stale"
     >
       <span>{t(`source.${source}` as keyof typeof en)}</span>
       <button

@@ -65,7 +65,7 @@ export function refuseReason(
 export const RADIO_CARD = {
   base: "m-0 w-full max-w-full items-start rounded-lg px-3 py-2.5 ring-1 ring-inset ring-foreground/10 data-[selected=true]:bg-primary/[0.06] data-[selected=true]:ring-primary/50",
   labelWrapper: "ml-2 min-w-0",
-  description: "text-[12.5px] text-foreground/75",
+  description: "type-meta text-foreground/75",
 };
 
 /**
@@ -177,7 +177,7 @@ export function RefuseSheet({
         onCancel();
       }}
     >
-      <legend id={legendId} className="mb-1 text-[13.5px] font-medium">
+      <legend id={legendId} className="mb-1 type-caption font-medium">
         {t("refuse.reasons")}
       </legend>
       <RadioGroup
@@ -194,7 +194,7 @@ export function RefuseSheet({
             description={t(`${key}.hint`)}
             classNames={RADIO_CARD}
           >
-            <span className="text-[13.5px] text-foreground">{t(key)}</span>
+            <span className="type-caption text-foreground">{t(key)}</span>
           </Radio>
         ))}
       </RadioGroup>
@@ -205,10 +205,7 @@ export function RefuseSheet({
         onValueChange={setWords}
         isDisabled={busy}
       />
-      <p
-        data-refuse-consequence=""
-        className="text-[12.5px] text-foreground/80"
-      >
+      <p data-refuse-consequence="" className="type-meta text-foreground/80">
         {consequence ?? t("refuse.reassure", { verb: refuseVerb(kind) })}
       </p>
       <div className="flex flex-wrap items-center gap-2">

@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * TRIPWIRE: no regex trims a run at the END of a string with a bare `X+$`.
+ * TRIPWIRE: no regex trims a run at the END of a string with a bare `X+$`
+ * or `X*$` (X: one character, an escape such as `\s`, or a class).
  *
  * `s.replace(/\/+$/, "")` looks simple and is quadratic: on a long run of X
  * followed by one other character, the engine starts a match at every X of
@@ -13,36 +14,48 @@ import { join } from "node:path";
  * link). The same shape was in about a hundred places.
  *
  * The linear form starts a match only at the FIRST X of the run:
- * `(?<!\/)\/+$`. Same result, one walk per run. In an alternation
+ * `(?<!\/)\/+$` (`(?<!\n)\n*$` for a star). Same result, one walk per run. In an alternation
  * (`^X+|Y+$`, flag g) use two replaces instead: the lookbehind would see a
  * character the first branch already took.
  *
  * DERIVED: every source file `git ls-files` lists, so a new file joins by
- * existing. Tests are skipped (they hold fixed inputs).
+ * existing. Tests are skipped (they hold fixed inputs), and so are the
+ * security scanner's rule fixtures (scripts/security/rules/): their
+ * `ruleid: slow-trim-regex` lines must keep the slow shape, or the scanner's
+ * own fixture check fails and scan.mjs refuses to run (review of 4c2aa0ee,
+ * 25 Dec 2026).
+ * ALLOWED without a fix: a dash trimmer (`/^-+|-+$/g`, `/-+$/`) whose
+ * previous line already collapsed dash runs (`.replace(/[^a-z0-9]+/g, "-")`)
+ * or cut the string (`.slice(0, N)`): no run of dashes is long by then.
  * DOES NOT SEE: a pattern built with `new RegExp(string)`; a run behind a
  * fixed prefix (`^a\/+$`, `\.[^.]+$`), which is linear and allowed.
  */
 export const SLOW_TRAILING_RUN =
-  /(?:(?<!\\)\/|\|)(\\[/.sn]|\[(?:\\.|[^\]\\])+\])\+\$/;
+  /(?:(?<!\\)\/|(?<!\\)\|)(\\.|\[(?:\\.|[^\]\\])+\]|[^\\/|()[\]*+?^$.{}\s])[+*]\$(?!\{)/;
+/** A dash trimmer: its run is a literal `-`. */
+export const DASH_TRIM = /(?:(?<!\\)\/|(?<!\\)\|)-[+*]\$/;
+/** A line that ends a collapse of runs into one dash, or a cut to N characters. */
+export const DASHES_ALREADY_SHORT = /"-"\)\s*$|\.slice\(0,[^)]*\)\s*$/;
+/** The slow shape on `line`, unless it is a dash trimmer after a collapse (`prev`). */
+export function holdsSlowRun(line: string, prev: string): boolean {
+  if (!SLOW_TRAILING_RUN.test(line)) return false;
+  return !(DASH_TRIM.test(line) && DASHES_ALREADY_SHORT.test(prev));
+}
 const SOURCE = /\.(ts|tsx|mts|cts|js|mjs|cjs)$/;
 const SKIP =
-  /(\.test\.tsx?|\.spec\.tsx?|\/generated\.d\.ts|trailing-run-regex\.tripwire\.test\.ts)$/;
+  /(\.test\.tsx?|\.spec\.tsx?|\/generated\.d\.ts|trailing-run-regex\.tripwire\.test\.ts)$|^scripts\/security\/rules\//;
 
 /**
- * Not yet fixed, owned by the follow-up of backend#2657: these files read
- * trusted input only (CI tooling, the pod agent's own config) and still hold
- * the slow shape. Changing them puts a PR's merge-queue run
- * in full mode (scripts/ci/affected.mjs ROOT_FULL), whose 4 shards overrun
- * the 45-minute limit, so they move in their own PR. SELF-CLEANING: an entry whose file no longer holds the shape
+ * Files allowed to keep the slow shape for now, each with the PR that owns
+ * the fix. Empty since the follow-up of backend#2657 fixed the CI tooling and
+ * the pod agent. SELF-CLEANING: an entry whose file no longer holds the shape
  * fails below ("remove it").
  */
 const PENDING: Record<string, string> = {
-  "scripts/ci/import-graph.mjs": "follow-up of backend#2657 (CI tooling)",
-  // The pod agent trims its own configured URLs. Its node:test files run
-  // under vitest when selected beside a change (the selector fix rides the
-  // same follow-up), so these move with it.
-  "deploy/pod-agent/pull.js": "follow-up of backend#2657 (pod agent config)",
-  "deploy/pod-agent/trust.js": "follow-up of backend#2657 (pod agent config)",
+  // The sandbox stdlib is mirrored in the intelligence service's copy
+  // (skill-runtime-globals.test.ts); the fix moves with both.
+  "packages/api/src/services/skills/skill-stdlib.ts":
+    "mirrors the intelligence-service stdlib (`=+$`, `[^/]*$`)",
 };
 
 const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], {
@@ -61,6 +74,32 @@ describe("tripwire: trailing runs are trimmed in linear time", () => {
     );
     expect(SLOW_TRAILING_RUN.test("/^\\/d\\/[^/]+$/")).toBe(false);
     expect(SLOW_TRAILING_RUN.test("/\\.[^.]+$/")).toBe(false);
+    // The star and single-character shapes.
+    expect(SLOW_TRAILING_RUN.test('s.replace(/\\n*$/, "\\n")')).toBe(true);
+    expect(SLOW_TRAILING_RUN.test('s.replace(/\\s*$/, "")')).toBe(true);
+    expect(SLOW_TRAILING_RUN.test('s.replace(/-+$/, "")')).toBe(true);
+    expect(SLOW_TRAILING_RUN.test('s.replace(/=+$/, "")')).toBe(true);
+    expect(SLOW_TRAILING_RUN.test('s.replace(/0+$/, "")')).toBe(true);
+    expect(SLOW_TRAILING_RUN.test('s.replace(/[^/]*$/, "")')).toBe(true);
+    expect(SLOW_TRAILING_RUN.test('s.replace(/^-+|-+$/g, "")')).toBe(true);
+    expect(SLOW_TRAILING_RUN.test('s.replace(/(?<!\\n)\\n*$/, "\\n")')).toBe(
+      false
+    );
+    expect(SLOW_TRAILING_RUN.test('s.replace(/(?<!=)=+$/, "")')).toBe(false);
+    expect(SLOW_TRAILING_RUN.test("/^\\s*\\|.*\\|\\s*$/")).toBe(false); // escaped bar
+    expect(SLOW_TRAILING_RUN.test("/^a-+$/")).toBe(false); // behind a fixed prefix
+    expect(SLOW_TRAILING_RUN.test("`//\\s*${marker}(.*)$`")).toBe(false); // `${`
+  });
+
+  it("a dash trimmer passes only after a collapse or a cut", () => {
+    const trim = '.replace(/^-+|-+$/g, "")';
+    const collapse = '.replace(/[^a-z0-9]+/g, "-")';
+    expect(holdsSlowRun(trim, collapse)).toBe(false);
+    expect(holdsSlowRun('.replace(/-+$/g, "")', ".slice(0, 60)")).toBe(false);
+    expect(holdsSlowRun(trim, ".toLowerCase()")).toBe(true);
+    expect(holdsSlowRun(trim, "")).toBe(true);
+    // The collapse excuses a dash trimmer only, never another character.
+    expect(holdsSlowRun('.replace(/=+$/, "")', collapse)).toBe(true);
   });
 
   it("the linear form gives the same result and stays fast on a long run", () => {
@@ -69,13 +108,31 @@ describe("tripwire: trailing runs are trimmed in linear time", () => {
     for (const s of ["", "/", "///", "a", "a/", "a///", "/a/", "//a//b///"]) {
       expect(s.replace(fast, "")).toBe(s.replace(slow, ""));
     }
+    const slowStar = /\n*$/;
+    const fastStar = /(?<!\n)\n*$/;
+    for (const s of [
+      "",
+      "\n",
+      "\n\n",
+      "a",
+      "a\n",
+      "a\n\n\n",
+      "\na\n",
+      "a\n\nb",
+    ]) {
+      expect(s.replace(fastStar, "\n")).toBe(s.replace(slowStar, "\n"));
+    }
+    const lines = `a${"\n".repeat(100_000)}b`;
+    const t1 = performance.now();
+    expect(lines.replace(fastStar, "\n")).toBe(`${lines}\n`);
+    expect(performance.now() - t1).toBeLessThan(250);
     const attack = `https://x/${"/".repeat(100_000)}a`;
     const t0 = performance.now();
     expect(attack.replace(fast, "")).toBe(attack);
     expect(performance.now() - t0).toBeLessThan(250);
   });
 
-  it("no tracked source file trims a trailing run with a bare X+$", () => {
+  it("no tracked source file trims a trailing run with a bare X+$ or X*$", () => {
     const files = execFileSync("git", ["ls-files", "-z"], {
       cwd: ROOT,
       encoding: "utf8",
@@ -92,8 +149,9 @@ describe("tripwire: trailing runs are trimmed in linear time", () => {
       } catch {
         continue; // listed but not on disk (sparse checkout)
       }
-      text.split("\n").forEach((line, i) => {
-        if (!SLOW_TRAILING_RUN.test(line)) return;
+      const rows = text.split("\n");
+      rows.forEach((line, i) => {
+        if (!holdsSlowRun(line, rows[i - 1] ?? "")) return;
         if (f in PENDING) pendingSeen.add(f);
         else hits.push(`${f}:${i + 1}: ${line.trim()}`);
       });

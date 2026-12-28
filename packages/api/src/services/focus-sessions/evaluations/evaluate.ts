@@ -2,7 +2,8 @@
  * evaluateSession — run a session's PENDING criteria through the evaluation
  * ladder, in order of trust:
  *
- *   evidence   — deterministic: the agent posted `{ [evidenceKey]: { passed } }`.
+ *   evidence   — deterministic: the agent posted `{ [evidenceKey]: { passed } }`,
+ *                or under the check's own key (`evidence-name.ts`).
  *                No evidence posted ⇒ nothing is recorded (not a fail).
  *   capability — the criterion's capability verb, via `executeCapability` with
  *                `suppressProposal` (a check never files a proposal). The run's
@@ -81,6 +82,11 @@ import {
   type SessionEvaluationRow,
   type SessionEvaluationSummary,
 } from "./record.js";
+import {
+  evidenceFor,
+  evidenceNameOf,
+  noEvidenceReason,
+} from "./evidence-name.js";
 import {
   buildJudgeMaterial,
   isClippedMaterial,
@@ -351,7 +357,11 @@ export async function evaluateSession(
   // whose work does not exist yet spends one of its attempts for nothing.
   const notReached =
     params.stageKey === undefined && params.criterionKeys === undefined
-      ? await criteriaNotReached(session, pending, params.evidence)
+      ? await criteriaNotReached(
+          session,
+          // The caller named its proof: graded, whatever the stage.
+          pending.filter((c) => !evidenceFor(c, params.evidence, criteria))
+        )
       : new Map<string, string>();
   for (const [key, reason] of notReached) {
     results.push({ key, status: "skipped", reason });
@@ -411,19 +421,17 @@ export async function evaluateSession(
   for (const c of pending) {
     if (notReached.has(c.key)) continue;
     if (c.check.kind === "evidence") {
-      const posted = c.check.evidenceKey
-        ? params.evidence?.[c.check.evidenceKey]
-        : undefined;
+      const posted = evidenceFor(c, params.evidence, criteria);
       if (!posted || typeof posted.passed !== "boolean") {
         results.push({
           key: c.key,
           status: "skipped",
-          reason: "No evidence posted yet.",
+          reason: noEvidenceReason(c, params.evidence, criteria),
         });
         continue;
       }
       await record(c, posted.passed ? "pass" : "fail", {
-        evidence: { [c.check.evidenceKey!]: posted },
+        evidence: { [evidenceNameOf(c)!]: posted },
         ...(posted.detail ? { rationale: posted.detail } : {}),
       });
     } else if (isSessionFactCheck(c.check)) {
@@ -796,8 +804,8 @@ function judgeCouldNotRun(
  * the reason it is skipped. The stage order is the session's own stages, else
  * its run's (`loadSessionProcess`: the frozen snapshot, then the playbook). A
  * criterion with no stage, or a stage the order does not list, is graded as
- * before; so is an evidence criterion whose evidence this call posts (the
- * caller named it). A session in no stage has reached none; a session at a
+ * before; the caller leaves out an evidence criterion whose proof it posts (it
+ * named it). A session in no stage has reached none; a session at a
  * stage the order does not list (renamed, another snapshot) is at an unknown
  * place, so everything is graded, as before. A closed session enters no
  * more stages: everything is graded.
@@ -810,19 +818,10 @@ export async function criteriaNotReached(
     currentStage: string | null;
     stages: unknown;
   },
-  pending: readonly SessionCriterion[],
-  evidence: PostedEvidence | undefined
+  pending: readonly SessionCriterion[]
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  const staged = pending.filter(
-    (c) =>
-      !!c.stageKey &&
-      !(
-        c.check.kind === "evidence" &&
-        c.check.evidenceKey !== undefined &&
-        evidence?.[c.check.evidenceKey] !== undefined
-      )
-  );
+  const staged = pending.filter((c) => !!c.stageKey);
   if (staged.length === 0 || isTerminalSessionStatus(session.status)) {
     return out;
   }
@@ -1045,6 +1044,24 @@ export async function resumeCheckGateIfMet(params: {
     gate.fromStage
   );
   if (failing.length > 0) return false;
+  // The gate PASSED: the stage it judged (`fromStage`) reached its
+  // `onApproved`, then the gated stage's `subjectStatus` is written now — the
+  // advance door held both while the check failed (decision D2). Only while
+  // the run still stands on that stage. BEFORE the release: a fault leaves the
+  // gate held, so the next evaluation or the rule's retry does both; a write
+  // the status door refuses never holds the run.
+  const onGatedStage = session.currentStage === gate.stageKey;
+  if (onGatedStage) {
+    const { writeGatePassStatuses } =
+      await import("../stage-subject-status.js");
+    await writeGatePassStatuses({
+      session,
+      gatedStage: gate.stageKey,
+      fromStage: gate.fromStage,
+      userId: params.userId,
+      rethrowFault: true,
+    });
+  }
   // The check gate's own release: the system's move.
   const { rows: resumed } = await setSessionStatus(db, {
     sessionId: session.id,
@@ -1062,22 +1079,7 @@ export async function resumeCheckGateIfMet(params: {
     const { reviveStaleRuns } = await import("../revive-stale-session.js");
     await reviveStaleRuns(session.id);
   }
-  // The gate PASSED: the stage it judged (`fromStage`) reached its
-  // `onApproved`, then the gated stage's `subjectStatus` is written now — the
-  // advance door held both while the check failed (decision D2). Only while
-  // the run still stands on that stage; a skip/failure never un-resumes.
-  if (
-    typeof gate.stageKey === "string" &&
-    session.currentStage === gate.stageKey
-  ) {
-    const { writeGatePassStatuses } =
-      await import("../stage-subject-status.js");
-    await writeGatePassStatuses({
-      session,
-      gatedStage: gate.stageKey,
-      fromStage: gate.fromStage,
-      userId: params.userId,
-    });
+  if (onGatedStage) {
     // The gate passed: the stage now RUNS (`enterStage`, never throws).
     const { enterStage } = await import("../../playbooks/stage-runner.js");
     await enterStage({

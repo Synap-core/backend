@@ -71,6 +71,15 @@ afterEach(() => {
 });
 
 const connector = () => new UnipileConnector({ apiKey: KEY });
+
+/** As the messaging door does: verify the signature, then read the body. */
+async function receive(
+  c: UnipileConnector,
+  headers: Record<string, string>,
+  body: string
+) {
+  return (await c.verifyWebhook(headers, body)) ? c.parseWebhook(body) : null;
+}
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const at = (path: string) => new RegExp(`${esc(BASE + path)}$`);
 
@@ -398,7 +407,8 @@ describe("webhooks — /v2/webhooks/endpoints/, signed deliveries", () => {
     route("GET", at("/webhooks/endpoints/?offset=0"), () =>
       json({ data: [endpoint(["message.new"])], has_more: false })
     );
-    const event = await connector().parseWebhook(
+    const event = await receive(
+      connector(),
       { "unipile-signature": sign(messageEvent) },
       messageEvent
     );
@@ -424,24 +434,24 @@ describe("webhooks — /v2/webhooks/endpoints/, signed deliveries", () => {
       json({ data: [endpoint(["message.new"])], has_more: false })
     );
     const c = connector();
-    expect(await c.parseWebhook({}, messageEvent)).toBeNull();
+    expect(await c.verifyWebhook({}, messageEvent)).toBe(false);
     expect(
-      await c.parseWebhook(
+      await c.verifyWebhook(
         { "unipile-signature": sign(messageEvent, "whsec_other") },
         messageEvent
       )
-    ).toBeNull();
+    ).toBe(false);
     // A body changed after signing.
     expect(
-      await c.parseWebhook(
+      await c.verifyWebhook(
         { "unipile-signature": sign(messageEvent) },
         messageEvent.replace("Ping", "Pong")
       )
-    ).toBeNull();
+    ).toBe(false);
     // The v1 custom header is not a credential any more.
     expect(
-      await c.parseWebhook({ "unipile-auth": SECRET }, messageEvent)
-    ).toBeNull();
+      await c.verifyWebhook({ "unipile-auth": SECRET }, messageEvent)
+    ).toBe(false);
   });
 
   it("no signing secret = every delivery refused: none registered, or one with an empty secret", async () => {
@@ -452,20 +462,20 @@ describe("webhooks — /v2/webhooks/endpoints/, signed deliveries", () => {
     const c = connector();
     // Nothing registered: no secret can verify anything.
     expect(
-      await c.parseWebhook(
+      await c.verifyWebhook(
         { "unipile-signature": sign(messageEvent, "") },
         messageEvent
       )
-    ).toBeNull();
+    ).toBe(false);
     // An endpoint whose secret is empty: an HMAC under the empty key is one
     // anyone computes, so it is not a signature (pre-launch audit, webhooks F2).
     resetUnipileCachesForTest();
     endpoints = [endpoint(["message.new"], "")];
-    const forged = await c.parseWebhook(
+    const forged = await c.verifyWebhook(
       { "unipile-signature": sign(messageEvent, "") },
       messageEvent
     );
-    expect(forged).toBeNull();
+    expect(forged).toBe(false);
   });
 
   it("a rotated endpoint secret is picked up without a restart", async () => {
@@ -475,20 +485,20 @@ describe("webhooks — /v2/webhooks/endpoints/, signed deliveries", () => {
     );
     const c = connector();
     expect(
-      await c.parseWebhook(
+      await c.verifyWebhook(
         { "unipile-signature": sign(messageEvent) },
         messageEvent
       )
-    ).not.toBeNull();
+    ).toBe(true);
     secret = "whsec_rotated";
     vi.useFakeTimers({ now: Date.now() + 60_000, toFake: ["Date"] });
     try {
       expect(
-        await c.parseWebhook(
+        await c.verifyWebhook(
           { "unipile-signature": sign(messageEvent, "whsec_rotated") },
           messageEvent
         )
-      ).not.toBeNull();
+      ).toBe(true);
     } finally {
       vi.useRealTimers();
     }
@@ -501,7 +511,7 @@ describe("webhooks — /v2/webhooks/endpoints/, signed deliveries", () => {
     const c = connector();
     const deliver = (e: Record<string, unknown>) => {
       const body = JSON.stringify(e);
-      return c.parseWebhook({ "unipile-signature": sign(body) }, body);
+      return receive(c, { "unipile-signature": sign(body) }, body);
     };
     expect(
       await deliver({
@@ -1013,7 +1023,7 @@ describe("webhook payloads the channel reads, and the endpoint's health", () => 
   });
   const deliver = (e: Record<string, unknown>) => {
     const body = JSON.stringify(e);
-    return connector().parseWebhook({ "unipile-signature": sign(body) }, body);
+    return receive(connector(), { "unipile-signature": sign(body) }, body);
   };
   beforeEach(() => {
     route("GET", at("/webhooks/endpoints/?offset=0"), () =>
@@ -1210,7 +1220,7 @@ describe("webhook payloads the channel reads, and the endpoint's health", () => 
       account_id: "acc_li",
       payload: { chat_id: "chat-1", message_id: "m20" },
     });
-    expect(await connector().parseWebhook({}, body)).toBeNull();
+    expect(await connector().verifyWebhook({}, body)).toBe(false);
   });
 
   it("describeWebhook: registered, missing events, missing, disabled, no public URL", async () => {

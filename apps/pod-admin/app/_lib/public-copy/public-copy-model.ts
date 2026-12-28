@@ -28,6 +28,10 @@ export interface PublicCopyBody {
   page?: string;
 }
 
+/** A copy that is a file or a board: it has no text the pod serves. */
+export const PUBLIC_FILE_TYPES = ["pdf", "docx", "whiteboard"] as const;
+export type PublicFileType = (typeof PUBLIC_FILE_TYPES)[number];
+
 export interface PublicCopy {
   title: string | null;
   /** The publication day, `YYYY-MM-DD`. */
@@ -35,6 +39,8 @@ export interface PublicCopy {
   /** The snapshot's plain values, in the pod's order. */
   properties: Array<[string, string | number | boolean]>;
   body: PublicCopyBody | null;
+  /** What the copy is, when that is why it has no body. */
+  file?: PublicFileType;
 }
 
 export type PublicCopyRead =
@@ -90,11 +96,13 @@ export function parsePublicCopy(data: unknown): PublicCopy | null {
       return null;
     }
   }
+  const file = PUBLIC_FILE_TYPES.find((f) => f === d.file);
   return {
     title: typeof d.title === "string" && d.title.trim() ? d.title : null,
     publishedOn: d.publishedOn,
     properties,
     body,
+    ...(file ? { file } : {}),
   };
 }
 

@@ -175,7 +175,7 @@ export function AccessPanel({
           {lead ?? (
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               {chip ? <StatusPill kind={chip.kind} label={chip.label} /> : null}
-              <p className="min-w-0 text-[12.5px] text-foreground/80">
+              <p className="min-w-0 type-meta text-foreground/80">
                 {reading.sentence}
               </p>
             </div>
@@ -184,11 +184,11 @@ export function AccessPanel({
             <AreaRows reading={reading} everyArea={everyArea} />
           )}
           {reading.changeDoor === "app-page" ? (
-            <p className="text-[11.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("access.panel.app.changeOnPage")}
             </p>
           ) : !reading.mayChange && reading.changeDoor === "editor" ? (
-            <p className="text-[11.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("access.panel.whoMay")}
             </p>
           ) : null}
@@ -248,7 +248,7 @@ function AreaRows({
     return (
       <div className="flex flex-col gap-1">
         {view.sharedWhere ? (
-          <p className="text-[11.5px] text-foreground/65">{view.sharedWhere}</p>
+          <p className="type-meta text-foreground/65">{view.sharedWhere}</p>
         ) : null}
         <ul className="flex flex-col divide-y divide-foreground/[0.05]">
           {view.rows.map((row) => (
@@ -265,7 +265,7 @@ function AreaRows({
             data-never=""
           >
             <VerdictMark mode="never" />
-            <span className="text-[12px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               {never.join(" · ")}
             </span>
           </div>
@@ -275,14 +275,14 @@ function AreaRows({
   }
   if (view.rows.length === 0)
     return (
-      <p className="text-[12.5px] text-foreground/75">
+      <p className="type-meta text-foreground/75">
         {t("access.panel.nothing.title")}
       </p>
     );
   return (
     <div className="flex flex-col gap-1">
       {view.sharedWhere ? (
-        <p className="text-[11.5px] text-foreground/65">{view.sharedWhere}</p>
+        <p className="type-meta text-foreground/65">{view.sharedWhere}</p>
       ) : null}
       <ul className="flex flex-col divide-y divide-foreground/[0.05]">
         {view.rows.map((row) => (
@@ -294,9 +294,7 @@ function AreaRows({
         ))}
       </ul>
       {view.cantTouch ? (
-        <p className="pt-1 text-[11.5px] text-foreground/60">
-          {view.cantTouch}
-        </p>
+        <p className="pt-1 type-meta text-foreground/60">{view.cantTouch}</p>
       ) : null}
     </div>
   );
@@ -311,7 +309,7 @@ function CappedDoor({
   title: string;
   href: string | null;
 }) {
-  const cls = "text-[11.5px] text-foreground/65";
+  const cls = "type-meta text-foreground/65";
   return href ? (
     <Link
       href={href}
@@ -351,10 +349,10 @@ function AreaRow({ row, alarm }: { row: PanelRow; alarm: boolean }) {
       data-area={row.area}
       data-level={row.level}
     >
-      <span className="min-w-32 text-[13px] text-foreground">{row.label}</span>
+      <span className="min-w-32 type-caption text-foreground">{row.label}</span>
       {/* The ONE access mark (three bars and the level's word). */}
       <span
-        className="inline-flex items-center gap-1 text-[12.5px]"
+        className="inline-flex items-center gap-1 type-meta"
         title={row.level === "full" ? t("access.level.full.hint") : undefined}
       >
         <AccessLevelMark
@@ -371,7 +369,7 @@ function AreaRow({ row, alarm }: { row: PanelRow; alarm: boolean }) {
         ) : null}
       </span>
       {row.where ? (
-        <span className="text-[11.5px] text-foreground/65">{row.where}</span>
+        <span className="type-meta text-foreground/65">{row.where}</span>
       ) : null}
       {row.clipped ? (
         // The lock beside the bars marks it; the words are the door to what
@@ -382,7 +380,7 @@ function AreaRow({ row, alarm }: { row: PanelRow; alarm: boolean }) {
           href={row.clipped.href}
         />
       ) : row.source ? (
-        <span className="inline-flex items-center gap-1 text-[11.5px] text-foreground/65">
+        <span className="inline-flex items-center gap-1 type-meta text-foreground/65">
           {t("access.panel.from")}
           <SourceDoor label={row.source.label} href={row.source.href} />
         </span>
@@ -398,14 +396,14 @@ function HostedAgents({ reading }: { reading: AccessReadingLike }) {
   const hosted = reading.hosted!;
   return (
     <section className="flex flex-col gap-1 pt-2">
-      <h4 className="text-[12px] font-medium text-foreground">
+      <h4 className="type-meta font-medium text-foreground">
         {t("access.device.ceiling.title")}
       </h4>
-      <p className="text-[11.5px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {t("access.device.ceiling.body", { computer: reading.holder.name })}
       </p>
       {hosted.total === 0 ? (
-        <p className="text-[12px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("access.device.ceiling.none")}
         </p>
       ) : (
@@ -435,7 +433,7 @@ function HostedAgents({ reading }: { reading: AccessReadingLike }) {
       {hosted.total > HOSTED_SHOWN ? (
         <Link
           href={`${computerHref(reading.holder.id)}?tab=agents`}
-          className="self-start rounded-sm text-[12px] text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="self-start rounded-sm type-meta text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           {t("access.panel.showAll", { n: hosted.total })}
         </Link>
@@ -492,7 +490,7 @@ function RewidenOffer({
       role="status"
       className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-content2/60 px-3 py-2"
     >
-      <p className="min-w-0 flex-1 text-[12.5px] text-foreground">
+      <p className="min-w-0 flex-1 type-meta text-foreground">
         {t("access.device.rewiden.offer", { n: offer.agents.length })}
       </p>
       <div className="flex gap-2">

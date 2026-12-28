@@ -195,15 +195,13 @@ export function ObjectConsole<K extends string>({
             >
               <Icon size={16} aria-hidden />
             </span>
-            <h1 className="min-w-0 truncate font-heading text-[22px] font-medium tracking-tight text-foreground">
+            <h1 className="min-w-0 truncate font-heading type-title font-medium tracking-tight text-foreground">
               {title}
             </h1>
             {badge && <StatusPill kind={badge.kind} label={badge.label} />}
           </div>
           {summary && (
-            <p className="max-w-2xl text-[12.5px] text-foreground/65">
-              {summary}
-            </p>
+            <p className="max-w-2xl type-meta text-foreground/65">{summary}</p>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -279,7 +277,7 @@ export function ObjectConsole<K extends string>({
               )}
               <div className="flex min-w-0 items-center gap-2">
                 {canvasCaption && (
-                  <span className="min-w-0 truncate text-[12px] text-foreground/65">
+                  <span className="min-w-0 truncate type-meta text-foreground/65">
                     {canvasCaption}
                   </span>
                 )}
@@ -317,7 +315,7 @@ export function ObjectConsole<K extends string>({
             {sheet ? (
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  <h2 className="min-w-0 truncate text-[14px] font-medium text-foreground">
+                  <h2 className="min-w-0 truncate type-row-title font-medium text-foreground">
                     {sheet.title}
                   </h2>
                   <Button
@@ -392,12 +390,12 @@ export function ConsoleItemMissing({
           role="status"
           className="flex flex-col items-start gap-2 rounded-2xl bg-foreground/[0.03] p-6 ring-1 ring-inset ring-foreground/10"
         >
-          <p className="text-[13px] text-foreground/80">
+          <p className="type-caption text-foreground/80">
             {t("console.notFound")}
           </p>
           <Link
             href={back.href}
-            className={`rounded-sm text-[12.5px] underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
+            className={`rounded-sm type-meta underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
           >
             {t("console.backTo", { section: back.label })}
           </Link>
@@ -433,7 +431,7 @@ function InspectorTabs({
         tab: "h-9 px-1",
         cursor: "bg-primary",
         tabContent:
-          "text-[12.5px] font-medium text-foreground/65 group-data-[selected=true]:text-foreground",
+          "type-meta font-medium text-foreground/65 group-data-[selected=true]:text-foreground",
         panel: "px-0 pt-2",
       }}
     >
@@ -471,7 +469,7 @@ export function InspectorSection({
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((v) => !v)}
-        className={`flex w-full items-center gap-1.5 rounded-sm py-1.5 text-left text-[13px] font-medium text-foreground ${FOCUS_OUTLINE}`}
+        className={`flex w-full items-center gap-1.5 rounded-sm py-1.5 text-left type-caption font-medium text-foreground ${FOCUS_OUTLINE}`}
       >
         <ChevronRight
           aria-hidden
@@ -479,7 +477,7 @@ export function InspectorSection({
         />
         <span className="min-w-0 flex-1 truncate">{title}</span>
         {typeof count === "number" && (
-          <span className="text-[11.5px] tabular-nums text-foreground/55">
+          <span className="type-meta tabular-nums text-foreground/55">
             {count}
           </span>
         )}
@@ -500,7 +498,7 @@ export function InspectorFact({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-1 text-[12.5px]">
+    <div className="flex items-baseline justify-between gap-3 py-1 type-meta">
       <span className="shrink-0 text-foreground/65">{label}</span>
       <span className="min-w-0 text-right text-foreground">{children}</span>
     </div>

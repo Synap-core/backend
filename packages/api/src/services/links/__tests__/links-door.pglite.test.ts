@@ -2,7 +2,7 @@
  * THE LINK WRITE DOOR (plan "Links keep their history" W2 L2; decision
  * 0180ee35), through the REAL `insertLinks` / `releaseLinks` / `deleteLinks`
  * on one PGlite with the real `links` and `event_outbox` tables. Only the log
- * writer (`recordDomainMutation`) and the owed dispatch are captured.
+ * writer (`auditLog`) and the owed dispatch are captured.
  *
  * Each case rules a wrong door out:
  *   - a create then a release give the row's state AND its owed fact, and a
@@ -75,9 +75,9 @@ vi.mock("@synap/events", async (importOriginal) => ({
     return true;
   },
 }));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
+vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: async (o: Record<string, unknown>) => {
+  auditLog: async (o: Record<string, unknown>) => {
     h.logged.push(o);
     return null;
   },
@@ -91,6 +91,7 @@ import {
   lifecycleTransitionOutbox,
   links,
   projectTracks,
+  proposals,
 } from "@synap/database";
 import { OperationalEventTypes, TRANSITION_EVENT_TYPES } from "@synap/events";
 import {
@@ -121,6 +122,7 @@ beforeAll(async () => {
     links,
     eventOutbox,
     projectTracks,
+    proposals,
     lifecycleTransitionOutbox,
   ])
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
@@ -204,7 +206,7 @@ describe("the link write door", () => {
       subjectId: id,
       action: "release",
       agentUserId: AGENT,
-      delivery: "shadow",
+      delivery: "full",
       data: {
         linkType: "blocked_by",
         reason: "Re-planned",
@@ -266,11 +268,32 @@ describe("the link write door", () => {
           subjectId: row.id,
           userId: USER,
           proposalId: PROPOSAL,
-          owed: { id: w.owed[i]!.id, at: w.owed[i]!.at },
+          phase: "completed",
+          id: w.owed[i]!.id,
+          timestamp: w.owed[i]!.at,
         })
       )
     );
     expect(h.dispatched).toEqual([w.owed]);
+  });
+
+  // Negative control: drop `origin` from the owe, and an approved import of 200
+  // links sends 200 webhooks.
+  it("a link an approved connection-sync import makes is a bulk mirror's (`sync`); another is not", async () => {
+    const sync = randomUUID();
+    await q(
+      `insert into proposals (id, proposal_type, data) values ($1, 'import.graph', $2::jsonb)`,
+      [sync, JSON.stringify({ connectionSync: { connectionId: "conn-1" } })]
+    );
+    const originOf = async (proposalId: string) => {
+      const w = await commitLinkWrite((tx) =>
+        insertLinks(tx, [edge()], { userId: USER, proposalId })
+      );
+      const [owed] = await owedFor(w.rows[0]!.id);
+      return owed!.payload.origin;
+    };
+    expect(await originOf(sync)).toBe("sync");
+    expect(await originOf(PROPOSAL)).toBeUndefined();
   });
 
   it("release is a compare-and-set: a second release records nothing and owes nothing", async () => {

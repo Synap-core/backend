@@ -21,7 +21,6 @@ const h = vi.hoisted(() => ({
   decision: vi.fn(),
   upsert: vi.fn(),
   relCreate: vi.fn(),
-  emit: vi.fn(),
   /** Every fact owed (`oweEvent`): progress signals and each sync write's. */
   owe: vi.fn(),
   /** What happened, in order: a write's transaction, its owe, the log, the dispatch. */
@@ -54,7 +53,8 @@ const h = vi.hoisted(() => ({
   owned: new Set<string>(),
   findApproved: vi.fn(),
   lookup: vi.fn(),
-  record: vi.fn(),
+  /** The log row of each owed write (`auditLog`). */
+  log: vi.fn(),
   dbUpdate: vi.fn(),
   findRejected: vi.fn(),
   relationExists: vi.fn(),
@@ -106,11 +106,10 @@ vi.mock("../../utils/pending-capture-dedup.js", async (importOriginal) => {
   return { ...actual, findRejectedConnectionSyncImport: h.findRejected };
 });
 
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../utils/domain-mutation.js")>();
-  return { ...actual, recordDomainMutation: h.record };
-});
+vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: h.log,
+}));
 
 vi.mock("./sync-state-store.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sync-state-store.js")>();
@@ -204,7 +203,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/events")>();
   return {
     ...actual,
-    emitSideEffects: h.emit,
     getBoss: () => ({ send: h.send }),
     // The progress SIGNAL is owed through the outbox (W-b); recorded here,
     // its delivery is the outbox's (owed-events.test.ts).
@@ -452,8 +450,8 @@ beforeEach(() => {
   h.relTx = [];
   h.dispatched = [];
   h.failOwe = null;
-  h.record.mockImplementation(async (o: { owed?: { id: string } }) => {
-    h.steps.push(`record:${o.owed?.id ?? "unowed"}`);
+  h.log.mockImplementation(async (o: { id?: string }) => {
+    h.steps.push(`record:${o.id ?? "unowed"}`);
     return null;
   });
   h.sync = { enabled: true, kinds: {} };
@@ -1078,7 +1076,12 @@ describe("steady run under an auto rule", () => {
     const owed = h.owe.mock.calls.map((c) => c[0] as Record<string, unknown>);
     const writes = owed
       .map((fact, i) => ({ fact, tx: h.oweTx[i] }))
-      .filter(({ fact }) => fact.subjectType !== "connection_sync");
+      // The run's own facts (its progress, its end) are no write's.
+      .filter(
+        ({ fact }) =>
+          fact.subjectType !== "connection_sync" &&
+          fact.subjectType !== "connector_sync"
+      );
     // ev1, the attendee person, its company, and their two edges.
     expect(writes.length).toBe(
       h.upsert.mock.calls.length + h.relCreate.mock.calls.length
@@ -1120,7 +1123,7 @@ describe("steady run under an auto rule", () => {
           externalProvider: "google",
         },
       },
-      delivery: "shadow",
+      delivery: "full",
     });
     // ONE CHAIN per item: the event is the item's own record, its fact's id
     // heads the chain; the attendee extracted from it joins that chain.
@@ -1151,7 +1154,7 @@ describe("steady run under an auto rule", () => {
         subjectType: "relation",
         action: "create",
         origin: "sync",
-        delivery: "shadow",
+        delivery: "full",
         // The fan-out keys the matcher reads, plus where it came from: the
         // edge joins its source entity's chain.
         data: expect.objectContaining({
@@ -1323,7 +1326,7 @@ describe("steady run under an auto rule", () => {
     expect(fact).toMatchObject({
       subjectType: "entity",
       action: "create",
-      delivery: "shadow",
+      delivery: "full",
       data: {
         profileSlug: "mail",
         sync: {
@@ -1442,41 +1445,36 @@ describe("steady run under an auto rule", () => {
       `record:${id}`,
       `dispatch:${id}`,
     ]);
-    expect(h.record).toHaveBeenCalledWith({
+    expect(h.log).toHaveBeenCalledWith({
       subjectType: "entity",
       action: "create",
       subjectId: "id:google:ev1",
       userId: "u1",
       workspaceId: "ws-1",
       source: "sync",
+      phase: "completed",
       data: expect.objectContaining({ profileSlug: "event", source: "google" }),
-      origin: "sync",
-      owed: { id, at: new Date("2026-09-12T08:00:00.000Z") },
+      id,
+      timestamp: new Date("2026-09-12T08:00:00.000Z"),
     });
-    expect(h.record).toHaveBeenCalledWith(
+    expect(h.log).toHaveBeenCalledWith(
       expect.objectContaining({
         subjectType: "relation",
         action: "create",
-        origin: "sync",
-        // The fan-out carries the relation door's keys: the interaction
-        // reactor (@synap/events) reads `relationType` to see a synced
-        // meeting's attendee.
-        data: expect.objectContaining({ relationType: "attended_by" }),
-        logData: expect.objectContaining({
+        data: expect.objectContaining({
           type: "attended_by",
           sync: expect.objectContaining({ connectionId: "conn-1" }),
         }),
-        owed: expect.objectContaining({ id: expect.stringMatching(/^owed-/) }),
+        id: expect.stringMatching(/^owed-/),
       })
     );
-    // Every write's fact is dispatched; no bare fan-out (progress is a signal).
+    // Every write's fact is dispatched (progress is a signal).
     for (const c of h.owe.mock.calls.filter(
       (c) => (c[0] as { delivery: string }).delivery !== "signal"
     )) {
       const i = h.owe.mock.calls.indexOf(c);
       expect(h.dispatched).toContain(`owed-${i + 1}`);
     }
-    expect(h.emit.mock.calls).toEqual([]);
   });
 
   it("a write whose fact cannot be owed fails the run: never a write without its event", async () => {
@@ -1486,14 +1484,14 @@ describe("steady run under an auto rule", () => {
       phase: "failed",
       error: "outbox insert failed",
     });
-    expect(h.record).not.toHaveBeenCalledWith(
+    expect(h.log).not.toHaveBeenCalledWith(
       expect.objectContaining({ subjectType: "entity" })
     );
   });
 
   it("a write's repository notices (event bus, realtime, the attach fan-out) wait for its commit: one that rolls back announces nothing", async () => {
     // The upserter's and the relation repository's own announcements go
-    // through the held-notice door (`emitCompleted`, `notifyFacetAttached`).
+    // through the held-notice door (`emitCompleted`, `insertOwingAttach`).
     const { sendOrHoldNotice } =
       await vi.importActual<typeof import("@synap/database")>(
         "@synap/database"
@@ -1537,36 +1535,25 @@ describe("steady run under an auto rule", () => {
     expect(h.steps.filter((s) => s.startsWith("notice:"))).toEqual([]);
   });
 
-  it("a synced meeting's attendee edge reaches the interaction reactor (the seam: this producer's fan-out → the REAL reactor)", async () => {
+  it("a synced meeting's attendee edge reaches the last-spoke rule (the seam: this producer's fan-out → the REAL queue gate)", async () => {
     await runConnectionSync({ provider: "google" });
-    const relationWrites = h.record.mock.calls
+    const relationWrites = h.owe.mock.calls
       .map((c) => c[0] as Record<string, unknown>)
-      .filter((o) => {
-        // The edge's type from whichever payload carries it, so this test
-        // still FINDS the edge if the fan-out shape regresses — and then fails.
-        const logged = (o.logData ?? o.data) as { type?: string } | undefined;
-        return (
+      .filter(
+        (o) =>
           o.subjectType === "relation" &&
           o.action === "create" &&
-          logged?.type === "attended_by"
-        );
-      });
+          (o.data as { relationType?: string }).relationType === "attended_by"
+      );
     expect(relationWrites.length).toBeGreaterThan(0);
-    const { getReactors } =
-      await vi.importActual<typeof import("@synap/events")>("@synap/events");
-    const reactor = getReactors().find((r) => r.id === "interaction-note");
-    expect(reactor).toBeDefined();
-    // `recordDomainMutation` fans out `data` as the payload's data (domain-mutation.ts).
+    const { someRuleHearsFact } =
+      await import("@synap/jobs/utils/reactions.js");
+    // The delivery fans the fact's `data` out as the payload's data.
     for (const o of relationWrites) {
       expect(
-        reactor!.match!({
-          subjectType: "relation",
-          action: "create",
-          subjectId: String(o.subjectId),
-          userId: String(o.userId),
-          workspaceId: (o.workspaceId as string | null) ?? null,
+        someRuleHearsFact({
+          type: "relation.create.completed",
           data: o.data as Record<string, unknown>,
-          origin: "sync",
         })
       ).toBe(true);
     }
@@ -1612,7 +1599,7 @@ describe("steady run under an auto rule", () => {
       })
     );
     expect(h.dbUpdate).not.toHaveBeenCalled();
-    expect(h.record).not.toHaveBeenCalledWith(
+    expect(h.log).not.toHaveBeenCalledWith(
       expect.objectContaining({ action: "update" })
     );
     expect(res.connections?.[0]?.kinds.event).toMatchObject({
@@ -1660,7 +1647,7 @@ describe("steady run under an auto rule", () => {
         )
       ]
     );
-    expect(h.record).not.toHaveBeenCalledWith(
+    expect(h.log).not.toHaveBeenCalledWith(
       expect.objectContaining({ subjectId: "existing-ev1" })
     );
     expect(h.dispatched).toContain(`owed-${i + 1}`);
@@ -1696,18 +1683,18 @@ describe("steady run under an auto rule", () => {
       subjectType: "entity",
       action: "update",
       origin: "sync",
-      delivery: "shadow",
+      delivery: "full",
       data: {
         sync: expect.objectContaining({ externalId: "ev1", match: "identity" }),
       },
     });
     expect(h.oweTx[i]).toBe(tx);
-    expect(h.record).toHaveBeenCalledWith(
+    expect(h.log).toHaveBeenCalledWith(
       expect.objectContaining({
         subjectType: "entity",
         action: "update",
         subjectId: "existing-ev1",
-        owed: expect.objectContaining({ id: `owed-${i + 1}` }),
+        id: `owed-${i + 1}`,
       })
     );
   });
@@ -1857,7 +1844,7 @@ describe("a failed kind carries its CLASS, and the operator hears of it once", (
       failure,
     });
     expect(h.state.event).toMatchObject({ phase: "failed", failure });
-    const done = h.record.mock.calls
+    const done = h.owe.mock.calls
       .map((c) => c[0] as { subjectType: string; data: unknown })
       .find((r) => r.subjectType === "connector_sync");
     expect(done!.data).toMatchObject({
@@ -2611,7 +2598,7 @@ describe("steady auto — writes held for review across pages", () => {
 
 describe("connector_sync.complete — one run-completion fact per connection", () => {
   const completions = () =>
-    h.record.mock.calls
+    h.owe.mock.calls
       .map((c) => c[0] as Record<string, unknown>)
       .filter((r) => r.subjectType === "connector_sync");
 
@@ -2834,7 +2821,7 @@ describe("intake rules act before the write (Sources S3)", () => {
     ],
   };
   const completions = () =>
-    h.record.mock.calls
+    h.owe.mock.calls
       .map((c) => c[0] as Record<string, unknown>)
       .filter((r) => r.subjectType === "connector_sync");
 
@@ -2868,7 +2855,7 @@ describe("intake rules act before the write (Sources S3)", () => {
     expect(written.some((id) => id.includes("shop.example"))).toBe(false);
     // No event for anything the rule skipped.
     expect(
-      h.record.mock.calls.some((c) =>
+      [...h.owe.mock.calls, ...h.log.mock.calls].some((c) =>
         JSON.stringify(c[0]).includes("shop.example")
       )
     ).toBe(false);
@@ -3725,5 +3712,129 @@ describe("kinds of one connection take turns under a shared quota, and a rate li
       pace: { rateLimitStreak: 0, detailConcurrency: 2 },
     });
     expect(h.state["email.thread"]!.failure ?? null).toBeNull();
+  });
+});
+
+describe("a source the person paused (connectors.setPaused)", () => {
+  const CURSOR = "2026-09-10T00:00:00.000Z";
+  const KINDS = ["event", "email.thread", "contact"];
+  const pausedAll = () => {
+    for (const kind of KINDS) {
+      h.state[kind] = {
+        phase: "synced",
+        cursor: CURSOR,
+        pageToken: "page-2",
+        runStartedAt: "2026-09-11T00:00:00.000Z",
+        paused: true,
+      };
+    }
+  };
+  const snapshot = () => structuredClone(h.state);
+
+  it.each(["cron", "manual", "connect"] as const)(
+    "a %s run makes no provider call and writes nothing, for every kind",
+    async (reason) => {
+      pausedAll();
+      h.decision.mockResolvedValue({
+        verdict: "auto",
+        source: "rule",
+        ruleId: "r1",
+      });
+      const before = snapshot();
+      const res = await runConnectionSync({ provider: "google", reason });
+      for (const kind of KINDS) {
+        expect(res.connections?.[0]?.kinds[kind]).toEqual({
+          skipped: true,
+          reason: "paused",
+        });
+      }
+      expect(h.executeCapability).not.toHaveBeenCalled();
+      expect(h.upsert).not.toHaveBeenCalled();
+      expect(h.relCreate).not.toHaveBeenCalled();
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(h.landRecord).not.toHaveBeenCalled();
+      // No lease taken, no phase moved: the stored state is byte-for-byte as left.
+      expect(h.state).toEqual(before);
+    }
+  );
+
+  it("an enqueue does not mark a paused kind as fetching", async () => {
+    pausedAll();
+    const before = snapshot();
+    await enqueueConnectionSync({
+      provider: "google",
+      connectionId: "conn-1",
+      reason: "manual",
+    });
+    expect(h.state).toEqual(before);
+  });
+
+  it("survives a run: the pause is still there after other runs, and resuming continues from the stored cursor under the unchanged auto rule", async () => {
+    h.sync.kinds = {
+      "email.thread": { enabled: false },
+      contact: { enabled: false },
+    };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    h.state.event = { phase: "synced", cursor: CURSOR, paused: true };
+    await runConnectionSync({ provider: "google", reason: "cron" });
+    await runConnectionSync({ provider: "google", reason: "cron" });
+    expect(h.executeCapability).not.toHaveBeenCalled();
+    expect(h.state.event).toMatchObject({ paused: true, cursor: CURSOR });
+
+    // Resume (what `setPaused({ paused: false })` writes).
+    h.state.event = { ...h.state.event, paused: false };
+    await runConnectionSync({ provider: "google", reason: "cron" });
+    expect(callsOf("calendar_list")[0]!.updatedMin).toBe(CURSOR);
+    // The permission they gave is what decided: it lands without asking.
+    expect(h.decision).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionId: "conn-1" })
+    );
+    expect(h.upsert).toHaveBeenCalled();
+    expect(h.submit).not.toHaveBeenCalled();
+  });
+
+  it("paused while a run reads: it stops at its next page, no failure, nobody told, nothing filed, the lease let go", async () => {
+    h.sync.kinds = {
+      "email.thread": { enabled: false },
+      contact: { enabled: false },
+    };
+    h.renewLease.mockResolvedValue("paused");
+    const res = await runConnectionSync({
+      provider: "google",
+      reason: "connect",
+    });
+    expect(res.connections?.[0]?.kinds.event).not.toMatchObject({
+      error: expect.anything(),
+    });
+    expect(h.state.event).toMatchObject({ leaseUntil: null });
+    // `error: null` is written at the start of a run; only a real one fails.
+    expect(h.state.event!.error ?? null).toBeNull();
+    expect(h.report).not.toHaveBeenCalled();
+    expect(h.notify).not.toHaveBeenCalled();
+    expect(h.submit).not.toHaveBeenCalled();
+  });
+
+  it("the status says it is paused", async () => {
+    h.toolRows = [
+      {
+        id: "tool-1",
+        name: "google",
+        workspaceId: null,
+        metadata: { sync: { enabled: true, kinds: {} } },
+      },
+    ];
+    h.toolStates = {
+      "tool-1": {
+        event: { "conn-1": { phase: "synced", cursor: CURSOR, paused: true } },
+      },
+    };
+    const rows = await getConnectionSyncStatus({ provider: "google" });
+    expect(rows.find((r) => r.kind === "event")).toMatchObject({
+      paused: true,
+    });
   });
 });

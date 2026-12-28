@@ -156,12 +156,12 @@ import {
 } from "../../../services/lifecycle/hold-input.js";
 
 /** What a recall says when its vector half did not answer; else nothing. */
-const partialSearch = (
+const partialSearch = async (
   vectorDown: boolean,
-  kinds: readonly string[]
-): { notice?: string; degraded?: string[] } => {
+  asked: Parameters<typeof partialSearchNotice>[1]
+): Promise<{ notice?: string; degraded?: string[] }> => {
   const degraded = vectorDown ? ["semantic:vector-down"] : [];
-  const notice = partialSearchNotice(degraded, kinds, "hub");
+  const notice = await partialSearchNotice(degraded, asked, "hub");
   return notice ? { notice, degraded } : {};
 };
 const partialSearchSchema = {
@@ -2102,7 +2102,12 @@ export function registerEntitiesRoutes(app: HubHono): void {
       limit,
     });
     const source: "hybrid" | "typesense" = usedVector ? "hybrid" : "typesense";
-    const partly = partialSearch(vectorDown, profileSlug ? [profileSlug] : []);
+    const partly = await partialSearch(vectorDown, {
+      userId,
+      query,
+      workspaceId,
+      kind: profileSlug,
+    });
 
     if (rankedIds.length === 0) {
       return c.json(
@@ -2256,10 +2261,11 @@ export function registerEntitiesRoutes(app: HubHono): void {
       });
       return c.json(
         {
-          ...partialSearch(
-            result.vectorDown,
-            result.understanding.profileTypes
-          ),
+          ...(await partialSearch(result.vectorDown, {
+            userId,
+            query: body.query,
+            workspaceId,
+          })),
           ...result,
         },
         200

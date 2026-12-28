@@ -3,7 +3,7 @@
  * and the pod's approve doors read. Why one rule: five doors each derived it
  * and only pod-admin knew about code.
  *
- * Three reasons, each a consent shown only on the proposal's page:
+ * The reasons, each a consent shown only on the proposal's page:
  *  - `executable_skill`: a skill create that would RUN something. Approving it
  *    also turns it on (the one-approval rule), and only the page shows the
  *    code whole.
@@ -16,6 +16,9 @@
  *  - `identity_choice`: a create whose twin is a record (`needsIdentityChoice`).
  *    A plain approve keeps both without the reviewer seeing the twin; the
  *    page offers the same-name verbs.
+ *  - `doubles_a_place`: a new project that is the twin of a space of the
+ *    reader, or a new space with the name of their project (`placeDoubles`,
+ *    answered per reader). The page says which.
  *  - `stepped_review`: an import (`isImportGraph`). Its review steps through
  *    the projects, views and records it brings in, each ticked or left out;
  *    an inline "Approve all" took the whole import unseen (finding c0f85980).
@@ -38,7 +41,11 @@ import {
 
 /** Why a proposal is decided on its own page. */
 export type PageOnlyReason =
-  "identity_choice" | "executable_skill" | "acts_on_its_own" | "stepped_review";
+  | "identity_choice"
+  | "executable_skill"
+  | "acts_on_its_own"
+  | "stepped_review"
+  | "doubles_a_place";
 
 /** The proposal fields the rule reads: a stored row or a list row both fit. */
 export interface PageOnlyProposalFacts {
@@ -46,6 +53,8 @@ export interface PageOnlyProposalFacts {
   targetType: string;
   /** The stored payload: the request rides `data.data` (the gate's envelope). */
   data?: unknown;
+  /** The pod's answer for THIS reader (`PlaceDouble[]`), beside the request. */
+  placeDoubles?: readonly unknown[] | null;
 }
 
 /**
@@ -71,6 +80,8 @@ export const PAGE_ONLY_SENTENCE: Readonly<Record<PageOnlyReason, string>> = {
     "Open it to approve: approving this skill turns its code on, and only its page shows the code.",
   acts_on_its_own:
     "Open it to approve: it sets up or turns on a skill, automation or rule that acts on its own, and only its page shows it whole.",
+  doubles_a_place:
+    "Open it to approve: it creates a project or a space that doubles one you already have, and its page says which.",
   stepped_review:
     "Open it to approve: an import is reviewed step by step, its projects, views and records, and only its page shows them.",
 };
@@ -168,6 +179,7 @@ export function proposalPageOnlyReason(
     })
   )
     return "identity_choice";
+  if (p.placeDoubles?.length) return "doubles_a_place";
   return null;
 }
 
@@ -179,7 +191,8 @@ export function proposalNeedsItsPage(p: PageOnlyProposalFacts): boolean {
 /**
  * True when approving alone cannot apply it: the person must answer first
  * (a create whose twin is a record waits for their choice, `identity_choice`;
- * an import waits for its ticks, `stepped_review`). What "Approve all" leaves
+ * an import waits for its ticks, `stepped_review`; a twin of a space is read
+ * before it is made, `doubles_a_place`). What "Approve all" leaves
  * out (`bulkEligibility`, founder 15 Dec 2026): an acting item is swept in,
  * bound to the revision the reader saw.
  */
@@ -187,6 +200,7 @@ export function proposalNeedsInput(p: PageOnlyProposalFacts): boolean {
   if (isImportGraph({ proposalType: p.proposalType, data: p.data })) {
     return true;
   }
+  if (p.placeDoubles?.length) return true;
   return needsIdentityChoice({
     duplicate: deriveDuplicateReview(p.data, { singleEntityCreate: true }),
   });

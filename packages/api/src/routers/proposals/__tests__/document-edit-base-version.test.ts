@@ -116,7 +116,6 @@ vi.mock("../../../utils/intelligence-routing.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: () => {},
   getBoss: () => ({ send: async () => {} }),
   // The approved edit owes its `document.update` fact in its transaction;
   // this PGlite has no `event_outbox`, so the owe is a stub here.

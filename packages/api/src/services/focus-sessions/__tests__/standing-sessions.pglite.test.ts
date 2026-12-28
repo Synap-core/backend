@@ -11,14 +11,17 @@
  * negative control is the insert opening the session itself, which hangs on
  * PGlite's one connection.
  *
- * NOT covered: the queue between `proposal.created` and the rule's effect (the
- * effect is driven inline).
+ * Its rule runs through the real outbox delivery and the real job
+ * (`handleReactions`), twice. NOT covered: the queue between the two.
  *
  * NOT covered: the advisory lock itself. PGlite runs one transaction at a time,
  * so the two-callers case proves the re-read inside the insert transaction,
  * not the Postgres lock in front of it.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
@@ -66,10 +69,18 @@ vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
 vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  const EventRepository = actual.EventRepository as new (
+    sql: unknown
+  ) => unknown;
   return {
     ...actual,
     db: await h.init(),
     getDb: async () => h.init(),
+    // The real repository on this PGlite: a delivery appends the fact's row.
+    eventRepository: new EventRepository({
+      unsafe: async (text: string, params: unknown[]) =>
+        (await h.client!.query(text, params)).rows,
+    }),
     resolveSessionProjectPlacement: async () => ({ projectId: null }),
   };
 });
@@ -95,10 +106,6 @@ vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitHubRealtimeEvent: () => undefined,
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 
 import * as schema from "@synap/database/schema";
 import {
@@ -107,7 +114,9 @@ import {
   registerProposalSessionBinder,
   runWithActingAgent,
 } from "@synap/database";
-import { BUILT_IN_REACTIONS } from "@synap/jobs/utils/reactions.js";
+import { dispatchOwed } from "@synap/events";
+import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { bindSessionReactionEffect } from "../../reactions/bind-session-effect.js";
 import { bindProposalToStandingSession } from "../../proposals/proposal-session-binder.js";
@@ -118,6 +127,14 @@ import {
   sessionForAsk,
 } from "../standing-sessions.js";
 import { metWorkSessionWhere } from "../session-lifecycle-sweep.js";
+
+const M0502 = readFileSync(
+  resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../../database/migrations/0502_event_outbox.sql"
+  ),
+  "utf8"
+);
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -143,6 +160,12 @@ const careRows = async () =>
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
+  await h.client!.exec(M0502);
+  (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
+    send: async () => "job",
+  };
+  registerReactionEffect(bindSessionReactionEffect);
   // The roster's `ON CONFLICT` target (`channel_members_channel_member_unique`).
   await h.client!.exec(
     `create unique index on channel_members (channel_id, member_id);`
@@ -283,32 +306,39 @@ describe("a proposal filed in a transaction with no Pod care yet", () => {
       return proposal;
     });
 
-  it("finishes, and the built-in rule's effect then opens Pod care and binds it", async () => {
+  it("finishes; its rule's job, delivered twice, opens Pod care and binds it once", async () => {
     registerProposalSessionBinder(bindProposalToStandingSession);
     const row = await fileInTx();
     expect(row.sessionId).toBeNull();
     expect(row.data).toMatchObject({ sessionBindPending: "system-scan" });
     expect(await careRows()).toHaveLength(0);
 
-    const rule = BUILT_IN_REACTIONS.find(
-      (r) => r.do.effect === "bind_session"
-    )!;
-    const fact = { subjectId: row.id } as never;
-    const [write] = await bindSessionReactionEffect.planFact!(fact, rule);
-    expect(write).toMatchObject({ kind: "act", ownerUserId: USER });
-    expect(
-      await bindSessionReactionEffect.apply(write!, {} as never)
-    ).toMatchObject({ status: "applied" });
+    const { rows: owed } = await q<{ id: string }>(
+      `select id from event_outbox
+        where subject_key = $1 and type = 'proposal.created.completed'`,
+      [`proposal:${row.id}`]
+    );
+    expect(owed).toHaveLength(1);
+    const eventId = owed[0]!.id;
+    await dispatchOwed(eventId);
 
+    const boundTo = async () =>
+      (
+        await q<{ session_id: string; data: Record<string, unknown> }>(
+          `select session_id, data from proposals where id = $1`,
+          [row.id]
+        )
+      ).rows[0]!;
+    expect((await handleReactions({ eventId })).applied).toBe(1);
     const [care] = await careRows();
-    const { rows } = await q<{
-      session_id: string;
-      data: Record<string, unknown>;
-    }>(`select session_id, data from proposals where id = $1`, [row.id]);
-    expect(rows[0]!.session_id).toBe(care!.id);
-    expect(rows[0]!.data).not.toHaveProperty("sessionBindPending");
-    // Bound: the rule has nothing more to do.
-    expect(await bindSessionReactionEffect.planFact!(fact, rule)).toEqual([]);
+    const first = await boundTo();
+    expect(first.session_id).toBe(care!.id);
+    expect(first.data).not.toHaveProperty("sessionBindPending");
+
+    // The same job again: nothing left to do, nothing opened or moved.
+    expect((await handleReactions({ eventId })).applied).toBe(0);
+    expect(await careRows()).toHaveLength(1);
+    expect(await boundTo()).toEqual(first);
 
     // The next filing finds it and is bound at the insert.
     expect((await fileInTx()).sessionId).toBe(care!.id);

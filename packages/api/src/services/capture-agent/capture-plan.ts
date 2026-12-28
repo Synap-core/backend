@@ -144,6 +144,7 @@ const PLAN_OP_KEYS = {
     projectId: "caller",
     projectRef: "caller",
     targetWorkspaceId: "caller",
+    homeWorkspaceId: "server",
     bodyAsDocument: "server",
     externalLinks: "server",
   },
@@ -273,6 +274,7 @@ const PLAN_OP_KEYS = {
     sessionRef: "caller",
     sessionId: "caller",
     expectedLabel: "caller",
+    home: "server",
   },
   create_project: {
     op: "caller",

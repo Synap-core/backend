@@ -144,6 +144,47 @@ export function podAdminRoleOutranks(
 }
 
 /**
+ * The people among `targetUserIds` whose pod role outranks `actorUserId`'s,
+ * read from one map of pod-admin roles. Pure: {@link assertAccountNotAbove}
+ * and `resetUserPassword`'s all-humans mode apply it to the live roles.
+ */
+export function accountsAbove(
+  roles: ReadonlyMap<string, string>,
+  actorUserId: string,
+  targetUserIds: readonly string[]
+): string[] {
+  const actorRole = roles.get(actorUserId);
+  return targetUserIds.filter((id) =>
+    podAdminRoleOutranks(roles.get(id), actorRole)
+  );
+}
+
+/**
+ * A pod admin acts on a person's ACCOUNT (delete it, reset its password,
+ * revoke its keys, remove its agents) only when that person does not outrank
+ * them: an admin never acts on the owner's account. Throws FORBIDDEN
+ * otherwise. The doors: `system.deleteUser`, `system.resetUserPassword`,
+ * `apiKeys.adminRevokeAllForUser`, `agentUsers.removeByUserId`
+ * (`unlinkAccount` applies the same rank itself). Tripwire:
+ * `__tripwires__/admin-acts-only-below.test.ts`.
+ */
+export async function assertAccountNotAbove(
+  actorUserId: string,
+  targetUserId: string
+): Promise<void> {
+  const above = accountsAbove(await podAdminRolesOf(), actorUserId, [
+    targetUserId,
+  ]);
+  if (above.length > 0) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Only the pod's owner can do this to their own account. To hand the pod to someone else, the owner uses Change the owner.",
+    });
+  }
+}
+
+/**
  * May a member holding `actorRole` in a space change or remove a member
  * holding `targetRole` there? Only a manager of the space (owner or admin),
  * and only someone the target does not outrank: an admin never demotes or
@@ -208,6 +249,52 @@ export async function assertMayManageMember(args: {
           "Cannot demote or remove the last owner of a space. Make another member an owner first.",
       });
     }
+  }
+}
+
+/**
+ * Who brings people into a space: its owners and admins, whether they add a
+ * member or send an invite. Called by both doors, so the two cannot disagree;
+ * an approved request is asked as its approver. Throws FORBIDDEN; a failed
+ * read throws.
+ */
+export async function assertMayAddPeople(args: {
+  actorId: string;
+  workspaceId: string;
+}): Promise<void> {
+  const actor = await getWorkspaceMembership(
+    db,
+    args.workspaceId,
+    args.actorId
+  );
+  if (!isSpaceManageRole(actor?.role)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only the space's owners and admins can add people to it.",
+    });
+  }
+}
+
+/**
+ * The owner's seat of a space is given by an owner of it, and nobody else: a
+ * member who may add people must not make an owner out of one. Called by the
+ * door that can name that role, next to the guards here; the others (a change
+ * of role, an invite) do not offer it. Throws FORBIDDEN; a failed read throws.
+ */
+export async function assertMayGiveOwnerSeat(args: {
+  actorId: string;
+  workspaceId: string;
+}): Promise<void> {
+  const actor = await getWorkspaceMembership(
+    db,
+    args.workspaceId,
+    args.actorId
+  );
+  if (actor?.role !== "owner") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only an owner of the space can add another owner.",
+    });
   }
 }
 

@@ -74,6 +74,27 @@ describe("stageRows", () => {
     ]);
     expect(rows.map((r) => r.key)).toEqual(["new", "qualified", "won"]);
   });
+  it("a windowed (done/lost) column carries the board's window; a whole count carries none", () => {
+    const rows = stageRows(
+      OPTIONS,
+      [
+        { key: "new", count: 4, items: [] },
+        { key: "won", count: 3, items: [], windowed: true },
+      ],
+      30
+    );
+    expect(rows.map((r) => [r.key, r.windowDays])).toEqual([
+      ["new", null],
+      ["qualified", null],
+      ["won", 30],
+    ]);
+    // No window read: never a guessed number of days.
+    expect(
+      stageRows(OPTIONS, [
+        { key: "won", count: 3, items: [], windowed: true },
+      ]).find((r) => r.key === "won")?.windowDays
+    ).toBeNull();
+  });
   it("an unread board is unmeasured (null), not 0", () => {
     expect(stageRows(OPTIONS, null).map((r) => r.count)).toEqual([
       null,
@@ -187,7 +208,7 @@ const row = (
   category: string,
   count: number | null,
   tone = "neutral"
-) => ({ key, label: key, tone, category, count });
+) => ({ key, label: key, tone, category, count, windowDays: null });
 
 describe("the page's state and its tabs (concept §3, §4)", () => {
   it("a role, an empty kind and a kind at work are told apart by facts", () => {

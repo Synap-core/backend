@@ -13,6 +13,22 @@ export const en = {
   cancel: "Cancel",
   back: "Back",
 
+  // Implement with AI: the first way in, and the session it starts.
+  "ai.title": "Implement with AI",
+  "ai.line":
+    "Describe what you want to bring in. The pod’s AI builds the source and asks you when it needs something.",
+  "ai.field": "What to bring in",
+  "ai.placeholder": "A tool, a site, an API, a feed…",
+  "ai.start": "Start with AI",
+  "ai.failed": "Couldn’t start the session.",
+  "ai.output": "Source connected",
+  "ai.notStarted": "The AI did not start.",
+  "ai.retry": "Retry",
+  "ai.open": "Open the session",
+  "ai.sessionTitle": "Bring in: {words}",
+  "ai.sessionGoal":
+    "Bring {words} into the pod as a source: find or build the connection, ask me for what only I can give, and show me what will come in.",
+
   // The grid.
   "grid.title": "What do you want to bring in?",
   "grid.sub": "Pick a tool, or something your pod follows or receives from.",
@@ -104,6 +120,20 @@ export const en = {
     "Adding {service} was declined, so there is nothing to connect.",
   "connect.declinedNext": "Ask Synap AI for another way, or ask a pod admin.",
   "connect.seeRequest": "See the request",
+  "connect.codeHost.failed": "{service} wasn’t connected.",
+  "connect.codeHost.refused.notYours":
+    "That installation isn’t one {service} lists as yours to grant. Nothing was connected.",
+  "connect.codeHost.refused.noInstall":
+    "{service} lists no installation of Synap's GitHub App on your account or an organization you administer. Install it, then connect again.",
+  "connect.codeHost.refused.expired":
+    "That confirmation expired or was already used. Connect {service} again.",
+  "connect.codeHost.refused.unreachable":
+    "{service} didn’t answer. Try again in a moment.",
+  "connect.codeHost.refused.notConfigured":
+    "Connecting {service} isn’t set up on this pod yet. A pod admin sets it up.",
+  "connect.codeHost.refused.declined":
+    "{service} refused the sign-in. Nothing was connected.",
+  "connect.codeHost.refused.other": "Try connecting {service} again.",
 
   // Step 3, a webhook.
   "webhook.title": "Any service that sends webhooks",
@@ -136,8 +166,52 @@ export const en = {
 
   // The landing.
   "done.title": "{service} is connected",
+  "done.titleAnother": "Another {service} account is connected",
   "done.line": "What comes in from now on:",
   "done.button": "Done",
+
+  // The success step.
+  "success.checking": "Checking {service}…",
+  "success.slow": "This is taking longer than usual. It updates by itself.",
+  "success.announce": "{service} is connected",
+  "success.accounts": "{n} accounts connected",
+  "success.accountFailed": "The account’s name couldn’t be read.",
+  "success.githubFailed": "Its repositories couldn’t be read.",
+  "success.github.repos.one": "1 repository",
+  "success.github.repos.many": "{n} repositories",
+  "success.github.repos.plus": "{n}+ repositories",
+  "success.github.repos.unreadable": "Its repositories couldn’t be read",
+  "success.can": "Now Synap can",
+  "success.asksFirst": "Asks you first",
+  "success.offers.title": "Also ready to switch on",
+  "success.offers.runsByItself": "Runs by itself",
+  "success.offers.makeAuto": "{name}: let it run by itself",
+  "success.offers.makeAsk": "{name}: ask me first",
+  "success.offers.turnOn": "Turn on {n}",
+  "success.offers.applied": "Switched on",
+  "success.offers.proposed": "Waiting for your yes",
+  "success.offers.failed": "It didn’t switch on.",
+  "success.offers.modeNotSet":
+    "Whether it asks you first couldn’t be set for this one.",
+  "success.offers.readFailed":
+    "What else could be switched on couldn’t be read.",
+  "success.offers.inPodFailed":
+    "Your own setups that could be switched on couldn’t be read.",
+  "success.offers.catalogFailed": "The catalog’s setups couldn’t be read.",
+  "success.offers.applyFailed": "Switching on didn’t go through.",
+  "success.verbsFailed": "What it can do couldn’t be read.",
+  "success.skip": "Skip for now",
+  "success.another": "Add another source",
+  "success.needsYes": "{service} is connected, one thing needs your yes",
+  "success.needsYesWhy":
+    "Its setup waits for your OK before {service} can be used.",
+  "success.review": "Review",
+  "success.failed": "{service} didn’t connect",
+  "success.failed.notConnected":
+    "The pod doesn’t see a {service} account yet. Try connecting again.",
+  "success.failed.readFailed":
+    "Whether {service} connected couldn’t be checked.",
+  "success.tryAgain": "Try again",
 
   // The landing of a followed feed or API: its first sync.
   "synced.title": "Source added",
@@ -158,6 +232,21 @@ export const fr: Catalog<typeof en> = {
   step: "Étape {n} sur {total}",
   cancel: "Annuler",
   back: "Retour",
+
+  "ai.title": "Mettre en place avec l’IA",
+  "ai.line":
+    "Décrivez ce que vous voulez faire entrer. L’IA du pod construit la source et vous sollicite quand il le faut.",
+  "ai.field": "Ce qu’il faut faire entrer",
+  "ai.placeholder": "Un outil, un site, une API, un flux…",
+  "ai.start": "Commencer avec l’IA",
+  "ai.failed": "La session n’a pas pu démarrer.",
+  "ai.output": "Source connectée",
+  "ai.notStarted": "L’IA n’a pas démarré.",
+  "ai.retry": "Réessayer",
+  "ai.open": "Ouvrir la session",
+  "ai.sessionTitle": "Faire entrer : {words}",
+  "ai.sessionGoal":
+    "Faire entrer {words} dans le pod comme source : trouvez ou construisez la connexion, demandez-moi ce que moi seul peux fournir, et montrez-moi ce qui entrera.",
 
   "grid.title": "Que voulez-vous faire entrer ?",
   "grid.sub":
@@ -249,6 +338,20 @@ export const fr: Catalog<typeof en> = {
   "connect.declinedNext":
     "Demandez une autre solution à Synap AI, ou à un admin du pod.",
   "connect.seeRequest": "Voir la demande",
+  "connect.codeHost.failed": "{service} n’a pas été connecté.",
+  "connect.codeHost.refused.notYours":
+    "Cette installation n’est pas l’une de celles que {service} vous laisse accorder. Rien n’a été connecté.",
+  "connect.codeHost.refused.noInstall":
+    "{service} ne liste aucune installation de l’application GitHub de Synap sur votre compte ni sur une organisation que vous administrez. Installez-la, puis reconnectez.",
+  "connect.codeHost.refused.expired":
+    "Cette confirmation a expiré ou a déjà servi. Reconnectez {service}.",
+  "connect.codeHost.refused.unreachable":
+    "{service} n’a pas répondu. Réessayez dans un instant.",
+  "connect.codeHost.refused.notConfigured":
+    "La connexion à {service} n’est pas encore configurée sur ce pod. Un admin du pod la configure.",
+  "connect.codeHost.refused.declined":
+    "{service} a refusé la connexion. Rien n’a été connecté.",
+  "connect.codeHost.refused.other": "Essayez de reconnecter {service}.",
 
   "webhook.title": "Tout service qui envoie des webhooks",
   "webhook.name": "Nom",
@@ -280,8 +383,53 @@ export const fr: Catalog<typeof en> = {
     "Envoyez du JSON (content type application/json). Signez le corps brut avec HMAC-SHA256 et ce secret, sous la forme sha256=<hex> dans X-Hub-Signature-256 (GitHub le fait) ou X-Synap-Signature. Le nom de l’événement voyage dans X-GitHub-Event ou X-Synap-Event.",
 
   "done.title": "{service} est connecté",
+  "done.titleAnother": "Un autre compte {service} est connecté",
   "done.line": "Ce qui entre désormais :",
   "done.button": "Terminé",
+
+  "success.checking": "Vérification de {service}…",
+  "success.slow":
+    "Cela prend plus de temps que d’habitude. La page se met à jour seule.",
+  "success.announce": "{service} est connecté",
+  "success.accounts": "{n} comptes connectés",
+  "success.accountFailed": "Le nom du compte n’a pas pu être lu.",
+  "success.githubFailed": "Ses dépôts n’ont pas pu être lus.",
+  "success.github.repos.one": "1 dépôt",
+  "success.github.repos.many": "{n} dépôts",
+  "success.github.repos.plus": "{n}+ dépôts",
+  "success.github.repos.unreadable": "Ses dépôts n’ont pas pu être lus",
+  "success.can": "Synap peut maintenant",
+  "success.asksFirst": "Vous demande d’abord",
+  "success.offers.title": "Aussi prêt à activer",
+  "success.offers.runsByItself": "Tourne tout seul",
+  "success.offers.makeAuto": "{name} : le laisser tourner tout seul",
+  "success.offers.makeAsk": "{name} : me demander d’abord",
+  "success.offers.turnOn": "Activer {n}",
+  "success.offers.applied": "Activé",
+  "success.offers.proposed": "Attend votre accord",
+  "success.offers.failed": "Il ne s’est pas activé.",
+  "success.offers.modeNotSet":
+    "Le fait qu’il vous demande d’abord n’a pas pu être réglé pour celui-ci.",
+  "success.offers.readFailed":
+    "Ce qui pourrait être activé n’a pas pu être lu.",
+  "success.offers.inPodFailed":
+    "Vos propres réglages à activer n’ont pas pu être lus.",
+  "success.offers.catalogFailed":
+    "Les réglages du catalogue n’ont pas pu être lus.",
+  "success.offers.applyFailed": "L’activation n’a pas abouti.",
+  "success.verbsFailed": "Ce qu’il permet n’a pas pu être lu.",
+  "success.skip": "Passer pour l’instant",
+  "success.another": "Ajouter une autre source",
+  "success.needsYes": "{service} est connecté, une chose attend votre accord",
+  "success.needsYesWhy":
+    "Sa mise en place attend votre accord avant que {service} puisse servir.",
+  "success.review": "Examiner",
+  "success.failed": "{service} n’a pas été connecté",
+  "success.failed.notConnected":
+    "Le pod ne voit pas encore de compte {service}. Essayez de vous reconnecter.",
+  "success.failed.readFailed":
+    "On n’a pas pu vérifier si {service} est connecté.",
+  "success.tryAgain": "Réessayer",
 
   "synced.title": "Source ajoutée",
   "synced.checking": "Première lecture en cours…",

@@ -73,7 +73,7 @@ vi.mock("../side-effects.js", async (importOriginal) => ({
   },
 }));
 
-import { db, listFreshOwedEvents } from "@synap/database";
+import { db, listDueOwedEvents, listFreshOwedEvents } from "@synap/database";
 import {
   dispatchDueOwedEvents,
   dispatchOwed,
@@ -281,6 +281,39 @@ describe("the age floor: the door's inline dispatch gets the head start", () => 
     expect(h.appended).toEqual([]);
     await settle(FLOOR_MS * 2);
     expect(h.appended).toEqual([id]);
+  });
+});
+
+describe("a fact its door holds until it has finished", () => {
+  const owe = () =>
+    db.transaction((tx) =>
+      oweEvent(tx as never, { ...fact(), holdMs: 60_000 })
+    );
+  const aged = () =>
+    q(`update event_outbox set created_at = now() - interval '5 minutes'`);
+
+  /** RED without `claimedUntil` on the owed row. */
+  it("neither the listener nor the sweeper takes it; the door's dispatch delivers it at once", async () => {
+    const owed = await owe();
+    await aged();
+    expect(await listFreshOwedEvents(db as never)).toEqual([]);
+    expect(await listDueOwedEvents(db as never)).toEqual([]);
+    expect(h.appended).toEqual([]);
+    expect(await dispatchOwed(owed)).toBe(1);
+    expect(h.appended).toEqual([owed.id]);
+  });
+
+  it("a door that died: once the hold runs out, the sweeper delivers it", async () => {
+    const owed = await owe();
+    await aged();
+    await q(
+      `update event_outbox set claimed_until = now() - interval '1 second'`
+    );
+    await dispatchDueOwedEvents();
+    expect(h.appended).toEqual([owed.id]);
+    // The door's own dispatch, late: nothing twice.
+    expect(await dispatchOwed(owed)).toBe(0);
+    expect(h.appended).toEqual([owed.id]);
   });
 });
 

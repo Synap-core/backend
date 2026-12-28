@@ -278,10 +278,10 @@ export async function promoteDocumentVersion(
   if (refusal) throw new DocumentReleaseError("FORBIDDEN", refusal);
 
   // The fan-out origin, read before the write (a release through a sync
-  // import's proposal is `sync`, as `recordDomainMutation` resolved it).
+  // import's proposal is `sync`).
   const origin = input.proposalId
     ? await (
-        await import("../../utils/domain-mutation.js")
+        await import("../../utils/fan-out-origin.js")
       ).resolveFanOutOrigin({
         proposalId: input.proposalId,
         subjectType: "document",

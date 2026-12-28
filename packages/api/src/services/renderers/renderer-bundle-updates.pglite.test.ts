@@ -79,6 +79,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap-core/core/control-plane-url", () => ({
   controlPlaneBaseUrl: () => "https://cp.test",
 }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("../../utils/domain-event-bridge.js", () => ({
   emitHubRealtimeEvent: () => undefined,
 }));
@@ -410,7 +414,7 @@ beforeEach(async () => {
   await h.client!.exec(
     `delete from renderer_pack_choices; delete from renderer_host_modules; delete from renderer_bundles;
      delete from renderer_bundle_versions; delete from renderer_bundle_updates;
-     delete from widget_definitions; delete from events;`
+     delete from widget_definitions; delete from events; delete from event_outbox;`
   );
   cp.rows = [];
   cp.publicRows = [];
@@ -729,6 +733,21 @@ describe("a newer version", () => {
     expect(
       (await syncRendererBundleUpdates({ settings: auto, now: NOW })).kind
     ).toBe("updated");
+  });
+
+  it("a pause whose log row cannot be written does not pause", async () => {
+    await installedV1ThenV2(72 * HOUR);
+    await q(
+      `alter table events add constraint refuse_pause check (type <> 'package.updates_paused')`
+    );
+    try {
+      await expect(
+        setRendererBundleUpdatesPaused(person(), { slug: SLUG, paused: true })
+      ).rejects.toThrow();
+    } finally {
+      await q(`alter table events drop constraint refuse_pause`);
+    }
+    expect((await readRendererBundleUpdateState(SLUG))?.pausedAt).toBeNull();
   });
 
   // Synap retired the version this pod runs.

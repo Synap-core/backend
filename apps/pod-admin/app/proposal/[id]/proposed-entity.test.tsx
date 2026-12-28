@@ -53,6 +53,11 @@ vi.mock("../../_lib/object/surfaces-section", () => ({
 vi.mock("../../_lib/object/connected-objects", () => ({
   ConnectedObjects: () => null,
 }));
+// The members section reads `relations.members`: not this suite's subject.
+vi.mock("../../_lib/object/members-section", () => ({
+  MembersSection: () => null,
+}));
+
 /* No renderer bound: the entity-detail slot draws its fallback (the fields). */
 vi.mock("../../_lib/object/content/rendered-object", () => ({
   RenderedObject: (props: {

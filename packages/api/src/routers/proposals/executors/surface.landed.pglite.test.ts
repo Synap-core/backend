@@ -44,9 +44,6 @@ vi.mock("../../../utils/permission-check.js", () => ({
   previewPermissionDecision: vi.fn(async () => ({ decision: "allow" })),
   proposedMessageFor: vi.fn(() => "proposed"),
 }));
-vi.mock("../../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => undefined),
-}));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { surfacesRouter } from "../../surfaces.js";

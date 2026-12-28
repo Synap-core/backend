@@ -143,7 +143,7 @@ function PartSwitch({ place }: { place: DisplayPlaceKey }) {
             href={placeHref(part.key as DisplayPlaceKey, keep)}
             aria-current={selected ? "page" : undefined}
             className={[
-              "-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-[13px] tracking-tight",
+              "-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 type-caption tracking-tight",
               FOCUS_OUTLINE,
               selected
                 ? "border-foreground font-semibold text-foreground"
@@ -265,7 +265,7 @@ export function AttentionRow({ items }: { items: AttentionItem[] }) {
     <div
       role="region"
       aria-label={t("attention.title")}
-      className="mb-5 flex h-9 min-w-0 items-center gap-2 rounded-lg bg-foreground/[0.04] px-3 text-[12.5px] ring-1 ring-inset ring-foreground/10"
+      className="mb-5 flex h-9 min-w-0 items-center gap-2 rounded-lg bg-foreground/[0.04] px-3 type-meta ring-1 ring-inset ring-foreground/10"
     >
       <AlertTriangle
         className="h-3.5 w-3.5 shrink-0 text-foreground/55"
@@ -288,7 +288,7 @@ export function AttentionRow({ items }: { items: AttentionItem[] }) {
               size="sm"
               variant="light"
               radius="md"
-              className="h-7 min-w-0 shrink-0 px-2 text-[12px] text-foreground/65"
+              className="h-7 min-w-0 shrink-0 px-2 type-meta text-foreground/65"
             >
               {t("attention.more", { n: rest.length })}
             </Button>

@@ -250,7 +250,7 @@ export function ToolsList() {
         />
       )}
       {catalog.isError && compositions.isSuccess && (
-        <p className="text-[12px] text-status-stale" role="status">
+        <p className="type-meta text-status-stale" role="status">
           {t("failed.catalog")}
         </p>
       )}
@@ -286,7 +286,7 @@ export function ToolsList() {
       )}
 
       {settled && skills.capped && (
-        <p className="text-[11.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("skills.capped", { n: skills.shown })}
         </p>
       )}

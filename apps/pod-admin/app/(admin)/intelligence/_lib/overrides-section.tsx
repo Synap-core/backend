@@ -239,10 +239,10 @@ function AddOverrideModal({
     <Modal isOpen onOpenChange={(o) => !o && onClose()} size="md">
       <ModalContent className="bg-background">
         <ModalHeader className="flex flex-col gap-0.5 px-5 pt-5 pb-2">
-          <span className="text-[14px] font-medium text-foreground">
+          <span className="type-row-title font-medium text-foreground">
             Add override
           </span>
-          <span className="text-[11.5px] text-foreground/65">
+          <span className="type-meta text-foreground/65">
             The model this person's or this space's AI runs on. A person's model
             beats their space's.
           </span>

@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
   answer: vi.fn(),
   attest: vi.fn(),
   ask: vi.fn(),
+  notMine: vi.fn(),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -49,6 +50,7 @@ vi.mock(
       ...actual,
       answerSessionSlot: (...a: unknown[]) => m.answer(...a),
       attestSessionSlot: (...a: unknown[]) => m.attest(...a),
+      notMineSessionSlot: (...a: unknown[]) => m.notMine(...a),
     };
   }
 );
@@ -84,6 +86,7 @@ beforeEach(() => {
   m.answer.mockReset();
   m.attest.mockReset();
   m.ask.mockReset();
+  m.notMine.mockReset();
 });
 
 describe("agent keys are refused on every person door", () => {
@@ -246,4 +249,32 @@ describe("askAboutSlot contract", () => {
       person().askAboutSlot({ sessionId: SESSION, expectedLabel: "K" })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
+});
+
+describe("askVersion on every person door", () => {
+  const doors = [
+    ["attestOutput", m.attest],
+    ["unblockOutput", m.notMine],
+    ["askAboutSlot", m.ask],
+  ] as const;
+
+  it.each(doors)(
+    "%s hands the service the version and refuses a revised one (ask_changed:)",
+    async (door, service) => {
+      service.mockResolvedValue({ status: "ask_revised" });
+      await expect(
+        person()[door]({
+          sessionId: SESSION,
+          expectedLabel: "K",
+          askVersion: 2,
+        })
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringMatching(/^ask_changed:/),
+      });
+      expect(service).toHaveBeenCalledWith(
+        expect.objectContaining({ askVersion: 2 })
+      );
+    }
+  );
 });
