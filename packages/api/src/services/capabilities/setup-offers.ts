@@ -177,20 +177,21 @@ async function resolveTool(
     );
 
   const wanted = normalizeServiceId(input.provider);
-  const matched = input.toolId || input.capabilityId
-    ? rows
-    : rows.filter((t) => {
-        const service = (t.service as { service?: unknown } | null)?.service;
-        const id =
-          normalizeServiceId(typeof service === "string" ? service : null) ??
-          resolveServiceIdFor({
-            provider: t.name,
-            credentialRef: t.credentialRef ?? null,
-          });
-        return wanted
-          ? id === wanted
-          : t.name.toLowerCase() === input.provider!.toLowerCase();
-      });
+  const matched =
+    input.toolId || input.capabilityId
+      ? rows
+      : rows.filter((t) => {
+          const service = (t.service as { service?: unknown } | null)?.service;
+          const id =
+            normalizeServiceId(typeof service === "string" ? service : null) ??
+            resolveServiceIdFor({
+              provider: t.name,
+              credentialRef: t.credentialRef ?? null,
+            });
+          return wanted
+            ? id === wanted
+            : t.name.toLowerCase() === input.provider!.toLowerCase();
+        });
   if ((input.toolId || input.capabilityId) && matched.length === 0)
     return "not_found";
 

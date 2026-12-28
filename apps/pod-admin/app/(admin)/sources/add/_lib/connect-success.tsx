@@ -230,10 +230,11 @@ function isNotFound(error: unknown): boolean {
 type OffersTarget = { provider: string } | { capabilityId: string };
 
 function useSetupOffers(target: OffersTarget, enabled: boolean) {
-  const read = trpc.connectors.setupOffers.useQuery(
-    target,
-    { enabled, retry: false, staleTime: 0 }
-  );
+  const read = trpc.connectors.setupOffers.useQuery(target, {
+    enabled,
+    retry: false,
+    staleTime: 0,
+  });
   const apply = trpc.connectors.applySetupOffers.useMutation();
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   const [auto, setAuto] = useState<ReadonlySet<string>>(new Set());
