@@ -7,7 +7,9 @@
  * (`shares.sharePage`, `updatePage`, `unsharePage`, `listPageShares`).
  *
  * What it says plainly, because the person would otherwise assume the reverse:
- *   - no email is sent today: the invite link is here, ONCE, to send by hand;
+ *   - no email is sent today: the invite link is here, ONCE, to send by hand
+ *     (kept per address while the page is open, in that person's ⋯);
+ *   - only who joined can open it: an invited person is said to be invited;
  *   - a page made again changes nothing for them until it is sent;
  *   - stopping closes the page for them, and a copy already open in their
  *     browser cannot be taken back.
@@ -16,12 +18,13 @@
  *
  * ONE state per page, held OUTSIDE the popover (`usePagePeople`, from
  * `WithShare`), like the Public copy section: the once-shown link outlives a
- * panel that closes. Each row's two acts sit behind its one ⋯.
+ * panel that closes. A row's acts sit behind its one ⋯.
  */
 
-import { useCallback, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   Button,
+  Checkbox,
   Dropdown,
   DropdownItem,
   DropdownMenu,
@@ -39,27 +42,46 @@ import {
   PEOPLE_SHOWN,
   endDateOf,
   endDateToSend,
+  heldEndOf,
   pageInviteOf,
   peopleFailureOf,
   peopleReadOf,
+  personAt,
+  standingOf,
   type PageInvite,
   type PagePerson,
   type PeopleFailure,
   type PeopleRead,
+  type PersonStanding,
 } from "./page-people-model";
 import { inviteLinkPath, validEmail } from "./person-share-model";
 
 type Pending = { act: "invite" } | { act: "send" | "stop"; shareId: string };
 
+/** An invite link the pod gave ONCE: kept while the page is open, per address. */
+interface HeldLink {
+  documentId: string;
+  email: string;
+  url: string;
+  copied: boolean;
+}
+
 export interface PagePeople {
   read: PeopleRead;
   email: string;
-  /** The end date typed (`YYYY-MM-DD`), or empty: until Stop. */
+  /** The end date typed (`YYYY-MM-DD`), or empty. */
   until: string;
-  invalid: "email" | "until" | null;
+  /** "No end date" was chosen, over the one the person has. */
+  noEnd: boolean;
+  invalid: "email" | "until" | "untilUnfinished" | null;
   pending: Pending | null;
   failure: PeopleFailure | null;
-  invite: PageInvite | null;
+  /** What the last invitation or new version came to, in words. */
+  outcome: { kind: PageInvite["kind"]; email: string; words: string } | null;
+  /** The links still here to copy, for this page. */
+  links: readonly HeldLink[];
+  /** The clipboard refused the last link: it is shown to be copied by hand. */
+  copyFailed: boolean;
   /** The person whose Stop is being confirmed. */
   stopping: string | null;
   /** Somebody was just stopped: what that does not undo is said. */
@@ -68,12 +90,21 @@ export interface PagePeople {
   onRetry: () => void;
   onEmail: (value: string) => void;
   onUntil: (value: string) => void;
-  onInvite: () => void;
+  onNoEnd: (value: boolean) => void;
+  /** `unfinished`: a date is half typed, which the field reports as empty. */
+  onInvite: (input: { unfinished: boolean }) => void;
   onSend: (person: PagePerson) => void;
   onAskStop: (shareId: string | null) => void;
   onStop: (person: PagePerson) => void;
-  onCopyResult: (ok: boolean) => void;
+  onCopyResult: (email: string, ok: boolean) => void;
+  /** Bring a person's held link back, and copy it. */
+  onCopyLink: (email: string) => void;
 }
+
+const onDay = (date: Date | string) =>
+  formatAbsoluteDate(new Date(date), Date.now(), {
+    locale: ambientCatalogLocale(),
+  });
 
 /** The section's reads and acts for a made page; asks nothing when `enabled` is false. */
 export function usePagePeople(
@@ -85,16 +116,40 @@ export function usePagePeople(
   const [opened, setOpened] = useState(false);
   const [email, setEmail] = useState("");
   const [until, setUntil] = useState("");
+  const [noEnd, setNoEnd] = useState(false);
   const [invalid, setInvalid] = useState<PagePeople["invalid"]>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [failure, setFailure] = useState<PeopleFailure | null>(null);
   const [stopping, setStopping] = useState<string | null>(null);
   const [stopped, setStopped] = useState(false);
-  // For the page it was made for (`usePublicCopy`, the same reason).
-  const [handed, setHanded] = useState<{
-    documentId: string;
-    invite: PageInvite;
-  } | null>(null);
+  const [outcome, setOutcome] = useState<PagePeople["outcome"]>(null);
+  const [links, setLinks] = useState<HeldLink[]>([]);
+  const [copyFailed, setCopyFailed] = useState(false);
+
+  const settle = () => {
+    setInvalid(null);
+    setFailure(null);
+    setStopping(null);
+    setStopped(false);
+  };
+  const clearForm = () => {
+    setEmail("");
+    setUntil("");
+    setNoEnd(false);
+  };
+  // Another page is on screen: what was typed and said was about the last one.
+  // The links stay, each with its own page.
+  const [page, setPage] = useState(documentId);
+  if (page !== documentId) {
+    setPage(documentId);
+    clearForm();
+    settle();
+    setOutcome(null);
+    setCopyFailed(false);
+  }
+  const onScreen = useRef(documentId);
+  onScreen.current = documentId;
+
   const asked = enabled && opened;
   const list = trpc.shares.listPageShares.useQuery(
     { documentId },
@@ -104,63 +159,128 @@ export function usePagePeople(
   const update = trpc.shares.updatePage.useMutation();
   const unshare = trpc.shares.unsharePage.useMutation();
 
-  /** One act at a time; its failure kept as a line, the list read again. */
-  const run = async (what: Pending, act: () => Promise<string>) => {
-    if (pending) return;
+  /**
+   * One act at a time (a ref: two presses in one frame are one act); its
+   * failure kept as a line, the list read again. What it changes on screen
+   * (`act`'s result, `failed`) only while its page is still the one shown.
+   */
+  const busy = useRef(false);
+  const run = async (
+    what: Pending,
+    act: () => Promise<{ words: string; show: () => void }>
+  ) => {
+    if (busy.current) return;
+    busy.current = true;
+    const here = () => onScreen.current === documentId;
     setPending(what);
     setFailure(null);
     setStopped(false);
     try {
-      say(await act());
+      const { words, show } = await act();
+      if (here()) show();
+      say(words);
     } catch (error) {
       const why =
-        error instanceof NoVersion
-          ? "noVersion"
-          : peopleFailureOf(error, what.act === "invite" ? "invite" : "act");
-      setFailure(why);
+        error instanceof NothingAsked ? error.why : peopleFailureOf(error);
+      if (here()) setFailure(why);
       say(t(FAILED_WORDS[why]));
     }
     // A failed re-read shows as the list's own failure.
     await list.refetch();
+    busy.current = false;
     setPending(null);
   };
 
   /** The page as the pod has it now: its newest version, the one just made. */
   const readNow = async () => {
-    const { data } = await list.refetch();
-    if (!data?.latestVersion) throw new NoVersion();
+    // A failed re-read keeps the last answer beside its error: never sent from.
+    const { data, error } = await list.refetch();
+    if (error) throw new NothingAsked("notRead");
+    if (!data?.latestVersion) throw new NothingAsked("noVersion");
     return { versionId: data.latestVersion.id, people: data.people };
+  };
+
+  /** What sharing came to: its words, and its link kept for that address. */
+  const cameTo = (
+    invite: PageInvite,
+    sent: boolean
+  ): { words: string; show: () => void } => {
+    const words = outcomeWords(invite, sent);
+    if (invite.kind === "copyLink" && invite.token) {
+      const url = new URL(
+        inviteLinkPath(invite.token),
+        window.location.origin
+      ).toString();
+      // A new link for an address kills the one before it, and only that one.
+      setLinks((all) => [
+        ...all.filter(
+          (l) => l.documentId !== documentId || l.email !== invite.email
+        ),
+        { documentId, email: invite.email, url, copied: false },
+      ]);
+    }
+    return {
+      words,
+      show: () => {
+        setOutcome({ kind: invite.kind, email: invite.email, words });
+        setCopyFailed(false);
+      },
+    };
+  };
+
+  const onCopyResult = (address: string, ok: boolean) => {
+    setCopyFailed(!ok);
+    if (ok) {
+      setLinks((all) =>
+        all.map((l) =>
+          l.documentId === documentId && l.email === address
+            ? { ...l, copied: true }
+            : l
+        )
+      );
+    }
+    say(t(ok ? "share.person.copyLink.copied" : "share.page.link.copyFailed"));
   };
 
   return {
     read: peopleReadOf({ asked, data: list.data, error: list.error }),
     email,
     until,
+    noEnd,
     invalid,
     pending,
     failure,
-    invite: handed?.documentId === documentId ? handed.invite : null,
+    outcome,
+    links: links.filter((l) => l.documentId === documentId),
+    copyFailed,
     stopping,
     stopped,
-    onOpen: useCallback(() => {
+    onOpen: () => {
+      settle();
+      // Asked once already: read again, since others share it too.
+      if (asked) void list.refetch();
       setOpened(true);
-      setStopping(null);
-      setFailure(null);
-      setStopped(false);
-    }, []),
+    },
     onRetry: () => void list.refetch(),
     onEmail: (value) => {
       setEmail(value);
       setInvalid(null);
+      setNoEnd(false);
+      setStopping(null);
     },
     onUntil: (value) => {
       setUntil(value);
       setInvalid(null);
     },
-    onInvite: () => {
+    onNoEnd: setNoEnd,
+    onInvite: ({ unfinished }) => {
       const address = email.trim();
       if (!validEmail(address)) {
         setInvalid("email");
+        return;
+      }
+      if (unfinished) {
+        setInvalid("untilUnfinished");
         return;
       }
       const end = endDateOf(until, Date.now());
@@ -174,20 +294,31 @@ export function usePagePeople(
           documentId,
           versionId,
           email: address,
-          expiresAt: endDateToSend(end.at, address, people, Date.now()),
+          expiresAt: endDateToSend({
+            typed: end.at,
+            held: heldEndOf(address, people, Date.now()),
+            noEnd,
+          }),
         });
-        const invite = pageInviteOf(result, address);
-        setHanded({ documentId, invite });
-        setEmail("");
-        setUntil("");
-        return t(INVITE_WORDS[invite.kind], { email: invite.email });
+        const { words, show } = cameTo(pageInviteOf(result, address), false);
+        return {
+          words,
+          show: () => {
+            show();
+            clearForm();
+          },
+        };
       });
     },
     onSend: (person) =>
       void run({ act: "send", shareId: person.shareId }, async () => {
         const { versionId } = await readNow();
-        await update.mutateAsync({ shareId: person.shareId, versionId });
-        return t("share.page.sentVersion", { email: person.email });
+        const result = await update.mutateAsync({
+          shareId: person.shareId,
+          versionId,
+        });
+        // Somebody whose invitation ran out gets a new one, with its link.
+        return cameTo(pageInviteOf(result, person.email), true);
       }),
     onAskStop: (shareId) => {
       setStopping(shareId);
@@ -196,26 +327,66 @@ export function usePagePeople(
     onStop: ({ shareId, email: stoppedEmail }) =>
       void run({ act: "stop", shareId }, async () => {
         await unshare.mutateAsync({ shareId });
-        setStopping(null);
         // Their link is dead with it: never left there to copy. Somebody
-        // else's, shown once, stays.
-        setHanded((h) => (h?.invite.email === stoppedEmail ? null : h));
-        setStopped(true);
-        return t("share.page.stopped");
+        // else's stays.
+        setLinks((all) =>
+          all.filter(
+            (l) => l.documentId !== documentId || l.email !== stoppedEmail
+          )
+        );
+        return {
+          words: t("share.page.stopped"),
+          show: () => {
+            setStopping(null);
+            setOutcome((o) => (o?.email === stoppedEmail ? null : o));
+            setStopped(true);
+          },
+        };
       }),
-    onCopyResult: (ok) =>
-      say(t(ok ? "share.person.copyLink.copied" : "share.link.copyFailed")),
+    onCopyResult,
+    onCopyLink: (address) => {
+      const link = links.find(
+        (l) => l.documentId === documentId && l.email === address
+      );
+      if (!link) return;
+      setOutcome({
+        kind: "copyLink",
+        email: address,
+        words: t("share.page.link.again", { email: address }),
+      });
+      setStopped(false);
+      void copyText(link.url).then((ok) => onCopyResult(address, ok));
+    },
   };
 }
 
-/** The pod holds no version of the page to send. */
-class NoVersion extends Error {}
+const copyText = async (text: string) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** The pod was asked for nothing: the page was not read, or has no version. */
+class NothingAsked extends Error {
+  constructor(readonly why: "notRead" | "noVersion") {
+    super(why);
+  }
+}
 
 const FAILED_WORDS = {
-  changed: "share.page.failed.changed",
+  notRead: "share.page.failed.notRead",
   noVersion: "share.page.failed.noVersion",
-  invite: "share.page.failed.invite",
-  act: "share.page.failed.act",
+  changed: "share.page.failed.changed",
+  policy: "share.person.refused.policy",
+  notAllowed: "share.page.notAllowed",
+  version: "share.page.failed.version",
+  ended: "share.page.failed.ended",
+  email: "share.person.invalid",
+  until: "share.page.until.past",
+  unsure: "share.page.failed.unsure",
 } as const satisfies Record<PeopleFailure, ExportCopyKey>;
 
 const INVITE_WORDS = {
@@ -226,21 +397,62 @@ const INVITE_WORDS = {
   proposed: "share.person.proposed",
 } as const satisfies Record<PageInvite["kind"], ExportCopyKey>;
 
+/** A new version sent: only who joined can open it already. */
+const SENT_WORDS = {
+  ...INVITE_WORDS,
+  copyLink: "share.page.sentVersion.copyLink",
+  alreadyInvited: "share.page.sentVersion.invited",
+  joined: "share.page.sentVersion",
+} as const satisfies Record<PageInvite["kind"], ExportCopyKey>;
+
+function outcomeWords(invite: PageInvite, sent: boolean): string {
+  const t = exportT();
+  const words = t((sent ? SENT_WORDS : INVITE_WORDS)[invite.kind], {
+    email: invite.email,
+  });
+  return invite.kind === "copyLink" && invite.until
+    ? `${words} ${t("share.page.copyLink.until", { date: onDay(invite.until) })}`
+    : words;
+}
+
 const STATUS_WORDS = {
   joined: "share.page.status.joined",
   invited: "share.person.list.invited",
   invite_expired: "share.page.status.inviteExpired",
   expired: "share.page.status.expired",
-} as const satisfies Record<PagePerson["status"], ExportCopyKey>;
+  blocked: "share.page.status.blocked",
+} as const satisfies Record<PersonStanding, ExportCopyKey>;
+
+const INVALID_DATE_WORDS = {
+  until: "share.page.until.past",
+  untilUnfinished: "share.page.until.unfinished",
+} as const;
 
 const LINE = "type-meta leading-relaxed text-foreground/65";
 
 export function PagePeopleSection({ people }: { people: PagePeople }) {
   const t = exportT();
   const headingId = useId();
-  const { read } = people;
+  const { read, stopping, stopped } = people;
+  // A press on Stop or Keep sharing removes the button that had the focus: it
+  // goes to what was said, or back to the person's own menu.
+  const section = useRef<HTMLElement>(null);
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    const was = asked.current;
+    asked.current = stopping;
+    if (!was || stopping) return;
+    if (document.activeElement && document.activeElement !== document.body)
+      return;
+    section.current
+      ?.querySelector<HTMLElement>(
+        stopped ? "[data-page-stopped]" : `[data-person-more="${was}"]`
+      )
+      ?.focus();
+  }, [stopping, stopped]);
   return (
     <section
+      ref={section}
       aria-labelledby={headingId}
       className="flex flex-col items-start gap-2"
       data-page-people={read.state}
@@ -269,33 +481,45 @@ export function PagePeopleSection({ people }: { people: PagePeople }) {
           )}
         </p>
       )}
+      {read.state === "read" &&
+        (read.data.allowed ? (
+          <InviteForm people={people} listed={read.data.people} />
+        ) : (
+          <p className={LINE}>{t("share.person.refused.policy")}</p>
+        ))}
+      {/* What an act came to stays, whatever the list then says: a link is
+          given once, and a failed re-read must not take it away. */}
+      {people.failure && (
+        <p className="type-meta leading-relaxed text-danger" role="alert">
+          {t(FAILED_WORDS[people.failure])}
+        </p>
+      )}
+      <Outcome people={people} />
+      {stopped && (
+        <p className={LINE} data-page-stopped="" tabIndex={-1}>
+          {t("share.page.stopped")}
+        </p>
+      )}
       {read.state === "read" && (
-        <>
-          {read.data.allowed ? (
-            <InviteForm people={people} />
-          ) : (
-            <p className={LINE}>{t("share.person.refused.policy")}</p>
-          )}
-          {people.failure && (
-            <p className="type-meta leading-relaxed text-danger" role="alert">
-              {t(FAILED_WORDS[people.failure])}
-            </p>
-          )}
-          {people.invite && <InviteLine people={people} />}
-          {people.stopped && (
-            <p className={LINE} data-page-stopped="">
-              {t("share.page.stopped")}
-            </p>
-          )}
-          <PeopleRows people={people} listing={read.data} />
-        </>
+        <PeopleRows people={people} listing={read.data} />
       )}
     </section>
   );
 }
 
-function InviteForm({ people }: { people: PagePeople }) {
+function InviteForm({
+  people,
+  listed,
+}: {
+  people: PagePeople;
+  listed: readonly PagePerson[];
+}) {
   const t = exportT();
+  const held = heldEndOf(people.email, listed, Date.now());
+  const badDate =
+    people.invalid === "until" || people.invalid === "untilUnfinished"
+      ? people.invalid
+      : null;
   return (
     <>
       <p className={LINE}>{t("share.page.explain")}</p>
@@ -304,7 +528,11 @@ function InviteForm({ people }: { people: PagePeople }) {
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          people.onInvite();
+          const date =
+            event.currentTarget.querySelector<HTMLInputElement>(
+              'input[type="date"]'
+            );
+          people.onInvite({ unfinished: date?.validity.badInput ?? false });
         }}
       >
         <Input
@@ -330,16 +558,27 @@ function InviteForm({ people }: { people: PagePeople }) {
               labelPlacement="outside-left"
               value={people.until}
               onValueChange={people.onUntil}
-              isInvalid={people.invalid === "until"}
+              isInvalid={badDate !== null}
               description={
-                people.until === "" ? t("share.page.until.none") : undefined
+                people.until !== ""
+                  ? undefined
+                  : held && !people.noEnd
+                    ? t("share.page.until.held", { date: onDay(held) })
+                    : t("share.page.until.none")
               }
               errorMessage={
-                people.invalid === "until"
-                  ? t("share.page.until.past")
-                  : undefined
+                badDate ? t(INVALID_DATE_WORDS[badDate]) : undefined
               }
             />
+            {held && people.until === "" && (
+              <Checkbox
+                size="sm"
+                isSelected={people.noEnd}
+                onValueChange={people.onNoEnd}
+              >
+                {t("share.page.until.noEnd")}
+              </Checkbox>
+            )}
             {/* Quiet: Copy link is the sections' one filled act. */}
             <Button
               type="submit"
@@ -357,28 +596,44 @@ function InviteForm({ people }: { people: PagePeople }) {
   );
 }
 
-function InviteLine({ people }: { people: PagePeople }) {
+/**
+ * What the last act came to, with the person's link while it is here. Aside
+ * while somebody else is being invited or stopped: one thing at a time, and
+ * the link stays in that person's ⋯.
+ */
+function Outcome({ people }: { people: PagePeople }) {
   const t = exportT();
-  const invite = people.invite!;
+  const { outcome } = people;
+  if (!outcome || people.stopping || people.email.trim() !== "") return null;
+  const link = people.links.find((l) => l.email === outcome.email);
   return (
     <div
-      className="flex flex-col items-start gap-2"
-      data-page-invite={invite.kind}
+      className="flex w-full flex-col items-start gap-2"
+      data-page-invite={outcome.kind}
     >
-      <p className={LINE}>
-        {t(INVITE_WORDS[invite.kind], { email: invite.email })}
-      </p>
-      {invite.kind === "copyLink" && invite.token && (
+      <p className={LINE}>{outcome.words}</p>
+      {link && !people.copyFailed && (
         <CopyButton
-          text={new URL(
-            inviteLinkPath(invite.token),
-            window.location.origin
-          ).toString()}
+          text={link.url}
           label={t("share.person.copyLink.copy")}
           copiedLabel={t("share.person.copyLink.copied")}
           variant="flat"
-          onResult={people.onCopyResult}
+          onResult={(ok) => people.onCopyResult(link.email, ok)}
         />
+      )}
+      {link && people.copyFailed && (
+        <>
+          <p className="type-meta leading-relaxed text-danger" role="alert">
+            {t("share.page.link.copyFailed")}
+          </p>
+          <Input
+            size="sm"
+            isReadOnly
+            aria-label={t("share.page.link.field", { email: link.email })}
+            value={link.url}
+            onFocus={(event) => (event.target as HTMLInputElement).select()}
+          />
+        </>
       )}
     </div>
   );
@@ -397,30 +652,41 @@ function PeopleRows({
   if (rows.length === 0) {
     return <p className={LINE}>{t("share.person.list.none")}</p>;
   }
-  const shown = all ? rows : rows.slice(0, PEOPLE_SHOWN);
+  // Inviting: only what this address already has; the rest is back after.
+  const inviting = listing.allowed && people.email.trim() !== "";
+  const same = inviting ? personAt(people.email, rows) : null;
+  const shown = inviting
+    ? same
+      ? [same]
+      : []
+    : all
+      ? rows
+      : rows.slice(0, PEOPLE_SHOWN);
   return (
     <>
-      <ul className="flex w-full flex-col gap-1">
-        {shown.map((p) => (
-          <li key={p.shareId} data-page-person={p.status}>
-            {people.stopping === p.shareId ? (
-              <ConfirmStop person={p} people={people} />
-            ) : (
-              <PersonLine
-                person={p}
-                people={people}
-                canSend={listing.allowed}
-              />
-            )}
-          </li>
-        ))}
-      </ul>
-      {rows.length > shown.length && (
+      {shown.length > 0 && (
+        <ul className="flex w-full flex-col gap-1">
+          {shown.map((p) => (
+            <li key={p.shareId} data-page-person={p.status}>
+              {people.stopping === p.shareId ? (
+                <ConfirmStop person={p} people={people} />
+              ) : (
+                <PersonLine
+                  person={p}
+                  people={people}
+                  allowed={listing.allowed}
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!inviting && rows.length > shown.length && (
         <Button size="sm" variant="light" onPress={() => setAll(true)}>
           {t("share.page.showAll", { n: rows.length })}
         </Button>
       )}
-      {all && listing.truncated && (
+      {!inviting && all && listing.truncated && (
         <p className={LINE}>{t("share.page.truncated", { n: rows.length })}</p>
       )}
     </>
@@ -430,35 +696,35 @@ function PeopleRows({
 function PersonLine({
   person,
   people,
-  canSend,
+  allowed,
 }: {
   person: PagePerson;
   people: PagePeople;
-  canSend: boolean;
+  allowed: boolean;
 }) {
   const t = exportT();
   const name = person.name ?? person.email;
-  const behind = person.behind && canSend && person.status !== "expired";
+  const standing = standingOf(person, allowed);
+  const behind = person.behind && allowed && standing !== "expired";
+  const link =
+    standing === "invited"
+      ? people.links.find((l) => l.email === person.email)
+      : undefined;
+  const facts = [
+    t(STATUS_WORDS[standing]),
+    ...(person.expiresAt && standing !== "expired"
+      ? [t("share.page.status.until", { date: onDay(person.expiresAt) })]
+      : []),
+    ...(behind ? [t("share.page.status.behind")] : []),
+    ...(link && !link.copied ? [t("share.page.status.linkNotCopied")] : []),
+  ];
   return (
     <div className="type-meta flex items-center gap-2">
-      <span
-        className="min-w-0 flex-1 truncate text-foreground"
-        title={person.email}
-      >
-        {name}
-      </span>
-      <span className="shrink-0 text-foreground/65">
-        {t(behind ? "share.page.status.behind" : STATUS_WORDS[person.status])}
-        {person.expiresAt && person.status !== "expired" && (
-          <>
-            {" · "}
-            {t("share.page.status.until", {
-              date: formatAbsoluteDate(new Date(person.expiresAt), Date.now(), {
-                locale: ambientCatalogLocale(),
-              }),
-            })}
-          </>
-        )}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-foreground" title={person.email}>
+          {name}
+        </span>
+        <span className="text-foreground/65">{facts.join(" · ")}</span>
       </span>
       <Dropdown placement="bottom-end">
         <DropdownTrigger>
@@ -468,6 +734,7 @@ function PersonLine({
             variant="light"
             radius="md"
             aria-label={t("share.page.more", { name })}
+            data-person-more={person.shareId}
             isLoading={
               people.pending !== null &&
               people.pending.act !== "invite" &&
@@ -486,6 +753,16 @@ function PersonLine({
                     onPress={() => people.onSend(person)}
                   >
                     {t("share.page.sendVersion")}
+                  </DropdownItem>,
+                ]
+              : []),
+            ...(link
+              ? [
+                  <DropdownItem
+                    key="link"
+                    onPress={() => people.onCopyLink(person.email)}
+                  >
+                    {t("share.page.link.copyTheirs")}
                   </DropdownItem>,
                 ]
               : []),

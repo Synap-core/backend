@@ -111,6 +111,8 @@ export const en = {
   "share.who.unsure": "{who}. Not checked: whether anyone else can.",
   "share.who.andPeople":
     "{who}, and {n, plural, one {1 person} other {{n} people}} you shared it with",
+  "share.who.invited":
+    "{n, plural, one {1 person is invited} other {{n} people are invited}}, and can open it after joining.",
   "share.notMade": "Make it with these settings to share it.",
   "share.make": "Make it",
   "share.makeAgain": "Make it again",
@@ -238,6 +240,8 @@ export const fr: Catalog<typeof en> = {
   "share.who.unsure": "{who}. Non vérifié : si d’autres le peuvent.",
   "share.who.andPeople":
     "{who}, et {n, plural, one {1 personne} other {{n} personnes}} avec qui vous l’avez partagé",
+  "share.who.invited":
+    "{n, plural, one {1 personne est invitée et pourra l’ouvrir} other {{n} personnes sont invitées et pourront l’ouvrir}} après avoir accepté.",
   "share.notMade": "Créez-le avec ces réglages pour le partager.",
   "share.make": "Créer",
   "share.makeAgain": "Créer à nouveau",

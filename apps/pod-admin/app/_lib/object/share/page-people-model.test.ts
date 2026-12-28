@@ -1,18 +1,22 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 import { en, fr } from "../export/copy";
 import {
+  REFUSAL_WORDS,
   endDateOf,
   endDateToSend,
+  heldEndOf,
   pageInviteOf,
+  peopleCountOf,
   peopleFailureOf,
   peopleReadOf,
-  peopleWhoCanOpen,
   type PageShareListing,
   type PagePerson,
 } from "./page-people-model";
 
-const coded = (code: string) => ({ data: { code } });
+const coded = (code: string, message = "") => ({ message, data: { code } });
 const person = (status: PagePerson["status"]): PagePerson => ({
   shareId: status,
   email: `${status}@x.io`,
@@ -52,37 +56,48 @@ describe("the read", () => {
 });
 
 describe("who can open it", () => {
-  it("those who joined or hold an open invitation, not a dead one", () => {
-    expect(
-      peopleWhoCanOpen({
-        state: "read",
-        data: listing([
-          person("joined"),
-          person("invited"),
-          person("invite_expired"),
-          person("expired"),
-        ]),
-      })
-    ).toBe(2);
+  const everyone = listing([
+    person("joined"),
+    person("invited"),
+    person("invite_expired"),
+    person("expired"),
+  ]);
+
+  it("those who joined; an open invitation is counted apart, a dead one not at all", () => {
+    expect(peopleCountOf({ state: "read", data: everyone })).toEqual({
+      joined: 1,
+      invited: 1,
+    });
   });
 
-  it("is not known, never nobody, until the pod said", () => {
-    expect(peopleWhoCanOpen({ state: "loading" })).toBeNull();
-    expect(peopleWhoCanOpen({ state: "failed" })).toBeNull();
+  it("nobody, once the space shares with nobody outside it: the pod refuses each open", () => {
     expect(
-      peopleWhoCanOpen({ state: "refused", why: "notAllowed" })
-    ).toBeNull();
+      peopleCountOf({ state: "read", data: { ...everyone, allowed: false } })
+    ).toEqual({ joined: 0, invited: 0 });
+  });
+
+  it("is not known, never nobody, until the pod said; a page in no space reaches nobody by name", () => {
+    expect(peopleCountOf({ state: "loading" })).toBeNull();
+    expect(peopleCountOf({ state: "failed" })).toBeNull();
+    expect(peopleCountOf({ state: "refused", why: "notAllowed" })).toBeNull();
+    expect(peopleCountOf({ state: "refused", why: "noSpace" })).toEqual({
+      joined: 0,
+      invited: 0,
+    });
   });
 });
 
 describe("what an invitation came to", () => {
-  const result = (over: Record<string, unknown>) =>
+  const result = (
+    over: Record<string, unknown>,
+    accessEnds: Date | null = null
+  ) =>
     ({
       status: "created",
       shareId: "s1",
       email: "a@x.io",
       versionId: "v1",
-      expiresAt: null,
+      expiresAt: accessEnds,
       frozen: null,
       rowsWritten: 1,
       person: {
@@ -100,6 +115,7 @@ describe("what an invitation came to", () => {
       kind: "copyLink",
       email: "a@x.io",
       token: "tok",
+      until: null,
     });
     expect(pageInviteOf(result({ emailSent: true }), "a").kind).toBe("emailed");
   });
@@ -114,11 +130,51 @@ describe("what an invitation came to", () => {
     ).toEqual({ kind: "proposed", email: "a@x.io" });
   });
 
-  it("a share that changed meanwhile is told apart from one that failed", () => {
-    expect(peopleFailureOf(coded("CONFLICT"), "invite")).toBe("changed");
-    expect(peopleFailureOf(coded("NOT_FOUND"), "act")).toBe("changed");
-    expect(peopleFailureOf(new Error("x"), "invite")).toBe("invite");
-    expect(peopleFailureOf(new Error("x"), "act")).toBe("act");
+  it("the link works until the invitation or their access ends, whichever is first", () => {
+    const [soon, week] = [new Date(2027, 0, 2), new Date(2027, 0, 7)];
+    const untilOf = (invite: Date | null, access: Date | null) =>
+      pageInviteOf(result({ expiresAt: invite }, access), "a");
+    expect(untilOf(week, soon)).toMatchObject({ until: soon });
+    expect(untilOf(soon, week)).toMatchObject({ until: soon });
+    expect(untilOf(week, null)).toMatchObject({ until: week });
+  });
+});
+
+describe("why an act did not land", () => {
+  it("each refusal keeps its reason", () => {
+    const why = (code: string, words: string) =>
+      peopleFailureOf(coded(code, `x ${words}.`));
+    expect(why("CONFLICT", "")).toBe("changed");
+    expect(why("NOT_FOUND", "")).toBe("changed");
+    expect(why("FORBIDDEN", REFUSAL_WORDS.policy)).toBe("policy");
+    expect(why("FORBIDDEN", "Only the page's owner")).toBe("notAllowed");
+    expect(why("BAD_REQUEST", REFUSAL_WORDS.version)).toBe("version");
+    expect(why("BAD_REQUEST", REFUSAL_WORDS.otherVersion)).toBe("version");
+    expect(why("BAD_REQUEST", REFUSAL_WORDS.ended)).toBe("ended");
+    expect(why("BAD_REQUEST", REFUSAL_WORDS.until)).toBe("until");
+    expect(why("BAD_REQUEST", REFUSAL_WORDS.email)).toBe("email");
+    expect(why("BAD_REQUEST", '"path": ["email"]')).toBe("email");
+  });
+
+  it("no answer, or a fault, is never said to have changed nothing", () => {
+    expect(peopleFailureOf(new Error("Failed to fetch"))).toBe("unsure");
+    expect(peopleFailureOf(coded("INTERNAL_SERVER_ERROR"))).toBe("unsure");
+    expect(peopleFailureOf(null)).toBe("unsure");
+  });
+
+  it("the words looked for are the pod's own", () => {
+    const door = readFileSync(
+      fileURLToPath(
+        new URL(
+          "../../../../../../packages/api/src/services/sharing/page-share.ts",
+          import.meta.url
+        )
+      ),
+      "utf8"
+    );
+    for (const words of Object.values(REFUSAL_WORDS)) {
+      expect(door, words).toContain(words);
+    }
   });
 });
 
@@ -138,17 +194,24 @@ describe("the end date", () => {
     expect(endDateOf("soon", now)).toEqual({ ok: false });
   });
 
-  it("none typed keeps the one the person has, never lengthens it unsaid", () => {
+  it("none typed keeps the one the person has, unless no end was asked for", () => {
+    const held = new Date(2027, 1, 1);
+    const typed = new Date(2027, 2, 1);
+    const send = (over: Partial<Parameters<typeof endDateToSend>[0]>) =>
+      endDateToSend({ typed: null, held, noEnd: false, ...over });
+    expect(send({})).toEqual(held);
+    expect(send({ typed })).toEqual(typed);
+    expect(send({ noEnd: true })).toBeNull();
+    expect(send({ held: null })).toBeNull();
+  });
+
+  it("the date they have: found by address, and only while it is ahead", () => {
     const held = new Date(2027, 1, 1);
     const people = [{ ...person("joined"), email: "a@x.io", expiresAt: held }];
-    expect(endDateToSend(null, "A@x.io", people, now)).toEqual(held);
-    const typed = new Date(2027, 2, 1);
-    expect(endDateToSend(typed, "a@x.io", people, now)).toEqual(typed);
-    expect(endDateToSend(null, "b@x.io", people, now)).toBeNull();
+    expect(heldEndOf(" A@x.io ", people, now)).toEqual(held);
+    expect(heldEndOf("b@x.io", people, now)).toBeNull();
     // Over already: the pod would refuse it, and this is a new invitation.
-    expect(
-      endDateToSend(null, "a@x.io", people, held.getTime() + 1)
-    ).toBeNull();
+    expect(heldEndOf("a@x.io", people, held.getTime() + 1)).toBeNull();
   });
 });
 

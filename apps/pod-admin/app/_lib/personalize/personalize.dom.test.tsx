@@ -99,17 +99,38 @@ vi.mock("../../../lib/trpc", async () => {
           },
         },
         listPageShares: {
-          useQuery: (_: unknown, { enabled }: { enabled: boolean }) =>
-            query(
-              enabled
-                ? {
-                    latestVersion: { id: "v1", number: 1 },
-                    allowed: true,
-                    people: h.people,
-                    truncated: false,
-                  }
-                : undefined
-            ),
+          useQuery: (_: unknown, { enabled }: { enabled: boolean }) => {
+            const answer = () => ({
+              data: {
+                latestVersion: { id: "v1", number: 1 },
+                allowed: true,
+                people: h.people,
+                truncated: false,
+              },
+              error: null,
+            });
+            return {
+              ...query(undefined),
+              ...(enabled ? answer() : {}),
+              refetch: async () => answer(),
+            };
+          },
+        },
+        sharePage: {
+          useMutation: () => ({
+            mutateAsync: async (input: { email: string }) => ({
+              status: "created",
+              shareId: "new",
+              email: input.email,
+              expiresAt: null,
+              person: {
+                status: "invited",
+                emailSent: false,
+                token: "tok",
+                expiresAt: new Date(2099, 0, 8),
+              },
+            }),
+          }),
         },
         publish: {
           useMutation: () => ({
@@ -878,6 +899,19 @@ describe("making", () => {
 describe("share, in the same panel", () => {
   const who = () => panel().querySelector("[data-share-who]")!;
 
+  const LIVE = {
+    live: true,
+    publishedAt: "2026-12-20T10:00:00Z",
+    hasToken: true,
+  };
+  const held = (over: Record<string, unknown> = {}) => ({
+    pageId: PAGE,
+    recipe: defaultRecipe("page"),
+    mine: true,
+    public: "live",
+    ...over,
+  });
+
   it("a page not made yet: nobody sees it, and it is made only when asked", async () => {
     await open();
     await click(named("Share…"));
@@ -928,8 +962,10 @@ describe("share, in the same panel", () => {
     await click(named("Share…"));
     await click(named("Make it"));
     expect(who().textContent).toContain(
-      "People in Menteo, and 2 people you shared it with"
+      "People in Menteo, and 1 person you shared it with"
     );
+    // Invited is not "can see it".
+    expect(who().textContent).toContain("1 person is invited");
     expect(panel().querySelector("[aria-label='Email address']")).toBeTruthy();
     // One control a row, and still one filled act.
     expect(controls().length).toBeLessThanOrEqual(15);
@@ -938,6 +974,62 @@ describe("share, in the same panel", () => {
     await click(named("The document as it is", panel()));
     expect(panel().querySelector("[aria-label='Email address']")).toBeNull();
     expect(who().textContent).not.toContain("you shared it with");
+    expect(who().textContent).not.toContain("invited");
+  });
+
+  it("the fullest Share: public, many people, a changed source: 15 controls at most, whatever is under way", async () => {
+    h.pages.list = [held()];
+    h.publicCopy = { ...h.publicCopy, publication: LIVE };
+    h.source = {
+      isError: false,
+      data: {
+        madeFrom: {
+          documentId: DOC,
+          revision: 2,
+          recipe: defaultRecipe("page"),
+          lang: "en",
+        },
+        source: { id: DOC, title: "Launch plan", revision: 5 },
+        changed: true,
+      },
+    };
+    h.people = Array.from({ length: 5 }, (_, i) => ({
+      shareId: `s${i}`,
+      email: `p${i}@x.io`,
+      name: null,
+      status: "joined",
+      expiresAt: new Date(2099, 5, 1),
+    }));
+    await open();
+    await click(named("Share…"));
+    const email = () =>
+      panel().querySelector<HTMLInputElement>("[aria-label='Email address']")!;
+    const counts: Record<string, number> = { atRest: controls().length };
+    // Somebody who has it already, with an end date: the longest form.
+    await type(email(), "p0@x.io");
+    counts.inviting = controls().length;
+    await click(named("Invite", panel()));
+    expect(named("Copy invite link", panel())).toBeTruthy();
+    counts.linkGiven = controls().length;
+    // The clipboard refuses here (no such door in this document).
+    await click(named("Copy invite link", panel()));
+    expect(
+      panel().querySelector("[aria-label='Invite link for p0@x.io']")
+    ).toBeTruthy();
+    counts.linkByHand = controls().length;
+    const stop = [...panel().querySelectorAll("[hidden] button")].find(
+      (b) => b.textContent === "Stop sharing"
+    );
+    await click(stop);
+    counts.stopping = controls().length;
+    expect(counts).toEqual({
+      atRest: 14,
+      inviting: 15,
+      linkGiven: 15,
+      linkByHand: 15,
+      stopping: 15,
+    });
+    expect(filled()).toEqual(["Copy link"]);
   });
 
   it.each([
@@ -997,19 +1089,6 @@ describe("share, in the same panel", () => {
     expect(filled()).toEqual(["Copy link"]);
     expect(panel().textContent).toContain("Download a copy");
     expect(controls().length).toBeLessThanOrEqual(15);
-  });
-
-  const LIVE = {
-    live: true,
-    publishedAt: "2026-12-20T10:00:00Z",
-    hasToken: true,
-  };
-  const held = (over: Record<string, unknown> = {}) => ({
-    pageId: PAGE,
-    recipe: defaultRecipe("page"),
-    mine: true,
-    public: "live",
-    ...over,
   });
 
   it("after a reload: a page published before is said public, and can be stopped", async () => {

@@ -24,7 +24,7 @@ import { Radio, RadioGroup } from "@heroui/react";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import type { PageRecipe } from "../object/content/made-page";
-import { peopleWhoCanOpen } from "../object/share/page-people-model";
+import { NO_PEOPLE, peopleCountOf } from "../object/share/page-people-model";
 import {
   ShareLiveRegion,
   ShareSections,
@@ -95,14 +95,16 @@ export function ShareStep({
     exists,
     inSpace: workspaceId !== null,
     publicCopy: share.publicCopy?.view.kind ?? null,
-    people: share.people ? peopleWhoCanOpen(share.people.read) : 0,
+    people: share.people ? peopleCountOf(share.people.read) : NO_PEOPLE,
   });
   const base =
     audience === "space" && spaceName
       ? t("share.who.spaceNamed", { space: spaceName })
       : t(`share.who.${audience}`);
   const who =
-    people > 0 ? t("share.who.andPeople", { who: base, n: people }) : base;
+    people.joined > 0
+      ? t("share.who.andPeople", { who: base, n: people.joined })
+      : base;
   const named =
     page?.recipe.settings.byline === true ||
     page?.recipe.settings.cover === "byline";
@@ -128,6 +130,11 @@ export function ShareStep({
         <span className="block text-foreground">
           {sure ? who : t("share.who.unsure", { who })}
         </span>
+        {people.invited > 0 && (
+          <span className="block" data-share-invited="">
+            {t("share.who.invited", { n: people.invited })}
+          </span>
+        )}
       </p>
       {made.failed && (
         <ResourceRowError

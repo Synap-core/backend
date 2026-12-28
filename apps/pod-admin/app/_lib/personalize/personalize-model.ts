@@ -23,6 +23,7 @@ import {
   type PageTemplate,
   type PageType,
 } from "../object/content/made-page";
+import { NO_PEOPLE, type PeopleCount } from "../object/share/page-people-model";
 import type { PublicSectionView } from "../object/share/public-section-model";
 
 type Out = inferRouterOutputs<AppRouter>;
@@ -170,18 +171,19 @@ export function whoSees(input: {
   exists: boolean | null;
   inSpace: boolean;
   publicCopy: PublicSectionView["kind"] | null;
-  /** People it was shared with by name who can open it; null = not known. */
-  people: number | null;
-}): { audience: Audience; sure: boolean; people: number } {
+  /** People it was shared with by name; null = not known. */
+  people: PeopleCount | null;
+}): { audience: Audience; sure: boolean; people: PeopleCount } {
   if (input.exists === null)
-    return { audience: "unread", sure: true, people: 0 };
-  if (!input.exists) return { audience: "nobody", sure: true, people: 0 };
+    return { audience: "unread", sure: true, people: NO_PEOPLE };
+  if (!input.exists)
+    return { audience: "nobody", sure: true, people: NO_PEOPLE };
   const live =
     input.publicCopy === "live" || input.publicCopy === "confirmStop";
-  if (live) return { audience: "anyone", sure: true, people: 0 };
+  if (live) return { audience: "anyone", sure: true, people: NO_PEOPLE };
   return {
     audience: input.inSpace ? "space" : "owner",
-    people: input.people ?? 0,
+    people: input.people ?? NO_PEOPLE,
     sure:
       input.people !== null &&
       input.publicCopy !== null &&

@@ -150,7 +150,7 @@ export const en = {
   "print.retry": "Try again",
   "print.untitled": "Untitled document",
   "share.page.explain":
-    "They open this version of the page and nothing else: not the document it was made from. Make it again and they keep this one until you send the new one.",
+    "They open the page’s newest version and nothing else: not the document it was made from. Make it again and they keep that one until you send the new one.",
   "share.page.checking": "Checking who this page is shared with…",
   "share.page.unread": "Couldn’t check who this page is shared with.",
   "share.page.notAllowed":
@@ -159,19 +159,34 @@ export const en = {
     "This page isn’t in a space, so it can’t be shared with a person. Move it into a space first.",
   "share.page.emailed": "Invitation sent to {email}.",
   "share.page.copyLink":
-    "Invitation made for {email}. No email was sent: copy this link and send it yourself. It is shown only once and works for 7 days.",
+    "Invitation made for {email}. No email was sent: copy this link and send it yourself. Once you leave this page it can’t be shown again.",
+  "share.page.copyLink.until": "It works until {date}.",
   "share.page.alreadyInvited":
-    "{email} already has an open invitation, now to this version. Its link was shown when you made it; for a new link, stop sharing and invite them again.",
-  "share.page.joined": "{email} can open this version now.",
+    "{email} already has an open invitation, now to the newest version. Its link was shown when you made it; for a new link, stop sharing and invite them again.",
+  "share.page.joined": "{email} can open the newest version now.",
   "share.page.sentVersion": "{email} can open the new version now.",
+  "share.page.sentVersion.invited":
+    "{email} hasn’t joined yet. The invitation link they have now opens the new version.",
+  "share.page.sentVersion.copyLink":
+    "{email} never joined, and their invitation had expired. This new link opens the new version. No email was sent: copy it and send it yourself. Once you leave this page it can’t be shown again.",
   "share.page.until": "Ends after (optional)",
   "share.page.until.none": "With no date, they keep it until you stop.",
+  "share.page.until.held": "They keep the end date they have, {date}.",
+  "share.page.until.noEnd": "No end date",
   "share.page.until.past": "Choose today or a later day.",
+  "share.page.until.unfinished": "Finish the date, or clear it.",
   "share.page.status.until": "until {date}",
   "share.page.status.joined": "Can open it",
   "share.page.status.inviteExpired": "Invitation expired",
   "share.page.status.expired": "Access ended",
   "share.page.status.behind": "Has an older version",
+  "share.page.status.blocked": "Can’t open it: sharing is off in this space",
+  "share.page.status.linkNotCopied": "Link not copied yet",
+  "share.page.link.copyTheirs": "Copy their invite link",
+  "share.page.link.again": "The invite link for {email}:",
+  "share.page.link.copyFailed":
+    "Couldn’t copy the invite link. Select it below and copy it yourself.",
+  "share.page.link.field": "Invite link for {email}",
   "share.page.more": "Sharing with {name}",
   "share.page.sendVersion": "Send the new version",
   "share.page.showAll": "Show all {n}",
@@ -185,8 +200,14 @@ export const en = {
     "This just changed, so nothing was done. The list is up to date now: try again.",
   "share.page.failed.noVersion":
     "The page has no saved version to send. Make it again, then invite them.",
-  "share.page.failed.invite": "The invitation wasn’t made. Try again.",
-  "share.page.failed.act": "That didn’t work, and nothing changed. Try again.",
+  "share.page.failed.notRead":
+    "Couldn’t check the page’s newest version, so nothing was sent. Try again.",
+  "share.page.failed.version":
+    "This version of the page can’t be opened, so nothing was sent. Make the page again, then send it.",
+  "share.page.failed.ended":
+    "Their access has ended, so nothing was sent. Invite them again.",
+  "share.page.failed.unsure":
+    "The pod didn’t confirm this: it may have happened or not. Check the list below, then try again.",
   "share.person.title": "Share with a person",
   "share.person.explain":
     "They get read-only access to what is shared in this project, this view included. They can’t change anything.",
@@ -365,7 +386,7 @@ export const fr: Catalog<typeof en> = {
   "print.retry": "Réessayer",
   "print.untitled": "Document sans titre",
   "share.page.explain":
-    "Elle ouvre cette version de la page et rien d’autre : pas le document dont elle est tirée. Si vous la créez à nouveau, elle garde celle-ci jusqu’à ce que vous lui envoyiez la nouvelle.",
+    "Elle ouvre la dernière version de la page et rien d’autre : pas le document dont elle est tirée. Si vous créez la page à nouveau, elle garde cette version jusqu’à ce que vous lui envoyiez la nouvelle.",
   "share.page.checking":
     "Vérification des personnes avec qui cette page est partagée…",
   "share.page.unread":
@@ -376,21 +397,37 @@ export const fr: Catalog<typeof en> = {
     "Cette page n’est dans aucun espace : elle ne peut pas être partagée avec une personne. Placez-la d’abord dans un espace.",
   "share.page.emailed": "Invitation envoyée à {email}.",
   "share.page.copyLink":
-    "Invitation créée pour {email}. Aucun e-mail n’a été envoyé : copiez ce lien et envoyez-le vous-même. Il n’est affiché qu’une seule fois et fonctionne pendant 7 jours.",
+    "Invitation créée pour {email}. Aucun e-mail n’a été envoyé : copiez ce lien et envoyez-le vous-même. Une fois cette page quittée, il ne pourra plus être affiché.",
+  "share.page.copyLink.until": "Il fonctionne jusqu’au {date}.",
   "share.page.alreadyInvited":
-    "{email} a déjà une invitation ouverte, désormais pour cette version. Son lien a été affiché à sa création ; pour un nouveau lien, arrêtez le partage puis invitez à nouveau.",
-  "share.page.joined": "{email} peut maintenant ouvrir cette version.",
+    "{email} a déjà une invitation ouverte, désormais pour la dernière version. Son lien a été affiché à sa création ; pour un nouveau lien, arrêtez le partage puis invitez à nouveau.",
+  "share.page.joined": "{email} peut maintenant ouvrir la dernière version.",
   "share.page.sentVersion":
     "{email} peut maintenant ouvrir la nouvelle version.",
+  "share.page.sentVersion.invited":
+    "{email} n’a pas encore accepté. Le lien d’invitation déjà reçu ouvre désormais la nouvelle version.",
+  "share.page.sentVersion.copyLink":
+    "{email} n’a jamais accepté, et son invitation avait expiré. Ce nouveau lien ouvre la nouvelle version. Aucun e-mail n’a été envoyé : copiez-le et envoyez-le vous-même. Une fois cette page quittée, il ne pourra plus être affiché.",
   "share.page.until": "Prend fin après le (facultatif)",
   "share.page.until.none":
     "Sans date, l’accès dure jusqu’à ce que vous l’arrêtiez.",
+  "share.page.until.held": "La date de fin actuelle est conservée : {date}.",
+  "share.page.until.noEnd": "Sans date de fin",
   "share.page.until.past": "Choisissez aujourd’hui ou un jour suivant.",
+  "share.page.until.unfinished": "Complétez la date, ou effacez-la.",
   "share.page.status.until": "jusqu’au {date}",
   "share.page.status.joined": "Peut l’ouvrir",
   "share.page.status.inviteExpired": "Invitation expirée",
   "share.page.status.expired": "Accès terminé",
   "share.page.status.behind": "A une version plus ancienne",
+  "share.page.status.blocked":
+    "Ne peut pas l’ouvrir : le partage est désactivé dans cet espace",
+  "share.page.status.linkNotCopied": "Lien pas encore copié",
+  "share.page.link.copyTheirs": "Copier son lien d’invitation",
+  "share.page.link.again": "Le lien d’invitation de {email} :",
+  "share.page.link.copyFailed":
+    "Impossible de copier le lien d’invitation. Sélectionnez-le ci-dessous et copiez-le vous-même.",
+  "share.page.link.field": "Lien d’invitation de {email}",
   "share.page.more": "Partage avec {name}",
   "share.page.sendVersion": "Envoyer la nouvelle version",
   "share.page.showAll": "Tout afficher ({n})",
@@ -404,9 +441,14 @@ export const fr: Catalog<typeof en> = {
     "Cela vient de changer : rien n’a été fait. La liste est à jour, réessayez.",
   "share.page.failed.noVersion":
     "La page n’a aucune version enregistrée à envoyer. Créez-la à nouveau, puis invitez.",
-  "share.page.failed.invite": "L’invitation n’a pas été créée. Réessayez.",
-  "share.page.failed.act":
-    "Cela n’a pas fonctionné et rien n’a changé. Réessayez.",
+  "share.page.failed.notRead":
+    "Impossible de vérifier la dernière version de la page : rien n’a été envoyé. Réessayez.",
+  "share.page.failed.version":
+    "Cette version de la page ne peut pas être ouverte : rien n’a été envoyé. Créez la page à nouveau, puis envoyez-la.",
+  "share.page.failed.ended":
+    "Son accès est terminé : rien n’a été envoyé. Invitez à nouveau cette personne.",
+  "share.page.failed.unsure":
+    "Le pod n’a pas confirmé : cela a peut-être eu lieu, ou non. Regardez la liste ci-dessous, puis réessayez.",
   "share.person.title": "Partager avec une personne",
   "share.person.explain":
     "Elle obtient un accès en lecture seule à ce qui est partagé dans ce projet, cette vue comprise. Elle ne peut rien modifier.",

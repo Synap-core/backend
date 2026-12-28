@@ -6,6 +6,7 @@ import {
   settingsOf,
   templatesOf,
 } from "../object/content/made-page";
+import { NO_PEOPLE } from "../object/share/page-people-model";
 import { PERSONALIZE_CATALOGS, en } from "./copy";
 import {
   PANEL_START,
@@ -127,7 +128,14 @@ describe("who can see it now", () => {
   const see = (
     publicCopy: Parameters<typeof whoSees>[0]["publicCopy"],
     over: Partial<Parameters<typeof whoSees>[0]> = {}
-  ) => whoSees({ exists: true, inSpace: true, publicCopy, people: 0, ...over });
+  ) =>
+    whoSees({
+      exists: true,
+      inSpace: true,
+      publicCopy,
+      people: NO_PEOPLE,
+      ...over,
+    });
 
   it("nobody only once the pod said there is no page; before that, not checked", () => {
     expect(see(null, { exists: false }).audience).toBe("nobody");
@@ -143,12 +151,12 @@ describe("who can see it now", () => {
     expect(see("off")).toEqual({
       audience: "space",
       sure: true,
-      people: 0,
+      people: NO_PEOPLE,
     });
     expect(see("policyOff", { inSpace: false })).toEqual({
       audience: "owner",
       sure: true,
-      people: 0,
+      people: NO_PEOPLE,
     });
     for (const unknown of ["checking", "unread", "notAllowed"] as const) {
       expect(see(unknown).sure, unknown).toBe(false);
@@ -157,7 +165,10 @@ describe("who can see it now", () => {
   });
 
   it("counts the people it was shared with by name; not known is never none", () => {
-    expect(see("off", { people: 2 })).toMatchObject({ sure: true, people: 2 });
+    const people = { joined: 2, invited: 1 };
+    expect(see("off", { people })).toMatchObject({ sure: true, people });
+    // Anyone with the link can open it: the names add nothing.
+    expect(see("live", { people }).people).toEqual(NO_PEOPLE);
     expect(see("off", { people: null }).sure).toBe(false);
   });
 });
