@@ -22,13 +22,23 @@
  * the final frame.
  */
 
-import { Button } from "@heroui/react";
-import { Check, Lock } from "lucide-react";
+import { Button, Switch } from "@heroui/react";
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { Check, Clock, Lock, X, Zap } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { trpc } from "../../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
-import { useT } from "../../../../../lib/i18n/locale-provider";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../../components/resource-row";
 import { useProviderConnect } from "../../../../_lib/connect/provider-connect";
 import { isCodeHostProvider } from "../../../../_lib/connect/provider-connect-model";
@@ -42,6 +52,19 @@ import {
   verbsOf,
   type SuccessView,
 } from "./connect-success-model";
+import {
+  applyOffersOf,
+  canChooseWrites,
+  isOn,
+  OFFER_CAP,
+  offersViewOf,
+  pendingCount,
+  resultsByKey,
+  trpcErrorOf,
+  type OfferRow,
+  type OffersView,
+  type RowResult,
+} from "./setup-offers-model";
 
 /** Verbs drawn before "Show all N". */
 export const VERB_CAP = 4;
@@ -114,28 +137,364 @@ function SuccessMark({ state }: { state: MarkState }) {
   );
 }
 
-/** The mark of a verb that files a review first: readable, host tokens only. */
-function AsksFirst() {
+/**
+ * The mark of a verb that files a review first: readable, host tokens only.
+ * With `onPress` it is the quiet way to change that for ONE offer (the mark
+ * itself is the control, no second control per row at rest).
+ */
+function AsksFirst({
+  onPress,
+  label,
+}: {
+  onPress?: () => void;
+  label?: string;
+}) {
   const t = useT(ADD_SOURCE_CATALOGS);
-  return (
-    <span
-      data-asks-first=""
-      className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.08] px-1.5 py-0.5 type-meta font-medium text-foreground"
-    >
+  const cls =
+    "inline-flex items-center gap-1 rounded-md bg-foreground/[0.08] px-1.5 py-0.5 type-meta font-medium text-foreground";
+  const inner = (
+    <>
       <Lock className="h-3 w-3" aria-hidden />
       {t("success.asksFirst")}
-    </span>
+    </>
+  );
+  if (!onPress)
+    return (
+      <span data-asks-first="" className={cls}>
+        {inner}
+      </span>
+    );
+  return (
+    <button
+      type="button"
+      data-asks-first=""
+      aria-label={label}
+      className={`${cls} cursor-pointer`}
+      onClick={onPress}
+    >
+      {inner}
+    </button>
+  );
+}
+
+/** "Runs by itself": plain for a read-only offer, a button where it can go back to asking. */
+function RunsByItself({
+  onPress,
+  label,
+}: {
+  onPress?: () => void;
+  label?: string;
+}) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const cls =
+    "inline-flex items-center gap-1 rounded-md bg-foreground/[0.08] px-1.5 py-0.5 type-meta font-medium text-foreground";
+  const inner = (
+    <>
+      <Zap className="h-3 w-3" aria-hidden />
+      {t("success.offers.runsByItself")}
+    </>
+  );
+  if (!onPress)
+    return (
+      <span data-runs-by-itself="" className={cls}>
+        {inner}
+      </span>
+    );
+  return (
+    <button
+      type="button"
+      data-runs-by-itself=""
+      aria-label={label}
+      className={`${cls} cursor-pointer`}
+      onClick={onPress}
+    >
+      {inner}
+    </button>
+  );
+}
+
+function isNotFound(error: unknown): boolean {
+  return (
+    (error as { data?: { code?: string } } | null | undefined)?.data?.code ===
+    "NOT_FOUND"
   );
 }
 
 /**
- * Where the setup offers go (a later lane draws `connectors.setupOffers`
- * here: up to three rows, each a switch, the primary button becoming
- * "Turn on N"). Nothing is drawn until that read exists: a section with
- * nothing to offer is omitted, never an empty shell.
+ * What the connected tool could switch on (`connectors.setupOffers`) and the
+ * one request that does it (`connectors.applySetupOffers`). Every offer starts
+ * ON; the step's primary button becomes "Turn on N" while any is on and
+ * unanswered. The hook is the step's, because the primary button is.
  */
-function SetupOffersSlot(_props: { service: string }): ReactNode {
-  return null;
+function useSetupOffers(service: string, enabled: boolean) {
+  const read = trpc.connectors.setupOffers.useQuery(
+    { provider: service },
+    { enabled, retry: false, staleTime: 0 }
+  );
+  const apply = trpc.connectors.applySetupOffers.useMutation();
+  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
+  const [auto, setAuto] = useState<ReadonlySet<string>>(new Set());
+  const [results, setResults] = useState<Record<string, RowResult>>({});
+  const [failedRequest, setFailedRequest] = useState<OfferRow[] | null>(null);
+  const [all, setAll] = useState(false);
+  useEffect(() => {
+    if (read.error) redirectToLoginIfUnauthorized(read.error);
+  }, [read.error]);
+
+  // A tool the pod has not seen has nothing to offer: a fact, not a failure.
+  const view: OffersView | null = useMemo(
+    () =>
+      read.data && !read.isError
+        ? offersViewOf(read.data as Parameters<typeof offersViewOf>[0])
+        : null,
+    [read.data, read.isError]
+  );
+  const readFailed = read.isError && !isNotFound(read.error);
+
+  const run = useCallback(
+    async (rows: OfferRow[]) => {
+      if (rows.length === 0) return;
+      setFailedRequest(null);
+      setAll(true);
+      try {
+        const out = await apply.mutateAsync({
+          provider: service,
+          offers: applyOffersOf(rows, auto),
+        });
+        setResults((prev) => ({
+          ...prev,
+          ...resultsByKey(
+            rows.map((r) => r.key),
+            out.results
+          ),
+        }));
+      } catch (error) {
+        redirectToLoginIfUnauthorized(trpcErrorOf(error));
+        setFailedRequest(rows);
+      }
+    },
+    [apply, auto, service]
+  );
+
+  const rows = view?.rows ?? [];
+  const pending = pendingCount(rows, off, results);
+  return {
+    read,
+    view,
+    readFailed,
+    rows,
+    off,
+    auto,
+    results,
+    failedRequest,
+    all,
+    setAll,
+    applying: apply.isPending,
+    pending,
+    toggle: (key: string) =>
+      setOff((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      }),
+    toggleAuto: (key: string) =>
+      setAuto((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      }),
+    turnOn: () =>
+      void run(rows.filter((r) => isOn(off, r.key) && !(r.key in results))),
+    retryRow: (row: OfferRow) => void run([row]),
+    retryRequest: () => failedRequest && void run(failedRequest),
+  };
+}
+type SetupOffers = ReturnType<typeof useSetupOffers>;
+
+function OfferResult({
+  result,
+  onRetry,
+  busy,
+}: {
+  result: RowResult;
+  onRetry: () => void;
+  busy: boolean;
+}) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  if (result.status === "applied" || result.status === "proposed") {
+    const applied = result.status === "applied";
+    return (
+      <span className="flex flex-col gap-0.5">
+        <span
+          data-offer-result={result.status}
+          className={`inline-flex items-center gap-1 type-caption ${
+            applied ? "text-status-healthy" : "text-status-stale"
+          }`}
+        >
+          {applied ? (
+            <Check className="h-3.5 w-3.5" aria-hidden />
+          ) : (
+            <Clock className="h-3.5 w-3.5" aria-hidden />
+          )}
+          {t(applied ? "success.offers.applied" : "success.offers.proposed")}
+        </span>
+        {result.modeNotSet && (
+          <span
+            data-offer-mode-not-set=""
+            className="type-caption text-foreground/75"
+          >
+            {t("success.offers.modeNotSet")}
+          </span>
+        )}
+      </span>
+    );
+  }
+  return (
+    <span
+      data-offer-result="failed"
+      role="alert"
+      className="flex flex-wrap items-center gap-2 type-caption text-status-down"
+    >
+      <X className="h-3.5 w-3.5" aria-hidden />
+      <span>{result.reason ?? t("success.offers.failed")}</span>
+      <Button
+        size="sm"
+        variant="light"
+        radius="md"
+        isDisabled={busy}
+        onPress={onRetry}
+      >
+        {t("success.tryAgain")}
+      </Button>
+    </span>
+  );
+}
+
+function OfferItem({ row, offers }: { row: OfferRow; offers: SetupOffers }) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const locale = useConsoleLocale();
+  const result = offers.results[row.key];
+  const noun = resolveObjectNoun(row.kind, locale);
+  const caption = row.description ? `${noun} · ${row.description}` : noun;
+  const runsAuto = canChooseWrites(row) && offers.auto.has(row.key);
+  return (
+    <li
+      data-offer={row.key}
+      data-offer-on={isOn(offers.off, row.key) ? "" : undefined}
+      className="flex flex-col gap-1"
+    >
+      {result ? (
+        <>
+          <span className="type-body text-foreground">{row.name}</span>
+          <OfferResult
+            result={result}
+            busy={offers.applying}
+            onRetry={() => offers.retryRow(row)}
+          />
+        </>
+      ) : (
+        <>
+          <Switch
+            size="sm"
+            isSelected={isOn(offers.off, row.key)}
+            onValueChange={() => offers.toggle(row.key)}
+            isDisabled={offers.applying}
+          >
+            {row.name}
+          </Switch>
+          <p className="line-clamp-1 type-caption text-foreground/75">
+            {caption}
+          </p>
+          <div>
+            {row.readOnly ? (
+              <RunsByItself />
+            ) : runsAuto ? (
+              <RunsByItself
+                label={t("success.offers.makeAsk", { name: row.name })}
+                onPress={() => offers.toggleAuto(row.key)}
+              />
+            ) : canChooseWrites(row) ? (
+              <AsksFirst
+                label={t("success.offers.makeAuto", { name: row.name })}
+                onPress={() => offers.toggleAuto(row.key)}
+              />
+            ) : (
+              <AsksFirst />
+            )}
+          </div>
+        </>
+      )}
+    </li>
+  );
+}
+
+/**
+ * What else the tool could switch on: up to three rows, each a switch that
+ * starts ON. A level that failed to read is said, with a retry, and never
+ * hides the other level; with nothing to offer the section is omitted.
+ */
+function SetupOffersSection({ offers }: { offers: SetupOffers }) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  if (offers.read.isLoading) return null;
+  const failures = offers.readFailed
+    ? [t("success.offers.readFailed")]
+    : [
+        ...(offers.view?.inPodFailed ? [t("success.offers.inPodFailed")] : []),
+        ...(offers.view?.catalogFailed
+          ? [t("success.offers.catalogFailed")]
+          : []),
+      ];
+  if (offers.rows.length === 0 && failures.length === 0) return null;
+  const { shown, hidden } = capRows(offers.rows, offers.all, OFFER_CAP);
+  return (
+    <section
+      data-setup-offers={offers.rows.length}
+      aria-labelledby="cs-offers"
+      className="cs-rise flex flex-col gap-2"
+    >
+      <h2 id="cs-offers" className="type-caption font-medium text-foreground">
+        {t("success.offers.title")}
+      </h2>
+      {failures.map((message) => (
+        <ResourceRowError
+          key={message}
+          compact
+          message={message}
+          retrying={offers.read.isFetching}
+          onRetry={() => void offers.read.refetch()}
+        />
+      ))}
+      {offers.rows.length > 0 && (
+        <ul className="flex flex-col gap-3">
+          {shown.map((row) => (
+            <OfferItem key={row.key} row={row} offers={offers} />
+          ))}
+        </ul>
+      )}
+      {offers.failedRequest && (
+        <ResourceRowError
+          compact
+          message={t("success.offers.applyFailed")}
+          retrying={offers.applying}
+          onRetry={offers.retryRequest}
+        />
+      )}
+      {(hidden > 0 || offers.all) && offers.rows.length > OFFER_CAP && (
+        <div>
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            onPress={() => offers.setAll(!offers.all)}
+          >
+            {offers.all
+              ? t("grid.showFewer")
+              : t("grid.showAll", { n: offers.rows.length })}
+          </Button>
+        </div>
+      )}
+    </section>
+  );
 }
 
 function SwitchedOn({ service }: { service: string }) {
@@ -302,6 +661,7 @@ export function ConnectSuccess({
     return () => clearTimeout(id);
   }, []);
   const view: SuccessView = successViewOf(connect?.view ?? null, slow);
+  const offers = useSetupOffers(service, view.state === "success");
   const codeHost = isCodeHostProvider(service);
   const title =
     view.state === "arriving"
@@ -359,15 +719,20 @@ export function ConnectSuccess({
         <>
           {comesIn}
           <SwitchedOn service={service} />
-          <SetupOffersSlot service={service} />
+          <SetupOffersSection offers={offers} />
           <div className="flex items-center gap-2">
             <Button
               color="primary"
               radius="md"
               className="min-h-11"
-              onPress={() => router.push(href)}
+              isLoading={offers.applying}
+              onPress={() =>
+                offers.pending > 0 ? offers.turnOn() : router.push(href)
+              }
             >
-              {t("done.button")}
+              {offers.pending > 0
+                ? t("success.offers.turnOn", { n: offers.pending })
+                : t("done.button")}
             </Button>
             <Button
               size="sm"

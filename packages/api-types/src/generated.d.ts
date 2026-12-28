@@ -40798,6 +40798,16 @@ export interface SetupOffer {
 	level: "in_pod_off" | "installable";
 	/** In-pod offers only: why it is not running. */
 	state?: SetupOfferState;
+	/** The catalog kind of an installable offer (what the install door takes). */
+	catalogKind?: string;
+	/**
+	 * TRUE only when every verb it is known to call is one of THIS tool's verbs
+	 * declared `kind: "read"`, and nothing in it is unclassifiable. False for
+	 * anything that calls another tool's verb, an unknown verb, or a step this
+	 * reader cannot classify; false for every catalog package (its body is not
+	 * read here). Never a guess: false is the safe answer.
+	 */
+	readOnly: boolean;
 	/** What links it to the tool: a verb it calls, a key it requires, a dependency it declares. */
 	why: {
 		type: ProcessUserVia["type"] | "dependency";
@@ -40826,6 +40836,31 @@ export interface SetupOffersResult {
 	catalog: SetupOffersLevel<SetupOffer> & {
 		unmatchable?: number;
 	};
+}
+export type WritesMode = "ask_first" | "auto";
+export type AppliedOfferStatus = "applied" | "failed" | "proposed";
+export interface AppliedOffer {
+	kind: SetupOffer["kind"];
+	id?: string;
+	slug?: string;
+	name: string | null;
+	readOnly: boolean;
+	status: AppliedOfferStatus;
+	/**
+	 * The writes mode asked for (default `ask_first`); absent for an offer that
+	 * only reads, where it does not apply.
+	 */
+	writes?: WritesMode;
+	/**
+	 * The mode is IN EFFECT: true for a read-only offer (nothing to apply) and
+	 * when the door stamped it; false when it could not be applied (a package
+	 * install returns no row to stamp), never claimed.
+	 */
+	writesApplied: boolean;
+	/** `proposed`: the proposal waiting for the person. */
+	proposalId?: string;
+	/** `failed`: why, in words. */
+	reason?: string;
 }
 /** Where a declared kind lands, as the person sees it (`connectors.intakeRules`). */
 export interface LandingView {
@@ -56473,6 +56508,23 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					workspaceName: string | null;
 				}>;
 			})[];
+		}>;
+		applySetupOffers: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				offers: {
+					id?: string | undefined;
+					kind: "automation" | "package" | "playbook";
+					slug?: string | undefined;
+					writes?: "ask_first" | "auto" | undefined;
+				}[];
+				provider?: string | undefined;
+				toolId?: string | undefined;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: {
+				results: AppliedOffer[];
+			};
 		}>;
 		autodiscover: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
