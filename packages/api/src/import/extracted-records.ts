@@ -837,7 +837,7 @@ export const OUTLINE_TITLE_MAX_WORDS = 8;
  * level that reads as a title (at most OUTLINE_TITLE_MAX_WORDS words, no
  * sentence end, not a task) and has text under it: its next line with words
  * is not another top-level list line or a heading. A flat list ("- Rye",
- * "- Quarks") is items of one section, not sections: no line has text of
+ * "- Barley") is items of one section, not sections: no line has text of
  * its own under it. A numbered title ("2. Treasurer", up to 3 spaces in)
  * followed by bullet lines of the other marker kind opens a section too: the
  * bullets are its text; so does a "-", "*" or "+" title ending in ":" followed
@@ -2239,8 +2239,8 @@ const IMPERATIVE_START =
 const PROS_CONS_LINE = /^(?:pros|cons|avantages|inconvénients)(?!\p{L})/u;
 
 /**
- * Does a decision's passage only open a comparison (round 30: "Creating
- * SFTs:" over its "+ PROS" and "+ CONS")? It holds a pros or cons label, or
+ * Does a decision's passage only open a comparison (round 30: "Making
+ * vouchers:" over its "+ PROS" and "+ CONS")? It holds a pros or cons label, or
  * the note's next line is one. Pure.
  */
 export function weighsOptions(passage: string, source: SourceText): boolean {

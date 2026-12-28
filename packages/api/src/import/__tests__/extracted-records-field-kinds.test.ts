@@ -335,7 +335,7 @@ describe("an organisation needs evidence it exists (finding 6dfcf36d, round 18)"
         title: "Bright Loop",
         properties: {
           description:
-            "Web3 website-creation startup building NFT marketplaces for clients (B2B).",
+            "Bike-repair startup running workshops for clients (B2B).",
         },
       },
       STAGE,

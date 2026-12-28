@@ -245,7 +245,7 @@ describe("kind evidence: an organisation needs evidence of one (finding 6dfcf36d
       {
         industry: "SaaS",
         description:
-          "Startup B2B de création de sites web3 pour d'autres clients. Lieu de stage.",
+          "Startup B2B de création de sites pour d'autres clients. Partenaire du club.",
       },
       "its text calls it a startup (product words aside)",
     ],

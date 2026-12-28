@@ -32,7 +32,7 @@ const SLUGS = new Set([
 
 const NOTE = [
   "# Fit tubeless rather than clinchers",
-  "Decision: store files as SFTs.",
+  "Decision: fit tubeless tyres on club wheels.",
   "Pros: sealed per wheel, cheap to fit.",
   "Cons: fewer workshops.",
   "",
@@ -214,7 +214,7 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
       },
       sourceText(NOTE + "\n" + "x ".repeat(800)),
       SLUGS,
-      { sourceTitle: "SFT" }
+      { sourceTitle: "Tubeless" }
     );
     expect(v.keep).toBe(true);
   });
@@ -253,7 +253,7 @@ describe("through deepStructureImportItems", () => {
 
   it("the quoted passage becomes the record's body; stats count hollow and invented", async () => {
     const out = await deepStructureImportItems(
-      [item("SFT", NOTE)],
+      [item("Tubeless", NOTE)],
       answering([
         {
           tempId: "a",
@@ -261,7 +261,7 @@ describe("through deepStructureImportItems", () => {
           title: "Fit tubeless rather than clinchers",
           // A decision states its choice (rule 9).
           excerpt:
-            "Decision: store files as SFTs.\nPros: sealed per wheel, cheap to fit.\nCons: fewer workshops.",
+            "Decision: fit tubeless tyres on club wheels.\nPros: sealed per wheel, cheap to fit.\nCons: fewer workshops.",
           properties: { decisionStatus: "accepted" },
           confidence: 1,
         },
@@ -300,7 +300,7 @@ describe("through deepStructureImportItems", () => {
     );
     expect(longNote.length).toBeGreaterThan(ATOMIC_NOTE_MAX_CHARS);
     const out = await deepStructureImportItems(
-      [item("SFT", longNote)],
+      [item("Tubeless", longNote)],
       answering([
         {
           tempId: "a",
