@@ -176,6 +176,12 @@ vi.mock("../agent-dispatch/work-fit.js", async (importOriginal) => ({
   readSessionWork: vi.fn(async () => "work-folder"),
 }));
 
+// Pass-through spy: the real fill runs, the calls are counted.
+vi.mock("./fill-run-params.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./fill-run-params.js")>();
+  return { ...actual, fillRunParams: vi.fn(actual.fillRunParams) };
+});
+
 const executorRun = vi.fn(async (_ctx: { goal: string }) => ({
   status: "running" as const,
 }));
@@ -190,11 +196,13 @@ const {
   promoteSessionToPlaybook,
 } = await import("./playbook-lifecycle.js");
 const { runPlaybook } = await import("./run-playbook.js");
+const { fillRunParams } = await import("./fill-run-params.js");
 const { focusSessions, playbooks } = await import("@synap/database");
 
 beforeEach(() => {
   inserted.length = 0;
   executorRun.mockClear();
+  vi.mocked(fillRunParams).mockClear();
   db = makeDb();
 });
 
@@ -338,6 +346,27 @@ describe("runPlaybook seam: the row gets a title, the agent gets the prompt", ()
     expect(session.title).toBe("CRM hygiene · Consolidate findings");
     // `goal` is the dedup/proposal key: it stays the bare playbook name.
     expect(session.goal).toBe("CRM hygiene");
+  });
+
+  it("a run reads its declared params ONCE for its goal override and its room line (funnel 1 + run 1, never a third)", async () => {
+    db.query.playbooks.findFirst = async () =>
+      ({
+        ...PLAYBOOK,
+        params: [{ name: "scope", type: "text", default: "everything" }],
+      }) as typeof PLAYBOOK;
+    await runPlaybook({
+      playbookId: PLAYBOOK.id,
+      workspaceId: "ws-1",
+      userId: "user-1",
+      params: {},
+      goalTemplateOverride: "Review {scope} today",
+    });
+    // Non-vacuity: the override reached the agent, rendered with the default
+    // (so the run's own fill was read), and the run did dispatch.
+    expect(executorRun.mock.calls[0][0].goal).toBe("Review everything today");
+    // `instantiateSession`'s own fill + the run's ONE fill (shared by the goal
+    // override and `announceRunInputs`). It was three before.
+    expect(vi.mocked(fillRunParams)).toHaveBeenCalledTimes(2);
   });
 
   it("the scheduled path's goalOverride is a PROMPT, not a title", async () => {

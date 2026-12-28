@@ -95,16 +95,15 @@ export async function announceRunInputs(p: {
   session: { id: string; userId: string; channelId: string | null };
   declared: readonly PlaybookParam[];
   supplied: Record<string, unknown> | undefined;
-  /** Already read by the caller; read here when absent. */
-  fill?: RunParamFill;
+  /** Already read (or being read) by the caller; read here when absent. */
+  fill?: RunParamFill | Promise<RunParamFill>;
   subjectId?: string | null;
   workspaceId?: string | null;
 }): Promise<void> {
   if (!p.session.channelId || p.declared.length === 0) return;
   try {
-    const fill =
-      p.fill ??
-      (await fillRunParams({
+    const fill = await (p.fill ??
+      fillRunParams({
         declared: p.declared,
         supplied: p.supplied,
         subjectId: p.subjectId,
