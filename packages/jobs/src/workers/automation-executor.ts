@@ -154,6 +154,7 @@ import {
   isAiDispatchNode,
   type AutomationSkipReason,
   type PlaybookRunMode,
+  readAutomationSaveSpace,
 } from "@synap-core/types/automations";
 import {
   AiDispatchCapError,
@@ -423,8 +424,14 @@ async function executeAutomationFlow(params: {
     chainProducerAgentUserId,
     requestedByAgentUserId: payloadAutomationContext.requestedByAgentUserId,
   });
+  const saveSpace = readAutomationSaveSpace(automation.triggerConfig);
   const automationContext: RunChainContext = {
     ...payloadAutomationContext,
+    // Always set, so a child never inherits its parent's choice.
+    saveWorkspaceId:
+      workspaceId === null && automation.workspaceId === null && saveSpace.ok
+        ? saveSpace.value
+        : null,
     actorAgentUserId: principal.governedAgentUserId,
     authorAgentUserId: principal.authorAgentUserId,
     asksFirstWrites:

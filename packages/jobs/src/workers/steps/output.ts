@@ -5,7 +5,13 @@
  * step family; kept as ONE module because every branch shares the SAME
  * idempotency-id/config/attribution preamble and the governance-gate pattern.
  */
-import { entityInRunSpace, inRunSpace } from "../../utils/run-space.js";
+import {
+  entityInRunSpace,
+  inRunSpace,
+  noSpaceLinkRefusal,
+  noSpaceRecordReach,
+  runWriteSpace,
+} from "../../utils/run-space.js";
 import { createHash, randomUUID } from "crypto";
 import { automationProposedSentence } from "@synap-core/types/proposals";
 import {
@@ -23,6 +29,7 @@ import {
   relations,
   drizzleSql,
   EntityRepository,
+  type EntityWriteDecision,
   EntityBodyService,
   isUnfiledAskDefinitionError,
   UnfiledAskDefinitionError,
@@ -44,6 +51,7 @@ import { oweEvent } from "@synap/events";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import { resolveAuthoredVaultRefs } from "../../utils/authored-vault-refs.js";
 import {
+  AUTOMATION_WRITE_NEEDS_SPACE,
   checkAutomationWriteOrPropose,
   guardAgentOutwardEffect,
   guardProducerEffect,
@@ -207,12 +215,32 @@ export async function writeEntityFieldsGoverned(p: {
     .where(eq(entities.id, entityId))
     .limit(1);
 
+  const writeSpace = runWriteSpace(workspaceId, automationContext);
+  // The record's own space: an update never moves it.
+  let recordSpace = workspaceId;
+  let decided: EntityWriteDecision | undefined;
+  if (workspaceId === null && writeSpace) {
+    const reach = await noSpaceRecordReach({
+      entityId,
+      saveWorkspaceId: writeSpace,
+      ownerId,
+    });
+    if (!reach.ok) {
+      throw new PolicyBlockedError(
+        "deny",
+        `${p.deniedLabel} refused: ${reach.reason}`
+      );
+    }
+    recordSpace = reach.workspaceId;
+    decided = reach.decided;
+  }
+
   // Governed — same gate as entity_create above.
   const gate = await checkAutomationWriteOrPropose({
     ownerId,
     actorAgentUserId: automationContext.actorAgentUserId,
     asksFirstWrites: automationContext.asksFirstWrites,
-    workspaceId,
+    workspaceId: writeSpace,
     subjectType: "entity",
     action: "update",
     // Carry title/description in the gate payload too — otherwise an
@@ -257,17 +285,19 @@ export async function writeEntityFieldsGoverned(p: {
           properties,
           ...(title !== undefined ? { title } : {}),
           ...(description !== undefined ? { description } : {}),
-          workspaceId,
+          workspaceId: recordSpace,
           skipEvent: true,
         },
-        actingUserId
+        actingUserId,
+        undefined,
+        decided
       );
       const owed = await oweEvent(tx, {
         subjectType: "entity",
         action: "update",
         subjectId: entityId,
         userId: ownerId,
-        workspaceId,
+        workspaceId: recordSpace,
         data: {
           // The kind: what a rule about one kind of thing filters on.
           ...(targetEntity?.type ? { profileSlug: targetEntity.type } : {}),
@@ -389,6 +419,23 @@ export async function executeOutputStep(
           `${kind}:${automationContext.automationRunId}:${idemNodeId}:${context.loop?.index ?? "-"}`
         );
 
+  // A run in no space with a save space: a role or link step may only touch
+  // what the run may write. A run in a space is unchanged.
+  const assertNoSpaceLink = async (stepConfig: Record<string, unknown>) => {
+    const saveWorkspaceId = automationContext.saveWorkspaceId;
+    if (workspaceId !== null || !saveWorkspaceId) return;
+    const reason = await noSpaceLinkRefusal(stepConfig, {
+      saveWorkspaceId,
+      ownerId,
+    });
+    if (reason) {
+      throw new PolicyBlockedError(
+        "deny",
+        `${data.outputType} refused: ${reason}`
+      );
+    }
+  };
+
   // Backstop: an agent in the causal chain may only reach effect types whose
   // confused-deputy posture has been reviewed (see PRODUCER_REVIEWED_OUTPUT_TYPES).
   // Fires only when a distinct agent producer is present, so human/system/cron
@@ -451,13 +498,15 @@ export async function executeOutputStep(
       });
       if (duplicate) return duplicate;
 
+      const writeSpace = runWriteSpace(workspaceId, automationContext);
+
       // Governed by the same policy as chat-AI writes (see automation-governance.ts):
       // auto-approve, or a PENDING proposal attributed to the owning agent.
       const gate = await checkAutomationWriteOrPropose({
         ownerId,
         actorAgentUserId: automationContext.actorAgentUserId,
         asksFirstWrites: automationContext.asksFirstWrites,
-        workspaceId,
+        workspaceId: writeSpace,
         subjectType: "entity",
         action: "create",
         // The body travels WITH the proposal under `content` — the key the
@@ -569,7 +618,7 @@ export async function executeOutputStep(
           .setBody({
             entityId: preMintedEntityId,
             userId: ownerId,
-            workspaceId: workspaceId ?? null,
+            workspaceId: writeSpace,
             title: title || undefined,
             text: bodyText,
             // Provenance travels verbatim onto the `documents` row — the same
@@ -604,7 +653,11 @@ export async function executeOutputStep(
       // is the owed fact's own (`echo`), and the fact carries the run's chain
       // as its `cause`: rules fire on what automations make, and the
       // chain-depth guard still stops a create -> trigger -> create loop.
-      const echo = { id: randomUUID(), at: new Date(), workspaceId };
+      const echo = {
+        id: randomUUID(),
+        at: new Date(),
+        workspaceId: writeSpace,
+      };
       const entity = await commitOwedWrite(async (tx) => {
         const { entity: made } = await materializeEntity(
           {
@@ -614,7 +667,7 @@ export async function executeOutputStep(
             properties: entityProperties,
             ...(systemData ? { systemData } : {}),
             ...(documentId ? { documentId } : {}),
-            workspaceId,
+            workspaceId: writeSpace,
             userId: ownerId,
             skipValidation: true,
           },
@@ -632,7 +685,7 @@ export async function executeOutputStep(
           action: "create",
           subjectId: made.id,
           userId: ownerId,
-          workspaceId,
+          workspaceId: writeSpace,
           data: { profileSlug, createdProperties: Object.keys(properties) },
           cause: causeOfAutomationChain(automationContext),
           source: "automation",
@@ -690,7 +743,10 @@ export async function executeOutputStep(
       let statusMove: Awaited<
         ReturnType<typeof moveStatusFromAutomation>
       > | null = null;
-      const lifecycleSlug = await lifecycleSlugOf(entityId, workspaceId);
+      const lifecycleSlug = await lifecycleSlugOf(
+        entityId,
+        runWriteSpace(workspaceId, automationContext)
+      );
       if (
         lifecycleSlug &&
         Object.prototype.hasOwnProperty.call(properties, lifecycleSlug)
@@ -1389,9 +1445,21 @@ export async function executeOutputStep(
       // Cross-workspace guard: only mutate a session in the automation's
       // workspace (or a pod-wide NULL-workspace session). Mirrors the
       // playbook_run subject IDOR guard — the column has no FK.
-      if (session.workspaceId && session.workspaceId !== workspaceId) {
+      const writeSpace = runWriteSpace(workspaceId, automationContext);
+      if (session.workspaceId && session.workspaceId !== writeSpace) {
         throw new Error(
-          `session_update: session ${session.id} not visible in workspace ${workspaceId}`
+          `session_update: session ${session.id} not visible in workspace ${writeSpace}`
+        );
+      }
+      // In no space, only the owner's own session (as with records).
+      if (
+        workspaceId === null &&
+        writeSpace &&
+        session.workspaceId === null &&
+        session.userId !== ownerId
+      ) {
+        throw new Error(
+          `session_update: session ${session.id} is not the automation owner's`
         );
       }
 
@@ -1418,7 +1486,7 @@ export async function executeOutputStep(
         ownerId,
         actorAgentUserId: automationContext.actorAgentUserId,
         asksFirstWrites: automationContext.asksFirstWrites,
-        workspaceId,
+        workspaceId: writeSpace,
         subjectType: "focus_session",
         action: "update",
         data: { id: session.id, currentStage, grantStatus, addOutput },
@@ -1585,9 +1653,10 @@ export async function executeOutputStep(
       // the SAME doors on approval.
       const target = await resolveFlowSession(config, ownerId);
       if (!target) return { status: "skipped", reason: "no matching session" };
-      if (target.workspaceId && target.workspaceId !== workspaceId) {
+      const writeSpace = runWriteSpace(workspaceId, automationContext);
+      if (target.workspaceId && target.workspaceId !== writeSpace) {
         throw new Error(
-          `${data.outputType}: session ${target.id} not visible in workspace ${workspaceId}`
+          `${data.outputType}: session ${target.id} not visible in workspace ${writeSpace}`
         );
       }
       // An automation acts for its OWNER: it moves the owner's sessions only.
@@ -1635,7 +1704,7 @@ export async function executeOutputStep(
         ownerId,
         actorAgentUserId: automationContext.actorAgentUserId,
         asksFirstWrites: automationContext.asksFirstWrites,
-        workspaceId,
+        workspaceId: writeSpace,
         subjectType: "focus_session",
         action: "update",
         data: { id: target.id, ...patch },
@@ -1835,10 +1904,11 @@ export async function executeOutputStep(
     //     (onConflictDoNothing) — a re-run inserts no duplicate edge.
     case "facet_attach":
       // config: { entityId, facetSlug, properties?, workspaceId?, contextEntityId? }
+      await assertNoSpaceLink(config);
       return dispatchOutputVerb(
         "entity_facet.attach",
         config,
-        workspaceId,
+        runWriteSpace(workspaceId, automationContext),
         actingUserId,
         producerAgentUserId
       );
@@ -1883,15 +1953,21 @@ export async function executeOutputStep(
         }
         // No role to move (or a role with no lifecycle): the facet verb
         // answers exactly as before.
+        await assertNoSpaceLink(verbConfig);
         return dispatchOutputVerb(
           "entity_facet.update",
           verbConfig,
-          workspaceId,
+          runWriteSpace(workspaceId, automationContext),
           actingUserId,
           producerAgentUserId
         );
       }
       const { target } = resolved;
+      await assertNoSpaceLink({
+        ...verbConfig,
+        entityId: target.entityId,
+        facetId: target.facetId,
+      });
       const slug = target.lifecycle.propertySlug;
       const properties = {
         ...((verbConfig.properties ?? {}) as Record<string, unknown>),
@@ -2002,7 +2078,7 @@ export async function executeOutputStep(
           dispatchOutputVerb(
             "entity_facet.update",
             { ...rest, facetId: target.facetId, properties },
-            workspaceId,
+            runWriteSpace(workspaceId, automationContext),
             actingUserId,
             producerAgentUserId
           )
@@ -2011,16 +2087,21 @@ export async function executeOutputStep(
 
     case "facet_detach":
       // config: { facetId | (entityId + facetSlug) }
+      await assertNoSpaceLink(config);
       return dispatchOutputVerb(
         "entity_facet.detach",
         config,
-        workspaceId,
+        runWriteSpace(workspaceId, automationContext),
         actingUserId,
         producerAgentUserId
       );
 
     case "relation_create":
       // config: { fromEntityId, toEntityId, relationType }
+      if (!runWriteSpace(workspaceId, automationContext)) {
+        throw new PolicyBlockedError("deny", AUTOMATION_WRITE_NEEDS_SPACE);
+      }
+      await assertNoSpaceLink(config);
       if (config.dedupe !== false) {
         const [existing] = await db
           .select({ id: relations.id })
@@ -2044,7 +2125,7 @@ export async function executeOutputStep(
       return dispatchOutputVerb(
         "graph.link",
         config,
-        workspaceId,
+        runWriteSpace(workspaceId, automationContext),
         actingUserId,
         producerAgentUserId
       );

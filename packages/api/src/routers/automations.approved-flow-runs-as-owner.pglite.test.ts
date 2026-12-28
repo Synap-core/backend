@@ -744,3 +744,84 @@ describe("an approved agent automation runs on its person's rights (97b7ecb9)", 
     expect(await pendingOfRun(runId)).toHaveLength(1);
   });
 });
+
+describe("the space an all-spaces automation saves to", () => {
+  const OTHER_SPACE = randomUUID();
+  const allSpaces = () =>
+    caller(PERSON).create({
+      name: `Saves somewhere ${randomUUID()}`,
+      triggerType: "manual",
+      triggerConfig: {},
+      flowDefinition: flow(),
+      status: "active",
+    });
+
+  it("is refused on a space's automation, at create and update", async () => {
+    await expect(
+      caller(PERSON).create({
+        workspaceId: WS,
+        name: "A space's own",
+        triggerType: "manual",
+        triggerConfig: { saveWorkspaceId: WS },
+        flowDefinition: flow(),
+      })
+    ).rejects.toThrow(/covers all spaces/);
+    const spaced = await caller(PERSON).create({
+      workspaceId: WS,
+      name: "A space's own",
+      triggerType: "manual",
+      triggerConfig: {},
+      flowDefinition: flow(),
+    });
+    await expect(
+      caller(PERSON).update({
+        id: spaced.id!,
+        triggerConfig: { saveWorkspaceId: WS },
+      })
+    ).rejects.toThrow(/covers all spaces/);
+  });
+
+  it("must be a space the caller may write in", async () => {
+    await expect(
+      caller(PERSON).create({
+        name: "Elsewhere",
+        triggerType: "manual",
+        triggerConfig: { saveWorkspaceId: OTHER_SPACE },
+        flowDefinition: flow(),
+      })
+    ).rejects.toThrow(/may not write in it/);
+    const { id } = await allSpaces();
+    await expect(
+      caller(PERSON).update({
+        id: id!,
+        triggerConfig: { saveWorkspaceId: OTHER_SPACE },
+      })
+    ).rejects.toThrow(/may not write in it/);
+    await caller(PERSON).update({
+      id: id!,
+      triggerConfig: { saveWorkspaceId: WS },
+    });
+    expect((await approval(id!)).trigger_config).toEqual({
+      saveWorkspaceId: WS,
+    });
+  });
+
+  it("an agent choosing it takes the person's approval with it", async () => {
+    const { id } = await allSpaces();
+    expect((await approval(id!)).approved_by_user_id).toBe(PERSON);
+    await asAgent(AGENT, () =>
+      caller(PERSON, { agentUserId: AGENT } as Partial<Context>).update({
+        id: id!,
+        triggerConfig: { saveWorkspaceId: WS },
+      })
+    );
+    const row = await approval(id!);
+    // Proposed: nothing stored. Applied by this pod's rules: the approval of
+    // the definition as it was is gone.
+    if (row.approved_by_user_id !== null) {
+      expect(row.trigger_config).toEqual({});
+    } else {
+      expect(row.approved_definition_hash).toBeNull();
+    }
+  });
+});

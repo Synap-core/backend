@@ -202,7 +202,7 @@ export interface AutomationGovernanceOpts {
 }
 
 export const AUTOMATION_WRITE_NEEDS_SPACE =
-  "This run is in no space, and saving or changing a record needs one. Give the automation a space, or start it on something that belongs to one.";
+  "This run is in no space, and saving or changing a record needs one. Choose the space it saves to in the automation, or start it on something that belongs to a space.";
 
 /**
  * The VERDICT half of {@link checkAutomationWriteOrPropose}: RBAC, the agent

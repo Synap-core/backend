@@ -52,6 +52,12 @@ export type RunChainContext = AutomationChainHop & {
    */
   asksFirstWrites?: boolean;
   /**
+   * The space a run in no space saves to (`triggerConfig.saveWorkspaceId` of a
+   * pod-wide automation); read through `runWriteSpace`. Set by the executor
+   * from the automation row on every run; never from the payload.
+   */
+  saveWorkspaceId?: string | null;
+  /**
    * The agent that wrote the automation (`agent_user_id`), for ATTRIBUTION
    * only (the run session's agent, a created row's provenance). Set by the
    * executor from `resolveAutomationPrincipal`; never read for governance.

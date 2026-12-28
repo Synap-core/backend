@@ -348,7 +348,7 @@ export async function dispatchViaCapabilityRouter(
 export async function dispatchOutputVerb(
   verbId: string,
   config: Record<string, unknown>,
-  workspaceId: string,
+  workspaceId: string | null,
   actingUserId: string,
   // CONFUSED-DEPUTY GUARD: the causal-chain producer. When an AGENT produced the
   // trigger firing a HUMAN-owned automation, this facet/relation verb would run
