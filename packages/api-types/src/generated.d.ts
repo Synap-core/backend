@@ -40468,6 +40468,8 @@ export type ImportQualityReport = {
 		units?: number;
 		unitsMade?: number;
 		unitsMerged?: number;
+		/** Units engine: the model that labelled them; null when no batch was answered. */
+		unitsModel?: string | null;
 		unitsSkipped?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
