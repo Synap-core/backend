@@ -3868,6 +3868,8 @@ An `ask` is HOW the person answers a human-owned slot or a question: one tap ins
 
 **Which mode.** A DECISION is `confirm` or `choose`. When you have a view mark exactly ONE answer `recommended`: their pick vs your recommendation is recorded, and every answered confirm/choose files a `decision` entity. `ask: null` clears a stored ask.
 
+A `decision` entity you propose inside an open session (no `decisionOptions`, no alternatives) gets its Accept / Reject card in that session's room by itself, its whole text on the card; set `recommendedOption` to `yes` or `no` to mark your pick. Never file a second confirm for it. Once settled, the room keeps "Decided: …, by …" as text you can read.
+
 **Examples.**
 
 - `{"mode":"choose","options":[{"label":"Ship now","recommended":true,"description":"Publishes today"},{"label":"Wait a week"}]}`
