@@ -168,6 +168,7 @@ import {
  * 62 adds a live source (`source.live`, `source.image`) and from 62 also the
  * reads a person alone makes and the target "connect a source" (`liveSource`).
  * 63 adds the open questions for the viewer (`sessions.openAsks`).
+ * 64 adds the picture of an HTML page (`documents.picture`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -239,6 +240,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   62: "2b2d9fdd9135fa3d8846f85134963e5003657cfe025031356b2773423aef3a74",
   // 63: printed by this test on the devbox at 3fe6a665 (the Mac runs no tests).
   63: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
+  // 64: this test's own shape code run in Node on the Mac (without the new op
+  // the same script reproduces the recorded 63 hash); CI checks it.
+  64: "6b0b1bc9dd17df3b1de281485c4836b38ac9b80a92e1dd6ffafbe06205201f0a",
 };
 
 describe("the frame contract's version", () => {
@@ -661,5 +665,15 @@ describe("the frame contract at 63", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(63);
     expect(CELL_BRIDGE_READ_OPS["sessions.openAsks"]).toEqual(["limit"]);
     expect(isCellBridgeSynapOnlyReadOp("sessions.openAsks")).toBe(true);
+  });
+});
+
+describe("the frame contract at 64", () => {
+  it("is at least 64 from the page picture on (documents.picture: a document and the reader's mode)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(64);
+    expect(CELL_BRIDGE_READ_OPS["documents.picture"]).toEqual([
+      "documentId",
+      "theme",
+    ]);
   });
 });

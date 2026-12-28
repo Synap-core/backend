@@ -987,3 +987,8 @@ export {
   type PageStartMemory,
   type PageStartNote,
 } from "./page-starts.js";
+export {
+  PAGE_PICTURE_NONE_REASONS,
+  type PagePictureAnswer,
+  type PagePictureNoneReason,
+} from "./page-picture.js";

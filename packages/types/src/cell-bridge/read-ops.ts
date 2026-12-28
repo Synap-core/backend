@@ -444,6 +444,11 @@ export const CELL_BRIDGE_READ_OPS = {
   // (`CELL_BRIDGE_PERSON_ONLY_READ_OPS`); nothing of it is kept.
   "source.live": ["provider", "kind", "parentId", "cursor"],
   "source.image": ["provider", "kind", "parentId", "id"],
+  // The picture of an HTML page (frame contract 64; `page-picture.ts`): what
+  // the pod drew of the version the viewer reads now, by the document's id,
+  // on the document's own read floor. `theme`: `light` or `dark`, the
+  // reader's mode (absent: dark, the console's default).
+  "documents.picture": ["documentId", "theme"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /**
@@ -901,6 +906,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // The viewer's own service, live (frame contract 62): no pod record.
   "source.live": "unaffected",
   "source.image": "unaffected",
+  // One document by its id (frame contract 64), like `documents.get`.
+  "documents.picture": "unaffected",
 };
 
 /** The most records one `resources.recentOpened` answers, and its default. */

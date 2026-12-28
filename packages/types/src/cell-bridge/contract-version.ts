@@ -517,5 +517,11 @@
  *      over a project (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a
  *      project filter, read only by Synap's own cells. A bundle that reads
  *      it needs 63; a pod on 62 refuses it, so it holds the bundle.
+ *  64  the picture of an HTML page: the read `documents.picture`
+ *      (`documentId`, `theme`: the viewer's mode), answered `ready` with the
+ *      picture as a `data:` URL, `pending` while the pod draws it, or `none`
+ *      with why (`page-picture.ts`), on the document's own read floor. A
+ *      bundle that reads it needs 64; a pod on 63 refuses it, so it holds
+ *      the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 63;
+export const CELL_BRIDGE_CONTRACT_VERSION = 64;

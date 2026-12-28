@@ -57,6 +57,7 @@ import {
 import { PAGE_LOOKS } from "@synap-core/types/documents";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
+import { readPagePicture } from "../services/pages/page-preview-read.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { documentExportProcedures } from "./document-export.js";
 import { documentVersionsRouter } from "./document-versions.js";
@@ -541,6 +542,22 @@ export const documentsRouter = router({
           : false,
       };
     }),
+
+  /**
+   * The picture of an html page, for the version the caller reads now
+   * (`readPagePicture`): `ready`, `pending` (the pod is drawing it) or `none`
+   * with why. The read floor is `get`'s.
+   */
+  picture: protectedProcedure
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        theme: z.enum(["light", "dark"]).default("dark"),
+      })
+    )
+    .query(({ ctx, input }) =>
+      readPagePicture({ ...input, userId: requireUserId(ctx.userId) })
+    ),
 
   /**
    * Get document by ID

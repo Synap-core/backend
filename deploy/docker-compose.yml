@@ -143,6 +143,9 @@ x-backend-env: &backend-env
   # version (service `page-render`). Unreachable or unset = no picture; a save
   # is never affected.
   PAGE_RENDER_URL: ${PAGE_RENDER_URL:-http://page-render:3000}
+  # The console, inside the pod's network: those pictures wear its look
+  # (tokens, theme, fonts), read from it when a page is drawn.
+  POD_ADMIN_INTERNAL_URL: ${POD_ADMIN_INTERNAL_URL:-http://pod-admin:3000}
   # RSS Feed Provider Configuration
   RSSHUB_URL: ${RSSHUB_URL:-http://rsshub:1200}
   RSSHUB_ACCESS_KEY: ${RSSHUB_ACCESS_KEY:-}
