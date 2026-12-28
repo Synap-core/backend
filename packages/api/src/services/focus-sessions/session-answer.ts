@@ -115,6 +115,7 @@ import {
   ASK_CHANGED_PREFIX,
   ASK_INVALID_PREFIX,
   SLOT_MOVED_ON_PHRASES,
+  type Ask,
   type AskAnswerValue,
   type AskAnswerRefusalCode,
   type AskStakes,
@@ -1649,7 +1650,7 @@ export async function answerGrantWrite(sessionId: string): Promise<{
  */
 async function answerRoomWords(p: {
   slot: ExpectedOutput;
-  ask: ReturnType<typeof effectiveSlotAsk>;
+  ask: Ask | null | undefined;
   value: SlotAnswerValue | undefined;
   text: string;
   userId: string;
