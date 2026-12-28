@@ -82,25 +82,25 @@ export function recordStandingDelivery(
     // No write to share with: the fact is the record.
     const owed = await db.transaction((tx) =>
       oweEvent(tx, {
-      subjectType: "standing",
-      action: "send",
-      type: STANDING_SENT_RECORD_TYPE,
-      subjectId: input.agentUserId,
-      userId: input.personUserId,
-      agentUserId: input.agentUserId,
-      sessionId: null,
-      data: {
+        subjectType: "standing",
+        action: "send",
+        type: STANDING_SENT_RECORD_TYPE,
+        subjectId: input.agentUserId,
+        userId: input.personUserId,
         agentUserId: input.agentUserId,
-        channel: input.channel,
-        version: input.version,
-        sessionId: sessionId ?? null,
-        rules: input.ruleIds.map((skillId) => ({
-          skillId,
-          revision: revisions.get(skillId) ?? null,
-        })),
-      },
-      delivery: "log",
-    })
+        sessionId: null,
+        data: {
+          agentUserId: input.agentUserId,
+          channel: input.channel,
+          version: input.version,
+          sessionId: sessionId ?? null,
+          rules: input.ruleIds.map((skillId) => ({
+            skillId,
+            revision: revisions.get(skillId) ?? null,
+          })),
+        },
+        delivery: "log",
+      })
     );
     await dispatchOwed(owed);
   })().catch((err) =>
@@ -123,22 +123,22 @@ export function recordSkillLoad(
     // No write to share with: the fact is the record.
     const owed = await db.transaction((tx) =>
       oweEvent(tx, {
-      subjectType: "skill",
-      action: "load",
-      type: SKILL_LOAD_RECORD_TYPE,
-      subjectId: input.skillId,
-      userId: input.personUserId,
-      agentUserId: input.agentUserId ?? null,
-      sessionId: null,
-      data: {
-        skillId: input.skillId,
-        revision: input.revision,
+        subjectType: "skill",
+        action: "load",
+        type: SKILL_LOAD_RECORD_TYPE,
+        subjectId: input.skillId,
+        userId: input.personUserId,
         agentUserId: input.agentUserId ?? null,
-        channel: "load-skill",
-        sessionId: sessionId ?? null,
-      },
-      delivery: "log",
-    })
+        sessionId: null,
+        data: {
+          skillId: input.skillId,
+          revision: input.revision,
+          agentUserId: input.agentUserId ?? null,
+          channel: "load-skill",
+          sessionId: sessionId ?? null,
+        },
+        delivery: "log",
+      })
     );
     await dispatchOwed(owed);
   })().catch((err) =>
