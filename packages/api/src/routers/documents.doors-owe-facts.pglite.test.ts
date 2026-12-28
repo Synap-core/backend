@@ -96,6 +96,7 @@ import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { db } from "@synap/database";
 import { documentsRouter } from "./documents.js";
 import { setBodyOwingFact } from "../services/entity-body/create-document-fact.js";
+import { materializeApprovedDocument } from "../services/proposals/materialize-approved-document.js";
 import {
   writePatch,
   type PatchDocumentRow,
@@ -357,6 +358,130 @@ describe("documents.versions.promote owes its fact in the release's transaction"
     expect(version!.kind).not.toBe("release");
     expect(await owedOf(doc.id)).toEqual([]);
     expect(completedAudits("release")).toEqual([]);
+  });
+});
+
+/**
+ * A PERSON'S (or an approved agent's) new document owes its create in the
+ * create's transaction, whichever door wrote it: the router's `create`
+ * (markdown and html page) and `upload`, `makePage`, and the approval writer
+ * (`materializeApprovedDocument`: a body, an html page, an external link).
+ * Each: exactly one owed `document.create.completed` row, and a failed owe
+ * leaves no document. Red without the fix: the row is written, nothing owed.
+ */
+describe("a new document owes its create in the create's transaction", () => {
+  const html = "<!doctype html><html><body><h1>Hi</h1></body></html>";
+  const titled = (title: string) =>
+    q<{ id: string }>(`select id from documents where title = $1`, [title]);
+
+  const doors: Array<{
+    name: string;
+    title: string;
+    write: (title: string) => Promise<void>;
+  }> = [
+    {
+      name: "documents.create (markdown)",
+      title: "Created md",
+      write: async (title) => {
+        await caller().create({ title, content: "# Body" } as never);
+      },
+    },
+    {
+      name: "documents.create (html page)",
+      title: "Created page",
+      write: async (title) => {
+        await caller().create({ title, type: "html", content: html } as never);
+      },
+    },
+    {
+      name: "documents.upload",
+      title: "Uploaded",
+      write: async (title) => {
+        await caller().upload({
+          title,
+          content: "plain words",
+          type: "markdown",
+        } as never);
+      },
+    },
+    {
+      name: "approved body (materializeApprovedDocument)",
+      title: "Approved body",
+      write: async (title) => {
+        await materializeApprovedDocument({
+          documentId: randomUUID(),
+          title,
+          content: "# Approved",
+          userId: USER,
+          workspaceId: WS,
+          sourceProposalId: null,
+          draftedByAgentUserId: null,
+        });
+      },
+    },
+    {
+      name: "approved html page (materializeApprovedDocument)",
+      title: "Approved page",
+      write: async (title) => {
+        await materializeApprovedDocument({
+          documentId: randomUUID(),
+          title,
+          type: "html",
+          content: html,
+          userId: USER,
+          workspaceId: WS,
+          sourceProposalId: null,
+          draftedByAgentUserId: null,
+        });
+      },
+    },
+    {
+      name: "approved external link (materializeApprovedDocument)",
+      title: "Approved link",
+      write: async (title) => {
+        await materializeApprovedDocument({
+          documentId: randomUUID(),
+          title,
+          url: "https://example.test/page",
+          userId: USER,
+          workspaceId: WS,
+          sourceProposalId: null,
+          draftedByAgentUserId: null,
+        });
+      },
+    },
+    {
+      name: "documents.makePage (a new page)",
+      title: "Seeded",
+      write: async () => {
+        const source = await seedDocument();
+        await caller().makePage({ documentId: source.id, look: "page" });
+      },
+    },
+  ];
+
+  it.each(doors)("$name owes exactly one create fact", async (door) => {
+    const before = await q<{ n: number }>(
+      `select count(*)::int as n from event_outbox where type = 'document.create.completed'`
+    );
+    await door.write(door.title);
+    const after = await q<{ n: number }>(
+      `select count(*)::int as n from event_outbox where type = 'document.create.completed'`
+    );
+    expect(after[0]!.n - before[0]!.n).toBe(1);
+  });
+
+  it.each(doors)("$name: a failed owe leaves no document", async (door) => {
+    const rows = () =>
+      q<{ n: number }>(`select count(*)::int as n from documents`);
+    const before = (await rows())[0]!.n;
+    h.failOwe = "document.create.completed";
+    await expect(door.write(door.title + " refused")).rejects.toThrow();
+    h.failOwe = null;
+    // makePage's source is seeded first (one row), the others write nothing.
+    const seeded = door.name.startsWith("documents.makePage") ? 1 : 0;
+    expect((await rows())[0]!.n).toBe(before + seeded);
+    expect(await titled(door.title + " refused")).toEqual([]);
   });
 });
 
