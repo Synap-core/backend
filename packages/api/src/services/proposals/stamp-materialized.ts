@@ -74,6 +74,7 @@ import {
 } from "../focus-sessions/session-undo.js";
 import { isUuid } from "@synap-core/types/property-render";
 import type { DocumentEditRecord } from "../document-patch/document-edit-undo.js";
+import type { BoardPiecesRecord } from "../whiteboards/undo-own-pending.js";
 
 const logger = createLogger({ module: "stamp-materialized" });
 
@@ -122,6 +123,11 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
    * back the same way (`undoDocumentEdit`). Present only when some.
    */
   documentEdits?: DocumentEditRecord[];
+  /**
+   * An agent's change to its own pending whiteboard pieces, before and after:
+   * Undo puts each back only while the board still holds `after`.
+   */
+  boardPieces?: BoardPiecesRecord;
   /** ISO time the record was last stamped. */
   stampedAt?: string;
   /**

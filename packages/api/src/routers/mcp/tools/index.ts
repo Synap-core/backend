@@ -7373,13 +7373,13 @@ export function toolDefinitions() {
           .array(z.record(z.string(), z.unknown()))
           .optional()
           .describe(
-            "Shapes to change: [{shapeId, x?, y?, w?, h?, props?}] (a proposal by default)."
+            "Shapes to change: [{shapeId, x?, y?, w?, h?, props?}] (at once on your own pieces still pending, else a proposal by default)."
           ),
         remove: z
           .array(z.string())
           .optional()
           .describe(
-            "Shape ids to remove, with what they hold (a proposal by default)."
+            "Shape ids to remove, with what they hold (at once on your own pieces still pending, else a proposal by default)."
           ),
         idempotencyKey: z
           .string()

@@ -7,6 +7,8 @@
  *   the frozen persisted names (shape types, meta keys, room and map names).
  * - `apply.ts`: what a write does to the records the board holds NOW (pure;
  *   the realtime server runs it on the live map).
+ * - `own-pending.ts`: which pieces are an agent's own and not kept yet, and the
+ *   undo of a change to them.
  * - `stored-body.ts`: which stored bodies are a board, and its records.
  * - `fractional-index.ts`: tldraw's index key, "the one above".
  * - `proposed-board.ts`: a pending board change (`update_shapes`,
@@ -23,6 +25,7 @@ export * from "./resources.js";
 export * from "./records.js";
 export { readStoredBoardBody, type StoredBoardBody } from "./stored-body.js";
 export * from "./apply.js";
+export * from "./own-pending.js";
 export { indexAbove, isValidIndexKey } from "./fractional-index.js";
 export * from "./proposed-board.js";
 export * from "./place.js";
