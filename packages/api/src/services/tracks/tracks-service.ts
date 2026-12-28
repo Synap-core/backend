@@ -3058,22 +3058,6 @@ async function loadGoalProject(
   return project;
 }
 
-/** The project a goal sits in, as far as its fact needs it. */
-async function loadGoalProject(
-  projectId: string
-): Promise<{ id: string; workspaceId: string | null }> {
-  const db = await getDb();
-  const [project] = await db
-    .select({ id: projects.id, workspaceId: projects.workspaceId })
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .limit(1);
-  if (!project) {
-    throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
-  }
-  return project;
-}
-
 /**
  * One edit of a goal and its `track.update` fact, in ONE transaction: the
  * write, the fact it owes (`oweEvent`), the repository echo held to the
