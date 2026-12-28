@@ -28,6 +28,7 @@ import {
   eq,
   getDb,
   eventRepository,
+  holdEchoes,
   workspaces,
   WorkspaceRepository,
   type WorkspaceSpaceBrief,
@@ -42,6 +43,7 @@ import {
   type SpaceBriefFieldChange,
   type SpaceBriefPatch,
 } from "@synap-core/types/space-brief";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { meaningfulWords } from "./discover/space-intents.js";
 
@@ -202,14 +204,31 @@ export async function applySpaceBriefPatchNow(
       normalizeSpaceBrief(next)
     );
     if (changes.length === 0) return { changes };
-    const repo = new WorkspaceRepository(await getDb(), eventRepository);
-    if (
-      await repo.replaceSpaceBrief(
+    // The write and its `workspace.update` fact commit together; a lost
+    // compare-and-set owes nothing. The echo (`workspaces.update.completed`,
+    // another type, the realtime push) is held to the commit.
+    const echoes = holdEchoes(eventRepository);
+    const owed = await (
+      await getDb()
+    ).transaction(async (tx) => {
+      const written = await new WorkspaceRepository(
+        tx,
+        echoes.repo
+      ).replaceSpaceBrief(workspaceId, { expected: raw, brief: next }, userId);
+      if (!written) return null;
+      return oweEvent(tx, {
+        subjectType: "workspace",
+        action: "update",
+        subjectId: workspaceId,
+        userId,
         workspaceId,
-        { expected: raw, brief: next },
-        userId
-      )
-    ) {
+        data: {},
+        delivery: "full",
+      });
+    });
+    await echoes.flush();
+    if (owed) {
+      await dispatchOwed(owed);
       return { changes };
     }
   }
