@@ -15,6 +15,8 @@
  * a guess, and never a person's name.
  */
 import { Lock } from "lucide-react";
+import Link from "next/link";
+import { consolePath } from "@synap-core/types/console";
 import { trpc } from "../../../lib/trpc";
 import {
   ambientCatalogLocale,
@@ -106,7 +108,14 @@ export function whyNotDecide(
 }
 
 /** The sentence as text, for a row's note. Mounted only for a refused request. */
-export function CannotDecideText({ request }: { request: UndecidableRequest }) {
+export function CannotDecideText({
+  request,
+  linkSpace = false,
+}: {
+  request: UndecidableRequest;
+  /** Draw the space's name as a link to it (the bar; a row's note stays text). */
+  linkSpace?: boolean;
+}) {
   const t = cannotDecideT();
   // The person's own spaces: a space they do not hold is never named.
   const spaces = trpc.workspaces.list.useQuery(undefined, {
@@ -116,7 +125,21 @@ export function CannotDecideText({ request }: { request: UndecidableRequest }) {
   const space = request.workspaceId
     ? spaces.data?.find((s) => s.id === request.workspaceId)
     : undefined;
-  return <>{whyNotDecide(request, space?.name ?? null, t)}</>;
+  const sentence = whyNotDecide(request, space?.name ?? null, t);
+  const at = space && linkSpace ? sentence.indexOf(space.name) : -1;
+  if (!space || at < 0) return <>{sentence}</>;
+  return (
+    <>
+      {sentence.slice(0, at)}
+      <Link
+        href={consolePath({ page: "space", id: space.id })}
+        className="underline underline-offset-2 hover:text-foreground"
+      >
+        {space.name}
+      </Link>
+      {sentence.slice(at + space.name.length)}
+    </>
+  );
 }
 
 /** The sentence in place of the buttons. */
@@ -131,7 +154,7 @@ export function CannotDecide({ request }: { request: UndecidableRequest }) {
         className="mt-0.5 h-4 w-4 shrink-0 text-foreground/55"
       />
       <span>
-        <CannotDecideText request={request} />
+        <CannotDecideText request={request} linkSpace />
       </span>
     </p>
   );
