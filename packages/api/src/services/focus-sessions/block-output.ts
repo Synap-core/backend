@@ -65,7 +65,7 @@ import {
 } from "./slot-keys.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
 import { askRevised } from "./ask-version.js";
-import { reconcileOwedSince } from "./update-session.js";
+import { reconcileOwedSince, vetAskNextTime } from "./update-session.js";
 import {
   derivedResolvesWhenNote,
   vetAskResolvesWhen,
@@ -378,6 +378,25 @@ export async function blockExpectedOutput(
     }
   }
 
+  // "Automate this next time" opens a proposal: the same ONE vet every ask door
+  // runs (`vetAskNextTime`), so a foreign or decided proposalId is dropped and
+  // said back, never stamped on the card.
+  const nextTimeNotes: string[] = [];
+  if (params.ask?.mode === "act" && params.ask.nextTime?.proposalId) {
+    params = {
+      ...params,
+      ask: await vetAskNextTime(
+        params.ask,
+        slot.label,
+        {
+          sessionId: params.sessionId,
+          author: params.agentUserId ?? params.userId,
+        },
+        nextTimeNotes
+      ),
+    };
+  }
+
   // ONE door for the ref floor — the same `isOutputRefVisible` the attach-output
   // doors apply. Checked BEFORE the lock: a refusal must change nothing.
   if (params.ref || params.ask?.lookedAt?.length || params.ask?.show?.length) {
@@ -656,6 +675,7 @@ export async function blockExpectedOutput(
     ...(foldedAdvice.length > 0 ? { folded: true as const } : {}),
     ...(askCost ? { askCost } : {}),
     ...(unblocksAdvice ||
+    nextTimeNotes.length > 0 ||
     lifeWarning ||
     envelopeAdvice.length > 0 ||
     parkedAdvice.length > 0 ||
@@ -665,6 +685,7 @@ export async function blockExpectedOutput(
       ? {
           warnings: [
             ...(unblocksAdvice ? [unblocksAdvice] : []),
+            ...nextTimeNotes,
             ...(lifeWarning ? [lifeWarning] : []),
             ...mergedAdvice,
             ...parkedAdvice,
