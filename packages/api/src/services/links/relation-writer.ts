@@ -62,9 +62,14 @@ import { entities, proposals, relations } from "@synap/database/schema";
 import { normaliseDependencyRelation } from "@synap-core/types/connections";
 import type { Context } from "../../types/context.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
-import { auditLog } from "../../utils/audit-log.js";
 import { resolveFanOutOrigin } from "../../utils/fan-out-origin.js";
-import { commitEntityWrite, echoAs } from "../entities/entity-fact.js";
+import {
+  commitEntityWrite,
+  echoAs,
+  echoAsRow,
+  entityFactReceipt,
+  type EchoRow,
+} from "../entities/entity-fact.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { syncRelationToPropertyOnCreate } from "../../utils/property-relation-sync.js";
 import {
@@ -568,8 +573,15 @@ export async function writeRelationThroughDoor(
   let relation: { id: string };
   let owed: OwedEvent;
   try {
+    // The repository's echo IS the fact's one `events` row: it takes the owed
+    // id and time, what a log row would say of the write (its governance lens,
+    // session, agent, proposal) and the fact's filter keys.
+    let echo: EchoRow | null = null;
     const committed = await commitEntityWrite(database, async (tx, events) => {
-      const relationRepo = new RelationRepository(tx, events);
+      const relationRepo = new RelationRepository(
+        tx,
+        echoAsRow(events, "relation.create.completed", () => echo)
+      );
       const row = await relationRepo.create(
         {
           id,
@@ -613,6 +625,21 @@ export async function writeRelationThroughDoor(
         },
         delivery: "full",
       });
+      echo = {
+        ...entityFactReceipt({
+          workspaceId: effectiveWorkspaceId,
+          sessionId: caller.sessionId,
+          agentUserId: caller.agentUserId,
+          proposalId: caller.governanceProposalId,
+          data: {
+            relationType: input.type,
+            fromEntityId: input.sourceEntityId,
+            toEntityId: input.targetEntityId,
+          },
+        }),
+        id: owedFact.id,
+        at: owedFact.at,
+      };
       return { row, owedFact };
     });
     relation = committed.result.row;
@@ -684,26 +711,7 @@ export async function writeRelationThroughDoor(
     );
   });
 
-  // 3. The log row takes the owed id, so the delivery adopts it. It names the
-  // edge's ends by the row's own columns, the fact by the filter keys.
-  await auditLog({
-    subjectType: "relation",
-    action: "create",
-    phase: "completed",
-    subjectId: relation.id,
-    userId: caller.userId,
-    agentUserId: caller.agentUserId ?? undefined,
-    workspaceId: effectiveWorkspaceId,
-    sessionId: caller.sessionId ?? undefined,
-    proposalId: caller.governanceProposalId,
-    data: {
-      sourceEntityId: input.sourceEntityId,
-      targetEntityId: input.targetEntityId,
-      type: input.type,
-    },
-    id: owed.id,
-    timestamp: owed.at,
-  });
+  // 3. Deliver the fact: it adopts the echo, so nothing is logged twice.
   await dispatchOwed(owed);
 
   return {

@@ -28,6 +28,7 @@
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -44,6 +45,8 @@ const h = vi.hoisted(() => ({
   toolWorkspace: null as string | null,
   /** The upstream's current records. */
   items: [] as unknown[],
+  /** Every row written on `events`: repository echoes and log rows. */
+  rows: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -60,9 +63,12 @@ vi.mock("@synap/database", async (importOriginal) => {
     getDb: async () => db,
     // The connection's rule verdict (its own suites): a steady run is "auto".
     resolveConnectionSyncDecision: (...a: unknown[]) => h.decision(...a),
-    // Not about events: the entity-event bus is left out.
+    // The entity-event bus: each append recorded, none stored.
     eventRepository: {
-      append: async () => ({ id: randomUUID() }),
+      append: async (e: Record<string, unknown>) => {
+        h.rows.push(e);
+        return e;
+      },
       emitCompleted: async () => undefined,
     },
   };
@@ -178,16 +184,27 @@ vi.mock(
   })
 );
 vi.mock("../../utils/audit-log.js", () => ({
-  auditLog: vi.fn(async () => ({ id: randomUUID() })),
+  auditLog: vi.fn(async (o: Record<string, unknown>) => {
+    if (o.phase === "completed") {
+      h.rows.push({ ...o, type: `${o.subjectType}.${o.action}.completed` });
+    }
+    return { id: randomUUID() };
+  }),
 }));
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  ...(await import("../../__tests__/owed-facts.js")).stubOwedFacts(),
-  getBoss: () => ({ send: async () => null }),
-}));
+// The REAL event outbox (0502): a fact stays owed (its delivery stubbed).
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, () => undefined),
+    dispatchOwed: async () => 0,
+    getBoss: () => ({ send: async () => null }),
+  };
+});
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
@@ -225,6 +242,16 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
+  await h.client!.exec(
+    readFileSync(
+      new URL(
+        "../../../../database/migrations/0502_event_outbox.sql",
+        import.meta.url
+      ),
+      "utf8"
+    )
+  );
   // The baseline's unique index the link door's ON CONFLICT names.
   for (const t of Object.values(schema) as unknown[]) {
     if (
@@ -270,7 +297,13 @@ beforeAll(async () => {
 }, 120_000);
 
 beforeEach(async () => {
-  for (const t of ["entity_external_links", "entities", "proposals"]) {
+  h.rows = [];
+  for (const t of [
+    "entity_external_links",
+    "entities",
+    "proposals",
+    "event_outbox",
+  ]) {
     await h.client!.exec(`delete from "${t}"`);
   }
   h.sync = { enabled: true, kinds: { [KEY]: { mapping: MAPPING } } };
@@ -392,6 +425,26 @@ describe("a declared record's later source change lands, on the real writers", (
     expect(link!.nango_connection_id).toBe(CONN);
     // The creating run stamped what the source wrote, by value.
     expect(link!.sync_hash).toMatch(/"v":1/);
+    // ONE `events` row for the created record, under its outbox id, carrying
+    // what the run's log row carried.
+    const owed = await q<{ id: string }>(
+      `select id from event_outbox where type = 'entity.create.completed' and subject_key = $1`,
+      [`entity:${made.id}`]
+    );
+    const rows = h.rows.filter(
+      (r) => r.type === "entity.create.completed" && r.subjectId === made.id
+    );
+    expect(owed).toHaveLength(1);
+    expect(rows.map((r) => r.id)).toEqual([owed[0]!.id]);
+    expect(rows[0]).toMatchObject({
+      workspaceId: WS,
+      source: "sync",
+      data: {
+        profileSlug: "track",
+        source: PROVIDER,
+        sync: { connectionId: CONN, kind: KEY, externalId: "t1" },
+      },
+    });
 
     await new Promise((r) => setTimeout(r, 15));
     h.items = [track({ name: "Song A (remaster)", plays: 12 })];
