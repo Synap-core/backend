@@ -176,6 +176,14 @@ vi.mock("../agent-dispatch/work-fit.js", async (importOriginal) => ({
   readSessionWork: vi.fn(async () => "work-folder"),
 }));
 
+// The remembered agent choice reads `links` through the real db handle, which
+// this fake db does not model (red on main since the links release, 5329893092,
+// before this suite's other edits): no remembered choice.
+vi.mock("../agent-dispatch/agent-assignment.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readStoredRunChoice: async () => null,
+}));
+
 // Pass-through spy: the real fill runs, the calls are counted.
 vi.mock("./fill-run-params.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./fill-run-params.js")>();
