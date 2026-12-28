@@ -29,19 +29,31 @@ const { mintIsHubKey, isHubKeyLive } =
 /** A transaction recorder: `ops` is the order the statements ran in. */
 function fakeDb(opts: { insertFails?: boolean } = {}) {
   const ops: string[] = [];
-  const tx = {
-    execute: async () => void ops.push("lock"),
-    delete: () => ({ where: async () => void ops.push("delete") }),
-    insert: () => ({
-      values: () => ({
-        returning: async () => {
-          ops.push("insert");
-          if (opts.insertFails) throw new Error("insert failed");
-          return [{ id: "key-1" }];
-        },
+  // The advisory lock: held until its transaction ends, like pg_advisory_xact_lock.
+  let held: Promise<void> = Promise.resolve();
+  const makeTx = () => {
+    let release: () => void = () => undefined;
+    const tx = {
+      execute: async () => {
+        // Take the lock's place in line synchronously, then wait for the holder.
+        const before = held;
+        held = new Promise<void>((r) => (release = r));
+        await before;
+        ops.push("lock");
+      },
+      delete: () => ({ where: async () => void ops.push("delete") }),
+      insert: () => ({
+        values: () => ({
+          returning: async () => {
+            ops.push("insert");
+            if (opts.insertFails) throw new Error("insert failed");
+            return [{ id: "key-1" }];
+          },
+        }),
       }),
-    }),
-    update: () => ({}),
+      update: () => ({}),
+    };
+    return { tx, release: () => release() };
   };
   revokeApiKeys.mockImplementation(async () => {
     ops.push("revoke");
@@ -50,7 +62,16 @@ function fakeDb(opts: { insertFails?: boolean } = {}) {
   return {
     ops,
     db: {
-      transaction: async <T>(fn: (t: typeof tx) => Promise<T>) => fn(tx),
+      transaction: async <T>(
+        fn: (t: ReturnType<typeof makeTx>["tx"]) => Promise<T>
+      ) => {
+        const { tx, release } = makeTx();
+        try {
+          return await fn(tx);
+        } finally {
+          release();
+        }
+      },
     },
   };
 }
@@ -76,6 +97,21 @@ describe("mintIsHubKey", () => {
     const { db } = fakeDb();
     attachFullAccessGrant.mockRejectedValueOnce(new Error("grant"));
     await expect(mintIsHubKey(db, "svc-1")).rejects.toThrow("grant");
+  });
+
+  it("two overlapping mints run one after the other, never interleaved", async () => {
+    const { db, ops } = fakeDb();
+    await Promise.all([mintIsHubKey(db, "svc-1"), mintIsHubKey(db, "svc-1")]);
+    expect(ops).toEqual([
+      "lock",
+      "revoke",
+      "delete",
+      "insert",
+      "lock",
+      "revoke",
+      "delete",
+      "insert",
+    ]);
   });
 
   it("a failed insert rejects: no key is returned", async () => {

@@ -177,21 +177,19 @@ describe("POST /register-intelligence hands the minted Hub key to the IS", () =>
     expect(handHubKeyToIntelligence).not.toHaveBeenCalled();
   });
 
-  it("two registrations at once: the one replaced gets an error, the last one gets the live key", async () => {
-    // key-N is live only while it is the newest minted.
-    isHubKeyLive.mockImplementation(
-      async (_db: unknown, id: string) => id === `key-${mintCount}`
-    );
-    const [first, second] = await Promise.all([
-      register(CLAIMS),
-      register(CLAIMS),
-    ]);
-    const statuses = [first.status, second.status].sort();
-    expect(statuses).toEqual([200, 409]);
-    const ok = first.status === 200 ? first : second;
-    const body = (await ok.json()) as { hubProtocolApiKey: string };
+  it("a replaced key answers 409 with no key; the registration that follows gets the live one", async () => {
+    isHubKeyLive.mockResolvedValueOnce(false);
+    const first = await register(CLAIMS);
+    expect(first.status).toBe(409);
+    const firstBody = (await first.json()) as Record<string, unknown>;
+    expect(firstBody.hubProtocolApiKey).toBeUndefined();
+    expect(handHubKeyToIntelligence).not.toHaveBeenCalled();
+
+    const second = await register(CLAIMS);
+    expect(second.status).toBe(200);
+    const body = (await second.json()) as { hubProtocolApiKey: string };
     expect(body.hubProtocolApiKey).toBe(
-      `synap_hub_test_${String(mintCount).padStart(64, "0")}`
+      `synap_hub_test_${String(2).padStart(64, "0")}`
     );
     expect(handHubKeyToIntelligence).toHaveBeenCalledTimes(1);
   });
