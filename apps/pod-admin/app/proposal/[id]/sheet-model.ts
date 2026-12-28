@@ -21,6 +21,8 @@
  *    It decides nothing here; a malformed one is dropped.
  */
 
+import { isProposalUndecided } from "@synap-core/types/proposals/attention";
+
 export const SHEET_MESSAGE_TYPE = "synap:proposal-decided" as const;
 
 /** What the sheet posts to its opener (`window.opener.postMessage`). */
@@ -177,10 +179,8 @@ export function handoffFor(input: {
   };
 }
 
-/** Still open to a decision (pending, or an approval that failed). */
-function isUndecided(status: string): boolean {
-  return status === "pending" || status === "approval_failed";
-}
+/** Still open to a decision: the ONE list (`isProposalUndecided`). */
+const isUndecided = isProposalUndecided;
 
 /**
  * The sheet's state:

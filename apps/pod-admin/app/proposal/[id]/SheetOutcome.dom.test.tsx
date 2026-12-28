@@ -103,7 +103,7 @@ describe("SheetOutcome", () => {
 
   it("posts nothing before the person decided here", () => {
     read.data = { trusted: true, redirectUris: ["https://app.example.com/cb"] };
-    mount(false);
+    mount(false, "pending");
     expect(post).not.toHaveBeenCalled();
   });
 

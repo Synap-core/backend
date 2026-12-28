@@ -244,9 +244,10 @@ describe("sheetState", () => {
     expect(
       sheetState({ ...base, status: "pending", decidedHere: false })
     ).toEqual({ phase: "deciding" });
+    // decided here but the request is not re-read yet: still being sent
     expect(
       sheetState({ ...base, status: "pending", decidedHere: true })
-    ).toEqual({ phase: "deciding" });
+    ).toEqual({ phase: "waiting" });
   });
 
   it("opened on a decided request: it is told back as already decided", () => {
