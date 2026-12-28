@@ -60,7 +60,7 @@ export interface ReviewRowView extends RequestRowView {
   /** May be approved from the row (routine, reversible, the viewer's own call). */
   inlineApprove: boolean;
   /** An access request (P3) that may be allowed from the row. */
-  inlineAllow: boolean;
+  inlineAllow: readonly string[] | null;
   /** Why Approve all leaves it out, as the session page says it; else null. */
   hold: SweepHold | null;
   /** The request this person may not decide, for its sentence; else null. */

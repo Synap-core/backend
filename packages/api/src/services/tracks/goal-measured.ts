@@ -459,10 +459,15 @@ export async function writeMark(
     .where(eq(projectTracks.id, goal.id));
 }
 
-/** Has anybody graded this check, on any run of the goal? */
+/**
+ * Has anybody graded THIS check, on any run of the goal? A grade of another
+ * check under the same key (the goal's bar or wording changed since) is not
+ * one. A grade made before grades kept what they graded counts, as it always
+ * did.
+ */
 async function isGraded(tx: EvaluationTx, g: MeasuredGrade): Promise<boolean> {
   const rows = await tx
-    .select({ id: sessionEvaluations.id })
+    .select({ criterion: sessionEvaluations.criterion })
     .from(sessionEvaluations)
     .innerJoin(
       focusSessions,
@@ -473,9 +478,13 @@ async function isGraded(tx: EvaluationTx, g: MeasuredGrade): Promise<boolean> {
         eq(focusSessions.trackId, g.trackId),
         eq(sessionEvaluations.criterionKey, g.criterionKey)
       )
-    )
-    .limit(1);
-  return rows.length > 0;
+    );
+  const mine = { statement: g.statement, check: g.check };
+  return rows.some(
+    (r) =>
+      !r.criterion ||
+      sameCriterionCheck(g.criterionKey, mine, r.criterion as typeof mine)
+  );
 }
 
 /**

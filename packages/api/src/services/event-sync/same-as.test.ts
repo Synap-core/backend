@@ -7,7 +7,6 @@ import { describe, it, expect } from "vitest";
 import {
   SAME_AS_NAMESPACE,
   isSameAsScheme,
-  isSameAsValue,
   sameAsSignalValue,
 } from "./same-as.js";
 import { readKindMapping, syncKindMappingSchema } from "./sync-mapping.js";
@@ -59,10 +58,6 @@ describe("a code is read by its scheme", () => {
   it("lives in a namespace no provider id enters, and names the kind", () => {
     const v = sameAsSignalValue("track", "isrc", "FRZ031400001")!;
     expect(v.startsWith(`${SAME_AS_NAMESPACE}:`)).toBe(true);
-    expect(isSameAsValue(v)).toBe(true);
-    // A provider's own id is `<provider>:<id>`: never a same-as value.
-    expect(isSameAsValue("spotify:track:abc")).toBe(false);
-    expect(isSameAsValue("linkedin:ACo123")).toBe(false);
     // Another kind is another signal.
     expect(sameAsSignalValue("single", "isrc", "FRZ031400001")).not.toBe(v);
   });

@@ -74,6 +74,7 @@ import {
   duplicateShapeIds,
   ownPendingBlockers,
   placedShapeId,
+  type BoardLayoutReport,
   type BoardPlaceFailure,
   type BoardPlacePartResult,
   type BoardPlace,
@@ -106,6 +107,7 @@ import {
   resolveBoardView,
   type ResolvedBoard,
 } from "./read-board-scene.js";
+import { LAYOUT_NOT_WRITTEN, layoutAfterWrite } from "./board-layout.js";
 import { ScopedBoardError, resolveBoardOfPlace } from "./scoped-board.js";
 import {
   createHtmlCellInstance,
@@ -984,6 +986,8 @@ export async function buildPlacement(input: {
    * and a section's size when it grew to hold the placement.
    */
   touch: BoardPlacementTouch[];
+  /** The board as it was when the records were built. */
+  before: Record<string, unknown>;
 }> {
   assertEmbeddableResources(input.resources);
   assertHtmlResources(input.resources);
@@ -1018,6 +1022,7 @@ export async function buildPlacement(input: {
       records: built.records,
       shapeIds: built.shapeIds,
       touch: built.touch,
+      before: current.records,
     };
   } catch (err) {
     if (err instanceof BoardBuildError)
@@ -1102,9 +1107,13 @@ export interface PlaceOnBoardInput {
 
 /**
  * What `placeOnBoard` answers: the result, plus the html pages' advisory
- * warnings (`assertHtmlResources`), absent when there are none.
+ * warnings (`assertHtmlResources`), absent when there are none, and `layout`:
+ * the layout faults of what was written and its neighbours.
  */
-export type PlaceOnBoardReceipt = PlaceOnBoardResult & { warnings?: string[] };
+export type PlaceOnBoardReceipt = PlaceOnBoardResult & {
+  warnings?: string[];
+  layout: BoardLayoutReport;
+};
 
 type Gate = PermissionResult;
 
@@ -1332,6 +1341,7 @@ export async function placeOnBoard(
     viewId: board.view.id,
     documentId: board.documentId,
     workspaceId,
+    layout: LAYOUT_NOT_WRITTEN,
     ...(pageWarnings.length > 0 ? { warnings: pageWarnings } : {}),
   };
 
@@ -1489,13 +1499,12 @@ export async function placeOnBoard(
         pending: create.pending,
       })
     : undefined;
+  const patches = [...(patch ?? []), ...(built?.touch ?? [])];
   let reply: YjsRoomApplyReply;
   try {
     reply = await applyToBoard(board, {
       ...(built ? { put: built.records } : {}),
-      ...(patch || built?.touch.length
-        ? { patch: [...(patch ?? []), ...(built?.touch ?? [])] }
-        : {}),
+      ...(patches.length > 0 ? { patch: patches } : {}),
       ...(removal ? { remove: removal } : {}),
       ...(ownChange ? { own: { by: actor, ...ownChange } } : {}),
       origin: placeOrigin(actor),
@@ -1519,6 +1528,19 @@ export async function placeOnBoard(
       : err;
   }
   if (reply.undo) await stampOwnUndo(board.view.id, reply.undo, ownReceipts);
+  // The board as it is now, an agent's own corrections included.
+  result.layout = layoutAfterWrite(
+    built?.before ?? current.records,
+    {
+      create: built?.records,
+      patch: [...patches, ...(own.patch ?? [])],
+      remove: removal ?? own.remove,
+    },
+    [
+      ...(built?.shapeIds ?? []),
+      ...(patch ?? own.patch ?? []).map((u) => u.shapeId),
+    ]
+  );
   if (create && built) {
     result.created = createdPart(built.shapeIds, reply, create.pending);
   }
