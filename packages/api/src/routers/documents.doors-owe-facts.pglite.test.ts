@@ -475,6 +475,7 @@ describe("a new document owes its create in the create's transaction", () => {
           content: "# Approved",
           userId: USER,
           workspaceId: WS,
+          sessionId: null,
           sourceProposalId: null,
           draftedByAgentUserId: null,
         });
@@ -491,6 +492,7 @@ describe("a new document owes its create in the create's transaction", () => {
           content: html,
           userId: USER,
           workspaceId: WS,
+          sessionId: null,
           sourceProposalId: null,
           draftedByAgentUserId: null,
         });
@@ -506,6 +508,7 @@ describe("a new document owes its create in the create's transaction", () => {
           url: "https://example.test/page",
           userId: USER,
           workspaceId: WS,
+          sessionId: null,
           sourceProposalId: null,
           draftedByAgentUserId: null,
         });
