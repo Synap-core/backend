@@ -356,7 +356,7 @@ describe("the projects Home, at rest", () => {
         }),
       ],
     };
-    expect(await drawHome()).toContain("1 of 1 pillar moving");
+    expect(await drawHome()).toContain("1 of 1 space moving");
   });
 
   it("pillars that could not be read are said so, never as none moving", async () => {
