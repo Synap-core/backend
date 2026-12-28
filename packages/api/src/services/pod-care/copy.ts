@@ -154,7 +154,7 @@ export const POD_CARE_COPY_EN = {
     "If the pod had a key before, put that same key back in deploy/.env instead (a new one cannot read what the old one encrypted), then restart.",
   "podCare.events.label": "Decide how long your pod keeps events",
   "podCare.events.why":
-    "The record of everything that happens on your pod (its events) now holds {rows} events and takes {size}. That is {pct}% of the size at which you wanted to decide again how long events are kept (5 million events or 3 GB, whichever comes first). It is time to decide how long to keep events.",
+    "Your pod’s record of everything that happens now holds {rows} events and takes {size}. That is {pct}% of the size (5 million events or 3 GB, whichever comes first) from which it is worth deciding how long to keep them. Nothing is broken and nothing is lost.",
   "podCare.events.step.decide":
     "Decide how long events should be kept: all of them for good, or only the most recent months.",
   "podCare.events.step.tell":
