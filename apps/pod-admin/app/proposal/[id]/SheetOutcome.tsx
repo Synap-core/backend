@@ -8,22 +8,29 @@
  * makes this read.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@heroui/react";
 import { trpc } from "../../../lib/trpc";
 import { proposalPageT } from "./copy";
 import { performHandoff, sheetState, type SheetParams } from "./sheet-model";
+
+/** How long after `window.close()` the window is given to go away. */
+const CLOSE_GRACE_MS = 300;
 
 export function SheetOutcome({
   proposalId,
   status,
   decided,
   sheet,
+  decidedBy = null,
 }: {
   proposalId: string;
   status: string;
   /** The person decided on THIS page. */
   decided: boolean;
   sheet: SheetParams;
+  /** Who decided it, when the request says (shown on an already-decided one). */
+  decidedBy?: string | null;
 }) {
   const t = proposalPageT();
   const clientId = sheet.clientId;
@@ -31,30 +38,88 @@ export function SheetOutcome({
     { clientId: clientId ?? "" },
     { enabled: !!clientId, retry: false }
   );
-  // A failed read is "not trusted": nothing is sent back.
-  const read = target.isError ? { trusted: false as const } : target.data;
+  // A failed read sends nothing back: it says so and offers a retry.
   const now = sheetState({
     id: proposalId,
     status,
     decidedHere: decided,
     hasClient: !!clientId,
-    target: read,
+    target: target.isError ? undefined : target.data,
+    targetFailed: target.isError,
     returnTo: sheet.returnTo,
     state: sheet.state,
   });
   const handedOff = useRef(false);
+  // The window could not close itself: only then is the person told to.
+  const [stuckOpen, setStuckOpen] = useState(false);
+  const handoff =
+    now.phase === "decided" || now.phase === "already" ? now.handoff : null;
   useEffect(() => {
-    if (now.phase !== "decided" || handedOff.current) return;
+    if (!handoff || handedOff.current) return;
     handedOff.current = true;
-    performHandoff(now.handoff, window);
-  }, [now]);
+    const did = performHandoff(handoff, window);
+    if (did === "redirected") return;
+    // Nothing was posted, so nothing closed the window yet: try it.
+    if (did === "none") window.close();
+    const timer = setTimeout(() => {
+      if (!window.closed) setStuckOpen(true);
+    }, CLOSE_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [handoff]);
 
-  if (now.phase !== "decided") return null;
+  if (now.phase === "deciding") return null;
+  if (now.phase === "waiting")
+    return (
+      <p role="status" className="mt-3 text-sm text-default-500">
+        {t("confirmSheet.sending")}
+      </p>
+    );
+  if (now.phase === "failed") {
+    const approval = now.reason === "approval";
+    return (
+      <div role="status" className="mt-3 flex flex-col items-start gap-2">
+        <p className="text-sm text-danger">
+          {approval
+            ? t("confirmSheet.approvalFailed")
+            : t("confirmSheet.failed")}
+        </p>
+        {!approval && (
+          <Button
+            size="sm"
+            variant="bordered"
+            isLoading={target.isFetching}
+            onPress={() => void target.refetch()}
+          >
+            {t("confirmSheet.retry")}
+          </Button>
+        )}
+      </div>
+    );
+  }
+  const sent = !!(now.handoff.post || now.handoff.redirect);
+  const line =
+    now.phase === "already"
+      ? decidedBy
+        ? t("confirmSheet.alreadyBy", { name: decidedBy })
+        : status === "approved"
+          ? t("confirmSheet.alreadyApproved")
+          : status === "rejected"
+            ? t("confirmSheet.alreadyRejected")
+            : t("confirmSheet.alreadyDecided")
+      : sent
+        ? status === "approved"
+          ? t("confirmSheet.approved")
+          : t("confirmSheet.rejected")
+        : status === "approved"
+          ? t("outcome.approved")
+          : t("outcome.rejected");
   return (
-    <p className="mt-3 text-sm text-default-500">
-      {now.handoff.post || now.handoff.redirect
-        ? t("confirmSheet.sentBack")
-        : t("confirmSheet.close")}
-    </p>
+    <div
+      role="status"
+      className="mt-3 flex flex-col gap-1 text-sm text-default-500"
+    >
+      <p>{line}</p>
+      {stuckOpen && <p>{t("confirmSheet.close")}</p>}
+    </div>
   );
 }

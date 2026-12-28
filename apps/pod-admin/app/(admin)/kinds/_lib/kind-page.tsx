@@ -92,10 +92,11 @@ export function KindPage() {
     { identifier: slug },
     { enabled: slug.length > 0, retry: false, staleTime: 60_000 }
   );
-  const counts = trpc.entities.adminListProfiles.useQuery(
-    {},
-    { staleTime: 60_000 }
-  );
+  // The ONE count door ("how many X"): the listing rule and the read floor,
+  // as the Home total and the Records frame apply them.
+  const counts = trpc.entities.countByProfileAll.useQuery(undefined, {
+    staleTime: 60_000,
+  });
   const overview = trpc.profiles.adminKindsOverview.useQuery(undefined, {
     staleTime: 60_000,
   });
@@ -234,7 +235,7 @@ export function KindPage() {
     },
   });
   const recordCount = counts.isSuccess
-    ? (counts.data.find((c) => c.profileSlug === profile.slug)?.count ?? 0)
+    ? (counts.data.counts[profile.slug] ?? 0)
     : null;
   const shapeUnknown = !role && recordCount === null && counts.isLoading;
   const shape = kindShape(role, recordCount);

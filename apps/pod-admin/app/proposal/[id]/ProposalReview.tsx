@@ -247,6 +247,7 @@ export function ProposalReview({
             status={status}
             decided={decided}
             sheet={sheet}
+            decidedBy={p.approverName ?? null}
           />
         )}
       </CardBody>

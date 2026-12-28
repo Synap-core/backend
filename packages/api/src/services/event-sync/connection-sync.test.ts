@@ -55,6 +55,8 @@ const h = vi.hoisted(() => ({
   lookup: vi.fn(),
   /** The log row of each owed write (`auditLog`). */
   log: vi.fn(),
+  /** Each repository echo appended on the shared event repository. */
+  append: vi.fn(),
   dbUpdate: vi.fn(),
   findRejected: vi.fn(),
   relationExists: vi.fn(),
@@ -280,18 +282,47 @@ vi.mock("@synap/database", async (importOriginal) => {
     }),
     resolveIdentity: async () => ({ match: null }),
     resolveConnectionSyncDecision: h.decision,
+    eventRepository: { append: h.append },
+    // Both writers echo as `emitCompleted` does: under a random id of the
+    // repository's own, held until the commit.
     EntityUpsertService: class {
-      constructor(private readonly tx: unknown) {}
-      upsert = (input: unknown) => {
+      constructor(
+        private readonly tx: unknown,
+        private readonly events: { append: (e: unknown) => unknown }
+      ) {}
+      upsert = async (input: unknown) => {
         h.upsertTx.push(this.tx);
-        return h.upsert(input);
+        const res = await h.upsert(input);
+        if (res.action === "created") {
+          await actual.sendOrHoldNotice(async () =>
+            this.events.append({
+              id: "repo-echo",
+              type: "entity.create.completed",
+              subjectId: res.entity.id,
+              data: { id: res.entity.id },
+            })
+          );
+        }
+        return res;
       };
     },
     RelationRepository: class {
-      constructor(private readonly tx: unknown) {}
-      create = (...args: unknown[]) => {
+      constructor(
+        private readonly tx: unknown,
+        private readonly events: { append: (e: unknown) => unknown }
+      ) {}
+      create = async (...args: unknown[]) => {
         h.relTx.push(this.tx);
-        return h.relCreate(...args);
+        const row = await h.relCreate(...args);
+        await actual.sendOrHoldNotice(async () =>
+          this.events.append({
+            id: "repo-echo",
+            type: "relation.create.completed",
+            subjectId: row.id,
+            data: { id: row.id },
+          })
+        );
+        return row;
       };
     },
   };
@@ -453,6 +484,10 @@ beforeEach(() => {
   h.log.mockImplementation(async (o: { id?: string }) => {
     h.steps.push(`record:${o.id ?? "unowed"}`);
     return null;
+  });
+  h.append.mockImplementation(async (e: { id: string }) => {
+    h.steps.push(`record:${e.id}`);
+    return e;
   });
   h.sync = { enabled: true, kinds: {} };
   h.state = {};
@@ -1445,28 +1480,46 @@ describe("steady run under an auto rule", () => {
       `record:${id}`,
       `dispatch:${id}`,
     ]);
-    expect(h.log).toHaveBeenCalledWith({
-      subjectType: "entity",
-      action: "create",
-      subjectId: "id:google:ev1",
-      userId: "u1",
-      workspaceId: "ws-1",
-      source: "sync",
-      phase: "completed",
-      data: expect.objectContaining({ profileSlug: "event", source: "google" }),
-      id,
-      timestamp: new Date("2026-09-12T08:00:00.000Z"),
-    });
-    expect(h.log).toHaveBeenCalledWith(
+    // ONE `events` row per created record and edge: the repository's echo,
+    // under the owed id, with what the log row used to carry. No second row.
+    const echoes = h.append.mock.calls.map(
+      (c) => c[0] as Record<string, unknown>
+    );
+    expect(echoes.filter((e) => e.subjectId === "id:google:ev1")).toEqual([
       expect.objectContaining({
-        subjectType: "relation",
-        action: "create",
+        type: "entity.create.completed",
+        workspaceId: "ws-1",
+        source: "sync",
+        id,
+        timestamp: new Date("2026-09-12T08:00:00.000Z"),
         data: expect.objectContaining({
-          type: "attended_by",
+          profileSlug: "event",
+          source: "google",
           sync: expect.objectContaining({ connectionId: "conn-1" }),
         }),
+      }),
+    ]);
+    expect(echoes).toContainEqual(
+      expect.objectContaining({
+        type: "relation.create.completed",
+        workspaceId: "ws-1",
+        source: "sync",
         id: expect.stringMatching(/^owed-/),
+        data: expect.objectContaining({
+          type: "attended_by",
+          relationType: "attended_by",
+          sourceEntityId: "id:google:ev1",
+          fromEntityId: "id:google:ev1",
+          toEntityId: expect.any(String),
+          targetEntityId: expect.any(String),
+          source: "google",
+          sync: expect.objectContaining({ connectionId: "conn-1" }),
+        }),
       })
+    );
+    expect(echoes.map((e) => e.id)).not.toContain("repo-echo");
+    expect(h.log).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: "create", phase: "completed" })
     );
     // Every write's fact is dispatched (progress is a signal).
     for (const c of h.owe.mock.calls.filter(
@@ -1486,6 +1539,9 @@ describe("steady run under an auto rule", () => {
     });
     expect(h.log).not.toHaveBeenCalledWith(
       expect.objectContaining({ subjectType: "entity" })
+    );
+    expect(h.append).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "entity.create.completed" })
     );
   });
 

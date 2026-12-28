@@ -13,9 +13,14 @@ import {
   type Locale,
 } from "@synap-core/types/i18n";
 
-/** The catalog language for a `users.me` answer (absent while loading or failed). */
+/**
+ * The catalog language for a `users.me` answer (absent while loading or
+ * failed). `readerLocale` is what to speak when the person has no saved
+ * language: only a page a stranger opens passes one (`ReaderLocaleScope`).
+ */
 export function consoleLocaleOf(
-  me: { locale?: string | null } | null | undefined
+  me: { locale?: string | null } | null | undefined,
+  readerLocale: Locale = DEFAULT_LOCALE
 ): Locale {
-  return me?.locale ? resolveLocale([me.locale]) : DEFAULT_LOCALE;
+  return me?.locale ? resolveLocale([me.locale]) : readerLocale;
 }

@@ -47,6 +47,26 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     applied: [] as string[],
     vaultCreates: [] as Array<Record<string, unknown>>,
+    audit: [] as Array<{ obj: Record<string, unknown>; msg: string }>,
+  };
+});
+
+// The audit log's lines are recorded; every other logger is the real one.
+vi.mock("@synap-core/core", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@synap-core/core")>();
+  return {
+    ...real,
+    createLogger: (opts: Parameters<typeof real.createLogger>[0]) =>
+      (opts as { module?: string } | undefined)?.module === "audit"
+        ? {
+            info(obj: Record<string, unknown>, msg: string) {
+              h.audit.push({ obj, msg });
+            },
+            warn() {},
+            error() {},
+            debug() {},
+          }
+        : real.createLogger(opts),
   };
 });
 
@@ -301,6 +321,7 @@ beforeAll(async () => {
 beforeEach(() => {
   h.applied = [];
   h.vaultCreates = [];
+  h.audit = [];
   // The vault's own create door runs for real (agent refusal, key check,
   // server-side encryption); only its row insert is recorded and written here.
   vi.spyOn(SecretsVaultRepository.prototype, "create").mockImplementation(
@@ -416,6 +437,10 @@ describe("proposals.repair — setup arm", () => {
       type: "api_key",
     });
     expect(JSON.stringify(h.vaultCreates[0])).not.toContain(TYPED_KEY);
+
+    // The vault's create is logged at its own path, without the typed value.
+    expect(h.audit.map((l) => l.obj.action)).toContain("secretsVault.create");
+    expect(JSON.stringify(h.audit)).not.toContain(TYPED_KEY);
 
     const row = await rowOf(id);
     expect(row.status).toBe("pending");

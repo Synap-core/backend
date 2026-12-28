@@ -312,6 +312,8 @@ export async function resolveCapturedBody(params: {
   title?: string;
   userId: string;
   workspaceId?: string | null;
+  /** The capture's session; null when there is none. */
+  sessionId: string | null;
   db: Pick<typeof db, "transaction">;
   /**
    * The agent whose capture this is (`ctx.agentUserId`). The body keeps its
@@ -323,16 +325,20 @@ export async function resolveCapturedBody(params: {
   const { content, title, userId, workspaceId } = params;
   if (!content) return {};
   assertNoUnfiledAskDefinition([content], params.agentUserId, "write", "body");
-  const body = await setBodyOwingFact(params.db, {
-    // Storage-path key only (mirrors the old random-uuid path — the entity does
-    // not exist yet at this pre-create point).
-    entityId: randomUUID(),
-    userId,
-    workspaceId: workspaceId ?? null,
-    title: title || undefined,
-    provenance: { createdByKind: "human", createdByUserId: userId },
-    text: content,
-  });
+  const body = await setBodyOwingFact(
+    params.db,
+    {
+      // Storage-path key only (mirrors the old random-uuid path — the entity does
+      // not exist yet at this pre-create point).
+      entityId: randomUUID(),
+      userId,
+      workspaceId: workspaceId ?? null,
+      title: title || undefined,
+      provenance: { createdByKind: "human", createdByUserId: userId },
+      text: content,
+    },
+    params.sessionId
+  );
   return { documentId: body.documentId, inlineContent: body.inlineContent };
 }
 
@@ -1075,6 +1081,7 @@ const captureBaseRouter = router({
         workspaceId,
         db: database,
         agentUserId: ctx.agentUserId,
+        sessionId: ctx.sessionId ?? null,
       });
       if (inlineContent !== undefined) {
         properties = { ...properties, content: inlineContent };
@@ -4383,6 +4390,7 @@ const captureBaseRouter = router({
             workspaceId,
             db: database,
             agentUserId: ctx.agentUserId,
+            sessionId: ctx.sessionId ?? null,
           });
           const properties: Record<string, unknown> = {
             ...(op.properties ?? {}),

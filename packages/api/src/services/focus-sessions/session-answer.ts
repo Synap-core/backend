@@ -225,6 +225,7 @@ const logger = createLogger({ module: "session-answer" });
 async function storeWholeQuote(p: {
   userId: string;
   workspaceId: string | null;
+  sessionId: string;
   /** The slot or question it answers, for the title. */
   about: string | null;
   words: string;
@@ -236,6 +237,7 @@ async function storeWholeQuote(p: {
     content: p.words,
     userId: p.userId,
     workspaceId: p.workspaceId,
+    sessionId: p.sessionId,
     sourceProposalId: null,
     // The person's own words: kept as written.
     draftedByAgentUserId: null,
@@ -2767,6 +2769,7 @@ export async function relaySessionAnswer(p: {
     provenance.quoteDocumentId = await storeWholeQuote({
       userId: p.userId,
       workspaceId: session.workspaceId ?? null,
+      sessionId: session.id,
       about: slot?.label ?? question?.content ?? null,
       words,
     });

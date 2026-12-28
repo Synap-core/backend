@@ -2,8 +2,11 @@
  * The relation and access-role doors OWE their fact in the write's own
  * transaction, each through its REAL door on PGlite with every
  * @synap/database table and the REAL event outbox (0502):
- *   - a committed create, update or delete owes exactly ONE fact, and its log
- *     row is written under that fact's id (the delivery adopts it);
+ *   - a committed create, update or delete owes exactly ONE fact; a create's
+ *     ONE `events` row is the repository echo under that fact's id (no log row
+ *     beside it), an update's or delete's log row takes it (the delivery
+ *     adopts either);
+ *   - a sync run's edge (`createSyncEdge`) writes the same ONE row;
  *   - an owe that fails rolls the write back: the row reads as before the
  *     call, nothing is owed, no echo is appended.
  *
@@ -89,6 +92,8 @@ vi.mock("../utils/property-relation-sync.js", async (importOriginal) => ({
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { relationsRouter } from "./relations.js";
+import { createSyncEdge } from "../services/event-sync/connection-sync.js";
+import { getDb } from "@synap/database";
 import { rolesRouter } from "./roles.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -99,6 +104,7 @@ const M0502 = readFileSync(
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const SPACE = "33333333-3333-4333-8333-333333333333";
+const AGENT = "22222222-2222-4222-8222-222222222222";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params).then((r) => r.rows);
@@ -114,6 +120,29 @@ const allOwed = () =>
   q<{ id: string; type: string; subject_key: string }>(
     `select id, type, subject_key from event_outbox order by created_at`
   );
+
+/**
+ * ONE `events` row of a created edge: every append and every completed log row
+ * of its type, together. Returns it.
+ */
+async function expectOneCreateRow(subjectId: string) {
+  const type = "relation.create.completed";
+  const owed = await allOwed();
+  expect(owed.map((o) => [o.type, o.subject_key])).toEqual([
+    [type, `relation:${subjectId}`],
+  ]);
+  const rows = [
+    ...h.echoes.filter((e) => e.type === type),
+    ...h.audits.filter(
+      (a) =>
+        a.subjectType === "relation" &&
+        a.action === "create" &&
+        a.phase === "completed"
+    ),
+  ];
+  expect(rows.map((r) => r.id)).toEqual([owed[0]!.id]);
+  return rows[0]!;
+}
 
 const count = async (table: "relations" | "roles") =>
   (await q<{ n: number }>(`select count(*)::int as n from ${table}`))[0]!.n;
@@ -170,6 +199,7 @@ beforeAll(async () => {
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
   await h.client!.exec(M0502);
   await q(`insert into users (id, email) values ($1, 'owner@x.test')`, [USER]);
+  await q(`insert into users (id, email) values ($1, 'agent@x.test')`, [AGENT]);
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1, 'Space', $2, '{}'::jsonb)`,
     [SPACE, USER]
@@ -203,7 +233,7 @@ describe("the relation doors owe their fact in the write's transaction", () => {
       type: "same_subject",
     })) as { id: string; status: string };
     expect(made.status).toBe("created");
-    await expectOneFact("relation.create.completed", `relation:${made.id}`);
+    await expectOneCreateRow(made.id);
 
     await q(`delete from event_outbox`);
     await relations().update({ id: made.id, metadata: { note: "x" } });
@@ -212,6 +242,71 @@ describe("the relation doors owe their fact in the write's transaction", () => {
     await q(`delete from event_outbox`);
     await relations().delete({ id: made.id });
     await expectOneFact("relation.delete.completed", `relation:${made.id}`);
+  });
+
+  it("an agent's create keeps space, session, agent, proposal and keys on its one row", async () => {
+    const [sourceEntityId, targetEntityId] = [
+      await seedEntity(),
+      await seedEntity(),
+    ];
+    const [session, proposal] = [randomUUID(), randomUUID()];
+    const made = (await relationsRouter
+      .createCaller({
+        ...(ctx as object),
+        agentUserId: AGENT,
+        sessionId: session,
+        governanceProposalId: proposal,
+      } as never)
+      .create({ sourceEntityId, targetEntityId, type: "same_subject" })) as {
+      id: string;
+    };
+    const row = await expectOneCreateRow(made.id);
+    expect(row).toMatchObject({
+      workspaceId: SPACE,
+      sessionId: session,
+      agentUserId: AGENT,
+      isAgent: true,
+      proposalId: proposal,
+      data: {
+        type: "same_subject",
+        relationType: "same_subject",
+        sourceEntityId,
+        targetEntityId,
+        fromEntityId: sourceEntityId,
+        toEntityId: targetEntityId,
+      },
+    });
+  });
+
+  it("a sync run's edge writes one row, sourced sync, with the run's stamp", async () => {
+    const [sourceId, targetId] = [await seedEntity(), await seedEntity()];
+    const id = await createSyncEdge(
+      await getDb(),
+      {
+        connectionId: "conn-1",
+        kind: "event",
+        runId: "run-1",
+        provider: "google",
+        owner: USER,
+        workspaceId: SPACE,
+      } as never,
+      { sourceId, targetId, type: "same_subject" }
+    );
+    const row = await expectOneCreateRow(id);
+    expect(row).toMatchObject({
+      workspaceId: SPACE,
+      source: "sync",
+      data: {
+        source: "google",
+        sync: { connectionId: "conn-1", kind: "event", runId: "run-1" },
+        type: "same_subject",
+        relationType: "same_subject",
+        sourceEntityId: sourceId,
+        targetEntityId: targetId,
+        fromEntityId: sourceId,
+        toEntityId: targetId,
+      },
+    });
   });
 
   it("a failed owe rolls the create back", async () => {

@@ -110,7 +110,7 @@ const states = [
     state: "session-only",
     row: () => request("session-only"),
     shows: [
-      "You can’t decide this request. Only people in the job it belongs to can.",
+      "You can’t decide this because you aren’t part of the job it was filed in.",
     ],
   },
   {

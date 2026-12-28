@@ -59,6 +59,7 @@ import {
   type RequestedKindGroup,
 } from "@synap/database/schema";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
+import { personHoldsPodAccess } from "@synap/database/person-devices";
 import {
   applyAgentPosture,
   readAgentGovernance,
@@ -1151,7 +1152,10 @@ export async function applyApprovedReach(appId: string): Promise<number> {
  * the reach still holds it). One with nothing left is revoked. Tokens are
  * found by their instance (`oauth:<client_id>:<person>`, the client_id being
  * the public id, or a Synap pod app connection's CIMD URL), which only the
- * app-person-token door writes with this key type.
+ * app-person-token door writes with this key type. A pod app's client id is
+ * shared by every member who connected it, while this connection is ONE
+ * person's: only their tokens are judged by it, never another member's (whose
+ * own connection's approval is theirs).
  */
 async function narrowAppPersonTokens(app: {
   publicId: string;
@@ -1176,6 +1180,7 @@ async function narrowAppPersonTokens(app: {
       and(
         eq(apiKeys.keyType, APP_PERSON_KEY_TYPE),
         eq(apiKeys.isActive, true),
+        app.mode === "oauth" ? eq(apiKeys.userId, app.ownerUserId) : undefined,
         drizzleSql`starts_with(${apiKeys.instanceId}, ${oauthClientInstancePrefix(clientId)})`
       )
     );
@@ -2087,8 +2092,8 @@ interface AppOAuthKeyArgs {
 /**
  * The connection a pod app's access token may be handed out for, checked
  * afresh each time: this person's live pod app connection for this client,
- * with something approved, for a person still a human user. Refused
- * (FORBIDDEN / CONFLICT) otherwise.
+ * with something approved, for a person still a human user who still holds
+ * access to the pod. Refused (FORBIDDEN / CONFLICT) otherwise.
  */
 async function loadAppOAuthConnection(args: AppOAuthKeyArgs) {
   const repo = new AppRepository(db);
@@ -2126,6 +2131,14 @@ async function loadAppOAuthConnection(args: AppOAuthKeyArgs) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Only a person's connection can be used.",
+    });
+  }
+  // Read on every mint, as a device's is (`refreshPersonDevice`): a person who
+  // lost their access to the pod, by whichever door, gets no new key.
+  if (!(await personHoldsPodAccess(db, person.id))) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "This account has no access to this pod.",
     });
   }
   const found = (await repo.getByPublicId(app.publicId))!;
