@@ -51,7 +51,6 @@ import {
   db,
   and,
   eq,
-  or,
   isNull,
   entities,
   automations,
@@ -697,6 +696,7 @@ async function previewOutputStep(
         profileSlug,
         workspaceId: env.workspaceId,
         ownerId: env.ownerId,
+        saveWorkspaceId: env.runContext.saveWorkspaceId,
       });
       if (duplicate) {
         return {
@@ -864,6 +864,7 @@ async function previewOutputStep(
               ...gateOpts,
               subjectType: "entity",
               action: "transition",
+              privateRecord: reach?.privateRecord,
               lifecycleMove: planned.lifecycleMove,
               data: { entityId, to: planned.to },
               subjectProfileSlug: planned.target.entityType ?? undefined,
@@ -931,6 +932,7 @@ async function previewOutputStep(
         ...gateOpts,
         subjectType: "entity",
         action: "update",
+        privateRecord: reach?.privateRecord,
         data: { entityId, properties },
         subjectProfileSlug: row?.type ?? reach?.type,
       });

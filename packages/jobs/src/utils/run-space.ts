@@ -59,6 +59,11 @@ export type NoSpaceReach =
       type: string | null;
       /** Where the record lives, and stays. */
       workspaceId: string | null;
+      /**
+       * In no space, and the write is not to a role the save space keeps: a
+       * request about it may not be filed in that space.
+       */
+      privateRecord: boolean;
       /** What `EntityRepository.update` may then find. */
       decided: EntityWriteDecision;
     }
@@ -88,12 +93,14 @@ export async function noSpaceRecordReach(input: {
     .where(and(eq(entities.id, entityId), isNull(entities.deletedAt)))
     .limit(1);
   if (!row) return { ok: false, reason: `Record not found: ${entityId}.` };
+  let roleOfSaveSpace = false;
   if (facetId) {
     const [facet] = await db
       .select({ workspaceId: entityFacets.workspaceId })
       .from(entityFacets)
       .where(eq(entityFacets.id, facetId))
       .limit(1);
+    roleOfSaveSpace = facet?.workspaceId === saveWorkspaceId;
     if (facet?.workspaceId && facet.workspaceId !== saveWorkspaceId) {
       return {
         ok: false,
@@ -101,7 +108,12 @@ export async function noSpaceRecordReach(input: {
       };
     }
   }
-  const found = { ok: true, type: row.type, workspaceId: row.workspaceId };
+  const found = {
+    ok: true,
+    type: row.type,
+    workspaceId: row.workspaceId,
+    privateRecord: row.workspaceId === null && !roleOfSaveSpace,
+  };
   if (row.workspaceId === saveWorkspaceId) {
     return {
       ...found,

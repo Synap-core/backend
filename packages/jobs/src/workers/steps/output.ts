@@ -219,6 +219,7 @@ export async function writeEntityFieldsGoverned(p: {
   // The record's own space: an update never moves it.
   let recordSpace = workspaceId;
   let decided: EntityWriteDecision | undefined;
+  let privateRecord = false;
   if (workspaceId === null && writeSpace) {
     const reach = await noSpaceRecordReach({
       entityId,
@@ -233,6 +234,7 @@ export async function writeEntityFieldsGoverned(p: {
     }
     recordSpace = reach.workspaceId;
     decided = reach.decided;
+    privateRecord = reach.privateRecord;
   }
 
   // Governed — same gate as entity_create above.
@@ -241,6 +243,7 @@ export async function writeEntityFieldsGoverned(p: {
     actorAgentUserId: automationContext.actorAgentUserId,
     asksFirstWrites: automationContext.asksFirstWrites,
     workspaceId: writeSpace,
+    privateRecord,
     subjectType: "entity",
     action: "update",
     // Carry title/description in the gate payload too — otherwise an
@@ -332,6 +335,8 @@ export async function entityCreateDedupeSkip(input: {
   profileSlug: string;
   workspaceId: string | null;
   ownerId: string;
+  /** Where a run in no space saves: its earlier records are there. */
+  saveWorkspaceId?: string | null;
 }): Promise<Record<string, unknown> | null> {
   const { dedupeBy, properties, profileSlug, workspaceId, ownerId } = input;
   if (!dedupeBy) return null;
@@ -343,12 +348,32 @@ export async function entityCreateDedupeSkip(input: {
       reason: `empty ${dedupeBy} — not creating`,
     };
   }
+  // Looked in only while the owner may save there, so a space they left tells
+  // them nothing. Decides skip or create; it is no read of that space.
+  const saveSpace =
+    workspaceId === null &&
+    input.saveWorkspaceId &&
+    (
+      await verifyPermission({
+        db,
+        userId: ownerId,
+        workspace: { id: input.saveWorkspaceId },
+        requiredPermission: requiredPermissionFor("create"),
+      })
+    ).allowed
+      ? input.saveWorkspaceId
+      : null;
   const [existing] = await db
     .select({ id: entities.id })
     .from(entities)
     .where(
       and(
-        entityInRunSpace(workspaceId, ownerId),
+        saveSpace
+          ? or(
+              eq(entities.workspaceId, saveSpace),
+              entityInRunSpace(workspaceId, ownerId)
+            )
+          : entityInRunSpace(workspaceId, ownerId),
         eq(entities.type, profileSlug),
         isNull(entities.deletedAt),
         drizzleSql`${entities.properties}->>${dedupeBy} = ${dedupeStr}`
@@ -495,6 +520,7 @@ export async function executeOutputStep(
         profileSlug,
         workspaceId,
         ownerId,
+        saveWorkspaceId: automationContext.saveWorkspaceId,
       });
       if (duplicate) return duplicate;
 
@@ -1487,6 +1513,7 @@ export async function executeOutputStep(
         actorAgentUserId: automationContext.actorAgentUserId,
         asksFirstWrites: automationContext.asksFirstWrites,
         workspaceId: writeSpace,
+        privateRecord: workspaceId === null && session.workspaceId === null,
         subjectType: "focus_session",
         action: "update",
         data: { id: session.id, currentStage, grantStatus, addOutput },
@@ -1705,6 +1732,7 @@ export async function executeOutputStep(
         actorAgentUserId: automationContext.actorAgentUserId,
         asksFirstWrites: automationContext.asksFirstWrites,
         workspaceId: writeSpace,
+        privateRecord: workspaceId === null && target.workspaceId === null,
         subjectType: "focus_session",
         action: "update",
         data: { id: target.id, ...patch },

@@ -267,6 +267,7 @@ export async function moveStatusFromAutomation(input: {
   const writeSpace = runWriteSpace(input.workspaceId, ctx);
   // The record's own space: what the moved row and its fact keep.
   let recordSpace = input.workspaceId;
+  let privateRecord = false;
   if (input.workspaceId === null && writeSpace) {
     const reach = await noSpaceRecordReach({
       entityId: input.entityId,
@@ -276,6 +277,7 @@ export async function moveStatusFromAutomation(input: {
     });
     if (!reach.ok) return { status: "denied", reason: reach.reason };
     recordSpace = reach.workspaceId;
+    privateRecord = reach.privateRecord;
   }
   const planned = await planStatusMoveFromAutomation({
     ...input,
@@ -288,6 +290,7 @@ export async function moveStatusFromAutomation(input: {
     actorAgentUserId: input.automationContext?.actorAgentUserId,
     asksFirstWrites: input.automationContext?.asksFirstWrites,
     workspaceId: writeSpace,
+    privateRecord,
     subjectType: "entity",
     action: "transition",
     lifecycleMove,
