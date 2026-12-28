@@ -43,5 +43,16 @@ export function sharesTrpcDouble(
       }),
     },
     share: { useMutation: mutation },
+    // A made page shared by name: asked only once Share is open on one.
+    listPageShares: {
+      useQuery: () => ({
+        data: undefined,
+        error: null,
+        refetch: async () => ({ data: undefined }),
+      }),
+    },
+    sharePage: { useMutation: mutation },
+    updatePage: { useMutation: mutation },
+    unsharePage: { useMutation: mutation },
   };
 }

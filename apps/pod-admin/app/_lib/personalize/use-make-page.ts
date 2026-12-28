@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The ONE mutation behind every "Make a page" door (the sheet, the page's
+ * The ONE mutation behind every "Make a page" door (the Page panel, the page's
  * "Regenerate"): `documents.makePage`, then the reads it moves again.
  */
 
@@ -14,6 +14,9 @@ export function useMakePage() {
       // The made page, and the line that says where it came from.
       void utils.documents.get.invalidate({ documentId: made.pageId });
       void utils.documents.pageSource.invalidate({ documentId: made.pageId });
+      void utils.documents.madePages.invalidate();
+      // Whoever has the page now has an older version of it.
+      void utils.shares.listPageShares.invalidate({ documentId: made.pageId });
       void utils.documents.list.invalidate();
     },
   });

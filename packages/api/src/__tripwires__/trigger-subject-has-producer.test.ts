@@ -22,10 +22,10 @@ import { validateEventPattern } from "@synap-core/types/events/unified";
  *
  *   1. A PRODUCER exists: an owed fact (`oweEvent(tx, …)` /
  *      `oweEvents`), or a stored inbound delivery, carrying that `subjectType`.
- *   2. That producer passes a WORKSPACE. `side-effects.ts`'s
- *      `automation-trigger-match` reactor matches on
- *      `Boolean(payload.workspaceId) || subjectType === "external_message"`, so
- *      a workspace-less emit never reaches the matcher at all. This is the
+ *   2. That producer passes a WORKSPACE. Every event reaches the matcher, but
+ *      one with no workspace starts only automations that cover all spaces
+ *      (`noSpaceEventReachesEverySpace`, founder 2026-12-28), so a rule kept in
+ *      a space could never fire on it. This is the
  *      condition a producer census alone misses, and it is the one that keeps
  *      `user` off the list — it has a live producer. (`sharing` was withheld on
  *      this condition too until its only producer, the dead `sharing` tRPC
@@ -258,37 +258,40 @@ describe("every offered rule subject can actually fire", () => {
     ).toBeGreaterThan(80);
   });
 
-  it("the matcher reactor still gates on workspaceId — the premise of this guard", () => {
-    // Condition 2 is derived from ONE line in ONE file. If that line changes,
-    // every "inert because workspace-less" verdict below is wrong and the
-    // withheld subject (`user`) must be reconsidered.
-    // Re-derived 2026-10-21: since 6cf88a105 (2026-10-13) the reactor also
-    // admits a workspace-less `entity_facet` ATTACH (a pod-wide role starts its
-    // process). `user` is still workspace-gated; `entity_facet` is still not a
-    // picker subject (pinned below). The window now covers the reactor's comment.
+  it("a no-workspace event still starts no space's own rule — the premise of this guard", () => {
+    // Condition 2 is derived from the matcher's one no-space rule. If its set
+    // changes, every "inert because workspace-less" verdict below is wrong and
+    // the withheld subjects (`user`, `inbox_item`) must be reconsidered.
+    // Re-derived 2026-12-28: the reactor's own gate is gone, the matcher
+    // decides. Same exceptions as before, plus observations, which are no
+    // picker subject.
     const src = fs.readFileSync(
       path.join(
         REPO,
-        "packages/events/src/automation-trigger-match-reactor.ts"
+        "packages/jobs/src/workers/automation-trigger-matcher.ts"
       ),
       "utf8"
     );
-    const reactor =
-      /id:\s*["'`]automation-trigger-match["'`][\s\S]{0,1500}?match:\s*\(payload\)\s*=>\s*([\s\S]{0,200}?)async handler/.exec(
+    const rule =
+      /function noSpaceEventReachesEverySpace\([\s\S]{0,200}?\): boolean \{\s*return \(([\s\S]{0,400}?)\);\s*\}/.exec(
         src
       );
     expect(
-      reactor,
-      "the automation-trigger-match reactor's `match` moved — re-derive condition 2"
+      rule,
+      "the matcher's `noSpaceEventReachesEverySpace` moved — re-derive condition 2"
     ).toBeTruthy();
     expect(
-      reactor![1]!.replace(/\s+/g, " ").trim(),
-      "The reactor no longer requires a workspace (or exempts a different " +
-        "subject). The subject withheld for passing no workspace — `user` — " +
-        "may now be fireable, and this guard's condition 2 is stale."
+      rule![1]!.replace(/\s+/g, " ").trim(),
+      "Another kind of no-workspace event now reaches every space's rules. A " +
+        "subject withheld for passing no workspace may now be fireable, and " +
+        "this guard's condition 2 is stale."
     ).toBe(
-      'Boolean(payload.workspaceId) || payload.subjectType === "external_message" || (payload.subjectType === "entity_facet" && payload.action === "attach"),'
+      'event.podWideSubject === true || event.eventType.startsWith("external_message.") || event.eventType === "entity_facet.attach.completed" || isObservationFactType(event.eventType)'
     );
+    expect(
+      /workspaceMatch = allSpacesOnly\s*\? podWideMatch\s*:/.test(src),
+      "the matcher no longer holds a no-workspace event to all-spaces automations"
+    ).toBe(true);
   });
 
   it.each([...TRIGGER_SUBJECT_CATEGORIES])(
@@ -312,8 +315,8 @@ describe("every offered rule subject can actually fire", () => {
         reaching.length,
         `Every producer of "${subject}" emits without a workspaceId ` +
           `(${mine.map((p) => p.loc).join(", ")}), so the ` +
-          `automation-trigger-match reactor skips all of them and no rule on ` +
-          `this subject can ever fire. Either give a producer the workspace it ` +
+          `matcher starts only all-spaces automations on them and no rule kept ` +
+          `in a space can ever fire. Either give a producer the workspace it ` +
           `already has in scope, or remove the subject.`
       ).toBeGreaterThan(0);
     }
@@ -462,7 +465,7 @@ describe("every offered rule subject can actually fire", () => {
       "`sharing` has a producer again — decide whether it is a trigger subject " +
         "(see the comment above) instead of leaving it silently withheld."
     ).toBe(0);
-    // Producers exist but NONE passes a workspace → cannot reach the matcher.
+    // Producers exist but NONE passes a workspace → no space's rule can fire.
     for (const s of ["user", "inbox_item"]) {
       expect(verdict(s).producers, `${s} lost its producer`).toBeGreaterThan(0);
       expect(

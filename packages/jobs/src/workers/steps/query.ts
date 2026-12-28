@@ -105,7 +105,7 @@ export const LIST_TOOL = "entity.query";
 export async function countNotListed(
   data: QueryStepData,
   context: StepContext,
-  workspaceId: string,
+  workspaceId: string | null,
   ownerId: string,
   ruleProjectId?: string | null,
   /** {@link LIST_TOOL} with scope "pod" reads only roles worn pod-wide. */
@@ -164,7 +164,7 @@ export async function countNotListed(
 export async function executeQueryStep(
   data: QueryStepData,
   context: StepContext,
-  workspaceId: string,
+  workspaceId: string | null,
   ownerId?: string,
   /**
    * The project the automation's rule is scoped to (`triggerConfig.projectId`).

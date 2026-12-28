@@ -155,10 +155,10 @@ describe("kindRows", () => {
   it("one pill, the most pressing first", () => {
     expect(kindPill("p-task", "task", f)).toEqual({
       kind: "down",
-      label: "Reserved",
+      reason: "reserved",
     });
-    expect(kindPill("p-proj-a", "project", f)?.label).toBe("Duplicate slug");
-    expect(kindPill("p-empty", "gizmo", f)?.label).toBe("No records");
+    expect(kindPill("p-proj-a", "project", f)?.reason).toBe("duplicate");
+    expect(kindPill("p-empty", "gizmo", f)?.reason).toBe("noRecords");
     expect(kindPill("p-client", "client", f)).toBeNull();
   });
 

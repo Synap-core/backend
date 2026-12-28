@@ -3440,7 +3440,9 @@ export function resolveFirstPartyClientName(
  * phase 4, decision B2): the Kratos credential they create, `synap_cloud`
  * being the `cp` OIDC provider. `noun` names the way (a chip); `action` is the
  * imperative a button says. One table, so the invite page, Settings and the
- * apps name the three ways alike.
+ * apps name the three ways alike. The table names the ways (and is the
+ * English source); the words are read from the catalog
+ * (`vocabulary.signInWay.*`), in either language.
  */
 export const SIGN_IN_WAY_LABELS = {
   passkey: { noun: "Passkey", action: "Create a passkey" },
@@ -3452,15 +3454,16 @@ export type SignInWay = keyof typeof SIGN_IN_WAY_LABELS;
 
 export function resolveSignInWayLabel(
   way: string | null | undefined,
-  form: "noun" | "action" = "noun"
+  form: "noun" | "action" = "noun",
+  locale?: Locale
 ): string {
   if (!way?.trim()) return "";
-  const row = (
-    SIGN_IN_WAY_LABELS as Readonly<
-      Record<string, { noun: string; action: string }>
-    >
-  )[way.trim().toLowerCase()];
-  return row ? row[form] : humanizeToken(way);
+  const key = way.trim().toLowerCase();
+  if (!Object.prototype.hasOwnProperty.call(SIGN_IN_WAY_LABELS, key))
+    return humanizeToken(way);
+  return sentences(catalogLocaleOf(locale))(
+    `vocabulary.signInWay.${key as SignInWay}.${form}`
+  );
 }
 
 /**

@@ -59,7 +59,6 @@ import {
   KINDS_DESCRIPTION,
   KINDS_TITLE,
   kindRows,
-  NO_RECORDS_PILL,
   retireOutcome,
   schemaFindings,
   shownTidyItems,
@@ -94,10 +93,10 @@ export function KindsPage() {
   const profiles = trpc.profiles.list.useQuery(undefined, {
     staleTime: 60_000,
   });
-  const counts = trpc.entities.adminListProfiles.useQuery(
-    {},
-    { staleTime: 60_000 }
-  );
+  // The ONE count door ("how many X"), as the kind page and its Home read it.
+  const counts = trpc.entities.countByProfileAll.useQuery(undefined, {
+    staleTime: 60_000,
+  });
   const diagnose = trpc.diagnose.global.useQuery(
     undefined,
     DIAGNOSE_QUERY_OPTIONS
@@ -137,7 +136,12 @@ export function KindsPage() {
     () =>
       kindRows(
         profiles.data?.profiles ?? [],
-        counts.isSuccess ? counts.data : null,
+        counts.isSuccess
+          ? Object.entries(counts.data.counts).map(([profileSlug, count]) => ({
+              profileSlug,
+              count,
+            }))
+          : null,
         findings,
         new Map((workspaces.data ?? []).map((w) => [w.id, w.name] as const))
       ),
@@ -391,7 +395,7 @@ function KindCardView({
       pill={
         role
           ? t("card.role")
-          : row.records === null || row.pill?.label === NO_RECORDS_PILL
+          : row.records === null || row.pill?.reason === "noRecords"
             ? // The status pill says "No records": one, not "0 records" too.
               undefined
             : t("card.records", { n: row.records })
@@ -432,7 +436,7 @@ function KindCardView({
               <StatusPill
                 key="pill"
                 kind={row.pill.kind}
-                label={row.pill.label}
+                label={t(`pill.${row.pill.reason}`)}
               />,
             ]
           : []),

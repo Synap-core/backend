@@ -159,14 +159,20 @@ function sentenceSpans(
   const out: Array<[number, number]> = [];
   const boundary = /[.!?…]["'»”’)\]]*\s+/gu;
   let from = 0;
+  // text[from, checked) is known to hold no word: a piece without one joins
+  // the next sentence, and each character is read once.
+  let checked = 0;
   for (const m of text.matchAll(boundary)) {
     const stop = m.index! + m[0].trimEnd().length;
-    if (hasWords(text.slice(from, stop))) {
+    if (hasWords(text.slice(checked, stop))) {
       out.push([start + from, start + stop]);
       from = m.index! + m[0].length;
+      checked = from;
+    } else {
+      checked = stop;
     }
   }
-  if (hasWords(text.slice(from))) out.push([start + from, end]);
+  if (hasWords(text.slice(checked))) out.push([start + from, end]);
   return out;
 }
 

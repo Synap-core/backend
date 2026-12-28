@@ -77,6 +77,10 @@
       "types": "./dist/columns.d.ts",
       "import": "./dist/columns.js"
     },
+    "./made-page": {
+      "types": "./dist/made-page/index.d.ts",
+      "import": "./dist/made-page/index.js"
+    },
     "./object-ids": {
       "types": "./dist/object-ids.d.ts",
       "import": "./dist/object-ids.js"

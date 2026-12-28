@@ -14,6 +14,10 @@
  * The body door (`setBodyOwingFact`) and a rename-only patch are held to the
  * same two cases.
  *
+ * The HUB create (content and url variants): the owed row names the space the
+ * document is saved in and the caller's session (a fact with no space starts
+ * no automation).
+ *
  * NEGATIVE CONTROLS: owe after the commit (outside the door's transaction)
  * and the rollback cases go red (the write stays); owe after the content
  * claim and "never uploaded" goes red; drop `id: owed.id` from the audit row
@@ -87,6 +91,26 @@ vi.mock("../utils/audit-log.js", async (importOriginal) => ({
     return null;
   },
 }));
+// The hub door: its key scope check, and an AI's write granted by the gate.
+vi.mock("../middleware/api-key-auth.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { t } =
+    await vi.importActual<typeof import("../trpc.js")>("../trpc.js");
+  return { ...actual, scopedProcedure: () => t.procedure };
+});
+vi.mock("../utils/permission-check.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../utils/permission-check.js")>();
+  return {
+    ...actual,
+    checkPermissionOrPropose: async (
+      o: Parameters<typeof actual.checkPermissionOrPropose>[0]
+    ) =>
+      o.source === "intelligence"
+        ? { granted: true as const }
+        : actual.checkPermissionOrPropose(o),
+  };
+});
 vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodReadOnly: async () => false,
@@ -95,6 +119,7 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { db } from "@synap/database";
 import { documentsRouter } from "./documents.js";
+import { documentsRouter as hubDocumentsRouter } from "./hub-protocol/documents.js";
 import { setBodyOwingFact } from "../services/entity-body/create-document-fact.js";
 import { materializeApprovedDocument } from "../services/proposals/materialize-approved-document.js";
 import {
@@ -224,15 +249,19 @@ describe("documents.update owes its fact in the update's transaction", () => {
 
 describe("a new body document owes its create in the create's transaction", () => {
   const write = (title: string) =>
-    setBodyOwingFact(db, {
-      entityId: randomUUID(),
-      userId: USER,
-      workspaceId: WS,
-      title,
-      provenance: { createdByKind: "human", createdByUserId: USER },
-      text: "A long enough body.",
-      forceDocument: true,
-    });
+    setBodyOwingFact(
+      db,
+      {
+        entityId: randomUUID(),
+        userId: USER,
+        workspaceId: WS,
+        title,
+        provenance: { createdByKind: "human", createdByUserId: USER },
+        text: "A long enough body.",
+        forceDocument: true,
+      },
+      null
+    );
   const titled = async (title: string) =>
     q<{ id: string }>(`select id from documents where title = $1`, [title]);
 
@@ -250,6 +279,38 @@ describe("a new body document owes its create in the create's transaction", () =
     h.failOwe = "document.create.completed";
     await expect(write("Body refused")).rejects.toThrow("owe failed");
     expect(await titled("Body refused")).toEqual([]);
+  });
+});
+
+describe("the hub create names the saved document's space and the session", () => {
+  const session = randomUUID();
+
+  it.each([
+    ["content", { content: "# Hub\n\nBody." }],
+    ["url", { url: "https://example.test/a.pdf" }],
+  ])("%s", async (_kind, body) => {
+    const made = (await hubDocumentsRouter
+      .createCaller({ userId: USER, scopes: [], sessionId: session } as never)
+      .createDocument({
+        userId: USER,
+        workspaceId: WS,
+        title: `Hub ${_kind}`,
+        ...body,
+      })) as { documentId: string };
+    const [saved] = await q<{ workspace_id: string }>(
+      `select workspace_id from documents where id = $1`,
+      [made.documentId]
+    );
+    expect(saved!.workspace_id).toBe(WS);
+    const owed = await q<{
+      workspace_id: string | null;
+      session_id: string | null;
+    }>(
+      `select workspace_id, payload->>'sessionId' as session_id
+         from event_outbox where subject_key = $1`,
+      [`document:${made.documentId}`]
+    );
+    expect(owed).toEqual([{ workspace_id: WS, session_id: session }]);
   });
 });
 
@@ -414,6 +475,7 @@ describe("a new document owes its create in the create's transaction", () => {
           content: "# Approved",
           userId: USER,
           workspaceId: WS,
+          sessionId: null,
           sourceProposalId: null,
           draftedByAgentUserId: null,
         });
@@ -430,6 +492,7 @@ describe("a new document owes its create in the create's transaction", () => {
           content: html,
           userId: USER,
           workspaceId: WS,
+          sessionId: null,
           sourceProposalId: null,
           draftedByAgentUserId: null,
         });
@@ -445,6 +508,7 @@ describe("a new document owes its create in the create's transaction", () => {
           url: "https://example.test/page",
           userId: USER,
           workspaceId: WS,
+          sessionId: null,
           sourceProposalId: null,
           draftedByAgentUserId: null,
         });
@@ -455,7 +519,11 @@ describe("a new document owes its create in the create's transaction", () => {
       title: "Seeded",
       write: async () => {
         const source = await seedDocument();
-        await caller().makePage({ documentId: source.id, look: "page" });
+        await caller().makePage({
+          documentId: source.id,
+          type: "page",
+          template: "blank",
+        });
       },
     },
   ];

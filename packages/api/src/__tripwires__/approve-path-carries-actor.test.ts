@@ -163,17 +163,23 @@ describe("TRIPWIRE: the approve path carries the agent actor", () => {
       "the share core's createRelationOwing must receive the acting agent"
     ).toMatch(/agentUserId:\s*opts\.agentUserId/);
 
+    // The create's one `events` row is its echo, under the receipt below.
+    expect(
+      writer,
+      "the link writer's echo must carry its receipt's columns"
+    ).toMatch(/echoAsRow\(events, "relation\.create\.completed"/);
+
     // EVENT SPINE: every relation fact (`oweEvent(tx, {`) and its completed log
-    // row (`phase: "completed"` of subject "relation") names the acting agent.
-    // Each window is bounded to the call itself, so one door's compliance never
+    // row names the acting agent: a completed `auditLog` row, or, where the
+    // repository echo is the fact's one row, its receipt. Each window is bounded to the call itself, so one door's compliance never
     // vouches for another's.
-    const calls = (text: string, open: string): string[] => {
+    const calls = (text: string, open: string, close = "});"): string[] => {
       const out: string[] = [];
       let from = 0;
       for (;;) {
         const at = text.indexOf(open, from);
         if (at === -1) return out;
-        const end = text.indexOf("});", at);
+        const end = text.indexOf(close, at);
         out.push(text.slice(at, end === -1 ? at + 1200 : end));
         from = at + 1;
       }
@@ -189,11 +195,14 @@ describe("TRIPWIRE: the approve path carries the agent actor", () => {
       ],
     ] as const) {
       const owes = calls(text, "oweEvent(tx, {");
-      const logs = calls(text, "auditLog({").filter(
-        (c) =>
-          c.includes('subjectType: "relation"') &&
-          c.includes('phase: "completed"')
-      );
+      const logs = [
+        ...calls(text, "auditLog({").filter(
+          (c) =>
+            c.includes('subjectType: "relation"') &&
+            c.includes('phase: "completed"')
+        ),
+        ...calls(text, "entityFactReceipt({", "}),"),
+      ];
       // NON-VACUITY: a renamed door would find no call and prove nothing.
       expect(owes.length, `${file}: relation facts`).toBeGreaterThanOrEqual(
         min
