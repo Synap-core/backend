@@ -61,6 +61,17 @@ describe("ask nudge", () => {
       )
     ).toBe("Ship it on Friday?");
   });
+  it("is quiet on a line that only mentions asks near a room", () => {
+    // The founder's own design section (28 Dec 2026) tripped the looser form.
+    expect(
+      askNudgeFor([
+        "**The founder's ask (28 Dec 2026):** when an AI asks him to decide, he answers in the room.\n",
+      ])
+    ).toBeNull();
+    expect(
+      askNudgeFor(["Questions for the person are answered in the room.\n"])
+    ).toBeNull();
+  });
   it("is quiet on a deferral once the document holds the asks, and on prose about sessions", () => {
     const deferred =
       "## What I need from you\n\nSee the questions on the session page.\n";
