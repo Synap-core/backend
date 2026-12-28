@@ -8085,13 +8085,30 @@ export interface GraphPreferences {
 	};
 	showMinimap?: boolean;
 }
+/** One repository on its code host. */
+export interface CodeRepo {
+	/** The code host (`github.com`). */
+	host: string;
+	/** The repository on that host (`owner/name`). */
+	repo: string;
+}
 /**
- * `user_preferences.agent_github_push` (0539, design 2763e190 G2b): the
- * person lets their agents push to GitHub from their computers, through a
- * token the pod hands to one live claimed run at a time (`POST
- * /api/hub/focus-sessions/:id/github-pass`). Null = not allowed. Written only
- * by the person-only door (`preferences.setAgentGithubPush`); an agent never
- * grants it.
+ * `user_preferences.agent_code_push` (0591, Plan 3 D1): the person lets their
+ * agents push code from their computers, through a token the pod hands to one
+ * live claimed run at a time (`POST /api/hub/focus-sessions/:id/code-pass`).
+ * Null = not allowed. Written only by the person-only door
+ * (`preferences.setAgentCodePush`); an agent never grants it.
+ */
+export interface AgentCodePushGrant {
+	/** The repositories agents may push to, 1 to 20. */
+	repos: CodeRepo[];
+	/** When the person allowed it (ISO). */
+	grantedAt: string;
+}
+/**
+ * `user_preferences.agent_github_push` (0539): the grant before it named a
+ * code host. Written beside {@link AgentCodePushGrant}; the later of the two
+ * is the person's word.
  */
 export interface AgentGithubPushGrant {
 	/** The repositories (`owner/name`) agents may push to, 1 to 20. */
@@ -21854,6 +21871,29 @@ declare const OperationalEventTypes: {
 		readonly waitable: false;
 		readonly webhookOptIn: true;
 	};
+	readonly CODE_PASS_MINTED: {
+		readonly class: "fact";
+		readonly description: "A live run of a session got a code host token narrowed to the repositories its person allowed (never the token itself).";
+		readonly domain: "Focus sessions";
+		readonly label: "Code pass handed to a run";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			epoch: import("zod").ZodNumber;
+			expiresAt: import("zod").ZodString;
+			host: import("zod").ZodString;
+			permissions: import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodString>;
+			process: import("zod").ZodString;
+			repos: import("zod").ZodArray<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "code.pass_minted";
+		readonly waitable: false;
+	};
 	readonly COMMAND_EXECUTED: {
 		readonly class: "fact";
 		readonly description: "Fires after a command finishes execution.";
@@ -23215,28 +23255,6 @@ declare const OperationalEventTypes: {
 			readonly type: "focus_session";
 		};
 		readonly type: "focus_session.update.completed";
-		readonly waitable: false;
-	};
-	readonly GITHUB_PASS_MINTED: {
-		readonly class: "fact";
-		readonly description: "A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself).";
-		readonly domain: "Focus sessions";
-		readonly label: "GitHub pass handed to a run";
-		readonly payload: import("zod").ZodObject<{
-			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
-			epoch: import("zod").ZodNumber;
-			expiresAt: import("zod").ZodString;
-			permissions: import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodString>;
-			process: import("zod").ZodString;
-			repositories: import("zod").ZodArray<import("zod").ZodString>;
-		}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
-		readonly source: "pod";
-		readonly subject: {
-			readonly id: "the session";
-			readonly type: "focus_session";
-		};
-		readonly type: "github.pass_minted";
 		readonly waitable: false;
 	};
 	readonly HUB_ACCESS_LOGGED: {
@@ -73939,11 +73957,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-		agentGithubPush: import("@trpc/server").TRPCQueryProcedure<{
+		agentCodePush: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
 			output: {
-				grant: AgentGithubPushGrant | null;
+				grant: AgentCodePushGrant | null;
 			};
 		}>;
 		codeHostConnections: import("@trpc/server").TRPCQueryProcedure<{
@@ -74000,6 +74018,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				agentCodePush: AgentCodePushGrant | null;
 				agentGithubPush: AgentGithubPushGrant | null;
 				customEntityTypes: CustomEntityType[] | null;
 				customTheme: CustomTheme | null;
@@ -74084,13 +74103,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				pins: RailPin[];
 			};
 		}>;
-		setAgentGithubPush: import("@trpc/server").TRPCMutationProcedure<{
+		setAgentCodePush: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				repositories: string[] | null;
+				repos: {
+					host: "github.com";
+					repo: string;
+				}[] | null;
 			};
 			meta: object;
 			output: {
-				grant: AgentGithubPushGrant | null;
+				grant: AgentCodePushGrant | null;
 			};
 		}>;
 		setCodeHostSpace: import("@trpc/server").TRPCMutationProcedure<{
