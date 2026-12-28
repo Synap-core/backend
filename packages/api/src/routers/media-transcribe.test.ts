@@ -265,7 +265,10 @@ describe("POST /api/media/transcribe", () => {
     settingsMock.mockResolvedValue({ order: [], allowCloud: false });
     const postAs = (user: string) => {
       const form = new FormData();
-      form.append("file", new File([new Uint8Array([1])], "c.webm", { type: "audio/webm" }));
+      form.append(
+        "file",
+        new File([new Uint8Array([1])], "c.webm", { type: "audio/webm" })
+      );
       form.append("lane", "pack");
       return mediaTranscribeApp.request("/transcribe", {
         method: "POST",
@@ -277,7 +280,8 @@ describe("POST /api/media/transcribe", () => {
     // One clip runs; the person's share of the line fills behind it.
     const sent = [postAs("user-1")];
     await vi.waitFor(() => expect(release).toHaveLength(1));
-    for (let i = 0; i < SPEECH_CALLER_DEPTH.pack; i++) sent.push(postAs("user-1"));
+    for (let i = 0; i < SPEECH_CALLER_DEPTH.pack; i++)
+      sent.push(postAs("user-1"));
     await vi.waitFor(() =>
       expect(podSpeechQueue.snapshot().pack).toBe(SPEECH_CALLER_DEPTH.pack)
     );
@@ -285,7 +289,9 @@ describe("POST /api/media/transcribe", () => {
     const over = postAs("user-1");
     const answered = await Promise.race([
       over,
-      new Promise<"still waiting">((r) => setTimeout(() => r("still waiting"), 1_000)),
+      new Promise<"still waiting">((r) =>
+        setTimeout(() => r("still waiting"), 1_000)
+      ),
     ]);
     expect(answered).not.toBe("still waiting");
     expect((answered as Response).status).toBe(503);
@@ -305,7 +311,11 @@ describe("POST /api/media/transcribe", () => {
     }
     const statuses = (await Promise.all(sent)).map((r) => r.status);
     expect(statuses.every((s) => s === 200)).toBe(true);
-    expect(podSpeechQueue.snapshot()).toEqual({ running: false, instant: 0, pack: 0 });
+    expect(podSpeechQueue.snapshot()).toEqual({
+      running: false,
+      instant: 0,
+      pack: 0,
+    });
   });
 
   it("a lane that is neither instant nor pack: 400 invalid_request, the clip goes nowhere", async () => {
