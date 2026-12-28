@@ -267,8 +267,7 @@ export async function resolveProjectIds(
     .where(
       and(
         eq(relations.type, BELONGS_TO_PROJECT),
-        eq(relations.targetEntityId, projectId),
-        liveRelationWhere()
+        eq(relations.targetEntityId, projectId)
       )
     );
   const ids = new Set<string>(
