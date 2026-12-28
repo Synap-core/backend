@@ -345,7 +345,8 @@ describe("GET /attention/lens-page — a key bounded by a grant", () => {
     expect(status, text).toBe(200);
     // Non-vacuity: A's rows arrive (Happening, Happened's ledger).
     expect(text).toContain(RUN_A);
-    expect(text).toContain(DECIDED_A);
+    // No `proposal.read`: not even A's own decided proposal (the grant clause).
+    expect(text).not.toContain(DECIDED_A);
     for (const id of IN_B_OR_PRIVATE()) expect(text).not.toContain(id);
     for (const t of [NOTE_A, NOTE_B, EVENT_A, EVENT_B])
       expect(text).not.toContain(t);
@@ -364,10 +365,11 @@ describe("GET /attention/lens-page — a key bounded by a grant", () => {
     for (const id of IN_B_OR_PRIVATE()) expect(text).not.toContain(id);
   });
 
-  it("a proposal reader of A reads A's pending proposal, never B's", async () => {
+  it("a proposal reader of A reads A's pending and decided proposals, never B's", async () => {
     const { status, text } = await lensPage("appAProposals");
     expect(status, text).toBe(200);
     expect(text).toContain(PENDING_A);
+    expect(text).toContain(DECIDED_A);
     for (const id of IN_B_OR_PRIVATE()) expect(text).not.toContain(id);
   });
 
@@ -378,7 +380,10 @@ describe("GET /attention/lens-page — a key bounded by a grant", () => {
     expect(recent.status, recent.text).toBe(200);
     expect(recent.text).toContain(DECIDED_A);
     expect(recent.text).not.toContain(OLD_A);
-    const wide = await lensPage("appA", `?since=${encodeURIComponent(month)}`);
+    const wide = await lensPage(
+      "appAProposals",
+      `?since=${encodeURIComponent(month)}`
+    );
     expect(wide.text).toContain(OLD_A);
     for (const id of IN_B_OR_PRIVATE()) expect(wide.text).not.toContain(id);
   });
