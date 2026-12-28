@@ -118,7 +118,8 @@ interface PlaybookRow {
 
 export type StarterPlan =
   | { ok: true; activator: PlaybookActivator; key: string }
-  | { ok: false; reason: string };
+  /** `declaredKey`: the playbook already declares this start; only the starter's archive is left. */
+  | { ok: false; reason: string; declaredKey?: string };
 
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
@@ -319,7 +320,8 @@ export function planStarterConversion(input: {
     if (process.activators.some((a) => activatorKey(a) === key))
       return {
         ok: false,
-        reason: `its playbook already declares this start (${key}): archive the starter by hand`,
+        reason: `its playbook already declares this start (${key})`,
+        declaredKey: key,
       };
     return { ok: true, activator: parsed.data as PlaybookActivator, key };
   }
@@ -440,17 +442,10 @@ export async function convertStartersToActivators(input: {
   // playbook AS IT WILL BE, so the second sees the first's activator.
   const pending = new Map<string, Record<string, unknown>>();
   // What each playbook will be asked for: ONE write per playbook.
-  const planned = new Map<
-    string,
-    Array<{
-      base: Pick<
-        StarterConversionOutcome,
-        "automationId" | "automationName" | "playbookId"
-      >;
-      workspaceId: string | null;
-      key: string;
-    }>
-  >();
+  const planned = new Map<string, PlannedStarter[]>();
+
+  // Starters whose start the playbook already declares: archive only.
+  const archiveOnly: PlannedStarter[] = [];
 
   const outcomes: StarterConversionOutcome[] = [];
   for (const r of live) {
@@ -489,6 +484,24 @@ export async function convertStartersToActivators(input: {
         playbook: { ...pb, subjectProfile: current },
         subject,
       });
+      if (!plan.ok && plan.declaredKey) {
+        // A re-run after the activator landed (a proposal approved, a rule
+        // that went live late): only the starter's archive is left.
+        if (input.dryRun)
+          outcomes.push({
+            ...base,
+            status: "would_convert",
+            activatorKey: plan.declaredKey,
+            reason: `${plan.reason}: the starter would be archived once it is in force`,
+          });
+        else
+          archiveOnly.push({
+            base,
+            workspaceId: r.automationWorkspaceId,
+            key: plan.declaredKey,
+          });
+        continue;
+      }
       if (!plan.ok) {
         outcomes.push({ ...base, status: "skipped", reason: plan.reason });
         continue;
@@ -565,40 +578,89 @@ export async function convertStartersToActivators(input: {
         });
         continue;
       }
-      try {
-        const force = await input.deps.activatorInForce({
-          playbookId,
-          key: e.key,
-        });
-        if (!force.active) {
-          outcomes.push({
-            ...filed,
-            status: "failed",
-            reason: `the activator is declared but not in force (${force.reason ?? "its rule is not active"}): the starter is kept`,
-          });
-          continue;
-        }
-        const retired = await input.deps.archiveStarter({
-          automationId: e.base.automationId,
-          workspaceId: e.workspaceId,
-          reasoning: `${why} Approve together with the process change.`,
-        });
-        outcomes.push({
-          ...filed,
-          status: "converted",
-          retireWrite: retired.status,
-          proposalIds: [declared.proposalId, retired.proposalId].filter(
-            (x): x is string => !!x
-          ),
-        });
-      } catch (err) {
-        outcomes.push({
-          ...filed,
-          status: "failed",
-          reason: err instanceof Error ? err.message : String(err),
-        });
-      }
+      const retired = await retireOnceInForce(input.deps, playbookId, e, why);
+      outcomes.push(
+        retired.status === "skipped"
+          ? // Declared just now and not live yet: a failure of this run.
+            { ...filed, status: "failed", reason: retired.reason }
+          : {
+              ...filed,
+              ...retired,
+              proposalIds: [
+                declared.proposalId,
+                ...(retired.proposalIds ?? []),
+              ].filter((x): x is string => !!x),
+            }
+      );
     }
   }
+
+  for (const e of archiveOnly) {
+    const pb = pbById.get(e.base.playbookId)!;
+    const why = `"${e.base.automationName}" only starts "${pb.name}", whose process already declares this start (${e.key}).`;
+    outcomes.push({
+      ...e.base,
+      activatorKey: e.key,
+      ...(await retireOnceInForce(input.deps, pb.id, e, why)),
+    });
+  }
   return outcomes;
+}
+
+type PlannedStarter = {
+  base: Pick<
+    StarterConversionOutcome,
+    "automationId" | "automationName" | "playbookId"
+  >;
+  workspaceId: string | null;
+  key: string;
+};
+
+/**
+ * Archive a starter only once its activator's rule is live. Not live yet:
+ * `skipped`, and a later run finishes it. A failed archive after the
+ * activator is live says so: both starts run until a person archives it.
+ */
+async function retireOnceInForce(
+  deps: StarterConversionDeps,
+  playbookId: string,
+  e: PlannedStarter,
+  why: string
+): Promise<
+  Pick<
+    StarterConversionOutcome,
+    "status" | "reason" | "retireWrite" | "proposalIds"
+  >
+> {
+  let force: Awaited<ReturnType<StarterConversionDeps["activatorInForce"]>>;
+  try {
+    force = await deps.activatorInForce({ playbookId, key: e.key });
+  } catch (err) {
+    return {
+      status: "failed",
+      reason: `whether the activator is in force could not be read (${err instanceof Error ? err.message : String(err)}): the starter is kept`,
+    };
+  }
+  if (!force.active)
+    return {
+      status: "skipped",
+      reason: `the activator is declared but not in force (${force.reason ?? "its rule is not active"}): the starter is kept; run again once it is`,
+    };
+  try {
+    const retired = await deps.archiveStarter({
+      automationId: e.base.automationId,
+      workspaceId: e.workspaceId,
+      reasoning: `${why} Approve together with the process change.`,
+    });
+    return {
+      status: "converted",
+      retireWrite: retired.status,
+      proposalIds: retired.proposalId ? [retired.proposalId] : [],
+    };
+  } catch (err) {
+    return {
+      status: "failed",
+      reason: `the activator is in force but the starter could not be archived (${err instanceof Error ? err.message : String(err)}): both start the process until it is archived`,
+    };
+  }
 }

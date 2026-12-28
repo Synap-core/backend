@@ -172,8 +172,8 @@ async function materializePodAdminsIntoPodVisibleSpaces(
 }
 
 /** The live ownership invite ("Change the owner"), or undefined. */
-async function findPendingOwnershipInvite() {
-  return db.query.invites.findFirst({
+async function findPendingOwnershipInvite(conn: Pick<typeof db, "query"> = db) {
+  return conn.query.invites.findFirst({
     where: and(
       eq(invites.type, "pod"),
       eq(invites.role, "owner"),
@@ -1039,28 +1039,36 @@ export const inviteProcedures = {
           message: "You already own this pod.",
         });
       }
-      if (await findPendingOwnershipInvite()) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "A change of owner is already waiting. Cancel it before you start another.",
-        });
-      }
-
       const token = newInviteToken();
       const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
-      const [invite] = await db
-        .insert(invites)
-        .values({
-          type: "pod",
-          workspaceId: null,
-          email,
-          role: "owner",
-          ...inviteTokenColumns(token),
-          invitedBy: ctx.userId,
-          expiresAt,
-        })
-        .returning();
+      // The check and the insert are one step under a lock: two taps at once
+      // cannot both find none waiting and file two invites (the table has no
+      // unique key for it: an owner may re-send after one expires).
+      const invite = await db.transaction(async (tx) => {
+        await tx.execute(
+          drizzleSql`SELECT pg_advisory_xact_lock(hashtext('synap:change-owner-invite'))`
+        );
+        if (await findPendingOwnershipInvite(tx)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "A change of owner is already waiting. Cancel it before you start another.",
+          });
+        }
+        const [row] = await tx
+          .insert(invites)
+          .values({
+            type: "pod",
+            workspaceId: null,
+            email,
+            role: "owner",
+            ...inviteTokenColumns(token),
+            invitedBy: ctx.userId,
+            expiresAt,
+          })
+          .returning();
+        return row!;
+      });
 
       const sent = await deliverInvite({
         type: "pod",

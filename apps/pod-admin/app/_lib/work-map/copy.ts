@@ -26,7 +26,7 @@ export const en = {
   "project.loadFailed": "This project couldn’t be loaded.",
 
   "goal.parent": "Part of",
-  "goal.pillars": "Pillars",
+  "goal.pillars": "Spaces",
   "goal.pillars.failed": "Couldn’t be read",
   "goal.kpi.target": "Target {target}",
   "goal.kpi.statedBy": "stated by {who}, not measured",
@@ -53,7 +53,7 @@ export const fr: Catalog<typeof en> = {
   "project.loadFailed": "Ce projet n’a pas pu être chargé.",
 
   "goal.parent": "Fait partie de",
-  "goal.pillars": "Piliers",
+  "goal.pillars": "Espaces",
   "goal.pillars.failed": "N’a pas pu être lu",
   "goal.kpi.target": "Cible {target}",
   "goal.kpi.statedBy": "déclaré par {who}, non mesuré",

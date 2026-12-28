@@ -27,6 +27,7 @@ import {
   presenceRecoveryView,
 } from "./presence-recovery-model";
 import { signInHref } from "../../../lib/sign-in-href";
+import { WayForward } from "../../_lib/presence/way-forward";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { personError } from "../../_lib/person-error";
 import { readableError } from "../../../lib/format";
@@ -35,7 +36,6 @@ const CATALOGS = { en, fr };
 
 const HERE = "/recovery/presence";
 const SIGN_IN_HREF = signInHref(HERE);
-const SIGN_IN_AGAIN_HREF = signInHref(HERE, { refresh: true });
 
 export function PresenceRecoveryView() {
   const t = useT(CATALOGS);
@@ -209,22 +209,17 @@ export function PresenceRecoveryView() {
 
           {refused && (
             <div className="flex flex-col items-start gap-2 border-t border-foreground/[0.06] pt-3">
-              <p role="alert" className="type-meta text-status-down">
-                {refused.signIn ? t("ready.signIn") : t("notChanged")}{" "}
-                {!refused.signIn && refused.message && (
-                  <span className="text-foreground/65">{refused.message}</span>
-                )}
-              </p>
-              {refused.signIn && (
-                <Button
-                  as="a"
-                  href={SIGN_IN_AGAIN_HREF}
-                  size="sm"
-                  variant="flat"
-                  radius="md"
-                >
-                  {t("ready.signInAction")}
-                </Button>
+              {refused.signIn ? (
+                <WayForward returnTo={HERE} recovering />
+              ) : (
+                <p role="alert" className="type-meta text-status-down">
+                  {t("notChanged")}{" "}
+                  {refused.message && (
+                    <span className="text-foreground/65">
+                      {refused.message}
+                    </span>
+                  )}
+                </p>
               )}
             </div>
           )}

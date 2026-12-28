@@ -423,7 +423,7 @@ export const documentsRouter = router({
         : refuseReadsOnNonPage(input.reads);
       const document = await createDocumentOwingFact(
         db,
-        { userId, workspaceId },
+        { userId, workspaceId, sessionId: ctx.sessionId ?? null },
         (tx, events) =>
           page
             ? createHtmlPage(tx, events, { ...uploadInput, reads: page.reads })

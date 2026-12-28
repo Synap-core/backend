@@ -3,7 +3,7 @@ import type { KratosFlow, KratosUiNode } from "../../../lib/kratos-flow";
 import { cloudNotice } from "../../../lib/cloud-sign-in";
 import { PasskeyCancelled } from "../../../lib/passkey";
 import {
-  JOIN_FAILED,
+  joinFailed,
   joinWithPasskey,
   joinWithSynapCloud,
   orderJoinWays,
@@ -131,7 +131,10 @@ describe("joinWithPasskey", () => {
         throw new PasskeyCancelled();
       }),
     });
-    expect(await joinWithPasskey(PASSKEY, d)).toEqual({ kind: "cancelled" });
+    expect(await joinWithPasskey(PASSKEY, d)).toEqual({
+      kind: "cancelled",
+      detail: null,
+    });
     expect(vi.mocked(d.submit).mock.calls.map((c) => c[1].method)).toEqual([
       "profile",
     ]);
@@ -183,7 +186,7 @@ describe("joinWithSynapCloud", () => {
     });
     expect(
       await joinWithSynapCloud({ token: "t", returnTo: PASSKEY.returnTo }, d)
-    ).toEqual({ kind: "refused", message: JOIN_FAILED });
+    ).toEqual({ kind: "refused", message: joinFailed() });
   });
 
   it("a flow with no Cloud provider is cloud-off, and nothing is submitted", async () => {

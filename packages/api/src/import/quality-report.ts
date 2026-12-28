@@ -116,6 +116,8 @@ export type ImportQualityReport = {
     unitsMade?: number;
     unitsMerged?: number;
     unitsSkipped?: number;
+    /** Units engine: the model that labelled them; null when no batch was answered. */
+    unitsModel?: string | null;
     /** Units engine: records whose kind the evidence table changed from the label's. */
     kindDisagreements?: number;
   };
@@ -1085,6 +1087,12 @@ export function buildImportQualityReport(
             unitsMade: account.made,
             unitsMerged: account.merged,
             unitsSkipped: account.folded,
+          }
+        : {}),
+      ...(unitsEngine
+        ? {
+            unitsModel:
+              typeof stats.unitsModel === "string" ? stats.unitsModel : null,
           }
         : {}),
       ...(kindDisagreements !== undefined ? { kindDisagreements } : {}),

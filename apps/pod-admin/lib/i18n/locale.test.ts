@@ -17,6 +17,18 @@ describe("consoleLocaleOf", () => {
   });
 });
 
+describe("a stranger's language (the invite page)", () => {
+  it("speaks the reader's browser language when no saved language exists", () => {
+    expect(consoleLocaleOf(undefined, "fr")).toBe("fr");
+    expect(consoleLocaleOf(null, "fr")).toBe("fr");
+    expect(consoleLocaleOf({ locale: null }, "fr")).toBe("fr");
+  });
+
+  it("a saved language always wins over the browser's", () => {
+    expect(consoleLocaleOf({ locale: "en" }, "fr")).toBe("en");
+  });
+});
+
 describe("useT's translator (createT over a page's copy.ts)", () => {
   const en = {
     greeting: "Hello {name}",

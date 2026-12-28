@@ -55,6 +55,7 @@ const base = {
   content: "body",
   userId: "person",
   workspaceId: null,
+  sessionId: null,
   sourceProposalId: "p1",
 };
 

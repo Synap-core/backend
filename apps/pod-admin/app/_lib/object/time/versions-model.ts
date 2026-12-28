@@ -8,10 +8,12 @@
  *   - its releases (`kind: "release"`), so no release is ever dropped by a
  *     page of drafts;
  *   - every row, newest first, paged (`nextCursor`), for the drafts.
- * A release MARKS a saved row; it adds none. So "newer revisions than the
- * release" is: the newest saved row is not the release the document points
- * at. Edits the working copy holds since its last save are no row yet: the
- * panel says when that save was, never more than it knows.
+ * A release MARKS a saved row; it adds none. Edits the working copy holds
+ * since its last save are no row yet: the panel says when that save was,
+ * never more than it knows.
+ *
+ * The same two reads give the one-line history (`line`, drawn by
+ * `version-circles.tsx`): every version oldest first, at its place in time.
  */
 
 import type { TimeActor } from "./time-panel-model";
@@ -85,6 +87,29 @@ export interface AgentRunEntry {
 
 export type RevisionEntry = DraftEntry | AgentRunEntry;
 
+/** One mark of the one-line history, oldest first. */
+export type LineMark =
+  | {
+      kind: "release";
+      id: string;
+      release: ReleaseEntry;
+      /** What its save changed, in the pod's one line; null when unsaid. */
+      message: string | null;
+    }
+  | DraftEntry
+  /** Older rows not read yet belong here. */
+  | { kind: "gap"; id: "gap" };
+
+/** What the line draws: a mark, or the drafts of a long stretch behind one. */
+export type LineItem =
+  | LineMark
+  | {
+      kind: "more";
+      id: string;
+      /** How many drafts it holds. */
+      n: number;
+    };
+
 export interface VersionsModel {
   status: "loading" | "failed" | "ok";
   /** A refresh failed: what is shown is what was read before. */
@@ -92,18 +117,50 @@ export interface VersionsModel {
   retry: (() => void) | null;
   /** The newest saved row: what "Make release" on the working copy marks. */
   lastSaved: { id: string; at: string } | null;
-  /** The release the document points at. */
-  current: { id: string; number: number; label: string | null } | null;
-  /** Saved rows newer than the current release exist. */
-  newerThanCurrent: boolean;
   /** Newest number first. */
   releases: ReleaseEntry[];
   /** Drafts newest first, an agent's consecutive drafts folded. */
   revisions: RevisionEntry[];
+  /** Every version oldest first, each release at its save's place. */
+  line: LineMark[];
   /** Older rows wait behind "Load older revisions". */
   moreRevisions: boolean;
   /** The number the next release gets (the pod assigns it; this says it ahead). */
   nextReleaseNumber: number;
+}
+
+/** Drafts a stretch between two releases shows before the rest fold. */
+export const LINE_DRAFTS = 5;
+
+/**
+ * The line's items: in a stretch of drafts longer than `LINE_DRAFTS`, the
+ * older ones fold behind one mark that counts them, so the line stays one
+ * short line. `open` keeps that mark (it closes the stretch again) and shows
+ * them all. A stretch one longer is drawn whole: folding one saves nothing.
+ */
+export function foldLine(line: readonly LineMark[], open: boolean): LineItem[] {
+  const out: LineItem[] = [];
+  let stretch: DraftEntry[] = [];
+  let after = "start";
+  const flush = () => {
+    const hidden = stretch.length - LINE_DRAFTS;
+    if (hidden > 1) {
+      out.push({ kind: "more", id: `more:${after}`, n: hidden });
+      out.push(...(open ? stretch : stretch.slice(hidden)));
+    } else out.push(...stretch);
+    stretch = [];
+  };
+  for (const mark of line) {
+    if (mark.kind === "draft") {
+      stretch.push(mark);
+      continue;
+    }
+    flush();
+    out.push(mark);
+    after = mark.id;
+  }
+  flush();
+  return out;
 }
 
 const iso = (d: Date | string | null | undefined): string => {
@@ -138,13 +195,16 @@ function releaserOf(row: VersionListRow, viewerId: string | null): TimeActor {
   };
 }
 
+const messageOf = (row: VersionListRow): string | null =>
+  row.message?.trim() || null;
+
 function draftOf(row: VersionListRow, viewerId: string | null): DraftEntry {
   return {
     kind: "draft",
     id: row.id,
     at: iso(row.createdAt),
     actor: versionActor(row, viewerId),
-    message: row.message?.trim() ? row.message.trim() : null,
+    message: messageOf(row),
   };
 }
 
@@ -194,6 +254,36 @@ export function foldRevisions(
   return out;
 }
 
+/**
+ * Every version oldest first: the rows read, each release drawn as one, and
+ * before them the releases older than those rows (the releases read reaches
+ * further back), with the gap that says unread rows sit between.
+ */
+function lineOf(
+  rows: readonly VersionListRow[],
+  releaseRows: readonly VersionListRow[],
+  releases: readonly ReleaseEntry[],
+  more: boolean,
+  viewerId: string | null
+): LineMark[] {
+  const byId = new Map(releases.map((r) => [r.id, r]));
+  const markOf = (row: VersionListRow): LineMark => {
+    const release = byId.get(row.id);
+    return release
+      ? { kind: "release", id: row.id, release, message: messageOf(row) }
+      : draftOf(row, viewerId);
+  };
+  const read = new Set(rows.map((r) => r.id));
+  const older = releaseRows
+    .filter((r) => !read.has(r.id))
+    .sort((a, b) => iso(a.createdAt).localeCompare(iso(b.createdAt)));
+  return [
+    ...older.map(markOf),
+    ...(more ? [{ kind: "gap", id: "gap" } as const] : []),
+    ...[...rows].reverse().map(markOf),
+  ];
+}
+
 function pagesOf(read: VersionsRead): VersionListPage[] | null {
   if (read.status === "ok") return read.pages;
   if (read.status === "failed") return read.pages;
@@ -222,10 +312,9 @@ export function versionsModel(
     stale: false,
     retry,
     lastSaved: null,
-    current: null,
-    newerThanCurrent: false,
     releases: [],
     revisions: [],
+    line: [],
     moreRevisions: false,
     nextReleaseNumber: 1,
   };
@@ -256,26 +345,18 @@ export function versionsModel(
       previousNumber: previous?.releaseNumber ?? null,
     };
   });
-  const currentRow = releases.find((r) => r.current) ?? null;
   const newest = rows[0] ?? null;
+  const moreRevisions = Boolean(allPages[allPages.length - 1]?.nextCursor);
 
   return {
     status: "ok",
     stale: failedRead !== undefined,
     retry,
     lastSaved: newest ? { id: newest.id, at: iso(newest.createdAt) } : null,
-    current: currentRow
-      ? {
-          id: currentRow.id,
-          number: currentRow.number,
-          label: currentRow.label,
-        }
-      : null,
-    newerThanCurrent:
-      currentRow !== null && newest !== null && newest.id !== currentRow.id,
     releases,
     revisions: foldRevisions(rows, viewerId),
-    moreRevisions: Boolean(allPages[allPages.length - 1]?.nextCursor),
+    line: lineOf(rows, releaseRows, releases, moreRevisions, viewerId),
+    moreRevisions,
     nextReleaseNumber: (releaseRows[0]?.releaseNumber ?? 0) + 1,
   };
 }

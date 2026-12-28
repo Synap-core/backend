@@ -5,8 +5,8 @@
  * within its character budget, and each rule is still in it.
  *
  * Negative controls: drop `DOCUMENT_RULES` from either description (the
- * manifest regenerated) and its case goes red; lengthen the block past 600
- * characters and the budget case goes red; delete one rule and its case goes red;
+ * manifest regenerated) and its case goes red; lengthen the block past its
+ * budget and the budget case goes red; delete one rule and its case goes red;
  * take the skill out of the teaching map, or put the plain decision bullet back
  * in the skill's meeting-notes example, and its case goes red.
  *
@@ -46,9 +46,11 @@ describe("document rules in the document tool descriptions", () => {
   it.each([
     ["one document per subject", "One document per subject"],
     [
-      "an existing document is edited, never a sibling v2",
-      'edit it with synap_update_document; never a sibling "v2"',
+      "a new version is an edit, never a new document",
+      "A new version of a document is an EDIT (synap_update_document = a draft revision",
     ],
+    ["a person's validation makes the release", "makes release N"],
+    ["where the versions are read", "synap_list_document_versions lists them"],
     ["a record is named by a marker, never a raw id", "never a raw id"],
     [
       "a record the reader must see is an entity card",

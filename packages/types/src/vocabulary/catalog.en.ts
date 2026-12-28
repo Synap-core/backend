@@ -318,6 +318,13 @@ export const vocabularySentencesEn = {
   "vocabulary.memberRole.admin": "Admin",
   "vocabulary.memberRole.editor": "Editor",
   "vocabulary.memberRole.viewer": "Viewer",
+  // `resolveSignInWayLabel`: the ways to make a pod account (invite page, Settings).
+  "vocabulary.signInWay.passkey.noun": "Passkey",
+  "vocabulary.signInWay.passkey.action": "Create a passkey",
+  "vocabulary.signInWay.password.noun": "Password",
+  "vocabulary.signInWay.password.action": "Create a password",
+  "vocabulary.signInWay.synap_cloud.noun": "Synap Cloud",
+  "vocabulary.signInWay.synap_cloud.action": "Continue with Synap Cloud",
   // The working line (`deriveTurnActivity`): what the assistant is doing
   // while a reply streams, and the words of a tool nobody named.
   "vocabulary.working.starting": "Getting ready",

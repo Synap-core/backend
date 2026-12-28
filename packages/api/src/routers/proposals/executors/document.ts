@@ -175,6 +175,7 @@ export function registerDocumentExecutors(): void {
                 url: typeof data.url === "string" ? data.url : null,
                 userId: docUserId,
                 workspaceId: proposal.workspaceId,
+                sessionId: proposal.sessionId ?? null,
                 sourceProposalId: input.proposalId,
                 fields,
                 // The drafting agent: a proposal filed before its door filed or

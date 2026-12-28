@@ -87,6 +87,7 @@ import { WaysInHeader } from "../../_lib/presence/ways-in/ways-in-header";
 import { DeviceKeysCard } from "../../_lib/presence/ways-in/device-keys-card";
 import { DeviceLinkRequests } from "../../_lib/presence/device-link/DeviceLinkRequests";
 import { signInHref } from "../../../lib/sign-in-href";
+import { WayForward } from "../../_lib/presence/way-forward";
 import { actionLook } from "../../_lib/keep-access/quiet-action";
 import { TWO_FACTOR_ANCHOR } from "./two-factor-path";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
@@ -323,7 +324,7 @@ function refusalSentence(error: string): string {
     case "reauth_required":
       return "This needs a recent sign-in.";
     case "cloud_session_not_allowed":
-      return "A Synap Cloud sign-in can't change this. Sign in with your pod password.";
+      return "A Synap Cloud sign-in can't change this.";
     case "forbidden":
       return "Only the pod owner can change this.";
     case "presence_required":
@@ -343,9 +344,19 @@ function Refusal({
   error,
   detail,
   returnTo,
-}: RefusalView & { returnTo: string }) {
-  const reauth =
-    error === "reauth_required" || error === "cloud_session_not_allowed";
+  podCredential,
+}: RefusalView & {
+  returnTo: string;
+  /** The door only takes a credential presented at the pod (a first factor). */
+  podCredential?: boolean;
+}) {
+  // A Synap Cloud sign-in never confirms these: what works depends on what
+  // the person holds, so the way on is chosen from that (`WayForward`).
+  if (
+    error === "cloud_session_not_allowed" ||
+    (error === "reauth_required" && podCredential)
+  )
+    return <WayForward returnTo={returnTo} />;
   return (
     <div
       className="flex flex-col items-start gap-2 rounded-medium bg-warning/10 p-3 type-caption text-foreground/80 ring-1 ring-inset ring-warning/30"
@@ -356,7 +367,7 @@ function Refusal({
         {refusalSentence(error)}
       </span>
       <div className="flex flex-wrap gap-2">
-        {reauth ? (
+        {error === "reauth_required" ? (
           <Button
             as="a"
             href={signInHref(returnTo, { refresh: true })}
@@ -364,12 +375,10 @@ function Refusal({
             variant="flat"
             radius="md"
           >
-            {error === "reauth_required"
-              ? "Sign in again"
-              : "Sign in with your pod password"}
+            Sign in again
           </Button>
         ) : null}
-        {!reauth && detail ? (
+        {error !== "reauth_required" && detail ? (
           <CopyButton text={detail} label="Copy details" variant="light" />
         ) : null}
       </div>
@@ -469,7 +478,9 @@ function RecoveryCodesCard({
           />
         ) : (
           <div className="flex flex-col items-start gap-3">
-            {refusal ? <Refusal {...refusal} returnTo={returnTo} /> : null}
+            {refusal ? (
+              <Refusal {...refusal} returnTo={returnTo} podCredential />
+            ) : null}
             {codes?.set ? (
               <Button
                 size="sm"
