@@ -839,7 +839,7 @@ describe("bigger objects first", () => {
     expect(a.top?.id).toBe("p1");
   });
 
-  it("a weak big object never cancels the pin: top is the first row at the top floor", async () => {
+  it("a weak big object never cancels the pin, and never outranks a name match", async () => {
     const { d } = deps({
       index: async () => ({
         results: [hit("e1", "entities", "Acme", 200)],
@@ -872,13 +872,76 @@ describe("bigger objects first", () => {
     const a = await paletteSearch(P, { query: "acme", scope: space }, d);
     const weak = a.rows.find((r) => r.id === "pw");
     const strong = a.rows.find((r) => r.id === "e1");
-    expect(a.rows[0]!.id).toBe("pw");
+    // 0.48 is under the name-match floor (0.7): the exact-title entity (1.0)
+    // leads, the weak project follows although a project is the bigger object.
+    expect(a.rows.map((r) => r.id)).toEqual(["e1", "pw"]);
     expect(weak!.score).toBeGreaterThanOrEqual(0.3);
     expect(weak!.score).toBeLessThan(0.5);
     expect(strong!.score).toBeGreaterThanOrEqual(0.5);
     expect(a.top?.id).toBe("e1");
     // The pinned row is still one of `rows`.
     expect(a.rows.map((r) => r.id)).toContain("e1");
+  });
+
+  it("a project found only through its description comes after a space named exactly", async () => {
+    const { d } = deps({
+      spaces: async () => [{ id: SPACE, name: "Acme", purpose: "Run it." }],
+      find: async () =>
+        ({
+          ok: true,
+          result: {
+            projects: {
+              matches: [
+                {
+                  kind: "project",
+                  id: "pd",
+                  title: "Weekly rollout",
+                  why: "Run the acme launch",
+                  workspaceId: null,
+                  confidence: 1,
+                  termCoverage: { hit: 1, of: 1 },
+                },
+              ],
+            },
+          },
+        }) as never,
+    });
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    const desc = a.rows.find((r) => r.id === "pd")!;
+    const named = a.rows.find((r) => r.id === SPACE)!;
+    // By hand: description-only 0.8 * (0.6 * 0.85) + 0.2 = 0.61; exact name 1.
+    expect(desc.score).toBe(0.61);
+    expect(named.score).toBe(1);
+    expect(a.rows.map((r) => r.id)).toEqual([SPACE, "pd"]);
+    expect(a.top?.id).toBe(SPACE);
+  });
+
+  it("two name matches of different kinds: the kind order still holds", async () => {
+    const { d } = deps({
+      spaces: async () => [{ id: SPACE, name: "Acme" }],
+      find: async () =>
+        ({
+          ok: true,
+          result: {
+            projects: {
+              matches: [
+                {
+                  kind: "project",
+                  id: "pn",
+                  title: "Acme rollout",
+                  why: null,
+                  workspaceId: null,
+                  confidence: 1,
+                  termCoverage: { hit: 1, of: 1 },
+                },
+              ],
+            },
+          },
+        }) as never,
+    });
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    // Project 0.96, space 1.0: both name matches, so the bigger object leads.
+    expect(a.rows.map((r) => r.id)).toEqual(["pn", SPACE]);
   });
 
   it("the limit cuts the smaller objects, never the bigger ones", async () => {
