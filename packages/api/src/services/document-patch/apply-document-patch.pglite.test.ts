@@ -718,7 +718,7 @@ describe("applyDocumentPatch — an agent's patch is a proposal", () => {
     );
     expect(text.res.status).toBe("applied");
     // Markdown has no page code: the same words in a markdown body apply at once.
-    const md = await agentPatch("Note <script>run(1)</script> here.\n", [
+    const md = await agentPatch(`${HUNDRED} <script>run(1)</script>\n`, [
       { op: "replace_text", old: "run(1)", new: "run(2)" },
     ]);
     expect(md.res.status).toBe("applied");

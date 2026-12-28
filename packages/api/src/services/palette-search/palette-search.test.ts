@@ -918,7 +918,7 @@ describe("bigger objects first", () => {
 
   it("two name matches of different kinds: the kind order still holds", async () => {
     const { d } = deps({
-      spaces: async () => [{ id: SPACE, name: "Acme", purpose: null }],
+      spaces: async () => [{ id: SPACE, name: "Acme" }],
       find: async () =>
         ({
           ok: true,
