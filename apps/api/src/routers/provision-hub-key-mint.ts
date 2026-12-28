@@ -14,6 +14,7 @@
 
 import { randomBytes } from "crypto";
 import bcrypt from "bcrypt";
+import { attachFullAccessGrant } from "@synap/api";
 import { and, drizzleSql, eq } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { apiKeys } from "@synap/database/schema";
@@ -76,6 +77,18 @@ export async function mintIsHubKey(
       .returning({ id: apiKeys.id });
     if (!row) throw new Error("IS Hub key insert returned no row");
     return row.id as string;
+  });
+
+  // The IS's own service key: full reach, explicit (deny by default). The
+  // grant needs the committed key row (it takes the global handle), so it
+  // follows the swap; on failure it revokes the key it was attaching to and
+  // throws, so no key is handed out.
+  await attachFullAccessGrant({
+    apiKeyId,
+    principalUserId: "system",
+    onBehalfOf: "system",
+    expiresAt: null,
+    createdBy: "system",
   });
 
   return { plaintext, keyPrefix, apiKeyId };

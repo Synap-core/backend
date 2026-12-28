@@ -81,7 +81,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     readControlPlaneLink: async () => ({ issuer: "https://cp.test.invalid" }),
   });
 });
-vi.mock("@synap/database/api-key-revocation", () => ({
+vi.mock("@synap/database/api-key-revocation", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   revokeApiKeys: vi.fn(async () => undefined),
 }));
 const { mintIsHubKey, isHubKeyLive } = vi.hoisted(() => ({
@@ -173,14 +174,6 @@ describe("POST /register-intelligence hands the minted Hub key to the IS", () =>
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.hubProtocolApiKey).toBeUndefined();
     expect(body.success).toBeUndefined();
-    expect(handHubKeyToIntelligence).not.toHaveBeenCalled();
-  });
-
-  it("a failed grant hands out nothing either", async () => {
-    const { attachFullAccessGrant } = await import("@synap/api");
-    vi.mocked(attachFullAccessGrant).mockRejectedValueOnce(new Error("grant"));
-    const res = await register(CLAIMS);
-    expect(res.status).toBe(503);
     expect(handHubKeyToIntelligence).not.toHaveBeenCalled();
   });
 

@@ -13,10 +13,15 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { databaseMock } = await import("@synap/database/testing");
   return databaseMock(importOriginal, {});
 });
-const { revokeApiKeys } = vi.hoisted(() => ({
+const { revokeApiKeys, attachFullAccessGrant } = vi.hoisted(() => ({
   revokeApiKeys: vi.fn(async (_tx: unknown, _p: unknown) => []),
+  attachFullAccessGrant: vi.fn(async (_a: unknown) => undefined),
 }));
-vi.mock("@synap/database/api-key-revocation", () => ({ revokeApiKeys }));
+vi.mock("@synap/database/api-key-revocation", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  revokeApiKeys,
+}));
+vi.mock("@synap/api", () => ({ attachFullAccessGrant }));
 
 const { mintIsHubKey, isHubKeyLive } =
   await import("./provision-hub-key-mint.js");
@@ -57,6 +62,20 @@ describe("mintIsHubKey", () => {
     expect(ops).toEqual(["lock", "revoke", "delete", "insert"]);
     expect(out.apiKeyId).toBe("key-1");
     expect(out.plaintext).toMatch(/^synap_hub_[a-z]+_[0-9a-f]{64}$/);
+  });
+
+  it("attaches the full-access grant to the committed key", async () => {
+    const { db } = fakeDb();
+    await mintIsHubKey(db, "svc-1");
+    expect(attachFullAccessGrant).toHaveBeenCalledWith(
+      expect.objectContaining({ apiKeyId: "key-1", principalUserId: "system" })
+    );
+  });
+
+  it("a failed grant rejects: no key is returned", async () => {
+    const { db } = fakeDb();
+    attachFullAccessGrant.mockRejectedValueOnce(new Error("grant"));
+    await expect(mintIsHubKey(db, "svc-1")).rejects.toThrow("grant");
   });
 
   it("a failed insert rejects: no key is returned", async () => {

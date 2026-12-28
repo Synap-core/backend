@@ -34,7 +34,6 @@ import { createHash } from "crypto";
 import { createLogger } from "@synap-core/core";
 import { getSession } from "@synap/auth";
 import {
-  attachFullAccessGrant,
   encryptServiceKey,
   describeServingIntelligence,
   envIntelligenceEndpoint,
@@ -359,15 +358,6 @@ provisionRouter.post("/register-intelligence", async (c) => {
     let minted: Awaited<ReturnType<typeof mintIsHubKey>>;
     try {
       minted = await mintIsHubKey(db, SERVICE_ID);
-      // The IS's own service key: full reach, explicit (deny by default).
-      // On failure this revokes the key it was attaching to (see key-grant).
-      await attachFullAccessGrant({
-        apiKeyId: minted.apiKeyId,
-        principalUserId: "system",
-        onBehalfOf: "system",
-        expiresAt: null,
-        createdBy: "system",
-      });
     } catch (keyErr) {
       logger.error(
         { err: keyErr },
