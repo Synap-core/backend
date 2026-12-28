@@ -32,9 +32,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const schema = await import("@synap/database/schema");
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
-  const client = new PGlite();
-  h.client = client as unknown as typeof h.client;
-  const db = drizzle(client, { schema });
+  // ONE database however often this factory runs: the fixtures and the code
+  // under test must read the same rows.
+  h.client ??= new PGlite() as unknown as NonNullable<typeof h.client>;
+  const db = drizzle(h.client as unknown as InstanceType<typeof PGlite>, {
+    schema,
+  });
   return databaseMock(
     importOriginal as () => Promise<Record<string, unknown>>,
     {
