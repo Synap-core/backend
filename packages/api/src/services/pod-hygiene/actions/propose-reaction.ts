@@ -38,7 +38,10 @@ import {
   readRelationReactions,
 } from "@synap-core/types/relations";
 import { TRPCError } from "@trpc/server";
-import { assertProfileSchemaWrite } from "../../../utils/profile-schema-write-access.js";
+import {
+  assertProfileSchemaWrite,
+  assertRelationReactionsWrite,
+} from "../../../utils/profile-schema-write-access.js";
 import { linkProfileRelation } from "../../profiles/link-profile-relation.js";
 import { registerCleanupAction } from "./registry.js";
 
@@ -189,6 +192,13 @@ registerCleanupAction({
         level: "editor",
         actingWorkspaceId: source.workspaceId,
       });
+      await assertRelationReactionsWrite(
+        db,
+        ownerUserId,
+        { source, target },
+        [reaction],
+        source.workspaceId
+      );
     } catch (err) {
       if (err instanceof TRPCError) {
         return { ok: false, reason: "Not this person's kind to change" };
