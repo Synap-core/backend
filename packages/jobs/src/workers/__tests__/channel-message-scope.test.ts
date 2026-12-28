@@ -110,6 +110,13 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// The owner's read rule is proven on PGlite (api
+// `automation-messages-owner-scope.pglite.test.ts`); here it admits every row.
+vi.mock("@synap/database/channel-visibility", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  channelVisibilityWhere: () => ({ _tag: "and", parts: [] }),
+}));
+
 const { executeOutputStep } = await import("../automation-executor.js");
 
 const OWNER = "user-owner";
