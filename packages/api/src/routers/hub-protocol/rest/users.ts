@@ -14,7 +14,7 @@ import {
 } from "../../../services/preferences/home-seen.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
-import { hasScope, type HubHono } from "./_shared.js";
+import { hasScope, readJsonBody, type HubHono } from "./_shared.js";
 
 const SeenSchema = z.object({
   /** ISO time the person last looked; null = never stamped. */
@@ -187,9 +187,9 @@ export function registerUsersRoutes(app: HubHono): void {
     }
     const userId = c.get("userId") as string | undefined;
     if (!userId) return c.json({ error: "Unauthorized" }, 401);
-    const parsed = SetSeenBodySchema.safeParse(
-      await c.req.json().catch(() => ({}))
-    );
+    const jsonRead = await readJsonBody(c);
+    if (!jsonRead.ok) return jsonRead.res;
+    const parsed = SetSeenBodySchema.safeParse(jsonRead.body);
     if (!parsed.success) {
       return c.json(
         { error: "Invalid body", details: parsed.error.issues },
