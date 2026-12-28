@@ -476,6 +476,13 @@ beforeAll(async () => {
   await h.client!.exec(
     `create unique index event_outbox_dedupe on event_outbox (dedupe_key) where dedupe_key is not null`
   );
+  // The kinds a create step saves.
+  for (const slug of ["note", "bookmark"]) {
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, is_active, scope, entity_scope) values ($1, $2, $2, 'kind', true, 'system', 'workspace')`,
+      [randomUUID(), slug]
+    );
+  }
 }, 180_000);
 
 beforeEach(async () => {
@@ -947,11 +954,7 @@ describe("a run in no space saves to the space its automation names", () => {
   });
 
   it("that space's approval rule makes it a proposal in that space", async () => {
-    await q(
-      `insert into governance_rules (id, principal_kind, agent_user_id, scope_kind, workspace_id, target_kind, target_pattern, verdict, created_by)
-       values ($1, 'agent', $2, 'workspace', $3, 'action', 'entity.create', 'propose', $4)`,
-      [randomUUID(), AGENT, WS, OWNER]
-    );
+    await proposeInSaveSpace("entity.create");
     const { preview, live } = await runIt(CREATE, { save: WS, agent: AGENT });
     expect(preview.approval).toBe("needs_approval");
     expect(live.output?.status, live.error_message ?? "").toBe("proposed");
@@ -1044,11 +1047,13 @@ describe("a run in no space saves to the space its automation names", () => {
     expect(await saved()).toEqual([{ workspace_id: WS }]);
   });
 
-  const proposeInSaveSpace = (agent: string, action: string) =>
+  // The space's rule for everyone: an automation's write reads no rule set for
+  // one agent (`preferAgentMetadataAutoApproveFor: false`).
+  const proposeInSaveSpace = (action: string) =>
     q(
-      `insert into governance_rules (id, principal_kind, agent_user_id, scope_kind, workspace_id, target_kind, target_pattern, verdict, created_by)
-       values ($1, 'agent', $2, 'workspace', $3, 'action', $4, 'propose', $5)`,
-      [randomUUID(), agent, WS, action, OWNER]
+      `insert into governance_rules (id, principal_kind, scope_kind, workspace_id, target_kind, target_pattern, verdict, created_by)
+       values ($1, 'any', 'workspace', $2, 'action', $3, 'propose', $4)`,
+      [randomUUID(), WS, action, OWNER]
     );
 
   it("two runs with the same key save one record", async () => {
@@ -1076,7 +1081,7 @@ describe("a run in no space saves to the space its automation names", () => {
   });
 
   it("a request about a private record is filed in no space, for its owner", async () => {
-    await proposeInSaveSpace(AGENT, "entity.update");
+    await proposeInSaveSpace("entity.update");
     const { preview, live } = await runIt(retitle(MINE), {
       save: WS,
       agent: AGENT,
@@ -1101,7 +1106,7 @@ describe("a run in no space saves to the space its automation names", () => {
       `insert into users (id, email, user_type, created_by_user_id) values ($1, 't@x.test', 'agent', $2)`,
       [THEIR_AI, STRANGER]
     );
-    await proposeInSaveSpace(THEIR_AI, "entity.update");
+    await proposeInSaveSpace("entity.update");
     const write = {
       ownerId: OWNER,
       actorAgentUserId: THEIR_AI,
