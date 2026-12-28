@@ -5,16 +5,17 @@
  *
  * Rows, each ruling out a wrong outcome:
  *  - the control says WHY it is there (the AI's checks ran out) and that the
- *    grade is final (rules out an unexplained Pass / Fail pair);
+ *    grade can be changed (rules out an unexplained Pass / Fail pair);
  *  - Fail is not sent by one press: it asks, in one sentence, with Confirm
- *    and Cancel; Cancel sends nothing (rules out a one-click final Fail);
+ *    and Cancel; Cancel sends nothing (rules out a one-click Fail);
  *  - Pass is one press (the confirm is only for Fail);
  *  - after a grade the control does not vanish silently and does not stay:
- *    a receipt (toast and one line) says what was graded and that it is final
- *    (rules out silence, and out a "Change grade" door the pod would refuse:
- *    `recordSessionEvaluation` refuses a second human grade).
+ *    a receipt (toast and one line) says what was graded, and one folded
+ *    "Change grade" door opens the control again (rules out silence, and a
+ *    wrong Fail nobody can correct). Changing sends a second grade through the
+ *    same door; the pod's side is `session-evaluations.pglite.test.ts`.
  *
- * Stood in: the tRPC client (the pod's refusal is `record.ts`), the toast.
+ * Stood in: the tRPC client (the pod's rule is `record.ts`), the toast.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -110,21 +111,21 @@ const press = (label: string) =>
 describe("the owner's own grade of a spent check", () => {
   it("says why it is there, and what the grade does", () => {
     expect(host.textContent).toContain("automatic checks ran out");
-    expect(host.textContent).toContain("Your grade is final");
+    expect(host.textContent).toContain("you can change it later");
     expect(labels()).toEqual(["Pass", "Fail", "Add a note"]);
   });
 
   it("Fail asks first; Cancel sends nothing and goes back", async () => {
     await press("Fail");
     expect(h.sent).toEqual([]);
-    expect(host.textContent).toContain("Fail is final");
+    expect(host.textContent).toContain("this check is not met");
     expect(labels()).toEqual(["Confirm Fail", "Cancel"]);
     await press("Cancel");
     expect(h.sent).toEqual([]);
     expect(labels()).toEqual(["Pass", "Fail", "Add a note"]);
   });
 
-  it("Confirm Fail grades once, then a receipt says it is final and no control stays", async () => {
+  it("Confirm Fail grades once, then a receipt says so and one Change grade door stays", async () => {
     await press("Fail");
     await press("Confirm Fail");
     expect(h.sent).toEqual([
@@ -132,15 +133,31 @@ describe("the owner's own grade of a spent check", () => {
     ]);
     expect(h.receipts).toEqual([
       expect.objectContaining({
-        title: "Graded Fail. The grade is final.",
+        title: "Graded Fail. You can change it.",
         tone: "success",
       }),
     ]);
     expect(host.querySelector("[data-graded=fail]")?.textContent).toBe(
-      "Graded Fail. The grade is final."
+      "Graded Fail. You can change it."
     );
-    // The pod refuses a second human grade: no door that would only fail.
-    expect(labels()).toEqual([]);
+    expect(labels()).toEqual(["Change grade"]);
+  });
+
+  it("Change grade opens the control again: a wrong Fail is corrected to Pass, and Fail still asks", async () => {
+    await press("Fail");
+    await press("Confirm Fail");
+    await press("Change grade");
+    expect(labels()).toEqual(["Pass", "Fail", "Add a note"]);
+    await press("Fail");
+    expect(h.sent).toHaveLength(1);
+    await press("Cancel");
+    await press("Pass");
+    expect(h.sent.slice(1)).toEqual([
+      { sessionId: "s1", criterionKey: "gate-is-green", verdict: "pass" },
+    ]);
+    expect(host.querySelector("[data-graded=fail]")).toBeNull();
+    expect(host.querySelector("[data-graded=pass]")).toBeTruthy();
+    expect(labels()).toEqual(["Change grade"]);
   });
 
   it("Pass is one press and is receipted too", async () => {
@@ -150,7 +167,7 @@ describe("the owner's own grade of a spent check", () => {
     ]);
     expect(host.querySelector("[data-graded=pass]")).toBeTruthy();
     expect(h.receipts.map((r) => r.title)).toEqual([
-      "Graded Pass. The grade is final.",
+      "Graded Pass. You can change it.",
     ]);
   });
 });

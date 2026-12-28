@@ -946,7 +946,7 @@ describe("A criterion's grade — once, in the rail", () => {
     expect(count(html, /data-owed-act="grade"/)).toBe(1);
     expect(seenText).toContain("Grade this check yourself:");
     noOtherApp(seenText);
-    // Fail asks first: one press sends nothing (the pod's grade is final).
+    // Fail asks first: one press sends nothing (it can hold the work).
     buttons.find((b) => b.children === "Fail")!.onPress!();
     expect(calls.some(([name]) => name === "focusSessions.grade")).toBe(false);
     const pass = buttons.find((b) => b.children === "Pass")?.onPress;
@@ -1103,9 +1103,9 @@ describe("A criterion's grade — once, in the rail", () => {
         spent
       />
     );
-    // Why the control is here, and that the grade is final (#2761).
+    // Why the control is here, and that the grade can be changed (#2761).
     expect(text(html)).toContain("automatic checks ran out");
-    expect(text(html)).toContain("Your grade is final");
+    expect(text(html)).toContain("you can change it later");
     expect(count(html, /data-grade-buttons=/)).toBe(1);
     calls.length = 0;
     buttons.find((b) => b.children === "Pass")!.onPress!();
@@ -1158,10 +1158,48 @@ describe("A criterion's grade — once, in the rail", () => {
           gradeIn={gradeIn}
           graded={new Set(["still-checked"])}
           spent={new Set(["used-up"])}
+          given={new Map()}
         />
       );
     expect(count(list(SESSION_ID), /data-grade-buttons=/)).toBe(1);
     expect(count(list(null), /data-grade-buttons=/)).toBe(0);
+  });
+
+  it("a check the owner graded keeps a Change grade door after a reload, pass or fail, and only for the owner", () => {
+    seen.signals = [];
+    const row = (key: string, verdict: "pass" | "fail") => ({
+      key,
+      statement: `${key} holds`,
+      verdict,
+      required: true,
+    });
+    const list = (gradeIn: string | null) => {
+      buttons.length = 0;
+      render(
+        <CriteriaSection
+          rows={[
+            row("mine-pass", "pass"),
+            row("mine-fail", "fail"),
+            row("by-the-ai", "pass"),
+          ]}
+          verdict={null}
+          failed={false}
+          onRetry={() => undefined}
+          gradeIn={gradeIn}
+          graded={new Set(["by-the-ai"])}
+          spent={new Set()}
+          given={
+            new Map([
+              ["mine-pass", "pass"],
+              ["mine-fail", "fail"],
+            ])
+          }
+        />
+      );
+      return buttons.map((b) => b.children);
+    };
+    expect(list(SESSION_ID)).toEqual(["Change grade", "Change grade"]);
+    expect(list(null)).toEqual([]);
   });
 
   it("draws nothing for a criterion with no grade waiting on the person", () => {

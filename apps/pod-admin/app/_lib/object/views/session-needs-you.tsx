@@ -351,18 +351,24 @@ export function NeedsYouSection({
  * 472bad3b: no card), but their grade is what still moves it, a run held at a
  * check gate included, so the owner's own verdict (`CriterionVerdict`) is
  * offered here, on the session's page only.
+ *
+ * `given`: the grade the owner already gave. It can be wrong, so it keeps a
+ * folded "Change grade" (founder, 28 Dec 2026): the pod appends the new grade
+ * and the latest one counts (`recordSessionEvaluation`).
  */
 export function CriterionGrade({
   sessionId,
   criterionKey,
   held,
   spent = false,
+  given,
 }: {
   sessionId: string;
   criterionKey: string;
   /** Its AI judge could not run: the owner may grade it with no ask filed. */
   held?: CriterionRow["held"];
   spent?: boolean;
+  given?: "pass" | "fail";
 }) {
   const signals = useSessionSignals(sessionId);
   const [answeredAt, setAnsweredAt] = useState<number | null>(null);
@@ -373,6 +379,15 @@ export function CriterionGrade({
   const row = signalId
     ? sessionAskRows(read).find((r) => r.key === signalId)
     : undefined;
+  if ((!row || row.detail?.kind !== "ask") && (gradedAs ?? given))
+    return (
+      <ChangeGradeDoor
+        sessionId={sessionId}
+        criterionKey={criterionKey}
+        said={gradedAs}
+        onGraded={setGradedAs}
+      />
+    );
   // Only once the read says no ask of it waits: one set of buttons, never two.
   if (!row && held && signals.data)
     return (
@@ -380,13 +395,12 @@ export function CriterionGrade({
         sessionId={sessionId}
         criterionKey={criterionKey}
         stopped={held === "stopped"}
+        onGraded={setGradedAs}
       />
     );
   if (!row || row.detail?.kind !== "ask") {
     if (!spent) return null;
-    return gradedAs !== null ? (
-      <GradedLine verdict={gradedAs} />
-    ) : (
+    return (
       <CriterionVerdict
         sessionId={sessionId}
         criterionKey={criterionKey}
@@ -409,7 +423,7 @@ export function CriterionGrade({
   );
 }
 
-/** What the owner's grade did, said once it is given (the grade is final). */
+/** What the owner's grade did, said once it is given. */
 function GradedLine({ verdict }: { verdict: "pass" | "fail" }) {
   const t = objectViewsT();
   return (
@@ -425,20 +439,65 @@ function GradedLine({ verdict }: { verdict: "pass" | "fail" }) {
   );
 }
 
+/**
+ * A grade the owner gave, and the way to correct it: folded at rest, it opens
+ * the same grade control. `said` is the grade just given here (its receipt);
+ * after a reload the row's own verdict says it, so only the door is drawn.
+ */
+function ChangeGradeDoor({
+  sessionId,
+  criterionKey,
+  said,
+  onGraded,
+}: {
+  sessionId: string;
+  criterionKey: string;
+  said: "pass" | "fail" | null;
+  onGraded: (verdict: "pass" | "fail") => void;
+}) {
+  const t = objectViewsT();
+  const [open, setOpen] = useState(false);
+  if (open)
+    return (
+      <CriterionVerdict
+        sessionId={sessionId}
+        criterionKey={criterionKey}
+        onSettled={(verdict) => {
+          setOpen(false);
+          if (verdict) onGraded(verdict);
+        }}
+      />
+    );
+  return (
+    <>
+      {said && <GradedLine verdict={said} />}
+      <Button
+        size="sm"
+        radius="md"
+        variant="light"
+        className="self-start max-sm:h-10"
+        onPress={() => setOpen(true)}
+      >
+        {t("act.grade.change")}
+      </Button>
+    </>
+  );
+}
+
 /** Folded at rest: several checks can wait at once, and none is owed. */
 function HeldGradeDoor({
   sessionId,
   criterionKey,
   stopped,
+  onGraded,
 }: {
   sessionId: string;
   criterionKey: string;
   stopped: boolean;
+  onGraded: (verdict: "pass" | "fail") => void;
 }) {
   const t = objectViewsT();
   const [open, setOpen] = useState(false);
-  const [gradedAs, setGradedAs] = useState<"pass" | "fail" | null>(null);
-  if (gradedAs !== null) return <GradedLine verdict={gradedAs} />;
   if (!open)
     return (
       <Button
@@ -459,7 +518,7 @@ function HeldGradeDoor({
       asked={false}
       onSettled={(verdict) => {
         setOpen(false);
-        if (verdict) setGradedAs(verdict);
+        if (verdict) onGraded(verdict);
       }}
     />
   );
@@ -833,9 +892,10 @@ function RoomReply({
 /**
  * A check handed to the reader whose ask is not the plain Pass / Fail the
  * rail grades, or one whose automatic checks are spent: the owner's verdict
- * through `focusSessions.grade`, the door that records it as final and
- * discharges its grade slot, if it has one. Never the
- * answer door: that would mark the slot done while the verdict never moved.
+ * through `focusSessions.grade`, the door that records it over every
+ * automatic check (and over the owner's own earlier grade) and discharges its
+ * grade slot, if it has one. Never the answer door: that would mark the slot
+ * done while the verdict never moved.
  */
 export function CriterionVerdict({
   sessionId,
@@ -859,8 +919,7 @@ export function CriterionVerdict({
   const utils = trpc.useUtils();
   const [note, setNote] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  // A grade is final on the pod (`recordSessionEvaluation`: a second human
-  // grade is refused), so Fail asks once before it is sent.
+  // Fail asks once before it is sent: it can hold the work.
   const [confirmFail, setConfirmFail] = useState(false);
   const grade = trpc.focusSessions.grade.useMutation({
     onSuccess: (_res, sent) => {

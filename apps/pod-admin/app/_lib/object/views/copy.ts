@@ -334,13 +334,14 @@ export const en = {
   "act.grade.fail": "Fail",
   "act.grade.note": "Add a note",
   "act.grade.spent":
-    "The AI’s automatic checks ran out on this check, so it is yours to grade. Your grade is final and moves the work on.",
+    "The AI’s automatic checks ran out on this check, so it is yours to grade. Your grade moves the work on, and you can change it later.",
   "act.grade.failSure":
-    "Fail is final: once graded, this can’t be changed from here.",
+    "Fail says this check is not met. You can change the grade later.",
   "act.grade.failConfirm": "Confirm Fail",
   "act.grade.cancel": "Cancel",
-  "act.grade.receipt.pass": "Graded Pass. The grade is final.",
-  "act.grade.receipt.fail": "Graded Fail. The grade is final.",
+  "act.grade.receipt.pass": "Graded Pass. You can change it.",
+  "act.grade.receipt.fail": "Graded Fail. You can change it.",
+  "act.grade.change": "Change grade",
   "act.grade.noteLabel": "Note with your grade",
   "act.grade.notePlaceholder": "Why (optional), sent with Pass or Fail",
   "act.terminal":
@@ -685,13 +686,14 @@ export const fr: Catalog<typeof en> = {
   "act.grade.fail": "Échoué",
   "act.grade.note": "Ajouter une note",
   "act.grade.spent":
-    "Les contrôles automatiques de l’IA sont épuisés sur ce contrôle : c’est à vous de l’évaluer. Votre évaluation est définitive et fait avancer le travail.",
+    "Les contrôles automatiques de l’IA sont épuisés sur ce contrôle : c’est à vous de l’évaluer. Votre évaluation fait avancer le travail, et vous pourrez la modifier.",
   "act.grade.failSure":
-    "Échoué est définitif : une fois évalué, cela ne peut plus être changé d’ici.",
+    "Échoué indique que ce contrôle n’est pas rempli. Vous pourrez modifier l’évaluation.",
   "act.grade.failConfirm": "Confirmer Échoué",
   "act.grade.cancel": "Annuler",
-  "act.grade.receipt.pass": "Évalué Réussi. L’évaluation est définitive.",
-  "act.grade.receipt.fail": "Évalué Échoué. L’évaluation est définitive.",
+  "act.grade.receipt.pass": "Évalué Réussi. Vous pouvez modifier l’évaluation.",
+  "act.grade.receipt.fail": "Évalué Échoué. Vous pouvez modifier l’évaluation.",
+  "act.grade.change": "Modifier l’évaluation",
   "act.grade.noteLabel": "Note avec votre évaluation",
   "act.grade.notePlaceholder":
     "Pourquoi (facultatif), envoyé avec Réussi ou Échoué",
