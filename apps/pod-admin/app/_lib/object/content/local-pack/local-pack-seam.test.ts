@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import { setPodAddress } from "../../../../../lib/pod-address";
+import { drawnRenderer } from "../renderer-switch-model";
 import { objectRendererState } from "../use-object-renderer";
 import {
   forgetHostModuleDownloads,
@@ -104,6 +105,21 @@ describe("status: the pod's resolution, then the local pack over it", () => {
         })
       )
     ).toBe("local:synap-renderers:collection");
+  });
+
+  it("the local cell is what the page draws, with or without a pod's cell", () => {
+    for (const type of ["table", "calendar"]) {
+      const subject = view(type);
+      const state = objectRendererState({
+        subject,
+        status: ok(POD_STATUS),
+        localOverlay: LOCAL,
+      });
+      expect(drawnRenderer(state, subject, null)).toEqual({
+        cellKey: "local:synap-renderers:collection",
+        applied: null,
+      });
+    }
   });
 
   it("a type the local pack lacks, or one not chosen: the pod's answer", () => {

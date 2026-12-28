@@ -9,7 +9,8 @@
  * columns for one mark). One list, the same on a phone.
  *
  * A row: the personality's mark and name, what it brings ("3 skills · 1
- * rule"), and opens its page. Under it, who wears it: a filled dot for the
+ * rule"), and opens its page. On the same line (under it when it does not
+ * fit), who wears it: a filled dot for the
  * agents whose default it is, a ring for the ones that can also be it, each
  * agent a chip that opens its page (namesakes say their computer or program).
  * Agents that wear nothing are never drawn; a personality nobody wears says
@@ -250,29 +251,34 @@ export default function PersonalitiesPage() {
                   to,
                 });
               };
+              const worn = whoWears(
+                holders,
+                agents,
+                t("personality.unnamedAgent")
+              );
               return (
-                <div key={p.id}>
-                  <ResourceRow
-                    Icon={PersonalityIcon}
-                    primary={p.name}
-                    secondary={carriesOf(p) || undefined}
-                    onSelect={() => router.push(personalityHref(p.slug))}
-                    wrap
-                  />
-                  <WhoWears
-                    name={p.name}
-                    worn={whoWears(
-                      holders,
-                      agents,
-                      t("personality.unnamedAgent")
-                    )}
-                    own={holders ? own : []}
-                    holdOfOwn={(id) => (holders ? holdOf(holders, id) : "none")}
-                    words={words}
-                    pending={writes.pending}
-                    onChange={change}
-                  />
-                </div>
+                <ResourceRow
+                  key={p.id}
+                  Icon={PersonalityIcon}
+                  primary={p.name}
+                  secondary={carriesOf(p) || undefined}
+                  onSelect={() => router.push(personalityHref(p.slug))}
+                  wrap
+                  actionsFlow
+                  actions={
+                    holders && worn ? (
+                      <WhoWears
+                        name={p.name}
+                        worn={worn}
+                        own={own}
+                        holdOfOwn={(id) => holdOf(holders, id)}
+                        words={words}
+                        pending={writes.pending}
+                        onChange={change}
+                      />
+                    ) : undefined
+                  }
+                />
               );
             })}
           </div>
@@ -283,9 +289,9 @@ export default function PersonalitiesPage() {
 }
 
 /**
- * Who wears one personality, under its row: the default's agents, then the
+ * Who wears one personality, at its row's end: the default's agents, then the
  * "can also be" ones, each group led by its mark; "No agent yet" when nobody
- * does; "Add" for the reader's own agents. Unread (`worn` null): nothing.
+ * does; "Add" for the reader's own agents. Not drawn while unread.
  */
 function WhoWears({
   name,
@@ -297,7 +303,7 @@ function WhoWears({
   onChange,
 }: {
   name: string;
-  worn: { defaults: Wearer[]; also: Wearer[] } | null;
+  worn: { defaults: Wearer[]; also: Wearer[] };
   own: ReadonlyArray<KnownAgent & { label: string }>;
   holdOfOwn: (agentUserId: string) => Hold;
   words: Record<Wears, string>;
@@ -306,12 +312,11 @@ function WhoWears({
 }) {
   const t = useT(KNOWHOW_CATALOGS);
   const tv = objectViewsT();
-  if (!worn) return null;
   const groups = { default: worn.defaults, also: worn.also };
   const nobody = worn.defaults.length === 0 && worn.also.length === 0;
   const addLabel = t("personality.addAgent", { name });
   return (
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pb-3 pl-10 pr-3">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
       {WEARS.map((hold) =>
         groups[hold].length > 0 ? (
           <span

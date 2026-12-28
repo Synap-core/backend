@@ -50,6 +50,7 @@ import {
 } from "@synap-core/types/work-release";
 import {
   AI_MARKET_VERBS,
+  AI_WEB_VERBS,
   holderOfGrant,
   parsePlace,
   parsePermission,
@@ -146,6 +147,9 @@ export const NARROWED = (
  *    preset holds both (`AI_GATE_VERBS`), and the route checks it through the
  *    write gate's grant rung (`grantWriteDenial`), which files the key's
  *    access request when it is missing.
+ *  - `web.search` (founder, 28 Dec 2026: every AI's default): it runs the
+ *    person's own search provider through that verb's gate and writes nothing.
+ *    The permission IS the verb id, checked like the marketplace's.
  *  - `pod_health.read_section` (founder decision, 22 Dec 2026: "agents with
  *    health.read"): no intent fits a pod-internal health read
  *    (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire), so a
@@ -161,7 +165,9 @@ export const NARROWED = (
  */
 export const FENCED_RAW_VERB_PERMISSIONS: Readonly<Record<string, string>> =
   Object.freeze({
-    ...Object.fromEntries(AI_MARKET_VERBS.map((verb) => [verb, verb])),
+    ...Object.fromEntries(
+      [...AI_MARKET_VERBS, ...AI_WEB_VERBS].map((verb) => [verb, verb])
+    ),
     "pod_health.read_section": HEALTH_READ_PERMISSION,
     "perf.report": PERF_READ_PERMISSION,
   });

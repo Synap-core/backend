@@ -1634,7 +1634,7 @@ export function ProposalReviewBody({
       ) : docChanges ? (
         inFrame(
           withHunks((hunks) => {
-            const diff = (
+            const diffOf = (otherReadings: boolean) => (
               <DocumentUpdateChanges
                 payload={payload}
                 envelope={p.data}
@@ -1651,9 +1651,12 @@ export function ProposalReviewBody({
                 // is the document's History (D1 v2).
                 pageOnly={place === "object" && !decided}
                 // Each change decided on its own, where this reader decides it.
-                hunks={decidesHere ? hunks : null}
+                // The editor's "More" only reads: its marks decide.
+                hunks={decidesHere && !otherReadings ? hunks : null}
+                otherReadings={otherReadings}
               />
             );
+            const diff = diffOf(false);
             // The document's own editor draws the edit when its page says it
             // draws the document (`InlineDocumentEditProvider`) and this
             // reader decides it here; the diff page is its fallback.
@@ -1671,6 +1674,7 @@ export function ProposalReviewBody({
                 regions={docChanges}
                 hunks={hunks}
                 replaceDecisions={hunkDecisions.replace}
+                readings={diffOf(true)}
               >
                 {diff}
               </ProposedDocumentEditRendered>

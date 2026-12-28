@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { documentChanges } from "../../_lib/object/content/document-changes-model";
 import {
+  editorDrawsChange,
   knownDecisions,
   proposedEditOf,
   stagedReport,
@@ -81,19 +82,71 @@ describe("proposedEditOf", () => {
     expect(e.after).toBe("# Guide\n\nA uno.\n\nB two.\n\nC three.");
   });
 
-  it("keeps the diff page (null) when not waiting, not only text, or moved", () => {
+  it("keeps the diff page (null) when not waiting, or not only text", () => {
     expect(edit(payload(), { status: "approved" })).toBeNull();
     expect(
       edit(payload({ ops: [{ op: "set_title", title: "X" }] }))
     ).toBeNull();
-    expect(edit(payload(), { revision: 5 })).toBeNull();
-    expect(edit(payload(), { revision: null })).toBeNull();
+  });
+
+  it("a document at another revision, the text still there: drawn whole (an approval undone, dogfood 27 Dec 2026)", () => {
+    for (const revision of [5, null]) {
+      const e = edit(payload(), { revision })!;
+      // Never decided part by part: the pod merges from the older text.
+      expect(e.hunks).toBeNull();
+      expect(e.before).toBe(LIVE);
+      expect(e.after).toBe(AFTER);
+    }
+  });
+
+  it("a document at another revision whose text drifted keeps the diff page", () => {
+    expect(
+      edit(payload(), {
+        revision: 5,
+        content: "# Guide\n\nsomething else entirely.",
+      })
+    ).toBeNull();
   });
 
   it("keeps the diff page when a region does not place (the text drifted)", () => {
     expect(
       edit(payload(), { content: "# Guide\n\nsomething else entirely." })
     ).toBeNull();
+  });
+});
+
+describe("editorDrawsChange (what the page asks before it opens a change)", () => {
+  const live = {
+    kind: "ready" as const,
+    content: LIVE,
+    type: "markdown",
+    revision: 4,
+  };
+  const change = {
+    targetType: "document",
+    request: { data: payload() },
+  };
+  it("a text edit that places in the document it read", () => {
+    expect(editorDrawsChange(change, live)).toBe(true);
+    expect(editorDrawsChange(change, { ...live, revision: 9 })).toBe(true);
+  });
+  it("never another object, an HTML page, an unread document or a drifted text", () => {
+    expect(editorDrawsChange({ ...change, targetType: "entity" }, live)).toBe(
+      false
+    );
+    expect(editorDrawsChange(change, { ...live, type: "html" })).toBe(false);
+    expect(editorDrawsChange(change, { kind: "loading" })).toBe(false);
+    expect(editorDrawsChange(change, { ...live, content: "gone" })).toBe(false);
+    expect(editorDrawsChange({ targetType: "document" }, live)).toBe(false);
+    // Nothing changes: there is no mark to draw.
+    const same = payload({
+      preview: [
+        { sectionId: null, title: null, before: "A one.", after: "A one." },
+      ],
+    });
+    expect(
+      editorDrawsChange({ ...change, request: { data: same } }, live)
+    ).toBe(false);
   });
 });
 

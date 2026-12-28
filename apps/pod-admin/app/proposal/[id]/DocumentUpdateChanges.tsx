@@ -89,6 +89,7 @@ export function DocumentUpdateChanges({
   fill = false,
   pageOnly = false,
   hunks = null,
+  otherReadings = false,
 }: {
   /** The request's own data (`p.request.data ?? p.data`): the op lives here. */
   payload: unknown;
@@ -117,6 +118,11 @@ export function DocumentUpdateChanges({
   pageOnly?: boolean;
   /** Each change decided on its own (`useDocumentHunks`), else null. */
   hunks?: DocumentHunkReview | null;
+  /**
+   * Opened from the editor's "More": the readings are what was asked for, so
+   * they open on Side by side with their switch shown.
+   */
+  otherReadings?: boolean;
 }) {
   const t = proposalPageT();
   const candidate = htmlReplaceCandidate(payload);
@@ -193,6 +199,7 @@ export function DocumentUpdateChanges({
       applied={isApplied(status)}
       actionable={actionable}
       hunks={actionable ? hunks : null}
+      readings={otherReadings ? "side" : pageOnly ? "more" : "switch"}
     />
   );
 }
@@ -373,6 +380,7 @@ export function InlineDocument({
   applied,
   actionable,
   hunks = null,
+  readings = "switch",
 }: {
   live: string;
   regions: readonly DocumentChange[];
@@ -380,8 +388,17 @@ export function InlineDocument({
   actionable: boolean;
   /** Each change decided on its own: its decision drawn after it. */
   hunks?: DocumentHunkReview | null;
+  /**
+   * How the readings are offered: their switch shown (`switch`), shown and
+   * opened on Side by side (`side`), or behind "More" (`more`).
+   */
+  readings?: "switch" | "side" | "more";
 }) {
   const t = proposalPageT();
+  const reads = {
+    readingsBehindMore: readings === "more",
+    ...(readings === "side" ? { defaultReading: "side" as const } : {}),
+  };
   const placed = useMemo(
     () => placeRegions({ live, regions, anchor: applied ? "after" : "before" }),
     [live, regions, applied]
@@ -417,7 +434,7 @@ export function InlineDocument({
           {t("frame.drift")}
         </p>
       )}
-      <TextDiff change={placed.whole} aside={aside} />
+      <TextDiff change={placed.whole} aside={aside} {...reads} />
       {!applied &&
         placed.drifted.map((region) => (
           <div
@@ -431,12 +448,17 @@ export function InlineDocument({
                 {t("doc.driftedRegion")}
               </p>
             )}
-            <TextDiff change={region} title={region.title} />
+            <TextDiff change={region} title={region.title} {...reads} />
           </div>
         ))}
       {!applied &&
         placed.apart.map((region) => (
-          <TextDiff key={region.key} change={region} title={region.title} />
+          <TextDiff
+            key={region.key}
+            change={region}
+            title={region.title}
+            {...reads}
+          />
         ))}
     </div>
   );

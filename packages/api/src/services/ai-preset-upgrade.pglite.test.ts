@@ -260,16 +260,19 @@ describe("the fixture (non-vacuity)", () => {
       normalizeGrantPermissions([...AI_PRESET_WIDENINGS.at(-1)!]).length
     );
     expect(OLD).not.toContain("entity.*.delete");
-    // The 19 Dec preset (the version just before the current one): it holds
-    // the marketplace and the connect, share and member acts, not the
-    // personality asks the 22 Dec widening added (decision 689e87e9).
-    const DEC19 = VERSIONS[VERSIONS.length - 2]!;
-    expect(DEC19).not.toContain("share.create");
-    expect(DEC19).not.toContain("market.install");
-    expect(LAST).toContain("share.create");
-    expect(LAST).toContain("market.install");
-    expect(LAST).not.toContain("personality.create");
-    expect(LAST).not.toContain("personality.update");
+    // By place, oldest first: before the inside class, before 19 Dec, before
+    // 22 Dec (it holds the marketplace and the connect, share and member acts,
+    // not the personality asks), before 28 Dec (no web search).
+    const [, BEFORE_DEC19, BEFORE_DEC22] = VERSIONS;
+    expect(BEFORE_DEC19).not.toContain("share.create");
+    expect(BEFORE_DEC19).not.toContain("market.install");
+    expect(BEFORE_DEC22).toContain("share.create");
+    expect(BEFORE_DEC22).toContain("market.install");
+    expect(BEFORE_DEC22).not.toContain("personality.create");
+    expect(BEFORE_DEC22).not.toContain("personality.update");
+    expect(LAST).toContain("personality.create");
+    expect(LAST).not.toContain("web.search");
+    expect(NEW).toContain("web.search");
     expect(NEW).toContain("share.create");
     expect(NEW).toContain("workspace_member.add");
     expect(NEW).toContain("personality.create");
@@ -286,8 +289,8 @@ describe("what still carries the untouched previous preset moves to the new one"
     expect(asSet(await capabilitiesOf(AGENT_DEFAULT))).toEqual(asSet(NEW));
     expect(asSet(await capabilitiesOf(COMPUTER))).toEqual(asSet(NEW));
     expect(asSet(await capabilitiesOf(AGENT_LAST))).toEqual(asSet(NEW));
-    // A stored 19 Dec copy gains the personality asks (22 Dec widening).
-    expect(await capabilitiesOf(AGENT_LAST)).toContain("personality.create");
+    // A stored copy of the version before gains the web search (28 Dec widening).
+    expect(await capabilitiesOf(AGENT_LAST)).toContain("web.search");
     const { rows } = await q<{ agent_metadata: { keep: string } }>(
       `select agent_metadata from users where id = $1`,
       [AGENT_DEFAULT]
@@ -337,9 +340,7 @@ describe("a person's or an app's key never moves (the new acts would run, not as
       for (const act of later)
         expect(rows[0]!.permissions, `${key} ${act}`).not.toContain(act);
     }
-    expect(NEW.filter((p) => !LAST.includes(p))).toEqual(
-      expect.arrayContaining(["personality.create", "personality.update"])
-    );
+    expect(NEW.filter((p) => !LAST.includes(p))).toEqual(["web.search"]);
   });
 
   it("an app's key on an earlier preset keeps exactly what it had", async () => {
