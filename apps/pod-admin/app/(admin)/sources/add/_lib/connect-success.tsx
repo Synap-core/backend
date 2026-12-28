@@ -227,7 +227,7 @@ function isNotFound(error: unknown): boolean {
  * ON; the step's primary button becomes "Turn on N" while any is on and
  * unanswered. The hook is the step's, because the primary button is.
  */
-type OffersTarget = { provider: string } | { toolId: string };
+type OffersTarget = { provider: string } | { capabilityId: string };
 
 function useSetupOffers(target: OffersTarget, enabled: boolean) {
   const read = trpc.connectors.setupOffers.useQuery(
@@ -645,8 +645,8 @@ function AccountLine({ service }: { service: string }) {
 export interface KeyProof {
   /** The package's name: the account line (never the key). */
   name: string;
-  /** The package's tool id: what its setup offers are read by. */
-  toolId: string;
+  /** The package's capability id: what its setup offers are read by. */
+  capabilityId: string;
   /** What saving did to the tools that use the service, when it did. */
   keyUse: KeyUseLine | null;
 }
@@ -720,7 +720,7 @@ function SuccessFrame({
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
   const offers = useSetupOffers(
-    proof ? { toolId: proof.toolId } : { provider: service },
+    proof ? { capabilityId: proof.capabilityId } : { provider: service },
     view.state === "success"
   );
   const codeHost = !proof && isCodeHostProvider(service);

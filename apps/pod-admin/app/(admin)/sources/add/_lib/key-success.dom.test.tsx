@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   keyUse: null as unknown,
   offered: [] as Record<string, unknown>[],
   pushed: [] as string[],
+  offersInputs: [] as unknown[],
 }));
 
 vi.mock("../../../../../lib/trpc", () => {
@@ -35,7 +36,7 @@ vi.mock("../../../../../lib/trpc", () => {
             name: "Acme Cal",
             state: "installed",
             connect: "vault",
-            capabilityId: "tool-1",
+            capabilityId: "cap-1",
           },
         ],
         unavailable: [],
@@ -64,7 +65,12 @@ vi.mock("../../../../../lib/trpc", () => {
         if (typeof key !== "string" || key === "then") return undefined;
         if (key === "useUtils") return () => node("utils");
         if (key === "invalidate") return async () => {};
-        if (key === "useQuery") return () => (reads[path] ?? (() => answer([])))();
+        if (key === "useQuery")
+          return (input?: unknown, opts?: { enabled?: boolean }) => {
+            if (path === "connectors.setupOffers" && opts?.enabled !== false)
+              h.offersInputs.push(input);
+            return (reads[path] ?? (() => answer([])))();
+          };
         if (key === "useMutation")
           return (opts?: {
             onSuccess?: (d: unknown) => void;
@@ -174,6 +180,7 @@ afterEach(() => {
   h.keyUse = null;
   h.offered = [];
   h.pushed = [];
+  h.offersInputs = [];
 });
 
 describe("a key saved", () => {
@@ -190,6 +197,9 @@ describe("a key saved", () => {
     expect(host.textContent).toContain("Book a slot");
     expect(host.textContent).toContain("List bookings");
     expect(host.textContent).toContain("Nothing to wait for");
+    // Offers are read by the capability the key was saved against, never by a
+    // tool id or a provider name.
+    expect(h.offersInputs.at(-1)).toEqual({ capabilityId: "cap-1" });
     // The way on is the source's own page.
     const done = [...host.querySelectorAll("button")].find((b) =>
       /Done/.test(b.textContent ?? "")

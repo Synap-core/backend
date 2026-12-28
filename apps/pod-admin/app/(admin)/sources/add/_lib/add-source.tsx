@@ -1020,7 +1020,7 @@ export function VaultStep({
         head={(title) => <StepHead step="done" title={title} />}
         proof={{
           name: saved.name,
-          toolId: saved.toolId,
+          capabilityId: saved.capabilityId,
           keyUse: saved.line,
         }}
       />
@@ -1076,7 +1076,7 @@ export function VaultStep({
 interface SavedKey {
   href: string;
   name: string;
-  toolId: string;
+  capabilityId: string;
   line: KeyUseLine | null;
 }
 
@@ -1116,7 +1116,7 @@ function VaultKeyForm({
       onSaved({
         href: doneHref({ kind: "source", sourceId: made.id }),
         name: offer.name,
-        toolId: offer.capabilityId,
+        capabilityId: offer.capabilityId,
         line: keyUseLine(made.keyUse),
       });
     },

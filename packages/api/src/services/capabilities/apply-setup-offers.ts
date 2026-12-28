@@ -33,6 +33,7 @@ export const ApplySetupOffersInputSchema = z
   .object({
     toolId: z.string().uuid().optional(),
     provider: z.string().min(1).max(100).optional(),
+    capabilityId: z.string().uuid().optional(),
     /** The space the person is in: where an installed automation is added. */
     workspaceId: z.string().uuid().optional(),
     offers: z
@@ -57,9 +58,10 @@ export const ApplySetupOffersInputSchema = z
       .min(1)
       .max(50),
   })
-  .refine((v) => !!v.toolId !== !!v.provider, {
-    message: "Give exactly one of toolId or provider",
-  });
+  .refine(
+    (v) => [v.toolId, v.provider, v.capabilityId].filter(Boolean).length === 1,
+    { message: "Give exactly one of toolId, provider or capabilityId" }
+  );
 export type ApplySetupOffersInput = z.infer<typeof ApplySetupOffersInputSchema>;
 
 export type WritesMode = "ask_first" | "auto";
@@ -124,7 +126,9 @@ export async function applySetupOffers(
 ): Promise<{ results: AppliedOffer[] } | "not_found"> {
   const toolRef: SetupOffersInput = input.toolId
     ? { toolId: input.toolId }
-    : { provider: input.provider! };
+    : input.capabilityId
+      ? { capabilityId: input.capabilityId }
+      : { provider: input.provider! };
   const listed = await listSetupOffers(ctx, toolRef);
   if (listed === "not_found") return "not_found";
   const now: SetupOffer[] = [

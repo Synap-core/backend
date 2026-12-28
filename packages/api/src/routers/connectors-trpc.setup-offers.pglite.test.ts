@@ -75,7 +75,11 @@ const MEMBER = randomUUID();
 const TOOL = randomUUID();
 const CAP = randomUUID();
 
-const offers = (input: { toolId?: string; provider?: string }) =>
+const offers = (input: {
+  toolId?: string;
+  provider?: string;
+  capabilityId?: string;
+}) =>
   connectorsRouter
     .createCaller({ authenticated: true, userId: MEMBER } as unknown as Context)
     .setupOffers(input);
@@ -251,6 +255,33 @@ describe("connectors.setupOffers, in the pod", () => {
     await automation("By provider", "draft", "gh_get");
     const out = await offers({ provider: "github" });
     expect(out.inPod.ok && out.inPod.offers).toHaveLength(1);
+  });
+
+  it("finds the tool by its capability id (what a key package is saved against)", async () => {
+    await automation("By capability", "draft", "gh_merge");
+    const out = await offers({ capabilityId: CAP });
+    expect(out.inPod.ok && out.inPod.offers).toEqual([
+      expect.objectContaining({
+        name: "By capability",
+        why: { type: "verb", value: "gh_merge" },
+      }),
+    ]);
+  });
+
+  it("is NOT_FOUND for a capability that is unknown or has no tool", async () => {
+    await expect(offers({ capabilityId: randomUUID() })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "Tool not found",
+    });
+  });
+
+  it("refuses two of toolId, provider and capabilityId", async () => {
+    await expect(
+      offers({ toolId: TOOL, capabilityId: CAP })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      offers({ provider: "github", capabilityId: CAP })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("is NOT_FOUND for a tool the caller cannot see", async () => {
