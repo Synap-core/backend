@@ -751,7 +751,7 @@ const stringArg = (v: unknown): string | undefined =>
  */
 function startedSession(
   result: CallToolResult
-): { workspaceId: string | null } | null {
+): { sessionId: string | undefined; workspaceId: string | null } | null {
   const first = result.content?.[0];
   if (result.isError || first?.type !== "text") return null;
   let parsed: unknown;
@@ -762,12 +762,15 @@ function startedSession(
   }
   const reply = parsed as {
     status?: unknown;
-    session?: { workspaceId?: unknown } | null;
+    session?: { id?: unknown; workspaceId?: unknown } | null;
   } | null;
   if (reply?.status !== "created" && reply?.status !== "deduped") return null;
   if (!reply.session || typeof reply.session !== "object") return null;
-  const ws = reply.session.workspaceId;
-  return { workspaceId: typeof ws === "string" ? ws : null };
+  const { id, workspaceId: ws } = reply.session;
+  return {
+    sessionId: typeof id === "string" ? id : undefined,
+    workspaceId: typeof ws === "string" ? ws : null,
+  };
 }
 
 /**
@@ -9150,6 +9153,7 @@ export const tools = {
           personUserId: userId,
           workspaceId: started.workspaceId,
           knownVersion: stringArg(args.standingVersion),
+          sessionId: started.sessionId,
         });
       }
       if (name === "synap_load_skill") {
@@ -9191,12 +9195,12 @@ export const tools = {
             content: [{ type: "text", text: unlock.text }],
           };
         }
-        const { resolveSkillContent } =
+        const { resolveSkillContentWithVersion } =
           await import("../../../services/capability-briefs/load-skill.js");
         // The skill LENS (founder decision S2): an explicit workspaceId, else
         // the agent's DECLARED focus workspace, else none. Never guessed — no
         // membership[0] fallback. Membership is enforced by the skill
-        // visibility predicate inside `resolveSkillContent`, not here.
+        // visibility predicate inside `resolveSkillContentWithVersion`, not here.
         const explicitWs =
           typeof args.workspaceId === "string" && args.workspaceId.trim()
             ? args.workspaceId.trim()
@@ -9208,7 +9212,7 @@ export const tools = {
           workspaceId =
             (await getAgentFocusWorkspaceId(agentUserId)) ?? undefined;
         }
-        const content = await resolveSkillContent(
+        const { content, served } = await resolveSkillContentWithVersion(
           ref,
           sessionUserId ?? userId,
           workspaceId ? { workspaceId } : undefined
@@ -9229,6 +9233,21 @@ export const tools = {
           false,
           toolAccess
         );
+        if (served) {
+          // Never awaited, so it can neither fail nor slow the load.
+          void import("../../../services/knowhow/delivery-record.js")
+            .then(({ recordSkillLoad }) =>
+              recordSkillLoad({
+                personUserId: userId,
+                agentUserId,
+                skillId: served.skillId,
+                revision: served.revision,
+              })
+            )
+            .catch((err: unknown) =>
+              console.warn("[synap_load_skill] load not recorded", err)
+            );
+        }
         return {
           content: [
             {

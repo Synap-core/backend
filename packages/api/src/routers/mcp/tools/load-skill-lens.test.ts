@@ -17,9 +17,13 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../services/capability-briefs/load-skill.js", () => ({
-  resolveSkillContent: async (ref: string, userId: string, opts?: unknown) => {
+  resolveSkillContentWithVersion: async (
+    ref: string,
+    userId: string,
+    opts?: unknown
+  ) => {
     h.calls.push({ ref, userId, opts });
-    return "body";
+    return { content: "body", served: null };
   },
 }));
 vi.mock(
