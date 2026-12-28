@@ -205,7 +205,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 // The mint and its fact have their own test (owe-links-members-keys).
-vi.mock("../../../../services/person-key-mint.js", async (importOriginal) => ({
+vi.mock("../../../../services/owing-key-create.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   owingKeyStore: () => ({
     store: new FakeApiKeyRepository(null, null),

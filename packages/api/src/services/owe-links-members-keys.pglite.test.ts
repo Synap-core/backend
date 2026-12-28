@@ -95,7 +95,7 @@ import {
   deleteRelationOwing,
 } from "./links/relation-writer.js";
 import { addProjectMemberOwing } from "./project-member-fact.js";
-import { owingKeyStore } from "./person-key-mint.js";
+import { owingKeyStore } from "./owing-key-create.js";
 import { writeSettingsOwing } from "./workspace-settings-fact.js";
 import { WorkspaceRepository } from "@synap/database";
 

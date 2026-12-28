@@ -115,7 +115,7 @@ import {
   wearDecidedRole,
 } from "./agent-identity-service.js";
 import { createAndVerifyHubInboundKey } from "./external-registration.js";
-import { owingKeyStore } from "./person-key-mint.js";
+import { owingKeyStore } from "./owing-key-create.js";
 import { ensureComputerDevice } from "./fleet/devices.js";
 import {
   AGENT_KEY_ROTATION_LEAD_DAYS,

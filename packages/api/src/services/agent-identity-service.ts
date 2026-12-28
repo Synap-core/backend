@@ -47,7 +47,7 @@ import {
   aiDefaultCapabilities,
 } from "@synap-core/types/grants";
 import { attachGrantOrRevoke } from "./key-grant.js";
-import { owingKeyStore } from "./person-key-mint.js";
+import { owingKeyStore } from "./owing-key-create.js";
 import { narrowKeyGrants } from "./agent-connect.js";
 import {
   AGENT_KEY_TTL_DAYS,

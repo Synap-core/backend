@@ -78,7 +78,7 @@ import {
 import { createPendingProposal } from "../utils/permission-check.js";
 import { openLink } from "../utils/deep-links.js";
 import { auditLog } from "../utils/audit-log.js";
-import { owingKeyStore } from "./person-key-mint.js";
+import { owingKeyStore } from "./owing-key-create.js";
 import { getUserWorkspaceIds } from "../utils/workspace-membership.js";
 import {
   attachGrantsOrRevoke,

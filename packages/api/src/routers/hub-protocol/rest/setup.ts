@@ -97,7 +97,7 @@ import {
   integrationHubIdFromIssuerUrl,
   SETUP_AGENT_HUB_SCOPES,
 } from "../../../services/hub-integration-registration.js";
-import { owingKeyStore } from "../../../services/person-key-mint.js";
+import { owingKeyStore } from "../../../services/owing-key-create.js";
 import {
   createAndVerifyServiceKey,
   toRegistrationTrace,
