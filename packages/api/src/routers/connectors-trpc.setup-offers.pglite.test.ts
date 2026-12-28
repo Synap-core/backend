@@ -206,6 +206,9 @@ beforeEach(async () => {
         // Named like a read, declared `kind: read`, but no skill AUTHORS it
         // read-only: the catalog's guess, which the gate refuses.
         { id: "gh_list", kind: "read" },
+        // Declared reads the gate still asks about (a POST body, propose-only).
+        { id: "gh_search", kind: "read" },
+        { id: "gh_peek", kind: "read" },
       ]),
     ]
   );
