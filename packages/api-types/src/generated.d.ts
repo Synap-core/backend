@@ -40332,6 +40332,8 @@ export type QualityFoldedRecord = {
 	/** The one condition that folded it, in plain words. */
 	reason: string;
 	title: string;
+	/** Units engine: the unit left out, by its place in its note. */
+	unit?: number;
 };
 export type ImportQualityReport = {
 	counts: {
@@ -40380,6 +40382,8 @@ export type ImportQualityReport = {
 		foldedFiles?: number;
 		/** Fields dropped as invented: a status the note never states, "Other". */
 		inventedFieldsDropped?: number;
+		/** Units engine: records whose kind the evidence table changed from the label's. */
+		kindDisagreements?: number;
 		linkedExisting: number;
 		/**
 		 * What the run would lose or blur, counted so a high score cannot hide
@@ -40397,6 +40401,16 @@ export type ImportQualityReport = {
 		proposedUpdates?: number;
 		/** Records folded into their file note because they restated it. */
 		restatementsFolded?: number;
+		/**
+		 * Units engine (plan 4ad38d8f): the notes' units, each made into a
+		 * record, merged into one (of the run or of the pod), or skipped with its
+		 * reason (`foldedRecords`). The same numbers as `drawn*`, under the
+		 * engine's own words: units = made + merged + skipped.
+		 */
+		units?: number;
+		unitsMade?: number;
+		unitsMerged?: number;
+		unitsSkipped?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
 		/** Non-container entities that carry at least one property. */
