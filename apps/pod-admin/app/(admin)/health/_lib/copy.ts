@@ -90,6 +90,7 @@ export const en = {
   "reading.eventLoop": "Request delay",
   "reading.backup": "Last backup",
   "reading.vaultKey": "Vault key",
+  "reading.eventLog": "Event history",
   "reading.search": "Search",
   "reading.console": "Console",
 
@@ -123,6 +124,8 @@ export const en = {
   "detail.backup.stale": "Last backup {when}, older than a day",
   "detail.backup.failed": "The last backup, or a check of the data, failed",
   "detail.backup.never": "No backup yet",
+  "detail.eventLog":
+    "{rows} events, {pct}% of the size at which to decide how long events are kept. Time to decide how long to keep them",
   "detail.vaultKey": "Missing: webhook signing secrets are kept in plain text",
   "detail.search.ready": "Answering",
   "detail.search.notReady": "Not answering. The host restarts it by itself",
@@ -367,6 +370,7 @@ export const fr: Catalog<typeof en> = {
   "reading.eventLoop": "Délai des requêtes",
   "reading.backup": "Dernière sauvegarde",
   "reading.vaultKey": "Clé du coffre",
+  "reading.eventLog": "Historique des événements",
   "reading.search": "Recherche",
   "reading.console": "Console",
 
@@ -402,6 +406,8 @@ export const fr: Catalog<typeof en> = {
   "detail.backup.failed":
     "La dernière sauvegarde, ou une vérification des données, a échoué",
   "detail.backup.never": "Aucune sauvegarde pour l’instant",
+  "detail.eventLog":
+    "{rows} événements, {pct} % de la taille à laquelle décider combien de temps les garder. Il est temps de décider",
   "detail.vaultKey":
     "Absente : les secrets de signature des webhooks restent en clair",
   "detail.search.ready": "Répond",
