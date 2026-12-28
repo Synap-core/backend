@@ -37,6 +37,16 @@ vi.mock("@synap/database", (importOriginal) =>
   })
 );
 
+// The transaction and the owed fact have their own test
+// (`routers/documents.doors-owe-facts.pglite.test.ts`); here only who wrote it.
+vi.mock("../entity-body/create-document-fact.js", () => ({
+  createDocumentOwingFact: (
+    db: unknown,
+    _fact: unknown,
+    create: (tx: unknown, events: unknown) => Promise<unknown>
+  ) => create(db, {}),
+}));
+
 import { materializeApprovedDocument } from "./materialize-approved-document.js";
 
 const base = {
