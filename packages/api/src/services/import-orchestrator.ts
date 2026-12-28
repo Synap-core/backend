@@ -1786,6 +1786,7 @@ export class ImportOrchestrator {
               path?: string;
               content?: string;
             }>,
+            engine: input.engine,
           })
         : null;
     const priorProposal = filesNothing
@@ -2173,6 +2174,7 @@ export class ImportOrchestrator {
       projectId: this.ctx.projectId ?? null,
       source: input.source,
       items: input.items as ReadonlyArray<{ path?: string; content?: string }>,
+      engine: input.engine,
     });
     return findPriorImportGraphProposal({
       userId: this.ctx.userId,
@@ -3069,6 +3071,7 @@ export class ImportOrchestrator {
       projectId: this.ctx.projectId ?? null,
       source: input.source,
       items: input.items as ReadonlyArray<{ path?: string; content?: string }>,
+      engine: input.engine,
     });
     const priorProposal = filesNothing
       ? null

@@ -18,8 +18,8 @@ export const IMPORT_SOURCE_PATH_PROPERTY = "sourcePath";
 
 /**
  * The unit of its note a record was drawn from (segment-first import, plan
- * 4ad38d8f): a hash of the note's path, the unit's headings and its text, so a
- * re-import can find the record again by key.
+ * 4ad38d8f): a hash of the note's path, the unit's headings and its text,
+ * written for keyed re-import, not yet read.
  */
 export const IMPORT_UNIT_KEY_PROPERTY = "importUnitKey";
 
