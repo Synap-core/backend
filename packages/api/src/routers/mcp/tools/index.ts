@@ -671,7 +671,7 @@ const SESSION_OUTCOMES_INPUT = z
   )
   .max(40)
   .describe(
-    "What this session must YIELD, each outcome verifiable. A deliverable (`kind`: document, report, code, decision…) is checked by EVIDENCE: when done, call `completeOutput` with its key (your claim) with the evidence in place (an object produced in this session, or its `ref`); with none the claim waits for review. `kind: 'fact'` = a checked statement (e.g. 'Typecheck passes'), judged by `verify` via synap_evaluate_session. `owner: 'human'` (+ `blockedReason`, `why`, an `ask`) = only the person can yield it. On update_session outcomes UPSERT by key. Replaces `expectedOutputs` + `criteria` (deprecated, still accepted). Ask shapes: system/synap/asks. A missing permission is never a yes/no question: name it in `blockerKey` (e.g. 'health.read') or call synap_request_access, else the ask is refused."
+    "What this session must YIELD, each outcome verifiable. A deliverable (`kind`: document, report, code, decision…) is checked by EVIDENCE: when done, call `completeOutput` with its key (your claim) with the evidence in place (an object produced in this session, or its `ref`); with none the claim waits for review. `kind: 'fact'` = a checked statement (e.g. 'Typecheck passes'), judged by `verify` via synap_evaluate_session. `owner: 'human'` (+ `blockedReason`, `why`, an `ask`) = only the person can yield it. On update_session outcomes UPSERT by key. Replaces `expectedOutputs` + `criteria` (deprecated, still accepted). Ask shapes: system/synap/asks."
   );
 
 /**
@@ -4068,7 +4068,7 @@ export function toolDefinitions() {
           .enum(BLOCKED_REASONS)
           .optional()
           .describe(
-            "What kind of thing unblocks you. Default from the ask: decision (confirm/choose/form), physical (act, a file), credential (a secret or a connection). 'permission' with a yes/no ask is refused unless an access request covers it: call synap_request_access instead."
+            "What kind of thing unblocks you. Default from the ask: decision (confirm/choose/form), physical (act, a file), credential (a secret or a connection)."
           ),
         ref: z
           .xor([
