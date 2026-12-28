@@ -2267,7 +2267,8 @@ export const createProcs = {
       // A caller mirroring a connection sync names the origin (as `create`).
       const batchOrigin = await resolveFanOutOrigin({
         origin: ctx.origin,
-        proposalId: undefined,
+        // An approved sync import runs this door with its proposal.
+        proposalId: ctx.governanceProposalId,
         subjectType: "entity",
       });
       const entityIds: Record<string, string> = {};
@@ -2304,6 +2305,7 @@ export const createProcs = {
             workspaceId: factWorkspaceId,
             sessionId: ctx.sessionId ?? null,
             agentUserId: batchAgentUserId,
+            proposalId: ctx.governanceProposalId ?? null,
             data: { profileSlug: entity.profileSlug, title: entity.title },
           });
           const committed = await commitEntityWrite(
