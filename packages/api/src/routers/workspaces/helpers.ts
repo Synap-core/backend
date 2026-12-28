@@ -14,6 +14,12 @@ import {
   type PodUserAccess,
 } from "@synap/database";
 import type { InviteType } from "@synap/database/schema";
+import { getBoss } from "@synap/events";
+import {
+  CP_INVITE_LIFECYCLE_RETRY_OPTIONS,
+  CP_INVITE_LIFECYCLE_RETRY_QUEUE,
+  type CpInviteLifecycleRetryJobData,
+} from "@synap/jobs/workers/cp-invite-lifecycle-retry.js";
 import type { PackagePostWorkspaceBody } from "../../services/package-apply-post-workspace.js";
 import type { LoopDefinition, LoopPlaybookDef } from "@synap/playbooks";
 import type { PlaybookDefinition } from "../../schemas/playbook-definition.js";
@@ -387,6 +393,12 @@ export async function notifyCpInviteLifecycle(input: {
   actorUserId?: string;
   reason?: string;
   ownership?: CpOwnershipChange;
+  /**
+   * A failed first try is queued and tried again with backoff (the pod's
+   * ownership notice: a lost one leaves the CP with the old owner). Awaits
+   * the first try. Omitted: one try, not awaited (the other lifecycle notices).
+   */
+  retryIfFailed?: boolean;
 }) {
   const cpUrl = config.server.controlPlaneUrl;
   if (!cpUrl) return;
@@ -399,7 +411,23 @@ export async function notifyCpInviteLifecycle(input: {
     reason: input.reason,
     ...(input.ownership ? { ownership: input.ownership } : {}),
   };
-  sendToCp(cpUrl, "/internal/invites/lifecycle", body).catch((err) =>
-    logger.warn({ err }, "Failed to sync invite lifecycle to control plane")
+  const send = sendToCp(cpUrl, "/internal/invites/lifecycle", body).catch(
+    async (err) => {
+      logger.warn({ err }, "Failed to sync invite lifecycle to control plane");
+      if (!input.retryIfFailed) return;
+      try {
+        await getBoss().send(
+          CP_INVITE_LIFECYCLE_RETRY_QUEUE,
+          { cpUrl, body } satisfies CpInviteLifecycleRetryJobData,
+          CP_INVITE_LIFECYCLE_RETRY_OPTIONS
+        );
+      } catch (queueErr) {
+        logger.error(
+          { err: queueErr },
+          "The control plane notice could not be queued for a retry; it was not delivered"
+        );
+      }
+    }
   );
+  if (input.retryIfFailed) await send;
 }
