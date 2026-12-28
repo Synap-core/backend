@@ -14,7 +14,8 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { BesidePanel } from "./beside-panel-view";
-import { BESIDE_WIDTH_KEY } from "./beside-width-model";
+import type { BesideKind } from "./beside-model";
+import { BESIDE_WIDTH_KEY, besideWidthSlot } from "./beside-width-model";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -25,14 +26,14 @@ const noop = () => {};
 let root: Root | null = null;
 let host: HTMLElement;
 
-function mount(overlay = false) {
+function mount(overlay = false, kind: BesideKind = "session") {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
   act(() => {
     root!.render(
       <BesidePanel
-        target={{ kind: "session", id: ID }}
+        target={{ kind, id: ID }}
         placement="shell"
         overlay={overlay}
         on
@@ -185,5 +186,33 @@ describe("the beside panel's resize handle", () => {
     // Rules out resizing where the panel floats over the page.
     expect(sep()).toBeNull();
     expect(aside().style.width).toBe("370px");
+  });
+
+  it("a document's history is a rail, whatever another panel's width; Widen is remembered", () => {
+    window.localStorage.setItem(BESIDE_WIDTH_KEY, "800");
+    mount(false, "time");
+    expect(aside().style.width).toBe("320px");
+    const widen = () =>
+      host.querySelector<HTMLButtonElement>("[data-beside-widen]")!;
+    const before = widen().getAttribute("aria-label");
+    act(() => widen().click());
+    expect(aside().style.width).toBe("520px");
+    expect(widen().getAttribute("aria-label")).not.toBe(before);
+    expect(window.localStorage.getItem(besideWidthSlot("time").key)).toBe(
+      "520"
+    );
+    expect(window.localStorage.getItem(BESIDE_WIDTH_KEY)).toBe("800");
+    act(() => widen().click());
+    expect(aside().style.width).toBe("320px");
+  });
+
+  it("only the history has Widen, and never over the page", () => {
+    mount();
+    expect(host.querySelector("[data-beside-widen]")).toBeNull();
+    act(() => root?.unmount());
+    host.remove();
+    mount(true, "time");
+    expect(host.querySelector("[data-beside-widen]")).toBeNull();
+    expect(aside().style.width).toBe("320px");
   });
 });

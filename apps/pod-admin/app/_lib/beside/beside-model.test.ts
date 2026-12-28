@@ -48,7 +48,7 @@ describe("which objects open beside", () => {
       kind: "session",
       id: ID,
     });
-    // The Time door is the only way in: a document itself still opens as a page.
+    // The version chip is the only way in: a document itself still opens as a page.
     expect(besideTarget("document", ID)).toBeNull();
     const value = besideParamValue({ kind: "time", id: ID });
     expect(parseBesideParam(value)).toEqual({ kind: "time", id: ID });
