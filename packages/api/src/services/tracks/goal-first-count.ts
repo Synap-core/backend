@@ -22,10 +22,8 @@
  * run that carries it is not ACTIVE (paused, stale or ended), asked today as
  * the run has it. An active run grades itself, and the count is the project's:
  * an older record could move its step on before it did anything.
- * Never one with any grade on any run of the goal AGAINST THIS SAME CHECK
- * (statement and check as the run carries them), by a count, a judge or a
- * person: a grade of a check the goal has since changed (a higher bar, other
- * words) is of another check, and does not hide a new run's. Nor one a person decided on the goal. A goal no run has worked on is
+ * Never one with any grade on any run of the goal, by a count, a judge or a
+ * person, nor one a person decided on the goal. A goal no run has worked on is
  * not here: a grade belongs to a run.
  *
  * COST: one count per check, at most {@link GOAL_FIRST_COUNT_PER_TICK} an hour;
@@ -72,9 +70,7 @@ export function resetGoalFirstCountForTests(): void {
 
 /** By goal, after `after`; a goal's checks are never split over two ticks. */
 async function ungradedChecks(
-  limit: number,
-  /** This goal alone: the round's place is not used. */
-  onlyGoal?: string
+  limit: number
 ): Promise<{ checks: MeasuredGrade[]; more: boolean }> {
   const db = await getDb();
   const result: unknown = await db.execute(drizzleSql`
@@ -104,8 +100,7 @@ async function ungradedChecks(
       LIVE_TRACK_STATUSES.map((v) => drizzleSql`${v}`),
       drizzleSql`, `
     )})
-      ${onlyGoal ? drizzleSql`AND s.track_id = ${onlyGoal}::uuid` : drizzleSql``}
-      ${!onlyGoal && after ? drizzleSql`AND s.track_id > ${after}::uuid` : drizzleSql``}
+      ${after ? drizzleSql`AND s.track_id > ${after}::uuid` : drizzleSql``}
       AND s.status NOT IN (${PLANNED_SESSION_STATUS}, 'scheduled')
       AND x.c#>>'{check,capability}' = ${MEASURE_CHECK_VERB}
       AND x.c#>>'{check,params,params,trackId}' = s.track_id::text
@@ -113,13 +108,6 @@ async function ungradedChecks(
         SELECT 1 FROM ${sessionEvaluations} e
         JOIN ${focusSessions} es ON es.id = e.session_id
         WHERE es.track_id = s.track_id AND e.criterion_key = x.c->>'key'
-          AND (
-            e.criterion IS NULL
-            OR (
-              trim(e.criterion->>'statement') = trim(coalesce(x.c->>'statement', x.c->>'key'))
-              AND e.criterion->'check' = x.c->'check'
-            )
-          )
       )
     ORDER BY s.track_id, x.c->>'key', s.created_at DESC
     ) latest
@@ -148,12 +136,10 @@ function metByNothing(g: MeasuredGrade): boolean {
 
 /** One check's failure never stops the others. A failed listing THROWS. */
 export async function countUngradedChecks(
-  limit: number = GOAL_FIRST_COUNT_PER_TICK,
-  /** This goal alone, now: the hourly round keeps its place. */
-  onlyGoal?: string
+  limit: number = GOAL_FIRST_COUNT_PER_TICK
 ): Promise<{ checked: number; met: number; failed: number }> {
-  const { checks, more } = await ungradedChecks(limit, onlyGoal);
-  if (!onlyGoal) after = more ? (checks.at(-1)?.trackId ?? null) : null;
+  const { checks, more } = await ungradedChecks(limit);
+  after = more ? (checks.at(-1)?.trackId ?? null) : null;
   let checked = 0;
   let met = 0;
   let failed = 0;
