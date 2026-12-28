@@ -519,7 +519,11 @@ describe("a new document owes its create in the create's transaction", () => {
       title: "Seeded",
       write: async () => {
         const source = await seedDocument();
-        await caller().makePage({ documentId: source.id, look: "page" });
+        await caller().makePage({
+          documentId: source.id,
+          type: "page",
+          template: "blank",
+        });
       },
     },
   ];

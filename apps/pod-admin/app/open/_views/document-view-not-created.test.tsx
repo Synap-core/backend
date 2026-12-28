@@ -178,6 +178,9 @@ vi.mock("../../../lib/trpc", async () => ({
     documents: {
       // "Make a page": the door's mutation and a made page's source note
       // (not under test here; a page made from no document says nothing).
+      madePages: {
+        useQuery: () => ({ data: undefined, isError: false, refetch() {} }),
+      },
       makePage: {
         useMutation: () => ({
           mutate() {},
