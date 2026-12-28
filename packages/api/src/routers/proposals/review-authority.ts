@@ -143,11 +143,25 @@ export function reviewAuthorityRequirement(
 ): string {
   if (
     proposal &&
-    (proposalMakesCellLive(proposal) || proposalInstallsPackage(proposal))
+    (proposalMakesCellLive(proposal) ||
+      proposalInstallsPackage(proposal) ||
+      proposalPurgesRecord(proposal))
   ) {
     return "admin";
   }
   return policy === "any_editor" ? "editor" : "admin";
+}
+
+/**
+ * Does approving this proposal delete a record for good (the purge rung)?
+ * An AI's request (`requestEntityPurge`) is stored as an `entity` proposal of
+ * type `purge`; its executor (`entity/purge`) refuses anyone but a pod admin.
+ */
+export function proposalPurgesRecord(proposal: {
+  targetType?: string | null;
+  proposalType?: string | null;
+}): boolean {
+  return proposal.targetType === "entity" && proposal.proposalType === "purge";
 }
 
 /**
@@ -439,6 +453,18 @@ export function computeCanReviewApprovalFromFacts(args: {
         : { allowed: false, reason: "not-authorized" };
     }
     return isSpaceManageRole(facts.memberRole) || facts.viewerIsPodAdmin
+      ? { allowed: true, reason: "admin" }
+      : { allowed: false, reason: "not-authorized" };
+  }
+
+  // PURGE RUNG: deleting a record for good is a pod admin's act (the executor
+  // and `entities.adminDelete` require it), so a request from a member, or from
+  // their AI, is decided by a pod admin only, never by the member who asked:
+  // without the rung the owner rung below handed them an Approve that failed.
+  // Both purposes (one `viewerCanReview` gates both buttons). It only ever
+  // NARROWS.
+  if (proposalPurgesRecord(proposal)) {
+    return facts.viewerIsPodAdmin
       ? { allowed: true, reason: "admin" }
       : { allowed: false, reason: "not-authorized" };
   }

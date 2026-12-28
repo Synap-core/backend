@@ -131,14 +131,27 @@ export async function readAgentLimitFold(
   db: DbHandle
 ): Promise<AgentLimitFoldMark | null> {
   if (!(await hasPodSettings(db))) return null;
+  // Only the stamp's key leaves the database, never the whole settings
+  // document (the gate reads this on every agent write). The key is a
+  // constant literal, so it is inlined: a bound parameter would leave the
+  // `->` operator ambiguous between text and integer.
   const [row] = await db
-    .select({ settings: podSettings.settings })
+    .select({
+      mark: sql<unknown>`${podSettings.settings} -> '${sql.raw(AGENT_LIMIT_FOLD_SETTING)}'`,
+    })
     .from(podSettings)
     .orderBy(asc(podSettings.createdAt))
     .limit(1);
-  const mark = (row?.settings as Record<string, unknown> | null | undefined)?.[
-    AGENT_LIMIT_FOLD_SETTING
-  ] as Partial<AgentLimitFoldMark> | undefined;
+  // A driver that hands a bare jsonb value back as text is read the same.
+  let raw: unknown = row?.mark;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      raw = null;
+    }
+  }
+  const mark = raw as Partial<AgentLimitFoldMark> | null | undefined;
   if (!mark || typeof mark.foldedAt !== "string") return null;
   return {
     foldedAt: mark.foldedAt,
