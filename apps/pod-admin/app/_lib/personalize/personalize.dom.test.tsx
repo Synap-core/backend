@@ -652,12 +652,12 @@ describe("personalize", () => {
 
   it("the preview is the page the pod would store, in the document's brand, reading nothing", async () => {
     await open();
-    const frame = panel().querySelector("[data-frame]")!;
     expect(preview()).toContain("<h1>Launch plan</h1>");
     // Nobody is named until the person asks for it.
     expect(preview()).not.toContain("Camille Roy");
     await type(select("Cover"), "byline");
     expect(preview()).toContain("Camille Roy · 26 Dec 2026");
+    const frame = panel().querySelector("[data-frame]")!;
     expect(frame.getAttribute("data-brand-of")).toBe(DOC);
     expect(frame.getAttribute("data-reads")).toBe("none");
     expect(frame.closest("[inert]")).toBeTruthy();
