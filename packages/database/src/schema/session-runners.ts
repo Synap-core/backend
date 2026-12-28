@@ -197,7 +197,7 @@ export const sessionRunners = pgTable(
     processIdx: index("idx_session_runners_process").on(table.processKey),
     /**
      * A person's runs held by a cannot-run reason (0557): the grant door
-     * clears them in one bounded UPDATE (`setAgentGithubPush`). Partial: most
+     * clears them in one bounded UPDATE (`setAgentCodePush`). Partial: most
      * rows hold none.
      */
     reasonCodeIdx: index("idx_session_runners_reason_code")

@@ -15,8 +15,8 @@
  * GITHUB_MINT_REFUSED is transient on its own; when it carries a `cpCode`, the
  * cpCode's entry decides held vs transient (read the cpCode first).
  *
- * Names stay as the codes are today (the GitHub codes keep their names; the
- * code-host rename is a later lane).
+ * The GitHub codes keep their names: they say what GitHub's adapter refused,
+ * and runs and installed workers hold them.
  *
  * DEPENDENCY-FREE LEAF, on purpose: the pod, the CLI and pod admin read it.
  */
