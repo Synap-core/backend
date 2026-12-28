@@ -188,9 +188,14 @@ import { VaultNext, VaultStepBody, VaultStepIndicator } from "./VaultSteps";
 import {
   importApproveCount,
   importChangesOf,
+  readImportLeftOut,
   readImportQuality,
 } from "./import-review-model";
-import { ChangedByNote, ImportQualityLine } from "./ImportReviewNotes";
+import {
+  ChangedByNote,
+  ImportLeftOut,
+  ImportQualityLine,
+} from "./ImportReviewNotes";
 import { dutyRequestRecord } from "./duty-request-model";
 import { PersonalityRequest } from "./PersonalityRequest";
 import { RequestedGoalMove } from "../../_lib/object/goal-move/requested-goal-move";
@@ -1910,6 +1915,7 @@ export function ProposalReviewBody({
   /* A vault import's Approve says what it applies: "Approve 41 of 46", the
      items not left out against all of them (the pod's dispositions). */
   const importQuality = place === "request" ? readImportQuality(p.data) : null;
+  const importLeftOut = place === "request" ? readImportLeftOut(p.data) : null;
   const importCount =
     importQuality &&
     status === "pending" &&
@@ -2327,6 +2333,7 @@ export function ProposalReviewBody({
             ) : (
               nowChange
             )}
+            {importLeftOut && <ImportLeftOut leftOut={importLeftOut} />}
             {/* No bar stands over a change nothing draws, so the reason has
                 no bar to stand in: said here. */}
             {blindChange && notTheirs && <CannotDecide request={p} />}

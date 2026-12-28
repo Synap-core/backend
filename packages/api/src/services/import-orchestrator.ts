@@ -190,6 +190,18 @@ interface SupersededPending {
 }
 
 /** A vault (markdown) import: it has projects and views of its own. */
+/** Run stats as logged: a left-out passage is the person's text, never logged. */
+function statsForLog<S extends object>(stats: S): S {
+  const folded = (stats as { extractedFolded?: unknown }).extractedFolded;
+  if (!Array.isArray(folded)) return stats;
+  return {
+    ...stats,
+    extractedFolded: (folded as ImportFoldedRecord[]).map(
+      ({ text: _text, ...rest }) => rest
+    ),
+  };
+}
+
 const isVaultSource = (source: string): boolean =>
   source === "markdown" || source === "obsidian";
 
@@ -1868,7 +1880,7 @@ export class ImportOrchestrator {
           previewOnly: input.previewOnly === true,
           ...(reimport ? { reimport: describeReimport(reimport.summary) } : {}),
           qualityScore: quality.score,
-          ...stats,
+          ...statsForLog(stats),
         },
         input.previewOnly === true
           ? "import.analyze previewOnly (no proposal)"
@@ -1962,7 +1974,7 @@ export class ImportOrchestrator {
           aiTyped,
           multiHome: homes.multiHome,
           qualityScore: quality.score,
-          ...stats,
+          ...statsForLog(stats),
         },
         "import.analyze"
       );
@@ -3141,7 +3153,7 @@ export class ImportOrchestrator {
           ...(reimport ? { reimport: reimportLine } : {}),
           sessionId: sessionId ?? null,
           multiHome: homes.multiHome,
-          ...stats,
+          ...statsForLog(stats),
         },
         "import.analyzeLarge previewOnly (no proposal)"
       );
@@ -3230,7 +3242,7 @@ export class ImportOrchestrator {
           proposalId,
           sessionId: sessionId ?? null,
           multiHome: homes.multiHome,
-          ...stats,
+          ...statsForLog(stats),
         },
         "import.analyzeLarge"
       );

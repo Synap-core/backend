@@ -40407,6 +40407,8 @@ export type QualityFoldedRecord = {
 	keptTitle?: string;
 	/** The one condition that folded it, in plain words. */
 	reason: string;
+	/** Units engine: the passage left out, at most `LEFT_OUT_TEXT_MAX`. */
+	text?: string;
 	title: string;
 	/** Units engine: the unit left out, by its place in its note. */
 	unit?: number;
