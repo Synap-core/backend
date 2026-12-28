@@ -75,10 +75,11 @@ export function TimePanelView({
   /** The clock the day groups read; a test passes its own. */
   now?: Date;
   /**
-   * The document's Versions section (`versions-section.tsx`): beside the
-   * feed under "All" (`capped`: a few releases), alone under "Versions".
+   * The document's versions: one line beside the feed under "All" (`line`,
+   * `version-circles.tsx`), the whole list alone under "Versions"
+   * (`versions-section.tsx`).
    */
-  versions?: (capped: boolean) => ReactNode;
+  versions?: (line: boolean) => ReactNode;
 }) {
   const t = useT(TIME_CATALOGS);
   const [all, setAll] = useState(false);

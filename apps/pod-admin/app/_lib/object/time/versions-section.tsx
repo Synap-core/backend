@@ -1,12 +1,13 @@
 "use client";
 
 /**
- * A document's versions in its time panel (versions plan b24e4f1a, Track 2
- * slice 4), drawn from `versions-model.ts`: the working copy first (what is
- * edited; "Make release" lives on it), then its releases, newest first
- * ("Release 3 · Pricing agreed", who released it, when), then "Show all
- * revisions", which reveals the saved drafts, an agent's run folded into one
- * row ("12 agent edits by Claude") that opens in place.
+ * A document's versions in full, under the time panel's "Versions" filter
+ * (versions plan b24e4f1a, Track 2 slice 4; everywhere else they are the one
+ * line of `version-circles.tsx`), drawn from `versions-model.ts`: the working
+ * copy first (what is edited; "Make release" lives on it), then its releases,
+ * newest first ("Release 3 · Pricing agreed", who released it, when), then
+ * "Show all revisions", which reveals the saved drafts, an agent's run folded
+ * into one row ("12 agent edits by Claude") that opens in place.
  *
  * Every row is a door to that version on the document's page, read-only
  * (`?at=`); a release also opens a compare (with the working copy, with the
@@ -44,10 +45,7 @@ import type {
 
 type T = TFunction<typeof en>;
 
-/** Releases shown before "Show all N releases" (beside the feed). */
-export const RELEASES_SHOWN = 3;
-
-function actorName(
+export function actorName(
   actor: TimeActor,
   t: T,
   /** After "by": "you", never "You", inside a sentence. */
@@ -114,6 +112,31 @@ function OpenRow({
   );
 }
 
+/** The versions shown may be out of date (a refresh failed), with Try again. */
+export function VersionsStale({ model, t }: { model: VersionsModel; t: T }) {
+  if (!model.stale) return null;
+  return (
+    <div
+      data-versions-part="stale"
+      role="status"
+      className="flex flex-wrap items-center gap-2 pb-2 type-meta text-status-stale"
+    >
+      <span>{t("versions.stale")}</span>
+      {model.retry && (
+        <Button
+          size="sm"
+          variant="light"
+          radius="full"
+          startContent={<RotateCw aria-hidden className="h-3.5 w-3.5" />}
+          onPress={model.retry}
+        >
+          {t("retry")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export interface VersionsSectionProps {
   documentId: string;
   model: VersionsModel;
@@ -123,8 +146,6 @@ export interface VersionsSectionProps {
   canRelease: boolean;
   /** What the page shows now (marks the row read). */
   reading: VersionAddress;
-  /** Beside the feed: a few releases, then "Show all". */
-  capped: boolean;
   onOpen: (next: VersionAddress) => void;
   loadMore: () => void;
   loadingMore: boolean;
@@ -135,7 +156,6 @@ export interface VersionsSectionProps {
 
 export function VersionsSection(props: VersionsSectionProps) {
   const { model, t, locale } = props;
-  const [allReleases, setAllReleases] = useState(false);
   const [revisions, setRevisions] = useState(false);
   const revisionsId = useId();
   const headingId = useId();
@@ -180,10 +200,7 @@ export function VersionsSection(props: VersionsSectionProps) {
       </section>
     );
 
-  const releases =
-    props.capped && !allReleases
-      ? model.releases.slice(0, RELEASES_SHOWN)
-      : model.releases;
+  const releases = model.releases;
   // The last save is already a release: nothing newer to release.
   const savedRelease = model.lastSaved
     ? (model.releases.find((r) => r.id === model.lastSaved!.id) ?? null)
@@ -204,26 +221,7 @@ export function VersionsSection(props: VersionsSectionProps) {
         {t("versions.title")}
       </h3>
 
-      {model.stale && (
-        <div
-          data-versions-part="stale"
-          role="status"
-          className="flex flex-wrap items-center gap-2 pb-2 type-meta text-status-stale"
-        >
-          <span>{t("versions.stale")}</span>
-          {model.retry && (
-            <Button
-              size="sm"
-              variant="light"
-              radius="full"
-              startContent={<RotateCw aria-hidden className="h-3.5 w-3.5" />}
-              onPress={model.retry}
-            >
-              {t("retry")}
-            </Button>
-          )}
-        </div>
-      )}
+      <VersionsStale model={model} t={t} />
 
       <ol className="flex flex-col">
         {/* The working copy: the document as it is edited. */}
@@ -301,23 +299,6 @@ export function VersionsSection(props: VersionsSectionProps) {
           <p className="type-meta text-foreground/70">
             {t("versions.none.body")}
           </p>
-        </div>
-      )}
-
-      {props.capped && model.releases.length > RELEASES_SHOWN && (
-        <div>
-          <Button
-            size="sm"
-            variant="light"
-            radius="full"
-            data-versions-part="all-releases"
-            aria-expanded={allReleases}
-            onPress={() => setAllReleases((a) => !a)}
-          >
-            {allReleases
-              ? t("versions.releases.fewer")
-              : t("versions.releases.all", { n: model.releases.length })}
-          </Button>
         </div>
       )}
 
