@@ -556,9 +556,15 @@ describe("the consent screen shows the app as its domain, and what it may be giv
   });
 
   it("a person with no space to give a write sees an empty offer for it (the screen states it)", async () => {
+    // They may only look at one space (someone in none is refused earlier).
+    const viewer = "human-who-only-views";
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'viewer')`,
+      [randomUUID(), VIEWING, viewer]
+    );
     const ctx = await getOAuthConsentContext(
       params(STUDIO, STUDIO_CB, CREATE),
-      "human-without-spaces"
+      viewer
     );
     // No reason in this app's document: null (the consent contract). No
     // kinds group, and no project to give a write in either (W3c).
@@ -964,6 +970,67 @@ describe("I6 — revocation is immediate", () => {
   });
 });
 
+describe("who may connect a pod app: a person with access to the pod", () => {
+  async function person(): Promise<string> {
+    const id = `person-${randomUUID()}`;
+    await q(
+      `insert into users (id, email, name, user_type) values ($1, $1 || '@x', 'Cleo', 'human')`,
+      [id]
+    );
+    return id;
+  }
+  const ownSpace = async (owner: string, archived: boolean) => {
+    const id = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, archived_at) values ($1, 'Theirs', $2, ${archived ? "now()" : "null"})`,
+      [id, owner]
+    );
+    return id;
+  };
+
+  it("the owner of a live space with no member row connects and gets a working token", async () => {
+    const user = await person();
+    const space = await ownSpace(user, false);
+    const { token, record } = await connect(
+      [{ permission: READ, workspaceId: space }],
+      { user }
+    );
+    expect(record.userId).toBe(user);
+    expect(await apiKeyService.validateApiKey(token)).not.toBeNull();
+  });
+
+  it("someone in no space, or only in archived ones, is told on the screen and at the click; nothing is made", async () => {
+    const nowhere = await person();
+    const archivedOnly = await person();
+    await ownSpace(archivedOnly, true);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), ARCHIVED, archivedOnly]
+    );
+    const codes = await countCodes();
+    for (const user of [nowhere, archivedOnly]) {
+      const refusal = { name: "AuthorizeUserError", reason: "no_pod_access" };
+      await expect(
+        getOAuthConsentContext(params(STUDIO, STUDIO_CB, READ), user)
+      ).rejects.toMatchObject(refusal);
+      await expect(
+        consent([{ permission: READ, workspaceId: ARCHIVED }], { user })
+      ).rejects.toMatchObject(refusal);
+      expect(await appRow(user, STUDIO)).toBeUndefined();
+    }
+    expect(await countCodes()).toBe(codes);
+  });
+
+  it("CONTROL: they may still say no", async () => {
+    const { redirectTo } = await decideOAuthAuthorization(
+      { ...params(STUDIO, STUDIO_CB, READ), approve: false },
+      await person(),
+      HUMAN_CTX(OWNER)
+    );
+    expect(new URL(redirectTo).searchParams.get("error")).toBe("access_denied");
+  });
+});
+
 describe("the token's plaintext lives only in the /token response", () => {
   it("is in no table row, no event, no audit call", async () => {
     const eventsBefore = h.events.length;
@@ -988,6 +1055,44 @@ describe("the token's plaintext lives only in the /token response", () => {
       for (const { r } of rows) expect(r).not.toContain(material);
     }
     expect(scanned).toBeGreaterThan(10);
+  });
+});
+
+describe("two members connect the same app: each connection is its own person's", () => {
+  it("a member connecting, then narrowing, leaves another member's token as it was", async () => {
+    const mine = await connect([{ permission: READ, workspaceId: SHARED }]);
+    const grantsOf = async () =>
+      (
+        await q<{ client_id: string; permissions: string[] }>(
+          `select client_id, permissions, workspace_ids from grants where api_key_id = $1 and revoked_at is null`,
+          [mine.record.id]
+        )
+      ).rows;
+    const before = await grantsOf();
+    expect(before.length).toBeGreaterThan(0);
+
+    const theirs = await connect(
+      [
+        { permission: READ, workspaceId: SHARED },
+        { permission: CREATE, workspaceId: SHARED },
+      ],
+      { user: OTHER }
+    );
+    expect(theirs.record.id).not.toBe(mine.record.id);
+    expect((await apiKeyService.validateApiKey(mine.token))?.id).toBe(
+      mine.record.id
+    );
+    expect(await grantsOf()).toEqual(before);
+
+    // Their next consent gives less: it narrows their token, not mine.
+    await consent([{ permission: READ, workspaceId: SHARED }], { user: OTHER });
+    expect(await liveGrantsOf(theirs.record.id)).toEqual([
+      { permissions: [READ], workspaceIds: [SHARED] },
+    ]);
+    expect((await apiKeyService.validateApiKey(mine.token))?.id).toBe(
+      mine.record.id
+    );
+    expect(await grantsOf()).toEqual(before);
   });
 });
 
