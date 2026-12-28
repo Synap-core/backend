@@ -954,6 +954,8 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/enqueue-entity-embeddings.ts":
     "operator re-enqueue of embedding jobs over every live entity: a maintenance write that shows nobody a list (like workers/entity-embedding.ts)",
   "utils/process-sync.ts": "one subject, by id",
+  "utils/run-space.ts":
+    "write target: may a run in no space change this one record, by id; its row goes to nobody, only a reason without its name",
   "workers/ai-workers.ts": "one entity, by id",
   "workers/automation-dry-run.ts":
     "an edit's before-state: one entity, by id, in the run's space",
