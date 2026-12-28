@@ -33,7 +33,7 @@
 
 import { flattenInlineMarkers } from "../markers.js";
 import { parseMarkdown } from "../processor.js";
-import { titleFromSectionAttributes } from "../sections.js";
+import { titleFromSectionAttributes } from "../section-title.js";
 import type { PageRecipe, PageTemplate, PageType } from "./recipe.js";
 
 /** What the document says about itself, that a template may show. */
