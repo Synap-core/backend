@@ -918,6 +918,27 @@ export interface WalkedSection {
 }
 
 /**
+ * Per line: is it part of a fenced code block, the fence lines included? A
+ * line starting with ``` or ~~~ (up to 3 spaces in) opens one; a line of the
+ * same mark, at least as long and alone, closes it. An unclosed fence runs to
+ * the end of the note. A "# comment" or "- flag" in there is code. Pure.
+ */
+export function fencedLines(lines: ReadonlyArray<string>): boolean[] {
+  let open: string | undefined;
+  return lines.map((line) => {
+    // Backticks after a ``` mark make it inline code, not a fence.
+    const [, mark, rest] =
+      /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$/s.exec(line) ?? [];
+    if (open === undefined) {
+      open = mark;
+      return mark !== undefined;
+    }
+    if (mark?.startsWith(open) && !rest!.trim()) open = undefined;
+    return true;
+  });
+}
+
+/**
  * The one walk over a note's lines behind its sections: `noteSections`
  * (rule 6) and the import's units (`note-units.ts`) both cut here, so a
  * section is the same thing for both. Every line of the note is in exactly
@@ -933,14 +954,17 @@ export function walkNoteSections(body: string): WalkedSection[] {
     { first: 0, lines: [], roles: [], sentences: 0, titled: false, depth: 0 },
   ];
   const lines = body.split("\n");
+  const fenced = fencedLines(lines);
   for (const [i, line] of lines.entries()) {
-    const role = HEADING.test(line)
-      ? "heading"
-      : opensOutlineSection(lines, i)
-        ? "outline"
-        : "text";
+    const role = fenced[i]
+      ? "text"
+      : HEADING.test(line)
+        ? "heading"
+        : opensOutlineSection(lines, i)
+          ? "outline"
+          : "text";
     const heading = role !== "text";
-    const level = HEADING_LEVEL.exec(line)?.[1]!.length ?? 0;
+    const level = fenced[i] ? 0 : (HEADING_LEVEL.exec(line)?.[1]!.length ?? 0);
     let section = sections[sections.length - 1]!;
     if (
       heading &&
