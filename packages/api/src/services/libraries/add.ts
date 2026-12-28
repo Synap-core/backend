@@ -57,6 +57,7 @@ import {
   LIBRARY_ITEM_RELATION,
   LIBRARY_ROLE_SLUG,
 } from "@synap/database";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { documents, hostJobs } from "@synap/database/schema";
 import type { HostJobRow } from "@synap/database/schema";
 import type { readHostVerbAnswer } from "../host-jobs/hosted-verbs.js";
@@ -998,9 +999,9 @@ async function relayFileRefusal(
  * never the person's keepsake): its owner's file entity and every document
  * and stored object it owns, through the same pieces the entity hard delete
  * uses (`entities/admin.ts`: the row, its archived conversation, its
- * reclaimable documents through the body door), then the ONE mutation door
- * (`recordDomainMutation`: the event, the audit, the search and cache
- * invalidation). Only the owner's live file. Returns whether it deleted one.
+ * reclaimable documents through the body door). Its fact is owed in the
+ * delete's transaction and delivered last (the event, search, automations).
+ * Only the owner's live file. Returns whether it deleted one.
  */
 export async function deleteRelayFile(
   ownerId: string,
@@ -1008,34 +1009,47 @@ export async function deleteRelayFile(
   why: "confirmed" | "expired"
 ): Promise<boolean> {
   const database = await getDb();
-  const [deleted] = await database
-    .delete(entities)
-    .where(
-      and(
-        eq(entities.id, fileId),
-        eq(entities.userId, ownerId),
-        isNull(entities.deletedAt)
+  const reason =
+    why === "confirmed" ? "library-relay-added" : "library-relay-expired";
+  const gone = await database.transaction(async (tx) => {
+    const [row] = await tx
+      .delete(entities)
+      .where(
+        and(
+          eq(entities.id, fileId),
+          eq(entities.userId, ownerId),
+          isNull(entities.deletedAt)
+        )
       )
-    )
-    .returning({
-      id: entities.id,
-      type: entities.type,
-      workspaceId: entities.workspaceId,
-      documentId: entities.documentId,
-      properties: entities.properties,
-      userId: entities.userId,
-      systemData: entities.systemData,
+      .returning({
+        id: entities.id,
+        type: entities.type,
+        workspaceId: entities.workspaceId,
+        documentId: entities.documentId,
+        properties: entities.properties,
+        userId: entities.userId,
+        systemData: entities.systemData,
+      });
+    if (!row) return null;
+    const owed = await oweEvent(tx, {
+      subjectType: "entity",
+      action: "delete",
+      subjectId: row.id,
+      userId: ownerId,
+      workspaceId: row.workspaceId ?? null,
+      source: "system",
+      data: { profileSlug: row.type, permanent: true, reason },
+      delivery: "full",
     });
-  if (!deleted) return false;
-  const [
-    { archiveObjectChannels },
-    { reclaimableDocumentIds },
-    { recordDomainMutation },
-  ] = await Promise.all([
-    import("../comments/object-channel.js"),
-    import("../../utils/entity-reclaimable-documents.js"),
-    import("../../utils/domain-mutation.js"),
-  ]);
+    return { row, owed };
+  });
+  if (!gone) return false;
+  const { row: deleted, owed } = gone;
+  const [{ archiveObjectChannels }, { reclaimableDocumentIds }] =
+    await Promise.all([
+      import("../comments/object-channel.js"),
+      import("../../utils/entity-reclaimable-documents.js"),
+    ]);
   await archiveObjectChannels("entity", [deleted.id]);
   const body = new EntityBodyService(database, eventRepository);
   // One body that fails never keeps the others or the mutation's record.
@@ -1048,20 +1062,7 @@ export async function deleteRelayFile(
           "relay file: a document of it was not deleted"
         )
       );
-  await recordDomainMutation({
-    subjectType: "entity",
-    action: "delete",
-    subjectId: deleted.id,
-    userId: ownerId,
-    workspaceId: deleted.workspaceId ?? null,
-    source: "system",
-    data: {
-      profileSlug: deleted.type,
-      permanent: true,
-      reason:
-        why === "confirmed" ? "library-relay-added" : "library-relay-expired",
-    },
-  });
+  await dispatchOwed(owed);
   return true;
 }
 

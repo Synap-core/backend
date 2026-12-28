@@ -105,6 +105,11 @@ beforeAll(async () => {
       ($2, 'r@x.test', 'Builder', 'agent')`,
     [USER, AGENT]
   );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await h.client!.query(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
+  );
   await insertPlaybook(WITH_DEFAULTS, "Build a prospect list", [
     { name: "count", label: "Accounts", type: "number", default: 25 },
     { name: "market", label: "Market", type: "text", default: "France" },

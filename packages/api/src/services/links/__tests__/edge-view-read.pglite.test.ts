@@ -108,6 +108,11 @@ beforeAll(async () => {
   ])
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   await q(`insert into users (id) values ($1)`, [USER]);
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
+  );
   LIVE = await link(randomUUID());
   RELEASED = await link(randomUUID(), {
     state: "released",

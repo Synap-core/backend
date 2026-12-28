@@ -114,7 +114,7 @@ export function DocumentPrintView({ id }: { id: string }) {
   }, [ready]);
 
   const note = (words: string) => (
-    <p className="text-[13px] text-foreground/70" role="status">
+    <p className="type-caption text-foreground/70" role="status">
       {words}
     </p>
   );
@@ -177,12 +177,10 @@ export function DocumentPrintView({ id }: { id: string }) {
         >
           {t("print.print")}
         </Button>
-        <span className="text-[12.5px] text-foreground/60">
-          {t("print.hint")}
-        </span>
+        <span className="type-meta text-foreground/60">{t("print.hint")}</span>
       </nav>
       <article ref={root} data-print-root="" className="flex flex-col gap-4">
-        <h1 className="text-[22px] font-semibold tracking-tight text-foreground">
+        <h1 className="type-title font-semibold tracking-tight text-foreground">
           {title}
         </h1>
         {content}

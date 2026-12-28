@@ -2074,7 +2074,7 @@ export async function submitCaptureGraph(
           workspaceRole: membershipRole,
           sessionId: input.sessionId ?? null,
           // Internal composite-caller channel read by `entities.create` — never
-          // set from HTTP. See the note at its recordDomainMutation call.
+          // set from HTTP. See the note at its `entity.create` fact.
           // Only set when the receipt row EXISTS (FK, see above).
           ...(captureReceipt?.id
             ? { governanceProposalId: captureProposalId }

@@ -85,20 +85,15 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logEvent: vi.fn(async () => randomUUID()),
+  logRequested: vi.fn(async () => randomUUID()),
 }));
 vi.mock("../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitHubRealtimeEvent: vi.fn(),
-}));
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async () => null),
 }));
 vi.mock("../../notifications/notify-pod-wide-proposal.js", () => ({
   notifyPodWideProposal: vi.fn(async () => undefined),

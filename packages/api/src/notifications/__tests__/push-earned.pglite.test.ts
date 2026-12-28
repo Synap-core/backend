@@ -81,10 +81,6 @@ vi.mock("../expo-push.js", () => ({
 vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: () => undefined,
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("../../utils/permission-check.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -97,7 +93,7 @@ vi.mock("../../utils/split-brain-service.js", async (importOriginal) => {
   return { ...actual, isPodReadOnly: async () => false };
 });
 vi.mock("../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock(
   "../../services/focus-sessions/block-guidelines.js",

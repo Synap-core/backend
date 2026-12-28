@@ -59,9 +59,9 @@ const ALERT_LABEL: Record<string, string> = {
 };
 
 const HEADING_CLASS: Record<number, string> = {
-  1: "text-[17px] font-semibold tracking-tight",
-  2: "text-[15.5px] font-semibold tracking-tight",
-  3: "text-[14.5px] font-semibold",
+  1: "type-heading font-semibold tracking-tight",
+  2: "type-body font-semibold tracking-tight",
+  3: "type-row-title font-semibold",
 };
 
 function children(node: { children?: readonly MdastNode[] }): ReactNode {
@@ -114,7 +114,7 @@ function ImageMention({ url, alt }: { url: string; alt: string }) {
   const label = `Image${alt.trim() ? `: ${alt.trim()}` : ""}`;
   const target = contentHref(url);
   const chip =
-    "inline-flex max-w-full items-center rounded-md bg-foreground/[0.05] px-1.5 py-0.5 text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10";
+    "inline-flex max-w-full items-center rounded-md bg-foreground/[0.05] px-1.5 py-0.5 type-meta text-foreground/80 ring-1 ring-inset ring-foreground/10";
   return target.kind === "external" ? (
     <a
       href={target.href}
@@ -166,7 +166,7 @@ function renderNode(node: MdastNode): ReactNode {
       if (alert && ALERT_LABEL[alert]) {
         return (
           <div className="flex flex-col gap-1 rounded-lg bg-foreground/[0.04] px-3 py-2.5 ring-1 ring-inset ring-foreground/10">
-            <p className="text-[12px] font-medium text-foreground/65">
+            <p className="type-meta font-medium text-foreground/65">
               {ALERT_LABEL[alert]}
             </p>
             <div className="flex flex-col gap-2">{children(node)}</div>
@@ -216,26 +216,26 @@ function renderNode(node: MdastNode): ReactNode {
       if (isMermaidFence(node.lang))
         return <MermaidFence source={node.value} />;
       return (
-        <pre className="overflow-x-auto rounded-lg bg-foreground/[0.05] px-3 py-2.5 font-mono text-[12.5px] leading-relaxed text-foreground/90">
+        <pre className="overflow-x-auto rounded-lg bg-foreground/[0.05] px-3 py-2.5 font-mono type-meta leading-relaxed text-foreground/90">
           <code>{node.value}</code>
         </pre>
       );
     case "math":
       return (
-        <pre className="overflow-x-auto rounded-lg bg-foreground/[0.05] px-3 py-2.5 font-mono text-[12.5px] text-foreground/90">
+        <pre className="overflow-x-auto rounded-lg bg-foreground/[0.05] px-3 py-2.5 font-mono type-meta text-foreground/90">
           <code>{node.value}</code>
         </pre>
       );
     case "html":
       return (
-        <code className="whitespace-pre-wrap break-words font-mono text-[12.5px] text-foreground/75">
+        <code className="whitespace-pre-wrap break-words font-mono type-meta text-foreground/75">
           {node.value}
         </code>
       );
     case "table":
       return (
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[13px]">
+          <table className="w-full border-collapse text-left type-caption">
             <tbody>
               {node.children.map((row, r) => (
                 <tr
@@ -276,7 +276,7 @@ function renderNode(node: MdastNode): ReactNode {
       );
     case "inlineCode":
       return (
-        <code className="rounded bg-foreground/[0.06] px-1 py-px font-mono text-[12.5px]">
+        <code className="rounded bg-foreground/[0.06] px-1 py-px font-mono type-meta">
           {node.value}
         </code>
       );
@@ -346,7 +346,7 @@ export default function MarkdownView({
   return (
     <EmbedBodyContext.Provider value={body}>
       <div
-        className={`flex min-w-0 ${contentMeasureClass(measure)} flex-col gap-3 break-words text-[14px] leading-relaxed text-foreground/90`}
+        className={`flex min-w-0 ${contentMeasureClass(measure)} flex-col gap-3 break-words type-row-title leading-relaxed text-foreground/90`}
       >
         <span role="status" className="sr-only">
           {loading > 0 ? frameT()("renderer.loading", { subject: "cell" }) : ""}

@@ -18,7 +18,7 @@
  *
  * Stubbed, only at infrastructure seams (same as track-stages.pglite.test.ts):
  * `checkPermissionOrPropose` (proposes for an agent, grants a human),
- * `createLinks` (the provenance edge), `emitSideEffects`, the EventRepository
+ * `createLinks` (the provenance edge), the fan-out, the EventRepository
  * append, `ensureSessionChannel`, realtime, `resolveSessionProjectPlacement`,
  * the blocked-slot guidance. `createLink` (singular — the `uses` door's
  * insert) writes a REAL `links` row.
@@ -115,11 +115,8 @@ vi.mock("../../links/links-service.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => {},
-  // The asks a write owed (none here) are delivered after its commit.
+  // What a write owed is delivered after its commit: not run here.
   dispatchOwed: async () => 0,
-  // The goal's facts are OWED and delivered (durable-events E2, FULL).
-  oweAndDispatch: async () => null,
 }));
 vi.mock("../../focus-sessions/ensure-session-channel.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),

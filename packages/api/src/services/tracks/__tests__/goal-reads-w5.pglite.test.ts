@@ -17,7 +17,7 @@
  * Stubbed, only at infrastructure seams: `NotificationService.create` (the
  * call is what is asserted — the door's own dedupe is its suite's),
  * `checkPermissionOrPropose` (a person is granted), `createLinks`,
- * `emitSideEffects`, the EventRepository append.
+ * the fan-out, the EventRepository append.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -119,11 +119,8 @@ vi.mock("../../links/links-service.js", async (importOriginal) => ({
 
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  // The link door's owed delivery: not run (owed-events.test.ts is its suite).
+  // The owed delivery: not run (owed-events.test.ts is its suite).
   dispatchOwed: async () => 0,
-  // The goal's facts are OWED and delivered (durable-events E2, FULL).
-  oweAndDispatch: async () => null,
-  emitSideEffects: async () => {},
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -177,6 +174,7 @@ import {
   goalReviewGroupKey,
   refreshGoalJudgements,
 } from "../goal-review-notice.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const OWNER = "owner-1";
 const JUDGE = "judge-1";
@@ -298,6 +296,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The needs-you clock reads the agent clock's projection (0550): its
   // table and triggers, from the migrations, as on a pod.
   await installEventProjections((s) => h.client!.exec(s));
@@ -994,18 +994,23 @@ describe("F4 — the list read of a goal's runs is bounded, and derives the same
       at: new Date(Date.now() - 60 * 60_000).toISOString(),
     };
     const id = await goal("Cannot tell", PROJECT, person(OWNER), {
-      criteria: [crit("fell"), crit("stands")],
+      criteria: [crit("fell"), crit("stands"), crit("passed")],
     });
     await q(
       `update project_tracks set criteria = (select jsonb_agg(c || jsonb_build_object('acceptance', $2::jsonb)) from jsonb_array_elements(criteria) c) where id = $1`,
       [id, JSON.stringify(accepted)]
     );
-    const run = await closedRun(id, ["fell", "stands"]);
+    const run = await closedRun(id, ["fell", "stands", "passed"]);
     for (const key of ["fell", "stands"])
       await grade(run, key, "pass", "judge", "model-x", 90);
     await grade(run, "fell", "fail", "capability", "measure.check", 30);
     for (const key of ["fell", "stands"])
       await grade(run, key, "unmeasured", "capability", "measure.check", 5);
+
+    // The AI judge's later fail takes nothing back, nor hides its own pass.
+    await grade(run, "passed", "fail", "capability", "measure.check", 30);
+    await grade(run, "passed", "pass", "judge", "model-x", 20);
+    await grade(run, "passed", "fail", "judge", "model-x", 5);
 
     const track = (await getTrack(id, person(OWNER)))!;
     const marks = (runs: Awaited<ReturnType<typeof loadGoalRuns>>["runsOf"]) =>
@@ -1015,6 +1020,7 @@ describe("F4 — the list read of a goal's runs is bounded, and derives the same
     const expected = [
       ["fell", "not_met"],
       ["stands", "met"],
+      ["passed", "met"],
     ];
     expect(marks((await loadGoalRuns([track])).runsOf)).toEqual(expected);
     expect(marks((await loadGoalRunsForRead([track])).runsOf)).toEqual(

@@ -16,7 +16,7 @@
  *    callers by design; these insert rows the way the doors do (with
  *    `source_proposal_id` lineage). The merge case returns the `propertyDiff`
  *    `entities.create` reports, computed by the same helper it uses.
- *  - post-commit event fan-out (`recordDomainMutation`, relation→property sync)
+ *  - after-commit delivery and relation→property sync
  *    — side effects with their own suites.
  *  - `registerIdentitySignals` (identity-signal table not modelled here).
  *
@@ -28,9 +28,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
-vi.mock("../../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => null),
-}));
 vi.mock("../../../utils/property-relation-sync.js", () => ({
   syncRelationToPropertyOnDelete: vi.fn(async () => undefined),
 }));

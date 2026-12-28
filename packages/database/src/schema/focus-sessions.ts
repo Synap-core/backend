@@ -111,6 +111,11 @@ export interface SessionStageHistoryEntry {
   userId: string;
   /** Which writer recorded it: the stage door, or a re-applied approval. */
   via: "advance" | "approval";
+  /**
+   * The step advanced by itself (W6), nobody moved it: `transitionId` is the
+   * fact that did, null for a grade. Absent on every other move.
+   */
+  bySystem?: { transitionId: string | null };
 }
 
 export enum FocusSessionStatus {

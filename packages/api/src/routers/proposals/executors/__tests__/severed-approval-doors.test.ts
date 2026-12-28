@@ -86,7 +86,7 @@ const DOORS = [
   {
     key: "project/delete",
     file: "project.ts",
-    /** ProjectRepository.delete + auditLog + emitSideEffects + CP sync. */
+    /** ProjectRepository.delete + auditLog + the owed fact + CP sync. */
     effect: "projectCaller.delete(",
   },
   {
@@ -98,7 +98,7 @@ const DOORS = [
   {
     key: "role/delete",
     file: "workspace.ts",
-    /** scopedDb load + assertWorkspaceWrite + RoleRepository.delete + recordDomainMutation. */
+    /** scopedDb load + assertWorkspaceWrite + RoleRepository.delete + the owed fact. */
     effect: "roleCaller.delete(",
   },
   {
@@ -110,7 +110,7 @@ const DOORS = [
   {
     key: "relation/delete",
     file: "entity.ts",
-    /** repo delete + AI-correction + property reverse-sync + recordDomainMutation. */
+    /** repo delete + AI-correction + property reverse-sync + the owed fact. */
     effect: "relationCaller.delete(",
   },
   {
@@ -187,7 +187,7 @@ describe("(2) each executor APPLIES the effect through the all-effects door", ()
     it(`${key} calls ${effect}`, () => {
       // Replaying the router door (rather than writing the column here) is what
       // guarantees the SECOND and THIRD effects fire — the audit log, the
-      // `emitSideEffects` reactor bus, the CP directory sync, the AI-correction
+      // the fan-out reactor bus, the CP directory sync, the AI-correction
       // feedback signal. A column write would have dropped all of them
       // silently, which is the `playbook/archive` cron-teardown lesson.
       expect(block(file, key)).toContain(effect);

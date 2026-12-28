@@ -13,6 +13,7 @@
  * never discard the created entities.
  */
 
+import type { RefusedProperty } from "../services/capture-agent/refused-properties.js";
 import { TRPCError } from "@trpc/server";
 import {
   isPlanBatch,
@@ -305,9 +306,11 @@ export interface MaterializeEntityResult {
   degradedFrom?: string;
   /**
    * Set by callers that SALVAGE a validation failure by retrying the same
-   * profile with properties dropped. Additive; absent on the happy path.
+   * profile without the refused properties. Additive; absent on the happy path.
    */
   propertiesDropped?: true;
+  /** Which ones, as they were sent, and why (`refused-properties.ts`). */
+  refusedProperties?: RefusedProperty[];
   /**
    * Set when this op carried long-form `content` (a note body) that was NOT
    * applied because the create resolved to an EXISTING entity via strong-signal
@@ -1121,6 +1124,7 @@ export interface MaterializeOptions {
         url?: string | null;
         connectionId?: string | null;
         syncHash?: string | null;
+        sameAs?: string[];
       }
     ) => Promise<void>;
     // Relation-retry idempotency: skip an edge that already exists for the tenant.
@@ -2038,6 +2042,7 @@ export async function materializeCompositeGraph(
         let resultProfileSlug = op.profileSlug;
         let degradedFrom: string | undefined;
         let propertiesDropped: true | undefined;
+        let refusedProperties: RefusedProperty[] | undefined;
         let contentDropped: true | undefined;
         let documentId: string | undefined;
         let propertyDiff: EntityPropertyDiff | undefined;
@@ -2148,6 +2153,9 @@ export async function materializeCompositeGraph(
             ...(opProjectId ? { projectId: opProjectId } : {}),
             ...(opTargetWorkspaceId
               ? { targetWorkspaceId: opTargetWorkspaceId }
+              : {}),
+            ...(op.homeWorkspaceId
+              ? { homeWorkspaceId: op.homeWorkspaceId }
               : {}),
             source: materializeSource,
             // Explicit workspace-scope request: pin to the target (or ambient)
@@ -2292,6 +2300,9 @@ export async function materializeCompositeGraph(
           degradedFrom = (result as { degradedFrom?: string }).degradedFrom;
           propertiesDropped = (result as { propertiesDropped?: true })
             .propertiesDropped;
+          refusedProperties = (
+            result as { refusedProperties?: RefusedProperty[] }
+          ).refusedProperties;
           // entities.create resolve-then-merge: a strong-signal dedup returns the
           // PRE-EXISTING entity with `deduplicated: true` (it enriched properties +
           // attached roles, but did NOT create a row). Treat it exactly like an
@@ -2362,6 +2373,7 @@ export async function materializeCompositeGraph(
                   url: link.url ?? null,
                   connectionId: link.connectionId ?? null,
                   ...(link.syncHash ? { syncHash: link.syncHash } : {}),
+                  ...(link.sameAs?.length ? { sameAs: link.sameAs } : {}),
                 }
               );
             }
@@ -2387,6 +2399,7 @@ export async function materializeCompositeGraph(
           ...(opProjectId ? { projectId: opProjectId } : {}),
           ...(degradedFrom ? { degradedFrom } : {}),
           ...(propertiesDropped ? { propertiesDropped: true as const } : {}),
+          ...(refusedProperties ? { refusedProperties } : {}),
           ...(contentDropped ? { contentDropped: true as const } : {}),
           ...(documentId ? { documentId } : {}),
           ...(propertyDiff ? { propertyDiff } : {}),

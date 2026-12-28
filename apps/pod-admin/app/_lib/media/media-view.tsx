@@ -73,7 +73,7 @@ export const IMAGE_EDGE =
   "outline outline-1 -outline-offset-1 outline-foreground/10";
 
 const CHIP =
-  "inline-flex max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10";
+  "inline-flex max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 type-meta text-foreground/80 ring-1 ring-inset ring-foreground/10";
 
 const DOOR =
   "underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
@@ -137,7 +137,7 @@ export function MediaFrame({
               className="h-5 w-5 text-foreground/45"
             />
           )}
-          <p className="text-[12.5px] text-foreground/70">{draw.message}</p>
+          <p className="type-meta text-foreground/70">{draw.message}</p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             {draw.retryable && onRetry && (
               <Button size="sm" variant="flat" onPress={onRetry}>
@@ -147,7 +147,7 @@ export function MediaFrame({
             {draw.downloadHref && (
               <a
                 href={draw.downloadHref}
-                className={`inline-flex items-center gap-1.5 text-[12.5px] text-foreground/75 ${DOOR}`}
+                className={`inline-flex items-center gap-1.5 type-meta text-foreground/75 ${DOOR}`}
               >
                 <Download aria-hidden="true" className="h-3.5 w-3.5" />
                 {t("download")}
@@ -201,7 +201,7 @@ export function MediaFrame({
           />
           <a
             href={src}
-            className={`inline-flex w-fit items-center gap-1.5 text-[12.5px] text-foreground/75 ${DOOR}`}
+            className={`inline-flex w-fit items-center gap-1.5 type-meta text-foreground/75 ${DOOR}`}
           >
             <Download aria-hidden="true" className="h-3.5 w-3.5" />
             {t("download")}
@@ -213,9 +213,7 @@ export function MediaFrame({
       const { src } = draw;
       return (
         <div className="flex w-full max-w-md flex-col gap-1.5">
-          <span className="truncate text-[12.5px] text-foreground/75">
-            {name}
-          </span>
+          <span className="truncate type-meta text-foreground/75">{name}</span>
           <audio
             src={src}
             controls
@@ -226,7 +224,7 @@ export function MediaFrame({
           />
           <a
             href={src}
-            className={`inline-flex w-fit items-center gap-1.5 text-[12.5px] text-foreground/75 ${DOOR}`}
+            className={`inline-flex w-fit items-center gap-1.5 type-meta text-foreground/75 ${DOOR}`}
           >
             <Download aria-hidden="true" className="h-3.5 w-3.5" />
             {t("download")}
@@ -310,11 +308,11 @@ export function MediaView({
           scrollBehavior="inside"
         >
           <ModalContent>
-            <ModalHeader className="flex items-center justify-between gap-3 pr-12 text-[14px] font-semibold">
+            <ModalHeader className="flex items-center justify-between gap-3 pr-12 type-row-title font-semibold">
               <span className="truncate">{name}</span>
               <a
                 href={draw.src}
-                className={`inline-flex shrink-0 items-center gap-1.5 text-[12.5px] font-normal text-foreground/75 ${DOOR}`}
+                className={`inline-flex shrink-0 items-center gap-1.5 type-meta font-normal text-foreground/75 ${DOOR}`}
               >
                 <Download aria-hidden="true" className="h-3.5 w-3.5" />
                 {t("download")}

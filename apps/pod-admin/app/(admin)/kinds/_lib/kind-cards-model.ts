@@ -201,14 +201,33 @@ export interface KindLinkRow {
   relation: string;
   direction: "out" | "in";
   other: { slug: string; name: string; href: string };
+  /**
+   * Another relation goes the same way to the same kind: its row names the
+   * relation ("Manages: Deal"), so two rows never read alike.
+   */
+  shared: boolean;
 }
 
 /** The kind's links, each a door to the other kind's page. */
 export function kindLinkRows(
   overview: Pick<KindOverviewLike, "links"> | null
 ): KindLinkRow[] {
-  return (overview?.links ?? []).map((l) => ({
+  const seen = new Set<string>();
+  const unique = (overview?.links ?? []).filter((l) => {
+    const key = `${l.direction}:${l.relationSlug}:${l.otherProfileId}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const sameWay = (l: (typeof unique)[number]) =>
+    `${l.direction}:${l.otherProfileId}`;
+  const counts = new Map<string, number>();
+  for (const l of unique) {
+    counts.set(sameWay(l), (counts.get(sameWay(l)) ?? 0) + 1);
+  }
+  return unique.map((l) => ({
     key: `${l.direction}:${l.relationSlug}:${l.otherProfileId}`,
+    shared: (counts.get(sameWay(l)) ?? 0) > 1,
     // A stored name reads like every other label ("Works At" → "Works at").
     relation: l.relationName.trim()
       ? sentenceCaseLabel(l.relationName)

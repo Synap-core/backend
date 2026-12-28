@@ -71,7 +71,6 @@ vi.mock("@synap/storage", () => ({
 // The restore worker's own side effects — not this seam.
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   // The restore owes its fact; this PGlite has no `event_outbox`.
   oweEvent: async () => ({
     id: "owed-1",

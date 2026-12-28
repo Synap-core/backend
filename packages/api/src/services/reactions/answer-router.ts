@@ -56,9 +56,9 @@
  * the notice write itself failing ({@link raiseAnswerNotActed} logs it and
  * goes on). In those cases pg-boss ends the job `failed` and the person is
  * not told.
- * An ask that throws fails the job, which pg-boss retries; the run ask door
- * itself never throws, and the same question asked again on the same card
- * is deduped (`raiseRunAsk`).
+ * An ask that throws (it could not reach the person) fails the job, which
+ * pg-boss retries; one that was asked is never asked again for the same move
+ * (`once-per-fact.ts`).
  *
  * Registered at boot by apps/api (`registerReactionEffect`).
  */
@@ -77,6 +77,7 @@ import {
   type ReactionTrigger,
 } from "@synap/jobs/utils/reactions.js";
 import { readEffectTarget } from "./effect-targets.js";
+import { oncePerFact } from "./once-per-fact.js";
 import { refusalCodeInCause } from "../../utils/trpc-cause-code.js";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { findSlotIndex } from "../focus-sessions/slot-keys.js";
@@ -133,7 +134,10 @@ export interface QuestionKind {
     target: EffectTarget,
     trigger: ReactionTrigger
   ): Promise<Record<string, unknown> | null>;
-  /** Ask, through the kind's own keyed ask door. `false`: nothing asked. */
+  /**
+   * Ask, through the kind's own ask door. `false`: nothing to ask. Throws when
+   * the question could not be asked, so the job is retried.
+   */
   ask?(input: Record<string, unknown>): Promise<boolean>;
 }
 
@@ -457,14 +461,17 @@ export const askEffect: TargetedEffect<"ask"> = {
       say: { name: facts.name ?? "", applied: `Asked you about ${it}.` },
     };
   },
-  async apply(write) {
-    const asked = await askQuestion(
-      String(write.detail.question),
-      write.detail.input as Record<string, unknown>
+  // Once per fact: asking again would replace the card, and an answer the
+  // person gave while its own job still waits.
+  async apply(write, ctx) {
+    return oncePerFact(write, ctx, async () =>
+      (await askQuestion(
+        String(write.detail.question),
+        write.detail.input as Record<string, unknown>
+      ))
+        ? { status: "applied", transitionIds: [] }
+        : { status: "unchanged" }
     );
-    return asked
-      ? { status: "applied", transitionIds: [] }
-      : { status: "unchanged" };
   },
 };
 

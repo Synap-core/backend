@@ -26,7 +26,7 @@ function StatusPill({ side, final }: { side: StatusSide; final?: boolean }) {
   return (
     <span
       data-status-key={side.key}
-      className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium ring-1 ring-inset ${toneMarkClass(
+      className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 type-meta font-medium ring-1 ring-inset ${toneMarkClass(
         side.tone
       )}`}
     >
@@ -51,7 +51,7 @@ export function StatusMoveRow({
   return (
     <div data-status-move="" className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span className="text-[12.5px] font-medium text-foreground/70">
+        <span className="type-meta font-medium text-foreground/70">
           {t("move.label")}
         </span>
         <span
@@ -72,10 +72,7 @@ export function StatusMoveRow({
           ))}
           <StatusPill side={move.to} final={move.final} />
           {move.final && (
-            <span
-              data-status-final=""
-              className="text-[12px] text-foreground/60"
-            >
+            <span data-status-final="" className="type-meta text-foreground/60">
               {t("move.final")}
             </span>
           )}
@@ -85,7 +82,7 @@ export function StatusMoveRow({
       {move.movedSince && (
         <p
           data-moved-since={move.movedSince.applies ? "applies" : "refused"}
-          className={`text-[12.5px] ${
+          className={`type-meta ${
             move.movedSince.applies ? "text-foreground/75" : "text-warning"
           }`}
         >

@@ -214,8 +214,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
         : undefined;
       // Named = in the body, or the key is bound to it. The request's ambient
       // space is a focus: the space of the work comes first.
-      const keyBound =
-        c.get("keyType") === "service" && !!c.get("keyWorkspaceId");
+      const keyBound = !!c.get("keyWorkspaceId");
       const named =
         typeof body.workspaceId === "string" || keyBound
           ? workspaceId
@@ -451,9 +450,10 @@ export function registerDocumentsRoutes(app: HubHono): void {
   /**
    * PATCH /documents/:documentId — full replacement, an ALIAS onto the patch
    * door (hub `createDocumentProposal` → `applyDocumentPatch` with one
-   * `replace_all` op). `document.update` is not in `DEFAULT_AUTO_APPROVE` and
-   * an agent's `replace_all` is forced to a proposal, so an agent's edit is
-   * always reviewed; the accepted version carries the drafting agent as author.
+   * `replace_all` op). An agent's `replace_all` is forced to a proposal, so an
+   * agent's full replacement is always reviewed (targeted ops on
+   * `POST .../patch` follow the person's rules); the accepted version carries
+   * the drafting agent as author.
    */
   app.patch("/documents/:documentId", async (c) => {
     if (!hasScope(c.get("scopes"), "hub-protocol.write")) {

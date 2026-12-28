@@ -152,12 +152,12 @@ export function SourceRulesPanel({
       })}
       className="flex flex-col gap-4"
     >
-      <h2 className="font-heading text-[16px] font-medium text-foreground">
+      <h2 className="font-heading type-heading font-medium text-foreground">
         {t("rules.title", { kind: resolveObjectNounPlural(intake.kind) })}
       </h2>
 
       {lines.length === 0 ? (
-        <p className="text-[12.5px] text-foreground/65">{t("rules.empty")}</p>
+        <p className="type-meta text-foreground/65">{t("rules.empty")}</p>
       ) : (
         <ul className="flex flex-col gap-3">
           {lines.map((line) => (
@@ -181,13 +181,13 @@ export function SourceRulesPanel({
                   isDisabled={save.isPending}
                   ref={describedBy(`${ids}-${line.rule.key}-about`)}
                 >
-                  <span className="text-[13px] text-foreground">
+                  <span className="type-caption text-foreground">
                     {line.rule.label}
                   </span>
                 </Checkbox>
                 <span
                   id={`${ids}-${line.rule.key}-about`}
-                  className="pl-7 text-[11.5px] text-foreground/65"
+                  className="pl-7 type-meta text-foreground/65"
                 >
                   {line.rule.description ??
                     t(line.suggested ? "rules.suggested" : "rules.yours")}
@@ -240,9 +240,7 @@ export function SourceRulesPanel({
           + {t("rules.add")}
         </Button>
       ) : lines.length > 0 ? (
-        <p className="text-[11.5px] text-foreground/65">
-          {t("rules.noTemplate")}
-        </p>
+        <p className="type-meta text-foreground/65">{t("rules.noTemplate")}</p>
       ) : null}
 
       <TrialLine
@@ -256,7 +254,7 @@ export function SourceRulesPanel({
       />
 
       {save.error && (
-        <div role="alert" className="text-[12.5px] text-status-down">
+        <div role="alert" className="type-meta text-status-down">
           <p>{t("rules.saveFailed")}</p>
           {readableError(save.error.message) && (
             <p className="text-foreground/65">
@@ -310,7 +308,7 @@ function RuleFormView({
   const presence = form.from.when.length > form.values.length;
   return (
     <div className="flex flex-col gap-3 rounded-lg bg-content2/40 p-3 ring-1 ring-inset ring-foreground/[0.06]">
-      <h3 className="text-[13px] font-medium text-foreground">
+      <h3 className="type-caption font-medium text-foreground">
         {t(form.replacing ? "rules.form.title.edit" : "rules.form.title.new")}
       </h3>
       {!form.replacing && templates.length > 1 && (
@@ -369,12 +367,12 @@ function RuleFormView({
         );
       })}
       {presence && (
-        <p className="text-[11.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("rules.form.present")}
         </p>
       )}
       {form.problem && (
-        <p role="alert" className="text-[12px] text-status-down">
+        <p role="alert" className="type-meta text-status-down">
           {t(`rules.form.${form.problem}`)}
         </p>
       )}

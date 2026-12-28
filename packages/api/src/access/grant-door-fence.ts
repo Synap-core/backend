@@ -963,7 +963,9 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // An object's comment threads (`listObjectComments`, rest/comments.ts): the
   // object through its read floor (`assertObjectReadable`: `scopedDb` for an
   // entity, grant ANDed; `loadReadableDocument` for a document), its room
-  // through `canUserSeeChannel`, then only that room's anchored messages.
+  // through `canUserSeeChannel`, then only that room's anchored messages. A
+  // session's screen comments: the session through `sessionReadableWhere`
+  // (owner + the key's grant, `session` subject), then its room the same way.
   /^\/comments\/?$/,
   route("/threads/:id/branches"),
   /^\/messaging\/channels\/?$/,

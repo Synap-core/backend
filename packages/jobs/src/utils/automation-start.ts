@@ -26,6 +26,7 @@ import type {
   RunChainContext,
   RunRideAlong,
 } from "../workers/automation-executor-types.js";
+import type { JobDb } from "./send-in-transaction.js";
 
 /** The queue an automation run executes on. Sent to only by {@link startAutomationRun}. */
 export const AUTOMATION_EXECUTE_QUEUE = "automation-execute";
@@ -110,7 +111,7 @@ export interface AutomationStartSender {
   send(
     queue: string,
     data: object,
-    options?: { startAfter?: Date | number | string }
+    options?: { startAfter?: Date | number | string; db?: JobDb }
   ): Promise<unknown>;
 }
 
@@ -119,11 +120,14 @@ export interface AutomationStartSender {
  * automation, naming this run and this automation, or the chain would be
  * attributed to another run. A mismatch is a programming error and throws
  * before anything is sent.
+ *
+ * With `db` (`sendIn(tx)`) the job commits with the caller's rows; one that
+ * wrote no job (no such queue) throws, so those rows are not kept without it.
  */
 export async function startAutomationRun(
   boss: AutomationStartSender,
   start: AutomationStart,
-  options?: { startAfter?: Date }
+  options?: { startAfter?: Date; db?: JobDb }
 ): Promise<void> {
   const { cause } = start;
   if (
@@ -162,10 +166,14 @@ export async function startAutomationRun(
   };
   // One send; the options argument only when given, so a job with no
   // schedule is sent exactly as before (two arguments).
-  const job: [data: ExecutionPayload, options?: { startAfter?: Date }] = options
-    ? [payload, options]
-    : [payload];
-  await boss.send(AUTOMATION_EXECUTE_QUEUE, ...job);
+  const job: [
+    data: ExecutionPayload,
+    options?: { startAfter?: Date; db?: JobDb },
+  ] = options ? [payload, options] : [payload];
+  const sent = await boss.send(AUTOMATION_EXECUTE_QUEUE, ...job);
+  if (options?.db && sent === null) {
+    throw new Error(`run ${start.runId}: no job was written for it`);
+  }
 }
 
 /**

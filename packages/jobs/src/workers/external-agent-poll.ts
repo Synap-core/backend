@@ -8,7 +8,7 @@
  *
  * Runs IN the backend (apps/api) process; @synap/jobs cannot import @synap/api
  * (circular dep), so apps/api fills this slot at boot via
- * `registerExternalAgentPoller()` — the same IoC pattern as `event-end-cron`.
+ * `registerExternalAgentPoller()` — the same IoC pattern as `event-sync-cron`.
  * Unregistered, a tick is logged and skipped (a poll is a read of status;
  * skipping it loses nothing that the next registered tick will not see).
  */

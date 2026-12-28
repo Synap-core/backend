@@ -10,8 +10,8 @@
  * the session that owns it, in-app first, escalated once, in the session's
  * change feed.
  *
- * Stubbed: `getEffectiveLifecycle` (its own suites prove it), the event log
- * writer (to the same PGlite `events` table), Expo, the socket, and the
+ * Stubbed: `getEffectiveLifecycle` (its own suites prove it), the owed facts'
+ * delivery (to the same PGlite `events` table), Expo, the socket, and the
  * review-session read the needs-you count makes (as its own suite does).
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -51,7 +51,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: pg,
     getDb: async () => pg,
     eventRepository: { append: async () => undefined },
-    // The log row, written to the same PGlite `events` table.
+    // `auditLog`'s writer, to the same PGlite `events` table.
     EventRepository: class {
       async append(e: Record<string, unknown>) {
         await client.query(
@@ -107,8 +107,24 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async (p: Record<string, unknown>) => {
-    h.fannedOut.push(p);
+  // The delivery of what the raise owed (its own suite: events
+  // owed-events.test.ts): the owed row becomes the log row, then fans out.
+  dispatchOwed: async (owed: { id: string } | Array<{ id: string }>) => {
+    for (const { id } of [owed].flat()) {
+      const { rows } = await h.client!.query<{
+        type: string;
+        payload: Record<string, unknown>;
+      }>(
+        `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp)
+         select id, type, payload->>'subjectId', payload->>'subjectType', payload->'data', user_id, workspace_id::text, payload->>'source', created_at
+           from event_outbox where id = $1 and type like '%.signal.completed'
+         returning type, (select payload from event_outbox o where o.id = events.id) as payload`,
+        [id]
+      );
+      for (const { payload } of rows)
+        h.fannedOut.push({ ...payload, eventId: id });
+    }
+    return 0;
   },
 }));
 vi.mock("../../../notifications/expo-push.js", () => ({
@@ -718,7 +734,7 @@ describe("the status watcher", () => {
 });
 
 describe("the status watcher, when a tick fails half-way", () => {
-  it("gives back every claim it did not raise, so the next tick raises it; a thing that entered its step after its date counts from then", async () => {
+  it("claims nothing it did not raise, so the next tick raises it; a thing that entered its step after its date counts from then", async () => {
     // Late by its date, but it entered "sent" three hours after NOW: it is
     // fresh news, not backlog.
     await thing({
@@ -749,6 +765,42 @@ describe("the status watcher, when a tick fails half-way", () => {
       beganAt: new Date(NOW.getTime() + 3 * 3_600_000).toISOString(),
     });
     expect(h.pushes.map((p) => p.title)).toEqual(["Invoice 106 is late"]);
+  });
+
+  // Negative control: claim on `db` instead of the raise's transaction, and the
+  // episode stays claimed with nothing owed: no later tick raises it.
+  it("a signal that cannot be owed is not claimed either: the next tick raises it", async () => {
+    const id = randomUUID();
+    await thing({
+      id,
+      profile: INVOICE,
+      status: "sent",
+      title: "Invoice 107",
+      properties: { dueDate: day(-5) },
+    });
+    const claims = async () =>
+      (
+        await q(`select 1 from status_signal_raised where subject_id = $1`, [
+          id,
+        ])
+      ).rows.length;
+    await h.client!.exec(`alter table event_outbox rename to event_outbox_off`);
+    try {
+      expect(await runStatusWatcher(at(6))).toMatchObject({ raised: 0 });
+    } finally {
+      await h.client!.exec(
+        `alter table event_outbox_off rename to event_outbox`
+      );
+    }
+    expect(await claims()).toBe(0);
+    expect(await signalEvents(id)).toEqual([]);
+
+    await runStatusWatcher(at(7));
+    expect(await claims()).toBe(1);
+    expect(await signalEvents(id)).toHaveLength(1);
+    // Raised once: the next tick finds it claimed.
+    await runStatusWatcher(at(8));
+    expect(await signalEvents(id)).toHaveLength(1);
   });
 });
 

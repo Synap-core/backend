@@ -144,9 +144,6 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   createPendingProposal: async () => ({ id: "proposal-1" }),
 }));
-vi.mock("../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async () => undefined,
-}));
 
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";

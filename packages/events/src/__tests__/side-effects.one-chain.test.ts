@@ -36,7 +36,7 @@ vi.mock("@synap-core/core", async (importOriginal) => {
   };
 });
 
-const { emitSideEffects } = await import("../side-effects.js");
+const { fanOutSideEffects } = await import("../side-effects.js");
 
 const BASE = {
   subjectType: "entity",
@@ -66,14 +66,14 @@ beforeEach(() => send.mockClear());
 
 describe("the trigger hop carries the chain as THE cause record (R2)", () => {
   it("an emit with a cause: the job carries it as is", async () => {
-    await emitSideEffects({ ...BASE, cause: CAUSE });
+    await fanOutSideEffects({ ...BASE, cause: CAUSE });
     const job = triggerJob();
     expect(job.cause).toEqual(CAUSE);
     expect(job).not.toHaveProperty("automationContext");
   });
 
   it("an emit in the older form: the job carries it as a cause", async () => {
-    await emitSideEffects({
+    await fanOutSideEffects({
       ...BASE,
       automationContext: {
         automationRunId: "run-1",
@@ -89,7 +89,7 @@ describe("the trigger hop carries the chain as THE cause record (R2)", () => {
   });
 
   it("an emit nothing caused: no chain on the job", async () => {
-    await emitSideEffects({ ...BASE });
+    await fanOutSideEffects({ ...BASE });
     expect(triggerJob()).not.toHaveProperty("cause");
   });
 });

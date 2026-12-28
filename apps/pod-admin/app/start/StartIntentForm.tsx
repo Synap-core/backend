@@ -88,10 +88,10 @@ export function StartIntentForm({ model }: { model: IntentModel }) {
   return (
     <>
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[22px] font-semibold leading-tight tracking-tight text-foreground">
+        <h1 className="font-heading type-title font-semibold leading-tight tracking-tight text-foreground">
           What should Synap run first?
         </h1>
-        <p className="text-[13.5px] text-foreground/70">
+        <p className="type-caption text-foreground/70">
           Pick one. Synap prepares its space, and you approve it before anything
           is created.
         </p>
@@ -133,7 +133,7 @@ export function StartIntentForm({ model }: { model: IntentModel }) {
                   <Icon aria-hidden className="h-4 w-4" />
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="flex flex-wrap items-center gap-2 text-[14px] font-medium text-foreground">
+                  <span className="flex flex-wrap items-center gap-2 type-row-title font-medium text-foreground">
                     {card.label}
                     {model.fromCloud === card.slug && (
                       <Chip
@@ -149,7 +149,7 @@ export function StartIntentForm({ model }: { model: IntentModel }) {
                       </Chip>
                     )}
                   </span>
-                  <span className="text-[12.5px] text-foreground/70">
+                  <span className="type-meta text-foreground/70">
                     {card.promise}
                   </span>
                 </span>
@@ -168,14 +168,14 @@ export function StartIntentForm({ model }: { model: IntentModel }) {
       )}
 
       {model.said && (
-        <p className="text-[13px] text-foreground/75">
+        <p className="type-caption text-foreground/75">
           <b className="font-medium text-foreground">You said:</b> &quot;
           {model.said}&quot;
         </p>
       )}
 
       {error && (
-        <p role="alert" className="text-[12.5px] text-status-down">
+        <p role="alert" className="type-meta text-status-down">
           {error}
         </p>
       )}
@@ -211,10 +211,10 @@ function StartsEmpty() {
   return (
     <div className="flex flex-col items-center gap-2 rounded-lg bg-foreground/[0.03] px-4 py-6 text-center ring-1 ring-inset ring-foreground/10">
       <Package aria-hidden className="h-5 w-5 text-foreground/65" />
-      <h2 className="text-[14px] font-medium text-foreground">
+      <h2 className="type-row-title font-medium text-foreground">
         No starting points yet
       </h2>
-      <p className="text-[12.5px] text-foreground/70">
+      <p className="type-meta text-foreground/70">
         This pod has no starting points yet. Update the pod, or pick a template
         in Marketplace.
       </p>

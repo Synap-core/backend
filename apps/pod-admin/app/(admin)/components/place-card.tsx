@@ -87,7 +87,7 @@ export function PlaceCard({
               // Many cards at once, and every prefetch is a gate run in
               // `proxy.ts`: pages read client-side.
               prefetch={false}
-              className="truncate text-[14px] font-medium tracking-tight text-foreground after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none"
+              className="truncate type-row-title font-medium tracking-tight text-foreground after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none"
             >
               {title}
             </Link>
@@ -96,14 +96,14 @@ export function PlaceCard({
                 size="sm"
                 radius="sm"
                 variant="flat"
-                className="shrink-0 text-[11px]"
+                className="shrink-0 type-label"
               >
                 {pill}
               </Chip>
             )}
           </div>
           {description !== undefined && description !== null && (
-            <p className="line-clamp-2 text-[12px] leading-relaxed text-foreground/65">
+            <p className="line-clamp-2 type-meta leading-relaxed text-foreground/65">
               {description}
             </p>
           )}
@@ -125,14 +125,14 @@ export function PlaceCard({
               }}
             />
           </div>
-          <span className="shrink-0 text-[11.5px] tabular-nums text-foreground/65">
+          <span className="shrink-0 type-meta tabular-nums text-foreground/65">
             {progress.label}
           </span>
         </div>
       )}
 
       {stats && stats.length > 0 && (
-        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] tabular-nums text-foreground/65">
+        <div className="flex flex-wrap gap-x-3 gap-y-1 type-meta tabular-nums text-foreground/65">
           {stats.map((s, i) => (
             <span key={i}>{s}</span>
           ))}
@@ -142,9 +142,7 @@ export function PlaceCard({
       {(links.length > 0 || linksEmpty) && (
         <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-0.5">
           {links.length === 0 ? (
-            <span className="text-[11.5px] text-foreground/55">
-              {linksEmpty}
-            </span>
+            <span className="type-meta text-foreground/55">{linksEmpty}</span>
           ) : (
             <>
               {shown.map((l) => (
@@ -152,14 +150,14 @@ export function PlaceCard({
                   key={l.key}
                   href={l.href}
                   prefetch={false}
-                  className="relative z-10 inline-flex max-w-full items-center gap-1.5 truncate rounded-md bg-foreground/[0.05] px-2 py-0.5 text-[11.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10 hover:bg-foreground/[0.09] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                  className="relative z-10 inline-flex max-w-full items-center gap-1.5 truncate rounded-md bg-foreground/[0.05] px-2 py-0.5 type-meta text-foreground/80 ring-1 ring-inset ring-foreground/10 hover:bg-foreground/[0.09] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
                 >
                   {l.mark}
                   <span className="truncate">{l.label}</span>
                 </Link>
               ))}
               {hidden > 0 && moreLinks && (
-                <span className="text-[11.5px] text-foreground/55">
+                <span className="type-meta text-foreground/55">
                   {moreLinks(hidden)}
                 </span>
               )}

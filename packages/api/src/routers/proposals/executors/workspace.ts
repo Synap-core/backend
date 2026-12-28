@@ -1338,7 +1338,7 @@ export function registerWorkspaceExecutors(): void {
   // (row + `workspaces.delete.completed`, emitted through the SHARED
   // `eventRepository` singleton, because a fresh EventRepository has no
   // registered hooks and its append would never reach realtime /
-  // materialization / sync), then `auditLog`, then `emitSideEffects`. Replayed
+  // materialization / sync), then `auditLog`, then the owed fact. Replayed
   // through `workspacesRouter.delete` so the shared singleton is the one used.
   //
   // IDENTITY: acts as the APPROVER. There is no ownership row predicate to trip
@@ -1512,8 +1512,8 @@ export function registerWorkspaceExecutors(): void {
   //
   // SECOND EFFECT: the direct path is `scopedDb` visibility load →
   // `assertWorkspaceWrite` on the ROLE's real workspace → `RoleRepository.delete`
-  // (row + `role.delete.completed`) → `recordDomainMutation` (the ONE audit +
-  // reactor door). Replayed through `rolesRouter.delete` so all of it fires.
+  // (row + `role.delete.completed`) → the owed `role.delete` fact (audit row +
+  // reactors). Replayed through `rolesRouter.delete` so all of it fires.
   //
   // IDENTITY: acts as the APPROVER — `RoleRepository.delete` carries no
   // ownership predicate, and the router's own `scopedDb` + `assertWorkspaceWrite`
@@ -1616,7 +1616,7 @@ export function registerWorkspaceExecutors(): void {
   // SECOND EFFECT: the direct path is `ApiKeyRepository.revoke` (sets
   // `isActive: false` + `revokedAt` + `revokedBy`; it deliberately emits NO
   // spine event — "revoke is a state change, not a delete"), then `auditLog`,
-  // then `emitSideEffects`. Replayed through `apiKeysRouter.revoke`.
+  // then the owed fact. Replayed through `apiKeysRouter.revoke`.
   //
   // IDENTITY: acts as the APPROVER. `revoke` answers NOT_FOUND when
   // `key.userId !== ctx.userId` — an API key is strictly personal, so replaying
@@ -1738,7 +1738,7 @@ export function registerWorkspaceExecutors(): void {
   // here rather than solved with a storage shortcut.
   //
   // SECOND EFFECT: replayed through `apiKeysRouter.create`, which owns the
-  // bcrypt hashing + `auditLog` + `emitSideEffects` — never a hand-written
+  // bcrypt hashing + `auditLog` + the owed fact — never a hand-written
   // insert, which would drop the last two.
   //
   // IDENTITY: acts as the APPROVER, so the key belongs to the reviewer who
@@ -1881,7 +1881,7 @@ export function registerWorkspaceExecutors(): void {
   // rotate is complete.
   //
   // SECOND EFFECT: `ApiKeyRepository.rotate` (mint + revoke old, one door) plus
-  // `auditLog` and `emitSideEffects`, all replayed through `apiKeysRouter`.
+  // `auditLog` and the owed fact, all replayed through `apiKeysRouter`.
   //
   // IDENTITY: acts as the APPROVER. `rotate` answers NOT_FOUND when
   // `oldKey.userId !== ctx.userId`, so a non-owner approver gets a loud refusal

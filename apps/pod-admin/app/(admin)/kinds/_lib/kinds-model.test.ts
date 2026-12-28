@@ -189,6 +189,14 @@ describe("tidyItems", () => {
     });
   });
 
+  it("says an empty kind without an article, and why a shared one has no Retire", () => {
+    const gizmo = items.find((i) => i.key === "zero:p-empty")!;
+    expect(gizmo.sentence).toMatch(/^Gizmo has no records in the pod\./);
+    expect(gizmo.sentence).not.toMatch(/\b(a|an) Gizmo/);
+    const shared = items.find((i) => i.key === "zero:p-shared-empty")!;
+    expect(shared.sentence).toContain("can’t be retired from this page");
+  });
+
   it("explains twins and undeclared links, each with one way on", () => {
     const twin = items.find((i) => i.key === "twin:project")!;
     expect(twin.sentence).toContain(

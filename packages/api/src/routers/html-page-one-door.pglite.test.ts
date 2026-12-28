@@ -106,10 +106,6 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodReadOnly: vi.fn(async () => false),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-}));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
 import {

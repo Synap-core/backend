@@ -10,7 +10,7 @@
  *     PROPOSES for an agent and GRANTS for a human (the ladder itself is
  *     covered by its own suites); the call's payload is what is asserted.
  *   · `createEventBackedProposal` — the stage-gate proposal insert (captured).
- *   · `createLinks`, `emitSideEffects`, the EventRepository append — captured.
+ *   · `createLinks`, the fan-out, the EventRepository append — captured.
  *
  * NOT covered here: a workspace-scoped project's MEMBERSHIP floor (the
  * registry predicate is the projects predicate, shared by construction — see
@@ -175,24 +175,24 @@ vi.mock("../../links/links-service.js", async (importOriginal) => ({
   },
 }));
 
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  // The link door's owed delivery: not run (owed-events.test.ts is its suite).
-  dispatchOwed: async () => 0,
-  // The goal's facts are OWED and delivered (durable-events E2, FULL):
-  // `oweAndDispatch` is the door they reach, recorded as the emit was.
-  oweAndDispatch: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-    return null;
-  },
-  emitSideEffects: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-  },
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@synap/events")>();
+  return {
+    ...actual,
+    // The owed delivery: not run (owed-events.test.ts is its suite).
+    dispatchOwed: async () => 0,
+    // The goal's facts are owed for real, and recorded as the emit was.
+    oweEvent: async (...args: Parameters<typeof actual.oweEvent>) => {
+      if (args[1].subjectType === "track") {
+        h.emits.push(args[1] as unknown as Record<string, unknown>);
+      }
+      return actual.oweEvent(...args);
+    },
+  };
+});
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
-  db,
   focusSessions,
   playbooks,
   projects,
@@ -242,6 +242,7 @@ import { registerTrackExecutors } from "../../../routers/proposals/executors/tra
 import type { ProposalExecutorArgs } from "../../../routers/proposals/execution-registry.js";
 import { lifecycleConflictOf } from "../../lifecycle/conflict.js";
 import { installEventProjections } from "@synap/database/testing/event-projections";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const STRANGER = "user-2";
@@ -344,6 +345,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The needs-you clock reads the agent clock's projection (0550): its
   // table and triggers, from the migrations, as on a pod.
   await installEventProjections((s) => h.client!.exec(s));
@@ -3177,17 +3180,21 @@ describe("a goal's owed fact adopts its repository echo: one events row (W-a)", 
     if (started.status === "proposed") throw new Error("unreachable");
     const trackId = started.track.id;
 
+    // The start's own fact, delivered: the subject's next one has its turn.
+    await q(
+      `update event_outbox set emitted_at = now() where subject_key = $1`,
+      [`track:${trackId}`]
+    );
     h.persistEvents = true;
     h.emits.length = 0;
     await setTrackStatus({ trackId, status: "paused", actor: human });
-    // The owed fact, as the service handed it to `oweAndDispatch`: owe and
-    // deliver it for real (what `oweAndDispatch` does).
+    // The fact the service owed with the move, delivered for real.
     const fact = h.emits.find(
       (e) => e.subjectType === "track" && e.action === "update"
-    ) as Parameters<typeof actualEvents.oweEvent>[1] | undefined;
+    );
     expect(fact?.id).toBeTruthy();
-    const owed = await actualEvents.oweEvent(db, fact!);
-    await actualEvents.dispatchOwed(owed);
+    const owed = { id: fact!.id as string };
+    await actualEvents.dispatchOwed(owed.id);
 
     const rows = await q<{ id: string }>(
       `select id from events where type = 'track.update.completed' and subject_id = $1`,

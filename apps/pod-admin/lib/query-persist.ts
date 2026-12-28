@@ -32,6 +32,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import SuperJSON from "superjson";
+import { CELL_BRIDGE_PERSON_ONLY_READ_OPS } from "@synap-core/types/cell-bridge";
 
 /** Mirrors `QUERY_CACHE_DEFAULTS.persistMaxAge` of `@synap-core/sdk`. */
 export const PERSIST_MAX_AGE_MS = 24 * 60 * 60_000;
@@ -88,10 +89,20 @@ const NEVER_PERSIST_PATH_WORDS = [
  * Every query this console reads with `staleTime: Infinity` belongs here;
  * `query-persist.test.ts` derives them from the source. Compared whole and
  * case-insensitive.
+ *
+ * `connectors.liveRecords`: a live source's list, which its service lets the
+ * pod show and forbids it to keep.
+ *
+ * `shares.openPage` and `shares.listPageShares`: a page somebody stops sharing
+ * must not stay readable from this browser's disk, nor the addresses it was
+ * shared with.
  */
 const NEVER_PERSIST_PATHS = [
   "renderers.hostModules",
   "renderers.hostModuleManifest",
+  "connectors.liveRecords",
+  "shares.openPage",
+  "shares.listPageShares",
 ] as const;
 
 /**
@@ -99,10 +110,12 @@ const NEVER_PERSIST_PATHS = [
  * Entities map) is megabytes (1.7 MB for 18,700 things), and the stored cache
  * is written whole, at most once a second, while any query changes. A
  * revisit in the same page life draws it from memory (`frame-read-cache.ts`);
- * after a reload it is asked again.
+ * after a reload it is asked again. A live source (`source.live`,
+ * `source.image`) is never kept: its service forbids it.
  */
 const NEVER_PERSIST_FRAME_OPS: ReadonlySet<string> = new Set([
   "graph.skeleton",
+  ...CELL_BRIDGE_PERSON_ONLY_READ_OPS,
 ]);
 
 /**

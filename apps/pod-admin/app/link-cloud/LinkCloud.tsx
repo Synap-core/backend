@@ -244,13 +244,13 @@ function Outcome({
         <h1
           ref={heading}
           tabIndex={-1}
-          className="font-heading text-[20px] font-medium text-foreground outline-none"
+          className="font-heading type-title font-medium text-foreground outline-none"
           role={busy ? "status" : undefined}
         >
           {title}
         </h1>
         {text ? (
-          <p className="text-[13.5px] leading-relaxed text-foreground/65">
+          <p className="type-caption leading-relaxed text-foreground/65">
             {text}
           </p>
         ) : null}
@@ -264,13 +264,13 @@ function Exits() {
     <div className="flex flex-wrap gap-x-4 gap-y-2">
       <a
         href="/settings/security"
-        className="inline-flex min-h-10 items-center text-[13px] text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
+        className="inline-flex min-h-10 items-center type-caption text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
       >
         Settings › Security
       </a>
       <a
         href="/"
-        className="inline-flex min-h-10 items-center text-[13px] text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
+        className="inline-flex min-h-10 items-center type-caption text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
       >
         Open this pod's console
       </a>

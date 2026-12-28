@@ -48,7 +48,8 @@ describe("a statement beside a claim is not kept", () => {
       statement,
     });
     expect(v.properties).toEqual({ ek_claim });
-    expect(v.inventedFields).toEqual(["statement"]);
+    expect(v.repeatedFields).toEqual(["statement"]);
+    expect(v.inventedFields).toEqual([]);
   });
 
   it("keeps a statement when there is no claim", () => {

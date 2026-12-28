@@ -72,13 +72,9 @@ vi.mock("@synap/events", async (importOriginal) => {
   return {
     ...actual,
     ...captureOwedFacts(actual, () => undefined),
-    emitSideEffects: async () => undefined,
     getBoss: () => ({ send: async () => null }),
   };
 });
-vi.mock("../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async () => ({ id: "evt" }),
-}));
 vi.mock("../../utils/ai-feedback-events.js", () => ({
   emitAiDecision: async () => undefined,
 }));

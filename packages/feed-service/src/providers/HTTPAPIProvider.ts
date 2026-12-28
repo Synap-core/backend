@@ -25,6 +25,7 @@ import type {
   SourceProviderMeta,
   TestConnectionResult,
 } from "./ISourceProvider.js";
+import { SourceFetchError, sourceAnswerError } from "./ISourceProvider.js";
 
 // ── Config Schema ────────────────────────────────────────────────────────────
 
@@ -146,16 +147,15 @@ export class HTTPAPIProvider implements ISourceProvider {
 
     const response = await fetch(cfg.endpoint, init);
     if (!response.ok) {
-      throw new Error(
-        `HTTP API fetch failed: ${response.status} ${response.statusText}`
-      );
+      throw sourceAnswerError("HTTP API fetch failed", response);
     }
 
     const json: unknown = await response.json();
     const itemsCandidate = locateItems(json, cfg.itemsPath);
     if (!Array.isArray(itemsCandidate)) {
-      throw new Error(
-        `HTTP API response at path "${cfg.itemsPath ?? "<root>"}" is not an array`
+      throw new SourceFetchError(
+        `HTTP API response at path "${cfg.itemsPath ?? "<root>"}" is not an array`,
+        true
       );
     }
 

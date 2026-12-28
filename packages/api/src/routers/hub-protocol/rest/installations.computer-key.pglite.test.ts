@@ -170,6 +170,11 @@ beforeAll(async () => {
     `insert into users (id, email, user_type) values ($1,$2,'human'), ($3,$4,'human')`,
     [PERSON, "person@example.test", STRANGER, "stranger@example.test"]
   );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member'), (gen_random_uuid(), $2, 'member')`,
+    [PERSON, STRANGER]
+  );
   await q(
     `insert into users (id, email, name, user_type, agent_type, created_by_user_id, host_user_id, agent_metadata) values
       ($1,'mac@example.test','Mac','agent','machine',$5,NULL,'{"platform":"darwin","arch":"arm64","hostsServices":true}'::jsonb),

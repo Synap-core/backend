@@ -23,6 +23,7 @@ import {
   readDocumentVersionContent,
 } from "@synap/database";
 import {
+  isReleasedOnlyReader,
   loadReadableDocument,
   type DocumentRow,
 } from "../../utils/document-edit-access.js";
@@ -159,6 +160,72 @@ async function resolveVersionRow(
 }
 
 /**
+ * A guest may read a version only when it is a release at or before the
+ * current one. Anything else answers as a missing version (never "draft"), so
+ * a guest cannot probe for ids.
+ */
+async function assertReleasedForGuest(
+  document: Pick<DocumentRow, "id" | "releasedVersionId">,
+  row: Pick<VersionAtRow, "kind" | "releaseNumber">
+): Promise<void> {
+  const current = document.releasedVersionId
+    ? await db
+        .select({ releaseNumber: documentVersions.releaseNumber })
+        .from(documentVersions)
+        .where(
+          and(
+            eq(documentVersions.id, document.releasedVersionId),
+            eq(documentVersions.documentId, document.id),
+            eq(documentVersions.kind, "release")
+          )
+        )
+        .limit(1)
+    : [];
+  const currentNumber = current[0]?.releaseNumber ?? null;
+  if (
+    row.kind !== "release" ||
+    row.releaseNumber === null ||
+    currentNumber === null ||
+    row.releaseNumber > currentNumber
+  ) {
+    throw miss(
+      DOCUMENT_AT_MISS.versionNotFound,
+      "This document has no version with that id."
+    );
+  }
+}
+
+/**
+ * The same rule for a read by version id alone (`documents.getVersionPreview`):
+ * a missing row and a draft answer alike.
+ */
+export async function assertGuestMayReadVersion(
+  document: Pick<DocumentRow, "id" | "releasedVersionId">,
+  versionId: string
+): Promise<void> {
+  const [row] = await db
+    .select({
+      kind: documentVersions.kind,
+      releaseNumber: documentVersions.releaseNumber,
+    })
+    .from(documentVersions)
+    .where(
+      and(
+        eq(documentVersions.id, versionId),
+        eq(documentVersions.documentId, document.id)
+      )
+    )
+    .limit(1);
+  if (!row) {
+    throw miss(
+      DOCUMENT_AT_MISS.versionNotFound,
+      "This document has no version with that id."
+    );
+  }
+  await assertReleasedForGuest(document, row);
+}
+
+/**
  * The document's CURRENT body, as `documents.get` reads it (the 3-state
  * resolver): stored bytes (base64 for pdf/docx, else utf-8), an external
  * reference's URL, or the inline body. Stored bytes that are not text are
@@ -240,8 +307,14 @@ export async function readDocumentAt(
   at: string | undefined
 ): Promise<DocumentAtRead> {
   const document = await loadReadableDocument(userId, documentId);
-  const ref = parseDocumentAt(at);
+  const parsed = parseDocumentAt(at);
   const asked = (at ?? "").trim() || DOCUMENT_AT_LATEST;
+  // A project guest reads RELEASED versions only: `latest` (the working draft)
+  // reads as the current release, and a version ref must be a release at or
+  // before it. With no release there is nothing to read (NO_RELEASE).
+  const guest = await isReleasedOnlyReader(userId, document);
+  const ref: DocumentAtRef =
+    guest && parsed.kind === "latest" ? { kind: "released" } : parsed;
   if (ref.kind === "latest") {
     const body = await readCurrentDocumentBody(document);
     return {
@@ -260,6 +333,8 @@ export async function readDocumentAt(
     };
   }
   const row = await resolveVersionRow(document, ref);
+  if (guest && ref.kind !== "released")
+    await assertReleasedForGuest(document, row);
   const body = await readVersionBody(document, row);
   return {
     document,

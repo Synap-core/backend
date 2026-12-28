@@ -57,6 +57,7 @@ export function RenewRuleModal({
     onSuccess: async () => {
       await Promise.all([
         utils.skills.list.invalidate(),
+        utils.knowhow.overview.invalidate(),
         utils.skills.get.invalidate({ id: ruleId }),
         utils.skills.getRule.invalidate(),
         utils.knowhow.reachesNow.invalidate({ skillId: ruleId }),

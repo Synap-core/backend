@@ -17,7 +17,6 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     close: () => Promise<void>;
   },
-  emitted: [] as Array<Record<string, unknown>>,
   pushes: [] as Array<Record<string, unknown>>,
   sockets: [] as Array<Record<string, unknown>>,
   settled: [] as Array<{ playbookRunId: string }>,
@@ -58,16 +57,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    emitSideEffects: async (e: Record<string, unknown>) => {
-      h.emitted.push(e);
-    },
-  };
-});
-
 vi.mock("../../../notifications/expo-push.js", () => ({
   sendExpoPush: async (input: Record<string, unknown>) => {
     h.pushes.push(input);
@@ -93,7 +82,7 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => {
   return { ...actual, isPodReadOnly: async () => false };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,

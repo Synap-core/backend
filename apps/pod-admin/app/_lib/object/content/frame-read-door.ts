@@ -31,6 +31,7 @@
 
 import {
   CELL_FRAME_NO_READS,
+  isCellBridgePersonOnlyReadOp,
   type CellBridgeParamValue,
   type CellBridgeReadLoad,
   type CellBridgeReadOp,
@@ -237,8 +238,14 @@ export function readThroughFrameDoor(
   // A running page keeps its answers between visits (`kept-page-reads.ts`);
   // never a review surface's (sample or opt-in reads, not the page's own),
   // and never a read the frame asks with its own `version`: that one wants
-  // the pod's own "unchanged".
-  if (kept && surface.kind !== "cell-version" && !("version" in params)) {
+  // the pod's own "unchanged". Never a live source's: its service forbids
+  // keeping it, and its Retry must reach the pod.
+  if (
+    kept &&
+    surface.kind !== "cell-version" &&
+    !("version" in params) &&
+    !isCellBridgePersonOnlyReadOp(op)
+  ) {
     return kept.read(input as FrameReadInput, run);
   }
   return cachedFrameRead(cache, input as FrameReadInput, run);

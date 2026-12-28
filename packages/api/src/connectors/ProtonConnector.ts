@@ -125,6 +125,10 @@ export class ProtonConnector implements MessagingConnector {
     // No-op: inbound Proton mail arrives via the bridge, not webhooks.
   }
 
+  async verifyWebhook(): Promise<boolean> {
+    return false;
+  }
+
   async parseWebhook(): Promise<WebhookEvent | null> {
     return null;
   }

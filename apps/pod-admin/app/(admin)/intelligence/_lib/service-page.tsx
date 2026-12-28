@@ -186,7 +186,7 @@ export function ServicePage({ id }: { id: string }) {
               description:
                 "No AI turn is sent to it until you turn it on again.",
               consequence: (
-                <p className="text-[12.5px] text-foreground/75">
+                <p className="type-meta text-foreground/75">
                   {answers
                     ? `${s.name} answers now: once it is off, the pod moves to the next working service, or to the address it was installed with.`
                     : `${s.name} stops receiving AI turns from any space pinned to it.`}
@@ -205,7 +205,7 @@ export function ServicePage({ id }: { id: string }) {
         description:
           "Removes it from this pod. Registering it again needs its key.",
         consequence: (
-          <p className="text-[12.5px] text-foreground/75">
+          <p className="type-meta text-foreground/75">
             {s.name} is removed from this pod with its stored key.
             {answers
               ? " It answers now: the pod moves to the next working service, or to the address it was installed with."

@@ -87,7 +87,7 @@ export function TabSection({
 }
 
 const DOOR =
-  "inline-flex min-h-6 items-center text-[12.5px] font-medium text-primary underline-offset-2 hover:underline";
+  "inline-flex min-h-6 items-center type-meta font-medium text-primary underline-offset-2 hover:underline";
 
 /** A section's door to the object's home (Know-how, Permissions, AI providers). */
 export function TabDoor({ href, label }: { href: string; label: string }) {
@@ -131,10 +131,10 @@ export function RunsOnChoice({
         <Icon className="h-4 w-4" strokeWidth={1.75} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="text-[13px] font-medium text-foreground">
+        <span className="type-caption font-medium text-foreground">
           {resolveAgentRunsOnLabel(runsOn)}
         </span>
-        <span className="text-[12px] text-foreground/65">
+        <span className="type-meta text-foreground/65">
           {line ?? t(`agent.runsOn.line.${runsOn}`)}
         </span>
       </div>
@@ -360,20 +360,20 @@ export function AgentKnowsTab({
       ) : (
         <>
           {data.agent.delivery === "connects" && (
-            <p className="text-[12.5px] text-foreground/70">
+            <p className="type-meta text-foreground/70">
               {t(connectsLineKey(data.sentBy))}
               {data.lastSentAt &&
                 ` ${tk("reaches.lastSent", { when: formatRelative(data.lastSentAt) })}.`}
             </p>
           )}
           {data.unavailable.length > 0 && (
-            <p className="text-[12.5px] text-status-stale">
+            <p className="type-meta text-status-stale">
               {t("agent.knows.partial")}
             </p>
           )}
           {skills.length === 0 && rules.length === 0 ? (
             <div className="flex flex-col items-start gap-2">
-              <p className="text-[12.5px] text-foreground/65">
+              <p className="type-meta text-foreground/65">
                 {t("agent.knows.none")}
               </p>
               <TabDoor href={KNOWHOW_HREF} label={t("agent.knows.open")} />
@@ -405,7 +405,7 @@ export function AgentKnowsTab({
             </>
           )}
           {data.hiddenPersonal > 0 && (
-            <p className="text-[12px] text-foreground/55">
+            <p className="type-meta text-foreground/55">
               {t("agent.knows.hidden", { n: data.hiddenPersonal })}
             </p>
           )}
@@ -628,7 +628,7 @@ export function AgentPersonalities({
   return (
     <TabSection title={t("agent.pers.title")}>
       <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 rounded-lg px-3 py-3 ring-1 ring-inset ring-foreground/10">
-        <dt className="text-[12px] text-foreground/65">
+        <dt className="type-meta text-foreground/65">
           {t("agent.pers.default")}
         </dt>
         <dd className="flex flex-wrap items-center justify-between gap-2">
@@ -637,13 +637,13 @@ export function AgentPersonalities({
               <PersonalityChip p={view.default} />
             ) : view.defaultSlug ? (
               // A value its person can no longer wear: shown as it is.
-              <span className="text-[12px] text-status-stale">
+              <span className="type-meta text-status-stale">
                 {t("agent.pers.unresolved", {
                   name: humanizeToken(view.defaultSlug),
                 })}
               </span>
             ) : (
-              <span className="text-[12px] text-foreground/55">
+              <span className="type-meta text-foreground/55">
                 {t("agent.pers.none")}
               </span>
             )}
@@ -678,7 +678,7 @@ export function AgentPersonalities({
         </dd>
         {(view.available.length > 0 || (mayChange && addable.length > 0)) && (
           <>
-            <dt className="text-[12px] text-foreground/65">
+            <dt className="type-meta text-foreground/65">
               {t("agent.pers.canAlso")}
             </dt>
             <dd className="flex flex-wrap items-center justify-between gap-2">
@@ -778,9 +778,7 @@ export function SynapAiConnect({
   const utils = trpc.useUtils();
   return (
     <TabSection title={t("agent.connect.title")}>
-      <p className="text-[12.5px] text-foreground/70">
-        {t("agent.connect.lead")}
-      </p>
+      <p className="type-meta text-foreground/70">{t("agent.connect.lead")}</p>
       <AgentAccessChooser
         variant="inline"
         keyId={keyId}

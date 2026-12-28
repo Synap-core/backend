@@ -93,7 +93,6 @@ vi.mock("../utils/split-brain-service.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
   // Durable events: a door owes its fact in its write; not under test here.
   oweEvent: async () => ({
@@ -805,7 +804,13 @@ const WITHHELD_FILES: Record<string, string> = {
     "the single link writer: its endpoint-visibility check (by id, under the caller's floor) before writing an edge, never a listing",
   "routers/resource-state.ts": "the person's own pinned/recent items, by id",
   "routers/subscriptions.ts": "names subjects of reactions",
+  "notifications/run-subject-refused-notice.ts":
+    "the title of one run's subject, by id, for the one person told, when they read it",
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
+  "services/event-sync/declared-record-kinds.ts":
+    "the record that holds a universal code (dedup)",
+  "services/proposals/record-gate.ts":
+    "which of the records a request names this reader may read, by id: ids only, no row is listed",
   "services/whiteboards/place-on-board.ts":
     "reference check by id (entity cards the agent names): not a listing, by-id reads stay open",
   "services/capabilities/capability-run-subject.ts": "proposal title",
@@ -952,7 +957,6 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
   "workers/ai-workers.ts": "one entity, by id",
   "workers/automation-dry-run.ts":
     "an edit's before-state: one entity, by id, in the run's space",
-  "workers/cross-channel-notifier.ts": "one subject, by id",
   "workers/document-passages.ts":
     "re-embeds the entities that own one document, by document id",
   "workers/entity-embedding.ts": "indexes one row, by id",

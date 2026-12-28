@@ -70,10 +70,17 @@ const config: Config = {
           xl: 0.75,
           "2xl": 1,
           "3xl": 1.5,
-        }).map(([key, rem]) => [
-          key,
-          `calc(${rem}rem * var(--pa-radius-scale, 1))`,
-        ])
+        })
+          .map(([key, rem]) => [
+            key,
+            `calc(${rem}rem * var(--pa-radius-scale, 1))`,
+          ])
+          .concat([
+            // A space's arch (`identity-mark.tsx`): a shape, not a corner. Parts
+            // of its own box, so a half circle on top at every size; the dial
+            // above would bend it.
+            ["arch", "50% 50% 22.222% 22.222% / 40% 40% 17.778% 17.778%"],
+          ])
       ),
       letterSpacing: {
         tightest: "-0.025em",

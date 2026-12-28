@@ -272,7 +272,7 @@ export function ApiKeysSection() {
                   key={c}
                   textValue={categoryLabel(c)}
                   endContent={
-                    <span className="tabular text-[11px] text-foreground/60">
+                    <span className="tabular type-label text-foreground/60">
                       {typeCounts.get(c) ?? 0}
                     </span>
                   }
@@ -324,7 +324,7 @@ export function ApiKeysSection() {
               <SelectItem key={o.key}>{o.label}</SelectItem>
             ))}
           </Select>
-          <span className="tabular ml-auto text-[11.5px] text-foreground/65">
+          <span className="tabular ml-auto type-meta text-foreground/65">
             {shown.length} of {allKeys.length}
           </span>
         </div>
@@ -543,7 +543,7 @@ export function KeyRow({
             </DropdownMenu>
           </Dropdown>
         ) : (
-          <span className="px-2 text-[11px] text-foreground/65">read-only</span>
+          <span className="px-2 type-label text-foreground/65">read-only</span>
         )
       }
     />

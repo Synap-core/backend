@@ -65,7 +65,7 @@ export function RoomMessages({
           onRetry={() => void messages.refetch()}
         />
       ) : transcript.length === 0 ? (
-        <p className="text-[12.5px] text-foreground/65">No messages yet.</p>
+        <p className="type-meta text-foreground/65">No messages yet.</p>
       ) : (
         <ol className="flex flex-col">
           {transcript.map((message) => (
@@ -83,7 +83,7 @@ function TranscriptRow({ message }: { message: TranscriptMessage }) {
   });
   return (
     <li className="flex flex-col gap-1.5 border-b border-foreground/[0.06] py-3 first:pt-0 last:border-b-0">
-      <p className="flex flex-wrap items-baseline gap-x-2 text-[12.5px]">
+      <p className="flex flex-wrap items-baseline gap-x-2 type-meta">
         <span className="font-medium text-foreground">
           {messageAuthor(message)}
         </span>
@@ -97,7 +97,7 @@ function TranscriptRow({ message }: { message: TranscriptMessage }) {
       </p>
       <ContentBody prepared={prepared} />
       {prepared.truncated && (
-        <p className="text-[12px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           This message is longer than what is shown here.
         </p>
       )}

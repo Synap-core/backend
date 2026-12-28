@@ -232,29 +232,8 @@ describe("/receive-file-version — a version of a document the peer may write, 
   });
 });
 
-describe("body limit — counted on the bytes read, not on the header", () => {
-  it("a streamed body over 20 MB with no Content-Length is a 413, nothing stored", async () => {
-    const big = new TextEncoder().encode(
-      JSON.stringify(file({ contentBase64: "A".repeat(21 * 1024 * 1024) }))
-    );
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (let i = 0; i < big.length; i += 1 << 20) {
-          controller.enqueue(big.subarray(i, i + (1 << 20)));
-        }
-        controller.close();
-      },
-    });
-    const res = await syncReceiveApp.request("/receive-file", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${TOKEN}`,
-        "content-type": "application/json",
-      },
-      body: stream,
-      duplex: "half",
-    } as RequestInit);
-    expect(res.status).toBe(413);
-    expect(m.upload).not.toHaveBeenCalled();
-  });
-});
+// A streamed body over 20 MB with no Content-Length is cut by the app's
+// streamed cap, not by this router (a sub-app `bodyLimit` buffered the body
+// before the caller was checked): apps/api
+// security.streamed-body-limit.test.ts, "a door with a larger budget of its
+// own keeps it", rows /api/sync/receive and /api/sync/receive-file.

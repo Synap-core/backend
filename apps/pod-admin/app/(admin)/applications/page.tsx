@@ -247,7 +247,7 @@ function ApplicationsInner() {
 
         {(via === "all" || via === "key") && <PodAppsCard />}
 
-        <p className="max-w-2xl px-1 text-[12px] leading-5 text-foreground/65">
+        <p className="max-w-2xl px-1 type-meta leading-5 text-foreground/65">
           &ldquo;Sign in with your pod&rdquo; apps act as the person who signed
           in and only see what that person can see. Key apps act as their owner,
           within the spaces the key names. Claude/MCP acts as the person who
@@ -326,12 +326,12 @@ function SignInRequests({
         key="requests"
         aria-label="Sign-in requests"
         title={
-          <span className="text-[12.5px] text-foreground/65">
+          <span className="type-meta text-foreground/65">
             Sign-in requests in progress and past ({all.length})
           </span>
         }
       >
-        <p className="mb-2 max-w-2xl px-1 text-[12px] leading-5 text-foreground/65">
+        <p className="mb-2 max-w-2xl px-1 type-meta leading-5 text-foreground/65">
           Apps that started connecting but haven&apos;t finished, and requests
           that timed out, were declined or completed. Nothing here waits on you
           — a request that does is in Review.

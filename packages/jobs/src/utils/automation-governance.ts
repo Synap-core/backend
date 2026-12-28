@@ -22,8 +22,8 @@
  * proposals router lists rows WHERE status = 'pending' AND agent_user_id IS NOT
  * NULL (see packages/api/src/routers/proposals.ts). We therefore guarantee
  * attribution by writing a PENDING `proposals` row carrying `agentUserId`,
- * exactly like `createPendingProposal` does. The realtime broadcast +
- * emitSideEffects are supplementary nudges, mirrored here for parity.
+ * exactly like `createPendingProposal` does. The realtime broadcast
+ * is a supplementary nudge, mirrored here for parity.
  *
  * Ladder (precedence order, all in `resolveAgentGovernanceDecision` except RBAC):
  *   1. RBAC via verifyPermission (effective user = owning agent's user id) — here
@@ -141,6 +141,12 @@ export interface AutomationGovernanceOpts {
   ownerId: string;
   /** The authoring agent (`agent_user_id`): the ladder judges it, else `ownerId`. */
   actorAgentUserId?: string | null;
+  /**
+   * The automation is stamped to ask first (`automationAsksFirst`): a person's
+   * own run proposes its writes instead of granting them. Set from the run's
+   * `RunChainContext.asksFirstWrites`, never from a payload.
+   */
+  asksFirstWrites?: boolean;
   workspaceId: string;
   subjectType: string;
   /** "create" | "update" — the write action being governed. */
@@ -379,6 +385,22 @@ export async function decideAutomationWrite(
       // `"not-agent"` means the producer is not an agent → fall through to grant.
     }
 
+    // ── ASKS FIRST (founder, 27 Dec 2026, session dacc0961): an automation
+    // stamped `metadata.governance.forceProposeWrites` proposes its writes even
+    // for its owner. The ONE exception to "a person's own automation is
+    // governed by RBAC only"; absent stamp = the grant below, unchanged. The
+    // person's RBAC above has already run, and is never skipped.
+    if (opts.asksFirstWrites === true) {
+      return {
+        verdict: "propose",
+        propose: {
+          agentUserId: ownerId,
+          subjectUserId: ownerId,
+          policyReason:
+            policyReason ?? "This automation asks you before it writes.",
+        },
+      };
+    }
     return { verdict: "granted" };
   }
 
@@ -785,7 +807,10 @@ export async function guardProducerEffect(opts: {
  * have no interactive review surface).
  *
  * `governedAgentUserId` null (a person's own automation, or an agent's one the
- * owner approved in this exact definition) → `{ proceed }`, unchanged.
+ * owner approved in this exact definition) → `{ proceed }`, unchanged. (Writes
+ * are another matter: an automation stamped `forceProposeWrites` asks first even
+ * for its owner, `decideAutomationWrite`; founder, 27 Dec 2026, session dacc0961.
+ * This outward guard is not widened by it.)
  */
 export async function guardAgentOutwardEffect(opts: {
   /** The run's governed agent: `RunChainContext.actorAgentUserId`. */
