@@ -76,7 +76,8 @@ export const DISK_FREE_HYSTERESIS_BYTES = 1024 ** 3;
  * (EVENT_LOG_WARN_PCT), cleared HYSTERESIS_POINTS below it; never critical.
  */
 export const EVENT_LOG_ROWS_LIMIT = 5_000_000;
-export const EVENT_LOG_BYTES_LIMIT = 3 * 1024 ** 3;
+/** Decimal, as the sizes are written to the person ("2.4 GB"). */
+export const EVENT_LOG_BYTES_LIMIT = 3_000_000_000;
 export const EVENT_LOG_WARN_PCT = 80;
 
 /** Consecutive samples over a threshold before the alert is raised (~5 min). */

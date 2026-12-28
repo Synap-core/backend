@@ -309,7 +309,7 @@ describe("the jobs read's rows", () => {
 
 describe("the event log nearing the size to decide again", () => {
   const KEY = "events:size";
-  const GB = 1024 ** 3;
+  const GB = 1_000_000_000;
   const calm = { rows: 1_200_000, bytes: 0.8 * GB };
 
   it("under 80% of both limits: no alert, no state", () => {
@@ -337,7 +337,7 @@ describe("the event log nearing the size to decide again", () => {
     expect(n!.card!.label).toBe("Decide how long your pod keeps events");
     expect(n!.card!.why).toMatch(/4,000,000 events and takes 1 GB/);
     expect(n!.card!.why).toMatch(/80% of the size/);
-    expect(n!.card!.why).toMatch(/time to decide how long to keep events/);
+    expect(n!.card!.why).toMatch(/worth deciding how long to keep them/);
     expect(describeResourceAlert(KEY, "warning")).toBe(
       "Your pod’s event history is getting very large"
     );
@@ -367,7 +367,7 @@ describe("the event log nearing the size to decide again", () => {
     const over = evalAt({ eventLog: { rows: 4_100_000, bytes: 1 * GB } });
     const held = evalAt(
       { eventLog: { rows: 3_800_000, bytes: 1 * GB } }, // 76%
-      over.state,
+      planNotifications(over.state).state, // the person was told
       1
     );
     expect(held.state.metrics[KEY]!.level).toBe("warning");
