@@ -12,7 +12,7 @@ import type {
   ImportLabelRequest,
   ImportUnitLabel,
 } from "@synap/intelligence-client";
-import { createUnitsRun } from "../import-units.js";
+import { createUnitsRun, labelKinds } from "../import-units.js";
 import {
   deepStructureImportItems,
   type StructureCapableClient,
@@ -59,6 +59,8 @@ function fakeIs(
     modelFor?: (call: number, req: ImportLabelRequest) => string;
     /** From this call on (1-based), the IS refuses with this code. */
     failFrom?: { call: number; code: string };
+    /** The code one call is refused with, if any. */
+    codeOn?: (call: number) => string | undefined;
     /** What a call's answer holds, whatever the units it was asked for. */
     unitsFor?: (call: number, answered: ImportUnitLabel[]) => ImportUnitLabel[];
   } = {}
@@ -86,6 +88,14 @@ function fakeIs(
     async importLabel(req) {
       labelCalls.push(req);
       const call = labelCalls.length;
+      const code = opts.codeOn?.(call);
+      if (code)
+        return {
+          ok: false,
+          status: code === "is_route_missing" ? 404 : 503,
+          code,
+          error: "refused",
+        };
       if (opts.failFrom && call >= opts.failFrom.call)
         return {
           ok: false,
@@ -743,5 +753,114 @@ describe("units engine: one pin and one engine for a whole import", () => {
     expect(second.stats.engineFallback).toBeUndefined();
     expect(second.stats.notStructured).toEqual(["Beta.md"]);
     expect(second.stats.units).toMatchObject({ notLabelled: 1 });
+  });
+});
+
+describe("units engine: a busy model is not a gone model", () => {
+  const run = async (is: ReturnType<typeof fakeIs>, items: ImportItem[]) => {
+    const waits: number[] = [];
+    const res = await deepStructureImportItems(
+      items,
+      is.client,
+      { validSlugs: KINDS, engine: "units", concurrency: 1 },
+      {
+        logger,
+        sleep: async (ms) => {
+          waits.push(ms);
+        },
+      }
+    );
+    return { res, waits };
+  };
+
+  it("busy then answered: the same batch is asked again and labelled", async () => {
+    const is = fakeIs(keepAsKnowledge, {
+      codeOn: (call) => (call === 1 ? "MODEL_BUSY" : undefined),
+    });
+    const { res, waits } = await run(is, [note("Alpha", HEADED)]);
+    expect(waits).toEqual([2_000]);
+    expect(is.labelCalls).toHaveLength(2);
+    expect(res.stats.units).toMatchObject({ units: 2, notLabelled: 0 });
+  });
+
+  it("busy three times fails that note only; the next is still labelled", async () => {
+    const is = fakeIs(keepAsKnowledge, {
+      codeOn: (call) => (call <= 3 ? "MODEL_BUSY" : undefined),
+    });
+    const { res, waits } = await run(is, [
+      note("Alpha", HEADED),
+      note("Beta", HEADED),
+    ]);
+    expect(waits).toEqual([2_000, 8_000]);
+    expect(is.labelCalls).toHaveLength(4);
+    expect(res.stats.notStructured).toEqual(["Alpha.md"]);
+    expect(res.stats.notStructuredWhy?.["Alpha.md"]).toBe("the model was busy");
+    expect(res.stats.units).toMatchObject({ units: 2, notLabelled: 0 });
+    expect(res.stats).not.toHaveProperty("unitsStopped");
+  });
+});
+
+describe("units engine: decided by the first chunk that asked", () => {
+  it("a first chunk that labelled nothing does not leave later chunks to draw", async () => {
+    const is = fakeIs(keepAsKnowledge, {
+      codeOn: (call) =>
+        call <= 2 ? "is_invalid_response" : "is_route_missing",
+    });
+    const unitsRun = createUnitsRun();
+    const outs = [];
+    for (const title of ["Alpha", "Beta"])
+      outs.push(
+        await deepStructureImportItems(
+          [note(title, HEADED)],
+          is.client,
+          { validSlugs: KINDS, engine: "units", unitsRun },
+          { logger }
+        )
+      );
+    expect(is.structureCalls()).toBe(0);
+    expect(outs[1]!.stats.engineFallback).toBeUndefined();
+    expect(outs[1]!.stats.notStructured).toEqual(["Beta.md"]);
+    expect(outs[1]!.stats.units).toMatchObject({ notLabelled: 1 });
+  });
+});
+
+describe("units engine: what the label route is told and tells", () => {
+  it("sends a field's closed list, within the route's limits", () => {
+    const options = [
+      "x".repeat(201),
+      ...Array.from({ length: 60 }, (_, i) => `o${i}`),
+    ];
+    const [kind] = labelKinds(
+      new Set(["task"]),
+      new Map([
+        [
+          "task",
+          {
+            slug: "task",
+            fields: [
+              { slug: "status", valueType: "string", options },
+              { slug: "due", valueType: "date" },
+            ],
+          },
+        ],
+      ])
+    );
+    expect(kind!.fields[0]!.options).toEqual(options.slice(1, 51));
+    expect(kind!.fields[1]).toEqual({ key: "due", type: "date" });
+  });
+
+  it("counts a claim the IS dropped (its claim_dropped flag)", async () => {
+    const is = fakeIs((u) => ({
+      ...keepAsKnowledge(u),
+      claim: undefined,
+      flags: ["claim_dropped"],
+    }));
+    const res = await deepStructureImportItems(
+      [note("Alpha", HEADED)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    expect(res.stats.units).toMatchObject({ claimsDropped: 2 });
   });
 });
