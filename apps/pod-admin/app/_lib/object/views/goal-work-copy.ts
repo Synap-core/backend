@@ -19,6 +19,8 @@ export const en = {
   "goal.work.emptyPausedWaits":
     "This goal is paused. Its open jobs wait on you, above, and on a resume.",
   "goal.rail.paused": "Paused: nothing moves until it is resumed.",
+  "goal.doneWhen.title": "Done when",
+  "goal.act.takeBack": "Take back",
   "goal.loading": "Loading goal…",
   "goal.fact.project": "Project",
   "goal.fact.kind": "Kind of work",
@@ -28,7 +30,7 @@ export const en = {
   "goal.done.accepted": "Accepted.",
   "goal.done.sentBack": "Sent back.",
   "goal.done.reopened": "A new version is open.",
-  "goal.done.move": "{label} — done.",
+  "goal.done.move": "{label}: done.",
   "goal.work.failed": "Its jobs couldn’t be loaded.",
   "goal.work.retry": "Try again",
   "goal.work.truncated":
@@ -121,6 +123,8 @@ export const fr: Catalog<typeof en> = {
   "goal.work.emptyPausedWaits":
     "Cet objectif est en pause. Ses travaux ouverts vous attendent, ci-dessus, et attendent une reprise.",
   "goal.rail.paused": "En pause : rien n’avance tant qu’il n’est pas repris.",
+  "goal.doneWhen.title": "Terminé quand",
+  "goal.act.takeBack": "Reprendre",
   "goal.loading": "Chargement de l’objectif…",
   "goal.fact.project": "Projet",
   "goal.fact.kind": "Type de travail",
