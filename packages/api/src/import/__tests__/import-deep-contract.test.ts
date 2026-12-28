@@ -123,7 +123,7 @@ describe("a record drawn out of a note meets the contract", () => {
       deps
     );
     const made = creates(res.operations);
-    expect(made.map((o) => o.title).sort()).toEqual(["Nadia Ferro", "Cuisine"]);
+    expect(made.map((o) => o.title).sort()).toEqual(["Cuisine", "Nadia Ferro"]);
     expect(res.stats.extractedDropped["section-copy"]).toBe(1);
     const rels = res.operations.filter(
       (o) => o.op === "create_relation"
