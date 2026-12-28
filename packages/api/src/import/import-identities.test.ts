@@ -20,6 +20,7 @@ import {
   NAME_MATCH_TEXT_UNTICKED,
   planImportIdentities,
   planNameMatchedTextUpdates,
+  summarizeIdentities,
   type PodIdentityCandidate,
 } from "./import-identities.js";
 import {
@@ -495,6 +496,13 @@ describe("a file moved to another source links to its record by content", () => 
     });
   const linkOf = (p: ReturnType<typeof plan>) =>
     entityOp(p.operations, "t1").existingEntityId;
+
+  it("a moved file is said as moved, never as matched by name only", () => {
+    const p = plan({ records: [record(TWIN, OLD)] });
+    expect(p.moved.map((m) => m.entityId)).toEqual([TWIN]);
+    expect(summarizeIdentities(p).matchedByName).toBe(0);
+    expect(summarizeIdentities(p).rows.matchedByName).toEqual([]);
+  });
 
   it("links it, writes its new path and says where it moved from", () => {
     // A hand-made note of the same name, older: the file's own record wins.

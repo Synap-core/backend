@@ -61,6 +61,8 @@ describe("tool profiles", () => {
         "synap_ask_person",
         "synap_complete_session",
         "synap_load_skill",
+        // A wish finds its ready goal or playbook without unlocking a group.
+        "synap_match_playbooks",
         "synap_call_tool",
         // K2 W1 (founder decision k2-outside-agents, 22 Dec 2026): the
         // standing rules reach every agent that connects, entry keys too.
@@ -69,11 +71,11 @@ describe("tool profiles", () => {
     );
   });
 
-  it("legacy (NULL) and builder keys list every tool; an entry key reaches the 16 entry tools and its unlocked groups", () => {
+  it("legacy (NULL) and builder keys list every tool; an entry key reaches the 17 entry tools and its unlocked groups", () => {
     expect(visibleToolNames({ profile: null, groups: [] })).toBeNull();
     expect(visibleToolNames({ profile: "builder", groups: [] })).toBeNull();
 
-    expect(entryToolNames()).toHaveLength(16);
+    expect(entryToolNames()).toHaveLength(17);
     const entry = entryToolNames(true);
     const entryOnly = visibleToolNames({ profile: "entry", groups: [] })!;
     expect([...entryOnly].sort()).toEqual([...entry].sort());

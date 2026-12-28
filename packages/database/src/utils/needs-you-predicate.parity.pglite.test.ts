@@ -295,6 +295,7 @@ const PERSON_DELIVERABLES: Array<[string, NeedsYouSlotFacts]> = [
       owner: "human",
       kind: "criterion",
       criterionKey: "k",
+      askedBy: "agent-1",
       ask: { mode: "choose", options: [] },
     },
   ],
@@ -318,6 +319,18 @@ const ROWS: ReadonlyArray<{
     session: LIVE,
     slot: { ...ASK, owner: "agent" },
   },
+  // An agent's own open deliverable has NO owner (unblocking deletes it, never
+  // writes 'agent'): the predicate is NULL, and `NOT NULL` counted it.
+  {
+    rulesOut: "an open slot with no owner counted as owed (NOT NULL is NULL)",
+    session: LIVE,
+    slot: { label: "Landing copy", key: "landing-copy" } as NeedsYouSlotFacts,
+  },
+  {
+    rulesOut: "an open slot with a null owner counted as owed",
+    session: LIVE,
+    slot: { ...ASK, owner: null },
+  },
   {
     rulesOut: "retired read as owed",
     session: LIVE,
@@ -328,6 +341,18 @@ const ROWS: ReadonlyArray<{
     rulesOut: "criterion read as asked",
     session: LIVE,
     slot: { owner: "human", criterionKey: "k" },
+  },
+  {
+    rulesOut: "a failed check's old card still listed (decision 472bad3b)",
+    session: LIVE,
+    slot: {
+      owner: "human",
+      kind: "criterion",
+      criterionKey: "k",
+      blockedReason: "decision",
+      owedSince: ago(DAY),
+      ask: { mode: "choose", options: [] },
+    },
   },
   {
     rulesOut: "empty criterion key read as a cause",
@@ -540,6 +565,7 @@ const ROWS: ReadonlyArray<{
       owner: "human",
       kind: "criterion",
       criterionKey: "k",
+      askedBy: "agent-1",
       ask: { mode: "choose", options: [] },
     },
   },
@@ -797,6 +823,31 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
     }
   });
 
+  it("a session with 1 ask and 4 ownerless open slots counts 1 and lists 1", async () => {
+    // Live session a6bfde70: 5 counted, 1 listed. Every slot of the session is
+    // classed (as \`countNeedsYouOwed\` does), the count is what the rule lists.
+    const session = LIVE;
+    const slots: Array<Record<string, unknown>> = [
+      { ...ASK, label: "the ask" },
+      { label: "doc a", key: "doc-a" },
+      { label: "doc b", key: "doc-b" },
+      { label: "branch", key: "branch" },
+      { label: "pull request", key: "pr", owner: null },
+    ];
+    const id = await insertSession(session, slots);
+    const rows = await run(drizzleSql`
+      select ${needsYouSlotClassSql("fs", NOW)} as c
+      from focus_sessions fs, jsonb_array_elements(fs.expected_outputs) as slot
+      where fs.id = ${id}::uuid`);
+    const counted = rows.filter((r) => r.c === "needs_you").length;
+    const listed = slots.filter(
+      (sl) =>
+        classifyOwedAsk(sl as never, factsOf(session), NOW) === "needs_you"
+    ).length;
+    expect({ counted, listed }).toEqual({ counted: 1, listed: 1 });
+    expect(rows.filter((r) => r.c !== null)).toHaveLength(1);
+  });
+
   it("one page read (the joined event clocks) agrees on every row", async () => {
     const page: Array<{
       id: string;
@@ -950,6 +1001,12 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
           f2,
         ],
         { first: null, second: false },
+      ],
+      // A failed check's old card folded there is nobody's question: it never
+      // hides the next one (decision 472bad3b).
+      [
+        [answered, { ...f1, kind: "criterion", askedBy: undefined }, f2],
+        { first: true, second: false },
       ],
     ] as const) {
       const id = await insertSession(LIVE, [...slots]);

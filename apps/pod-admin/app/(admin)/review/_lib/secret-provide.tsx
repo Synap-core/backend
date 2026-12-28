@@ -135,7 +135,7 @@ export function SecretProvide({
 
   return (
     <div data-secret-give="" className="flex flex-col gap-4">
-      <p className="text-[15px] leading-relaxed text-foreground">
+      <p className="type-body leading-relaxed text-foreground">
         {withName(sentence, MARK, name)}
       </p>
       {sheet.choices.length > 0 && changing && !adding && (
@@ -161,7 +161,7 @@ export function SecretProvide({
       {!purpose && (
         <p
           data-secret-no-purpose=""
-          className="flex flex-wrap items-center gap-2 text-[13.5px] text-status-stale"
+          className="flex flex-wrap items-center gap-2 type-caption text-status-stale"
         >
           {ASK_COPY.provideNoPurpose}
           {onAskWhatFor && (
@@ -178,7 +178,7 @@ export function SecretProvide({
         </p>
       )}
       {!has && !adding && (
-        <p data-secret-none="" className="text-[13.5px] text-foreground/85">
+        <p data-secret-none="" className="type-caption text-foreground/85">
           {t("secret.none")}
         </p>
       )}
@@ -256,7 +256,7 @@ export function SecretProvide({
       </InDecisionBar>
       <p
         data-secret-grant-note=""
-        className="text-[12.5px] leading-relaxed text-foreground/80"
+        className="type-meta leading-relaxed text-foreground/80"
       >
         {secretNote(card)} {t("secret.stays")}
       </p>
@@ -292,8 +292,10 @@ export function SecretFacts({ sheet }: { sheet: SecretSheet }) {
       <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-3">
         {facts.map(([label, value]) => (
           <div key={label} className="flex min-w-0 flex-col gap-0.5">
-            <dt className="text-[12.5px] text-foreground/75">{label}</dt>
-            <dd className="break-words text-[14px] text-foreground">{value}</dd>
+            <dt className="type-meta text-foreground/75">{label}</dt>
+            <dd className="break-words type-row-title text-foreground">
+              {value}
+            </dd>
           </div>
         ))}
       </dl>

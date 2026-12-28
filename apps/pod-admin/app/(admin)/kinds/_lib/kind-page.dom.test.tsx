@@ -210,6 +210,17 @@ describe("a kind with no records", () => {
     expect(group("Made by")).toBe("Made byPlan a show");
   });
 
+  it("one side at a time: a record open beside the page replaces the kind's panel", () => {
+    open();
+    expect(group("Works on it")).toBeDefined();
+    act(() => root!.unmount());
+    document.body.innerHTML = "";
+    h.search = `beside=entity:${SPACE}`;
+    open();
+    expect(group("Works on it")).toBeUndefined();
+    expect(host.querySelector("aside")).toBeNull();
+  });
+
   it("its ⋯ menu holds How it looks and Ask the AI to set it up", async () => {
     open();
     const more = host.querySelector<HTMLElement>(

@@ -29,6 +29,12 @@ const holder = vi.hoisted(() => ({
   ceiling: { limit: null as number | null, used: 0 },
 }));
 
+const stateHint = vi.hoisted(() => ({ ask: vi.fn() }));
+vi.mock("../../package-updates/state-waits.js", () => ({
+  STATE_WAITS_FOR_UPDATE: "STATE_WAITS_FOR_UPDATE",
+  stateWaitsHint: stateHint.ask,
+}));
+
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const mocked = {
@@ -50,7 +56,6 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
   // `entities.update` owes its fact in the write's transaction (E-gamma):
   // the row is owed for real (`event_outbox`, below); its delivery is not
@@ -164,7 +169,7 @@ vi.mock(
 );
 vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logEvent: vi.fn(async () => undefined),
+  logRequested: vi.fn(async () => undefined),
 }));
 vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -173,10 +178,6 @@ vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
 vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: vi.fn(async () => undefined),
-}));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async () => null),
 }));
 vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -214,6 +215,7 @@ import {
   profiles,
   profileProperties,
   propertyDefs,
+  spaceAccess,
   type db as DatabaseHandle,
   lifecycleTransitionOutbox,
   eventOutbox,
@@ -277,6 +279,8 @@ async function freshDb() {
   // The outbox an entity door owes its fact in (E-gamma), as the shared
   // fixture builds it.
   await client.exec(pgliteTableDdl(eventOutbox as unknown as PgTable));
+  // Which spaces use a shared role: whoever edits there corrects a lead.
+  await client.exec(pgliteTableDdl(spaceAccess as unknown as PgTable));
   await client.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
   );
@@ -731,5 +735,93 @@ describe("entity/update_pack — the approval half", () => {
     expect((result as { refusals: string[] }).refusals).toEqual([
       "T0: Changed since this pack was filed (title) — not overwritten",
     ]);
+  });
+});
+
+describe("updateEntities — a state a waiting update adds", () => {
+  const WS = "0bbbbbbb-0000-4000-8000-000000000002";
+
+  async function seedStageKind(client: PGlite) {
+    const profileId = randomUUID();
+    const defId = randomUUID();
+    await client.query(
+      `insert into workspaces (id, name, owner_id) values ($1, 'CRM', $2)`,
+      [WS, USER]
+    );
+    await client.query(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), WS, USER]
+    );
+    await client.query(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active)
+       values ($1, 'lead', 'Lead', 'kind', 'system', 'pod', true)`,
+      [profileId]
+    );
+    await client.query(
+      `insert into property_defs (id, slug, value_type, profile_id, constraints)
+       values ($1, 'stage', 'string', $2, '{"enum":["lead","won"]}'::jsonb)`,
+      [defId, profileId]
+    );
+    await client.query(
+      `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle)
+       values ($1, $2, false, 0, false)`,
+      [profileId, defId]
+    );
+    const id = randomUUID();
+    await client.query(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties)
+       values ($1, $2, $3, $4, 'lead', 'L', $5::jsonb)`,
+      [id, USER, WS, profileId, JSON.stringify({ stage: "lead" })]
+    );
+    holder.verdicts.set(id, "execute");
+    return { id, profileId };
+  }
+
+  beforeEach(() => stateHint.ask.mockReset());
+
+  it("a refused item says an update adds the state, with the code, and the lookup got the typed refusal", async () => {
+    const { client, database } = await freshDb();
+    const { id, profileId } = await seedStageKind(client);
+    stateHint.ask.mockResolvedValue({
+      sentence: "An update of this space adds this state. Accept it first.",
+    });
+
+    const result = await updateEntities({
+      ctx: ctx(database),
+      agentUserId: AGENT,
+      items: [{ id, patch: { properties: { stage: "booked" } } }],
+    });
+
+    expect(result.applied).toEqual([]);
+    expect(result.skipped).toHaveLength(1);
+    expect(result.skipped[0]).toMatchObject({
+      id,
+      reasonCode: "STATE_WAITS_FOR_UPDATE",
+    });
+    expect(result.skipped[0]!.reason).toContain(
+      "Value 'booked' not in enum: lead, won. An update of this space adds this state."
+    );
+    expect(stateHint.ask).toHaveBeenCalledWith({
+      userId: USER,
+      workspaceId: WS,
+      profileId,
+      refused: [{ field: "stage", rejected: ["booked"] }],
+    });
+  });
+
+  it("with no update adding it, the item reads as ever and carries no code", async () => {
+    const { client, database } = await freshDb();
+    const { id } = await seedStageKind(client);
+    stateHint.ask.mockResolvedValue(null);
+
+    const result = await updateEntities({
+      ctx: ctx(database),
+      agentUserId: AGENT,
+      items: [{ id, patch: { properties: { stage: "nowhere" } } }],
+    });
+
+    expect(result.skipped).toHaveLength(1);
+    expect(result.skipped[0]!.reason).toMatch(/not in enum: lead, won$/);
+    expect(result.skipped[0]).not.toHaveProperty("reasonCode");
   });
 });

@@ -223,7 +223,7 @@ export function InstalledHereBody({
             />
             <Link
               href="/marketplace"
-              className={`inline-flex items-center gap-1.5 rounded-sm text-[12.5px] font-medium text-primary hover:underline ${FOCUS_RING}`}
+              className={`inline-flex items-center gap-1.5 rounded-sm type-meta font-medium text-primary hover:underline ${FOCUS_RING}`}
             >
               {t("here.browse")} <ArrowRight size={13} />
             </Link>
@@ -307,19 +307,19 @@ function InstallationItem({
             slug: row.capabilityKey,
             source: "synap",
           })}
-          className={`min-w-0 rounded-sm text-[13px] font-medium text-foreground hover:underline ${FOCUS_RING}`}
+          className={`min-w-0 rounded-sm type-caption font-medium text-foreground hover:underline ${FOCUS_RING}`}
         >
           {capabilityName(row)}
         </Link>
         {version && (
-          <span className="text-[12px] text-foreground/65">
+          <span className="type-meta text-foreground/65">
             {t("here.version", { version })}
           </span>
         )}
         {pill && <StatusPill kind={pill.kind} label={pill.label} />}
       </div>
       {notes.length > 0 && (
-        <ul className="flex flex-col gap-1 pl-6 text-[12px]">
+        <ul className="flex flex-col gap-1 pl-6 type-meta">
           {notes.map((n, i) => (
             <li
               key={i}
@@ -404,7 +404,7 @@ export function FinishCard({
       })}
     >
       <div className="flex flex-col gap-2" data-finish={row.capabilityKey}>
-        <ol className="flex list-decimal flex-col gap-1 pl-5 text-[12.5px] text-foreground/80">
+        <ol className="flex list-decimal flex-col gap-1 pl-5 type-meta text-foreground/80">
           {steps.steps.map((s, i) => (
             <li key={i}>{s}</li>
           ))}
@@ -513,7 +513,7 @@ export function EditSettings({
       ) : placement.data?.settingsProblem ? (
         <p
           role="alert"
-          className="flex items-start gap-2 text-[12.5px] text-status-down"
+          className="flex items-start gap-2 type-meta text-status-down"
         >
           <CircleAlert size={14} className="mt-0.5 shrink-0" />
           {t("install.settingsBroken", {
@@ -521,7 +521,7 @@ export function EditSettings({
           })}
         </p>
       ) : !decl || !draft ? (
-        <p className="flex items-center gap-2 text-[12.5px] text-foreground/65">
+        <p className="flex items-center gap-2 type-meta text-foreground/65">
           <CheckCircle2 size={14} className="shrink-0" />
           {t("here.noSettings")}
         </p>

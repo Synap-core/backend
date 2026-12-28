@@ -39,6 +39,16 @@ const PR = {
 };
 const WORK = { kind: "code", label: "the fix" };
 
+/** A card filed on a check the AI failed twice, before decision 472bad3b. */
+const OLD_CARD = {
+  key: "check-tests",
+  kind: "criterion",
+  label: "Check: tests pass",
+  criterionKey: "tests-pass",
+  owner: "human",
+  status: "pending",
+};
+
 type Slot = Record<string, unknown>;
 
 const ROWS: ReadonlyArray<{ rulesOut: string; slots: Slot[] }> = [
@@ -80,6 +90,21 @@ const ROWS: ReadonlyArray<{ rulesOut: string; slots: Slot[] }> = [
   {
     rulesOut: "a person's slot read as not outstanding",
     slots: [PR, { ...WORK, owner: "human" }],
+  },
+  // Finding ce6d76f9: the old card kept a session with an open PR off the
+  // merge hold; it went stale, then was cancelled.
+  {
+    rulesOut: "a failed check's old card read as open work",
+    slots: [PR, OLD_CARD],
+  },
+  { rulesOut: "an old card alone held on a merge", slots: [OLD_CARD] },
+  {
+    rulesOut: "a grade addressed to the person read as an old card",
+    slots: [PR, { ...OLD_CARD, outputKey: "the-fix" }],
+  },
+  {
+    rulesOut: "a grade an agent asked read as an old card",
+    slots: [PR, { ...OLD_CARD, askedBy: "agent-1" }],
   },
   {
     rulesOut: "a PR slot without a url held",
@@ -146,6 +171,17 @@ describe("onlyOpenPullRequestsWhere", () => {
         held: await ask(onlyOpenPullRequestsWhere(value(slots))),
       }).toEqual({ rulesOut, held: reference(slots) });
     }
+  });
+
+  it("an old card beside an open PR is held, in the SQL itself, not only in parity", async () => {
+    expect(await ask(onlyOpenPullRequestsWhere(value([PR, OLD_CARD])))).toBe(
+      true
+    );
+    expect(
+      await ask(
+        onlyOpenPullRequestsWhere(value([PR, { ...OLD_CARD, askedBy: "a" }]))
+      )
+    ).toBe(false);
   });
 
   it("a non-array value holds nothing (and does not throw)", async () => {

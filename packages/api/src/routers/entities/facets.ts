@@ -30,6 +30,9 @@ import {
   proposedMessageFor,
 } from "../../utils/permission-check.js";
 import { auditLog } from "../../utils/audit-log.js";
+import { resolveFanOutOrigin } from "../../utils/fan-out-origin.js";
+import { commitEntityWrite } from "../../services/entities/entity-fact.js";
+import { dispatchOwed } from "@synap/events";
 import {
   roleRowInKeyReach,
   roleWriteGrantSpace,
@@ -48,14 +51,27 @@ import {
   moveHoldInputShape,
 } from "../../services/lifecycle/hold-input.js";
 import { moveFactsWithoutMoveMessage } from "@synap-core/types/lifecycle";
+import { createLogger } from "@synap-core/core";
+import { stampFacetUpdate } from "../../services/proposals/stamp-materialized.js";
 import { canWriteFacet } from "../../utils/facet-write-gate.js";
+import { isAiWriteRequest } from "../../utils/ai-write.js";
+import {
+  isOthersUnplacedRecord,
+  isWorkedOnRole,
+  mayWorkOnRecord,
+  ownerGivesRoleMessage,
+  spaceToWorkFrom,
+} from "../../utils/record-write-rule.js";
+import { readOnlyRoleReason } from "../../utils/read-only-words.js";
 import {
   entityWriteVisibleWhere,
-  emitFacetSideEffects,
+  oweFacetFacts,
   resolveFacetProfileSlug,
   FACET_SOURCE_ENUM,
   AUTOMATION_CONTEXT_INPUT,
 } from "./helpers.js";
+
+const logger = createLogger({ module: "entities-facets" });
 
 /**
  * A role write is bounded by the calling key's grant where the ROLE lives,
@@ -116,12 +132,29 @@ export const facetProcs = {
           isNull(entities.deletedAt),
           entityWriteVisibleWhere(ctx.userId)
         ),
-        columns: { id: true, workspaceId: true, type: true, title: true },
+        columns: {
+          id: true,
+          userId: true,
+          workspaceId: true,
+          type: true,
+          title: true,
+        },
       });
       if (!parent) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: `Entity not found: ${input.entityId}`,
+        });
+      }
+      // In no space, no role decides: its owner, or an editor of its project.
+      if (
+        parent.workspaceId === null &&
+        !(await mayWorkOnRecord(parent, ctx.userId, "role.add"))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person this record belongs to, or somebody who may edit a project it is filed in, can add a role to it. Nothing was changed.",
         });
       }
 
@@ -291,6 +324,17 @@ export const facetProcs = {
           if (target.profileKind !== "role") {
             throw new FacetProfileKindError(target.id, target.slug);
           }
+          // Such a role lets the people of the spaces that use it correct the
+          // record: a project's editors do not hand somebody else's out.
+          if (
+            isWorkedOnRole(target.slug) &&
+            (await isOthersUnplacedRecord(parent, ctx.userId))
+          ) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: await ownerGivesRoleMessage(parent, ctx.userId),
+            });
+          }
           const applicableKinds = target.applicableKinds ?? [];
           if (
             applicableKinds.length > 0 &&
@@ -448,50 +492,54 @@ export const facetProcs = {
 
       // 3. Write — the ONE door.
       const database = await getDb();
-      // Must be the shared singleton, not `new EventRepository(sql)` — a fresh
-      // instance has no registered hooks, so emitCompleted()'s append silently
-      // never reaches the realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const facetRepo = new FacetRepository(database, eventRepo);
-      const facet = await facetRepo.attach(
-        {
-          entityId: input.entityId,
-          profileId: input.profileId,
-          profileSlug: input.profileSlug,
-          userId: ctx.userId,
-          workspaceId: facetWorkspaceId,
-          contextEntityId: input.contextEntityId ?? null,
-          status: input.status,
-          properties: input.properties,
-          // Provenance (Wave B3) — the ACTOR, resolved from the input (the
-          // agent's own inline door, which names itself) OR the context (the
-          // DELEGATED door: `applyProposalApproval`'s composite caller, whose
-          // `userId` is the APPROVER and whose `agentUserId` is the agent that
-          // authored the proposal). Reading `input` alone stamped every
-          // approved facet attach `created_by_kind = 'human'`, which is the
-          // approver impersonating the agent. Attribution only — the governance
-          // gate above deliberately keeps reading `input.agentUserId`, since
-          // re-gating an already-approved write would re-propose it.
-          agentUserId: actingAgentUserId,
-          sourceProposalId: ctx.governanceProposalId,
-          correlationId,
-          // The door announces a NEW attach itself (`notifyFacetAttached` →
-          // `emitFacetSideEffects`, wired at boot) — every attach path, not
-          // only this router. This is what it cannot know on its own.
-          emitContext: {
-            sessionId: ctx.sessionId ?? null,
-            origin: ctx.origin,
-            proposalId: ctx.governanceProposalId,
-            automationContext: input.automationContext,
-            entityTitle: parent.title,
-            contextEntityTitle: contextEntityTitle ?? null,
-            fallbackWorkspaceId: governanceWorkspaceId,
-          },
-        },
-        ctx.userId
+      const attachOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: ctx.governanceProposalId,
+        subjectType: "entity_facet",
+      });
+      const fact = { id: randomUUID(), at: new Date() };
+      const { result: facet, afterCommit } = await commitEntityWrite(
+        database,
+        (tx, events) =>
+          new FacetRepository(tx as unknown as typeof db, events).attach(
+            {
+              entityId: input.entityId,
+              profileId: input.profileId,
+              profileSlug: input.profileSlug,
+              userId: ctx.userId,
+              workspaceId: facetWorkspaceId,
+              contextEntityId: input.contextEntityId ?? null,
+              status: input.status,
+              properties: input.properties,
+              // Provenance (Wave B3) — the ACTOR, resolved from the input (the
+              // agent's own inline door, which names itself) OR the context (the
+              // DELEGATED door: `applyProposalApproval`'s composite caller, whose
+              // `userId` is the APPROVER and whose `agentUserId` is the agent that
+              // authored the proposal). Reading `input` alone stamped every
+              // approved facet attach `created_by_kind = 'human'`, which is the
+              // approver impersonating the agent. Attribution only — the governance
+              // gate above deliberately keeps reading `input.agentUserId`, since
+              // re-gating an already-approved write would re-propose it.
+              agentUserId: actingAgentUserId,
+              sourceProposalId: ctx.governanceProposalId,
+              correlationId,
+              // The door owes a NEW attach's facts itself (`registerRoleAttachFacts`),
+              // for every path. This is what it cannot know on its own.
+              emitContext: {
+                fact,
+                sessionId: ctx.sessionId ?? null,
+                origin: attachOrigin,
+                automationContext: input.automationContext,
+                entityTitle: parent.title,
+                contextEntityTitle: contextEntityTitle ?? null,
+                fallbackWorkspaceId: governanceWorkspaceId,
+              },
+            },
+            ctx.userId
+          )
       );
 
-      // 4. .completed (the emit chain is the door's — see above)
+      // 4. The log row takes the owed id, so the delivery adopts it.
       await auditLog({
         subjectType: "entity_facet",
         action: "attach",
@@ -504,7 +552,10 @@ export const facetProcs = {
         workspaceId: governanceWorkspaceId,
         correlationId,
         data: { entityId: input.entityId, facetId: facet.id },
+        id: fact.id,
+        timestamp: fact.at,
       });
+      await afterCommit();
 
       return {
         status: "attached" as const,
@@ -547,9 +598,30 @@ export const facetProcs = {
       // A workspace-scoped role is shared operational state (owner/admin/editor
       // of that workspace); a pod-wide role answers to the pod owner/admins.
       const existing = await facetRepo.getById(input.facetId);
+      const mayWrite = existing
+        ? await canWriteFacet(existing, ctx.userId, "role.change")
+        : false;
+      // A shared lead or client: also whoever may edit in a space that uses it,
+      // and that space decides.
+      const workedFrom =
+        existing && !mayWrite
+          ? await spaceToWorkFrom(
+              existing.entityId,
+              ctx.userId,
+              "role.change",
+              ctx.workspaceId ?? null,
+              existing.id
+            )
+          : null;
+      const readOnly =
+        existing && !mayWrite && !workedFrom
+          ? await readOnlyRoleReason(existing, ctx.userId)
+          : null;
+      if (readOnly)
+        throw new TRPCError({ code: "FORBIDDEN", message: readOnly });
       if (
         !existing ||
-        !(await canWriteFacet(existing, ctx.userId)) ||
+        !(mayWrite || workedFrom) ||
         !(await roleRowInKeyReach(existing.id))
       ) {
         throw new TRPCError({
@@ -572,11 +644,15 @@ export const facetProcs = {
       });
       // The gate decides where it always has: the row's space, else the lens.
       const governanceWorkspaceId =
-        existing.workspaceId ?? ctx.workspaceId ?? null;
+        existing.workspaceId ?? workedFrom ?? ctx.workspaceId ?? null;
       // A shared role's row names no space: its proposal and audit are filed in
       // the space the grant was checked in. Record only.
       const filedWorkspaceId =
-        existing.workspaceId ?? grantWorkspaceId ?? ctx.workspaceId ?? null;
+        existing.workspaceId ??
+        workedFrom ??
+        grantWorkspaceId ??
+        ctx.workspaceId ??
+        null;
 
       // LIFECYCLE SPLIT (work model L2): a ROLE's status — `status`, or its
       // lifecycle property — is MOVED through the one door (`moveStatus`:
@@ -706,6 +782,8 @@ export const facetProcs = {
         subjectType: "facet",
         action: "update",
         source: input.source,
+        // Somebody else's lead or client: an AI asks its person first.
+        forcePropose: workedFrom !== null && isAiWriteRequest(input),
         reasoning: input.reasoning,
         correlationId,
         requestedEventId: requestedEvent?.id,
@@ -739,19 +817,82 @@ export const facetProcs = {
         };
       }
 
-      // 3. Write
-      const facet = await facetRepo.update(
-        input.facetId,
-        {
-          status: input.status,
-          properties: input.properties,
-          workspaceId: input.workspaceId ?? undefined,
-        },
-        ctx.userId,
-        existing.userId
-      );
+      // 3. Write. Read around it for the undo record: `existing` was read
+      // before the gate, so another change could have landed since.
+      const receiptId =
+        "granted" in perm ? perm.autoApprovedProposalId : undefined;
+      const undoBefore = receiptId
+        ? await facetRepo.getById(input.facetId)
+        : null;
+      const roleSlug = await resolveFacetProfileSlug(existing.profileId);
+      const updateOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: ctx.governanceProposalId,
+        subjectType: "entity_facet",
+      });
+      // The change and what it says commit together (durable events).
+      const updated = await commitEntityWrite(db, async (tx, events) => {
+        const row = await new FacetRepository(
+          tx as unknown as typeof db,
+          events
+        ).update(
+          input.facetId,
+          {
+            status: input.status,
+            properties: input.properties,
+            workspaceId: input.workspaceId ?? undefined,
+          },
+          ctx.userId,
+          existing.userId
+        );
+        const owed = await oweFacetFacts(tx, {
+          action: "update",
+          entityId: existing.entityId,
+          facetId: row.id,
+          profileSlug: roleSlug,
+          status: row.status,
+          changedKeys: [
+            ...(input.status !== undefined ? ["status"] : []),
+            ...(input.properties ? Object.keys(input.properties) : []),
+          ],
+          userId: ctx.userId,
+          agentUserId: input.agentUserId,
+          workspaceId: row.workspaceId ?? governanceWorkspaceId,
+          sessionId: ctx.sessionId ?? null,
+          entityTitle: parentForUpdate?.title,
+          automationContext: input.automationContext,
+          origin: updateOrigin,
+        });
+        return { row, owed };
+      });
+      await updated.afterCommit();
+      const { row: facet, owed: updateFacts } = updated.result;
 
-      // 4. .completed + emit
+      // Only a change of fields: undo does not restore a role's status. A role
+      // with a lifecycle had its status moved above, under a record of its own,
+      // and `undoBefore` is read after that; without one, a write that set a
+      // status too stays unstamped, and revert says so.
+      if (receiptId && undoBefore && input.status === undefined) {
+        // Best-effort: the write is committed; a failed stamp leaves the
+        // receipt unstamped (revert then fails loud), never fails the write.
+        try {
+          await stampFacetUpdate({
+            proposalId: receiptId,
+            entityId: existing.entityId,
+            facetId: facet.id,
+            before: undoBefore.properties,
+            after: facet.properties,
+            database: await getDb(),
+          });
+        } catch (err) {
+          logger.error(
+            { err, proposalId: receiptId, facetId: facet.id },
+            "[entities.updateFacet] undo record NOT stamped: this change cannot be undone"
+          );
+        }
+      }
+
+      // 4. The log row takes the owed id, so the delivery adopts it.
       await auditLog({
         subjectType: "entity_facet",
         action: "update",
@@ -761,27 +902,10 @@ export const facetProcs = {
         agentUserId: input.agentUserId,
         workspaceId: filedWorkspaceId,
         correlationId,
+        id: updateFacts[0].id,
+        timestamp: updateFacts[0].at,
       });
-
-      const changedKeys = [
-        ...(input.status !== undefined ? ["status"] : []),
-        ...(input.properties ? Object.keys(input.properties) : []),
-      ];
-      emitFacetSideEffects({
-        action: "update",
-        entityId: existing.entityId,
-        facetId: facet.id,
-        profileSlug: await resolveFacetProfileSlug(facet.profileId),
-        status: facet.status,
-        changedKeys,
-        userId: ctx.userId,
-        workspaceId: facet.workspaceId ?? governanceWorkspaceId,
-        sessionId: ctx.sessionId ?? null,
-        entityTitle: parentForUpdate?.title,
-        automationContext: input.automationContext,
-        origin: ctx.origin,
-        proposalId: ctx.governanceProposalId,
-      });
+      await dispatchOwed(updateFacts);
 
       return {
         status: "updated" as const,
@@ -814,11 +938,16 @@ export const facetProcs = {
       const facetRepo = new FacetRepository(database, eventRepo);
 
       const existing = await facetRepo.getById(input.facetId);
-      if (
-        !existing ||
-        !(await canWriteFacet(existing, ctx.userId)) ||
-        !(await roleRowInKeyReach(existing.id))
-      ) {
+      const mayWrite = existing
+        ? await canWriteFacet(existing, ctx.userId, "role.remove")
+        : false;
+      const readOnly =
+        existing && !mayWrite
+          ? await readOnlyRoleReason(existing, ctx.userId, "take off")
+          : null;
+      if (readOnly)
+        throw new TRPCError({ code: "FORBIDDEN", message: readOnly });
+      if (!existing || !mayWrite || !(await roleRowInKeyReach(existing.id))) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: `Facet not found: ${input.facetId}`,
@@ -895,10 +1024,37 @@ export const facetProcs = {
         };
       }
 
-      // 3. Write (soft-delete)
-      await facetRepo.detach(input.facetId, ctx.userId, existing.userId);
+      // 3. Write (soft-delete), with what it says in the same transaction.
+      const roleSlug = await resolveFacetProfileSlug(existing.profileId);
+      const detachOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: ctx.governanceProposalId,
+        subjectType: "entity_facet",
+      });
+      const detached = await commitEntityWrite(db, async (tx, events) => {
+        await new FacetRepository(tx as unknown as typeof db, events).detach(
+          input.facetId,
+          ctx.userId,
+          existing.userId
+        );
+        return oweFacetFacts(tx, {
+          action: "detach",
+          entityId: existing.entityId,
+          facetId: input.facetId,
+          profileSlug: roleSlug,
+          userId: ctx.userId,
+          agentUserId: input.agentUserId,
+          workspaceId: existing.workspaceId ?? governanceWorkspaceId,
+          sessionId: ctx.sessionId ?? null,
+          entityTitle: parentForDetach?.title,
+          automationContext: input.automationContext,
+          origin: detachOrigin,
+        });
+      });
+      await detached.afterCommit();
+      const detachFacts = detached.result;
 
-      // 4. .completed + emit
+      // 4. The log row takes the owed id, so the delivery adopts it.
       await auditLog({
         subjectType: "entity_facet",
         action: "detach",
@@ -908,21 +1064,10 @@ export const facetProcs = {
         agentUserId: input.agentUserId,
         workspaceId: filedWorkspaceId,
         correlationId,
+        id: detachFacts[0].id,
+        timestamp: detachFacts[0].at,
       });
-
-      emitFacetSideEffects({
-        action: "detach",
-        entityId: existing.entityId,
-        facetId: input.facetId,
-        profileSlug: await resolveFacetProfileSlug(existing.profileId),
-        userId: ctx.userId,
-        workspaceId: existing.workspaceId ?? governanceWorkspaceId,
-        sessionId: ctx.sessionId ?? null,
-        entityTitle: parentForDetach?.title,
-        automationContext: input.automationContext,
-        origin: ctx.origin,
-        proposalId: ctx.governanceProposalId,
-      });
+      await dispatchOwed(detachFacts);
 
       return { status: "detached" as const, message: "Facet detached" };
     }),

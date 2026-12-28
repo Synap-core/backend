@@ -8,6 +8,8 @@
  *     ADMIN demoted an owner. The door now requires a manager of the space
  *     whom the target does not outrank (`assertMayManageMember`), and never
  *     demotes or removes the last owner.
+ *   - `addMember`: only an owner of the space seats another owner
+ *     (`assertMayGiveOwnerSeat`).
  *   - `removeFromPod`: the same outrank rule per space (`mayActOnMember`), so
  *     a space admin no longer removes a co-owner of their space.
  *   - pod invites (M3): listing, revoking, regenerating and `listAllInvites`
@@ -183,6 +185,43 @@ beforeEach(() => {
     "fetch",
     vi.fn(async () => new Response("{}", { status: 200 }))
   );
+});
+
+describe("addMember: the owner's seat", () => {
+  it.each(["admin", "editor"])(
+    "an %s of the space cannot add somebody as its owner",
+    async (role) => {
+      const [o, m, added] = [randomUUID(), randomUUID(), randomUUID()];
+      const ws = await space([
+        [o, "owner"],
+        [m, role],
+      ]);
+      await person(added);
+      await expect(
+        as(m).addMember({ workspaceId: ws, userId: added, role: "owner" })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(await roleOf(ws, added)).toBeUndefined();
+    }
+  );
+
+  it("CONTROL: an owner adds another owner; an admin adds an editor", async () => {
+    const [o, a, o2, e] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    const ws = await space([
+      [o, "owner"],
+      [a, "admin"],
+    ]);
+    await person(o2);
+    await person(e);
+    await as(o).addMember({ workspaceId: ws, userId: o2, role: "owner" });
+    expect(await roleOf(ws, o2)).toBe("owner");
+    await as(a).addMember({ workspaceId: ws, userId: e, role: "editor" });
+    expect(await roleOf(ws, e)).toBe("editor");
+  });
 });
 
 describe("updateMemberRole: owner protection (A2)", () => {

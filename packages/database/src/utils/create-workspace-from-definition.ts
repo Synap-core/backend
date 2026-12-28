@@ -12,6 +12,8 @@
 import { getDb, sql } from "../client-pg.js";
 import { eq, sql as drizzleSql } from "drizzle-orm";
 import { EventRepository } from "../repositories/event-repository.js";
+import { holdNoticesUntilCommit } from "./request-write-context.js";
+import type { MessageFactTx } from "./emit-message-event.js";
 import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import { WorkspaceMemberRepository } from "../repositories/workspace-member-repository.js";
 import { templateStateSettings, writeTemplateState } from "./template-state.js";
@@ -148,6 +150,13 @@ export interface CreateFromDefinitionOptions {
    * base (`collectBaseProfileSlugs`). Absent ⇒ declared + system slugs only.
    */
   dependencyProfiles?: ReadonlyArray<DependencyProfileDeclaration>;
+  /**
+   * Owe the new space's fact in the transaction that inserts its row, so the
+   * space and its announcement commit together or not at all. Handed in by the
+   * caller (this package cannot import the event door). Not called on a resume
+   * past the "workspace" step: that row exists, and its fact was owed with it.
+   */
+  oweBirth?: (tx: MessageFactTx, workspaceId: string) => Promise<unknown>;
 }
 
 /** One profile as a dependency's template declares it. */
@@ -575,6 +584,13 @@ export interface WorkspacePreflightReport {
  */
 export interface PreflightComposeTarget {
   workspaceId?: string;
+  /**
+   * A pack: its dependencies are installed before it lands, on `workspaceId` or
+   * on the space one of them makes. What they bring to that space is in
+   * `baseProfileSlugs`; what they declare pod-wide (`dependencyProfiles`)
+   * resolves too.
+   */
+  dependenciesFirst?: true;
   baseProfileSlugs?: Iterable<string>;
   /**
    * The base the dependency step will CREATE from its template (not installed
@@ -622,9 +638,9 @@ export async function preflightWorkspaceFromDefinition(opts: {
   /** Set when the apply COMPOSES (see `PreflightComposeTarget`). */
   composeTarget?: PreflightComposeTarget;
   /**
-   * The create door's `dependencyProfiles`. Ignored on a compose apply: it
-   * reconciles onto the base and resolves an undeclared slug through that
-   * workspace's lens only (`PreflightComposeTarget`).
+   * The create door's `dependencyProfiles`. Ignored on a compose apply, except
+   * a pack's (`dependenciesFirst`): it reconciles onto the base and resolves an
+   * undeclared slug through that workspace's lens only.
    */
   dependencyProfiles?: ReadonlyArray<DependencyProfileDeclaration>;
 }): Promise<WorkspacePreflightReport> {
@@ -634,7 +650,9 @@ export async function preflightWorkspaceFromDefinition(opts: {
   // Same normalization the create door applies (aliases, then references).
   let definition = withDependencyProfileReferences(
     withSeedAlias(opts.definition),
-    opts.composeTarget ? [] : opts.dependencyProfiles
+    opts.composeTarget && !opts.composeTarget.dependenciesFirst
+      ? []
+      : opts.dependencyProfiles
   );
 
   const report: WorkspacePreflightReport = {
@@ -949,35 +967,40 @@ export async function createWorkspaceFromDefinition(
   // 1. Create workspace
   const workspaceRepo = new WorkspaceRepository(dbConn, eventRepo);
   if (!stepDone("workspace")) {
-    await workspaceRepo.create(
-      {
-        id: workspaceId,
-        name: workspaceName ?? definition.workspaceName ?? "New Workspace",
-        ownerId: userId,
-        settings: {
-          ...settings,
-          ...templateStateSettings(
-            {
-              slug: packageSlug ?? null,
-              state: "building",
-              completedSteps: [],
-              // Named by its template (not by the person installing it).
-              ...(packageSlug &&
-              definition.workspaceName &&
-              (workspaceName ?? definition.workspaceName) ===
-                definition.workspaceName
-                ? {
-                    nameFromTemplate: definition.workspaceName,
-                    builtByTemplate: true as const,
-                  }
-                : {}),
-            },
-            provisioningStartedAt
-          ),
-        } as Record<string, unknown>,
-      },
-      userId
+    const row = {
+      id: workspaceId,
+      name: workspaceName ?? definition.workspaceName ?? "New Workspace",
+      ownerId: userId,
+      settings: {
+        ...settings,
+        ...templateStateSettings(
+          {
+            slug: packageSlug ?? null,
+            state: "building",
+            completedSteps: [],
+            // Named by its template (not by the person installing it).
+            ...(packageSlug &&
+            definition.workspaceName &&
+            (workspaceName ?? definition.workspaceName) ===
+              definition.workspaceName
+              ? {
+                  nameFromTemplate: definition.workspaceName,
+                  builtByTemplate: true as const,
+                }
+              : {}),
+          },
+          provisioningStartedAt
+        ),
+      } as Record<string, unknown>,
+    };
+    // The repository's own notice waits for the commit.
+    const { release } = await holdNoticesUntilCommit(() =>
+      dbConn.transaction(async (tx) => {
+        await new WorkspaceRepository(tx, eventRepo).create(row, userId);
+        await opts.oweBirth?.(tx, workspaceId);
+      })
     );
+    await release();
     completedSteps.push("workspace");
   } else if (isResume) {
     // When resuming (populating an existing workspace), update the workspace

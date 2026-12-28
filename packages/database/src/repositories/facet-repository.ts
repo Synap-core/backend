@@ -13,7 +13,7 @@ import {
   storedFacetWorkspaceId,
 } from "../utils/facet-visibility.js";
 import { entities } from "../schema/entities.js";
-import { BaseRepository } from "./base-repository.js";
+import { BaseRepository, type EchoReceipt } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
 import type { EntityFacet, NewEntityFacet } from "../schema/entity-facets.js";
 import {
@@ -28,9 +28,10 @@ import {
 } from "../errors/index.js";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
+import { refusedOptionsOf } from "../services/property-validation-service.js";
 import { stampProvenance } from "../utils/stamp-provenance.js";
 import {
-  notifyFacetAttached,
+  insertOwingAttach,
   type FacetAttachContext,
 } from "../utils/facet-attached-hook.js";
 import {
@@ -65,14 +66,15 @@ export interface AttachFacetInput {
    * `tx` — emitting from inside the transaction would durably record the
    * event even if the transaction later rolls back. The caller is
    * responsible for emitting the event itself, after the transaction
-   * commits, via `emitAttachCompletedEvent()`.
+   * commits, via `emitAttachCompletedEvent()`. The attach's own facts are owed
+   * either way: they commit with the row.
    */
   skipEvent?: boolean;
 
   /**
    * What the caller knows about this attach that the row cannot carry —
-   * session, sync origin, the authorizing proposal, its governance lens. Rides
-   * the attach announcement (`notifyFacetAttached`) to the automation fan-out.
+   * session, sync origin, its governance lens. Rides the attach's facts
+   * (`utils/facet-attached-hook.ts`).
    */
   emitContext?: FacetAttachContext;
 
@@ -200,7 +202,12 @@ export class FacetRepository extends BaseRepository<
           field: `property_${idx}`,
           message: err,
         }));
-        throw new PropertyValidationError(errors, profile.id);
+        throw new PropertyValidationError(
+          errors,
+          profile.id,
+          refusedOptionsOf(validationResult.issues),
+          lensWorkspaceId
+        );
       }
       validatedProperties = validationResult.normalized;
     }
@@ -250,37 +257,35 @@ export class FacetRepository extends BaseRepository<
     });
 
     try {
-      const [facet] = await this.db
-        .insert(entityFacets)
-        .values({
-          entityId: data.entityId,
-          profileId: profile.id,
-          userId,
-          workspaceId,
-          contextEntityId: data.contextEntityId ?? null,
-          status: bornStatus,
-          statusCategory: bornCategory,
-          properties: validatedProperties,
-          createdByKind: provenance.createdByKind,
-          createdByUserId: provenance.createdByUserId,
-          agentUserId: provenance.agentUserId,
-          sourceProposalId: data.sourceProposalId,
-          correlationId: data.correlationId,
-        } as NewEntityFacet)
-        .returning();
-
-      if (!data.skipEvent) {
-        await this.emitCompleted("create", facet, userId);
-        // A NEW attach only — the idempotent return below announces nothing.
-        // Every attach path converges here (router, capture/sync upsert,
-        // merge, team bridge, materializer): ONE announcement per new role.
-        await notifyFacetAttached({
-          facet,
+      // A NEW row only: the idempotent return below owes nothing.
+      const facet = await insertOwingAttach(this.db, async (tx) => {
+        const [row] = await tx
+          .insert(entityFacets)
+          .values({
+            entityId: data.entityId,
+            profileId: profile.id,
+            userId,
+            workspaceId,
+            contextEntityId: data.contextEntityId ?? null,
+            status: bornStatus,
+            statusCategory: bornCategory,
+            properties: validatedProperties,
+            createdByKind: provenance.createdByKind,
+            createdByUserId: provenance.createdByUserId,
+            agentUserId: provenance.agentUserId,
+            sourceProposalId: data.sourceProposalId,
+            correlationId: data.correlationId,
+          } as NewEntityFacet)
+          .returning();
+        return {
+          facet: row as EntityFacet,
           profileSlug: profile.slug,
           userId,
           context: data.emitContext,
-        });
-      }
+        };
+      });
+
+      if (!data.skipEvent) await this.emitCompleted("create", facet, userId);
       return facet;
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -358,12 +363,9 @@ export class FacetRepository extends BaseRepository<
    */
   async emitAttachCompletedEvent(
     facet: EntityFacet,
-    profileSlug: string,
-    userId: string,
-    context?: FacetAttachContext
+    userId: string
   ): Promise<void> {
     await this.emitCompleted("create", facet, userId);
-    await notifyFacetAttached({ facet, profileSlug, userId, context });
   }
 
   /** BaseRepository contract — delegates to `attach()` (the real name). */
@@ -415,12 +417,13 @@ export class FacetRepository extends BaseRepository<
     );
   }
 
-  /** Update a facet's status/properties. */
+  /** Update a facet's status/properties (`echo`: see `emitCompleted`). */
   async update(
     facetId: string,
     data: UpdateFacetInput,
     userId: string,
-    ownerUserId = userId
+    ownerUserId = userId,
+    echo?: EchoReceipt
   ): Promise<EntityFacet> {
     const existing = await this.db.query.entityFacets.findFirst({
       where: and(
@@ -477,7 +480,9 @@ export class FacetRepository extends BaseRepository<
             field: `property_${idx}`,
             message: err,
           })),
-          existing.profileId
+          existing.profileId,
+          refusedOptionsOf(validationResult.issues),
+          lensWorkspaceId
         );
       }
       updatedProperties = validationResult.normalized;
@@ -493,7 +498,7 @@ export class FacetRepository extends BaseRepository<
       .where(eq(entityFacets.id, facetId))
       .returning();
 
-    await this.emitCompleted("update", facet, userId);
+    await this.emitCompleted("update", facet, userId, echo);
     return facet;
   }
 

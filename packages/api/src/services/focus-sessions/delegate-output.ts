@@ -74,15 +74,18 @@ import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { ExpectedOutput } from "@synap/playbooks";
 import type { OweExecutor } from "@synap/events";
-import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
-import { findSlotIndex } from "./slot-keys.js";
+import {
+  findSlotIndex,
+  slotRefAt,
+  stampTargets,
+  type SlotRef,
+} from "./slot-keys.js";
 import { ensureSessionChannel } from "./ensure-session-channel.js";
 import { attachSessionAgent } from "./attach-session-agent.js";
 import { gateAgentHandOff } from "./agent-hand-off.js";
 import { postChannelMessage } from "../messaging/post-message.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
 import { carrySlotKeys } from "./slot-keys.js";
-import { postRoomAskCards } from "./room-ask-card.js";
 
 const logger = createLogger({ module: "focus-sessions/delegate-output" });
 
@@ -172,7 +175,7 @@ export async function delegateExpectedOutput(
     ? (session.expectedOutputs as ExpectedOutput[])
     : [];
   // KEY first, then the label (`findSlotIndex`); the stamp below addresses
-  // the slot by its STORED label.
+  // THAT slot (`slotRefAt`), never a namesake.
   const slot = outputs[findSlotIndex(outputs, params.expectedLabel)];
   if (!slot) return { status: "unknown_label" };
   if (slot.status === "done") return { status: "already_done" };
@@ -258,7 +261,7 @@ export async function delegateExpectedOutput(
     ...(actingAgent ? { agentUserId: actingAgent } : {}),
   });
 
-  // The stamp is re-derived INSIDE the lock from the REQUESTED slot label —
+  // The stamp is re-derived INSIDE the lock from the REQUESTED slot —
   // never from the array this call read before the post. An earlier version
   // passed the already-stamped array in and then re-found "the delegated one"
   // by `find((o) => o.delegatedTo)`, which on a session with a sibling slot
@@ -266,7 +269,12 @@ export async function delegateExpectedOutput(
   // the requested one untouched: the door reported a delegation it never made.
   const stamped = await updateExpectedOutputsLocked(
     session.id,
-    (current) => stampDelegated(current, slot.label, agentType),
+    (current) =>
+      stampDelegated(
+        current,
+        slotRefAt(outputs, outputs.indexOf(slot)),
+        agentType
+      ),
     {
       actor: workUnitActorOf(session.userId, actingAgent),
       reason: `Handed to ${agentType}.`,
@@ -306,13 +314,13 @@ export async function delegateExpectedOutput(
  */
 export function stampDelegated(
   outputs: ExpectedOutput[],
-  label: string,
+  target: string | SlotRef,
   agentType: string,
   now: Date = new Date()
 ): ExpectedOutput[] {
-  const wanted = normalizeExpectedLabel(label);
-  return outputs.map((o) => {
-    if (normalizeExpectedLabel(o.label) !== wanted) return o;
+  const hit = stampTargets(outputs, target);
+  return outputs.map((o, i) => {
+    if (!hit.has(i)) return o;
     const { returnedReason: _r, returnedAt: _a, ...rest } = o;
     return {
       ...rest,
@@ -376,7 +384,6 @@ export async function updateExpectedOutputsLocked(
 ): Promise<boolean> {
   // A caller's transaction nests (a savepoint); the pod's database opens one.
   const runner = (mover.executor ?? db) as typeof db;
-  let slots: { before: ExpectedOutput[]; after: ExpectedOutput[] } | undefined;
   const wrote = await runner.transaction(async (tx) => {
     const [locked] = await tx
       .select({
@@ -425,14 +432,8 @@ export async function updateExpectedOutputsLocked(
       proposalId: mover.proposalId ?? null,
     });
     if (mover.owe) await mover.owe(tx, { before: current, after: next });
-    slots = { before: current, after: next };
     return true;
   });
-  // Every ask lands in the room, after commit. Inside a caller's transaction
-  // there is no "after" here, so nothing is posted.
-  if (wrote && slots && !mover.executor) {
-    await postRoomAskCards({ sessionId, ...slots });
-  }
   return wrote;
 }
 

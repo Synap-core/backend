@@ -45,6 +45,10 @@ import {
   reconcileLiveConnections,
 } from "../../../services/capabilities/capability-nango-sync.js";
 import {
+  cancelConnectionReplacements,
+  requestConnectionReplacement,
+} from "../../../services/capabilities/connection-replacement.js";
+import {
   deriveProviderConnection,
   providerConnectionMap,
 } from "../../../services/capabilities/capability-catalog.js";
@@ -865,7 +869,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
         // ── Already connected? Return it instead of a fresh OAuth — UNLESS the
         // caller forces a reconnect (expired/revoked token: the record exists but
         // its credential is dead, which only forcing a fresh OAuth session fixes).
-        let existing = connections.find(
+        const existing = connections.find(
           (conn) => conn.provider === match.uniqueKey
         );
         if (existing && !forceReauth) {
@@ -888,22 +892,8 @@ export function registerConnectorsRoutes(app: HubHono): void {
             unlocked = result.unlocked.filter(
               (u) => u.provider === match.uniqueKey
             );
-            // Mirror the connection into the registry → its first sync. The
-            // reconcile also revokes the connections a reconnect left behind
-            // (one per user and provider), so answer with the one it kept.
-            const reconciled = await reconcileLiveConnections(
-              userId,
-              connections
-            );
-            if (reconciled.ok && reconciled.superseded.length > 0) {
-              const gone = new Set(reconciled.superseded);
-              existing =
-                connections.find(
-                  (cn) =>
-                    cn.provider === match.uniqueKey &&
-                    !gone.has(cn.connectionId)
-                ) ?? existing;
-            }
+            // Mirror the connection into the registry → its first sync.
+            await reconcileLiveConnections(userId, connections);
           } catch (matErr) {
             logger.warn(
               { err: matErr, provider: match.uniqueKey },
@@ -921,6 +911,20 @@ export function registerConnectorsRoutes(app: HubHono): void {
             200
           );
         }
+
+        // A forced reconnect replaces the one account it can name: the only
+        // one of this provider, or the only dead one. Otherwise it adds.
+        const accounts = connections.filter(
+          (conn) => conn.provider === match.uniqueKey
+        );
+        const dead = accounts.filter((conn) => conn.hasError);
+        const reconnecting = !forceReauth
+          ? undefined
+          : accounts.length === 1
+            ? accounts[0]
+            : dead.length === 1
+              ? dead[0]
+              : undefined;
 
         // ── Not connected → provider-specific OAuth session.
         // Nango can LIST an integration and still REJECT it at session time (a
@@ -952,6 +956,16 @@ export function registerConnectorsRoutes(app: HubHono): void {
             },
             200
           );
+        }
+        if (reconnecting) {
+          await reconcileLiveConnections(userId, connections);
+          await requestConnectionReplacement(
+            userId,
+            reconnecting.connectionId,
+            connections
+          );
+        } else {
+          await cancelConnectionReplacements(userId, match.uniqueKey);
         }
         return c.json(
           {
@@ -1149,6 +1163,10 @@ export function registerConnectorsRoutes(app: HubHono): void {
           httpStatusForTrpcError(err)
         ) as never;
       }
+      await cancelConnectionReplacements(
+        userId,
+        effectiveProvider === "*" ? undefined : effectiveProvider
+      );
       return c.json(
         {
           redirectUrl: session.redirectUrl,

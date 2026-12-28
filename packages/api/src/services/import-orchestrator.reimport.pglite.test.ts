@@ -161,7 +161,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   // Not about events: the fact an entity door owes in its write's
   // transaction is stubbed (durable events E-gamma).
   ...(await import("../__tests__/owed-facts.js")).stubOwedFacts(),
-  emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../utils/intelligence-routing.js", () => ({
@@ -749,10 +748,10 @@ describe("a vault copied or moved on disk, imported under its new source id", ()
           };
         }>(`select data from proposals where id = $1`, [second.proposalId])
       ).rows[0]!.data;
-      expect(data.identities?.rows.matchedByName.map((r) => r.reason)).toEqual([
-        `moved from old/${title}.md`,
-      ]);
-      // The count and its rows say what the identity row says.
+      // A moved file matched on its identical text: said as moved, never as
+      // "matched by name only".
+      expect(data.identities?.rows.matchedByName).toEqual([]);
+      // The count and its rows say it moved.
       expect(data.reimport).toMatchObject({
         new: 0,
         moved: 1,
@@ -864,6 +863,134 @@ describe("a vault copied or moved on disk, imported under its new source id", ()
       expect(links.rows.map((r) => r.type)).toEqual(["references"]);
       // One read around the linked notes, on the second run only.
       expect(h.matchedReads).toHaveBeenCalledTimes(1);
+    },
+    120_000
+  );
+});
+
+describe("a note read again that gives fewer records than before", () => {
+  type Gone = {
+    noLongerDrawn: number;
+    rows: {
+      noLongerDrawn: Array<{
+        path: string;
+        entityId: string;
+        title: string | null;
+      }>;
+    };
+  };
+
+  it.each([
+    ["analyze", "Oscar"],
+    ["analyzeLarge", "Papa"],
+  ] as const)(
+    "%s lists the earlier records it neither links nor draws again",
+    async (door, name) => {
+      const records = [
+        {
+          title: `Gravity of ${name} has no quantum equation`,
+          passage: `Gravity of ${name} is the only force that has no similar equation in the quantum world.`,
+        },
+        {
+          title: `${name} paymaster settles telecom invoices`,
+          passage: `A paymaster for ${name} could settle every telecom invoice on behalf of the merchants.`,
+        },
+      ] as const;
+      const [kept, dropped] = records;
+      // Two sections, over ATOMIC_NOTE_MAX_CHARS: each passage keeps a record.
+      const body = records
+        .map((r, i) =>
+          [
+            `## Part ${i}`,
+            r.passage,
+            "A long walk through the notes of that afternoon, nothing else. ".repeat(
+              8
+            ),
+          ].join("\n\n")
+        )
+        .join("\n\n");
+
+      /** What the model draws from the note; `null`: it gives no answer. */
+      const draws = (drawn: ReadonlyArray<(typeof records)[number]> | null) =>
+        (h.structure as ReturnType<typeof vi.fn>).mockImplementation(
+          async () =>
+            drawn && {
+              entities: drawn.map((r, i) => ({
+                tempId: `k${i}`,
+                profileSlug: "question",
+                title: r.title,
+                confidence: 1,
+                properties: { excerpt: r.passage },
+              })),
+              relations: [],
+            }
+        );
+      const read = (n: number, content = body, folder = `run${n}`) =>
+        new ImportOrchestrator(ctx())[door]({
+          source: "markdown",
+          items: [{ path: `${folder}/${name}.md`, content }],
+          sourceRootId: `vault-${name}-${n}`,
+          aiStructure: true,
+        }) as Promise<Analyzed & { reimport?: Reimport & Gone }>;
+      const idOf = async (title: string) =>
+        (
+          await q<{ id: string }>(
+            `select id from entities where type = 'question' and title = $1 and deleted_at is null`,
+            [title]
+          )
+        ).rows[0]!.id;
+      const row = async (r: (typeof records)[number], path: string) => ({
+        path,
+        entityId: await idOf(r.title),
+        title: r.title,
+      });
+
+      draws(records);
+      const first = await read(1);
+      expect(first.reimport).toMatchObject({ noLongerDrawn: 0 });
+      await apply(first.proposalId!);
+
+      // The vault copied: one record drawn again, one not.
+      draws([kept]);
+      const second = await read(2);
+      const gone = [await row(dropped, `run2/${name}.md`)];
+      expect(second.reimport).toMatchObject({
+        noLongerDrawn: 1,
+        rows: { noLongerDrawn: gone },
+      });
+      const stored = (
+        await q<{ data: { reimport: Gone } }>(
+          `select data from proposals where id = $1`,
+          [second.proposalId]
+        )
+      ).rows[0]!.data.reimport;
+      expect(stored.rows.noLongerDrawn).toEqual(gone);
+
+      // Nothing drawn at all: no edge is left to settle, both are still said.
+      draws([]);
+      const third = await read(3);
+      expect(third.reimport!.noLongerDrawn).toBe(2);
+      expect(third.reimport!.rows.noLongerDrawn).toEqual(
+        expect.arrayContaining([
+          await row(kept, `run3/${name}.md`),
+          await row(dropped, `run3/${name}.md`),
+        ])
+      );
+
+      // No answer from the model is not "nothing drawn".
+      draws(null);
+      const unanswered = await read(4);
+      expect(unanswered.reimport!.noLongerDrawn).toBe(0);
+
+      // Under the same root a changed file is not read again by the model.
+      draws([]);
+      const changed = await read(1, `${body}\n\nOne more line.`, "run1");
+      expect(changed.reimport).toMatchObject({
+        changed: 1,
+        noLongerDrawn: 0,
+      });
+      // Nothing was removed.
+      expect(await idOf(dropped.title)).toBe(gone[0]!.entityId);
     },
     120_000
   );

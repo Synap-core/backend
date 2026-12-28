@@ -62,7 +62,6 @@ describe("settleAutomationRunCounters", () => {
       await settleAutomationRunCounters({
         automationId: "a",
         status,
-        reason: null,
       });
     }
     expect(h.touched).toBe(0);
@@ -73,7 +72,6 @@ describe("settleAutomationRunCounters", () => {
     await settleAutomationRunCounters({
       automationId: "a",
       status: "failed",
-      reason: "boom",
     });
     expect(h.touched).toBeGreaterThan(0);
   });

@@ -60,6 +60,7 @@ import {
   sourceConfigs,
   sourceSubscriptions,
   tools,
+  users,
   webhookSubscriptions,
 } from "@synap/database/schema";
 import { resolveIntakeType } from "@synap-core/types/capability-intents";
@@ -81,6 +82,7 @@ import {
 } from "../github/code-host.js";
 import { readCodeHostLandings } from "../github/code-host-landing.js";
 import { getConnectionSyncStatus } from "../event-sync/connection-sync.js";
+import { providerKeyOfMirroredName } from "../capabilities/mirrored-connection-name.js";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../webhooks/inbound-webhook-providers.js";
 import { inboundWebhookAddress } from "../webhooks/inbound-source.js";
 
@@ -155,12 +157,16 @@ export const ServiceConnectionSchema = z.object({
   name: z.string(),
   /**
    * The account it signs in as, only when the row holds a real label (an
-   * email or a login) and the caller owns it; never a broker's connection id.
+   * email or a login), shown to its owner and to a signed-in pod admin;
+   * never a broker's connection id.
    */
   account: z.string().nullable(),
   binding: z.string().nullable(),
   workspaceId: z.string().nullable(),
   ownerUserId: z.string().nullable(),
+  /** The owner's display name (their name, else email); null = no such user. */
+  ownerName: z.string().nullable(),
+  ownedByCaller: z.boolean(),
   intakes: z.array(SourceIntakeSchema),
   /** Its health. */
   state: z.enum(SOURCE_STATES),
@@ -218,6 +224,8 @@ type ReadRow = SourceRow & {
   keyToolIds?: string[];
   /** A connection row: its stored account hint and its package. Neither stays on a row. */
   accountHint?: string | null;
+  /** The account's own name, read from the service (`secrets.account_label`). */
+  accountLabel?: string | null;
   capabilityId?: string | null;
   /** The package's own name (broker prefix removed): what a key is called. */
   packageName?: string | null;
@@ -264,6 +272,8 @@ function worstState(states: readonly SourceState[]): SourceState {
 type SyncRun = Awaited<ReturnType<typeof getConnectionSyncStatus>>[number];
 
 function runState(run: SyncRun): SourceState {
+  // The person's pause outranks what the last run said: nothing runs now.
+  if (run.paused) return "paused";
   // A failure that clears by itself (a rate limit, a temporary problem) is a
   // wait, not a failing source: the same rule as the source's page.
   if (
@@ -344,6 +354,7 @@ export const readConnections: SourceReader = async (scope) => {
       name: secrets.name,
       capabilityId: secrets.capabilityId,
       accountHint: secrets.accountHint,
+      accountLabel: secrets.accountLabel,
       workspaceId: secrets.workspaceId,
       connectionState: secrets.connectionState,
     })
@@ -447,8 +458,16 @@ export const readConnections: SourceReader = async (scope) => {
       ? (capabilityName.get(head.capabilityId) ?? null)
       : null;
     const toolName = runs[0]?.provider ?? keyTools[0]?.name ?? null;
+    // A leftover connection (its capability names no service any more) keeps
+    // the broker integration it came from only in its mirrored name: it joins
+    // that service, never stands alone under a broker id.
     const provider =
       resolveServiceIdFor({ provider: toolName ?? capName }) ??
+      (head.accountHint !== null
+        ? resolveServiceIdFor({
+            provider: providerKeyOfMirroredName(head.name),
+          })
+        : null) ??
       GENERIC_PROVIDER;
     const state = worstState([
       ...(rows.some((r) => r.connectionState === "needs_reauth")
@@ -477,6 +496,8 @@ export const readConnections: SourceReader = async (scope) => {
         ? { keyOnly: true as const, keyToolIds: keyCapability.toolIds }
         : {}),
       accountHint: head.accountHint,
+      // The first row of a group that carries a name.
+      accountLabel: rows.find((r) => r.accountLabel)?.accountLabel ?? null,
       capabilityId: head.capabilityId ?? null,
       packageName: stripConnectionBroker(capName),
     };
@@ -675,6 +696,7 @@ export const readSourceConfigs: SourceReader = async (scope) => {
     .select({
       id: sourceSubscriptions.sourceConfigId,
       at: drizzleSql<Date | null>`max(${sourceSubscriptions.lastFetchedAt})`,
+      stopped: drizzleSql<boolean>`bool_or(${sourceSubscriptions.status} = 'error')`,
     })
     .from(sourceSubscriptions)
     .where(
@@ -685,12 +707,14 @@ export const readSourceConfigs: SourceReader = async (scope) => {
     )
     .groupBy(sourceSubscriptions.sourceConfigId);
   const lastFetched = new Map(fetched.map((f) => [f.id, f.at]));
+  // A failed fetch that will not mend itself (`feed-source-executor.ts`).
+  const stopped = new Set(fetched.filter((f) => f.stopped).map((f) => f.id));
   return rows.map((r): SourceRow => {
     // A healthy feed poller is not yet a catalog provider: it needs moving
     // (Sources draft D4, re-home it), unless something louder is true.
     const state: SourceState = !r.enabled
       ? "paused"
-      : r.lastTestStatus === "error"
+      : r.lastTestStatus === "error" || stopped.has(r.id)
         ? "failing"
         : "needs_moving";
     return {
@@ -831,37 +855,77 @@ export async function listSources(
           };
     })
     .filter((r) => r.store !== "tool_webhook" || !merged.has(r.id));
+  const ownerNames = await readOwnerNames(kept);
   return {
     sources: kept.map(
       ({
         keyToolIds,
         accountHint,
+        accountLabel,
         capabilityId,
         packageName,
         groupProvider,
         ...row
       }) => row
     ),
-    services: groupByService(kept, scope.userId),
+    services: groupByService(kept, scope, ownerNames),
     unavailable,
   };
 }
 
-/** An email-shaped hint (a label a person recognises), not a broker's id. */
-const EMAIL_SHAPED = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+async function readOwnerNames(
+  rows: readonly ReadRow[]
+): Promise<Map<string, string>> {
+  const ids = [
+    ...new Set(rows.flatMap((r) => (r.ownerUserId ? [r.ownerUserId] : []))),
+  ];
+  if (ids.length === 0) return new Map();
+  const people = await db
+    .select({ id: users.id, name: users.name, email: users.email })
+    .from(users)
+    .where(inArray(users.id, ids));
+  return new Map(
+    people.flatMap((p) => {
+      const name = p.name?.trim() || p.email;
+      return name ? [[p.id, name] as const] : [];
+    })
+  );
+}
+
+/** The longest address a hint is read as (RFC 5321 path limit). */
+const EMAIL_HINT_MAX = 320;
+
+/**
+ * An email-shaped hint (a label a person recognises), not a broker's id: one
+ * "@", no whitespace, a name before it and a dot inside the domain with text
+ * on both sides. Read in one pass over a bounded length.
+ */
+export function isEmailShaped(hint: string): boolean {
+  if (hint.length > EMAIL_HINT_MAX || /\s/.test(hint)) return false;
+  const at = hint.indexOf("@");
+  if (at < 1 || hint.indexOf("@", at + 1) !== -1) return false;
+  const dot = hint.indexOf(".", at + 2);
+  return dot !== -1 && dot < hint.length - 1;
+}
 
 /**
  * The account a connection signs in as, for a person to read. A code host's
- * login is one. A mirrored broker account's hint is the broker's connection
- * id: shown only if it is an email. Another member's label never shows, an
- * admin's `everyone` read included.
+ * login is one. A mirrored broker account shows the name read from the service
+ * (`account_label`); its hint is the broker's connection id, shown only if it
+ * is an email. Another member's label shows only to a
+ * signed-in pod admin reading `everyone` (never to a key).
  */
-function accountLabelOf(row: ReadRow, callerId: string): string | null {
-  if (row.ownerUserId !== callerId) return null;
+function accountLabelOf(row: ReadRow, scope: SourcesScope): string | null {
+  const adminRead = scope.whose === "everyone" && scope.signedInPerson;
+  if (row.ownerUserId !== scope.userId && !adminRead) return null;
+  if (row.store === "connection") {
+    const label = row.accountLabel?.trim();
+    if (label) return label;
+  }
   const hint = row.accountHint?.trim();
   if (!hint) return null;
   if (row.store === "code_host") return hint;
-  return row.store === "connection" && EMAIL_SHAPED.test(hint) ? hint : null;
+  return row.store === "connection" && isEmailShaped(hint) ? hint : null;
 }
 
 const connectionKindOf = (row: ReadRow): ConnectionKind =>
@@ -883,7 +947,8 @@ const connectionKindOf = (row: ReadRow): ConnectionKind =>
  */
 function groupByService(
   rows: readonly ReadRow[],
-  callerId: string
+  scope: SourcesScope,
+  ownerNames: ReadonlyMap<string, string>
 ): ServiceEntry[] {
   const entries = new Map<string, ServiceEntry>();
   for (const row of rows) {
@@ -909,10 +974,14 @@ function groupByService(
       // A key is its package, never its vault id; an account is the service's
       // own name; a hook or a feed keeps the name it was given.
       name: kind === "key" ? (row.packageName ?? row.name) : row.name,
-      account: accountLabelOf(row, callerId),
+      account: accountLabelOf(row, scope),
       binding: row.binding,
       workspaceId: row.workspaceId,
       ownerUserId: row.ownerUserId,
+      ownerName: row.ownerUserId
+        ? (ownerNames.get(row.ownerUserId) ?? null)
+        : null,
+      ownedByCaller: row.ownerUserId === scope.userId,
       intakes: row.intakes,
       state: row.state,
       href: row.href,

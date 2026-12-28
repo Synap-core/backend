@@ -10,12 +10,15 @@
  */
 
 import { useParams } from "next/navigation";
-import { navHref, navLabel } from "../../../../../lib/console-nav";
+import { navHref } from "../../../../../lib/console-nav";
+import { navWord } from "../../../components/copy";
 import { consoleFrame } from "../../../../_lib/object/views/object-frame";
 import { SkillObject } from "../../../../_lib/object/views/skill-object";
 
 const FRAME = consoleFrame({
-  label: navLabel("rules"),
+  get label() {
+    return navWord("rules");
+  },
   href: navHref("rules"),
 });
 

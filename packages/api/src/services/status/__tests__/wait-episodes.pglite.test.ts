@@ -21,7 +21,6 @@ vi.setConfig({ testTimeout: 120_000 });
 const h = vi.hoisted(() => ({
   db: undefined as unknown,
   pushes: [] as unknown[],
-  fannedOut: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -43,12 +42,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   });
   return mocked;
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async (p: unknown) => {
-    h.fannedOut.push(p);
-  },
-}));
 vi.mock("../../../notifications/expo-push.js", () => ({
   sendExpoPush: async (input: unknown) => {
     h.pushes.push(input);

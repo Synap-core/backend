@@ -117,6 +117,7 @@ import { projectTriage } from "./triage.js";
 import { stagesLeft } from "../runs/stages-left.js";
 import { readRunReplacedBy } from "../import/run-replaced.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 const logger = createLogger({ module: "session-path-sections" });
 
@@ -396,6 +397,7 @@ async function readEdges(
 /** Pending proposals for the whole page, the oldest PACKET_TOP_N per session. */
 async function readPendingProposals(
   database: typeof db,
+  userId: string,
   ids: string[]
 ): Promise<Map<string, PacketSection<PacketProposalItem>>> {
   const ranked = database
@@ -426,7 +428,8 @@ async function readPendingProposals(
     .select()
     .from(ranked)
     .where(lte(ranked.rn, PACKET_TOP_N))
-    .orderBy(asc(ranked.sessionId), asc(ranked.rn));
+    .orderBy(asc(ranked.sessionId), asc(ranked.rn))
+    .then((found) => leaveUnreadableRequestsUnnamed(found, { userId }));
   return groupSections(
     rows,
     (r) => String(r.sessionId),
@@ -632,7 +635,7 @@ export async function attachPathSections<R extends PathSourceRow>(
       ctx,
       "pendingProposals",
       "Pending proposals could not be read.",
-      () => readPendingProposals(database, ids)
+      () => readPendingProposals(database, opts.userId, ids)
     ),
     settle(
       ctx,

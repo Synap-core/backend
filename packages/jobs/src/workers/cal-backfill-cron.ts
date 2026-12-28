@@ -3,7 +3,8 @@
  *
  * Thin scheduler: on a cron tick it invokes the capability-heavy Cal.com backfill
  * (cal_list_bookings → map → capture/graph), which lives in @synap/api. Safety net
- * for the inbound webhook — catches bookings missed during pod downtime.
+ * for the inbound webhook's NEW bookings missed during pod downtime; a missed
+ * reschedule or cancel is not recovered here.
  *
  * Runs IN the backend (apps/api) process, but @synap/jobs cannot statically import
  * @synap/api (circular dep). So apps/api fills the `calBackfillRunner` slot at boot

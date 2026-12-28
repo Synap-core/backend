@@ -168,7 +168,7 @@ export interface ProviderRowView {
 
 /** "openrouter.ai/api/v1" from "https://openrouter.ai/api/v1/". */
 export function hostOf(baseUrl: string): string {
-  return baseUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  return baseUrl.replace(/^https?:\/\//, "").replace(/(?<!\/)\/+$/, "");
 }
 
 export function modelCount(n: number): string {

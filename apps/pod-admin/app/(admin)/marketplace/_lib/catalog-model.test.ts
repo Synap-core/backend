@@ -86,6 +86,32 @@ describe("catalogFreshness", () => {
 });
 
 describe("describeInstall", () => {
+  it("the guides an install left off go with it, whatever its kind", () => {
+    const guidesOff = {
+      count: 2,
+      guides: [{ id: "g1", name: "Greet members", url: "/open/skill/g1" }],
+      forOthers:
+        "1 guide came with this and is off: a pod admin can turn it on.",
+      message: "…",
+    };
+    for (const kind of ["template", "capability", "skill"])
+      expect(
+        describeInstall({
+          status: "installed",
+          result: { kind, guidesOff },
+        } as never).guidesOff
+      ).toEqual({
+        guides: guidesOff.guides,
+        forOthers: guidesOff.forOthers,
+      });
+    expect(
+      describeInstall({
+        status: "installed",
+        result: { kind: "skill" },
+      } as never)
+    ).not.toHaveProperty("guidesOff");
+  });
+
   it("a proposal is not an install", () => {
     const s = describeInstall({
       status: "proposed",
@@ -134,6 +160,28 @@ describe("describeInstall", () => {
     expect(s.tone).toBe("stale");
     expect(s.sentence).toContain("A rule could not be saved.");
     expect(s.sentence).toContain("Install again to resume.");
+  });
+
+  it("a template that only waits for the person's key says for what, never to install again", () => {
+    const s = describeInstall({
+      status: "installed",
+      result: {
+        kind: "template",
+        workspaceId: "ws-1",
+        created: true,
+        layers: [
+          { layer: "post-workspace", status: "failed", message: "1 item(s)" },
+        ],
+        waitsForSetup: ["Apify API token", "Unipile API key"],
+      },
+    });
+    expect(s).toMatchObject({
+      tone: "stale",
+      workspaceId: "ws-1",
+      waitsForSetup: ["Apify API token", "Unipile API key"],
+      sentence:
+        "The space is there. It waits for: Apify API token, Unipile API key.",
+    });
   });
 
   it("automations report created, reused and failed items", () => {

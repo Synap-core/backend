@@ -533,3 +533,44 @@ describe("reconcile fills the template's initial status", () => {
     expect((await lifecycleOf("ui-design"))?.initialStatus).toBeNull();
   });
 });
+
+describe("an update says which states it adds to a field the space has", () => {
+  const deal = (states: Array<[string, string]>): CatalogProfile => ({
+    slug: "deal-stages",
+    displayName: "Deal",
+    properties: [
+      {
+        slug: "deal-stage",
+        label: "Stage",
+        valueType: "string",
+        inputType: "select",
+        enumValues: states.map(([k]) => k),
+        enumOptions: states.map(([key, label]) => ({
+          key,
+          label,
+          category: "open",
+        })),
+      },
+    ],
+  });
+  const first: Array<[string, string]> = [["lead", "Lead"]];
+  const more: Array<[string, string]> = [
+    ["lead", "Lead"],
+    ["booked", "Meeting booked"],
+  ];
+
+  it("names each added option in the report of an update", async () => {
+    // Each state waits as its own line before a yes; the report of the pass a
+    // yes runs names the options it brings (the lookup behind "an update of
+    // this space adds this state" reads it).
+    await reconcile([deal(first)]);
+    const update = await reconcile([deal(more)], { dryRun: true });
+    expect(update.properties.enumsUpdated).toEqual([
+      {
+        profile: "deal-stages",
+        slug: "deal-stage",
+        added: [{ key: "booked", label: "Meeting booked" }],
+      },
+    ]);
+  });
+});

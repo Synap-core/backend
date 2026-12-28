@@ -65,6 +65,7 @@ import {
   workspaces,
   stampOpenWorkerTargets,
   closeOpenRoomQuestions,
+  openRoomQuestionIds,
   openRoomQuestionConditions,
   isNotSlotCopy,
   setSessionStatus,
@@ -95,6 +96,7 @@ import {
   WORKSPACE_MEMBERSHIP_MISS,
 } from "../../utils/permission-check.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { projectRoomAsksNow } from "./room-projector.js";
 import { expireSessionEphemerals } from "../proposals/expire-lapsed-proposals.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
@@ -123,6 +125,8 @@ import {
   hasWaiting,
   loadOpenRequiredWork,
   notDoneAtCloseError,
+  ungradedAtClose,
+  ungradedLine,
   type ClosedNotDoneRecord,
   type WaitingAtClose,
 } from "./close-not-done.js";
@@ -141,6 +145,8 @@ import { settleParentAutomationRunFromChild } from "@synap/jobs";
 import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
 import { FOLLOWED_VIA_METADATA_KEY } from "./follow-markers.js";
 import { goalCriteriaNotPassedLine } from "../tracks/goal-copies.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
+import { openLink } from "../../utils/deep-links.js";
 
 const logger = createLogger({ module: "complete-focus-session" });
 
@@ -636,9 +642,12 @@ export async function completeFocusSession(
   // checked (they carry no `agentUserId`).
   let closedNotDone: ClosedNotDoneRecord | undefined;
   let waitingAtClose: WaitingAtClose | undefined;
+  let gradedAfterClose: string[] | undefined;
   if (params.agentUserId && terminalStatus === "closed") {
     const openWork = await loadOpenRequiredWork(session);
     if (hasWaiting(openWork)) waitingAtClose = openWork.waiting;
+    // Set on every agent's close, empty too: it says whose rule grades it.
+    gradedAfterClose = openWork.gradedAfterClose ?? [];
     if (hasOpenRequiredWork(openWork)) {
       const reason = boundReason(params.notDoneReason);
       if (!reason) throw notDoneAtCloseError(openWork);
@@ -847,6 +856,11 @@ export async function completeFocusSession(
       `Closed with required work still open (${closedNotDoneItems(closedNotDone)}), for the reason you gave: "${closedNotDone.reason}".`
     );
   }
+  const ungraded = ungradedLine(
+    { criteria: closedNotDone?.criteria ?? [], gradedAfterClose },
+    openLink(sessionId)
+  );
+  if (ungraded) warnings.push(ungraded);
   const waitingLine = waitingAtClose ? describeWaiting(waitingAtClose) : null;
   if (waitingLine) warnings.push(waitingLine);
 
@@ -928,13 +942,17 @@ export async function completeFocusSession(
           },
         });
       }
+      // A slot's card closes from the slot (room projector, after commit);
+      // only a question about no slot is closed here. Both are counted.
       if (!roomShared) {
         closedQuestions = (
-          await closeOpenRoomQuestions(tx, {
-            channelId: session.channelId,
-            closed: { reason: "session_ended", at },
-          })
+          await openRoomQuestionIds(tx, { channelId: session.channelId })
         ).length;
+        await closeOpenRoomQuestions(tx, {
+          channelId: session.channelId,
+          slotless: true,
+          closed: { reason: "session_ended", at },
+        });
       }
     }
 
@@ -1006,6 +1024,7 @@ export async function completeFocusSession(
         summary,
         verdict: closeVerdict,
         closedNotDone,
+        gradedAfterClose,
       }),
       cause: params.cause ?? null,
       delivery: "full",
@@ -1131,7 +1150,9 @@ export async function completeFocusSession(
     .orderBy(desc(proposals.createdAt))
     .limit(100);
 
-  const pendingProposals = pendingRows.map(packItem);
+  const pendingProposals = (
+    await leaveUnreadableRequestsUnnamed(pendingRows, { userId: params.userId })
+  ).map(packItem);
 
   // Say it out loud. Expiry is honest only if the person closing the session
   // learns it happened — a silent retirement is the lying-count defect the C2
@@ -1194,9 +1215,21 @@ export async function completeFocusSession(
     try {
       const { postChannelMessage } =
         await import("../messaging/post-message.js");
+      const { byPod, byNobody } = ungradedAtClose({
+        criteria: closedNotDone.criteria,
+        gradedAfterClose,
+      });
       await postChannelMessage({
         channelId: updated.channelId,
-        content: `Closed with required work still open (${closedNotDoneItems(closedNotDone)}). The agent's reason: ${closedNotDone.reason}`,
+        content: [
+          `Closed with required work still open (${closedNotDoneItems(closedNotDone)}). The agent's reason: ${closedNotDone.reason}`,
+          ...(byPod.length > 0
+            ? [`The pod grades these now: ${byPod.join(", ")}.`]
+            : []),
+          ...(byNobody.length > 0
+            ? [`Not graded: ${byNobody.join(", ")}.`]
+            : []),
+        ].join("\n"),
         role: "system",
         triggerAI: false,
         userId: params.userId,
@@ -1219,6 +1252,8 @@ export async function completeFocusSession(
   // (the automation matcher, the unblock reactor, webhooks...), each once.
   // Never throws; what fails stays owed and the sweeper retries it.
   if (closeOwed) await dispatchOwed(closeOwed);
+  // The ended session's slot cards close now, not at the next outbox drain.
+  await projectRoomAsksNow(sessionId);
 
   return {
     session: updated,
@@ -1291,9 +1326,11 @@ function closeEventDataOf(
     summary: string | undefined;
     verdict: SessionVerdict;
     closedNotDone: ClosedNotDoneRecord | undefined;
+    /** What the close said the pod grades now (`agent-close-grade.ts`). */
+    gradedAfterClose: string[] | undefined;
   }
 ): CloseEventData {
-  const { summary, verdict, closedNotDone } = close;
+  const { summary, verdict, closedNotDone, gradedAfterClose } = close;
   return {
     sessionId: closed.id,
     workspaceId: closed.workspaceId,
@@ -1308,6 +1345,7 @@ function closeEventDataOf(
     // Additive: reactors that do not know it ignore it.
     verdict,
     ...(closedNotDone ? { closedNotDone } : {}),
+    ...(gradedAfterClose ? { gradedAfterClose } : {}),
     // How the run ended, as a playbook link reads it (`run_ended`) and the
     // dependency rule reads "delivered": THE derivation (`sessionClosedAs`);
     // and whether the session was only ATTACHED to its playbook, not run

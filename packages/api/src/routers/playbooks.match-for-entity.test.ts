@@ -18,8 +18,13 @@ const {
   mockAccessFrom,
   mockLoadFacetSlugsBatch,
   mockListMemberWorkspaces,
+  mockLoadFacetRowsBatch,
+  recordRows,
 } = vi.hoisted(() => {
   const predicate = vi.fn(() => ({ __visibility: true }));
+  // The record the caller names, as the state rule reads it. Empty = the
+  // record is not there, and nothing is offered for it.
+  const recordRows = { value: [] as Record<string, unknown>[] };
   return {
     mockPredicate: predicate,
     mockScopedDb: vi.fn(() => ({ predicate })),
@@ -27,7 +32,18 @@ const {
     // Facet-slug resolver — canonical visibility-scoped read. Default: no
     // facets (empty map) so kind-only tests are untouched.
     mockLoadFacetSlugsBatch: vi.fn(async () => new Map<string, string[]>()),
+    recordRows,
+    mockLoadFacetRowsBatch: vi.fn(
+      async () => new Map<string, Record<string, unknown>[]>()
+    ),
     mockDb: {
+      // The rule's two row reads: the record, then its kinds (none here
+      // declares a lifecycle).
+      select: (cols: Record<string, unknown>) => ({
+        from: () => ({
+          where: async () => ("properties" in cols ? recordRows.value : []),
+        }),
+      }),
       query: {
         // workspaceProcedure middleware membership + archive checks
         workspaceMembers: {
@@ -57,6 +73,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: mockDb,
     getDb: mockGetDb,
     loadFacetSlugsBatch: mockLoadFacetSlugsBatch,
+    loadFacetRowsBatch: mockLoadFacetRowsBatch,
     and: vi.fn((...conditions) => ({ and: conditions.filter(Boolean) })),
     or: vi.fn((...conditions) => ({ or: conditions.filter(Boolean) })),
     eq: vi.fn((column, value) => ({ eq: [column, value] })),
@@ -79,7 +96,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 vi.mock("../access/index.js", () => ({
-  AccessContext: { from: mockAccessFrom },
+  AccessContext: { from: mockAccessFrom, agent: mockAccessFrom },
   scopedDb: mockScopedDb,
 }));
 
@@ -106,6 +123,15 @@ function selectChain(rows: unknown[]) {
   return chain;
 }
 
+/** An OPEN record: the state rule offers what is made for its kind. */
+const openRecord = (id: string, slug: string) => ({
+  id,
+  slug,
+  properties: {},
+  status: "open",
+  category: "started",
+});
+
 function callerCtx() {
   return {
     authenticated: true,
@@ -119,6 +145,8 @@ describe("playbooks.matchForEntity", () => {
     vi.clearAllMocks();
     mockPredicate.mockReturnValue({ __visibility: true });
     mockLoadFacetSlugsBatch.mockResolvedValue(new Map<string, string[]>());
+    mockLoadFacetRowsBatch.mockResolvedValue(new Map());
+    recordRows.value = [];
     mockDb.query.workspaceMembers.findFirst.mockResolvedValue({
       role: "editor",
     });
@@ -206,6 +234,10 @@ describe("playbooks.matchForEntity", () => {
     const ENTITY = "00000000-0000-4000-8000-0000000000aa";
     mockLoadFacetSlugsBatch.mockResolvedValue(
       new Map<string, string[]>([[ENTITY, ["lead"]]])
+    );
+    recordRows.value = [openRecord(ENTITY, "person")];
+    mockLoadFacetRowsBatch.mockResolvedValue(
+      new Map([[ENTITY, [{ slug: "lead", properties: {}, status: null }]]])
     );
     const chain = selectChain([
       {
@@ -637,6 +669,7 @@ describe("playbooks.matchForEntity", () => {
 
     it("returns only what the strip may show, with the fields it needs", async () => {
       dbWith(ROWS, { "post-status": "Idea" });
+      recordRows.value = [openRecord(ENTITY, "post")];
       const res = await playbooksRouter
         .createCaller(callerCtx())
         .matchForEntity({
@@ -669,6 +702,7 @@ describe("playbooks.matchForEntity", () => {
 
     it("without a purpose (capture ranking) only a filter that FAILS on the entity drops a row", async () => {
       dbWith(ROWS, { "post-status": "Idea" });
+      recordRows.value = [openRecord(ENTITY, "post")];
       const res = await playbooksRouter
         .createCaller(callerCtx())
         .matchForEntity({
@@ -714,6 +748,8 @@ describe("playbooks.match", () => {
     vi.clearAllMocks();
     mockPredicate.mockReturnValue({ __visibility: true });
     mockLoadFacetSlugsBatch.mockResolvedValue(new Map<string, string[]>());
+    mockLoadFacetRowsBatch.mockResolvedValue(new Map());
+    recordRows.value = [];
     mockDb.query.workspaceMembers.findFirst.mockResolvedValue({
       role: "editor",
     });

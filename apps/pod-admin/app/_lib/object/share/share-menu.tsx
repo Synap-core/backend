@@ -290,11 +290,11 @@ export function ShareMenuView({
             >
               <h2
                 id={linkHeadingId}
-                className="text-[13px] font-medium text-foreground"
+                className="type-caption font-medium text-foreground"
               >
                 {t("share.link.title")}
               </h2>
-              <p className="text-[12.5px] leading-relaxed text-foreground/65">
+              <p className="type-meta leading-relaxed text-foreground/65">
                 {t(
                   audience === "document"
                     ? "share.link.audience.document"
@@ -311,7 +311,7 @@ export function ShareMenuView({
               />
               {share.copyFailed && (
                 <p
-                  className="text-[12.5px] leading-relaxed text-danger"
+                  className="type-meta leading-relaxed text-danger"
                   data-share-copy-failed=""
                 >
                   {t("share.link.copyFailed")}

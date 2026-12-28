@@ -36,7 +36,7 @@ export interface MadeOutput {
 }
 
 const LINK =
-  "break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "break-words rounded-sm type-caption text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 export function MadeRow({ output }: { output: MadeOutput }) {
   const preview = outputPreview(output);
@@ -46,18 +46,18 @@ export function MadeRow({ output }: { output: MadeOutput }) {
   const title = output.title || "Untitled";
   const line = (
     <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-      <span className="text-[12px] text-foreground/65">{noun}</span>
+      <span className="type-meta text-foreground/65">{noun}</span>
       {href ? (
         <ObjectPageLink href={href} className={LINK}>
           {title}
         </ObjectPageLink>
       ) : (
-        <span className="break-words text-[13px] text-foreground/85">
+        <span className="break-words type-caption text-foreground/85">
           {title}
         </span>
       )}
       {preview.kind === "file" && (
-        <span data-made-type="" className="text-[12px] text-foreground/55">
+        <span data-made-type="" className="type-meta text-foreground/55">
           {fileTypeLabel(preview.mimeType)}
         </span>
       )}

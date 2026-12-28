@@ -61,6 +61,7 @@ describe("all = the one process as it ran before the split", () => {
       "retire-unasked-decision-asks",
       "update-setting-host-sync",
       "session-changed-listener",
+      "chat-turn-stop-listener",
     ]);
   });
 
@@ -68,9 +69,10 @@ describe("all = the one process as it ran before the split", () => {
     expect(keys("all", "listening")).toEqual([
       "side-effect-reactors",
       "local-sync-driver",
+      // The slots first: a job worked before its function is filled fails.
+      "jobs-ioc-slots",
       "pg-boss-workers",
       "outbox-owed-listener",
-      "jobs-ioc-slots",
       "boot-one-shots",
       "cron-schedules",
       "media-backfills",
@@ -103,6 +105,7 @@ describe("api: the request side, no background work", () => {
       "pg-boss-send",
       "startup-hooks",
       "session-changed-listener",
+      "chat-turn-stop-listener",
       "event-stream-relay-listener",
       "side-effect-reactors",
       "jobs-ioc-slots",
@@ -133,6 +136,7 @@ describe("worker: the background side, no request side", () => {
     for (const k of [
       "startup-hooks",
       "session-changed-listener",
+      "chat-turn-stop-listener",
       "event-stream-relay-listener",
       "kratos-cors-probe",
       "control-plane-issuer-probe",

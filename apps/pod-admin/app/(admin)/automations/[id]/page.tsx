@@ -11,7 +11,8 @@
 
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { AutomationObject } from "../../../_lib/object/views/automation-object";
 import { consoleFrame } from "../../../_lib/object/views/object-frame";
 import { RunDrawer, type RunTarget } from "../../runs/_lib/run-drawer";
@@ -19,7 +20,9 @@ import { isReactionRuleId } from "../_lib/reaction-rule-rows";
 import { PodRuleObject } from "../_lib/pod-rule-object";
 
 const FRAME = consoleFrame({
-  label: navLabel("automations"),
+  get label() {
+    return navWord("automations");
+  },
   href: navHref("automations"),
 });
 

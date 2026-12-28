@@ -234,14 +234,15 @@ export async function settleMergedAsks(first: AskAt): Promise<number> {
     return moved;
   }
 
-  let card: AskAt | null = null;
-  for (const at of merged) {
-    if (!(await takeMerged(userId, at, first, card ?? undefined))) continue;
-    moved += 1;
-    card ??= at;
+  // The others join the oldest BEFORE it becomes the card: a retry after a
+  // failure halfway still finds it first, and never makes a second card.
+  const [card, ...others] = merged as [AskAt, ...AskAt[]];
+  for (const at of others) {
+    if (await takeMerged(userId, at, first, card)) moved += 1;
   }
-  // The new card may have been answered while the others joined it.
-  if (card && moved > 1) await settleMergedAsks(card);
+  if (await takeMerged(userId, card, first)) moved += 1;
+  // It may have ended before it was the card: the next one is.
+  await settleMergedAsks(card);
   return moved;
 }
 

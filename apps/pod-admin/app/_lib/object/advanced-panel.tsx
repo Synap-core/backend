@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * `AdvancedPanel` — the machine detail of an object, last on the page and
- * collapsed (prior-art rule: "Advanced last and collapsed"). Ids in mono, each
+ * `AdvancedPanel` — the machine detail of an object, titled "Details", last on
+ * the page and collapsed (prior-art rule: "Advanced last and collapsed"). Ids in mono, each
  * copyable; the raw record as JSON with one copy; and an optional explanation
  * slot (a `diagnose` answer to "why is this failing?").
  *
@@ -15,6 +15,10 @@ import { Accordion, AccordionItem } from "@heroui/react";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { CopyButton } from "../copy-button";
 import { DISCLOSURE_INDICATOR_PROPS } from "./disclosure";
+import { useT } from "../../../lib/i18n/locale-provider";
+import { en, fr } from "./details-copy";
+
+const CATALOGS = { en, fr };
 
 export interface AdvancedId {
   label: string;
@@ -41,12 +45,13 @@ export function AdvancedPanel({
   /** A plain-language diagnosis, when one exists. */
   explanation?: ReactNode;
 }) {
+  const t = useT(CATALOGS);
   const json = useMemo(() => (raw === undefined ? null : rawJson(raw)), [raw]);
   return (
     <Accordion className="px-0" variant="light">
       <AccordionItem
         key="advanced"
-        aria-label="Advanced"
+        aria-label={t("details.title")}
         {...DISCLOSURE_INDICATOR_PROPS}
         /* Quiet and tight: machine detail is the last thing on a page, never
            a section the eye stops on (founder, 29 Nov 2026: "too much margin
@@ -56,11 +61,15 @@ export function AdvancedPanel({
           trigger: "py-1.5",
           content: "pt-0 pb-2",
         }}
-        title={<span className="text-[12px] text-foreground/55">Advanced</span>}
+        title={
+          <span className="type-meta text-foreground/55">
+            {t("details.title")}
+          </span>
+        }
       >
         <div className="flex flex-col gap-4 pb-2">
           {explanation && (
-            <div className="text-[13px] leading-relaxed text-foreground/80">
+            <div className="type-caption leading-relaxed text-foreground/80">
               {explanation}
             </div>
           )}
@@ -72,18 +81,19 @@ export function AdvancedPanel({
                   className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
                 >
                   <div className="flex min-w-0 flex-col">
-                    <dt className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
+                    <dt className="type-label font-medium uppercase tracking-[0.04em] text-foreground/65">
                       {id.label}
                     </dt>
-                    <dd className="min-w-0 break-all font-mono text-[12px] text-foreground/85">
+                    <dd className="min-w-0 break-all font-mono type-meta text-foreground/85">
                       {id.value}
                     </dd>
                   </div>
                   <CopyButton
                     text={id.value}
-                    label="Copy"
+                    label={t("details.copy")}
+                    copiedLabel={t("details.copied")}
                     variant="light"
-                    ariaLabel={`Copy ${id.label}`}
+                    ariaLabel={t("details.copyNamed", { name: id.label })}
                   />
                 </div>
               ))}
@@ -92,17 +102,18 @@ export function AdvancedPanel({
           {json !== null && (
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
-                  Raw record
+                <p className="type-label font-medium uppercase tracking-[0.04em] text-foreground/65">
+                  {t("details.raw")}
                 </p>
                 <CopyButton
                   text={json}
-                  label="Copy JSON"
+                  label={t("details.copyJson")}
+                  copiedLabel={t("details.copied")}
                   variant="light"
-                  ariaLabel="Copy the raw record as JSON"
+                  ariaLabel={t("details.copyJsonAria")}
                 />
               </div>
-              <pre className="max-h-80 overflow-auto rounded-lg bg-foreground/[0.04] p-3 font-mono text-[11.5px] leading-relaxed text-foreground/80 ring-1 ring-inset ring-foreground/10">
+              <pre className="max-h-80 overflow-auto rounded-lg bg-foreground/[0.04] p-3 font-mono type-meta leading-relaxed text-foreground/80 ring-1 ring-inset ring-foreground/10">
                 {json}
               </pre>
             </div>

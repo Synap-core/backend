@@ -29,6 +29,11 @@ export interface EndedRunGradeJobData {
    * pass there asks the goal's judge to decide.
    */
   backfill?: true;
+  /**
+   * An agent closed the session itself: its checks nobody graded are graded
+   * once (api `agent-close-grade.ts`), whoever worked the run.
+   */
+  agentClose?: true;
 }
 
 /** Below a fresh grade's 0: pg-boss works the highest priority first. */

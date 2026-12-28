@@ -11,7 +11,10 @@
 import { TRPCError } from "@trpc/server";
 import { ASK_SKILL_HINT } from "../tools/ask-wire-schema.js";
 import type { TimelineWindowArgs } from "./timeline-window.js";
-import { projectSessionRecall } from "@synap-core/types/focus-sessions";
+import {
+  isTerminalSessionStatus,
+  projectSessionRecall,
+} from "@synap-core/types/focus-sessions";
 import {
   readTrackStage,
   stepDateRefusal,
@@ -61,6 +64,7 @@ import {
 import { launchInputs, launchPlaybook } from "./build.js";
 import { fullUuidError, toolError } from "../tool-errors.js";
 import { fitReply } from "./fit-reply.js";
+import { REPLY_CAP_CHARS } from "../reply-cap-budget.js";
 import {
   waitForConversationChanges,
   waitForSessionAnswers,
@@ -104,8 +108,10 @@ import type {
 import type { AskLifeNote } from "../../../services/focus-sessions/ask-resolves-when.js";
 import { attachSessionKind } from "../../../services/focus-sessions/session-kind.js";
 import { SESSION_WORK_LOOP } from "../session-work-loop.js";
+import { sessionGoalSteps, workLoopWithGoal } from "../goal-steps.js";
 import {
   ok,
+  replyJson,
   untrusted,
   requireScope,
   resolveAmbientSession,
@@ -230,6 +236,8 @@ async function parseOutcomesArg(raw: unknown): Promise<
   | { error: string }
   | {
       list?: import("../../../services/focus-sessions/outcome-declarations.js").OutcomeDeclaration[];
+      /** Keys inside an `ask` the wire parse strips, named (never silent). */
+      askKeyWarnings?: string[];
     }
 > {
   if (raw === undefined || raw === null) return {};
@@ -242,7 +250,14 @@ async function parseOutcomesArg(raw: unknown): Promise<
       error: `Invalid outcomes: ${issue ? `${issue.path.join(".") || "outcomes"}: ${issue.message}` : "malformed"}. Nothing was changed.${issue?.path.includes("ask") ? ASK_SKILL_HINT : ""}`,
     };
   }
-  return { list: parsed.data };
+  const { unknownAskKeyWarnings } =
+    await import("../../../services/focus-sessions/update-session.js");
+  const askKeyWarnings = Array.isArray(raw)
+    ? raw.flatMap((o) =>
+        unknownAskKeyWarnings((o ?? {}) as { label?: unknown; ask?: unknown })
+      )
+    : [];
+  return { list: parsed.data, askKeyWarnings };
 }
 
 /**
@@ -382,6 +397,22 @@ async function readTimelineWindow(
     }
     throw err;
   }
+}
+
+/** A reply's link, its fixed sentences and the method's own other fields. */
+const METHOD_REPLY_MARGIN = 2_000;
+
+/**
+ * What a reply that already carries `rest` and the work loop has left for a
+ * playbook's method, under the reply cap: past it, the cap would cut the
+ * method's end, the current stage.
+ */
+function methodRoom(rest: Record<string, unknown>): number {
+  return (
+    REPLY_CAP_CHARS -
+    METHOD_REPLY_MARGIN -
+    replyJson({ ...rest, workLoop: SESSION_WORK_LOOP }).length
+  );
 }
 
 export const sessionHandlers = {
@@ -806,7 +837,11 @@ export const sessionHandlers = {
         ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
         // Continuing it is the same loop (R5 P3: the instructions no longer
         // carry it).
-        workLoop: SESSION_WORK_LOOP,
+        workLoop: await workLoopWithGoal(
+          ctx,
+          result.session,
+          SESSION_WORK_LOOP
+        ),
       });
     }
     // This start already handed back the ranked playbooks — record the offer so
@@ -833,17 +868,15 @@ export const sessionHandlers = {
           ).subjectCandidatesFor(userId, args.title)
         : [];
     // METHOD ON BIND: a session started from a playbook hands the agent the
-    // playbook's method (context skill + current stage: goal, expected
-    // outputs, lessons, grants), the same text the IS executor's kickoff
-    // carries (`renderPlaybookMethod`, one renderer for both doors). Without
-    // it an MCP agent bound a playbook and learned nothing from it.
-    // A bind the pod made from facts says so in ONE `binding` line instead,
-    // so the start reply stays lean (d01–d03); the playbook itself reads with
-    // synap_list_playbooks `playbookId`.
+    // playbook's method (context skill, its main text, the current stage: goal,
+    // expected outputs, lessons, grants), the same text the IS executor's
+    // kickoff carries (`renderPlaybookMethod`, one renderer for both doors).
+    // Without it an MCP agent bound a playbook and learned nothing from it.
+    // The main text comes whatever goal or outcomes the agent brought: its own
+    // goal is not the playbook's (finding 277d7986). A bind the pod made from
+    // facts says so in ONE `binding` line (d01–d03), and has the main text too.
     const method =
-      result.status === "created" &&
-      result.session.playbookId &&
-      !result.binding
+      result.status === "created" && result.session.playbookId
         ? await (
             await import("../../../services/playbooks/playbook-method.js")
           ).loadBoundPlaybookMethod({
@@ -852,12 +885,29 @@ export const sessionHandlers = {
             stages: result.session.stages,
             userId,
             subjectEntityId: result.session.subjectEntityId ?? null,
+            sessionId: result.session.id,
+            ...(result.binding ? { mainTextOnly: true } : {}),
+            room: methodRoom({
+              ...result,
+              session: sessionWriteEcho(result.session, { withKeys: true }),
+              subjectCandidates,
+              warnings: outcomes.askKeyWarnings,
+            }),
           })
         : undefined;
     // Recall runs in the background right after a start; this says so, and
     // where to read it, instead of the agent concluding nothing exists.
     return ok({
       ...result,
+      // A key inside an `ask` the wire parse stripped: named, never silent.
+      ...(outcomes.askKeyWarnings?.length
+        ? {
+            warnings: [
+              ...(("warnings" in result ? result.warnings : undefined) ?? []),
+              ...outcomes.askKeyWarnings,
+            ],
+          }
+        : {}),
       // The echo, never the whole row (`session-write-echo.ts`): the id, the
       // room and the outcome / criterion keys the agent continues with.
       ...(result.status === "created"
@@ -880,7 +930,11 @@ export const sessionHandlers = {
             },
             // How to work in it, at the moment it starts (R5 P3: moved out of
             // the always-on instructions, `session-work-loop.ts`).
-            workLoop: SESSION_WORK_LOOP,
+            workLoop: await workLoopWithGoal(
+              ctx,
+              result.session,
+              SESSION_WORK_LOOP
+            ),
           }
         : {}),
     });
@@ -963,6 +1017,12 @@ export const sessionHandlers = {
     const { leftOwedAfterClose } =
       await import("../../../services/discover/loose-ends.js");
     const leftOwed = leftOwedAfterClose(result.session);
+    // Its goal is still open: what comes next there, and what starts it.
+    const goalNext = await sessionGoalSteps(ctx, {
+      id: result.session.id,
+      trackId: result.session.trackId,
+      ended: true,
+    });
     // Gate 2: proposal pack on complete — one review unit for the session.
     return ok({
       // The status the ROW now holds — not a hardcoded "closed". With
@@ -986,6 +1046,7 @@ export const sessionHandlers = {
       ...(result.cancel ? { cancel: result.cancel } : {}),
       ...(nudges ? { nudges } : {}),
       ...(leftOwed ? { leftOwed } : {}),
+      ...(goalNext ? { goalNext } : {}),
       note:
         result.counts.pending > 0
           ? `Review pack: ${result.counts.pending} pending proposal(s) for this session — use synap_list_proposals with sessionId, or open the session room.`
@@ -1279,12 +1340,21 @@ export const sessionHandlers = {
         // returns (founder decision D4: always included on a session read).
         const { projectContinuationPacket } =
           await import("../../../services/focus-sessions/continuation-packet.js");
+        // An agent that picks up an open session of a goal, with no playbook
+        // of its own: the goal's next move, as its start said it.
+        const goalNext =
+          agentUserId &&
+          !session.playbookId &&
+          !isTerminalSessionStatus(session.status)
+            ? await sessionGoalSteps(ctx, session)
+            : undefined;
         return ok({
           session: {
             ...(await withParentSessionId(session)),
             ...(await sessionDueAt(session)),
             work: await work(),
           },
+          ...(goalNext ? { goalNext } : {}),
           roster: await rosterOf(),
           continuation: await projectContinuationPacket(session, { userId }),
           // OUTCOMES / INPUTS (A4) — the one projection every surface reads
@@ -1938,6 +2008,22 @@ export const sessionHandlers = {
     const outcomeWarnings = (
       await import("../../../services/focus-sessions/outcome-declarations.js")
     ).factOutcomeWarnings(outcomes.list);
+    outcomeWarnings.push(...(outcomes.askKeyWarnings ?? []));
+    // The stored slots BEFORE this call: what an `outcomes` entry that did not
+    // land as a live slot is judged against (`unfiledOutcomeWarnings`).
+    let slotsBefore: ExpectedOutput[] = [];
+    if (outcomes.list && outcomes.list.length > 0) {
+      const [row] = await db
+        .select({ expectedOutputs: focusSessions.expectedOutputs })
+        .from(focusSessions)
+        .where(
+          and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
+        )
+        .limit(1);
+      if (Array.isArray(row?.expectedOutputs)) {
+        slotsBefore = row.expectedOutputs as ExpectedOutput[];
+      }
+    }
     let outcomeLists:
       | { expectedOutputs: ExpectedOutput[]; criteria: SessionCriterion[] }
       | undefined;
@@ -2161,6 +2247,19 @@ export const sessionHandlers = {
             "not applied — the rest of this update was refused; fix it and send the call again.",
         }
       : {};
+    // An outcome the call declared that did not end as a live slot: said, so
+    // "updated" never stands for a write that filed nothing (finding 45163b76).
+    if (result.status === "updated" && outcomes.list?.length) {
+      const { unfiledOutcomeWarnings } =
+        await import("../../../services/focus-sessions/outcome-declarations.js");
+      outcomeWarnings.push(
+        ...unfiledOutcomeWarnings(
+          outcomes.list,
+          (result.session.expectedOutputs ?? []) as ExpectedOutput[],
+          slotsBefore
+        )
+      );
+    }
     switch (result.status) {
       case "not_found":
         return reply({
@@ -2248,9 +2347,19 @@ export const sessionHandlers = {
             outputKeys: honesty.outputKeys,
           });
         }
+        // A run on one record often ends HERE, not with a close: its decision
+        // is handed to the person and it stays open. The goal's next record is
+        // named at that moment.
+        const goalNext =
+          agentUserId &&
+          result.session.playbookId &&
+          (args.outcomes || args.completeOutput || args.status === "paused")
+            ? await sessionGoalSteps(ctx, result.session)
+            : undefined;
         return reply({
           ...(await applyBlockerEdits()),
           status: honesty.kind === "partial" ? "partial" : "updated",
+          ...(goalNext ? { goalNext } : {}),
           ...(honesty.kind === "partial"
             ? { completeOutputNudge: honesty.nudge }
             : {}),
@@ -2302,9 +2411,34 @@ export const sessionHandlers = {
                   stages: result.session.stages,
                   userId,
                   subjectEntityId: result.session.subjectEntityId ?? null,
+                  sessionId: result.session.id,
+                  room: methodRoom({
+                    ...result,
+                    session: sessionWriteEcho(result.session),
+                    nudges,
+                  }),
                 }),
               }
-            : {}),
+            : // Bound from a fact that just arrived: the line below says so.
+              result.binding && result.session.playbookId
+              ? {
+                  method: await (
+                    await import("../../../services/playbooks/playbook-method.js")
+                  ).loadBoundPlaybookMethod({
+                    playbookId: result.session.playbookId,
+                    stageKey: result.session.currentStage ?? null,
+                    userId,
+                    subjectEntityId: result.session.subjectEntityId ?? null,
+                    sessionId: result.session.id,
+                    mainTextOnly: true,
+                    room: methodRoom({
+                      ...result,
+                      session: sessionWriteEcho(result.session),
+                      nudges,
+                    }),
+                  }),
+                }
+              : {}),
           ...(result.followRefusal
             ? { followRefusal: result.followRefusal }
             : {}),

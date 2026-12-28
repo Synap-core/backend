@@ -303,6 +303,8 @@ export function ConsentForm({
                   ? [...(contract?.places.write.suggestedSpaceIds ?? [])]
                   : [],
             projects: [],
+            // A short ask never reaches the pod place (an added write never joins it).
+            podPlace: false,
           },
         })
       : null;
@@ -1670,9 +1672,7 @@ export function OfferUnread({
       <ResourceRowError
         message={t("readFailed.title")}
         hint={
-          <p className="text-[12px] text-foreground/65">
-            {t("readFailed.hint")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("readFailed.hint")}</p>
         }
         retrying={retrying}
         onRetry={onRetry}

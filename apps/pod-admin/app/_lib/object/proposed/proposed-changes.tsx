@@ -73,6 +73,7 @@ import {
   type OpenChangeInPlace,
 } from "./open-change-context";
 import {
+  invalidateAfterDecision,
   oldestFirst,
   openedChange,
   overlapping,
@@ -195,15 +196,14 @@ export function useProposedChanges(
       setOpen(false);
       setPicked(null);
       setJustDecided(id);
-      void utils.proposals.list.invalidate();
-      void utils.activity.list.invalidate();
+      invalidateAfterDecision(utils, targetId);
       onLanded?.();
     },
   };
 }
 
 const CHIP =
-  "inline-flex h-7 items-center gap-1.5 rounded-full border border-dashed border-primary/70 px-2.5 text-[12.5px] rq-ink transition-colors hover:bg-primary/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "inline-flex h-7 items-center gap-1.5 rounded-full border border-dashed border-primary/70 px-2.5 type-meta rq-ink transition-colors hover:bg-primary/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 /**
  * The chip: how many changes wait, whether they overlap; it opens the
@@ -217,7 +217,7 @@ export function ProposedChangesChip({ changes }: { changes: ProposedChanges }) {
       <div
         data-proposed-changes="failed"
         role="alert"
-        className="flex flex-wrap items-center gap-2 text-[12.5px] text-status-stale"
+        className="flex flex-wrap items-center gap-2 type-meta text-status-stale"
       >
         <span>{t("read.failed")}</span>
         <Button
@@ -367,7 +367,7 @@ function ProposedChangePanel({
       {...(takeFocus ? { tabIndex: -1, "data-took-focus": "" } : {})}
       className="flex flex-col gap-4 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary/60"
     >
-      <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/70">
+      <div className="flex flex-wrap items-center gap-2 type-meta text-foreground/70">
         {items.length > 1 && (
           <>
             <Button
@@ -420,7 +420,7 @@ function ProposedChangePanel({
                 data-proposed-pick={c.id}
                 aria-current={c.id === shown.id ? "true" : undefined}
                 onClick={() => changes.pick(c.id)}
-                className={`w-full rounded-md px-2.5 py-1.5 text-left text-[12.5px] transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                className={`w-full rounded-md px-2.5 py-1.5 text-left type-meta transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
                   c.id === shown.id
                     ? "bg-primary/[0.08] text-foreground"
                     : "text-foreground/70"
@@ -435,7 +435,7 @@ function ProposedChangePanel({
       {overlaps && (
         <p
           data-proposed-overlap-note=""
-          className="text-[12.5px] text-foreground/80"
+          className="type-meta text-foreground/80"
         >
           {t("panel.overlap")}
         </p>

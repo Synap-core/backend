@@ -9,6 +9,7 @@ import type {
   AnswerProvenance,
   PendingRelayedAnswer,
   QuestionClosed,
+  QuestionState,
 } from "./index.js";
 
 /**
@@ -59,12 +60,31 @@ export interface RoomPostRecord {
   };
 }
 
+/**
+ * How a slot's card was settled: the person answered it (typed, tapped,
+ * relayed, or refused), did it ("I did this"), handed it back ("Not mine"),
+ * or it closed with no answer (`state` / `closed` say why).
+ */
+export type AskSettledBy = "answer" | "attested" | "handed_back" | "withdrawn";
+
 export interface RoomPostMeta {
   kind: RoomPostKind;
   /** Server-owned, on the pod's own system line (`kind: "update"`). */
   record?: RoomPostRecord;
   /** The owed slot a `question` is about — its declared label. */
   slotLabel?: string;
+  /**
+   * The same slot's stable key. A label can be renamed, a key cannot: a reader
+   * matching a card to its slot prefers it and falls back to `slotLabel`.
+   */
+  slotKey?: string;
+  /**
+   * The session holding the slot, when it is NOT the room's own: a question
+   * asked in a room of no session (or of an ended one). Absent: the room's.
+   */
+  askSessionId?: string;
+  /** The version of the ask this card shows. Absent = 1. */
+  askVersion?: number;
   /**
    * The provider tool call a dispatched agent is blocked on (e.g. a Managed
    * Agents `always_ask` push) — the event id its binding's `status` verb
@@ -74,7 +94,7 @@ export interface RoomPostMeta {
    */
   confirmationId?: string;
   /**
-   * The pod's copy of an ask already on its slot (`postRoomAskCards`). The
+   * The pod's copy of an ask already on its slot (the room projector). The
    * slot carries the debt: the copy is not the agent's to settle at close.
    */
   slotCopy?: true;
@@ -99,6 +119,13 @@ export interface RoomPostMeta {
    * session ended or its agent withdrew it. Never deleted.
    */
   closed?: QuestionClosed;
+  /**
+   * How a slot's card ended (the room projector), beside `answer` / `closed`.
+   * Its presence leaves the question not open.
+   */
+  state?: QuestionState;
+  /** Stamped by the room projector with `state`: what settled it. */
+  settledBy?: AskSettledBy;
 }
 
 /** Read the marker back off a message's metadata. Pure; `null` when absent. */

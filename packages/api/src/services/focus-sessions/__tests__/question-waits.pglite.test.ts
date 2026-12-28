@@ -68,7 +68,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       },
     }),
     dispatchLifecycleTransition: vi.fn(async () => true),
-    emitSideEffects: vi.fn(async () => undefined),
     registerReactor: vi.fn(),
   };
 });
@@ -101,6 +100,7 @@ import {
   projects,
   proposals,
   users,
+  messages,
 } from "@synap/database/schema";
 import { db, registerWaitScheduler, setSessionStatus } from "@synap/database";
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
@@ -334,6 +334,8 @@ beforeAll(async () => {
     events,
     focusSessions,
     lifecycleTransitionOutbox,
+    // The room projector reads the room's cards before it says a close.
+    messages,
     // The outbox a Wait change owes its fact into (`WAIT_FACT_DOOR`).
     eventOutbox,
     projects,
@@ -451,9 +453,11 @@ describe("it closes itself when what it waits on happens", () => {
       /^“Validate the March post\?” closed on its own: the request “Publish the March post” was approved at \d{2}:\d{2}\.$/
     );
     expect(h.lines[0]!.content).not.toContain(p);
-    // closeAskOnWait is a wrapper over closeAsk (R3a): the line is still
-    // keyed by the Wait, so a refired Wait never posts it twice.
-    expect(h.lines[0]!.key).toBe(`ask-closed:${wait!.id}`);
+    // The room projector posts it, keyed by the closed cycle, so a
+    // redelivery never posts it twice.
+    expect(h.lines[0]!.key).toBe(
+      `ask-closed:${s}:${slot.key}:${slot.owedSince}`
+    );
   });
 
   it("a refusal closes it too, and says so", async () => {

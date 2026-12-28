@@ -32,6 +32,7 @@ import {
   type AskLaterReturnPayload,
 } from "@synap/jobs/workers/ask-later-return-worker.js";
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import { projectRoomAsksNow } from "./room-projector.js";
 
 const logger = createLogger({ module: "ask-later" });
 
@@ -230,6 +231,9 @@ export async function runAskLaterReturn(
     : [];
   const slot = askLaterReturnSlot(outputs, payload.label, payload.laterUntil);
   if (!slot) return { status: "stale" };
+  // Back from Later, it is askable again and no fact says so: converge the
+  // room here (a card missing because it was set aside is posted now).
+  if (!deps.db) await projectRoomAsksNow(payload.sessionId);
   const told = await (deps.notify ?? notifySessionNeedsYou)({
     sessionId: payload.sessionId,
     byAgent: !!slot.askedBy,

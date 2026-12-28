@@ -82,6 +82,8 @@ export interface TemplateItemMove {
   fromTemplate: string;
   fromSpaceId: string;
   fromSpaceName: string;
+  /** It is already in this space: only its template changes. */
+  stays?: true;
   /** A playbook's fields the new template changes, and the person's it keeps. */
   updates: string[];
   keeps: string[];
@@ -97,16 +99,71 @@ export interface TemplateItemMove {
     name: string;
     refused: string | null;
     warnings: string[];
+    /** They said no to it before (`withTheirNos`). */
+    declined?: boolean;
+    /** It was not on their page: no answer to it, and it stays behind. */
+    unseen?: true;
   }>;
   /** What the move lets lapse (an automation's approval). */
   warnings: string[];
+  declined?: boolean;
 }
 
 /** A view the new template makes again, because the old one cannot be moved. */
 export interface TemplateItemDouble {
   name: string;
   /** The space where the first one stays. */
+  fromSpaceId: string;
   spaceName: string;
+}
+
+const NOT_IN = "a space you are not in";
+
+/** A move without the words of the space it comes from: its name there, too. */
+export const withoutItsSpace = (
+  m: TemplateItemMove,
+  space: string
+): TemplateItemMove => ({
+  ...m,
+  from: m.item,
+  to: m.item,
+  fromSpaceName: space,
+  brings: [],
+  own: [],
+  warnings: [],
+});
+
+/**
+ * As `userId` may read them: a space they are not in keeps its name, and what
+ * its people wrote. Nothing comes from there: only somebody of it may move it.
+ */
+async function asReadBy(
+  userId: string,
+  found: {
+    moves: TemplateItemMove[];
+    settled: string[];
+    doubles: TemplateItemDouble[];
+  }
+): Promise<typeof found> {
+  const ids = [...found.moves, ...found.doubles].map((i) => i.fromSpaceId);
+  if (ids.length === 0) return found;
+  const { validateWorkspaceAccess } =
+    await import("../../utils/workspace-membership.js");
+  const may = new Set(await validateWorkspaceAccess(userId, ids));
+  return {
+    ...found,
+    moves: found.moves.map((m) =>
+      may.has(m.fromSpaceId)
+        ? m
+        : {
+            ...withoutItsSpace(m, NOT_IN),
+            refused: "only somebody of that space can move it",
+          }
+    ),
+    doubles: found.doubles.map((d) =>
+      may.has(d.fromSpaceId) ? d : { ...d, spaceName: NOT_IN }
+    ),
+  };
 }
 
 export interface MoveScope {
@@ -235,6 +292,7 @@ export async function planItemMoves(
       fromTemplate: item.movedFrom,
       fromSpaceId: hit.space.id,
       fromSpaceName: hit.space.name,
+      ...(stays ? { stays } : {}),
       ...fields,
       refused: base.refused,
       brings: stays
@@ -397,10 +455,15 @@ export async function planItemMoves(
         read
       );
       if (unsaid)
-        doubles.push({ name: item.name, spaceName: unsaid.space.name });
+        doubles.push({
+          name: item.name,
+          fromSpaceId: unsaid.space.id,
+          spaceName: unsaid.space.name,
+        });
     }
   }
-  return { moves, settled, doubles };
+  const found = { moves, settled, doubles };
+  return userId ? asReadBy(userId, found) : found;
 }
 
 const carryId = (automationId: string) => `carry:automation:${automationId}`;
@@ -443,6 +506,33 @@ async function linkedAutomations(playbookId: string, spaceId: string) {
     }));
 }
 
+/** The person's automations that stay: every one they did not tick. */
+const leftBehind = (
+  move: TemplateItemMove,
+  ticked: ReadonlySet<string>
+): string[] => move.own.filter((a) => !ticked.has(a.id)).map((a) => a.rowId);
+
+/**
+ * Why the pod would refuse this ticked move, with just the automations ticked
+ * beside it; null when it would not. Asked before anything is written.
+ */
+export async function refusalOf(
+  move: TemplateItemMove,
+  to: { workspaceId: string; userId: string; ticked: ReadonlySet<string> }
+): Promise<string | null> {
+  if (move.fromSpaceId === to.workspaceId) return null;
+  const { refused } = await (
+    await moveDoor()
+  ).moveOutlook({
+    userId: to.userId,
+    objectType: move.what,
+    objectId: move.rowId,
+    workspaceId: to.workspaceId,
+    leave: leftBehind(move, to.ticked),
+  });
+  return refused;
+}
+
 /**
  * Take one ticked item over, as the person who ticked it. The move first, then
  * its new publisher and name in one write: stopped in between, it is here and
@@ -473,9 +563,7 @@ export async function takeOverItem(
             objectType: move.what,
             objectId: move.rowId,
             workspaceId,
-            leave: move.own
-              .filter((a) => !to.ticked.has(a.id))
-              .map((a) => a.rowId),
+            leave: leftBehind(move, to.ticked),
           })
         ).warnings;
   // Renamed only while it has the name that was shown.
@@ -557,6 +645,7 @@ export interface RemovedTemplateItem {
    * changed it, kept; `no-archive`: a view, kept.
    */
   state: "offer" | "edited" | "no-archive";
+  declined?: boolean;
 }
 
 /** What this space still holds of the items its template removed. Reads only. */

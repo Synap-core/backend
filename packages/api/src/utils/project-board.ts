@@ -24,6 +24,7 @@ import {
   and,
   eq,
   inArray,
+  projects,
   projectMembers,
   membershipHolderIds,
 } from "@synap/database";
@@ -59,6 +60,42 @@ export function isProjectBoard(
   );
 }
 
+/**
+ * Does `userId` hold one of `roles` in project `projectId`? The project's own
+ * owner (`projects.user_id`) holds "owner" whether or not a member row names
+ * them: making a project writes no `project_members` row for its maker.
+ */
+export async function holdsProjectRole(
+  userId: string,
+  projectId: string,
+  roles: string[]
+): Promise<boolean> {
+  const [row] = await db
+    .select({ projectId: projectMembers.projectId })
+    .from(projectMembers)
+    .where(
+      and(
+        eq(projectMembers.projectId, projectId),
+        inArray(projectMembers.userId, membershipHolderIds(userId)),
+        inArray(projectMembers.role, roles)
+      )
+    )
+    .limit(1);
+  if (row) return true;
+  if (!roles.includes("owner")) return false;
+  const [owned] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(
+      and(
+        eq(projects.id, projectId),
+        inArray(projects.userId, membershipHolderIds(userId))
+      )
+    )
+    .limit(1);
+  return Boolean(owned);
+}
+
 /** Does `userId` hold one of `roles` in the project this board belongs to? */
 async function holdsBoardProjectRole(
   userId: string,
@@ -66,18 +103,7 @@ async function holdsBoardProjectRole(
   roles: string[]
 ): Promise<boolean> {
   if (!isProjectBoard(view)) return false;
-  const [row] = await db
-    .select({ projectId: projectMembers.projectId })
-    .from(projectMembers)
-    .where(
-      and(
-        eq(projectMembers.projectId, view.projectId),
-        inArray(projectMembers.userId, membershipHolderIds(userId)),
-        inArray(projectMembers.role, roles)
-      )
-    )
-    .limit(1);
-  return Boolean(row);
+  return holdsProjectRole(userId, view.projectId, roles);
 }
 
 /** May `userId` draw on this view because it is their project's board? */

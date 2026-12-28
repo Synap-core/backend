@@ -77,8 +77,9 @@ describe("readEvents: the one read door of the events log", () => {
     const own = [...OWN_READER_EVENT_TYPES];
     for (const read of [{ since }, { since, streams: ["work"] }] as const) {
       const q = render(read as EventsRead);
-      expect(q.sql).toMatch(/"events"\."type" not in \(\$2\)/);
-      expect(q.params[1]).toBe(own[0]);
+      const holes = own.map((_, i) => `$${i + 2}`).join(", ");
+      expect(q.sql).toContain(`"events"."type" not in (${holes})`);
+      expect(q.params.slice(1, 1 + own.length)).toEqual(own);
     }
     const named = render({ since, types: own });
     expect(named.sql).not.toMatch(/not in/);

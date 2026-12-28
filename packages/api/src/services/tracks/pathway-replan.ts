@@ -34,7 +34,7 @@
  * proposal's own `.requested` event (`createEventBackedProposal`).
  *
  * WHEN — the goal loop's seams, never a scheduler of its own: a session filed
- * in the goal closes (`goal-loop-reactor.ts`), and the hourly reaper tick
+ * in the goal closes (`goal-loop-effect.ts`), and the hourly reaper tick
  * (`sweepGoalLoops` → {@link sweepPathwayReplans}) for what a budget or a
  * pending revision held. KNOWN LIMIT (as the goal loop's): two triggers
  * racing on one pathway in the same instant can both pass the one-pending

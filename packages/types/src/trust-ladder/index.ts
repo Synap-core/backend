@@ -219,6 +219,9 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   // A session birth that would reopen a done/lost thing: decided ABOVE 2.8,
   // the person confirms every one (finding 2d84febb).
   LIFECYCLE_REOPEN: "floor",
+  // An agent moving a finished thing back to an open status outside a birth:
+  // the same rung as closing it (2.85), so a rule naming the write reaches it.
+  REOPENS_FINISHED: "below",
   CHANNEL_PROPOSE: "ambiguous",
   // The host step: the agent's COMPUTER asked (its own pass would have acted).
   // The rule the ladder offers is the AGENT's, which the computer's pass only
@@ -235,6 +238,9 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   // Rung 2.1: an agent releasing a blocker that is not its own (a person's,
   // a PR-armed one, or on a session it is not on) always asks, above the rules.
   RELEASES_BLOCKER_NOT_ITS_OWN: "floor",
+  // Rung 2.1: an agent rewriting a document's whole body always asks, above
+  // the rules.
+  WHOLE_REWRITE: "floor",
   // Rung 2.1: an agent changing what an approved skill or rule says, runs or
   // reaches always asks, above the rules.
   APPROVED_SKILL_EDIT: "floor",

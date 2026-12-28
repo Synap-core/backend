@@ -260,7 +260,12 @@ describe("reactions.dead_rules", () => {
     await log(B1.id, "skipped", 1, 29, "paused");
     await log(B2.id, "applied", 4, 31); // only older than the window: dead
     const v = await deadRulesMetric.read({ now });
-    const enabledBuiltIns = BUILT_IN_REACTIONS.filter((r) => r.enabled).length;
+    // Quiet rules are not judged: they log nothing when they change nothing.
+    const quietBuiltIns = BUILT_IN_REACTIONS.filter((r) => r.quiet);
+    expect(quietBuiltIns.length).toBeGreaterThan(0);
+    const enabledBuiltIns = BUILT_IN_REACTIONS.filter(
+      (r) => r.enabled && !r.quiet
+    ).length;
     // every enabled rule (built-ins + the declared one) minus the 2 that fired
     expect(v.value).toBe(enabledBuiltIns + 1 - 2);
     expect(v.breakdown).toEqual({

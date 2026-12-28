@@ -107,9 +107,9 @@ vi.mock("../../links/links-service.js", async (orig) => ({
   getLinksFor: async () => [],
 }));
 vi.mock("@synap/events", () => ({
-  emitSideEffects: async () => {},
-  // The goal's facts are OWED and delivered (durable-events E2, FULL).
-  oweAndDispatch: async () => null,
+  // The goal's facts and a slot's ask are owed; this suite reads none.
+  oweEvent: async () => ({ id: "owed" }),
+  dispatchOwed: async () => 0,
 }));
 vi.mock("../../focus-sessions/ensure-session-channel.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),

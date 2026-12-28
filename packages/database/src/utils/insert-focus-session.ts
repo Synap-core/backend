@@ -2,6 +2,7 @@ import { buildDerivedSessionTitle } from "@synap-core/types/focus-sessions";
 import { nameSharedKeyOutputs, stampSlotKeys } from "@synap-core/types/units";
 import { db } from "../client-pg.js";
 import { focusSessions, type FocusSession } from "../schema/focus-sessions.js";
+import { armEventEndWait } from "../services/waits/event-end-waits.js";
 import { stampProbeMarker } from "./request-write-context.js";
 
 /**
@@ -53,6 +54,8 @@ export interface NewFocusSessionRow {
    * stage as `currentStage`. Absent ⇒ no process: no stages, no stage.
    */
   playbook?: SessionDefinition | null;
+  /** The step it is born at, when its record is already further on. */
+  startStageKey?: string | null;
   origin: "playbook" | "automation" | "agent" | "human";
   channelId?: string | null;
   agentIds?: string[];
@@ -99,6 +102,13 @@ export function firstStageKey(stages: unknown): string | null {
   return typeof key === "string" && key.length > 0 ? key : null;
 }
 
+const hasStage = (
+  stages: unknown,
+  key: string | null | undefined
+): key is string =>
+  !!key &&
+  readStages(stages).some((s) => (s as { key?: unknown } | null)?.key === key);
+
 /**
  * The stage list to COPY onto a new session. Anything that is not an array is
  * no stages — a jsonb column can hold whatever was last written to it, and a
@@ -132,7 +142,9 @@ export function derivedSessionTitle(row: {
 export function sessionDefinitionColumns(
   playbook: SessionDefinition | null | undefined,
   expectedOutputs: readonly unknown[] | undefined,
-  criteria: readonly unknown[] | undefined
+  criteria: readonly unknown[] | undefined,
+  /** The step it is born at, when not the first (`fitting-start.ts`, api). */
+  startStageKey?: string | null
 ) {
   // Keyed at birth (`slot-keys.ts`): every slot's stable identity.
   const slots = stampSlotKeys([...(expectedOutputs ?? [])]);
@@ -143,7 +155,11 @@ export function sessionDefinitionColumns(
     stages: readStages(playbook?.stages),
     // "Seeded from the playbook's first stage on instantiation" (the column's
     // contract); a stageless playbook leaves it NULL.
-    currentStage: firstStageKey(playbook?.stages),
+    // A later step only when it is one of this playbook's: a staged run is
+    // never born without a step, nor at one it does not have.
+    currentStage: hasStage(playbook?.stages, startStageKey)
+      ? startStageKey
+      : firstStageKey(playbook?.stages),
     expectedOutputs: slots as never[],
     // A criterion sharing a slot's key names it (`outputKey`, W4): the input
     // normalisation of every criteria write door, here for every birth.
@@ -190,7 +206,8 @@ export async function insertFocusSessionRow(
     ...sessionDefinitionColumns(
       row.playbook,
       row.expectedOutputs,
-      row.criteria
+      row.criteria,
+      row.startStageKey
     ),
     // Typed origin (migration 0240): the door says who authored the row from
     // its own typed inputs, never from the metadata bag.
@@ -213,11 +230,22 @@ export async function insertFocusSessionRow(
         ? insert.onConflictDoNothing({ target: focusSessions.id })
         : insert.onConflictDoNothing()
     ).returning();
+    if (kept) await armSubjectEnd(database, kept);
     return kept ?? null;
   }
   const [session] = await insert.returning();
   // Unreachable for Postgres (an INSERT that does not throw returns its row);
   // said rather than asserted, so a driver that ever drops it is loud.
   if (!session) throw new Error("focus_sessions insert returned no row");
+  await armSubjectEnd(database, session);
   return session;
+}
+
+/** Bound to an event: its end is awaited from birth (`event-end-waits.ts`). */
+async function armSubjectEnd(
+  database: typeof db,
+  session: FocusSession
+): Promise<void> {
+  if (!session.subjectEntityId) return;
+  await armEventEndWait(database, session.subjectEntityId, session.createdAt);
 }

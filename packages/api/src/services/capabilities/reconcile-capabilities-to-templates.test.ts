@@ -83,12 +83,14 @@ const {
     memberSkillLinkRows: Row[];
     installedSkillRows: Row[];
     memberToolRows: Row[];
+    wayRows: Row[];
     updateCalls: Array<{ table: unknown; set: unknown }>;
   } = {
     containersRows: [],
     memberSkillLinkRows: [],
     installedSkillRows: [],
     memberToolRows: [],
+    wayRows: [],
     updateCalls: [],
   };
 
@@ -122,6 +124,7 @@ const {
     if (table === s.links && joined === s.tools) return state.memberToolRows;
     if (table === s.links && !joined) return state.memberSkillLinkRows;
     if (table === s.skills) return state.installedSkillRows;
+    if (table === s.tools) return state.wayRows;
     return [];
   }
 
@@ -246,7 +249,9 @@ describe("reconcileCapabilitiesToTemplates — tool membership self-heal", () =>
 
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(createCapabilityFromDefinition).toHaveBeenCalledTimes(1);
     expect(report.applied).toHaveLength(1);
@@ -257,12 +262,40 @@ describe("reconcileCapabilitiesToTemplates — tool membership self-heal", () =>
     expect(report.skipped).toHaveLength(0);
   });
 
+  it("applies a template that only moved a method's credentialRef", async () => {
+    loadCapabilityTemplate.mockResolvedValue({
+      ...templateDef,
+      tools: [
+        {
+          name: "toolA",
+          methods: [{ key: "app", credentialRef: "code-host://github" }],
+        },
+      ],
+    });
+    state.memberToolRows = [{ id: "a1", name: "toolA" }];
+    state.wayRows = [
+      { methodOf: "a1", authMethod: "app", credentialRef: "nango://github" },
+    ];
+
+    const { reconcileCapabilitiesToTemplates } =
+      await import("./reconcile-capabilities-to-templates.js");
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
+
+    expect(createCapabilityFromDefinition).toHaveBeenCalledTimes(1);
+    expect(report.applied[0]!.reason).toContain("toolDeclarationDrift=[toolA]");
+    state.wayRows = [];
+  });
+
   it("is a no-op when every declared tool already has a member_of edge (idempotent)", async () => {
     state.memberToolRows = [{ name: "toolA" }];
 
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(createCapabilityFromDefinition).not.toHaveBeenCalled();
     expect(report.applied).toHaveLength(0);
@@ -313,7 +346,9 @@ describe("reconcileCapabilitiesToTemplates — earned contentHash stamp", () => 
 
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.skipped[0]!.reason).toBe("no drift");
     const stamped = state.updateCalls[0]!.set as {
@@ -339,7 +374,9 @@ describe("reconcileCapabilitiesToTemplates — earned contentHash stamp", () => 
 
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.skipped[0]!.reason).toBe("up to date (contentHash match)");
     expect(state.updateCalls).toHaveLength(0);
@@ -403,7 +440,9 @@ describe("reconcileCapabilitiesToTemplates — earned contentHash stamp", () => 
 
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.applied).toHaveLength(1);
     expect(report.applied[0]!.reason).toContain("verbCatalogDrift=[toolA]");
@@ -444,7 +483,9 @@ describe("reconcileCapabilitiesToTemplates — earned contentHash stamp", () => 
 
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.skipped).toHaveLength(0);
     expect(report.applied).toHaveLength(1);
@@ -473,7 +514,9 @@ describe("reconcileCapabilitiesToTemplates — earned contentHash stamp", () => 
 
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.skipped[0]!.reason).toBe("no drift");
     expect(createCapabilityFromDefinition).not.toHaveBeenCalled();
@@ -541,7 +584,9 @@ describe("reconcileCapabilitiesToTemplates — computer blocks", () => {
 
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.applied.map((a) => a.reason)).toEqual([
       "reconciled: computerBlocks",
@@ -571,9 +616,58 @@ describe("reconcileCapabilitiesToTemplates — computer blocks", () => {
 
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    await reconcileCapabilitiesToTemplates({});
+    await reconcileCapabilitiesToTemplates({ personAsked: true });
 
     expect(stampedMetadata().computer).toEqual(newBlocks);
+  });
+
+  it.each([
+    ["the blocks", { ...newBlocks }, "drifted=[computerBlocks]"],
+    [
+      "the settings",
+      { ...oldBlocks, metadata: { mode: "new" } },
+      "drifted=[settings]",
+    ],
+    ["what it fills", { ...oldBlocks, fills: ["chat"] }, "drifted=[settings]"],
+  ])(
+    "a new version that only changes %s waits for a yes: a start writes nothing",
+    async (_what, change, reason) => {
+      loadCapabilityTemplate.mockResolvedValue(ffmpegDef(change, "h-new"));
+      state.containersRows = [
+        container({
+          contentHash: "h-old",
+          comparatorVersion: DRIFT_COMPARATOR_VERSION,
+          computer: oldBlocks,
+          mode: "old",
+        }),
+      ];
+      const { reconcileCapabilitiesToTemplates } =
+        await import("./reconcile-capabilities-to-templates.js");
+
+      const start = await reconcileCapabilitiesToTemplates();
+      expect(start.updatesAvailable.map((u) => u.reason)).toEqual([reason]);
+      expect(start.applied).toEqual([]);
+      expect(state.updateCalls).toHaveLength(0);
+
+      const yes = await reconcileCapabilitiesToTemplates({
+        applyNotifyPolicy: true,
+      });
+      expect(yes.applied).toHaveLength(1);
+      expect(yes.updatesAvailable).toEqual([]);
+      expect(stampedMetadata().contentHash).toBe("h-new");
+    }
+  );
+
+  it("a new version that changes nothing here is only noted by a start", async () => {
+    loadCapabilityTemplate.mockResolvedValue(ffmpegDef(oldBlocks, "h-new"));
+    state.containersRows = [
+      container({ contentHash: "h-old", computer: oldBlocks }),
+    ];
+    const { reconcileCapabilitiesToTemplates } =
+      await import("./reconcile-capabilities-to-templates.js");
+    const start = await reconcileCapabilitiesToTemplates();
+    expect(start.updatesAvailable).toEqual([]);
+    expect(stampedMetadata().contentHash).toBe("h-new");
   });
 
   it("a dry run reports the blocks and writes nothing", async () => {
@@ -606,7 +700,9 @@ describe("reconcileCapabilitiesToTemplates — computer blocks", () => {
 
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(createCapabilityFromDefinition).toHaveBeenCalledTimes(1);
     expect(report.applied[0]!.reason).toContain("missing=[ffmpeg_probe]");
@@ -626,7 +722,9 @@ describe("reconcileCapabilitiesToTemplates — computer blocks", () => {
 
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.skipped[0]!.reason).toBe("no drift");
     expect(report.applied).toHaveLength(0);
@@ -640,7 +738,9 @@ describe("reconcileCapabilitiesToTemplates — computer blocks", () => {
 
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.skipped[0]!.reason).toBe("no drift");
     expect(stampedMetadata().computer).toEqual(oldBlocks);
@@ -687,7 +787,9 @@ describe("reconcileCapabilitiesToTemplates — install-time params beyond skill 
     );
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(createCapabilityFromDefinition).not.toHaveBeenCalled();
     expect(report.applied).toHaveLength(0);
@@ -708,7 +810,9 @@ describe("reconcileCapabilitiesToTemplates — install-time params beyond skill 
     });
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(createCapabilityFromDefinition).not.toHaveBeenCalled();
     expect(report.updatesAvailable[0]!.reason).toContain(
@@ -722,7 +826,9 @@ describe("reconcileCapabilitiesToTemplates — install-time params beyond skill 
     );
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(createCapabilityFromDefinition).toHaveBeenCalledTimes(1);
     expect(report.applied).toHaveLength(1);
@@ -796,7 +902,9 @@ describe("reconcileCapabilitiesToTemplates — a skill moving to box waits for t
     loadCapabilityTemplate.mockResolvedValue(template(boxSkill));
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(createCapabilityFromDefinition).not.toHaveBeenCalled();
     expect(report.applied).toHaveLength(0);
@@ -826,7 +934,9 @@ describe("reconcileCapabilitiesToTemplates — a skill moving to box waits for t
     );
     const { reconcileCapabilitiesToTemplates } =
       await import("./reconcile-capabilities-to-templates.js");
-    const report = await reconcileCapabilitiesToTemplates({});
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(createCapabilityFromDefinition).toHaveBeenCalledTimes(1);
     expect(report.updatesAvailable).toHaveLength(0);

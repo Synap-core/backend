@@ -267,7 +267,7 @@ export function registerIntentSurfacesRoutes(app: HubHono): void {
     tags: ["Lifecycle"],
     summary: "The pipeline of a kind or role",
     description:
-      "Things of `profileSlug` grouped by their declared lifecycle status, in option order (`lifecycle.board`). `workedBy=true` adds who is on each card.",
+      "Things of `profileSlug` grouped by their declared lifecycle status, in option order (`lifecycle.board`). `trackId` without `projectId` reads the goal's project across every space the caller may read, and `workspaceId` is then ignored. `workedBy=true` adds who is on each card.",
     request: { query: boardQuery },
     responses: {
       200: { description: "Board", schema: z.object({}).passthrough() },
@@ -293,7 +293,7 @@ export function registerIntentSurfacesRoutes(app: HubHono): void {
     tags: ["Lifecycle"],
     summary: "Things into done / lost per bucket",
     description:
-      "The goal line of a kind or role (`lifecycle.throughput`): every bucket, zeros included, oldest first.",
+      "The goal line of a kind or role (`lifecycle.throughput`): every bucket, zeros included, oldest first. `trackId` without `projectId` reads the goal's project across every space the caller may read, and `workspaceId` is then ignored.",
     request: { query: throughputQuery },
     responses: {
       200: { description: "Throughput", schema: z.object({}).passthrough() },

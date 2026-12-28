@@ -769,6 +769,20 @@ split_workers_converge() { # after the backend is up: start or remove backend-wo
     fi
 }
 
+# An update swaps `backend` first and recreates `backend-worker` minutes later.
+# On the previous release it would take the new API's jobs and call done what it
+# does not know, so it stops before the swap (jobs wait in the queue), and starts
+# again on every way out: as it was (split_workers_resume) when the swap failed,
+# on the new release (compose up) when it did not.
+split_workers_stop() {
+    [ -n "$(docker compose --profile workers ps -a -q backend-worker 2>/dev/null)" ] || return 0
+    docker compose --profile workers stop backend-worker
+}
+split_workers_resume() {
+    [ -n "$(docker compose --profile workers ps -a -q backend-worker 2>/dev/null)" ] || return 0
+    docker compose --profile workers start backend-worker
+}
+
 # ── the PDF tools engine (pod session 8d23e259) ───────────────────────────────
 # ONE switch, SYNAP_PDF_ENGINE in deploy/.env, read by compose and here with
 # the same rule as SYNAP_SPLIT_WORKERS: any non-empty value is on. Compose
@@ -809,6 +823,16 @@ transcription_engine_converge() {
         docker compose --profile transcription rm -sf transcription >/dev/null \
             || echo -e "${YELLOW}⚠️  could not remove transcription: docker compose --profile transcription rm -sf transcription${NC}"
     fi
+    return 0
+}
+
+# ── the UI lab's three preview consoles (compose profile `lab-previews`) ─────
+# Only when SYNAP_LAB_POD=1: install, update and apply start them, or move them
+# to the pod's console image when no preview pins one. Never fatal.
+lab_previews_converge() {
+    [ "$(_pod_agent_setting SYNAP_LAB_POD)" = 1 ] || return 0
+    docker compose --profile lab-previews up -d --no-deps pod-admin-preview-1 pod-admin-preview-2 pod-admin-preview-3 \
+        || echo -e "${YELLOW}⚠️  a preview console did not start: docker compose --profile lab-previews logs pod-admin-preview-1${NC}"
     return 0
 }
 
@@ -1249,6 +1273,14 @@ generate_kratos_config() {
     local first_party_origins="" origin
     if [ "$is_localhost" = false ]; then
         first_party_origins="$(synap_first_party_web_origins "$domain")"
+        # A UI lab's three preview consoles (compose pod-admin-preview-<n>),
+        # each listed by name for CORS and return URLs. No other pod gets them.
+        if [ -n "$env_file" ] && [ "$(grep "^SYNAP_LAB_POD=" "$env_file" 2>/dev/null | tail -1 | cut -d'=' -f2- | tr -d ' "' || true)" = 1 ]; then
+            for origin in 1 2 3; do
+                first_party_origins="$first_party_origins
+https://preview-${origin}.${domain}"
+            done
+        fi
         cors_origins="$cors_origins
         - https://${domain}
         - ${pod_admin_origin}"
@@ -2056,6 +2088,11 @@ _swap_backend_canary() {
 
     # Image proven good — swap production (~2-3s gap on a single pod, unavoidable
     # because one container can't hold port 4000 twice).
+    if ! split_workers_stop; then
+        echo -e "${RED}  ✗ backend-worker did not stop — live backend untouched, still serving.${NC}"
+        split_workers_resume
+        return 1
+    fi
     echo -e "${BLUE}  Swapping production backend + realtime to the new image (~2-3s)...${NC}"
     docker compose up -d --force-recreate --remove-orphans backend realtime
 
@@ -2083,6 +2120,7 @@ _swap_backend_canary() {
     # update engine's job (previous images + .env; never the data, see
     # _ue_rollback) — the old by-tag rollback here could never work for `:local`.
     echo -e "${RED}  ✗ Production health failed after swap (unexpected — the canary had passed).${NC}"
+    split_workers_resume
     return 2
 }
 
@@ -2570,7 +2608,7 @@ SYNAP_AGE_RECIPIENT_RE='^age1[0-9a-z]{20,200}$'
 # What the pod-agent asks the policy about: its COMMANDS (server.js), the
 # pulled `update`, and the two reads. install-policy.test.sh derives server.js's
 # side and pins this list to it. The self-hosted default is policy.js's.
-SYNAP_POLICY_COMMANDS="update agent-update suspend restore restore-archive archive configure read-host-log read-docker-logs lab-preview"
+SYNAP_POLICY_COMMANDS="update agent-update suspend restore restore-archive archive configure read-host-log read-docker-logs lab-preview lab-preview-slot"
 SYNAP_POLICY_SELF_HOSTED_DEFAULT='["archive","restore-archive","configure"]'
 
 _policy_log()  { echo -e "${BLUE}[policy] $*${NC}"; }
@@ -3656,6 +3694,7 @@ EOF
             docker compose "${profile_args[@]}" up -d --remove-orphans \
                 postgres redis minio typesense "${pod_agent_args[@]}" pod-admin kratos caddy
         fi
+        trap 'split_workers_resume; exit 130' INT TERM HUP   # a stop mid-swap leaves no pod without its workers
         if ! _swap_backend_canary; then
             echo -e "${RED}❌ Backend update aborted — the previous version is still running.${NC}"
             exit 1
@@ -3672,8 +3711,10 @@ EOF
         echo -e "${RED}❌ backend-worker did not start (SYNAP_SPLIT_WORKERS is on): docker compose --profile workers logs backend-worker${NC}"
         exit 1
     }
+    trap - INT TERM HUP
     pdf_engine_converge
     transcription_engine_converge
+    lab_previews_converge
 
     # Reapply auth schema. On a brand-new volume this is a no-op (compose's
     # depends_on already ran kratos-migrate to completion).
@@ -5372,7 +5413,8 @@ _ue_restore_bundle() {
 # operator config (one validated writer = P3 `synap config`).
 _ue_write_release_env() { # <manifest> <env-file>
     local m="$1" env="$2" tmp keys mode
-    keys="$( (jq -r '.images | keys[]' "$m"; echo BACKEND_VERSION; echo SYNAP_RELEASE_ID) | paste -sd'|' -)"
+    # SYNAP_LAB_PREVIEW_IMAGE_<n> (a UI lab's preview slots) goes too: the release wins.
+    keys="$( (jq -r '.images | keys[]' "$m"; echo BACKEND_VERSION; echo SYNAP_RELEASE_ID; echo 'SYNAP_LAB_PREVIEW_IMAGE_[1-3]') | paste -sd'|' -)"
     tmp="$(mktemp "${env}.XXXXXX")" || return 1
     grep -vE "^(${keys})=|^# (>>>|<<<) synap release" "$env" > "$tmp" || true
     {
@@ -5849,6 +5891,7 @@ _ue_rollback() { # <reason>  — never returns
         docker compose up -d --force-recreate kratos >/dev/null 2>&1 || true
     fi
     docker compose up -d --force-recreate --remove-orphans backend realtime || status=rollback_failed
+    split_workers_resume || true   # on its own, so another service that fails below never leaves the jobs waiting
     _ue_bring_up_rest || status=rollback_failed
     if ! _ue_backend_healthy; then
         _ue_err "the previous release is not healthy either — inspect: docker compose logs backend"
@@ -5965,7 +6008,8 @@ _ue_fast_update() { # <release manifest> — cwd = deploy dir, update lock held,
     jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg edge "$UE_EDGE" --arg bsha "$backend_sha" \
         '. + {appliedAt:$at, preUpdateBackup:"", edge:$edge, fastPath:true} + (if $bsha == "" then {} else {backendGitSha:$bsha} end)' "$m" > state/current-release.json.tmp \
         && mv -f state/current-release.json.tmp state/current-release.json
-    rm -f state/lab-preview.json   # the release wins over a lab preview of the console
+    rm -f state/lab-preview.json state/lab-preview-slot-[1-3].json   # the release wins over a lab preview of the console
+    lab_previews_converge
     _ue_prune_images
     _ue_record succeeded "$UE_FROM" "$UE_TO" "" false ""
     _ue_ok "Release ${UE_TO} is live (fast path: console only, verified running and healthy)."
@@ -6231,7 +6275,8 @@ synap_update_engine() {
     jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg backup "$UE_BACKUP" --arg edge "$UE_EDGE" \
         '. + {appliedAt:$at, preUpdateBackup:$backup, edge:$edge}' "$m" > state/current-release.json.tmp \
         && mv -f state/current-release.json.tmp state/current-release.json
-    rm -f state/lab-preview.json   # the release wins over a lab preview of the console
+    rm -f state/lab-preview.json state/lab-preview-slot-[1-3].json   # the release wins over a lab preview of the console
+    lab_previews_converge
     _ue_prune_images
     # Last known-good kratos.yml (Kratos was just verified healthy on it): the
     # rollback falls back to it when the pre-update snapshot is itself broken.
@@ -6391,6 +6436,8 @@ _ue_policy_effective() {
     if [ -n "$UEP_OP_CHANNEL" ]; then UEP_CHANNEL="$UEP_OP_CHANNEL"; UEP_CHANNEL_SRC=operator
     elif [ "$UEP_POD" = ok ] && [ "$UEP_POD_EXPLICIT" = true ]; then UEP_CHANNEL="$UEP_POD_CHANNEL"; UEP_CHANNEL_SRC=pod
     elif [ -n "$env_ch" ]; then UEP_CHANNEL="$env_ch"; UEP_CHANNEL_SRC=env
+    # A lab pod's default is fast, as the pod reports it (resolvePodUpdateSettings).
+    elif [ "$(_ue_env_get SYNAP_LAB_POD)" = 1 ]; then UEP_CHANNEL=fast; UEP_CHANNEL_SRC=default
     else UEP_CHANNEL=stable; UEP_CHANNEL_SRC=default; fi
     if [ -n "$UEP_OP_WINDOW" ]; then UEP_WINDOW="$UEP_OP_WINDOW"; UEP_WINDOW_SRC=operator
     else UEP_WINDOW=03:00-05:00; UEP_WINDOW_SRC=default; fi
@@ -6447,6 +6494,27 @@ _ue_in_window() { # <HH:MM-HH:MM> [now HH:MM]
     else [[ ! "$now" < "$a" ]] || [[ "$now" < "$b" ]]; fi
 }
 
+# A lab's open pod-admin preview holds AUTOMATIC updates (founder, 24 Dec 2026:
+# the preview being reviewed must not vanish under the next fast release). The
+# timer and an order the control plane marked `automatic` wait while
+# state/lab-preview.json, or a preview slot's state/lab-preview-slot-<n>.json,
+# is younger than _UE_LAB_PREVIEW_HOLD_SEC (12 h; one hold for the whole lab); a
+# person's Update now (pod admin, or an unmarked order) still installs, and the
+# update then removes the preview as before. 0 = hold.
+_UE_LAB_PREVIEW_HOLD_SEC=43200
+_ue_lab_preview_holds() { # cwd = deploy dir
+    local at t f
+    [ "$(_ue_env_get SYNAP_LAB_POD)" = 1 ] || return 1
+    for f in state/lab-preview.json state/lab-preview-slot-[1-3].json; do
+        [ -f "$f" ] || continue
+        at="$(jq -r '.at // empty' "$f" 2>/dev/null || true)"
+        t="$(date -u -d "$at" +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$at" +%s 2>/dev/null || true)"
+        [[ "$t" =~ ^[0-9]+$ ]] || continue   # an unreadable preview record holds nothing
+        [ $(( $(date -u +%s) - t )) -lt "$_UE_LAB_PREVIEW_HOLD_SEC" ] && return 0
+    done
+    return 1
+}
+
 # Sets the caller's mode/ref. 0 = run · 1 = nothing to do now · 2 = refused.
 _ue_unattended_plan() {
     export SYNAP_RELEASE_VERIFY=enforce
@@ -6465,6 +6533,11 @@ _ue_unattended_plan() {
             return 2
         fi
         _ue_log "update requested (${rid:-no id}, by $(jq -r '.requestedBy // "?"' "$req" 2>/dev/null || echo '?')): ${rel}"
+        if [ "$(jq -r '.automatic == true' "$req" 2>/dev/null)" = true ] && _ue_lab_preview_holds; then
+            _ue_log "a lab preview is open: this automatic update waits (up to 12 h, or until the preview is reset; Update now still installs)"
+            _ue_record noop "$(_ue_current_release_id)" "$(_ue_current_release_id)" "a lab preview is open: this automatic update waits" false
+            return 1
+        fi
         mode=release; ref="$rel"
     else
         _ue_policy_effective
@@ -6490,6 +6563,7 @@ _ue_unattended_plan() {
             return 2
         fi
         if ! _ue_in_window "$window"; then _ue_log "outside the update window ${window} (now $(date +%H:%M)) — nothing to do"; return 1; fi
+        if _ue_lab_preview_holds; then _ue_log "a lab preview is open: the automatic update waits (up to 12 h, or until the preview is reset)"; return 1; fi
         channel="$UEP_CHANNEL"
         _ue_log "automatic update: channel ${channel} (from: ${UEP_CHANNEL_SRC}), auto (from: ${UEP_AUTO_SRC})"
         case "$channel" in
@@ -7233,21 +7307,26 @@ cmd_restore() {
     exit 1
 }
 
-# `synap lab preview pod-admin <image-ref> | --reset` — the UI lab runs a pod-admin
-# build before it is released. deploy/lab-preview.sh is the one implementation
-# (pod-agent's `lab-preview` command runs it too).
+# `synap lab preview pod-admin <image-ref> | --reset [--slot 1|2|3]` — the UI lab
+# runs a pod-admin build before it is released: its own console without --slot,
+# or one of its three preview consoles. deploy/lab-preview.sh is the one
+# implementation (pod-agent's `lab-preview` command runs it too).
 cmd_lab() {
-    local deploy_dir sub="${1:-}" svc="${2:-}"
+    local deploy_dir sub="${1:-}" svc="${2:-}" a action=preview args=()
     deploy_dir="$(get_deploy_dir)"
     if [ -z "$deploy_dir" ]; then echo -e "${RED}Error: Not in Synap installation directory${NC}"; exit 1; fi
-    if [ "$sub" != preview ] || [ "$svc" != pod-admin ] || [ $# -ne 3 ]; then
-        echo "Usage: synap lab preview pod-admin <ghcr.io/synap-core/pod-admin-preview:<tag>|@sha256:<hex>>" >&2
-        echo "       synap lab preview pod-admin --reset" >&2
+    if [ "$sub" != preview ] || [ "$svc" != pod-admin ] || [ $# -lt 3 ]; then
+        echo "Usage: synap lab preview pod-admin [--slot 1|2|3] [--trusted-digest sha256:<hex>] <ghcr.io/synap-core/pod-admin-preview:<tag>|@sha256:<hex>>" >&2
+        echo "       synap lab preview pod-admin --reset [--slot 1|2|3]" >&2
         exit 2
     fi
     [ -f "$deploy_dir/lab-preview.sh" ] || { echo -e "${RED}deploy/lab-preview.sh is missing: run synap update${NC}" >&2; exit 1; }
-    if [ "$3" = "--reset" ]; then SYNAP_DEPLOY_DIR="$deploy_dir" exec sh "$deploy_dir/lab-preview.sh" reset; fi
-    SYNAP_DEPLOY_DIR="$deploy_dir" exec sh "$deploy_dir/lab-preview.sh" preview "$3"
+    shift 2
+    for a in "$@"; do
+        if [ "$a" = "--reset" ]; then action=reset; else args+=("$a"); fi
+    done
+    if [ "$action" = reset ]; then SYNAP_DEPLOY_DIR="$deploy_dir" exec sh "$deploy_dir/lab-preview.sh" reset ${args[@]+"${args[@]}"}; fi
+    SYNAP_DEPLOY_DIR="$deploy_dir" exec sh "$deploy_dir/lab-preview.sh" preview ${args[@]+"${args[@]}"}
 }
 
 cmd_config() {
@@ -7421,6 +7500,7 @@ cmd_apply() {
         # SYNAP_PDF_ENGINE: the engine follows the switch too (never fatal).
         pdf_engine_converge
         transcription_engine_converge
+        lab_previews_converge
     fi
     # kratos.yml is a bind-mounted FILE: compose cannot see its content change.
     if [ "$kratos_before" != "$kratos_after" ] && printf '%s\n' "${running[@]}" | grep -qx kratos; then
@@ -10245,7 +10325,7 @@ ${YELLOW}Management:${NC}
   synap restore <backups/postgres/<dir>>        Restore a local dump set
   synap config <action>          The one validated .env writer: get|set|unset|validate|diff|list|edit (synap config help)
   synap apply                    Recreate running services so they see the current .env (guarded; no prune)
-  synap lab preview pod-admin <image>|--reset   LAB pods only: run a pod-admin build before release
+  synap lab preview pod-admin <image>|--reset [--slot 1|2|3]   LAB pods only: run a pod-admin build before release
   synap doctor [--json]          Read-only health: env drift, compose projects, checkout, release, backups, pgdata
   synap federation <action>      External sign-in: status | connect-cloud | disable
   synap pod-key <action>         This pod's own identity key: ensure | show | enroll --pod-id <id> --code <spr_…>

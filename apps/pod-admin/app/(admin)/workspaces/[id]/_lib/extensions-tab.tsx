@@ -240,6 +240,7 @@ function ExtensionRow({
             {ext.refusal}
           </p>
         )}
+        <NotAdded ext={ext} t={t} />
       </div>
     );
   }
@@ -285,6 +286,7 @@ function ExtensionRow({
           </Switch>
         }
       />
+      <NotAdded ext={ext} t={t} />
       {open && (
         <div className="flex flex-col gap-3 pb-4 pl-10 pr-3 type-meta leading-relaxed text-foreground/65">
           {groups.length > 0 && (
@@ -294,6 +296,72 @@ function ExtensionRow({
           )}
           <Stays ext={ext} t={t} />
         </div>
+      )}
+    </div>
+  );
+}
+
+const NOT_ADDED_SHOWN = 3;
+
+/** What its last install or update could not add: which, why, and what to do. */
+function NotAdded({ ext, t }: { ext: SpaceExtension; t: T }) {
+  const [all, setAll] = useState(false);
+  if (!ext.notAdded) return null;
+  const { count, items, canRetry } = ext.notAdded;
+  const shown = all ? items : items?.slice(0, NOT_ADDED_SHOWN);
+  return (
+    <div className="flex flex-col items-start gap-1 px-3 pb-3 type-meta leading-relaxed text-foreground/65">
+      <p className="font-medium text-warning">
+        {t("notAdded.title", { n: count })}
+      </p>
+      {shown && (
+        <ul className="flex flex-col gap-0.5">
+          {shown.map((item, i) => (
+            <li key={i}>
+              {item.name && (
+                <span className="font-medium text-foreground">
+                  {item.name}:{" "}
+                </span>
+              )}
+              {item.why}
+            </li>
+          ))}
+        </ul>
+      )}
+      {items && !all && items.length > NOT_ADDED_SHOWN && (
+        <Button
+          size="sm"
+          variant="light"
+          radius="md"
+          onPress={() => setAll(true)}
+          aria-label={`${t("notAdded.all")}: ${ext.name}`}
+        >
+          {t("notAdded.all")}
+        </Button>
+      )}
+      {!items ? (
+        <p>{t("notAdded.others")}</p>
+      ) : (
+        <p>
+          {[
+            ...(items.some((i) => !i.setup) ? [t("notAdded.fix")] : []),
+            ...(items.some((i) => i.setup) ? [t("notAdded.setup")] : []),
+          ].join(" ")}
+        </p>
+      )}
+      {canRetry ? (
+        <Button
+          as={Link}
+          href={`/marketplace/updates/${encodeURIComponent(ext.slug)}`}
+          aria-label={`${t("notAdded.door")}: ${ext.name}`}
+          size="sm"
+          variant="flat"
+          radius="md"
+        >
+          {t("notAdded.door")}
+        </Button>
+      ) : (
+        <p>{t("notAdded.reinstall")}</p>
       )}
     </div>
   );

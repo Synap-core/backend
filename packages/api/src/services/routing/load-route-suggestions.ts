@@ -253,10 +253,23 @@ export async function loadRouteSuggestions(input: {
         const builtFor = pbs.some(
           (p) => p.subjectProfileSlug && kindSlugs.has(p.subjectProfileSlug)
         );
-        const statusProperty =
+        let statusProperty =
           !builtFor && matchers.lifecycle
             ? await matchers.lifecycle(e.profileSlug)
             : null;
+        // For a RECORD the matches above were judged on its state too, so none
+        // may only mean none fits NOW (a paid invoice): "No playbook is set up
+        // for invoices yet" is said of the kind, so the kind is asked.
+        if (statusProperty && e.entityId) {
+          const ofKinds = await Promise.all(
+            [...kindSlugs].map(async (profileSlug) =>
+              (await matchers.playbooks({ profileSlug, workspaceId })).some(
+                (p) => p.subjectProfileSlug === profileSlug
+              )
+            )
+          );
+          if (ofKinds.some(Boolean)) statusProperty = null;
+        }
         return {
           ...(e.entityId ? { entityId: e.entityId } : {}),
           profileSlug: e.profileSlug,

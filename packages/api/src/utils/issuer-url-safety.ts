@@ -72,7 +72,7 @@ export function normalizeIssuerUrl(rawIssuerUrl: string): string | null {
     return null;
   }
 
-  const pathname = parsed.pathname.replace(/\/+$/, "");
+  const pathname = parsed.pathname.replace(/(?<!\/)\/+$/, "");
   return `${parsed.origin}${pathname}`;
 }
 
@@ -89,7 +89,7 @@ function withoutIpv6Brackets(value: string): string {
 }
 
 function isBlockedHostname(hostname: string): boolean {
-  const normalized = hostname.toLowerCase().replace(/\.+$/, "");
+  const normalized = hostname.toLowerCase().replace(/(?<!\.)\.+$/, "");
   return (
     BLOCKED_HOSTNAMES.has(normalized) ||
     BLOCKED_HOSTNAME_SUFFIXES.some((suffix) => normalized.endsWith(suffix))
@@ -295,7 +295,7 @@ export async function resolvePublicIssuerEndpoint(
     throw new Error("Issuer URL has an invalid port");
   }
 
-  const issuerPath = parsed.pathname.replace(/\/+$/, "");
+  const issuerPath = parsed.pathname.replace(/(?<!\/)\/+$/, "");
   return {
     issuerUrl,
     hostname,

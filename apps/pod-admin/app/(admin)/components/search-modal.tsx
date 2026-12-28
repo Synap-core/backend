@@ -91,12 +91,12 @@ import {
 } from "@synap-core/types/vocabulary";
 import {
   navItem,
-  navLabel,
   navVisibleTo,
   pendingIssuerHref,
   SEARCH_DESTINATION,
   type SearchCategory,
 } from "../../../lib/console-nav";
+import { navWord } from "./copy";
 import { formatRelative } from "../../../lib/format";
 import {
   foundSecondary,
@@ -218,7 +218,7 @@ export function categoryMeta(category: ResultCategory) {
   const dest = SEARCH_DESTINATION[category];
   return {
     label: dest.label,
-    tab: navLabel(dest.nav),
+    tab: navWord(dest.nav),
     Icon: CATEGORY_ICON[category],
   };
 }
@@ -922,7 +922,7 @@ export function SearchModal({
                 }
                 classNames={{
                   inputWrapper: "h-10 bg-transparent shadow-none",
-                  input: "text-[13.5px]",
+                  input: "type-caption",
                 }}
               />
             </div>
@@ -965,7 +965,7 @@ export function SearchModal({
                       >
                         <div
                           id={headingId}
-                          className="px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65"
+                          className="px-2 py-1 type-label font-medium uppercase tracking-wider text-foreground/65"
                         >
                           {meta.label}
                         </div>
@@ -1008,7 +1008,7 @@ export function SearchModal({
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 text-[10.5px] text-foreground/65">
+            <div className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 type-label text-foreground/65">
               <KeyHints esc="close" />
               <span className="tabular">
                 {results.length} result{results.length === 1 ? "" : "s"}
@@ -1063,16 +1063,14 @@ export function SearchRow({
         aria-hidden
       />
       <div className="min-w-0 flex-1 flex flex-col">
-        <span className="truncate text-[12.5px] font-medium">
-          {result.primary}
-        </span>
+        <span className="truncate type-meta font-medium">{result.primary}</span>
         {result.secondary && (
-          <span className="truncate text-[11px] text-foreground/65">
+          <span className="truncate type-label text-foreground/65">
             {result.secondary}
           </span>
         )}
       </div>
-      <span className="shrink-0 rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] tracking-wider text-foreground/65">
+      <span className="shrink-0 rounded bg-foreground/[0.06] px-1.5 py-0.5 type-label tracking-wider text-foreground/65">
         {meta.tab}
       </span>
     </div>
@@ -1083,10 +1081,10 @@ export function SearchRow({
 function SearchEmpty({ categories }: { categories: SearchCategory[] }) {
   return (
     <div className="flex flex-col items-center gap-1 px-4 py-10 text-center">
-      <p className="text-[12.5px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         Type to search across the pod.
       </p>
-      <p className="text-[11px] text-foreground/65">
+      <p className="type-label text-foreground/65">
         {categories.map((c) => SEARCH_DESTINATION[c].label).join(" · ")}
       </p>
     </div>

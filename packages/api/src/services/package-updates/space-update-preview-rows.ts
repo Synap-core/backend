@@ -11,6 +11,7 @@ import {
   resolvePackageFieldLabel,
 } from "@synap-core/types/vocabulary";
 import type {
+  HeldForAdmin,
   TemplateNameChange,
   WorkspaceDefinitionInput,
 } from "@synap/database";
@@ -84,8 +85,15 @@ export interface SpaceUpdateChanges {
   alsoChanged?: string[];
   /** Left out with no choice to make, one line each with why. */
   notAdded?: string[];
+  /** What the space opens on after the update: the template's Home, given or offered. */
+  home?: string;
   /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
-  layerTwo?: { applied: string[]; replaced: string[]; leftOut?: string[] };
+  layerTwo?: {
+    applied: string[];
+    replaced: string[];
+    leftOut?: string[];
+    kept?: string[];
+  };
 }
 
 export interface SpaceUpdatePreview {
@@ -94,6 +102,8 @@ export interface SpaceUpdatePreview {
   /** The catalog version filed: approval applies it, or is refused. */
   targetVersion: string;
   changes?: SpaceUpdateChanges;
+  /** Read for the space's owner: what waits for a pod admin, one line each. */
+  forAdmin?: string[];
   /** Why `changes` could not be read. */
   unread?: string;
 }
@@ -134,6 +144,31 @@ export function templateWords(definition: WorkspaceDefinitionInput) {
     field: (f: { profile: string; slug: string }): string =>
       `${property(f.profile, f.slug)} (${kind(f.profile)})`,
   };
+}
+
+/** What a pass within one space left for a pod admin, one line each. */
+export function heldForAdminLines(
+  held: readonly HeldForAdmin[] | undefined,
+  definition: WorkspaceDefinitionInput
+): string[] {
+  const name = templateWords(definition);
+  const line = (h: HeldForAdmin): string => {
+    switch (h.what) {
+      case "kind":
+        return `Kind "${name.kind(h.profile)}", which every space can use`;
+      case "field":
+        return `Field ${name.field({ profile: h.profile, slug: h.slug! })}, on a kind other spaces use`;
+      case "value":
+        return `${h.line}, a kind other spaces use`;
+      case "choices":
+        return `Choices of ${name.field({ profile: h.profile, slug: h.slug! })}, a kind other spaces use`;
+      case "path":
+        return `Path of "${name.kind(h.profile)}", a kind other spaces use`;
+      case "link":
+        return `Link from "${name.kind(h.profile)}" to "${name.kind(h.slug!)}", which every space reads`;
+    }
+  };
+  return [...new Set((held ?? []).map(line))];
 }
 
 const list = (items: string[]): string => items.join(", ");
@@ -295,6 +330,10 @@ export function spaceUpdatePreviewRows(
     changed = true;
     row("alsoChanged", "Also added or changed", c.alsoChanged);
   }
+  if (c.home) {
+    changed = true;
+    row("home", "Home", c.home);
+  }
   if (c.notAdded?.length) {
     changed = true;
     row("notAdded", "Not added", c.notAdded);
@@ -314,6 +353,14 @@ export function spaceUpdatePreviewRows(
   if (c.layerTwo?.leftOut?.length) {
     changed = true;
     row("layerTwoLeftOut", "Left out", c.layerTwo.leftOut);
+  }
+  if (c.layerTwo?.kept?.length) {
+    changed = true;
+    row(
+      "layerTwoKept",
+      "Already installed, left as they are (a new version has its own update)",
+      c.layerTwo.kept
+    );
   }
   if (c.fieldsLeft.length > 0) {
     changed = true;

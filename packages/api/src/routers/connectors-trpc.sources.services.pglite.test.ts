@@ -287,13 +287,27 @@ describe("connectors.sources services: one entry per service", () => {
     expect(JSON.stringify(res.services)).not.toContain("7f3a9c1e-brk-conn-id");
   });
 
-  it("an admin reading everyone sees no other member's account label", async () => {
+  it("an admin reading everyone sees whose each row is, and their account labels", async () => {
     h.admins.add(ADMIN);
     const res = await caller(ADMIN).sources({ whose: "everyone" });
-    const labels = res.services.flatMap((s) =>
-      s.connections.map((c) => c.account)
-    );
-    expect(labels.every((a) => a === null)).toBe(true);
+    const rows = res.services.flatMap((s) => s.connections);
+    const theirs = rows.find((c) => c.id === ACC_A)!;
+    expect(theirs.account).toBeTruthy();
+    expect(theirs.ownedByCaller).toBe(false);
+    expect(theirs.ownerName).toBe(`${MEMBER}@x.test`);
+    expect(rows.every((c) => c.ownerName !== undefined)).toBe(true);
+    // Never a broker's id, whoever reads.
+    expect(rows.find((c) => c.id === ACC_BROKER)!.account).toBeNull();
+  });
+
+  it("a member's rows are theirs, named; no other member's label reaches them", async () => {
+    const res = await caller(OTHER).sources({});
+    const rows = res.services.flatMap((s) => s.connections);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const c of rows) {
+      expect(c.ownedByCaller).toBe(true);
+      expect(c.ownerName).toBe(`${OTHER}@x.test`);
+    }
   });
 
   it('a hook joins a service only by its whole name: "Linear" joins, "Linear regression alerts" does not', async () => {

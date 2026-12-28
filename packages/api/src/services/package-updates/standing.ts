@@ -27,6 +27,7 @@ import {
   workspaces,
   capabilities,
   readTemplateState,
+  type TemplateState,
 } from "@synap/database";
 import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
 import { rendererBundles } from "@synap/database/schema";
@@ -40,12 +41,15 @@ import {
 import { queryCatalogCache } from "../capabilities/catalog-cache-query.js";
 import { lookupCatalogEntry } from "../capabilities/marketplace-install.js";
 import {
+  isSystemSkillSource,
   loadInstalledStandaloneRows,
+  NOT_SHIPPED,
   type InstalledStandaloneRow,
 } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import { readRendererBundleLatest } from "../renderers/renderer-bundle-updates.js";
 import { rendererBundleName } from "../renderers/official-renderer-bundle.js";
 import { templateGuessOf } from "../template-apply/template-guess.js";
+import { waitsForSetup } from "../template-apply/waits-for-setup.js";
 import {
   BASE_DEFAULTS_NAME,
   BASE_DEFAULTS_SLUG,
@@ -71,9 +75,35 @@ export interface InstalledPackage extends PackageStanding {
   rows: InstalledStandaloneRow[];
   /** workspace: the space `name` is the name of, and the template's own name. */
   namedBy?: { workspaceId: string; otherwise: string };
+  /**
+   * workspace: the spaces whose version is not the catalog's and may be newer.
+   * No update reaches them (they are not in `workspaceIds`): a person chooses
+   * the catalog's version for one of them (`catalog-choice.ts`).
+   */
+  differsIn?: string[];
+  /** workspace: each space that has it all but its person's setup. */
+  setupIn?: Array<{
+    workspaceId: string;
+    name: string;
+    needs: string[];
+    /** The add-on each belongs to, by its catalog key. */
+    accounts: Array<{ key: string; need: string }>;
+  }>;
   /** workspace: the space's last template apply did not finish. */
   unfinished?: boolean;
 }
+
+/**
+ * The package as an update of the one space a person chooses the catalog's
+ * version for; undefined when there is no such choice there.
+ */
+export const asChoiceFor = (
+  p: InstalledPackage,
+  workspaceId: string
+): InstalledPackage | undefined =>
+  p.differsIn?.includes(workspaceId)
+    ? { ...p, hasUpdate: true, workspaceIds: [workspaceId] }
+    : undefined;
 
 /** The reason a package is not compared, for a person. */
 const NOT_STAMPED =
@@ -90,6 +120,66 @@ const SWITCHED_OFF =
 const NOT_IN_CATALOG = "This package is not in the pod's copy of the catalog.";
 const UNFINISHED =
   "Its last update stopped half way. Accept it again to finish it.";
+
+/** Another version than the catalog's, and not known to be behind it. */
+const differs = (state: Differing, unfinished: boolean): string =>
+  `${unfinished ? "Not finished. " : ""}${
+    state?.newer
+      ? "It is newer than the catalog"
+      : "It differs from the catalog, and it may be newer"
+  }, so no update is offered.${
+    unfinished ? " Apply the same version again to finish it." : ""
+  }`;
+type Differing = NonNullable<TemplateState["given"]>[string] | undefined;
+
+/** Its last update did not finish; the automations that are missing by name. */
+function unfinishedReason(state: TemplateState | null | undefined): string {
+  const missing = (state?.failures ?? []).flatMap(
+    (line) => /^automations:(.+?): /.exec(line)?.[1] ?? []
+  );
+  if (missing.length === 0) return UNFINISHED;
+  const more = missing.length - 3;
+  const names = missing.slice(0, 3).join(", ");
+  return `${missing.length === 1 ? "An automation is" : `${missing.length} automations are`} missing on this space: ${names}${more > 0 ? ` and ${more} more` : ""}. Accept the update again to add ${missing.length === 1 ? "it" : "them"}.`;
+}
+
+/**
+ * A space that may still have to finish: three states, for its own template
+ * and an extension alike. All there but its person's setup, at the catalog's
+ * version: no update, it waits for them. The same, and the catalog has a newer
+ * one: an ordinary update. A part failed, or the apply stopped: `unfinished`.
+ * Null = none of these.
+ */
+function openVerdict(input: {
+  space: { id: string; name: string };
+  state: TemplateState | null;
+  slug: string;
+  latestVersion: string | null;
+  unfinished: string | null;
+}): (Partial<InstalledPackage> & Pick<InstalledPackage, "hasUpdate">) | null {
+  const setup = waitsForSetup(input.state, input.slug);
+  if (!setup || !input.latestVersion)
+    return input.unfinished
+      ? { hasUpdate: true, reason: input.unfinished, unfinished: true }
+      : null;
+  const installedVersion = setup.version;
+  return packageHasUpdate(installedVersion, input.latestVersion)
+    ? { hasUpdate: true, installedVersion }
+    : {
+        hasUpdate: false,
+        installedVersion,
+        reason: "All of it is here but what waits for your setup.",
+        waitsForSetup: setup.lines,
+        setupIn: [
+          {
+            workspaceId: input.space.id,
+            name: input.space.name,
+            needs: setup.needs,
+            accounts: setup.accounts,
+          },
+        ],
+      };
+}
 
 function lifecycleReason(
   lifecycle: TemplateLifecycle | null,
@@ -130,6 +220,13 @@ function merge(into: InstalledPackage, next: InstalledPackage): void {
   into.workspaceIds.push(...next.workspaceIds);
   into.containerIds.push(...next.containerIds);
   into.rows.push(...next.rows);
+  if (next.waitsForSetup)
+    into.waitsForSetup = [
+      ...new Set([...(into.waitsForSetup ?? []), ...next.waitsForSetup]),
+    ];
+  if (next.setupIn) into.setupIn = [...(into.setupIn ?? []), ...next.setupIn];
+  if (next.differsIn)
+    into.differsIn = [...(into.differsIn ?? []), ...next.differsIn];
   // "It stopped" is said whatever another space of the package has to say.
   if (next.unfinished && !into.unfinished) {
     into.unfinished = true;
@@ -283,13 +380,28 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         health.drifted &&
         (state?.state === "layer-2-not-run" ||
           !packageHasUpdate(health.installedVersion, health.latestVersion));
-      const v = unfinished
-        ? { hasUpdate: true, reason: UNFINISHED }
-        : spaceVerdict(
+      const ahead = health.newerThanCatalog;
+      const v = ahead
+        ? {
+            hasUpdate: false,
+            reason: differs(
+              state?.given?.[slug],
+              unfinished && !waitsForSetup(state, slug)
+            ),
+            differsIn: [w.id],
+          }
+        : (openVerdict({
+            space: w,
+            state,
+            slug,
+            latestVersion: health.latestVersion,
+            unfinished: unfinished ? unfinishedReason(state) : null,
+          }) ??
+          spaceVerdict(
             health.installedVersion,
             health.latestVersion,
             lifecycleReason(health.lifecycle, health.replacedBy)
-          );
+          ));
       out.push({
         slug,
         kind: "workspace",
@@ -298,8 +410,7 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
         ...v,
-        ...(unfinished ? { unfinished: true } : {}),
-        workspaceIds: [w.id],
+        workspaceIds: ahead ? [] : [w.id],
         containerIds: [],
         rows: [],
       });
@@ -325,7 +436,8 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         overlay.slug,
         overlay.version,
         catalog,
-        null
+        null,
+        state
       );
       out.push({
         slug: overlay.slug,
@@ -333,14 +445,29 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         name: names.get(overlay.slug) ?? overlay.slug,
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
-        ...(overlay.started && health.latestVersion
-          ? { hasUpdate: true, reason: UNFINISHED, unfinished: true }
-          : spaceVerdict(
+        ...(health.newerThanCatalog
+          ? {
+              hasUpdate: false,
+              reason: differs(
+                state?.given?.[overlay.slug],
+                !!overlay.started && !waitsForSetup(state, overlay.slug)
+              ),
+              differsIn: [w.id],
+            }
+          : (openVerdict({
+              space: w,
+              state,
+              slug: overlay.slug,
+              latestVersion: health.latestVersion,
+              unfinished:
+                overlay.started && health.latestVersion ? UNFINISHED : null,
+            }) ??
+            spaceVerdict(
               health.installedVersion,
               health.latestVersion,
               lifecycleReason(health.lifecycle, health.replacedBy)
-            )),
-        workspaceIds: [w.id],
+            ))),
+        workspaceIds: health.newerThanCatalog ? [] : [w.id],
         containerIds: [],
         rows: [],
       });
@@ -395,6 +522,15 @@ async function capabilityPackages(): Promise<InstalledPackage[]> {
   return out;
 }
 
+/** One of Synap's own skills a person edited: the software is its catalog. */
+async function shippedEntry(slug: string) {
+  const { shippedSystemSkill } =
+    await import("../capabilities/shipped-system-skills.js");
+  const shipped = shippedSystemSkill(slug);
+  if (!shipped) throw new Error(NOT_SHIPPED);
+  return shipped;
+}
+
 /** Views, skills and automations installed from a package (`marketSource`). */
 async function standalonePackages(): Promise<InstalledPackage[]> {
   const out: InstalledPackage[] = [];
@@ -408,7 +544,9 @@ async function standalonePackages(): Promise<InstalledPackage[]> {
     const k = key(kind, slug);
     if (!latestBySlug.has(k)) {
       try {
-        const entry = await lookupCatalogEntry(row.adapter.catalogKind, slug);
+        const entry = isSystemSkillSource(row.source)
+          ? await shippedEntry(slug)
+          : await lookupCatalogEntry(row.adapter.catalogKind, slug);
         latestBySlug.set(k, {
           version: entry?.version ?? null,
           name: entry?.name ?? null,
@@ -524,5 +662,11 @@ export function toStanding(p: InstalledPackage): PackageStanding {
     hasUpdate: p.hasUpdate,
     ...(p.off ? { off: true } : {}),
     ...(p.reason ? { reason: p.reason } : {}),
+    ...(p.waitsForSetup ? { waitsForSetup: p.waitsForSetup } : {}),
   };
 }
+
+/** May a person accept it now: an update, or a space to finish once set up. */
+export const isAcceptable = (
+  p: Pick<InstalledPackage, "hasUpdate" | "waitsForSetup">
+): boolean => p.hasUpdate === true || !!p.waitsForSetup;

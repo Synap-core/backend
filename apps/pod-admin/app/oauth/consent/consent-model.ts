@@ -493,6 +493,8 @@ export function placeReachNote(kind: Place["kind"]): string {
       return "It sees what a member of these spaces sees: what is stored there, plus the people, companies and other records of your pod that have a role there or were filed there.";
     case "pod":
       return "It reads these in every space and outside any space, as you can. It cannot change them.";
+    case "podPlace":
+      return "It changes things in your pod that belong to no space, as you can.";
     case "unbounded":
       return "It reaches anything you can reach in your pod, as you can.";
     case "projects":

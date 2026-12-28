@@ -58,12 +58,14 @@ export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
 export * from "./utils/html-page.js";
+export * from "./utils/page-preview.js";
 export * from "./utils/skill-version-context.js";
 export * from "./utils/ask-definition-guard.js";
 export * from "./utils/document-content-replaced.js";
 export * from "./utils/document-body-text.js";
 export * from "./utils/entity-project-membership.js";
 export * from "./utils/project-guardrails.js";
+export * from "./utils/place-double.js";
 export * from "./utils/reserved-profile-slugs.js";
 export * from "./utils/agent-place-index.js";
 export * from "./utils/project-twins.js";
@@ -468,6 +470,8 @@ export {
   sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
+  type HeldForAdmin,
+  ownKind,
   type InstallLayerReport,
 } from "./utils/reconcile-workspace-from-definition.js";
 export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
@@ -504,7 +508,13 @@ export {
   recordIsWhole,
   TEMPLATE_RECORD_KINDS,
   nextTemplateGiven,
+  leftSays,
   recordTemplateGiven,
+  saidNoTo,
+  setTemplateGivenValue,
+  START_HOME_KEY,
+  saysPrint,
+  undatedNos,
   templateItemChoiceId,
   templateItemKey,
   templateTextPrint,
@@ -520,6 +530,7 @@ export {
 } from "./utils/required-link-mark.js";
 export {
   leaveOutDeletedTypes,
+  restorableType,
   restoreDeletedType,
   leftOutItems,
   sayLeftOut,
@@ -529,6 +540,7 @@ export {
 } from "./utils/leave-out-deleted-types.js";
 export {
   resolveProfileForApply,
+  DELETED_BY_A_PERSON,
   readProfileRetirement,
   type ProfileApplyResolution,
   type ProfileRetirement,
@@ -560,6 +572,8 @@ export {
   STUCK_AFTER_DAYS_MAX,
   parseLifecycleOptions,
   findLifecycleOption,
+  reopensFinished,
+  reopensSentence,
   canonicalLifecycleOptionKey,
   classifyLifecycleMove,
   type LifecycleCategory,
@@ -592,12 +606,14 @@ export {
   settleTransitionOutbox,
   listDueTransitions,
   listUndeliveredTransitionsOf,
+  readTransitionOutboxBacklog,
   type ClaimedTransition,
 } from "./services/lifecycle/transition-outbox.js";
 export {
   EVENT_OUTBOX_MAX_ATTEMPTS,
   insertEventOutbox,
   foldEventOutboxSignal,
+  releaseOwedEvent,
   claimOwedEvent,
   settleOwedEvent,
   listDueOwedEvents,
@@ -608,6 +624,8 @@ export {
   undeliveredOwedData,
   pruneOwedEvents,
   countParkedEvents,
+  readEventOutboxBacklog,
+  putBackParkedEvents,
   summarizeParkedEventTypes,
   owedEventLogged,
   type ParkedEventTypeSummary,
@@ -625,11 +643,17 @@ export {
   settleInboundDelivery,
   listDueInboundDeliveries,
   pruneInboundDeliveries,
+  readInboundDeliveryBacklog,
+  putBackGivenUpInboundDeliveries,
   INBOUND_DELIVERY_MAX_ATTEMPTS,
   INBOUND_DELIVERY_SOURCES,
   type InboundDeliverySource,
   type RecordInboundDeliveryInput,
 } from "./services/inbound-delivery-outbox.js";
+export {
+  OUTBOX_SWEEP_GRACE_SECONDS,
+  type OutboxBacklog,
+} from "./services/outbox/engine.js";
 export {
   claimObservationKey,
   settleObservationKey,
@@ -702,6 +726,9 @@ export {
   isLate,
   repeatKindFields,
   defaultRepeatNextDeps,
+  registerNextItemFactDoor,
+  type NextItemFact,
+  type NextItemFactDoor,
   type CreateNextOccurrenceInput,
   type CreateNextOccurrenceResult,
   type RepeatNextDeps,
@@ -741,7 +768,6 @@ export {
   PAUSED_WITH_PLAYBOOK,
   setAutomationStatus,
   type AutomationColumnsPatch,
-  type AutomationStatusWriter,
   type SetAutomationStatusInput,
 } from "./services/lifecycle/automation-status.js";
 export {
@@ -750,6 +776,8 @@ export {
   listReactionOutcomes,
   reactionLogEventType,
   recordReactionOutcomes,
+  withoutLoggedSkips,
+  reactionsLeftBy,
   type ReactionLogEntry,
   type ReactionLogRow,
   type ReactionOutcome,
@@ -759,6 +787,13 @@ export {
   type ProposalCreatedFact,
   type ProposalFactDoor,
 } from "./utils/proposal-fact-door.js";
+export {
+  bindPendingProposalSession,
+  readPendingSessionBind,
+  registerProposalSessionBinder,
+  type ProposalBindCause,
+  type ProposalSessionBinder,
+} from "./utils/proposal-session-binder.js";
 // THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
 export {
   cancelWait,
@@ -809,6 +844,21 @@ export {
   type StageChildWaitBackfillCounts,
   type StageChildWaitSubject,
 } from "./services/waits/stage-child-waits.js";
+// A cron automation's slot is a Wait: armed by the doors that move
+// its schedule, fired by @synap/jobs' `run_flow` effect.
+export {
+  SCHEDULE_WAIT_ORIGIN,
+  armScheduleWait,
+  sameScheduleSlot,
+  scheduleWaitInput,
+  scheduleWaitSlotOf,
+  syncScheduleWaits,
+  waitingScheduleWaits,
+  type ScheduleWaitSlot,
+  type WaitingScheduleWait,
+} from "./services/waits/schedule-waits.js";
+// An event's end is a Wait while a session is bound to it; api moves the session.
+export { armEventEndWait } from "./services/waits/event-end-waits.js";
 // A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
 // slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
 // what @synap/jobs' evaluator reads is exported.
@@ -841,6 +891,7 @@ export {
   assertHoldWaitRefOwned,
   listHolds,
   listSubjectMoves,
+  personSetSince,
   type CurrentHold,
   type HoldFilter,
   type HoldSubjectRef,
@@ -925,6 +976,12 @@ export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";
 export * from "./utils/person-time-zone.js";
 export * from "./utils/usable-in-space.js";
+export {
+  subjectKeptPrivate,
+  subjectReachInSpace,
+  subjectsFromElsewhereWhere,
+  type SubjectReach,
+} from "./utils/subject-reach.js";
 export * from "./utils/preferences.js";
 
 // Export sync materializer (shared between API receive + pull worker)

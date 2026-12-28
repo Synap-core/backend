@@ -29,8 +29,12 @@ import {
   admitPrivateCapability,
   assertOfficialDefinition,
 } from "./official-catalog-trust.js";
+import { createLogger } from "@synap-core/core";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
+import { officialCatalogToAsk } from "@synap/jobs/workers/cp-catalog-sync.js";
+
+const logger = createLogger({ module: "cp-template-client" });
 
 export interface CPCapabilityTemplate {
   key: string;
@@ -50,15 +54,22 @@ interface OwnedCapabilityTemplate extends CPCapabilityTemplate {
   isPublic?: boolean;
 }
 
+/** Settings that cannot be read ask nobody: an admin may have switched it off. */
+const catalogToAsk = (): Promise<string | null> =>
+  officialCatalogToAsk().catch((err: unknown) => {
+    logger.warn({ err }, "catalog source not read: the catalog is not asked");
+    return null;
+  });
+
 /**
- * Raw Control-Plane fetch — the network call. Resilient: returns `null` on ANY
- * failure (no CP configured, non-2xx, timeout, parse error) so the caller decides
+ * Raw catalog fetch — the network call. Resilient: returns `null` on ANY
+ * failure (catalog off, non-2xx, timeout, parse error) so the caller decides
  * how to degrade. Keeps the 8s timeout. Never throws.
  */
 export async function fetchCPCapabilityTemplatesFromCP(): Promise<
   CPCapabilityTemplate[] | null
 > {
-  const base = controlPlaneBaseUrl();
+  const base = await catalogToAsk();
   if (!base) return null;
 
   try {
@@ -149,7 +160,7 @@ async function resolveCPCapabilityTemplateByKey(
   const owned = await fetchCPCapabilityTemplateByKeyAsOwner(key);
   if (owned) return { door: "owner", template: owned };
 
-  const base = controlPlaneBaseUrl();
+  const base = await catalogToAsk();
   if (!base) return null;
 
   try {
@@ -180,7 +191,7 @@ async function resolveCPCapabilityTemplateByKey(
  * cp-catalog-sync) mirrors the syncByDefault=true public list; writing a non-default
  * item into it would leak it back into every pod's default catalog browse, the exact
  * thing syncByDefault exists to prevent. Resilient: returns `null` on ANY failure
- * (404, no CP configured, timeout), never throws.
+ * (404, catalog off, timeout), never throws.
  */
 export async function fetchCPCapabilityTemplateByKey(
   key: string

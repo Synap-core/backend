@@ -27,6 +27,7 @@ import type {
 } from "../../../_lib/object/views/proposed-sweep";
 import { requestEndsLine } from "@synap-core/types/ask";
 import type { RequestFamily } from "../../../_lib/request/family";
+import type { UndecidableRequest } from "../../../_lib/request/cannot-decide";
 
 export type ReviewRowVerb =
   | { kind: "answer" }
@@ -62,6 +63,8 @@ export interface ReviewRowView extends RequestRowView {
   inlineAllow: boolean;
   /** Why Approve all leaves it out, as the session page says it; else null. */
   hold: SweepHold | null;
+  /** The request this person may not decide, for its sentence; else null. */
+  undecidable: UndecidableRequest | null;
   /** Taken, but "Can't be undone" (or a removal), as the session page marks it. */
   mark: SweepMark | null;
   /** "Ends 29 Dec if nobody decides", when it ends unanswered; else null. */
@@ -130,6 +133,7 @@ export function reviewRowView(
     inlineApprove: row.inlineApprove,
     inlineAllow: row.inlineAllow,
     hold: row.hold,
+    undecidable: row.undecidable ?? null,
     mark: row.mark,
     // Said once: a lifetime's countdown (`expiry`) already tells its end.
     ends: base.what.some((p) => p.kind === "expiry")

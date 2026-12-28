@@ -146,7 +146,10 @@ vi.mock("../../../lib/trpc", async () => ({
         useQuery: () => ({ data: undefined, isLoading: true, error: null }),
       },
     },
-    workspaces: { get: { useQuery: () => ({ data: undefined }) } },
+    workspaces: {
+      get: { useQuery: () => ({ data: undefined }) },
+      list: { useQuery: () => ({ data: [] }) },
+    },
     governanceRules: {
       actionModes: { useQuery: () => ({ data: undefined }) },
       create: { useMutation: () => ({ mutate() {}, isPending: false }) },
@@ -262,6 +265,33 @@ beforeEach(() => {
   menuProps.never = null;
 });
 afterEach(() => setAmbientCatalogLocale("en"));
+
+describe("a failed request this person may not decide", () => {
+  it.each([
+    [
+      "the person's one action",
+      { owner: "person", why: "unreachable", errorClass: "transient" },
+    ],
+    ["unstamped, with repairs", null],
+  ])("%s: what went wrong stays, every fix goes, and why", (_n, handling) => {
+    state.proposal = {
+      ...failedRequest(handling),
+      viewerCanReview: false,
+      viewerCanReviewReason: "session-only",
+    };
+    const html = render();
+    const seen = text(html);
+    expect(seen).toContain("the email is not valid");
+    expect(seen).toContain("Only people in the job it belongs to can.");
+    expect(html.match(/data-cannot-decide/g)).toHaveLength(1);
+    expect(html).not.toContain("data-failure-action");
+    expect(seen).not.toContain("Needs you: try it again");
+    expect(buttons(html).some((b) => /\bApprove\b/.test(b))).toBe(false);
+    expect(buttons(html).some((b) => REFUSE_TRIGGER.test(b))).toBe(false);
+    // Nothing of a repair is even asked of the pod.
+    expect(state.repairAsked).not.toContain(true);
+  });
+});
 
 describe("sent back to the AI that asked", () => {
   it("says so, offers no verb, and asks the pod for no repair", () => {

@@ -81,11 +81,11 @@ import {
 const SHOW_ALL = "-ml-3 self-start";
 
 const LINK =
-  "min-w-0 break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "min-w-0 break-words rounded-sm type-caption text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 const ROW =
   "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-foreground/[0.05] py-2 last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
-const QUIET = "text-[12px] text-foreground/65 [overflow-wrap:anywhere]";
-const PLAIN = "min-w-0 break-words text-[13px] text-foreground/85";
+const QUIET = "type-meta text-foreground/65 [overflow-wrap:anywhere]";
+const PLAIN = "min-w-0 break-words type-caption text-foreground/85";
 
 type T = ReturnType<typeof importRunT>;
 
@@ -176,7 +176,7 @@ function ImportRunBody({
   return (
     <SectionCard variant="flat" title={title}>
       {parts.length > 0 && (
-        <p className="text-[12.5px] text-foreground/70">
+        <p className="type-meta text-foreground/70">
           {parts.map((part, i) => (
             <span
               key={part.key}
@@ -190,7 +190,7 @@ function ImportRunBody({
       )}
       {/* Never sent, so never failed: its own mark and what to do. */}
       {!!counts.unaccounted && (
-        <p className="flex items-start gap-1.5 text-[12.5px] text-status-stale">
+        <p className="flex items-start gap-1.5 type-meta text-status-stale">
           <CloudOff aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
             {t("items.unaccounted", { n: counts.unaccounted })}{" "}
@@ -202,20 +202,18 @@ function ImportRunBody({
       )}
       {/* Folded into Failed: said only when no item carries the failure. */}
       {!!counts.structureFailed && counts.failed === 0 && (
-        <p className="text-[12.5px] text-status-down">
+        <p className="type-meta text-status-down">
           {t("items.structureFailed", { n: counts.structureFailed })}
         </p>
       )}
       {/* Imported as plain notes: only what the AI would draw out is missing. */}
       {!!counts.notStructured && (
-        <p className="text-[12.5px] text-status-stale">
+        <p className="type-meta text-status-stale">
           {t("items.notStructured", { n: counts.notStructured })}
         </p>
       )}
       {(view.truncated.items || view.truncated.proposals) && (
-        <p className="text-[12.5px] text-status-stale">
-          {t("items.truncated")}
-        </p>
+        <p className="type-meta text-status-stale">{t("items.truncated")}</p>
       )}
       {runGroups(view).map((group) =>
         group.kind === "home" ? (
@@ -285,9 +283,7 @@ function GroupMark({
   return (
     <h4 className="flex items-center gap-2">
       <StatusPill kind={kind} label={word} />
-      <span className="text-[12.5px] tabular-nums text-foreground/65">
-        {total}
-      </span>
+      <span className="type-meta tabular-nums text-foreground/65">{total}</span>
     </h4>
   );
 }
@@ -377,9 +373,7 @@ function StatusGroup({
     <div className="flex flex-col gap-1">
       <GroupMark word={word} kind={pill?.kind ?? "unknown"} total={total} />
       {status === "failed" && (
-        <p className="text-[12.5px] text-foreground/70">
-          {t("items.failedWhat")}
-        </p>
+        <p className="type-meta text-foreground/70">{t("items.failedWhat")}</p>
       )}
       <ul ref={list} className="flex flex-col">
         {shown.map((item) => (
@@ -411,7 +405,7 @@ function StatusGroup({
       )}
       {all && rest.hasNextPage && !rest.error && (
         <div className="flex items-center gap-2">
-          <span className="text-[12px] tabular-nums text-foreground/65">
+          <span className="type-meta tabular-nums text-foreground/65">
             {t("items.showing", { shown: shown.length, n: total })}
           </span>
           <Button
@@ -498,7 +492,7 @@ function Capped<X>({
         </Button>
       )}
       {all && total > items.length && (
-        <span className="text-[12px] tabular-nums text-foreground/65">
+        <span className="type-meta tabular-nums text-foreground/65">
           {t("items.showing", { shown: items.length, n: total })}
         </span>
       )}
@@ -522,7 +516,7 @@ function NeedsAHome({
     <div className="flex flex-col gap-1">
       {/* Waiting on the person: the shared "your turn" tone. */}
       <GroupMark word={word} kind={unitTonePill("primary")} total={count} />
-      <p className="text-[12.5px] text-foreground/70">{t("home.why")}</p>
+      <p className="type-meta text-foreground/70">{t("home.why")}</p>
       <Capped
         items={paths}
         total={count}
@@ -570,11 +564,11 @@ function Reimport({
   ];
   return (
     <div className="flex flex-col gap-1">
-      <h4 className="text-[12.5px] font-medium text-foreground/80">
+      <h4 className="type-meta font-medium text-foreground/80">
         {t("reimport.title")}
       </h4>
       {parts.length > 0 && (
-        <p className="text-[12.5px] tabular-nums text-foreground/70">
+        <p className="type-meta tabular-nums text-foreground/70">
           {parts.join(" · ")}
         </p>
       )}
@@ -610,7 +604,7 @@ function Reimport({
                   <span className={QUIET}>{t("reimport.missingWhat")}</span>
                 </>
               ) : row.conflicts > 0 ? (
-                <span className="text-[12px] text-status-stale">
+                <span className="type-meta text-status-stale">
                   {t("reimport.conflictWhat")}
                 </span>
               ) : row.applied ? (
@@ -659,7 +653,7 @@ function Folders({
       </Button>
       {open && (
         <>
-          <p className="text-[12.5px] text-foreground/70">
+          <p className="type-meta text-foreground/70">
             {t("folders.summary", { notes: folders.folderNotes })}
           </p>
           <Capped

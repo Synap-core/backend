@@ -78,7 +78,11 @@ export interface RoomMessageLike {
   /** The session owner / a person wrote it. */
   authorIsPerson: boolean;
   /** `metadata.roomPost`. */
-  roomPost?: { kind?: string; slotLabel?: string | null } | null;
+  roomPost?: {
+    kind?: string;
+    slotLabel?: string | null;
+    slotKey?: string | null;
+  } | null;
   /** The pod stamps it on an owner message the agent consumed. */
   seenByAgentAt?: string | null;
 }
@@ -133,19 +137,21 @@ export type RoomItem<M extends RoomMessageLike> =
     }
   | RoomCardItem;
 
-/** Is this message the room question filed on `label`? */
-function asksAbout(message: RoomMessageLike, label: string): boolean {
-  return (
-    message.roomPost?.kind === "question" &&
-    typeof message.roomPost.slotLabel === "string" &&
-    message.roomPost.slotLabel === label
-  );
+/**
+ * Is this message the room question filed on `slot`? By key when the message
+ * and the slot both have one, else by label.
+ */
+function asksAbout(message: RoomMessageLike, slot: RoomSlot): boolean {
+  const post = message.roomPost;
+  if (post?.kind !== "question") return false;
+  if (post.slotKey && slot.key) return post.slotKey === slot.key;
+  return typeof post.slotLabel === "string" && post.slotLabel === slot.label;
 }
 
 /**
  * Messages and questions in ONE order.
  *  - A question whose room question message exists (roomPost.kind ===
- *    'question' && roomPost.slotLabel === slot.label) is drawn AT that
+ *    'question', `asksAbout`: slotKey, else slotLabel) is drawn AT that
  *    message: the message item is replaced by the question item
  *    (anchorMessageId = its id, at = its createdAt). When the agent asked
  *    the same slot more than once, the NEWEST such message anchors it (the
@@ -172,7 +178,7 @@ export function roomTimeline<M extends RoomMessageLike>(
   for (const q of questions) {
     let anchor: M | null = null;
     for (const m of messages) {
-      if (asksAbout(m, q.slot.label)) anchor = m;
+      if (asksAbout(m, q.slot)) anchor = m;
     }
     if (anchor && !anchored.has(anchor.id)) {
       anchored.set(anchor.id, {

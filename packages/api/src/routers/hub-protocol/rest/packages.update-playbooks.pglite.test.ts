@@ -129,10 +129,6 @@ vi.mock("../../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => {},
-}));
 vi.mock("../../../services/playbooks/playbook-activators.js", () => ({
   convergePlaybookActivatorsSafely: async (i: {
     playbookId: string;
@@ -1092,7 +1088,7 @@ describe("a playbook that changes template, or leaves one", () => {
     ).toContain("stays in Marketing and keeps running the playbook");
 
     const ids = [move.id, `carry:automation:${taken}`];
-    const warnings = await applyItemChoices({
+    const { warnings } = await applyItemChoices({
       userId: OWNER,
       ids,
       spaces: [waits],
@@ -1145,7 +1141,13 @@ describe("a playbook that changes template, or leaves one", () => {
     });
     expect([items.moves, items.doubles]).toEqual([
       [],
-      [{ name: "Campaign board", spaceName: "Marketing" }],
+      [
+        {
+          name: "Campaign board",
+          fromSpaceId: MARKETING,
+          spaceName: "Marketing",
+        },
+      ],
     ]);
   });
 

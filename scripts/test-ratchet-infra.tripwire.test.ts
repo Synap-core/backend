@@ -448,6 +448,9 @@ describe("test-ratchet-infra: the judge's reports directory", () => {
         "classify",
         `--from=${RED}`,
         `--root=${CI_ROOT}`,
+        // The list the recorded run was judged under, never today's: a line
+        // that moves on the live list must not change this run's verdict.
+        `--baseline=${join(FIX, "baseline-960a8ff68.txt")}`,
       ],
       {
         env: {
@@ -559,7 +562,9 @@ describe("test-ratchet-infra: ci.yml wiring", () => {
   });
 
   it("the judge waits for both, assembles from the per-artifact folders, and fails on a broken infra check", () => {
-    const judge = jobs.find((j) => /^ {4}name: Full suite$/m.test(j.block))!;
+    const judge = jobs.find((j) =>
+      /^ {4}name: .*'Full suite' \}\}$/m.test(j.block)
+    )!;
     expect(judge.needs).toContain("full-suite-infra");
     expect(judge.needs).toContain("full-suite-shard-rerun");
     const collect = judge.steps.find((s) =>

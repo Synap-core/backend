@@ -42,11 +42,12 @@ vi.mock("../focus-sessions/session-conversion.js", () => ({
 }));
 
 vi.mock("../../lib/event-helpers.js", () => ({
-  logEvent: vi.fn(async () => undefined),
+  logRequested: vi.fn(async () => undefined),
 }));
 
-vi.mock("@synap/events", () => ({
-  emitSideEffects: vi.fn(async () => undefined),
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: vi.fn(async () => 0),
 }));
 
 // The session's declared work type is read through the join (work-fit.ts),

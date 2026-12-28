@@ -7,30 +7,45 @@
  *   1. Load subscription + source_config from DB.
  *   2. Resolve vault:// references in `config` with the owner's userId.
  *   3. Dispatch to the provider registered under `source_config.provider_type`.
- *   4. Persist the returned `nextToken` as the new cursor and update
+ *   4. Queue the returned items on `feed-source-items` (entity-extract-worker).
+ *   5. Then persist the returned `nextToken` as the new cursor and update
  *      `last_fetched_at` / `last_item_at`.
- *   5. Return the SourceItems to the caller (the feed-level classifier and
- *      publisher remain Agent 3's responsibility — this worker is a
- *      transport layer only).
  *
  * Failure handling:
- *   - Vault resolution errors → subscription.status = 'error', errorMessage
- *   - Provider fetch errors   → subscription.status = 'error', errorMessage
- *   - Success                 → status stays 'active', errorMessage cleared
- *
- * Side-effects queue (`feed-source-items`) is fire-and-forget: whichever
- * classifier/publisher Agent 3 wires up will subscribe to it.
+ *   - A lasting failure (the source is gone, is not a feed, refuses the
+ *     credentials; no relay key) → status 'error' and the reason: it stops.
+ *   - A temporary one (network, 5xx, 429, vault or credential read) → status
+ *     stays 'active' with the reason, tried again at the next turn; after
+ *     MAX_FAILED_FETCHES in a row it stops.
+ *   - Success → the failure's reason is cleared.
+ *   - Items not queued, or the cursor not saved → the job throws and pg-boss
+ *     retries it. The cursor has not moved, so the fetch returns the same
+ *     items, and the consumer skips the URLs it has already handled.
  */
 
 import {
   CpRelayVaultUnresolvedError,
   db,
+  drizzleSql,
   eq,
   podCpAuthHeaders,
 } from "@synap/database";
-import { sourceSubscriptions, sourceConfigs } from "@synap/database/schema";
+import {
+  sourceSubscriptions,
+  sourceConfigs,
+  SUBSCRIPTION_PROGRESS_KEYS,
+} from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
-import { sourceProviderRegistry, type SourceItem } from "@synap/feed-service";
+import {
+  isLastingFetchFailure,
+  sourceProviderRegistry,
+  type SourceItem,
+} from "@synap/feed-service";
+import {
+  changeProgress,
+  givenUpNotice,
+  readProgress,
+} from "../utils/feed-progress.js";
 import { resolveVaultReferences } from "../utils/vault-resolver.js";
 import { getBoss } from "@synap/events";
 
@@ -39,11 +54,17 @@ const logger = createLogger({ module: "feed-source-executor" });
 /** Queue name — register in workers/index.ts. */
 export const FEED_SOURCE_EXECUTE_QUEUE = "feed-source-execute";
 
-/**
- * Downstream queue receiving items for classification / publishing. Payload
- * shape is minimal; Agent 3 owns the consumer.
- */
+/** Downstream queue: items for classification and publishing (entity-extract-worker). */
 export const FEED_SOURCE_ITEMS_QUEUE = "feed-source-items";
+
+/** Failed fetches in a row before a source is stopped: a day of quarter hours. */
+export const MAX_FAILED_FETCHES = 96;
+
+/**
+ * The items job's retries, spread over about an hour (with backoff), so a
+ * short outage of the classifier does not use up an item's tries.
+ */
+const ITEMS_RETRY = { retryLimit: 3, retryDelay: 300, retryBackoff: true };
 
 // ── Job payload ──────────────────────────────────────────────────────────────
 
@@ -126,6 +147,21 @@ function setByPath(
   }
 }
 
+/**
+ * The items as Postgres can store them: a NUL or half a surrogate pair is
+ * valid JSON that `jsonb` refuses, and one such character in one item would
+ * keep the whole batch from ever being queued. Escapes are read one at a time,
+ * so a literal backslash before "u0000" is left alone.
+ */
+function storableItems(items: SourceItem[]): unknown[] {
+  return JSON.parse(
+    JSON.stringify(items).replace(
+      /\\(u0000|ud[89a-f][0-9a-f]{2}|.)/g,
+      (escape, code: string) => (code.length === 5 ? "" : escape)
+    )
+  );
+}
+
 // ── Handler ──────────────────────────────────────────────────────────────────
 
 export async function handleFeedSourceExecute(job: {
@@ -188,13 +224,16 @@ export async function handleFeedSourceExecute(job: {
   // delivering a new row, so the key always comes from the ONE current reader.
   const isCpRelay = sourceConfig.providerType === "cp-relay";
   if (isCpRelay) delete merged.relayKey;
+  // The workers' own progress: titles and URLs from outside, never source
+  // configuration, so never read for vault references.
+  for (const key of SUBSCRIPTION_PROGRESS_KEYS) delete merged[key];
 
   let resolved: Record<string, unknown>;
   try {
     resolved = await resolveConfigVault(merged, sourceConfig.userId);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    await markSubscriptionError(subscriptionId, `Vault resolve: ${msg}`);
+    await recordFailedFetch(subscriptionId, `Vault resolve: ${msg}`);
     return { ok: false, itemCount: 0, error: msg };
   }
 
@@ -202,7 +241,8 @@ export async function handleFeedSourceExecute(job: {
   // relay request: a pod-signed JWT is single use (the legacy relay key is
   // simply read again).
   const relayBearer = async (): Promise<
-    { ok: true; bearer: string } | { ok: false; error: string }
+    | { ok: true; bearer: string }
+    | { ok: false; error: string; lasting: boolean }
   > => {
     let credential: Awaited<ReturnType<typeof podCpAuthHeaders>>;
     try {
@@ -211,18 +251,20 @@ export async function handleFeedSourceExecute(job: {
         legacy: "relay-key",
       });
     } catch (err) {
+      const lasting = err instanceof CpRelayVaultUnresolvedError;
       return {
         ok: false,
-        error:
-          err instanceof CpRelayVaultUnresolvedError
-            ? "The relay key cannot be read from the vault; rotate it from the control plane so it re-delivers a readable key"
-            : `Relay credential read: ${err instanceof Error ? err.message : String(err)}`,
+        lasting,
+        error: lasting
+          ? "The relay key cannot be read from the vault; rotate it from the control plane so it re-delivers a readable key"
+          : `Relay credential read: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
     return credential
       ? { ok: true, bearer: credential.bearer }
       : {
           ok: false,
+          lasting: true,
           error:
             "This pod holds no relay key from its control plane; rotate it from the control plane",
         };
@@ -231,7 +273,10 @@ export async function handleFeedSourceExecute(job: {
   if (isCpRelay) {
     const first = await relayBearer();
     if (!first.ok) {
-      await markSubscriptionError(subscriptionId, first.error);
+      await (first.lasting ? markSubscriptionError : recordFailedFetch)(
+        subscriptionId,
+        first.error
+      );
       return { ok: false, itemCount: 0, error: first.error };
     }
     resolved.relayKey = first.bearer;
@@ -278,6 +323,7 @@ export async function handleFeedSourceExecute(job: {
       "Fan-out fetch over derivedQueries"
     );
 
+    const failures: Array<{ error: string; lasting: boolean }> = [];
     const seenIds = new Set<string>();
     let firstQuery = true;
     for (const dq of derivedQueries) {
@@ -290,6 +336,7 @@ export async function handleFeedSourceExecute(job: {
             { subscriptionId, upstreamType: dq.upstreamType },
             `Derived query skipped: ${next.error}`
           );
+          failures.push(next);
           continue;
         }
         queryRelayKey = next.bearer;
@@ -316,6 +363,10 @@ export async function handleFeedSourceExecute(job: {
         }
         if (result.nextToken) nextToken = result.nextToken;
       } catch (err) {
+        failures.push({
+          error: `Fetch: ${err instanceof Error ? err.message : String(err)}`,
+          lasting: isLastingFetchFailure(err),
+        });
         logger.warn(
           {
             err,
@@ -326,6 +377,15 @@ export async function handleFeedSourceExecute(job: {
           "Derived query fetch failed — continuing with remaining queries"
         );
       }
+    }
+    // Every query failed: a failed fetch, not an empty one.
+    if (failures.length === derivedQueries.length) {
+      const told = failures.find((f) => !f.lasting) ?? failures[0]!;
+      await (told.lasting ? markSubscriptionError : recordFailedFetch)(
+        subscriptionId,
+        told.error
+      );
+      return { ok: false, itemCount: 0, error: told.error };
     }
   } else {
     // Default single-fetch path
@@ -342,7 +402,9 @@ export async function handleFeedSourceExecute(job: {
         { err, subscriptionId, providerType: sourceConfig.providerType },
         "Provider fetch failed"
       );
-      await markSubscriptionError(subscriptionId, `Fetch: ${msg}`);
+      await (
+        isLastingFetchFailure(err) ? markSubscriptionError : recordFailedFetch
+      )(subscriptionId, `Fetch: ${msg}`);
       return { ok: false, itemCount: 0, error: msg };
     }
   }
@@ -352,39 +414,44 @@ export async function handleFeedSourceExecute(job: {
     return acc == null || it.publishedAt > acc ? it.publishedAt : acc;
   }, null);
 
+  // The items are queued BEFORE the cursor moves past them: a crash between
+  // the two fetches them again, never skips them.
+  if (items.length > 0) {
+    const jobId = await getBoss().send(
+      FEED_SOURCE_ITEMS_QUEUE,
+      {
+        subscriptionId,
+        feedId: subscription.feedId,
+        userId: subscription.userId,
+        workspaceId: subscription.workspaceId,
+        runId,
+        items: storableItems(items),
+      },
+      ITEMS_RETRY
+    );
+    // pg-boss answers null, without throwing, when it inserted no job.
+    if (!jobId) throw new Error("feed items were not queued");
+  }
+
+  // The reason of an earlier failed fetch goes; what the items worker said
+  // about an item it gave up on stays, until a person resumes the source. The
+  // status is left alone: it was active when read, and a person may have paused
+  // the source since.
+  const progress = readProgress(subscription.params);
+
   await db
     .update(sourceSubscriptions)
     .set({
       cursor: nextToken ?? subscription.cursor,
       lastFetchedAt: new Date(),
       lastItemAt: latestItemAt ?? subscription.lastItemAt,
-      status: "active",
-      errorMessage: null,
+      ...(progress.fetchFailures && {
+        errorMessage: givenUpNotice(progress),
+        params: drizzleSql`${sourceSubscriptions.params} - 'fetchFailures'`,
+      }),
       updatedAt: new Date(),
     })
     .where(eq(sourceSubscriptions.id, subscriptionId));
-
-  // Publish items to the downstream queue. Classification + message posting
-  // is Agent 3's surface — this worker only guarantees the items made it
-  // off the wire and into the pipeline.
-  if (items.length > 0) {
-    try {
-      const boss = getBoss();
-      await boss.send(FEED_SOURCE_ITEMS_QUEUE, {
-        subscriptionId,
-        feedId: subscription.feedId,
-        userId: subscription.userId,
-        workspaceId: subscription.workspaceId,
-        runId,
-        items,
-      });
-    } catch (err) {
-      logger.warn(
-        { err, subscriptionId },
-        "Failed to enqueue items (non-fatal — subscription cursor already advanced)"
-      );
-    }
-  }
 
   logger.info(
     {
@@ -400,6 +467,26 @@ export async function handleFeedSourceExecute(job: {
   return { ok: true, itemCount: items.length };
 }
 
+/**
+ * A fetch that may work next time: the subscription stays active and says why,
+ * and the scheduler counts its next turn from here. `last_fetched_at` is left
+ * alone: nothing was fetched.
+ */
+async function recordFailedFetch(
+  subscriptionId: string,
+  message: string
+): Promise<void> {
+  await db.transaction((tx) =>
+    changeProgress(tx, subscriptionId, (progress, columns) => {
+      const count = (progress.fetchFailures?.count ?? 0) + 1;
+      progress.fetchFailures = { count, at: new Date().toISOString() };
+      columns.errorMessage = message.slice(0, 2000);
+      if (count >= MAX_FAILED_FETCHES) columns.status = "error";
+    })
+  );
+}
+
+/** A failure that will not go away by itself: the source stops. */
 async function markSubscriptionError(
   subscriptionId: string,
   message: string

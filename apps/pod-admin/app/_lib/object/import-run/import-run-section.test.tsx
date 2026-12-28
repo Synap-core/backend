@@ -452,7 +452,7 @@ describe("ImportRunSection — a first import (S3 run 6121331d)", () => {
     const html = draw();
     // The line's text, its parts' marks taken out.
     const line = html
-      .match(/<p class="text-\[12\.5px\] text-foreground\/70">(.*?)<\/p>/)?.[1]
+      .match(/<p class="type-meta text-foreground\/70">(.*?)<\/p>/)?.[1]
       ?.replace(/<[^>]+>/g, "");
     expect(line).toBe(
       "239 items in the source · 235 brought in · 14 of them already in your pod, linked · 4 empty, nothing to import"

@@ -6,6 +6,7 @@
 
 import type { EventAction } from "../events/unified.js";
 import { isLikelyUUID } from "./proposal-utils.js";
+import { gateNameSays, gateReasonSays } from "./gate-reopens.js";
 import type { ProposalPartReach } from "./reach.js";
 import type { ProposalToolRun } from "./capability-run.js";
 import type { ProposalOutbound } from "./readings/outbound.js";
@@ -38,12 +39,16 @@ export * from "./request-later.js";
 export * from "./review-comment.js";
 // A run on a playbook starts a session — the one classification + subject reader.
 export * from "./session-start.js";
+export * from "./gate-reopens.js";
 // The ONE reading of the verb a proposal row performs (receipts included).
 export * from "./action.js";
 // The duplicate door's answer, persisted on the proposal (B2) + its accessor.
 export * from "./duplicate-check.js";
 // How a review card reads that answer: the twins, the approve verbs (B2).
 export * from "./duplicate-review.js";
+// A new project that is the twin of a space (or the other way round): what the
+// pod answers the person who looks, and its sentence.
+export * from "./place-double.js";
 // The required-link check's answer (a template's `entityLinks[].required`),
 // persisted on the proposal like `duplicateCheck` + its accessor and sentences.
 export * from "./required-links.js";
@@ -396,7 +401,11 @@ export type ProposalFieldDrift = "unchanged" | "changed_since" | "unknown";
  * two can never contradict each other.
  */
 export interface ProposalRemoval {
-  /** The removed object's display name, when resolved. */
+  /**
+   * The removed object's name as it is now, read for this viewer. Absent when
+   * it cannot be read, or when the request does not delete its own target:
+   * nobody should approve it from this card.
+   */
   name?: string;
   /** Object-kind token: the entity's profile slug, else the target type. */
   kind: string;
@@ -549,6 +558,8 @@ export interface ProposalReviewGraph {
     /** In-graph entity ref (`entities[].ref`) the project is about. */
     subjectRef?: string;
     subjectEntityId?: string;
+    /** The pod project approval reuses; absent when it creates one. */
+    existingProjectId?: string;
     /** The pod's evidence verdict — `belowAgentFloor` is the reviewer marker. */
     evidence?: PlanProjectEvidence;
   }>;
@@ -608,6 +619,8 @@ export interface ProposalReviewGraph {
     sessionRef?: string;
     sessionId?: string;
     expectedLabel?: string;
+    /** Where it goes and who reads it (`planDocumentHomeLine`). */
+    storedIn?: string;
   }>;
   /**
    * EVERY session↔session edge — a session's `parentRef` / `blockedByRefs` and
@@ -1048,6 +1061,13 @@ export interface CompositeCreateEntityOp {
    * approve path unchanged). entities.create validates membership.
    */
   targetWorkspaceId?: string;
+  /**
+   * The space a POD-WIDE record is filed FOR (`home_workspace_id`), passed to
+   * entities.create as `homeWorkspaceId`. Never pins: the row still lands
+   * pod-wide, and only when this op creates it (a linked existing entity keeps
+   * its own home).
+   */
+  homeWorkspaceId?: string;
   title?: string;
   description?: string;
   properties?: Record<string, unknown>;
@@ -1108,6 +1128,20 @@ export interface CompositeCreateEntityOp {
     externalId: string;
     url?: string | null;
     connectionId?: string | null;
+    /**
+     * What the source wrote into this record, as digests the declared-record
+     * refresh reads (`entity_external_links.sync_hash`): stamped on the link
+     * when the approval creates it, so a later source change can tell the
+     * source's own values from a person's edit.
+     */
+    syncHash?: string | null;
+    /**
+     * The universal codes this record carries (`same-as.ts`), as
+     * identity-signal values: registered on the entity when the link is, so a
+     * later record of the same kind holding one lands on it instead of making
+     * another.
+     */
+    sameAs?: string[];
   }>;
 }
 
@@ -1556,6 +1590,31 @@ export interface CompositeCreateDocumentOp {
   sessionId?: string;
   /** The declared output slot of that session this document claims (as `synap_create_document`). */
   expectedLabel?: string;
+  /**
+   * Where an agent's document of a named session goes when the plan names no
+   * space. Set by the pod at propose/revise time, shown on the card, and what
+   * the approval applies.
+   */
+  home?: PlanDocumentHome;
+}
+
+/** The space a plan's document goes to; none = the person alone reads it. */
+export interface PlanDocumentHome {
+  workspaceId: string | null;
+  /** The space's name, and whether everyone on the pod reads what it holds. */
+  space?: string;
+  openToPod?: boolean;
+}
+
+/** Where a plan's document goes and who reads it, as the reviewer sees it. */
+export function planDocumentHomeLine(
+  home: PlanDocumentHome | undefined
+): string | null {
+  if (!home) return null;
+  if (!home.workspaceId || !home.space) return "Kept for you alone";
+  return `${home.space}: everyone ${
+    home.openToPod ? "on this pod" : "in that space"
+  } can read it`;
 }
 
 /** The pod's evidence verdict on a `create_project` step, stamped at propose/revise time. */
@@ -1596,6 +1655,11 @@ export interface CompositeCreateProjectOp {
    * not a plan (`isPlanOperation`).
    */
   resilient?: true;
+  /**
+   * Server-stamped on an import's project: the pod project of this name, which
+   * approval REUSES. Readers say "reuse", never "create".
+   */
+  existingProjectId?: string;
 }
 
 /**
@@ -1611,6 +1675,15 @@ export interface CompositeCreateTrackOp {
   /** A goal lives in a project: a `create_project` ref or a real id. */
   projectRef?: string;
   projectId?: string;
+  /** A goal template, and the answers to its params: filled in at filing. */
+  playbookId?: string;
+  params?: Record<string, unknown>;
+  /** Server-stamped with `playbookId`: the goal's id, which its checks name. */
+  id?: string;
+  /** Server-stamped with `playbookId`: the template as it was then. */
+  goalOrigin?: Record<string, unknown>;
+  uncertainty?: string;
+  dropConditions?: string[];
   direction?: string;
   kpi?: Record<string, unknown>;
   criteria?: Array<Record<string, unknown>>;
@@ -2482,10 +2555,17 @@ export function buildRequestFromProposal(row: Proposal): UpdateRequest {
     targetId:
       (typeof raw?.targetId === "string" && raw.targetId) || row.targetId,
     changeType,
-    targetName:
-      typeof raw?.targetName === "string" ? raw.targetName : undefined,
+    // A step's request says what each answer reopens, derived from the move
+    // it stores: never a sentence somebody could edit apart from it.
+    targetName: gateNameSays(
+      raw,
+      typeof raw?.targetName === "string" ? raw.targetName : undefined
+    ),
     data,
-    reasoning: typeof raw?.reasoning === "string" ? raw.reasoning : undefined,
+    reasoning: gateReasonSays(
+      raw,
+      typeof raw?.reasoning === "string" ? raw.reasoning : undefined
+    ),
     summary:
       (typeof raw?._summary === "string" && raw._summary) ||
       (typeof raw?.summary === "string" && raw.summary) ||

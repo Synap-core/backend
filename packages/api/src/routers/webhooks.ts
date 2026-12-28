@@ -19,9 +19,11 @@ import { db } from "@synap/database";
 import {
   webhookSubscriptions,
   webhookDeliveries,
+  INBOUND_SOURCE_SERVICES,
 } from "@synap/database/schema";
 import { eq, and } from "@synap/database";
 import { isSpaceManageRole } from "@synap-core/types/workspaces";
+import { getWorkspaceRole, requireAdminRole } from "../utils/workspace-role.js";
 import { randomBytes } from "crypto";
 import {
   liveApiKeyIds,
@@ -31,6 +33,7 @@ import {
   createInboundWebhookSource,
   listInboundWebhookSources,
   rotateInboundWebhookSecret,
+  setInboundWebhookSourceService,
 } from "../services/webhooks/inbound-source.js";
 import { deleteWebhookSubscriptions } from "../services/webhooks/webhook-secret-vault.js";
 import {
@@ -74,7 +77,9 @@ function withoutWebhookSecrets<
  * who created it, or an owner / admin of the space. `workspaceProcedure`
  * admits every role, viewers included, and a webhook is an integration the
  * whole space relies on. A row outside the caller's space is NOT_FOUND, as
- * before.
+ * before. Setting one up, changing it or switching it on asks for the manage
+ * right (`requireAdminRole`), its creator included; one already there keeps
+ * running.
  */
 async function assertWebhookManage(
   ctx: { userId: string; workspaceId: string; workspaceRole?: string },
@@ -215,6 +220,19 @@ export const webhooksRouter = router({
           });
         }
 
+        // One set up for a space is changed by who manages it today. Its
+        // creator may always switch it off.
+        const onlyOff =
+          updates.active === false &&
+          Object.entries(updates).every(
+            ([field, value]) => field === "active" || value === undefined
+          );
+        if (existing.workspaceId && !onlyOff) {
+          requireAdminRole(
+            await getWorkspaceRole(userId, existing.workspaceId)
+          );
+        }
+
         const [updated] = await db
           .update(webhookSubscriptions)
           .set(updates)
@@ -280,7 +298,8 @@ export const webhooksRouter = router({
     }),
 
   /**
-   * List workspace-scoped webhook subscriptions (workspace member)
+   * List workspace-scoped webhook subscriptions: all of them for an owner or
+   * admin of the space, their own for anybody else.
    */
   listForWorkspace: workspaceProcedure.query(async ({ ctx }) => {
     const workspaceId = ctx.workspaceId;
@@ -288,7 +307,10 @@ export const webhooksRouter = router({
       where: and(
         eq(webhookSubscriptions.workspaceId, workspaceId),
         eq(webhookSubscriptions.active, true),
-        eq(webhookSubscriptions.direction, "outbound")
+        eq(webhookSubscriptions.direction, "outbound"),
+        isSpaceManageRole(ctx.workspaceRole)
+          ? undefined
+          : eq(webhookSubscriptions.userId, ctx.userId)
       ),
       orderBy: (s, { desc }) => [desc(s.createdAt)],
     });
@@ -296,7 +318,8 @@ export const webhooksRouter = router({
   }),
 
   /**
-   * Create workspace-scoped webhook subscription (workspace member)
+   * Create workspace-scoped webhook subscription (an owner or admin of the
+   * space)
    */
   createForWorkspace: workspaceProcedure
     .use(requireFreshAuthentication)
@@ -308,6 +331,7 @@ export const webhooksRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      requireAdminRole(ctx.workspaceRole);
       const workspaceId = ctx.workspaceId;
       const secret = randomBytes(32).toString("hex");
       const [subscription] = await db
@@ -352,7 +376,8 @@ export const webhooksRouter = router({
     }),
 
   /**
-   * Toggle active state (its creator, or an owner / admin of the space)
+   * Toggle active state: off by its creator or an owner / admin of the space,
+   * on by an owner / admin.
    */
   toggleForWorkspace: workspaceProcedure
     .use(requireFreshAuthentication)
@@ -360,6 +385,7 @@ export const webhooksRouter = router({
     .mutation(async ({ ctx, input }) => {
       const workspaceId = ctx.workspaceId;
       await assertWebhookManage(ctx, input.id);
+      if (input.active) requireAdminRole(ctx.workspaceRole);
       const [updated] = await db
         .update(webhookSubscriptions)
         .set({ active: input.active })
@@ -533,6 +559,8 @@ export const webhooksRouter = router({
       z.object({
         workspaceId: z.string().uuid(),
         name: z.string().trim().min(1).max(100),
+        /** Mark it as GitHub's: its deliveries become typed facts. */
+        service: z.enum(INBOUND_SOURCE_SERVICES).optional(),
       })
     )
     .mutation(({ ctx, input }) =>
@@ -540,8 +568,25 @@ export const webhooksRouter = router({
         userId: ctx.userId,
         workspaceId: input.workspaceId,
         name: input.name,
+        service: input.service,
       })
     ),
+
+  /**
+   * Adopt an existing inbound source as a service's (`github`), or clear the
+   * mark with `service: null` (pod admin). The one call that makes a hook
+   * made by hand land typed facts in its space as its owner.
+   */
+  adminSetInboundSourceService: podAdminProcedure
+    .use(requireFreshAuthentication)
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        workspaceId: z.string().uuid(),
+        service: z.enum(INBOUND_SOURCE_SERVICES).nullable(),
+      })
+    )
+    .mutation(({ input }) => setInboundWebhookSourceService(input)),
 
   /** Replace an inbound source's secret (pod admin); shown once. */
   adminRotateInboundSourceSecret: podAdminProcedure

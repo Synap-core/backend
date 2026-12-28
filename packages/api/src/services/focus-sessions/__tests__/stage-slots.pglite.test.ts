@@ -29,10 +29,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   const db = drizzle(client, { schema });
   return { ...actual, db, getDb: async () => db };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-}));
 vi.mock("../../playbooks/stage-gate.js", () => ({
   applyStageGateOnAdvance: async () => null,
 }));

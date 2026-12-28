@@ -27,7 +27,10 @@
 import { Button } from "@heroui/react";
 import { ArrowUpRight } from "lucide-react";
 import { useEffect, useReducer, useRef, useState } from "react";
-import { resolveServiceName } from "@synap-core/types/service-marks";
+import {
+  normalizeServiceId,
+  resolveServiceName,
+} from "@synap-core/types/service-marks";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
@@ -56,6 +59,7 @@ import {
   type ProvidersRead,
 } from "./provider-connect-model";
 import { connectT } from "./copy";
+import { markCodeHostPressed } from "./code-host-return";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 export interface ProviderConnect {
@@ -66,6 +70,17 @@ export interface ProviderConnect {
   wait: ConnectWait;
   /** Why the last start failed, in the catalog's words (by the pod's code). */
   startError: string | null;
+  /**
+   * Signing in for a NEW connection to a service that may already have one
+   * (another account, or a reconnect replacing one); null = the plain connect.
+   */
+  fresh?: {
+    replaces: string | null;
+    /** Accounts connected now; null while unread. */
+    count: number | null;
+    failed: boolean;
+    retry: () => void;
+  } | null;
   connect: () => void;
   stopWaiting: () => void;
   retry: () => void;
@@ -104,7 +119,12 @@ export interface ConnectAnswerFor {
 export function useStartSignIn() {
   const session = trpc.connectors.session.useMutation();
   function start(
-    input: { providerId: string; answerFor?: ConnectAnswerFor },
+    input: {
+      providerId: string;
+      answerFor?: ConnectAnswerFor;
+      /** A reconnect: the broker connection this sign-in replaces. */
+      replaces?: string;
+    },
     on: {
       /** `tab`: the sign-in tab, for the wait to notice it closed. */
       opened: (p: {
@@ -125,6 +145,7 @@ export function useStartSignIn() {
       {
         providerId: input.providerId,
         ...(input.answerFor ? { answerFor: input.answerFor } : {}),
+        ...(input.replaces ? { replaces: input.replaces } : {}),
       },
       {
         onSuccess: (data) => {
@@ -145,6 +166,13 @@ export function useStartSignIn() {
   return { start, isPending };
 }
 
+/** Two names of one service (`gmail`, `google-mail`), by the marks' door. */
+function sameService(a: string, b: string): boolean {
+  if (a === b) return true;
+  const id = normalizeServiceId(a);
+  return Boolean(id) && id === normalizeServiceId(b);
+}
+
 /**
  * The connect of `providerId` (an integration key, e.g. `google`), or null
  * when there is none to connect. Its reads run only for a provider.
@@ -158,6 +186,10 @@ export function useProviderConnect(
     onChange?: () => void;
     /** An owed ask the new connection answers (the Add a source step). */
     answerFor?: ConnectAnswerFor | null;
+    /** Add another account: done only when a NEW connection id appears. */
+    add?: boolean;
+    /** Reconnect this broker connection alone; done the same way. */
+    replaces?: string | null;
   } = {}
 ): ProviderConnect | null {
   const t = connectT();
@@ -176,6 +208,15 @@ export function useProviderConnect(
     { enabled: codeHost, retry: false, staleTime: 30_000 }
   );
   const codeHostStart = trpc.preferences.connectCodeHost.useMutation();
+  // `providers` names one connection per service: this lists each of them.
+  const fresh = Boolean(options.add || options.replaces);
+  const accounts = trpc.connectors.connections.useQuery(undefined, {
+    enabled: fresh && providerId !== null && !codeHost,
+    retry: false,
+    staleTime: 0,
+  });
+  /** The connection ids listed when a fresh sign-in was pressed. */
+  const known = useRef<ReadonlySet<string>>(new Set());
   const signIn = useStartSignIn();
   const disconnectCall = trpc.connectors.disconnect.useMutation();
   const [wait, dispatch] = useReducer(connectWaitReducer, CONNECT_WAIT_IDLE);
@@ -205,7 +246,7 @@ export function useProviderConnect(
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
       // empty-ok: a nudge for the pod to mirror the new connection; the providers re-read below is the answer, and its failure is a tick, never "connected"
-      await utils.connectors.connections
+      const listed = await utils.connectors.connections
         .fetch(undefined, { staleTime: 0 })
         .catch(() => undefined);
       if (stopped) return;
@@ -217,14 +258,24 @@ export function useProviderConnect(
         again.error || !again.data
           ? undefined
           : findProviderRow(again.data.providers, providerId);
+      // A fresh sign-in: the service already reads connected, so only a
+      // connection that was not listed at the press proves it.
+      const added = fresh
+        ? listed?.find(
+            (c) =>
+              sameService(c.provider, row?.id ?? providerId) &&
+              !known.current.has(c.connectionId)
+          )
+        : undefined;
       dispatch({
         type: "tick",
         now: Date.now(),
-        connected: Boolean(row?.connected),
-        connectionId: row?.connectionId ?? null,
+        connected: fresh ? Boolean(added) : Boolean(row?.connected),
+        connectionId: added?.connectionId ?? row?.connectionId ?? null,
         // Connected at the broker, its install waiting on an approval: the
         // sign-in is done (the pod reads this row `connected: false`).
-        pendingInstall: (row?.pendingInstall?.proposalIds.length ?? 0) > 0,
+        pendingInstall:
+          !fresh && (row?.pendingInstall?.proposalIds.length ?? 0) > 0,
         tabClosed: signInTab.current?.closed === true,
       });
       timer = setTimeout(() => void tick(), CONNECT_POLL_MS);
@@ -274,6 +325,9 @@ export function useProviderConnect(
   function connect() {
     if (!providerId || wait.phase === "starting" || wait.phase === "waiting")
       return;
+    // Without the list as it is now, a new connection cannot be told apart.
+    if (fresh && !codeHost && !accounts.data) return;
+    known.current = new Set(accounts.data?.map((c) => c.connectionId));
     setStartError(null);
     const reconnect = view.kind === "reconnect";
     const baseline = reconnect ? view.connectionId : null;
@@ -287,7 +341,12 @@ export function useProviderConnect(
       codeHostStart.mutate(
         { returnTo },
         {
-          onSuccess: (res) => window.location.assign(res.authorizeUrl),
+          onSuccess: (res) => {
+            // The page that pressed this is gone when the person comes back:
+            // the mark tells the connect step it is the return.
+            markCodeHostPressed();
+            window.location.assign(res.authorizeUrl);
+          },
           onError: (err) => {
             dispatch({ type: "start_failed" });
             if (redirectToLoginIfUnauthorized(err)) return;
@@ -310,6 +369,7 @@ export function useProviderConnect(
       {
         providerId: rowId,
         ...(options.answerFor ? { answerFor: options.answerFor } : {}),
+        ...(options.replaces ? { replaces: options.replaces } : {}),
       },
       {
         opened: ({ link, blocked, tab }) => {
@@ -371,6 +431,17 @@ export function useProviderConnect(
     view,
     wait,
     startError,
+    fresh: fresh
+      ? {
+          replaces: options.replaces ?? null,
+          count: codeHost
+            ? (codeHostRead.data?.connections.length ?? null)
+            : (accounts.data?.filter((c) => sameService(c.provider, rowId))
+                .length ?? null),
+          failed: !codeHost && Boolean(accounts.error),
+          retry: () => void accounts.refetch(),
+        }
+      : null,
     connect,
     stopWaiting: () => {
       dispatch({ type: "cancel" });
@@ -409,7 +480,15 @@ export function ConnectProviderButton({
   size?: "sm" | "md";
 }) {
   const t = connectT();
-  const action = connectActionOf(connect.view);
+  const fresh = connect.fresh;
+  // A fresh sign-in is offered on a connected account too.
+  const action = fresh
+    ? fresh.replaces
+      ? "reconnect"
+      : fresh.count
+        ? "connect.another"
+        : "connect"
+    : connectActionOf(connect.view);
   if (!action) return null;
   return (
     <Button
@@ -453,10 +532,10 @@ export function connectMark(
   }
 }
 
-const LINE = "text-[13px] text-foreground";
-const WHY = "text-[12.5px] leading-relaxed text-foreground/65";
+const LINE = "type-caption text-foreground";
+const WHY = "type-meta leading-relaxed text-foreground/65";
 const DOOR =
-  "inline-flex items-center gap-1 text-[12.5px] font-medium text-primary underline-offset-2 hover:underline";
+  "inline-flex items-center gap-1 type-meta font-medium text-primary underline-offset-2 hover:underline";
 
 /**
  * The account section: its mark, one line on where it stands, and the move
@@ -492,7 +571,7 @@ export function ProviderConnectSection({
       {(withHeading || mark) && (
         <div className="flex flex-wrap items-center gap-2">
           {withHeading && (
-            <h2 className="text-[13px] font-medium text-foreground">
+            <h2 className="type-caption font-medium text-foreground">
               {t("title")}
             </h2>
           )}
@@ -506,26 +585,26 @@ export function ProviderConnectSection({
         viewerIsPodAdmin={viewerIsPodAdmin}
       />
       {connect.startError && view.kind !== "waiting" && (
-        <p className="text-[12px] text-status-down" role="alert">
+        <p className="type-meta text-status-down" role="alert">
           {connect.startError}
         </p>
       )}
       {connect.wait.phase === "idle" &&
         connect.wait.note === "expired" &&
-        view.kind !== "connected" && (
+        (view.kind !== "connected" || connect.fresh) && (
           <p className={WHY} role="status">
             {t("note.expired", { service })}
           </p>
         )}
       {connect.wait.phase === "idle" &&
         connect.wait.note === "closed" &&
-        view.kind !== "connected" && (
+        (view.kind !== "connected" || connect.fresh) && (
           <p className={WHY} role="status">
             {t("note.closed", { service })}
           </p>
         )}
       {connect.disconnect.error && (
-        <p className="text-[12px] text-status-down" role="alert">
+        <p className="type-meta text-status-down" role="alert">
           {connect.disconnect.error}
         </p>
       )}
@@ -571,6 +650,40 @@ function SectionBody({
       {t("disconnect")}
     </Button>
   ) : null;
+  const fresh = connect.fresh;
+  if (
+    fresh &&
+    (view.kind === "connected" ||
+      view.kind === "not_connected" ||
+      view.kind === "reconnect")
+  ) {
+    if (fresh.failed) {
+      return (
+        <ResourceRowError
+          compact
+          message={t("failed.line", { service })}
+          onRetry={fresh.retry}
+        />
+      );
+    }
+    if (fresh.count === null) {
+      return (
+        <span className="h-4 w-56 animate-pulse rounded bg-foreground/[0.08]" />
+      );
+    }
+    return (
+      <>
+        {fresh.count > 0 && (
+          <p className={LINE}>
+            {fresh.count === 1
+              ? t("accounts.one")
+              : t("accounts.many", { n: fresh.count })}
+          </p>
+        )}
+        {button}
+      </>
+    );
+  }
   switch (view.kind) {
     case "loading":
       return (
@@ -634,7 +747,9 @@ function SectionBody({
     case "waiting":
       return (
         <div role="status" aria-live="polite" className="flex flex-col gap-2">
-          <p className={LINE}>{t("waiting.line", { service })}</p>
+          <p className={LINE}>
+            {t(connect.fresh ? "waiting.lineNew" : "waiting.line", { service })}
+          </p>
           <p className={WHY}>
             {t(view.reconnect ? "waiting.whyReconnect" : "waiting.why", {
               service,

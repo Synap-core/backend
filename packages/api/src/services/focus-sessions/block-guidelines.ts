@@ -34,6 +34,7 @@ import { db, resolveGuidelines } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import type { BlockedReason, ExpectedOutput } from "@synap/playbooks";
 import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
+import { isRetiredSlot } from "./slot-keys.js";
 
 const logger = createLogger({ module: "block-guidelines" });
 
@@ -103,6 +104,8 @@ export function newlyBlockedSlots(
 ): BlockedSlotRef[] {
   const prior = new Map<string, ExpectedOutput>();
   for (const o of before ?? []) {
+    // A withdrawn slot never stands for the live one that took its words.
+    if (isRetiredSlot(o)) continue;
     const key = normalizeExpectedLabel(o.label);
     if (key && !prior.has(key)) prior.set(key, o);
   }

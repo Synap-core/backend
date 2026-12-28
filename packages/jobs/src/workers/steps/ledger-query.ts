@@ -26,6 +26,7 @@ import {
 import { resolveTemplate } from "../template-resolve.js";
 import { coerceDateFilterValue } from "../query-dsl.js";
 import { logger } from "../automation-executor-logger.js";
+import { runErrorShown } from "../../utils/run-error-shown.js";
 import type { StepContext } from "../automation-executor-types.js";
 
 /**
@@ -145,6 +146,10 @@ export function resolveSinceFilter(
  * `WHERE run_id = {{trigger.payload.runId}}` would be a straight IDOR, since
  * that value is caller-supplied. The structure (fetch parents first, then
  * children BY PARENT ID) is what enforces this, not a comment.
+ *
+ * ERROR TEXTS are run content, which follows its reader's rights
+ * (`runContentFor`, @synap/api). This step's reader is the whole space of the
+ * run it is in, so it gives a stable reason code and never the text.
  */
 export async function executeRunsQueryStep(
   data: {
@@ -218,7 +223,11 @@ export async function executeRunsQueryStep(
 
   if (!data.includeSteps || runs.length === 0) {
     return {
-      runs: runs.map((r) => ({ ...r, flowName: r.flowName ?? "Automation" })),
+      runs: runs.map((r) => ({
+        ...r,
+        error: runErrorShown(r.error),
+        flowName: r.flowName ?? "Automation",
+      })),
       count: runs.length,
     };
   }
@@ -241,7 +250,8 @@ export async function executeRunsQueryStep(
     .orderBy(asc(automationStepRuns.startedAt));
 
   const stepsByRun = new Map<string, (typeof stepRows)[number][]>();
-  for (const s of stepRows) {
+  for (const stored of stepRows) {
+    const s = { ...stored, errorMessage: runErrorShown(stored.errorMessage) };
     const list = stepsByRun.get(s.runId);
     if (list) list.push(s);
     else stepsByRun.set(s.runId, [s]);
@@ -250,6 +260,7 @@ export async function executeRunsQueryStep(
   return {
     runs: runs.map((r) => ({
       ...r,
+      error: runErrorShown(r.error),
       flowName: r.flowName ?? "Automation",
       steps: stepsByRun.get(r.id) ?? [],
     })),

@@ -56,9 +56,15 @@ import {
   findUnreachableOutputRefs,
   unreachableOutputRefError,
 } from "./assert-output-ref-visible.js";
-import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
-import { deriveSlotKeys, findSlotIndex } from "./slot-keys.js";
+import {
+  deriveSlotKeys,
+  findSlotIndex,
+  slotRefAt,
+  stampTargets,
+  type SlotRef,
+} from "./slot-keys.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
+import { askRevised } from "./ask-version.js";
 import { reconcileOwedSince } from "./update-session.js";
 import {
   derivedResolvesWhenNote,
@@ -182,10 +188,14 @@ export interface UnblockExpectedOutputParams {
   sessionId: string;
   userId: string;
   expectedLabel: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }
 
 export type BlockExpectedOutputResult =
   | { status: "not_found" }
+  /** Unblock only: the question was revised after the person saw it. */
+  | { status: "ask_revised" }
   /** No declared slot carries that label. */
   | { status: "unknown_label" }
   /** The slot is already satisfied — handing a delivered thing over is a no-op. */
@@ -295,7 +305,7 @@ async function loadSlot(
     ? (session.expectedOutputs as ExpectedOutput[])
     : [];
   // KEY first, then the label (`findSlotIndex`) — `expectedLabel` may carry
-  // either. Every stamp below then addresses the slot by its STORED label.
+  // either. Every stamp below then addresses THAT slot (`slotRefAt`).
   const slot = outputs[findSlotIndex(outputs, expectedLabel)];
   if (!slot) return { ok: false, result: { status: "unknown_label" } };
   if (slot.status === "done") {
@@ -319,6 +329,9 @@ export async function blockExpectedOutput(
   );
   if (!loaded.ok) return loaded.result;
   const { slot } = loaded;
+  // The slot the door picked, by key: every stamp below hits THIS one, never a
+  // namesake (labels are not unique).
+  const slotRef = slotRefAt(loaded.outputs, loaded.outputs.indexOf(slot));
 
   // A deadline already past is refused here as at every write door: "overdue"
   // is P0, whose push breaks through Focus (review 5 Nov 2026).
@@ -476,7 +489,7 @@ export async function blockExpectedOutput(
       found.twin = undefined;
       const blocked = stampBlocked(
         current,
-        slot.label,
+        slotRef,
         params.blockedReason,
         params.why,
         undefined,
@@ -486,16 +499,14 @@ export async function blockExpectedOutput(
       );
       // Its `resolvesWhen`, vetted above: the question's Wait is born with
       // the hand-over (`oweSlotTransitions` → `bindAskWaits`).
+      const lifeAt = findSlotIndex(blocked, slotRef);
       const stampedSlots = stampLife
-        ? blocked.map((o) =>
-            normalizeExpectedLabel(o.label) ===
-            normalizeExpectedLabel(slot.label)
-              ? { ...o, resolvesWhen: stampLife }
-              : o
+        ? blocked.map((o, i) =>
+            i === lifeAt ? { ...o, resolvesWhen: stampLife } : o
           )
         : blocked;
       if (params.agentUserId) {
-        const at = findSlotIndex(current, slot.label);
+        const at = findSlotIndex(current, slotRef);
         const self = current[at];
         if (self && !isOpenQuestionSlot(self)) {
           found.twin = openTwinQuestion(current, stampedSlots[at]!, self);
@@ -694,16 +705,25 @@ export async function unblockExpectedOutput(
   );
   if (!loaded.ok) return loaded.result;
   const { slot } = loaded;
+  const slotRef = slotRefAt(loaded.outputs, loaded.outputs.indexOf(slot));
 
-  const locked: { before?: ExpectedOutput } = {};
+  const locked: { before?: ExpectedOutput; revised?: boolean } = {};
   const stamped = await updateExpectedOutputsLocked(
     params.sessionId,
     (current) => {
-      const wanted = normalizeExpectedLabel(slot.label);
-      locked.before = current.find(
-        (o) => normalizeExpectedLabel(o?.label) === wanted
-      );
-      return stampUnblocked(current, slot.label);
+      locked.before = current[findSlotIndex(current, slotRef)];
+      if (askRevised(locked.before, params.askVersion)) {
+        locked.revised = true;
+        return null;
+      }
+      const at = findSlotIndex(current, slotRef);
+      const next = stampUnblocked(current, slotRef);
+      // The receipt the room projector stamps the slot's cards from.
+      return locked.before?.owner === "human"
+        ? next.map((o, i) =>
+            i === at ? { ...o, handedBackAt: new Date().toISOString() } : o
+          )
+        : next;
     },
     {
       actor: workUnitActorOf(params.userId, null),
@@ -711,7 +731,12 @@ export async function unblockExpectedOutput(
       ...(opts.owe ? { owe: (tx) => opts.owe!(tx, locked.before) } : {}),
     }
   );
+  if (locked.revised) return { status: "ask_revised" };
   if (!stamped) return { status: "not_found" };
+  // Converged now, as the answer and attest doors do: the room's card and a
+  // thread at the passage read "handed back" when this returns.
+  const { projectRoomAsksNow } = await import("./room-projector.js");
+  await projectRoomAsksNow(params.sessionId);
 
   return {
     status: "unblocked",
@@ -792,7 +817,7 @@ export function handOverStamped(
  */
 export function stampBlocked(
   outputs: ExpectedOutput[],
-  label: string,
+  target: string | SlotRef,
   blockedReason: BlockedReason,
   why?: string | null,
   now: Date = new Date(),
@@ -807,11 +832,11 @@ export function stampBlocked(
   /** What the answer unblocks; `undefined` keeps a stored line. */
   unblocks?: string
 ): ExpectedOutput[] {
-  const wanted = normalizeExpectedLabel(label);
+  const hit = stampTargets(outputs, target);
   const trimmed = (why ?? "").trim();
   const unblocking = (unblocks ?? "").trim();
-  return outputs.map((o) => {
-    if (normalizeExpectedLabel(o.label) !== wanted) return o;
+  return outputs.map((o, i) => {
+    if (!hit.has(i)) return o;
     // Spread, never re-list: a field added to `ExpectedOutput` tomorrow rides
     // through here untouched instead of being silently dropped.
     const withRef: ExpectedOutput = { ...o };
@@ -866,12 +891,12 @@ export function stampBlocked(
  */
 export function stampUnblocked(
   outputs: ExpectedOutput[],
-  label: string,
+  target: string | SlotRef,
   opts: { keepBlocker?: boolean } = {}
 ): ExpectedOutput[] {
-  const wanted = normalizeExpectedLabel(label);
-  return outputs.map((o) => {
-    if (normalizeExpectedLabel(o.label) !== wanted) return o;
+  const hit = stampTargets(outputs, target);
+  return outputs.map((o, i) => {
+    if (!hit.has(i)) return o;
     const {
       owner: _owner,
       blockedReason: _blockedReason,

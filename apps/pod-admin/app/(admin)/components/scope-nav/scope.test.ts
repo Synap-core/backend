@@ -25,6 +25,11 @@ const PR = "d4b84ad8-6fbe-4c09-9cee-5715be1637d9";
 const q = (s: string) => new URLSearchParams(s);
 
 describe("scopeOf", () => {
+  it("a space's update, read by its owner, keeps the reader's own nav", () => {
+    expect(scopeOf(`/workspaces/${WS}/updates/crm`, null)).toBeNull();
+    expect(lensOf(`/workspaces/${WS}/updates/crm`)).toBeNull();
+  });
+
   it("is the space on its page and below it, the project on its page", () => {
     expect(scopeOf(`/workspaces/${WS}`, q(""))).toEqual({
       kind: "workspace",

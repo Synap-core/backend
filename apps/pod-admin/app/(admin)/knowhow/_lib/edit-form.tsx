@@ -90,7 +90,7 @@ export function ChangeDoor({
 }) {
   const t = useT(KNOWHOW_CATALOGS);
   const cls =
-    "rounded-sm text-[12px] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+    "rounded-sm type-meta text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
   return (
     <span className="flex flex-wrap items-center gap-x-2">
       <span>{value}</span>
@@ -366,9 +366,7 @@ export function KnowhowEditForm({
       />
       {choices.length > 1 ? (
         <div className="flex flex-col gap-1.5">
-          <span className="text-[12.5px] text-foreground">
-            {t("create.where")}
-          </span>
+          <span className="type-meta text-foreground">{t("create.where")}</span>
           <SegmentedChoice
             radio
             ariaLabel={t("create.where")}
@@ -381,9 +379,7 @@ export function KnowhowEditForm({
         // A space's own skill stays in its space: said, never a dead control.
         focus === "where" &&
         row.scope === "workspace" && (
-          <p className="text-[12px] text-foreground/65">
-            {t("edit.whereFixed")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("edit.whereFixed")}</p>
         )
       )}
       {where === "workspace" && choices.includes("workspace") && (
@@ -416,7 +412,7 @@ export function KnowhowEditForm({
       )}
       {kind === "skill" &&
         (bySpace ? (
-          <p className="text-[12px] text-foreground/65">{t("reach.bySpace")}</p>
+          <p className="type-meta text-foreground/65">{t("reach.bySpace")}</p>
         ) : (
           <DeliveryChoice
             everyTurn={everyTurn}
@@ -427,9 +423,7 @@ export function KnowhowEditForm({
         ))}
       {kind === "skill" && (
         <div className="flex flex-col gap-1.5">
-          <span className="text-[12.5px] text-foreground">
-            {t("fact.agents")}
-          </span>
+          <span className="type-meta text-foreground">{t("fact.agents")}</span>
           <SegmentedChoice
             radio
             ariaLabel={t("fact.agents")}
@@ -568,7 +562,7 @@ export function KnowhowHeaderDoors({
         confirmColor="warning"
         isPending={turnOff.isPending}
       >
-        {note && <p className="text-[12.5px] text-status-down">{note}</p>}
+        {note && <p className="type-meta text-status-down">{note}</p>}
       </ConfirmModal>
       {dialog === "delete" && deleteFiled && (
         <FiledModal
@@ -589,7 +583,7 @@ export function KnowhowHeaderDoors({
         confirmColor="danger"
         isPending={remove.isPending}
       >
-        {note && <p className="text-[12.5px] text-status-down">{note}</p>}
+        {note && <p className="type-meta text-status-down">{note}</p>}
       </ConfirmModal>
     </>
   );

@@ -44,6 +44,7 @@ import { ErrorNote } from "../../copy-button";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import { useProposalDecision } from "../../../proposal/[id]/use-proposal-decision";
 import { objectPage } from "../content/markdown-model";
+import { CannotDecideText } from "../../request/cannot-decide";
 import { objectViewsT } from "./copy";
 import {
   afterGateDecision,
@@ -63,7 +64,7 @@ import {
 } from "../work-model";
 
 const DOOR =
-  "inline-flex min-w-0 items-center gap-1.5 rounded-sm text-[13px] [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "inline-flex min-w-0 items-center gap-1.5 rounded-sm type-caption [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 const POSITION_ICON: Record<WorkStageMark["position"], LucideIcon> = {
   done: Check,
@@ -215,11 +216,11 @@ function WorkItem({
               {item.name || "Untitled session"}
             </Link>
           ) : (
-            <span className="text-[13px] text-foreground/80">
+            <span className="type-caption text-foreground/80">
               {item.name || "Untitled session"}
             </span>
           )}
-          <span className="text-[12px] text-foreground/65">{item.label}</span>
+          <span className="type-meta text-foreground/65">{item.label}</span>
         </div>
       )}
 
@@ -238,18 +239,16 @@ function WorkItem({
           className="flex flex-col gap-2 rounded-medium bg-warning/10 p-3 ring-1 ring-inset ring-warning/30"
           role="status"
         >
-          <span className="flex items-center gap-2 text-[13px] font-medium text-foreground">
+          <span className="flex items-center gap-2 type-caption font-medium text-foreground">
             <OctagonPause
               aria-hidden
               className="h-4 w-4 shrink-0 text-warning"
             />
             {item.stopped.label}
           </span>
-          {left && (
-            <span className="text-[12.5px] text-foreground/75">{left}</span>
-          )}
+          {left && <span className="type-meta text-foreground/75">{left}</span>}
           {item.run && "id" in item.run && item.run.error && (
-            <span className="text-[12.5px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               {item.run.error}
             </span>
           )}
@@ -276,13 +275,13 @@ function WorkItem({
       )}
       {continued && (
         <div role="status" className="flex flex-col gap-1">
-          <p className="text-[12.5px] text-foreground/75">
+          <p className="type-meta text-foreground/75">
             {continued.at
               ? t("work.continuedFrom", { name: continued.at.name })
               : t("work.continued")}
           </p>
           {continued.warnings.map((w) => (
-            <p key={w} className="text-[12.5px] text-warning-700">
+            <p key={w} className="type-meta text-warning-700">
               {w}
             </p>
           ))}
@@ -295,13 +294,11 @@ function WorkItem({
         stages.length > 0 && <StageList stages={stages} />
       )}
 
-      {hold && (
-        <p className="text-[12.5px] text-foreground/75">{holdLine(hold)}</p>
-      )}
+      {hold && <p className="type-meta text-foreground/75">{holdLine(hold)}</p>}
 
       {/* On the session page Needs you sits right below and answers them. */}
       {!self && asks !== null && asks > 0 && (
-        <p className="text-[12.5px] text-foreground/75">
+        <p className="type-meta text-foreground/75">
           {t("work.questions", { n: asks })}
           {href ? (
             <>
@@ -320,7 +317,7 @@ function WorkItem({
       )}
 
       {next && !(item.stopped && next.label === item.stopped.label) && (
-        <p className="text-[12.5px] text-foreground/75">
+        <p className="type-meta text-foreground/75">
           <span className="font-medium text-foreground">
             {next.yours ? "Your move: " : "Next: "}
           </span>
@@ -347,7 +344,7 @@ function StageList({ stages }: { stages: WorkStageMark[] }) {
             )}
             <span
               className={[
-                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[12px]",
+                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 type-meta",
                 s.stoppedHere
                   ? "bg-warning/10 font-medium text-foreground ring-1 ring-inset ring-warning/30"
                   : s.position === "current"
@@ -401,7 +398,7 @@ function GateIcon({ state }: { state: string }) {
  * A gate waiting on a person. Approve / Send back, the review's own path,
  * only when the read says THIS reader may decide it (`canReview`).
  */
-function GateCard({
+export function GateCard({
   stageName,
   proposalId,
   canReview,
@@ -427,7 +424,7 @@ function GateCard({
   const href = objectPage("proposal", proposalId);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-medium bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10">
-      <span className="min-w-0 flex-1 text-[13px] text-foreground">
+      <span className="min-w-0 flex-1 type-caption text-foreground">
         {href ? (
           <Link href={href} className={DOOR}>
             {stageName}
@@ -443,6 +440,14 @@ function GateCard({
               : canReview
                 ? "waits for your approval."
                 : "waits for approval."}
+          {!canReview && !decided && (
+            <span data-cannot-decide="">
+              {" "}
+              {/* This read sends the verdict without its reason: the
+                  request's own page, behind the name, says it. */}
+              <CannotDecideText request={{ viewerCanReview: false }} />
+            </span>
+          )}
         </span>
       </span>
       {canReview && !decided && (

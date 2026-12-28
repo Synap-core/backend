@@ -116,8 +116,8 @@ vi.mock("../../../utils/permission-check.js", () => ({
 }));
 
 const mutations: Array<Record<string, unknown>> = [];
-vi.mock("../../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async (o: Record<string, unknown>) => {
+vi.mock("../../../utils/audit-log.js", () => ({
+  auditLog: async (o: Record<string, unknown>) => {
     mutations.push(o);
     return null;
   },

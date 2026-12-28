@@ -593,10 +593,10 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             className="flex flex-col items-start gap-2 rounded-lg px-4 py-4 ring-1 ring-inset ring-foreground/10"
             data-testid="goal-invite"
           >
-            <h2 className="text-[13px] font-medium text-foreground">
+            <h2 className="type-caption font-medium text-foreground">
               {t("goal.invite.title")}
             </h2>
-            <p className="text-[12.5px] text-foreground/70">
+            <p className="type-meta text-foreground/70">
               {t("goal.invite.body")}
             </p>
             {!tabs && startButton}
@@ -909,26 +909,26 @@ function DoneWhen({
   return (
     <section className="flex flex-col gap-3" data-testid="goal-done-when">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-[13px] font-medium text-foreground">Done when</h2>
+        <h2 className="type-caption font-medium text-foreground">Done when</h2>
         {count.label && (
-          <span className="tabular text-[12.5px] text-foreground/65">
+          <span className="tabular type-meta text-foreground/65">
             {count.label}
           </span>
         )}
       </div>
       {doneWhen.endState && (
-        <p className="text-[13.5px] leading-relaxed text-foreground/90">
+        <p className="type-caption leading-relaxed text-foreground/90">
           {doneWhen.endState}
         </p>
       )}
       {period && (
-        <p className="flex items-center gap-2 text-[12.5px] text-foreground/75">
+        <p className="flex items-center gap-2 type-meta text-foreground/75">
           {period.label}
           <StatusPill {...goalPill(period.markView)} />
         </p>
       )}
       {doneWhen.lasting && (
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {doneWhen.lasting.title}
           {doneWhen.lasting.tone === "explain"
             ? ` ${doneWhen.lasting.description}`
@@ -949,7 +949,7 @@ function DoneWhen({
         </ol>
       )}
       {dropConditions && (
-        <details className="text-[12.5px] text-foreground/80">
+        <details className="type-meta text-foreground/80">
           <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
             {t("goal.drop.fold", {
               label: dropConditions.label,
@@ -966,6 +966,34 @@ function DoneWhen({
     </section>
   );
 }
+
+/** What the judge is asked before a decision that carries their words. */
+const NOTE_ASKS = {
+  send_back: {
+    label: GOAL_VIEW_COPY.sendBackAsk,
+    decision: "changes_asked",
+    act: "Send back",
+    optional: false,
+  },
+  source: {
+    label: GOAL_VIEW_COPY.sourceAsk,
+    decision: "accepted",
+    act: "Accept",
+    optional: false,
+  },
+  own: {
+    label: GOAL_VIEW_COPY.acceptOwnAsk,
+    decision: "accepted",
+    act: "Accept",
+    optional: true,
+  },
+  take_back: {
+    label: GOAL_VIEW_COPY.takeBackOwnAsk,
+    decision: "changes_asked",
+    act: "Take back",
+    optional: false,
+  },
+} as const;
 
 function CriterionItem({
   row,
@@ -1005,8 +1033,10 @@ function CriterionItem({
     [onStarting, key]
   );
   // The note the judge is writing: sending back (what should change) or
-  // accepting an outside decision (who or what decided it).
-  const [asking, setAsking] = useState<"send_back" | "source" | null>(null);
+  // accepting an outside decision (who or what decided it) or their own check
+  // (how they know, if they want to say), or taking that answer back (why).
+  const [asking, setAsking] = useState<keyof typeof NOTE_ASKS | null>(null);
+  const ask = asking && NOTE_ASKS[asking];
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const run = async (decision: "accepted" | "changes_asked", text?: string) => {
@@ -1023,11 +1053,11 @@ function CriterionItem({
     <li className="flex flex-col gap-2 px-3 py-3">
       <div className="flex flex-wrap items-start gap-2">
         <StatusPill {...goalPill(row.mark)} />
-        <p className="min-w-0 flex-1 text-[13px] leading-relaxed text-foreground">
+        <p className="min-w-0 flex-1 type-caption leading-relaxed text-foreground">
           {row.statement}
         </p>
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-foreground/65">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 type-meta text-foreground/65">
         <span>{row.meaning.label}</span>
         {row.aboutMethod && <span>{GOAL_VIEW_COPY.aboutMethod}</span>}
         {!row.required && <span>{GOAL_VIEW_COPY.optional}</span>}
@@ -1070,14 +1100,17 @@ function CriterionItem({
           </button>
         )}
       </div>
+      {row.uncounted && (
+        <p className="type-meta text-foreground/80">{row.uncounted}</p>
+      )}
       {row.acceptance && (
-        <p className="text-[12.5px] text-foreground/80">
+        <p className="type-meta text-foreground/80">
           <span className="font-medium">{row.acceptance.label}</span>
           {row.acceptance.note ? ` — ${row.acceptance.note}` : ""}
         </p>
       )}
       {row.claim && (
-        <div className="flex flex-col gap-1 rounded-md bg-foreground/[0.04] px-3 py-2 text-[12.5px] text-foreground/80">
+        <div className="flex flex-col gap-1 rounded-md bg-foreground/[0.04] px-3 py-2 type-meta text-foreground/80">
           <span>
             {row.claim.by}
             {row.claim.session && (
@@ -1118,10 +1151,15 @@ function CriterionItem({
             onAcceptWithSource={
               row.acceptWithSource ? () => setAsking("source") : undefined
             }
+            onAcceptOwn={row.acceptOwn ? () => setAsking("own") : undefined}
           />
         </div>
       )}
-      {(row.judgeable || (row.acceptWithSource && !(work && open))) &&
+      {(row.judgeable ||
+        row.takeBackOwn ||
+        ((row.acceptWithSource || row.acceptOwn) &&
+          !steppedBack &&
+          !(work && open))) &&
         asking === null && (
           <div className="flex flex-wrap gap-2">
             {row.judgeable && (
@@ -1157,17 +1195,34 @@ function CriterionItem({
                 {GOAL_VIEW_COPY.acceptWithSource}
               </Button>
             )}
+            {row.acceptOwn && (
+              <Button
+                size="sm"
+                radius="md"
+                variant="flat"
+                onPress={() => setAsking("own")}
+              >
+                {GOAL_VIEW_COPY.acceptOwn}
+              </Button>
+            )}
+            {row.takeBackOwn && (
+              <Button
+                size="sm"
+                radius="md"
+                variant="light"
+                onPress={() => setAsking("take_back")}
+              >
+                {GOAL_VIEW_COPY.takeBackOwn}
+              </Button>
+            )}
           </div>
         )}
-      {asking && (
+      {ask && (
         <div className="flex flex-col gap-2">
           <Textarea
             minRows={1}
-            label={
-              asking === "send_back"
-                ? GOAL_VIEW_COPY.sendBackAsk
-                : GOAL_VIEW_COPY.sourceAsk
-            }
+            label={ask.label}
+            description={t("goal.note.readers")}
             value={note}
             onValueChange={setNote}
             autoFocus
@@ -1179,16 +1234,11 @@ function CriterionItem({
               {...(filled
                 ? { color: "primary" as const }
                 : { variant: "flat" as const })}
-              isDisabled={!note.trim()}
+              isDisabled={!ask.optional && !note.trim()}
               isLoading={busy}
-              onPress={() =>
-                void run(
-                  asking === "send_back" ? "changes_asked" : "accepted",
-                  note
-                )
-              }
+              onPress={() => void run(ask.decision, note)}
             >
-              {asking === "send_back" ? "Send back" : "Accept"}
+              {ask.act}
             </Button>
             <Button
               size="sm"
@@ -1215,7 +1265,7 @@ function WhoIsOnIt({ view }: { view: GoalView }) {
   // Not read: say so. The owner alone: the header already names them (OMIT).
   if (rows === null) {
     return (
-      <p className="text-[12.5px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         Who’s on it couldn’t be read.
       </p>
     );
@@ -1223,12 +1273,12 @@ function WhoIsOnIt({ view }: { view: GoalView }) {
   if (rows.length <= 1) return null;
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-[13px] font-medium text-foreground">Who’s on it</h2>
+      <h2 className="type-caption font-medium text-foreground">Who’s on it</h2>
       <ul className="flex flex-col gap-2">
         {rows.map((p) => (
           <li
             key={p.key}
-            className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]"
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 type-caption"
           >
             <span className="font-medium text-foreground">
               {p.name ?? p.roles}
@@ -1272,6 +1322,7 @@ function DeclareDone({
     reason,
     replacementId: null,
   });
+  const uncounted = view.criteria.filter((c) => c.uncounted);
   const switchSide = () => {
     setEnding(bar.ending === "close" ? "drop" : "close");
     setPicked(null);
@@ -1283,11 +1334,21 @@ function DeclareDone({
         <ModalHeader>{view.declare?.label}</ModalHeader>
         <ModalBody className="flex flex-col gap-4">
           {!bar.shown ? (
-            <p className="text-[13px] text-foreground/75">
+            <p className="type-caption text-foreground/75">
               {view.verdicts.refusal}
             </p>
           ) : (
             <>
+              {/* A yes that no count backs any more is known before it ends. */}
+              {bar.ending === "close" && uncounted.length > 0 && (
+                <ul className="flex flex-col gap-1 type-meta text-foreground/80">
+                  {uncounted.map((c) => (
+                    <li key={c.key}>
+                      “{c.statement}” {c.uncounted}
+                    </li>
+                  ))}
+                </ul>
+              )}
               <RadioGroup
                 label={bar.legend}
                 value={picked ?? ""}
@@ -1313,7 +1374,7 @@ function DeclareDone({
                 />
               )}
               {bar.ask?.kind === "goal" && (
-                <p className="text-[12.5px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {bar.ask.label} It can’t be picked here yet.
                 </p>
               )}
@@ -1329,7 +1390,7 @@ function DeclareDone({
         </ModalBody>
         <ModalFooter className="flex flex-wrap items-center justify-end gap-2">
           {bar.blocked && (
-            <span className="mr-auto text-[12px] text-foreground/65">
+            <span className="mr-auto type-meta text-foreground/65">
               {bar.blocked}
             </span>
           )}

@@ -57,7 +57,7 @@ export function registerViewExecutors(): void {
   // approval. Without this executor the `*/*` catch-all threw NOT_IMPLEMENTED.
   // Materializes via the SAME viewsRouter.create the direct path uses — re-run as
   // the APPROVER (no agentUserId ⇒ the re-entrant gate auto-grants for the
-  // operator authority), so the canvas-document / config / ViewEvents side-effects
+  // operator authority), so the canvas-document / config / event side-effects
   // match the direct create exactly. Pod-wide (null workspace) views run at pod
   // scope; workspace-scoped views verify the approver's membership (entity/create).
   //

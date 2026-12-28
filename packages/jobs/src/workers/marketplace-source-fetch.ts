@@ -201,7 +201,7 @@ export function indexUrlFor(address: string): string | null {
   url.hash = "";
   url.search = "";
   if (!url.pathname.endsWith(".json")) {
-    url.pathname = `${url.pathname.replace(/\/+$/, "")}/${MARKETPLACE_INDEX_FILE}`;
+    url.pathname = `${url.pathname.replace(/(?<!\/)\/+$/, "")}/${MARKETPLACE_INDEX_FILE}`;
   }
   return url.toString();
 }

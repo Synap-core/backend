@@ -68,15 +68,12 @@ const MIN_GATED_TOOLS = 14;
  * `reasoning` parameter yet, so there is nothing to forward INTO. The list may
  * only SHRINK: a tool that starts forwarding must leave it (the test below
  * fails on a stale entry), and a tool not listed here that reaches the gate
- * without forwarding fails the scan. `synap_get_proposal` is a read the walk
- * over-reaches into (it follows a helper that files a proposal): leave it
- * here until the walk is narrowed.
+ * without forwarding fails the scan.
  */
 const UNFORWARDED_SERVICE_PATH_TOOLS = new Set([
   "synap_ask_person",
   "synap_request_deploy_approval",
   "synap_store_file",
-  "synap_get_proposal",
   "synap_evaluate_session",
   "synap_relay_answer",
   "synap_start_session",
@@ -188,6 +185,22 @@ function resolveAllRelativeImports(file: string): Map<string, string> {
   return out;
 }
 
+/**
+ * Each top-level function, to its own closing brace (column 0, as prettier
+ * writes it). A block that ran on to the next `function` took in whatever stood
+ * between: `matchPlaybooks`, the last one above the playbooks router, brought
+ * the router's gates to every read that calls it (`synap_ask`).
+ */
+function functionBodies(src: string): Map<string, string> {
+  const blocks = memberBlocks(src, /^(?:export )?(?:async )?function (\w+)/gm);
+  return new Map(
+    [...blocks].map(([name, block]) => {
+      const end = block.indexOf("\n}\n");
+      return [name, end < 0 ? block : block.slice(0, end + 2)];
+    })
+  );
+}
+
 /** A named member of a file: a top-level function or a router procedure. */
 const memberCache = new Map<string, Map<string, string>>();
 function memberOf(file: string, name: string): string | undefined {
@@ -199,7 +212,7 @@ function memberOf(file: string, name: string): string | undefined {
         src,
         /^ {2}(\w+):\s*(?:public|protected|scoped|\w+)Procedure/gm
       ),
-      ...memberBlocks(src, /^(?:export )?(?:async )?function (\w+)/gm),
+      ...functionBodies(src),
     ]);
     memberCache.set(file, members);
   }
@@ -316,6 +329,9 @@ describe("tripwire: every governed MCP write carries a reason", () => {
         `${tool} must be found through its service or caller procedure`
       ).toMatch(/service or caller procedure/);
     }
+    // Reads: a helper of theirs only stands above a gate in its file.
+    for (const read of ["synap_ask", "synap_get_proposal"])
+      expect(byName.has(read), `${read} files nothing`).toBe(false);
   });
 
   it("every gated tool's handler forwards `reasoning` to the gate", () => {

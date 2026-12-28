@@ -74,7 +74,7 @@ export function ErrorNote({
 }) {
   return (
     <div
-      className="flex flex-col items-start gap-1.5 rounded-medium bg-danger/10 p-3 text-[13px] text-danger ring-1 ring-inset ring-danger/30"
+      className="flex flex-col items-start gap-1.5 rounded-medium bg-danger/10 p-3 type-caption text-danger ring-1 ring-inset ring-danger/30"
       role="alert"
     >
       <span className="flex items-start gap-2">

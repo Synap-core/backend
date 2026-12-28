@@ -49,11 +49,11 @@ const SECRET_PATH_PATTERNS: ReadonlyArray<RegExp> = [
   // `INBOUND_WEBHOOK_PROVIDERS`) — for fireflies and postiz the token is the
   // ONLY credential. Deny by default: any `/webhooks/<x>/<y>` is masked except
   // the static routes, so a new provider is covered the day it exists. The
-  // static ones carry no secret in the path: n8n / kratos / intelligence are
+  // static ones carry no secret in the path: kratos / intelligence are
   // their own routers (`apps/api/src/index.ts`), `messaging` has no second
   // segment, and `inbound/:subscriptionId` is an id, its credential is the
   // HMAC header. `redact-secret-path.webhooks.test.ts` derives both sets.
-  /(\/webhooks\/(?!(?:n8n|kratos|intelligence|messaging|inbound)\/)[^/?#]+\/)([^/?#]+)/gi,
+  /(\/webhooks\/(?!(?:kratos|intelligence|messaging|inbound)\/)[^/?#]+\/)([^/?#]+)/gi,
 ];
 
 /** `[redacted]` keeps the segment countable in a log without being replayable. */

@@ -10,7 +10,10 @@ import {
   type PlaybookDoorIdentity,
 } from "./playbook-doors.js";
 import { createHubProtocolCallerContext } from "./utils.js";
-import type { StarterConversionDeps } from "../../services/playbooks/convert-starters.js";
+import {
+  activatorInForce,
+  type StarterConversionDeps,
+} from "../../services/playbooks/convert-starters.js";
 
 function writeOf(result: unknown): {
   status: "proposed" | "applied";
@@ -26,6 +29,7 @@ export function starterConversionDeps(
   identity: PlaybookDoorIdentity
 ): StarterConversionDeps {
   return {
+    activatorInForce,
     async declareActivator({ playbookId, subjectProfile, reasoning }) {
       const out = await updatePlaybookDoor(identity, {
         playbookId,

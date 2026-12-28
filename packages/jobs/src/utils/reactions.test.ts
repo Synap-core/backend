@@ -26,7 +26,6 @@ import {
   isFactWhen,
   isReactableFactType,
   isReactionEnabled,
-  listenedFactTypes,
   listReactions,
   nextCause,
   reactionAlwaysOnWhy,
@@ -35,9 +34,16 @@ import {
   registerReactionSource,
   registerReactionStateSource,
   resetReactionRegistryForTests,
+  someRuleHearsFact,
   type PlannedWrite,
   type ReactionDeclaration,
 } from "./reactions.js";
+import {
+  MOOT_PROPOSALS_REACTION_ID,
+  MOOT_SLOT_PROPOSALS_REACTION_ID,
+  PROPOSAL_SETTLE_REACTION_ID,
+} from "./reactions/built-ins/proposals.js";
+import { DECLINED_IMPORT_RUN_REACTION_ID } from "./reactions/built-ins/imports.js";
 
 const rule = (
   id: string,
@@ -87,6 +93,16 @@ describe("the built-in rules", () => {
         25,
       ],
       [
+        "builtin:proposed-decision-asks-you",
+        "A decision an agent proposes asks you",
+        26,
+      ],
+      [
+        "builtin:moved-decision-asks-or-closes",
+        "A decision proposed again asks you; one that is decided stops",
+        27,
+      ],
+      [
         "builtin:approved-output-reaches-status",
         "A stage's approved work moves its thing to the stage's result",
         30,
@@ -97,14 +113,94 @@ describe("the built-in rules", () => {
         40,
       ],
       [
+        "builtin:decided-access-lifts-block",
+        "Your decision on an access request unblocks the session",
+        43,
+      ],
+      [
+        "builtin:handed-to-you-is-pushed",
+        "What an agent hands you notifies you",
+        44,
+      ],
+      [
+        "builtin:closed-session-unblocks-waiting",
+        "A session that closes frees what waited only on it",
+        45,
+      ],
+      [
+        "builtin:delivered-thing-unblocks-waiting",
+        "A thing that is done frees the sessions waiting on it",
+        46,
+      ],
+      [
+        "builtin:answer-rechecks-what-it-named",
+        "Your answer re-checks the work it unblocks",
+        47,
+      ],
+      [
+        "builtin:ended-goal-tells-waiting",
+        "A goal that ends frees or warns what waited on it",
+        48,
+      ],
+      [
         CRITERIA_UNMET_REACTION_ID,
-        "A session that ends with required criteria unmet tells you",
+        "A session that ends or stops on unmet criteria tells you",
         50,
+      ],
+      [
+        "builtin:recounted-goal-told",
+        "A goal tells you when a check counted as met is not",
+        55,
+      ],
+      [
+        "builtin:run-without-its-subject-told",
+        "A playbook that cannot start for its record tells you",
+        55,
+      ],
+      [
+        "builtin:approved-change-is-counted",
+        "What you approve is counted in its goal",
+        56,
+      ],
+      [
+        "builtin:turned-off-automation-told",
+        "An automation the pod turns off is announced",
+        56,
+      ],
+      [
+        "builtin:ended-event-gets-its-recap",
+        "A session whose event is over gets its recap",
+        57,
+      ],
+      [
+        "builtin:outside-fact-moves-its-work",
+        "What is reported from outside moves the work it is about",
+        58,
       ],
       [
         REPEAT_NEXT_REACTION_ID,
         "A repeating item that is closed makes its next one",
         60,
+      ],
+      [
+        "builtin:linked-meeting-notes-last-spoke",
+        "A meeting or a talk you link updates when you last spoke to someone",
+        61,
+      ],
+      [
+        "builtin:sent-outreach-notes-last-spoke",
+        "An outreach sent or answered updates when you last spoke to someone",
+        62,
+      ],
+      [
+        "builtin:edited-thing-told-in-its-rooms",
+        "Something you edit is noted in the other rooms that name it",
+        63,
+      ],
+      [
+        "builtin:moved-thing-told-in-its-rooms",
+        "A thing whose status changes is noted in the rooms that name it",
+        64,
       ],
       [
         LANE_ROLLUP_REACTION_ID,
@@ -125,6 +221,86 @@ describe("the built-in rules", () => {
         ENDED_SESSION_MERGED_REACTION_ID,
         "A session that ends hands its shared card to the next that asked",
         91,
+      ],
+      [
+        "builtin:asks-land-in-room",
+        "A question to you shows in its session's room",
+        95,
+      ],
+      [
+        "builtin:proposal-joins-pod-care",
+        "A proposal with no session joins your Pod care",
+        95,
+      ],
+      [
+        "builtin:room-follows-session",
+        "A session that moves keeps its room's questions current",
+        96,
+      ],
+      [
+        "builtin:room-follows-outcome",
+        "An outcome that moves keeps its room's questions current",
+        97,
+      ],
+      [
+        "builtin:pod-wide-proposal-told",
+        "A proposal outside every space reaches the pod's owner and admins",
+        98,
+      ],
+      [
+        PROPOSAL_SETTLE_REACTION_ID,
+        "A decided proposal leaves your bell and tells its room",
+        100,
+      ],
+      [
+        "builtin:ended-run-is-graded",
+        "A run that ends is graded against its criteria",
+        100,
+      ],
+      [
+        "builtin:ended-session-gets-its-report",
+        "A session that ends gets its closing report",
+        101,
+      ],
+      [
+        "builtin:session-news-wakes-who-waits",
+        "A run that ends wakes the agent waiting on it",
+        102,
+      ],
+      [
+        "builtin:ended-run-moves-its-goal",
+        "A run that ends moves its goal on",
+        103,
+      ],
+      [
+        "builtin:changed-goal-looks-for-next",
+        "A goal that changes looks for what comes next",
+        104,
+      ],
+      [
+        MOOT_PROPOSALS_REACTION_ID,
+        "A proposal a change made unnecessary is closed",
+        110,
+      ],
+      [
+        MOOT_SLOT_PROPOSALS_REACTION_ID,
+        "A proposal to drop your question closes once it is answered",
+        110,
+      ],
+      [
+        DECLINED_IMPORT_RUN_REACTION_ID,
+        "An import with no proposal left to decide closes",
+        120,
+      ],
+      [
+        "builtin:approved-import-keeps-syncing",
+        "A connection you chose to keep in sync goes on without asking",
+        121,
+      ],
+      [
+        "builtin:reviewed-import-is-summed-up",
+        "An import you reviewed is summed up in your chat",
+        122,
       ],
     ]);
   });
@@ -237,17 +413,20 @@ describe("the built-in rules", () => {
       (r) => r.id === CRITERIA_UNMET_REACTION_ID
     )!;
     expect(told).toMatchObject({
-      when: { subjectType: "focus_session", to: ["closed", "failed"] },
+      when: { subjectType: "focus_session", to: ["closed", "failed", "stale"] },
       via: { link: "subject" },
       do: { effect: "notify", notification: "session.closed.criteria_unmet" },
     });
-    const move = (to: string, category: "done" | "lost") => ({
+    const move = (to: string, category: "done" | "lost" | "paused") => ({
       subjectType: "focus_session" as const,
       to,
       category,
     });
     expect(reactionMatches(told, move("closed", "done"))).toBe(true);
     expect(reactionMatches(told, move("failed", "lost"))).toBe(true);
+    // A session that goes quiet on a spent check has no card (472bad3b).
+    expect(reactionMatches(told, move("stale", "paused"))).toBe(true);
+    expect(reactionMatches(told, move("paused", "paused"))).toBe(false);
     expect(reactionMatches(told, move("cancelled", "lost"))).toBe(false);
   });
 
@@ -258,7 +437,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, slots, sessions and things only", () => {
+  it("the built-ins listen to proposals, runs, outside facts, decisions, a run that could not start, an automation turned off, slots, sessions and their steps, things, edits, links, a reviewed import and a goal's update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -266,7 +445,33 @@ describe("the built-in rules", () => {
     );
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
+      "fact:access_request.decided.completed",
+      "fact:automation.turned_off.completed",
+      "fact:automation_run.subject_refused.completed",
+      "fact:dev.*,ci.*",
+      "fact:entity.create.completed,entity.update.completed",
+      "fact:entity.update.completed,document.update.completed",
+      "fact:focus_session.closed.completed",
+      "fact:focus_session.needs_you_raised.completed",
+      // The wake rule hears a run's end too.
+      "fact:focus_session.run_ended.completed,focus_session.closed.completed",
       "fact:focus_session.slot_answered.completed",
+      "fact:focus_session.slot_answered.completed,focus_session.slot_attested.completed",
+      [
+        "fact:focus_session.slot_asked.completed",
+        "focus_session.slot_answered.completed",
+        "focus_session.slot_attested.completed",
+        "focus_session.question_withdrawn.completed",
+        "focus_session.slot_handed_back.completed",
+        "focus_session.relay_corrected.completed",
+        "focus_session.needs_you_raised.completed",
+      ].join(","),
+      "fact:focus_session.stage_changed.completed",
+      "fact:hydration.imported.completed",
+      "fact:proposal.approved.completed",
+      "fact:proposal.created.completed",
+      "fact:relation.create.completed",
+      "fact:track.update.completed",
       "focus_session",
       "playbook_run",
       "proposal",
@@ -353,14 +558,48 @@ describe("the one list", () => {
       OUTCOME_MET_REACTION_ID,
       "builtin:stopped-run-needs-you",
       BLOCKED_RUN_ASK_REACTION_ID,
+      "builtin:proposed-decision-asks-you",
+      "builtin:moved-decision-asks-or-closes",
       "builtin:approved-output-reaches-status",
       STAGE_MET_REACTION_ID,
+      "builtin:decided-access-lifts-block",
+      "builtin:handed-to-you-is-pushed",
+      "builtin:closed-session-unblocks-waiting",
+      "builtin:delivered-thing-unblocks-waiting",
+      "builtin:answer-rechecks-what-it-named",
+      "builtin:ended-goal-tells-waiting",
       CRITERIA_UNMET_REACTION_ID,
+      "builtin:recounted-goal-told",
+      "builtin:run-without-its-subject-told",
+      "builtin:approved-change-is-counted",
+      "builtin:turned-off-automation-told",
+      "builtin:ended-event-gets-its-recap",
+      "builtin:outside-fact-moves-its-work",
       REPEAT_NEXT_REACTION_ID,
+      "builtin:linked-meeting-notes-last-spoke",
+      "builtin:sent-outreach-notes-last-spoke",
+      "builtin:edited-thing-told-in-its-rooms",
+      "builtin:moved-thing-told-in-its-rooms",
       LANE_ROLLUP_REACTION_ID,
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
+      "builtin:asks-land-in-room",
+      "builtin:proposal-joins-pod-care",
+      "builtin:room-follows-session",
+      "builtin:room-follows-outcome",
+      "builtin:pod-wide-proposal-told",
+      PROPOSAL_SETTLE_REACTION_ID,
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
+      "builtin:changed-goal-looks-for-next",
+      MOOT_PROPOSALS_REACTION_ID,
+      MOOT_SLOT_PROPOSALS_REACTION_ID,
+      DECLINED_IMPORT_RUN_REACTION_ID,
+      "builtin:approved-import-keeps-syncing",
+      "builtin:reviewed-import-is-summed-up",
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -381,6 +620,7 @@ describe("the one list", () => {
           [BLOCKED_RUN_ASK_REACTION_ID, false],
           [ENDED_ASK_REACTION_ID, false],
           [ENDED_SESSION_MERGED_REACTION_ID, false],
+          ["builtin:proposal-joins-pod-care", false],
           ["builtin:stopped-run-needs-you", false],
         ])
     );
@@ -389,6 +629,10 @@ describe("the one list", () => {
     // Paused, the asks merged into another session's would never settle.
     expect(await isReactionEnabled(ENDED_ASK_REACTION_ID)).toBe(true);
     expect(await isReactionEnabled(ENDED_SESSION_MERGED_REACTION_ID)).toBe(
+      true
+    );
+    // Paused, a marked proposal would never get its session.
+    expect(await isReactionEnabled("builtin:proposal-joins-pod-care")).toBe(
       true
     );
     // Any other rule keeps its owner's pause.
@@ -400,9 +644,40 @@ describe("the one list", () => {
       BUILT_IN_REACTIONS.filter((r) => r.alwaysOn).map((r) => r.id)
     ).toEqual([
       BLOCKED_RUN_ASK_REACTION_ID,
+      "builtin:proposed-decision-asks-you",
+      "builtin:moved-decision-asks-or-closes",
+      "builtin:decided-access-lifts-block",
+      "builtin:handed-to-you-is-pushed",
+      "builtin:closed-session-unblocks-waiting",
+      "builtin:delivered-thing-unblocks-waiting",
+      "builtin:answer-rechecks-what-it-named",
+      "builtin:ended-goal-tells-waiting",
+      "builtin:turned-off-automation-told",
+      "builtin:ended-event-gets-its-recap",
+      "builtin:outside-fact-moves-its-work",
+      "builtin:linked-meeting-notes-last-spoke",
+      "builtin:sent-outreach-notes-last-spoke",
+      "builtin:edited-thing-told-in-its-rooms",
+      "builtin:moved-thing-told-in-its-rooms",
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
+      "builtin:asks-land-in-room",
+      "builtin:proposal-joins-pod-care",
+      "builtin:room-follows-session",
+      "builtin:room-follows-outcome",
+      "builtin:pod-wide-proposal-told",
+      PROPOSAL_SETTLE_REACTION_ID,
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
+      "builtin:changed-goal-looks-for-next",
+      MOOT_PROPOSALS_REACTION_ID,
+      MOOT_SLOT_PROPOSALS_REACTION_ID,
+      DECLINED_IMPORT_RUN_REACTION_ID,
+      "builtin:approved-import-keeps-syncing",
+      "builtin:reviewed-import-is-summed-up",
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
@@ -638,6 +913,47 @@ describe("the guards", () => {
     });
   });
 
+  it.each([
+    "builtin:decided-access-lifts-block",
+    "builtin:handed-to-you-is-pushed",
+    "builtin:answer-rechecks-what-it-named",
+    "builtin:ended-goal-tells-waiting",
+    "builtin:pod-wide-proposal-told",
+    "builtin:turned-off-automation-told",
+    "builtin:ended-event-gets-its-recap",
+    "builtin:outside-fact-moves-its-work",
+    "builtin:approved-import-keeps-syncing",
+    "builtin:reviewed-import-is-summed-up",
+    "builtin:linked-meeting-notes-last-spoke",
+    "builtin:sent-outreach-notes-last-spoke",
+    "builtin:edited-thing-told-in-its-rooms",
+    "builtin:moved-thing-told-in-its-rooms",
+    "builtin:proposed-decision-asks-you",
+    "builtin:moved-decision-asks-or-closes",
+  ])("%s still applies at and past the cap", (id) => {
+    const rule = BUILT_IN_REACTIONS.find((r) => r.id === id)!;
+    const act: PlannedWrite = { ...write("e1", "x"), kind: "act" };
+    for (const depth of [MAX_REACTION_DEPTH, MAX_REACTION_DEPTH + 2]) {
+      const out = decideReactionWrites({
+        source: {
+          transitionId: "t-deep",
+          cause: {
+            reactionId: STAGE_MET_REACTION_ID,
+            transitionId: "t-0",
+            chainId: "c",
+            depth,
+          },
+        },
+        planned: [{ reaction: rule, writes: [act] }],
+        causedBy: BUILT_IN_REACTIONS.find(
+          (r) => r.id === STAGE_MET_REACTION_ID
+        )!,
+      });
+      expect(out.skipped).toEqual([]);
+      expect(out.decided).toHaveLength(1);
+    }
+  });
+
   it("a lane whose close sits at the cap still rolls up: the roll-up is not under the chain guard", () => {
     // As #2004's stage-child settle: the system finishing a structure the
     // playbook declared, not a rule reacting. Any other rule there stops.
@@ -649,7 +965,42 @@ describe("the guards", () => {
       BUILT_IN_REACTIONS.filter((r) => r.underChainGuard === false).map(
         (r) => r.id
       )
-    ).toEqual([LANE_ROLLUP_REACTION_ID]);
+    ).toEqual([
+      // Converted reactors, which ran whatever the depth. Each is one
+      // finite act (a lift, a keyed push, a freeing, a re-check).
+      "builtin:proposed-decision-asks-you",
+      "builtin:moved-decision-asks-or-closes",
+      "builtin:decided-access-lifts-block",
+      "builtin:handed-to-you-is-pushed",
+      "builtin:closed-session-unblocks-waiting",
+      "builtin:delivered-thing-unblocks-waiting",
+      "builtin:answer-rechecks-what-it-named",
+      "builtin:ended-goal-tells-waiting",
+      "builtin:run-without-its-subject-told",
+      "builtin:turned-off-automation-told",
+      "builtin:ended-event-gets-its-recap",
+      "builtin:outside-fact-moves-its-work",
+      "builtin:linked-meeting-notes-last-spoke",
+      "builtin:sent-outreach-notes-last-spoke",
+      "builtin:edited-thing-told-in-its-rooms",
+      "builtin:moved-thing-told-in-its-rooms",
+      LANE_ROLLUP_REACTION_ID,
+      "builtin:asks-land-in-room",
+      "builtin:room-follows-session",
+      "builtin:room-follows-outcome",
+      "builtin:pod-wide-proposal-told",
+      PROPOSAL_SETTLE_REACTION_ID,
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
+      "builtin:changed-goal-looks-for-next",
+      MOOT_PROPOSALS_REACTION_ID,
+      MOOT_SLOT_PROPOSALS_REACTION_ID,
+      DECLINED_IMPORT_RUN_REACTION_ID,
+      "builtin:approved-import-keeps-syncing",
+      "builtin:reviewed-import-is-summed-up",
+    ]);
     const other = rule("other", { chains: true });
     const atCap = decideReactionWrites({
       source: {
@@ -992,13 +1343,16 @@ describe("R4: a durable fact as a trigger", () => {
     expect(isReactableFactType("focus_session.closed.completed")).toBe(true);
     expect(isReactableFactType("entity.create.completed")).toBe(true);
     // Logged only: no reactor ever receives it.
-    expect(isReactableFactType("focus_session.update.completed")).toBe(false);
+    expect(isReactableFactType("message.sent")).toBe(false);
     // A projection signal is a refresh hint, never a trigger.
     expect(isReactableFactType("connection_sync.progress.completed")).toBe(
       false
     );
     // Not in the catalog at all.
     expect(isReactableFactType("made.up.completed")).toBe(false);
+    // An outside fact, by its catalogued family.
+    expect(isReactableFactType("dev.commit")).toBe(true);
+    expect(isReactableFactType("devious.commit")).toBe(false);
   });
 
   it("a fact rule matches its types only, and never a move", () => {
@@ -1024,17 +1378,54 @@ describe("R4: a durable fact as a trigger", () => {
   });
 
   it("the reactor listens to the fact types its sources declare", () => {
-    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
-      false
-    );
+    // A reactable type no built-in hears (built-ins now hear both a session's
+    // close and a proposal's creation).
+    expect(someRuleHearsFact({ type: "entity.create.completed" })).toBe(false);
     registerReactionSource({
       id: "facts",
       subjectTypes: [],
-      factTypes: ["focus_session.closed.completed"],
+      factTypes: ["entity.create.completed"],
       list: async () => [onFact],
     });
-    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
-      true
+    expect(someRuleHearsFact({ type: "entity.create.completed" })).toBe(true);
+  });
+
+  it("last spoke to: only a link an interaction is read from, and only the outreach's own sent or answered move", () => {
+    const link = (relationType: string) =>
+      someRuleHearsFact({
+        type: "relation.create.completed",
+        data: { relationType, fromEntityId: "a", toEntityId: "b" },
+      });
+    for (const t of ["attended_by", "met_at", "discussed_with", "sent_to"]) {
+      expect(link(t), t).toBe(true);
+    }
+    for (const t of ["mentions", "works_at"]) expect(link(t), t).toBe(false);
+
+    const sent = BUILT_IN_REACTIONS.find(
+      (r) => r.id === "builtin:sent-outreach-notes-last-spoke"
+    )!;
+    const move = {
+      subjectType: "entity" as const,
+      category: "active" as const,
+      profileSlug: "outreach-touch",
+      role: null,
+    };
+    expect(reactionMatches(sent, { ...move, to: "sent" })).toBe(true);
+    expect(reactionMatches(sent, { ...move, to: "replied" })).toBe(true);
+    expect(reactionMatches(sent, { ...move, to: "drafted" })).toBe(false);
+    expect(
+      reactionMatches(sent, { ...move, to: "sent", profileSlug: "task" })
+    ).toBe(false);
+    expect(reactionMatches(sent, { ...move, to: "sent", role: "lead" })).toBe(
+      false
+    );
+  });
+
+  it("a fact that misses a built-in's `where` queues nothing", () => {
+    const type = "focus_session.stage_changed.completed";
+    expect(someRuleHearsFact({ type, data: { toStage: "post" } })).toBe(true);
+    expect(someRuleHearsFact({ type, data: { toStage: "during" } })).toBe(
+      false
     );
   });
 });

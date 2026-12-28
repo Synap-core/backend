@@ -53,6 +53,8 @@
  *   missing_field  — the request declared a parameter it never supplied → FILL
  *   validation     — the supplied values are not valid for the target
  *   conflict       — the target changed under the proposal (stale/duplicate)
+ *   space_choice   — a connected service's records fit several spaces and the
+ *                    person has not chosen one                  → CHOOSE A SPACE
  *   unknown        — classified by nobody. The honest answer, never a guess.
  */
 export const FAILURE_ERROR_CLASSES = [
@@ -79,6 +81,9 @@ export const FAILURE_ERROR_CLASSES = [
   // a provider-side setup refusal was `provider`.
   "rate_limited",
   "provider_setup",
+  // Added 2026-12-24: a declared record kind fits several spaces and none is
+  // chosen. Same rule as kind_missing; it was `conflict` before.
+  "space_choice",
   "unknown",
 ] as const;
 
@@ -104,6 +109,7 @@ export function isFailureErrorClass(
  *   provider_setup — something must be turned on on the provider's side (the
  *                    link to do it, when the provider named one).
  *   permission     — a permission the person can grant: its request is open.
+ *   choose_space   — the records fit several spaces: the person picks one.
  *   rate_limit     — the provider asked to wait; the pod retries after it.
  *   temporary      — a temporary problem; the pod retries on its own.
  *   our_bug        — nothing the person does fixes it: the fault is Synap's
@@ -113,6 +119,7 @@ export const SOURCE_REMEDIES = [
   "reconnect",
   "provider_setup",
   "permission",
+  "choose_space",
   "rate_limit",
   "temporary",
   "our_bug",
@@ -140,6 +147,7 @@ const REMEDY_OF_CLASS: Readonly<Record<FailureErrorClass, SourceRemedy>> = {
   not_connected: "reconnect",
   provider_setup: "provider_setup",
   permission: "permission",
+  space_choice: "choose_space",
   rate_limited: "rate_limit",
   transient: "temporary",
   // Nothing the person can do: a wrong target, a refused value, a provider
@@ -182,6 +190,7 @@ const REMEDY_WAITS: Readonly<Record<SourceRemedy, boolean>> = {
   reconnect: false,
   provider_setup: false,
   permission: false,
+  choose_space: false,
   our_bug: false,
 };
 

@@ -110,7 +110,6 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
@@ -154,6 +153,7 @@ import {
 } from "../relation-reactions.js";
 import { reactionEnabledStates } from "../reaction-rule-rows.js";
 import { readStatusReactions } from "../../status/status-reactions.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -401,6 +401,8 @@ beforeEach(async () => {
   resetReactionEffectsForTests();
   registerReactionSource(relationReactionSource);
   registerReactionEffect(rollUpReactionEffect);
+  // The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
+  registerInertProposalRules();
   await declare(POST, CAMPAIGN, null);
   await declare(CAMPAIGN, SERIES, null);
 });

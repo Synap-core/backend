@@ -30,6 +30,13 @@ import {
   planItemMoves,
   withoutItemsElsewhere,
 } from "./template-apply/template-item-moves.js";
+import {
+  mayBeOlder,
+  OlderCatalogError,
+  recordGiven,
+  type SentBody,
+} from "./template-apply/given-version.js";
+import { isChosen, type FromCatalog } from "./template-apply/chosen-version.js";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
   db,
@@ -157,6 +164,12 @@ export interface ComposeOntoBaseInput {
    * pack could never reconcile nor show drift.
    */
   overlay?: { slug?: string; version?: string };
+  /** `definition` was read from the catalog (`LayerOneInput.fromCatalog`). */
+  fromCatalog?: FromCatalog;
+  /** `definition` was sent to be applied (`givenFor`). */
+  sent?: SentBody;
+  /** See `ReconcileOptions.withinSpace`. */
+  withinSpace?: boolean;
 }
 
 /**
@@ -244,6 +257,22 @@ export async function composeOntoBaseWorkspace(
       baseState?.packs?.some((p) => p.slug === overlaySlug && isPackOff(p))
     )
       throw new ExtensionOffError(overlaySlug!, baseWs.id);
+    // A catalog that may be behind what it was given: said, and nothing written.
+    const entry = baseState?.packs?.find((p) => p.slug === overlaySlug);
+    const offered = input.overlay?.version;
+    const chosen = isChosen(input.fromCatalog, offered);
+    if (
+      input.fromCatalog &&
+      !chosen &&
+      overlaySlug &&
+      mayBeOlder({
+        slug: overlaySlug,
+        state: baseState,
+        recordedVersion: stampIdentity ? baseState?.version : entry?.version,
+        offered,
+      })
+    )
+      throw new OlderCatalogError(overlaySlug, baseWs.id);
     // A view that still sits in another template waits for the person there.
     const { moves } = await planItemMoves({
       workspaceId: composeTargetWorkspaceId,
@@ -279,6 +308,13 @@ export async function composeOntoBaseWorkspace(
         },
         { userId }
       );
+    // A chosen version is only given once it is whole (`givenWhole`).
+    if (overlaySlug && offered && !chosen)
+      await recordGiven(composeTargetWorkspaceId, {
+        slug: overlaySlug,
+        version: offered,
+        sent: input.sent,
+      });
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: composeTargetWorkspaceId,
@@ -292,6 +328,7 @@ export async function composeOntoBaseWorkspace(
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
       installedByPackage: overlaySlug,
       accepted: firstInstall ? "install" : "update",
+      ...(input.withinSpace ? { withinSpace: true } : {}),
     });
     if (leftOut)
       await sayLeftOut(db, {

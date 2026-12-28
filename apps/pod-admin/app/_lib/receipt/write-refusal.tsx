@@ -43,7 +43,7 @@ export function WriteRefusal({
       ref={ref}
       tabIndex={-1}
       role="alert"
-      className="flex items-start gap-2 rounded-lg bg-status-down/10 px-3 py-2.5 text-[12.5px] ring-1 ring-inset ring-status-down/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="flex items-start gap-2 rounded-lg bg-status-down/10 px-3 py-2.5 type-meta ring-1 ring-inset ring-status-down/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       data-write-refusal=""
     >
       <CircleAlert

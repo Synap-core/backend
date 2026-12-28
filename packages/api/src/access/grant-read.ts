@@ -120,6 +120,8 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   allowedQualifiers,
   isNarrowedScope,
+  isPodPlaceSpaceList,
+  NO_SPACE_ID,
   patternMatches,
   QUALIFIED_GRANT_SUBJECTS,
   type GrantScope,
@@ -613,11 +615,22 @@ export function grantReadClause(
 
   if (grant.workspaceIds) {
     if (!s.workspaceColumn) return NONE;
-    const spaces = [...grant.workspaceIds];
-    const stamped = inArray(s.workspaceColumn, spaces);
-    parts.push(
-      s.spaceReach ? or(stamped, s.spaceReach(spaces, grant, userId)) : stamped
-    );
+    if (grant.workspaceIds.includes(NO_SPACE_ID)) {
+      // The POD PLACE (`[NO_SPACE_ID]`, decision 097415a5): the rows in NO
+      // space, and only those. Never handed to `spaceReach` (no space reaches
+      // through it); the reserved id beside anything else reads nothing (fail
+      // closed, as `permits`).
+      if (!isPodPlaceSpaceList(grant.workspaceIds)) return NONE;
+      parts.push(isNull(s.workspaceColumn));
+    } else {
+      const spaces = [...grant.workspaceIds];
+      const stamped = inArray(s.workspaceColumn, spaces);
+      parts.push(
+        s.spaceReach
+          ? or(stamped, s.spaceReach(spaces, grant, userId))
+          : stamped
+      );
+    }
   }
   if (grant.entityIds) {
     if (!s.idColumn) return NONE;

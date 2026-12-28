@@ -101,13 +101,20 @@ off (`services/external-user-mapping.ts`).
 - **Header remap:** send `X-External-User-Id: <opaque id>` with the parent
   agent key. The pod looks up `(parent key, external user id)` in
   `api_key_external_users`, provisions the user and mapping on first sight, and
-  runs the request as that user. Without the header nothing changes.
+  runs the request as that user. Without the header nothing changes. When the
+  user cannot be looked up the pod answers 503 `outside_user_unavailable`: try
+  again. A header with no id in it is a 400 `outside_user_blank`.
 - **Child keys:** `POST /api/hub/setup/external-user` with
   `mintSubToken: true` mints a child key (`api_keys.parent_key_id`). Revoking the
   parent revokes its children, and a child cannot widen its parent's scopes.
-- `HUB_PROTOCOL_EXTERNAL_USER_WORKSPACE_STRATEGY` (`first` default, `all`,
-  `none`) decides which of the parent owner's workspaces a newly provisioned
-  external user joins.
+- `HUB_PROTOCOL_EXTERNAL_USER_WORKSPACE_STRATEGY` decides which space a newly
+  provisioned external user joins, as an editor. `first` (default): the space
+  the key is bound to, when the key's owner manages it; a key bound to no space
+  gives no seat, so a new user can write nowhere until somebody seats them.
+  `all`: every space of the key's owner, members-only ones included, never a
+  system space (Pod Admin) or an archived one. `none`: no space. The
+  answer of `POST /api/hub/setup/external-user` names the space in `spaces`, or
+  says in `note` what to do when there is none.
 
 ## Threads
 

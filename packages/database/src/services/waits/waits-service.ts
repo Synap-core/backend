@@ -25,9 +25,8 @@
  * id this door returns as `eventId`. It is NOT delivered inline: the door
  * often runs inside its caller's transaction (a savepoint), which may still
  * be open, so the outbox sweeper delivers it within a minute or two (as
- * `setSessionStatus` leaves its transitions). With NO door registered (a
- * process that never imports @synap/events), the change appends its `events`
- * row directly in the same transaction, as before the door.
+ * `setSessionStatus` leaves its transitions). With NO door registered the
+ * change is refused: only a process that loads @synap/events may change a Wait.
  *
  * Nothing calls this door yet (W1): W2 moves holds onto it.
  */
@@ -39,13 +38,12 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import {
   TRANSITION_SUBJECT_TYPES,
   type TransitionCause,
-  type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   UNTIL_DATE_PREFIX,
-  WAIT_EVENT_SUBJECT_TYPE,
   WAIT_EVENT_TYPES,
+  WAIT_ONLY_SUBJECT_TYPES,
   isWaitEffect,
   waitUntilNeedsZone,
   waitUntilOf,
@@ -54,10 +52,10 @@ import {
   type WaitEndState,
   type WaitRecord,
   type WaitState,
+  type WaitSubjectType,
   type WaitUntilInput,
 } from "@synap-core/types/waits";
 import type * as schema from "../../schema/index.js";
-import { events } from "../../schema/events.js";
 import { waits, type WaitRow } from "../../schema/waits.js";
 import { personTimeZone } from "../../utils/person-time-zone.js";
 
@@ -70,7 +68,7 @@ export type WaitsExecutor = Db | Tx;
 export interface CreateWaitInput {
   userId: string;
   workspaceId?: string | null;
-  subjectType: TransitionSubjectType;
+  subjectType: WaitSubjectType;
   subjectId: string;
   subjectPart?: string | null;
   until: WaitUntilInput;
@@ -91,6 +89,15 @@ export type CreateWaitResult =
   | { status: "exists"; wait: WaitRecord }
   | { status: "invalid"; message: string };
 
+/**
+ * What may wait: every transition subject, plus the Wait-only ones (an
+ * automation waiting for its slot, S5b), never by widening the lifecycles.
+ */
+const WAIT_SUBJECT_TYPES: readonly string[] = [
+  ...TRANSITION_SUBJECT_TYPES,
+  ...WAIT_ONLY_SUBJECT_TYPES,
+];
+
 const ORIGIN_MAX = 80;
 const CREATE_ATTEMPTS = 3;
 const PART_MAX = 500;
@@ -101,10 +108,8 @@ export function createWaitProblem(input: CreateWaitInput): string | null {
   if (input.workspaceId != null && !isUuid(input.workspaceId)) {
     return "wait.workspaceId, when given, must be a uuid.";
   }
-  if (
-    !(TRANSITION_SUBJECT_TYPES as readonly string[]).includes(input.subjectType)
-  ) {
-    return `wait.subjectType must be one of ${TRANSITION_SUBJECT_TYPES.join(" | ")}.`;
+  if (!WAIT_SUBJECT_TYPES.includes(input.subjectType)) {
+    return `wait.subjectType must be one of ${WAIT_SUBJECT_TYPES.join(" | ")}.`;
   }
   if (!input.subjectId?.trim()) return "wait.subjectId is required.";
   if (input.subjectPart != null && !input.subjectPart.trim()) {
@@ -212,32 +217,33 @@ export function registerWaitScheduler(next: WaitScheduler | null): void {
 
 const logger = createLogger({ module: "waits-service" });
 
-/** The direct-append fallback is said once per process, never per change. */
-let warnedDirectFallback = false;
-
-function warnDirectFallbackOnce(change: keyof typeof WAIT_EVENT_TYPES): void {
-  if (warnedDirectFallback) return;
-  warnedDirectFallback = true;
-  logger.warn(
-    { change },
-    "no Wait fact door registered (@synap/events never loaded): Wait history is appended to events directly, not owed through the outbox"
-  );
-}
-
 /** Wired at module load by @synap/events (`owed-events.ts`). Last registration wins. */
 export function registerWaitFactDoor(next: WaitFactDoor | null): void {
   waitFactDoor = next;
 }
 
-/** The `events` row of a Wait change, without its type (one literal per call below). */
-function waitEventRow(wait: WaitRecord, at: Date, id: string) {
-  return {
+/**
+ * Owe one Wait change to the history, in the caller's transaction, through the
+ * registered fact door. A failed owe, or no door, throws and rolls the change
+ * back with it: a Wait's history is never lost quietly.
+ */
+async function appendWaitEvent(
+  tx: Tx,
+  change: keyof typeof WAIT_EVENT_TYPES,
+  wait: WaitRecord,
+  at: Date
+): Promise<string> {
+  if (!waitFactDoor) {
+    throw new Error(
+      `wait.${change} cannot be recorded: no Wait fact door is registered. Load @synap/events in this process (it calls registerWaitFactDoor with WAIT_FACT_DOOR).`
+    );
+  }
+  const id = randomUUID();
+  await waitFactDoor.owe(tx, {
     id,
-    timestamp: at,
-    subjectType: WAIT_EVENT_SUBJECT_TYPE,
-    subjectId: wait.id,
+    change,
+    waitId: wait.id,
     userId: wait.userId,
-    source: "system" as const,
     workspaceId: wait.workspaceId,
     data: {
       waitId: wait.id,
@@ -252,66 +258,9 @@ function waitEventRow(wait: WaitRecord, at: Date, id: string) {
       origin: wait.origin,
       ...(wait.cause ? { cause: wait.cause } : {}),
     },
-  };
-}
-
-/**
- * Record one Wait change in the history, in the caller's transaction: owed
- * through the registered fact door, else (no door) appended directly. A
- * failed owe throws, and rolls the change back with it. Without a door, ONE
- * literal type per insert (`WAIT_EVENT_TYPES.<change>`), not a variable: the
- * tripwire `emitted-types-catalogued` (@synap/api) reads each type from its
- * call site and requires it in the fact catalog (`wait.created` ... `wait.superseded`).
- */
-async function appendWaitEvent(
-  tx: Tx,
-  change: keyof typeof WAIT_EVENT_TYPES,
-  wait: WaitRecord,
-  at: Date
-): Promise<string> {
-  const id = randomUUID();
-  const row = waitEventRow(wait, at, id);
-  if (waitFactDoor) {
-    await waitFactDoor.owe(tx, {
-      id,
-      change,
-      waitId: wait.id,
-      userId: row.userId,
-      workspaceId: row.workspaceId,
-      data: row.data,
-      at,
-      cause: wait.cause,
-    });
-    return id;
-  }
-  warnDirectFallbackOnce(change);
-  switch (change) {
-    case "created":
-      await tx
-        .insert(events)
-        .values({ ...row, type: WAIT_EVENT_TYPES.created });
-      break;
-    case "fired":
-      await tx.insert(events).values({ ...row, type: WAIT_EVENT_TYPES.fired });
-      break;
-    case "lapsed":
-      await tx.insert(events).values({ ...row, type: WAIT_EVENT_TYPES.lapsed });
-      break;
-    case "cancelled":
-      await tx
-        .insert(events)
-        .values({ ...row, type: WAIT_EVENT_TYPES.cancelled });
-      break;
-    case "superseded":
-      await tx
-        .insert(events)
-        .values({ ...row, type: WAIT_EVENT_TYPES.superseded });
-      break;
-    default: {
-      const never_: never = change;
-      throw new Error(`appendWaitEvent: unknown change ${String(never_)}`);
-    }
-  }
+    at,
+    cause: wait.cause,
+  });
   return id;
 }
 

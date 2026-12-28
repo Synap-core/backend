@@ -159,13 +159,18 @@ const PACKAGE_SLUG_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export function packageUpdateOpenTarget(
   type: string | undefined,
   id: string,
-  adminBase: string
+  adminBase: string,
+  /** `?space=<id>`: the update as that space's owner accepts it. */
+  space?: string
 ): string | null {
   if (type === undefined && id === "updates") {
     return new URL("/open/updates", adminBase).toString();
   }
   if (type === "update" && PACKAGE_SLUG_RE.test(id)) {
-    return new URL(`/open/update/${id}`, adminBase).toString();
+    return new URL(
+      `/open/update/${id}${space && isUuid(space) ? `?space=${space}` : ""}`,
+      adminBase
+    ).toString();
   }
   return null;
 }

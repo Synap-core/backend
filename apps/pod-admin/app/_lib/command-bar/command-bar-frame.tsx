@@ -63,6 +63,7 @@ import { useTheme } from "next-themes";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleLocale } from "../../../lib/i18n/locale-provider";
 import { personThemeFrameCss } from "../../../lib/theme-frame";
+import { useThemeFrameCss } from "../../../lib/use-theme-frame-css";
 import { moduleCellSource } from "../object/content/markdown-model";
 import { useHostModules } from "../object/content/use-host-modules";
 import {
@@ -174,6 +175,7 @@ export function CommandBarFrame({
   const dictating = useRef(false);
   const { resolvedTheme } = useTheme();
   const theme: "light" | "dark" = resolvedTheme === "dark" ? "dark" : "light";
+  const themeCss = useThemeFrameCss();
   const themeRef = useRef(theme);
   themeRef.current = theme;
   const locale = useConsoleLocale();
@@ -451,8 +453,8 @@ export function CommandBarFrame({
   useEffect(() => {
     const frame = frameRef.current?.contentWindow;
     if (frame && status === "ready")
-      postToFrame(frame, { type: "synap:theme", theme });
-  }, [theme, status]);
+      postToFrame(frame, { type: "synap:theme", theme, themeCss });
+  }, [theme, themeCss, status]);
 
   // Escape while focus is on the overlay itself (inside the frame, the cell
   // handles it and asks to close).

@@ -10,7 +10,7 @@
  * database". Inngest was removed (packages/jobs/src/workers/side-effects.ts),
  * so that comment described a dead consumer and made the append itself read as
  * dead code. It is not dead. A proposal to delete it — on the theory that
- * `recordDomainMutation()` already covers the same mutations — would have
+ * the doors' own facts already cover the same mutations — would have
  * silently killed realtime, SSE and peer sync, because:
  *
  *   - `auditLog()` DELIBERATELY builds a fresh, hookless `new
@@ -19,9 +19,8 @@
  *     repositories" as the half that drives broadcast/sync). So the two emits
  *     are NOT interchangeable: one writes a row AND fires hooks, the other
  *     writes a row only.
- *   - `view.*`, `document.*`, `project.*` and `entity_facet.*` have NO
- *     `recordDomainMutation` door anywhere in the backend — `emitCompleted` is
- *     their ONLY producer.
+ *   - `view.*`, `document.*`, `project.*` and `entity_facet.*` reach realtime
+ *     through `emitCompleted` alone: a door's owed fact fires no hook.
  *   - `workspaces.update.completed` (plural, emitted here) is the sole producer
  *     of the `workspace:updated` Socket.IO event mapped in
  *     `utils/domain-event-bridge.ts`. The live door writes SINGULAR
@@ -108,7 +107,7 @@ describe("tripwire: BaseRepository.emitCompleted feeds the event hooks", () => {
 
     // `workspaces` is PLURAL on purpose — domain-event-bridge.ts maps
     // `workspaces.update.completed`, and the singular `workspace.*` written by
-    // the recordDomainMutation door is a DIFFERENT, unmapped name. If someone
+    // the owed fact is a DIFFERENT, unmapped name. If someone
     // "corrects" the spelling here, workspace realtime goes dark silently.
     const repo = new ProbeRepository({} as never, eventRepo, {
       subjectType: "workspaces",
@@ -129,7 +128,7 @@ describe("tripwire: BaseRepository.emitCompleted feeds the event hooks", () => {
   it("a hookless instance receives nothing — why emitCompleted must be fed the singleton", async () => {
     // Mirrors `auditLog()`'s deliberate fresh-instance construction: the row is
     // still written, but no hook runs. This is the shape of the outage, and it
-    // is why "recordDomainMutation already covers it" is false.
+    // is why "the owed fact already covers it" is false.
     const singleton = new EventRepository(makeFakeSql());
     const hookOnSingleton = vi.fn();
     singleton.addEventHook(hookOnSingleton);

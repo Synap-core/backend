@@ -164,6 +164,31 @@ describe("staleStoppedSession — a session that stopped on its own asks", () =>
     });
   });
 
+  it("a slot's card closes too, off the retired slot (the room projector)", async () => {
+    const s = await session({ slots: [CONFIRM] });
+    const card = randomUUID();
+    await q(
+      `insert into messages (id, channel_id, author_type, timestamp, metadata) values ($1, $2, 'ai_agent', $3, $4::jsonb)`,
+      [
+        card,
+        s.channel,
+        ago(12 * DAY),
+        JSON.stringify({
+          roomPost: { kind: "question", slotLabel: CONFIRM.label },
+        }),
+      ]
+    );
+    await staleStoppedSession({ sessionId: s.id, now: NOW });
+    const [row] = (
+      await q<{ closed: unknown }>(
+        `select metadata->'roomPost'->'closed' as closed from messages where id = $1`,
+        [card]
+      )
+    ).rows;
+    // CONTROL: with no projector call the slot-bound card stays open.
+    expect(row!.closed).toMatchObject({ reason: "session_ended" });
+  });
+
   it("never when the person still has to DO something", async () => {
     const s = await session({ slots: [CONFIRM, ACT] });
     expect(await staleStoppedSession({ sessionId: s.id, now: NOW })).toBeNull();

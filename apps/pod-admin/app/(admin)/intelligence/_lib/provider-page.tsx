@@ -17,7 +17,8 @@ import { addToast, Button, Input, Switch } from "@heroui/react";
 import { Activity, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { intelligenceHref, navLabel } from "../../../../lib/console-nav";
+import { intelligenceHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { readableError } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { trpc } from "../../../../lib/trpc";
@@ -34,10 +35,14 @@ import {
   type ProviderLike,
 } from "./intelligence-model";
 import { ResourceRowError } from "../../components/resource-row";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { PROVIDER_CATALOGS } from "./copy";
 
 const NOUN = "AI provider";
 const FRAME = consoleFrame({
-  label: navLabel("intelligence"),
+  get label() {
+    return navWord("intelligence");
+  },
   href: intelligenceHref("models"),
 });
 
@@ -49,6 +54,7 @@ export type Probe = {
 };
 
 export function ProviderPage({ providerId }: { providerId: string }) {
+  const t = useT(PROVIDER_CATALOGS);
   const router = useRouter();
   const utils = trpc.useUtils();
   const list = trpc.aiProviders.list.useQuery(undefined, { staleTime: 30_000 });
@@ -192,9 +198,9 @@ export function ProviderPage({ providerId }: { providerId: string }) {
     ),
     advanced: {
       ids: [
-        { label: "Provider ID", value: p.providerId },
-        { label: "Row ID", value: p.id },
-        { label: "Base URL", value: p.baseUrl },
+        { label: t("add.code"), value: p.providerId },
+        { label: t("ids.row"), value: p.id },
+        { label: t("field.address"), value: p.baseUrl },
       ],
     },
     danger: [
@@ -204,7 +210,7 @@ export function ProviderPage({ providerId }: { providerId: string }) {
         description:
           "Its models stop being offered to apps and the AI service.",
         consequence: (
-          <p className="text-[12.5px] text-foreground/75">
+          <p className="type-meta text-foreground/75">
             {p.name} is removed from this pod with its key and its list of
             models, and the AI service is told at once. Apps stop offering its
             models.
@@ -230,7 +236,7 @@ export function ProbeResult({ probe }: { probe: Probe }) {
   return probe.ok ? (
     <p
       role="status"
-      className="rounded-medium bg-status-healthy/[0.08] px-3 py-2.5 text-[12.5px] text-status-healthy ring-1 ring-inset ring-status-healthy/25"
+      className="rounded-medium bg-status-healthy/[0.08] px-3 py-2.5 type-meta text-status-healthy ring-1 ring-inset ring-status-healthy/25"
     >
       It answered in {probe.latencyMs} ms and offers{" "}
       {modelCount(probe.models.length).toLowerCase()}.
@@ -271,7 +277,7 @@ export function ModelsCard({
       count={declared.length}
     >
       {declared.length === 0 ? (
-        <p className="py-2 text-[12.5px] text-foreground/65">
+        <p className="py-2 type-meta text-foreground/65">
           None listed yet. Check the connection to see what it offers, then add
           them here.
         </p>
@@ -283,7 +289,7 @@ export function ModelsCard({
         >
           <div
             role="row"
-            className="grid grid-cols-[1fr_6rem_7rem_4rem] gap-3 border-b border-foreground/[0.06] pb-1.5 text-[11px] text-foreground/65"
+            className="grid grid-cols-[1fr_6rem_7rem_4rem] gap-3 border-b border-foreground/[0.06] pb-1.5 type-label text-foreground/65"
           >
             <span role="columnheader">Model</span>
             <span role="columnheader">Tier</span>
@@ -296,7 +302,7 @@ export function ModelsCard({
             <div
               key={m.id}
               role="row"
-              className="grid grid-cols-[1fr_6rem_7rem_4rem] gap-3 border-b border-foreground/[0.04] py-1.5 text-[12.5px] last:border-b-0"
+              className="grid grid-cols-[1fr_6rem_7rem_4rem] gap-3 border-b border-foreground/[0.04] py-1.5 type-meta last:border-b-0"
             >
               <span role="cell" className="truncate font-mono text-foreground">
                 {m.id}
@@ -321,7 +327,7 @@ export function ModelsCard({
       {found.length > 0 && (
         <div className="mt-4 flex flex-col gap-2 border-t border-foreground/[0.06] pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[12.5px] font-medium text-foreground">
+            <span className="type-meta font-medium text-foreground">
               Found by the check, not listed yet ({found.length})
             </span>
             <Button
@@ -341,7 +347,7 @@ export function ModelsCard({
                 key={id}
                 className="flex items-center justify-between gap-3 py-1"
               >
-                <span className="truncate font-mono text-[12px] text-foreground/80">
+                <span className="truncate font-mono type-meta text-foreground/80">
                   {id}
                 </span>
                 <Button
@@ -432,6 +438,7 @@ function SettingsCard({
     transcriptionModel?: string;
   }) => void;
 }) {
+  const t = useT(PROVIDER_CATALOGS);
   const [name, setName] = useState(provider.name);
   const [baseUrl, setBaseUrl] = useState(provider.baseUrl);
   const [order, setOrder] = useState(String(provider.priority));
@@ -455,13 +462,10 @@ function SettingsCard({
   };
   const changed = Object.keys(patch).length > 0;
   return (
-    <SectionCard
-      title="Settings"
-      hint="Its name, address, order and dictation model"
-    >
+    <SectionCard title={t("settings.title")} hint={t("settings.hint")}>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_8rem]">
         <Input
-          label="Name"
+          label={t("field.name")}
           size="sm"
           variant="bordered"
           radius="md"
@@ -470,7 +474,7 @@ function SettingsCard({
           isDisabled={isSaving}
         />
         <Input
-          label="Base URL"
+          label={t("field.address")}
           size="sm"
           variant="bordered"
           radius="md"
@@ -479,7 +483,7 @@ function SettingsCard({
           isDisabled={isSaving}
         />
         <Input
-          label="Order"
+          label={t("field.order")}
           type="number"
           size="sm"
           variant="bordered"
@@ -487,11 +491,11 @@ function SettingsCard({
           value={order}
           onValueChange={setOrder}
           isDisabled={isSaving}
-          description="Lower is tried first"
+          description={t("field.order.hint")}
         />
       </div>
       <Input
-        label="Transcription model"
+        label={t("field.transcription")}
         placeholder="whisper-large-v3-turbo"
         size="sm"
         variant="bordered"
@@ -499,7 +503,7 @@ function SettingsCard({
         value={transcription}
         onValueChange={setTranscription}
         isDisabled={isSaving}
-        description="For dictation. Blank: the AI service's default for this provider, if it has one"
+        description={t("field.transcription.hint")}
         className="mt-3 sm:max-w-md"
       />
       <div className="mt-3">
@@ -510,7 +514,7 @@ function SettingsCard({
           isDisabled={isSaving || !changed}
           onPress={() => onSave(patch)}
         >
-          Save changes
+          {t("settings.save")}
         </Button>
       </div>
     </SectionCard>

@@ -14,7 +14,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { formatRelative, formatTimestamp } from "../../../../lib/format";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { couldNotLoad, loadFailure } from "../../../_lib/object/load-failure";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
@@ -32,12 +33,14 @@ import {
 } from "../_lib/fault-model";
 
 const FRAME = consoleFrame({
-  label: navLabel("errors"),
+  get label() {
+    return navWord("errors");
+  },
   href: navHref("errors"),
 });
 
 const PRE =
-  "max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-foreground/[0.05] px-3 py-2.5 font-mono text-[12.5px] leading-relaxed text-foreground/90";
+  "max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-foreground/[0.05] px-3 py-2.5 font-mono type-meta leading-relaxed text-foreground/90";
 
 export default function ServerErrorPage() {
   const t = useT(ERRORS_CATALOGS);
@@ -144,23 +147,21 @@ export default function ServerErrorPage() {
     children: (
       <>
         <section className="flex flex-col gap-2">
-          <h2 className="text-[13px] font-medium text-foreground">
+          <h2 className="type-caption font-medium text-foreground">
             {t("section.cause")}
           </h2>
-          <p className="font-mono text-[12.5px] text-foreground/80">
-            {cause.name}
-          </p>
+          <p className="font-mono type-meta text-foreground/80">{cause.name}</p>
           <pre className={PRE}>{readableMessage(cause.message)}</pre>
         </section>
         {chain.length > 1 && (
           <section className="flex flex-col gap-2">
-            <h2 className="text-[13px] font-medium text-foreground">
+            <h2 className="type-caption font-medium text-foreground">
               {t("section.chain")}
             </h2>
             <ol className="flex flex-col gap-2">
               {chain.map((c, i) => (
                 <li key={i} className="flex flex-col gap-1">
-                  <p className="font-mono text-[12.5px] text-foreground/80">
+                  <p className="font-mono type-meta text-foreground/80">
                     {c.name}
                   </p>
                   <pre className={PRE}>{readableMessage(c.message)}</pre>
@@ -170,13 +171,13 @@ export default function ServerErrorPage() {
           </section>
         )}
         <section className="flex flex-col gap-2">
-          <h2 className="text-[13px] font-medium text-foreground">
+          <h2 className="type-caption font-medium text-foreground">
             {t("section.stack")}
           </h2>
           {cause.stack ? (
             <pre className={PRE}>{cause.stack}</pre>
           ) : (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("section.noStack")}
             </p>
           )}

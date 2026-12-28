@@ -75,7 +75,11 @@ import {
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { parsePullRequestRef, type PullRequestRef } from "@synap-core/types";
-import { holdDevMovesRef, type Hold } from "@synap-core/types/lifecycle";
+import {
+  holdDevMovesRef,
+  type Hold,
+  type TransitionCause,
+} from "@synap-core/types/lifecycle";
 import { workClockIn } from "@synap-core/types/work-clock";
 import {
   isDeliverableOutstanding,
@@ -133,6 +137,8 @@ export function metWorkSessionWhere(): SQL {
     quietFor(MET_CLOSE_QUIET_HOURS),
     drizzleSql`jsonb_typeof(${focusSessions.expectedOutputs}) = 'array' AND jsonb_array_length(${focusSessions.expectedOutputs}) > 0`,
     drizzleSql`NOT ${outstandingSlotExistsIn(focusSessions.expectedOutputs)}`,
+    // The standing Pod care session never ends, even with every ask answered.
+    drizzleSql`coalesce(${focusSessions.metadata} ->> 'standing', '') <> 'pod-care'`,
     nothingOwed()
   ) as SQL;
 }
@@ -522,7 +528,8 @@ export const IMPORT_RUN_DECLINED_SUMMARY =
 
 /**
  * Close ONE import run at once when the person rejected every proposal it
- * filed (called by `import-run-declined-reactor.ts` on a proposal's move).
+ * filed (called by the rule `builtin:declined-import-run-closes` on a
+ * proposal's move, `close-declined-import-run-effect.ts`, which hands its cause).
  * Before, such a run read "Review" until the ended-run sweep's idle window
  * (move 4, intake branch) closed it.
  *
@@ -533,10 +540,12 @@ export const IMPORT_RUN_DECLINED_SUMMARY =
  * none approved or applied, owing the person nothing and with no stage gate
  * waiting. A run with an applied proposal is the commit path's
  * (`run-commit.ts`). `closed`, not `cancelled`: the run did its work, the
- * person decided. Through the one close door. Returns whether it closed.
+ * person decided. Through the one close door, recording `cause` (the rule's)
+ * on the close. Returns whether it closed.
  */
 export async function closeDeclinedImportRun(
-  sessionId: string
+  sessionId: string,
+  cause?: TransitionCause | null
 ): Promise<boolean> {
   const [row] = await db
     .select({
@@ -579,6 +588,7 @@ export async function closeDeclinedImportRun(
     terminalStatus: "closed",
     summary: IMPORT_RUN_DECLINED_SUMMARY,
     actor: { kind: "system", userId: row.userId },
+    ...(cause ? { cause } : {}),
   });
   return closed?.session.status === "closed";
 }

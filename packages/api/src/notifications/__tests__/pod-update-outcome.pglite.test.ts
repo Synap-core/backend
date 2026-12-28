@@ -44,7 +44,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    emitSideEffects: async () => undefined,
     // The notification's fact is owed in its transaction (E-β2): stubbed here.
     oweEvent: async () => ({
       id: crypto.randomUUID(),

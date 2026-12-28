@@ -213,6 +213,8 @@ export interface HybridRecallParams {
 export interface HybridRecallResult {
   ids: string[];
   usedVector: boolean;
+  /** The vector half was expected and did not answer; not "nothing to embed". */
+  vectorDown: boolean;
 }
 
 export async function hybridRecall(
@@ -229,7 +231,7 @@ export async function hybridRecall(
   const widen = projectIds ? limit * 6 : limit * 2;
   // Empty project set = nothing belongs to the project → no rows, short-circuit.
   if (projectIds && projectIds.size === 0)
-    return { ids: [], usedVector: false };
+    return { ids: [], usedVector: false, vectorDown: false };
 
   // Kind+Facets: an entity wearing a ROLE keeps its KIND `entityType` (a
   // `company` faceted `client` is still entityType=company). So scoping either
@@ -249,12 +251,11 @@ export async function hybridRecall(
   let vectorIds: string[] = [];
   let usedVector = false;
   // A precomputed embedding (the retrieve.ts path) is reused as-is; only the
-  // legacy standalone path embeds here, and takes just the vector (its
-  // degraded flag isn't propagated — `usedVector` already reflects the outcome).
-  const embedding =
+  // legacy standalone path embeds here.
+  const { embedding, degraded } =
     params.embedding !== undefined
-      ? params.embedding
-      : (await embedQuery(query)).embedding;
+      ? { embedding: params.embedding, degraded: false }
+      : await embedQuery(query);
   if (embedding) {
     try {
       const vecLiteral = `[${embedding.join(",")}]`;
@@ -431,5 +432,9 @@ export async function hybridRecall(
     }
   }
 
-  return { ids: rrf([vectorIds, keywordIds], 60, limit), usedVector };
+  return {
+    ids: rrf([vectorIds, keywordIds], 60, limit),
+    usedVector,
+    vectorDown: degraded || (embedding !== null && !usedVector),
+  };
 }

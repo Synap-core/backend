@@ -102,6 +102,9 @@ export function chatStreamPermittedSomewhere(
   const holder = holderOfGrant(grant);
   return grant.scopes.some((scope: GrantScope) => {
     const place = parsePlace(scope, holder);
+    // The pod place holds only writes on its list (decision 097415a5), never
+    // `chat.stream`: it reaches no conversation.
+    if (place.kind === "podPlace") return false;
     return place.kind === "spaces"
       ? place.ids.some((workspaceId) =>
           permits(scope, { subject: "chat", action: "stream", workspaceId })
@@ -288,6 +291,7 @@ export function registerChatRoutes(app: HubHono): void {
   });
 
   app.post("/chat/turns", async (c) => {
+    const receivedAt = Date.now();
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
       return c.json(
         { error: "Insufficient scope: hub-protocol.write required" },
@@ -423,12 +427,15 @@ export function registerChatRoutes(app: HubHono): void {
 
     // The person's context, as `/api/chat/turns` builds it, plus `appTurn`
     // (and an outside AI's bounds): set HERE, never read from the request.
-    const context = await appTurnContext(c, {
-      userId,
-      workspaceId: target.workspaceId,
-      agentUserId,
-      grant,
-    });
+    const context: TrpcContext = {
+      ...(await appTurnContext(c, {
+        userId,
+        workspaceId: target.workspaceId,
+        agentUserId,
+        grant,
+      })),
+      ...(target.create ? { newThread: true } : {}),
+    };
     const { newChannelId: _created, ...turn } = body;
     return streamChatTurn(c, {
       context,
@@ -438,6 +445,7 @@ export function registerChatRoutes(app: HubHono): void {
         workspaceId: target.workspaceId,
       },
       userId,
+      receivedAt,
     });
   });
 

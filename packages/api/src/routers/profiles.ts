@@ -411,7 +411,9 @@ export const profilesRouter = router({
           .string()
           .min(1)
           .max(100)
-          .regex(/^[a-z0-9-]+$/),
+          // `_` only names a kind that already exists (older kinds are stored
+          // with it); a new one is refused below.
+          .regex(/^[a-z0-9_-]+$/),
         displayName: z.string().min(1).max(200),
         parentProfileId: z.string().uuid().optional(),
         uiHints: ProfileUiHintsInput.optional(),
@@ -624,6 +626,13 @@ export const profilesRouter = router({
           };
         }
         return { profile: existing, existing: true };
+      }
+
+      if (input.slug.includes("_")) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `No kind or role is named "${input.slug}" here, and a new slug takes lowercase letters, digits and hyphens only: use "${input.slug.replace(/_+/g, "-")}".`,
+        });
       }
 
       /**
@@ -2480,6 +2489,11 @@ export const profilesRouter = router({
           message: `Profile '${input.profileSlug}' not found`,
         });
       }
+      // The look is the kind's: one every space reads is a pod admin's.
+      await assertProfileSchemaWrite(db, ctx.userId, profile, {
+        level: "admin",
+        actingWorkspaceId: ctx.workspaceId,
+      });
 
       const promote = async (viewId: string) => {
         const ref = { kind: "view" as const, viewId };
@@ -2522,10 +2536,8 @@ export const profilesRouter = router({
         // may be a shared/pod-scoped profile dashboard (workspaceId NULL) first
         // authored by a different member; ViewRepository.update filters
         // `WHERE id = ? AND userId = ?`, so gating on ctx.userId would match no
-        // row and silently drop a co-member's edit. Authorization is already
-        // established: this is a workspaceProcedure (caller is a member of
-        // ctx.workspaceId) and resolveProfile confirmed the profile is visible
-        // in that workspace.
+        // row and silently drop a co-manager's edit. Authorization is
+        // established above, on the kind.
         const updated = await viewRepo.update(
           existingView.id,
           {

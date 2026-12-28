@@ -18,7 +18,8 @@ import { addToast, Button } from "@heroui/react";
 import { RefreshCw, Star } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { intelligenceHref, navLabel } from "../../../../lib/console-nav";
+import { intelligenceHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { formatRelative, readableError } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { trpc } from "../../../../lib/trpc";
@@ -36,7 +37,9 @@ import { useCheckNow } from "./service-tab";
 const KIND = "intelligence_service";
 const NOUN = resolveObjectNoun(KIND);
 const FRAME = consoleFrame({
-  label: navLabel("intelligence"),
+  get label() {
+    return navWord("intelligence");
+  },
   href: intelligenceHref("service"),
 });
 
@@ -183,7 +186,7 @@ export function ServicePage({ id }: { id: string }) {
               description:
                 "No AI turn is sent to it until you turn it on again.",
               consequence: (
-                <p className="text-[12.5px] text-foreground/75">
+                <p className="type-meta text-foreground/75">
                   {answers
                     ? `${s.name} answers now: once it is off, the pod moves to the next working service, or to the address it was installed with.`
                     : `${s.name} stops receiving AI turns from any space pinned to it.`}
@@ -202,7 +205,7 @@ export function ServicePage({ id }: { id: string }) {
         description:
           "Removes it from this pod. Registering it again needs its key.",
         consequence: (
-          <p className="text-[12.5px] text-foreground/75">
+          <p className="type-meta text-foreground/75">
             {s.name} is removed from this pod with its stored key.
             {answers
               ? " It answers now: the pod moves to the next working service, or to the address it was installed with."

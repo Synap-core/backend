@@ -56,6 +56,8 @@ export const GOVERNANCE_POLICY_SENTENCES = {
     "An agent wants to add this already in a final status, such as done or accepted, so it waits for you unless you have said otherwise.",
   LIFECYCLE_REOPEN:
     "Starting this work would reopen something already done or lost, so you confirm it first.",
+  REOPENS_FINISHED:
+    "An agent wants to reopen this, which is already done or lost, so it waits for you unless you have said otherwise.",
   AGENT_STRUCTURE_WRITE:
     "An agent wants to create or switch on a workspace, cell, playbook or automation, which changes what your pod does, so you approve it, and no rule can skip that.",
   AGENT_SET_OFF_AUTOMATION:
@@ -64,6 +66,8 @@ export const GOVERNANCE_POLICY_SENTENCES = {
     "An agent wants to withdraw a step that is waiting on you, so you decide.",
   RELEASES_BLOCKER_NOT_ITS_OWN:
     "An agent wants to stop a session waiting on something it did not set up itself (a wait you set, one set to end on its own, or one on work it is not on), so you decide.",
+  WHOLE_REWRITE:
+    "An agent wants to rewrite most of this document, so you read it first, and no rule can skip that.",
   APPROVED_SKILL_EDIT:
     "An agent wants to change a skill or rule you approved, so the approved version stays in use until you approve the change, and no rule can skip that.",
 } as const;
@@ -120,6 +124,7 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
   // born status is final, not only a decision, hence not "Already decided".
   BORN_FINAL: "Starts as final",
   LIFECYCLE_REOPEN: "Reopens it",
+  REOPENS_FINISHED: "Reopens it",
   AGENT_STRUCTURE_WRITE: "Changes what your pod does",
   // Your automation's write, run because an AI's change fired its trigger (the
   // confused-deputy guard). It changes nothing about the record's kind, which
@@ -131,6 +136,7 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
   // An agent letting go of a wait it did not set (a person's, a PR-armed one,
   // or on a session it is not on). Nothing about the record's kind changes.
   RELEASES_BLOCKER_NOT_ITS_OWN: "Releases someone else's wait",
+  WHOLE_REWRITE: "Rewrites most of it",
   APPROVED_SKILL_EDIT: "Changes an approved skill",
 };
 

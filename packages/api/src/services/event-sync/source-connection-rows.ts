@@ -30,8 +30,8 @@ export interface ConnectionRowFailure {
 
 /**
  * Most pressing first: a step that unblocks the rest before one that cannot
- * (reconnecting fixes every kind; a provider setup or a permission unblocks
- * the kinds that need it; ours needs nobody but is a failure), and a failure
+ * (reconnecting fixes every kind; a provider setup, a permission or a chosen
+ * space unblocks the kinds that need it; ours needs nobody but is a failure), and a failure
  * before a wait that clears by itself (`remedyWaits`: a rate limit, then a
  * temporary problem). The grid says "Failed" or "Waiting" from the remedy
  * shown here, so a failure is never hidden behind a wait (Sources dogfood
@@ -41,6 +41,7 @@ const PRESSING: readonly SourceRemedy[] = [
   "reconnect",
   "provider_setup",
   "permission",
+  "choose_space",
   "our_bug",
   "rate_limit",
   "temporary",

@@ -48,7 +48,15 @@
  * (team/platform/playbooks-capability-substrate.mdx).
  */
 
-import type { OweExecutor } from "@synap/events";
+import { TRPCError } from "@trpc/server";
+import { START_STANDING_META_KEY } from "../focus-sessions/session-metadata.js";
+import { dispatchOwed, type OweExecutor, type OwedEvent } from "@synap/events";
+import {
+  askerOnSlot,
+  newlyAskedSlots,
+  oweSlotsAsked,
+  stampPlaybookAsks,
+} from "../focus-sessions/slot-asked-event.js";
 import {
   getDb,
   isUsableInSpace,
@@ -94,6 +102,7 @@ import {
 import {
   paramOwedSlots,
   PARAM_SLOT_CIRCUMSTANCE,
+  unfilledPlaceholders,
 } from "../focus-sessions/param-slots.js";
 import { fileAskList } from "../focus-sessions/file-ask-list.js";
 import { createLogger } from "@synap-core/core";
@@ -110,6 +119,7 @@ import {
   withBirthStageSlots,
   writeSessionBirthSubjectMove,
 } from "../focus-sessions/session-birth.js";
+import { readFittingStart } from "../focus-sessions/fitting-start.js";
 import { parseCommandTemplate } from "../../utils/command-template.js";
 import { authoringMisses } from "../../utils/template-diagnostics.js";
 import {
@@ -338,7 +348,7 @@ export async function runWorksOnLabel(
  * visible. The floor matters: a param id was not checked by the run door (only
  * the subject is), so naming it unread would leak a title past it.
  */
-async function visibleObjectName(
+export async function visibleObjectName(
   db: Awaited<ReturnType<typeof getDb>>,
   userId: string,
   id: string
@@ -387,6 +397,12 @@ export interface InstantiateInput {
   playbookId: string;
   /** Owed in the row insert's transaction (a run's hand-off to the person). */
   owe?: (tx: OweExecutor, session: FocusSession) => Promise<unknown>;
+  /**
+   * Takes the born asks' `slot_asked` facts instead of delivering them here:
+   * a caller that mints the room after this returns delivers them then, so
+   * the room projector finds a room.
+   */
+  holdAsked?: (owed: OwedEvent[]) => void;
   /**
    * Born from this KEPT version of the playbook, not its live definition (a
    * step that `uses` it is pinned, spec 7111934d §3.2): its stages, slots,
@@ -553,7 +569,8 @@ export interface InstantiateInput {
  * version behind.
  *
  * Throws (never returns null) — a scheduled node naming a playbook that is gone
- * or invisible is a config error the run must fail on, not silently skip.
+ * or invisible is a config error the run must fail on, not silently skip. The
+ * error carries a refusal code (`refusalCodeInCause`): trying again cannot help.
  *
  * A RETIRED playbook (archived or paused) is refused here too, at the one run
  * door every scheduled, automated and manual run shares: an archive that missed
@@ -587,15 +604,17 @@ export async function resolveRunnablePlaybook(input: {
     })) as Playbook | undefined;
   }
   if (!playbook) {
-    throw new Error(
-      `Playbook not found (${
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Playbook not found (${
         input.playbookId ?? input.playbookName ?? "no id/name given"
-      })`
-    );
+      })`,
+    });
   }
 
   const refusal = await playbookRunRefusal(playbook, input.workspaceId, db);
-  if (refusal) throw new Error(refusal);
+  if (refusal)
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: refusal });
 
   return playbook;
 }
@@ -734,20 +753,25 @@ export async function instantiateSessionRow(
   // callers and only one of them resolves the subject. The same title is what
   // an entity param holding the subject renders as in the prompt.
   const subjectTitle: string | null = subjectFill.subjectTitle;
+  const promptValues = withDeclaredParamsDefaulted(
+    declaredParams,
+    renderSubjectParamValues(
+      declaredParams,
+      paramResolution.values,
+      input.subjectId ? { id: input.subjectId, title: subjectTitle } : null
+    )
+  );
+  // An override handed over already "resolved" by the caller's own grammar
+  // ({{mustache}}) still reads `{audience}` when the author wrote the other
+  // one: nothing rendered it, so the agent got the braces (two prospect-list
+  // runs, sessions a43c5ed9 and d3cae694). A run never starts on a placeholder
+  // of its own params: that text is rendered here, with the same values.
   const prompt =
-    input.goalOverride ??
-    resolveGoal(
-      playbook.goalTemplate,
-      withDeclaredParamsDefaulted(
-        declaredParams,
-        renderSubjectParamValues(
-          declaredParams,
-          paramResolution.values,
-          input.subjectId ? { id: input.subjectId, title: subjectTitle } : null
-        )
-      ),
-      playbook.id
-    );
+    input.goalOverride != null
+      ? unfilledPlaceholders([input.goalOverride], declaredParams).length > 0
+        ? resolveGoal(input.goalOverride, promptValues, playbook.id)
+        : input.goalOverride
+      : resolveGoal(playbook.goalTemplate, promptValues, playbook.id);
   const goal =
     input.ownGoal?.trim() || buildRunSessionTitle(playbook.name, subjectTitle);
   // The display NAME. `goal` above stays exactly as it was — it is the
@@ -791,6 +815,30 @@ export async function instantiateSessionRow(
           subjectFill.inferred
         )
       : [];
+  // Every one of them is the method's ask (a param slot names its own cause).
+  // A record already further on: born at the step that fits it, owing nothing
+  // of the steps behind (`fitting-start.ts`). An appointment starts later.
+  const fitting =
+    (input.status ?? "active") === "active"
+      ? await readFittingStart({
+          playbook,
+          subjectEntityId: input.subjectId,
+          workspaceId: input.workspaceId,
+        })
+      : null;
+  const filed = fileAskList(
+    [],
+    [
+      ...withBirthStageSlots(
+        playbook,
+        fitting?.outputs(declaredOutputs) ?? declaredOutputs,
+        fitting?.stageKey
+      ),
+      ...paramSlots,
+    ],
+    { door: "playbook_run" }
+  );
+  const bornSlots = stampPlaybookAsks(filed, filed);
   // The run is born INTO its first stage, so it owes that stage's declared
   // outputs from birth (`withBirthStageSlots`); the row writer seeds the
   // stage, copies the stages and keys every slot.
@@ -813,20 +861,18 @@ export async function instantiateSessionRow(
         trackId: input.trackId ?? null,
         trackStage: input.trackStage ?? null,
         subjectEntityId: input.subjectId ?? null,
-        expectedOutputs: fileAskList(
-          [],
-          [...withBirthStageSlots(playbook, declaredOutputs), ...paramSlots],
-          { door: "playbook_run" }
-        ),
+        expectedOutputs: bornSlots,
         // Written in this body, so the approved-proposal path grades against
         // the same list as a direct instantiate (checked above).
-        criteria: sessionCriteria,
+        criteria: fitting?.criteria(sessionCriteria) ?? sessionCriteria,
+        startStageKey: fitting?.stageKey,
         channelId: input.channelId ?? null,
         agentIds: input.agentIds ?? [],
         status: input.status ?? "active",
         ...(input.oneLivePerSubject ? { oneLivePerSubject: true } : {}),
         metadata: {
           ...(input.metadata ?? {}),
+          ...(fitting ? { [START_STANDING_META_KEY]: fitting.say } : {}),
           [RUN_PROMPT_METADATA_KEY]: prompt,
           // The answers the run was actually given — see RUN_PARAMS_METADATA_KEY.
           // Written unconditionally (an empty object for a param-less playbook) so
@@ -843,52 +889,33 @@ export async function instantiateSessionRow(
       input.id ? { onConflict: "nothing" } : {}
     );
   const { owe } = input;
-  const session = !owe
-    ? await insert(db)
-    : await db.transaction(async (tx) => {
-        const row = await insert(tx as unknown as typeof db);
-        if (row) await owe(tx, row as FocusSession);
-        return row;
-      });
+  // Born with an ask, or with a caller's fact: the row and its records commit
+  // together.
+  let asked: OwedEvent[] = [];
+  const session =
+    !owe && newlyAskedSlots([], bornSlots).length === 0
+      ? await insert(db)
+      : await db.transaction(async (tx) => {
+          const row = await insert(tx as unknown as typeof db);
+          if (!row) return row;
+          if (owe) await owe(tx, row as FocusSession);
+          asked = await oweSlotsAsked(tx, {
+            userId: input.userId,
+            sessionId: row.id,
+            before: [],
+            after: (row.expectedOutputs ?? []) as ExpectedOutput[],
+            askerOf: askerOnSlot,
+          });
+          return row;
+        });
   if (!session) return null;
+  if (input.holdAsked) input.holdAsked(asked);
+  else await dispatchOwed(asked);
 
-  // BIRTH STAGE = SUBJECT STATUS, the direct start's rule (backend#862): the
-  // run was born into its first stage, so that stage's `subjectStatus` moves
-  // the subject now, governed as whoever started it. Only a LIVE session: an
-  // appointment (`scheduled`) is work nobody has started yet.
-  if (session.status === "active") {
-    await writeSessionBirthSubjectMove({
-      session,
-      userId: input.userId,
-      agentUserId: input.agentUserId ?? null,
-    });
-  }
-
-  // Provenance edges.
-  const edges: LinkInput[] = [
-    {
-      workspaceId: input.workspaceId,
-      fromType: "session",
-      fromId: session.id,
-      toType: "playbook",
-      toId: playbook.id,
-      linkType: "instantiated_from",
-    },
-  ];
-
-  // Project scope: session → targets → project (additive; only when provided).
-  if (input.projectId) {
-    edges.push({
-      workspaceId: input.workspaceId,
-      fromType: "session",
-      fromId: session.id,
-      toType: "project",
-      toId: input.projectId,
-      linkType: "targets",
-    });
-  }
-
-  await createLinks(edges);
+  await finishSessionBirth(session as FocusSession, {
+    userId: input.userId,
+    agentUserId: input.agentUserId ?? null,
+  });
 
   // The ONE funnel behind every run door. The runner skips a playbook run
   // (`skipped: playbook_run`, founder 9 Nov 2026: runs recall on demand), so
@@ -897,6 +924,55 @@ export async function instantiateSessionRow(
   void enqueueSessionRecall(session.id, "start");
 
   return session as FocusSession;
+}
+
+/**
+ * What a session's birth owes once its row is committed: its subject's move
+ * and its edges. Safe to run again: a start that died before them is finished
+ * by the next one (`run-playbook.ts`).
+ */
+export async function finishSessionBirth(
+  session: FocusSession,
+  by: { userId: string; agentUserId: string | null }
+): Promise<void> {
+  // BIRTH STAGE = SUBJECT STATUS, the direct start's rule (backend#862): the
+  // run was born into its first stage, so that stage's `subjectStatus` moves
+  // the subject now, governed as whoever started it. Only a LIVE session: an
+  // appointment (`scheduled`) is work nobody has started yet.
+  // Born further on, its record's status already stands (and is said).
+  if (
+    session.status === "active" &&
+    !(session.metadata as Record<string, unknown> | null)?.[
+      START_STANDING_META_KEY
+    ]
+  ) {
+    await writeSessionBirthSubjectMove({ session, ...by });
+  }
+
+  // Provenance edges.
+  const edges: LinkInput[] = [];
+  if (session.playbookId) {
+    edges.push({
+      workspaceId: session.workspaceId,
+      fromType: "session",
+      fromId: session.id,
+      toType: "playbook",
+      toId: session.playbookId,
+      linkType: "instantiated_from",
+    });
+  }
+  // Project scope: session → targets → project (additive; only when provided).
+  if (session.projectId) {
+    edges.push({
+      workspaceId: session.workspaceId,
+      fromType: "session",
+      fromId: session.id,
+      toType: "project",
+      toId: session.projectId,
+      linkType: "targets",
+    });
+  }
+  await createLinks(edges);
 }
 
 export interface PromoteInput {

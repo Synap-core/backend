@@ -49,6 +49,7 @@ import {
   resolveSessionTitle,
 } from "@synap-core/types/focus-sessions";
 import {
+  askPromptOf,
   ASK_COPY,
   askCardSlotOf,
   askCardView,
@@ -201,9 +202,7 @@ export function newlyOwedSlots(
 export function summarizeOwedSlots(slots: readonly ExpectedOutput[]): string {
   const [first, ...rest] = slots;
   if (!first) return "";
-  const question =
-    first.why?.trim() ||
-    (first.ask?.mode === "confirm" ? first.ask.prompt?.trim() : undefined);
+  const question = first.why?.trim() || askPromptOf(first.ask);
   const head = question ? `${first.label} — ${question}` : first.label;
   return `${clip(head)}${rest.length > 0 ? ` (+${rest.length} more)` : ""}`;
 }

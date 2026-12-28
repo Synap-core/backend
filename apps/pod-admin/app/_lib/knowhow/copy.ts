@@ -14,9 +14,6 @@ import {
 
 export const en = {
   title: "Know-how",
-  description:
-    "Skills when the work calls for them, rules every time, personalities any agent can take on.",
-  processes: "Processes live in Engine",
   new: "New",
   "new.aria": "Add to Know-how",
   "new.skill": "Skill",
@@ -29,6 +26,10 @@ export const en = {
   "section.rules": "Rules",
   "section.personalities": "Personalities",
   showAll: "Show all {n}",
+  "look.title": "Needs a look",
+  "home.failed": "Couldn’t load Know-how.",
+  "home.whoTakes": "Who takes which",
+  "home.exceptions.empty": "No exceptions yet",
   "skills.description": "Know-how an agent loads when the work calls for it.",
   "skills.search": "Search skills",
   "skills.empty": "No skills yet",
@@ -39,21 +40,13 @@ export const en = {
   "skills.none": "No skill matches “{query}”.",
   "skills.noneHere": "No skill applies here.",
   "skills.failed": "Couldn’t load the skills.",
-  "skills.partial":
-    "Only the first {count} skills were read, so some may be missing.",
-  "skills.list": "Every skill",
-  "skills.offOne": "is off.",
-  "skills.offMany": "{n} skills are off.",
-  "skills.offWhy":
-    "No agent gets a skill that is off until its space’s owner or a pod admin turns it on.",
+  "skills.noWhen": "No “when” yet",
   readAndTurnOn: "Read and turn on",
   "rules.failed": "Couldn’t load the rules.",
   "rules.empty": "No rules yet",
   "rules.empty.hint":
     "A rule is an always or a never every agent is held to wherever it applies.",
   "rules.write": "Write a rule",
-  "personalities.description":
-    "Ways of working any agent can take on. Never a change of access.",
   "personalities.empty":
     "No personalities yet. A personality is a way of working any agent can take on.",
   "personalities.failed": "Couldn’t load the personalities.",
@@ -64,6 +57,7 @@ export const en = {
   "where.space": "A space",
   "reach.always": "Every turn",
   "reach.fits": "When it fits",
+  "reach.enforced": "Enforced",
   "reach.always.line": "In front of the agent every time. It takes room.",
   "reach.fits.line": "Loaded when the work calls for it.",
   "reach.tooLong.line": "Too long to send every time.",
@@ -75,6 +69,10 @@ export const en = {
   "mark.notPushed": "Not sent to this agent",
   "mark.tooLong": "Too long to send",
   "mark.noRoom": "No room left",
+  "mark.endsIn": "Ends in {n, plural, one {# day} other {# days}}",
+  "room.label": "Sent every turn",
+  "room.full": "{n}% full",
+  "room.almostFull": "Almost full",
   "fact.strength": "Strength",
   "strength.guidance": "Guidance",
   "strength.must": "Must",
@@ -90,10 +88,18 @@ export const en = {
   "reaches.notNow": "Not reaching now",
   "reaches.failed": "Couldn’t read which agents it reaches.",
   "reaches.capped": "More agents than shown here.",
+  "reaches.cappedOf":
+    "Who each skill and rule reaches is counted for {read} of your {total} agents.",
   "reaches.unread":
     "{n, plural, one {# agent couldn’t be read} other {# agents couldn’t be read}}",
   "reaches.always": "Every turn",
   "reaches.fits": "When it fits",
+  "reaches.sentAtStart": "Sent when it starts work",
+  "reaches.sentEveryPrompt": "Sent with every prompt",
+  "reaches.sentEachRun": "Sent at each run",
+  "reaches.namedAtStart": "Named at start, loaded on request",
+  "reaches.lastSent": "Last sent {when}",
+  "reaches.editNotSent": "Not sent since your edit",
   "mark.until": "Until {date}",
   "mark.skillOff": "Its skill is off",
   "renew.action": "Renew",
@@ -114,8 +120,17 @@ export const en = {
   "agents.some": "Only some",
   "agents.pick": "Agents",
   "agents.listFailed": "Couldn’t load the agents.",
+  "opened.line": "{who} opened {name} to every space {when}.",
+  "opened.before":
+    "Before, {own, select, yes {only its owner had it} none {fewer could use it} other {it was in {spaces}}}. Undo puts it back, and other spaces can no longer use it.",
+  "opened.private":
+    "{n, plural, one {a private space} other {# private spaces}}",
+  "opened.someone": "Someone",
+  "opened.undo": "Undo",
+  "opened.undone": "{name} is back where it was.",
+  "opened.undoFailed": "Couldn’t undo it. Nothing changed.",
+  "opened.failed": "Couldn’t read who opened it to every space.",
   "skill.rules": "Rules that use it",
-  "skill.personalities": "Personalities that load it",
   "skill.rulesFailed": "Couldn’t read which rules use it.",
   "skill.personalitiesFailed": "Couldn’t read which personalities load it.",
   // A rule's page
@@ -180,6 +195,10 @@ export const en = {
   "personality.usedBy": "Agents that hold it",
   "personality.steps": "Playbook steps",
   "personality.default": "Default",
+  "personality.defaultFor": "Default for {names}",
+  "personality.grid": "Personalities by agent",
+  "personality.grid.cell": "{personality}, {agent}: {state}",
+  "personality.grid.open": "What {name} brings",
   "personality.unnamedAgent": "An agent with no name",
   "personality.usageFailed": "Couldn’t read who uses it.",
   // The New forms
@@ -224,13 +243,15 @@ export const en = {
     "It is gone for every agent, and the rules that link it lose it.",
   "edit.deleteRule": "No agent is held to it any more.",
   "edit.deleteProposed": "Filed for approval: it is deleted once approved.",
+  "object.inPersonalities": "In personalities",
+  "object.addToPersonality": "Add to a personality",
+  "personality.noSkills": "No skill yet.",
+  "personality.noRules": "No rule yet.",
+  "personality.addTo": "Add to “{list}”",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   title: "Savoir-faire",
-  description:
-    "Les compétences quand le travail en a besoin, les règles à chaque fois, les personnalités que tout agent peut adopter.",
-  processes: "Les processus sont dans Moteur",
   new: "Nouveau",
   "new.aria": "Ajouter au savoir-faire",
   "new.skill": "Compétence",
@@ -244,6 +265,10 @@ export const fr: Catalog<typeof en> = {
   "section.rules": "Règles",
   "section.personalities": "Personnalités",
   showAll: "Tout afficher ({n})",
+  "look.title": "À regarder",
+  "home.failed": "Impossible de charger le savoir-faire.",
+  "home.whoTakes": "Qui prend laquelle",
+  "home.exceptions.empty": "Aucune exception pour l’instant",
   "skills.description":
     "Le savoir-faire qu’un agent charge quand le travail le demande.",
   "skills.search": "Rechercher des compétences",
@@ -255,21 +280,13 @@ export const fr: Catalog<typeof en> = {
   "skills.none": "Aucune compétence ne correspond à « {query} ».",
   "skills.noneHere": "Aucune compétence ne s’applique ici.",
   "skills.failed": "Impossible de charger les compétences.",
-  "skills.partial":
-    "Seules les {count} premières compétences ont été lues : certaines peuvent manquer.",
-  "skills.list": "Toutes les compétences",
-  "skills.offOne": "est désactivée.",
-  "skills.offMany": "{n} compétences sont désactivées.",
-  "skills.offWhy":
-    "Aucun agent ne reçoit une compétence désactivée tant que le propriétaire de son espace ou un admin du pod ne l’active pas.",
+  "skills.noWhen": "Pas encore de « quand »",
   readAndTurnOn: "Lire et activer",
   "rules.failed": "Impossible de charger les règles.",
   "rules.empty": "Aucune règle pour l’instant",
   "rules.empty.hint":
     "Une règle est un toujours ou un jamais auquel chaque agent est tenu là où elle s’applique.",
   "rules.write": "Écrire une règle",
-  "personalities.description":
-    "Des façons de travailler que tout agent peut adopter. Jamais un changement d’accès.",
   "personalities.empty":
     "Aucune personnalité pour l’instant. Une personnalité est une façon de travailler que tout agent peut adopter.",
   "personalities.failed": "Impossible de charger les personnalités.",
@@ -280,6 +297,7 @@ export const fr: Catalog<typeof en> = {
   "where.space": "Un espace",
   "reach.always": "À chaque tour",
   "reach.fits": "Quand c’est utile",
+  "reach.enforced": "Imposée",
   "reach.always.line": "Devant l’agent à chaque fois. Cela prend de la place.",
   "reach.fits.line": "Chargée quand le travail le demande.",
   "reach.tooLong.line": "Trop longue pour être envoyée à chaque fois.",
@@ -291,6 +309,10 @@ export const fr: Catalog<typeof en> = {
   "mark.notPushed": "Pas envoyée à cet agent",
   "mark.tooLong": "Trop longue pour être envoyée",
   "mark.noRoom": "Plus de place",
+  "mark.endsIn": "Se termine dans {n, plural, one {# jour} other {# jours}}",
+  "room.label": "Envoyé à chaque tour",
+  "room.full": "Rempli à {n} %",
+  "room.almostFull": "Presque plein",
   "fact.strength": "Force",
   "strength.guidance": "Conseil",
   "strength.must": "Impérative",
@@ -306,10 +328,18 @@ export const fr: Catalog<typeof en> = {
   "reaches.notNow": "Ne l’atteint pas maintenant",
   "reaches.failed": "Impossible de lire quels agents elle atteint.",
   "reaches.capped": "Plus d’agents que ceux affichés ici.",
+  "reaches.cappedOf":
+    "Ce qu’atteint chaque compétence et chaque règle est compté sur {read} de vos {total} agents.",
   "reaches.unread":
     "{n, plural, one {# agent n’a pas pu être lu} other {# agents n’ont pas pu être lus}}",
   "reaches.always": "À chaque tour",
   "reaches.fits": "Quand c’est utile",
+  "reaches.sentAtStart": "Envoyée quand il commence à travailler",
+  "reaches.sentEveryPrompt": "Envoyée avec chaque message",
+  "reaches.sentEachRun": "Envoyée à chaque exécution",
+  "reaches.namedAtStart": "Nommée au démarrage, chargée à la demande",
+  "reaches.lastSent": "Dernier envoi : {when}",
+  "reaches.editNotSent": "Pas envoyée depuis votre modification",
   "mark.until": "Jusqu’au {date}",
   "mark.skillOff": "Sa compétence est désactivée",
   "renew.action": "Renouveler",
@@ -329,8 +359,17 @@ export const fr: Catalog<typeof en> = {
   "agents.some": "Certains seulement",
   "agents.pick": "Agents",
   "agents.listFailed": "Impossible de charger les agents.",
+  "opened.line": "{who} a ouvert {name} à tous les espaces {when}.",
+  "opened.before":
+    "Avant, {own, select, yes {seul son propriétaire l’avait} none {moins de monde pouvait l’utiliser} other {il était dans {spaces}}}. Annuler le remet en place, et les autres espaces ne peuvent plus l’utiliser.",
+  "opened.private":
+    "{n, plural, one {un espace privé} other {# espaces privés}}",
+  "opened.someone": "Quelqu’un",
+  "opened.undo": "Annuler",
+  "opened.undone": "{name} est revenu où il était.",
+  "opened.undoFailed": "Impossible d’annuler. Rien n’a changé.",
+  "opened.failed": "Impossible de lire qui l’a ouvert à tous les espaces.",
   "skill.rules": "Règles qui l’utilisent",
-  "skill.personalities": "Personnalités qui la chargent",
   "skill.rulesFailed": "Impossible de lire quelles règles l’utilisent.",
   "skill.personalitiesFailed":
     "Impossible de lire quelles personnalités la chargent.",
@@ -398,6 +437,10 @@ export const fr: Catalog<typeof en> = {
   "personality.usedBy": "Agents qui l’ont",
   "personality.steps": "Étapes de playbook",
   "personality.default": "Par défaut",
+  "personality.defaultFor": "Par défaut pour {names}",
+  "personality.grid": "Personnalités par agent",
+  "personality.grid.cell": "{personality}, {agent} : {state}",
+  "personality.grid.open": "Ce que {name} apporte",
   "personality.unnamedAgent": "Un agent sans nom",
   "personality.usageFailed": "Impossible de lire qui l’utilise.",
   "create.skill.title": "Nouvelle compétence",
@@ -445,6 +488,11 @@ export const fr: Catalog<typeof en> = {
   "edit.deleteRule": "Plus aucun agent n’y est tenu.",
   "edit.deleteProposed":
     "Envoyée pour validation : elle est supprimée une fois validée.",
+  "object.inPersonalities": "Dans les personnalités",
+  "object.addToPersonality": "Ajouter à une personnalité",
+  "personality.noSkills": "Aucune compétence pour l’instant.",
+  "personality.noRules": "Aucune règle pour l’instant.",
+  "personality.addTo": "Ajouter à « {list} »",
 };
 
 export const KNOWHOW_CATALOGS = { en, fr };

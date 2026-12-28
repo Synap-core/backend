@@ -415,3 +415,59 @@ describe("compositeItems — a record field that was empty (proposal d9eade6c)",
     expect(byKey.get("folder")!.before).toBeUndefined();
   });
 });
+
+describe("compositeItems — a vault import's reused project", () => {
+  it("is said as the project the pod holds, never as one to create", () => {
+    const [reused, made] = compositeItems(
+      {
+        ...graphWith({}),
+        updates: [],
+        projects: [
+          {
+            ref: "vproject0",
+            name: "Hashguard",
+            existingProjectId: "40c8eae1-9612-4ea1-906a-e9dcdd32f099",
+          },
+          { ref: "vproject1", name: "WineSafe" },
+        ],
+      },
+      {},
+      () => undefined
+    );
+    expect(reused).toMatchObject({ record: { op: "update" } });
+    expect(made).toMatchObject({ record: { op: "create" } });
+  });
+});
+
+describe("compositeItems — a plan's document", () => {
+  it("says where it goes and who can read it, before its text", () => {
+    const storedIn = "Clients: everyone in that space can read it";
+    const [item] = compositeItems(
+      {
+        entities: [],
+        relations: [],
+        entityCount: 0,
+        relationCount: 0,
+        facetCount: 0,
+        documents: [{ ref: "memo", title: "Memo", storedIn }],
+      },
+      {
+        operations: [
+          {
+            op: "create_document",
+            ref: "memo",
+            title: "Memo",
+            content: "Text",
+          },
+        ],
+      },
+      () => undefined
+    );
+    if (item?.shape !== "record") throw new Error("no record drawn");
+    expect(item.record.fields.map((f) => f.key)).toEqual([
+      "storedIn",
+      "content",
+    ]);
+    expect(item.record.fields[0]!.after).toMatchObject({ text: storedIn });
+  });
+});

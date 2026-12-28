@@ -139,8 +139,8 @@ export interface NotificationDef {
    * This is not `groupBy`. `groupBy` is DISPLAY collapsing — N rows exist and
    * the bell stacks them, which is fine for a bell and wrong for a phone: N
    * rows means N pushes. A type that can be emitted repeatedly for the same
-   * subject (a second criterion escalating in the same session, a redelivered
-   * close event) needs the row itself not to be written a second time.
+   * subject (a session that stops, then closes, on the same unmet criterion; a
+   * redelivered close event) needs the row itself not to be written a second time.
    *
    * Opt-IN on purpose. Applying a window to every type would silently swallow
    * `proposal.created`, which groups by AGENT and legitimately fires once per
@@ -194,6 +194,11 @@ export interface NotificationDef {
    */
   needsYou?: NotificationNeedsYouRole;
   /**
+   * Its producer closes it (`actioned`) once the person answered: until then
+   * needs-you keeps it, read or cleared from the bell.
+   */
+  staysUntilAnswered?: true;
+  /**
    * How unread rows of this type FOLD into one needs-you row. Omit ⇒ per
    * target (`(type, source)`, `foldNotifications`). `"groupKey"` ⇒ per the
    * producer's collapse key: the same agent failing on run after run is ONE
@@ -227,9 +232,9 @@ export type NotificationNeedsYouRole =
  * session per six hours.
  *
  * Six hours, not "forever": a redelivered event, a retried evaluation pass, and
- * a second criterion escalating in the same run all land inside one working
+ * a second ask in the same run all land inside one working
  * block and are one piece of news ("this session needs you"). A session that
- * escalates again TOMORROW is genuinely news again, and a permanent key would
+ * asks again TOMORROW is genuinely news again, and a permanent key would
  * silence it forever with nothing to say so. Six hours is the smallest window
  * that covers a working block without making that claim.
  */
@@ -557,7 +562,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * A goal this goal waited on (`blocked_by`) ENDED, and that is news:
      * closed and NOTHING else holds it now (the last-open-blocker rule), or
      * dropped (it did not deliver: the goal waits until its owner re-plans).
-     * Producer: the `session-unblock-notify` reactor
+     * Producer: `builtin:ended-goal-tells-waiting`
      * (`notifications/session-unblock-reactor.ts`, code-core F6 — one rule
      * for "a blocker ended"), off the status door's `track.update` status
      * move; re-derived from the rows. `sourceId` is the WAITING goal — where
@@ -605,6 +610,39 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     bodyTemplate:
       "{{criterionStatement}} — failed in {{runs}} runs, so the goal stopped proposing new ones. Grade it, change it, or switch the loop on again to retry.",
     defaultChannels: ["in_app", "os"],
+    ttl: 0,
+    actions: [
+      {
+        id: "view",
+        label: "Open goal",
+        variant: "primary",
+        handler: { type: "navigate-object", kind: "track" },
+      },
+    ],
+  },
+  {
+    /**
+     * A goal's counted check read as met while it was not: it had counted one
+     * space, not the whole project. The pod counted again and the check no
+     * longer passes. Or it was met, and is not any more (the hourly re-check,
+     * `goal-recheck.ts`): once per change. `lines` hold both numbers. One a
+     * person had accepted on a wrong count stays as they decided, and the
+     * lines say so. The built-in
+     * rule `builtin:recounted-goal-told` sends it, on the fact the recount
+     * owes (`services/tracks/goal-recount.ts`); its words are
+     * `goal-recount-notice.ts`. A goal already ended is NOT reopened:
+     * reopening it is the owner's act. `sourceId` is the goal.
+     */
+    type: "track.recounted",
+    category: "data",
+    label: "Goal check no longer met",
+    icon: "target",
+    priority: "high",
+    titleTemplate: "{{trackName}}: {{headline}}",
+    bodyTemplate: "{{lines}} {{next}}",
+    // The rule's job may retry a move: one notice per fact.
+    dedupeWindowMs: NOTIFICATION_REPEAT_WINDOW_MS,
+    defaultChannels: ["in_app"],
     ttl: 0,
     actions: [
       {
@@ -1447,38 +1485,33 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     ],
   },
   {
-    type: "system.capability_update_available",
+    // What a start did with the built-in tools of a pod that already had some,
+    // once, to its admins (`services/capabilities/built-in-tools-notice.ts`).
+    type: "system.built_in_tools",
     category: "system",
-    needsYou: "item",
-    label: "Capability Updates Available",
+    needsYou: "informational",
+    label: "Built-in tools changed",
     icon: "package",
     priority: "normal",
-    // `count` + `names` come from the boot reconcile report (the caller). One
-    // grouped bell item — never one-per-drifted-capability.
-    titleTemplate: "{{count}} capability updates available",
-    bodyTemplate: "Updated templates are ready to apply: {{names}}",
+    titleTemplate: "Check this pod's built-in tools",
+    bodyTemplate: "{{summary}}",
     defaultChannels: ["in_app"],
     ttl: 0,
-    actions: [
-      {
-        id: "review",
-        label: "Review",
-        variant: "primary",
-        // Apply lives on the capabilities surface (tRPC applyUpdates), not here.
-        handler: { type: "navigate", app: "capabilities" },
-      },
-    ],
   },
   {
-    // Updates of spaces wait for the people who can apply them, the pod's
-    // admins (`services/package-updates/space-update-notices.ts`): ONE open
-    // notice per admin for the whole pod, refreshed while unread, dismissed
-    // once nothing waits. A heads-up, not a headline ask: nothing is blocked.
+    // An update of a space waits, said to whoever can accept it
+    // (`services/package-updates/space-update-notices.ts`): ONE open notice
+    // per admin for the whole pod, and one per space to its owner where no
+    // admin can. Refreshed while unread, dismissed once nothing waits. A
+    // heads-up, not a headline ask: nothing is blocked.
     type: "space.update_waiting",
     category: "system",
     label: "Space updates waiting",
     icon: "package",
     priority: "normal",
+    // It waits for the person's yes or no, so it stays in Needs you until then.
+    needsYou: "item",
+    staysUntilAnswered: true,
     titleTemplate: "{{title}}",
     bodyTemplate: "{{body}}",
     dedupeWindowMs: 60 * 60 * 1000,
@@ -1913,7 +1946,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * (Asana's rule, and the reason the reactor re-derives `openBlockerIds`
      * instead of reacting to the close alone). A blocker is a session that
      * closed or a GOAL that closed (code-core F6). Producer: the
-     * `session-unblock-notify` reactor (`session-unblock-reactor.ts`).
+     * unblock rules (`session-unblock-reactor.ts`).
      */
     type: "session.unblocked",
     category: "system",
@@ -1979,7 +2012,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * A GOAL this session waited on (`blocked_by`) was DROPPED: it did not
      * deliver, so the session waits until its owner re-plans. A goal that
      * closed is `session.unblocked` instead, once nothing else holds the
-     * session (code-core F6). Producer: the `session-unblock-notify` reactor
+     * session (code-core F6). Producer: `builtin:ended-goal-tells-waiting`
      * (`notifications/session-unblock-reactor.ts`). `sourceId` is the
      * waiting session.
      */
@@ -2161,15 +2194,11 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   },
   {
     /**
-     * An agent spent its allowed automatic attempts on a REQUIRED criterion and
-     * still could not pass it, and the session was evaluated
-     * (`evaluate_session`, founder decision E3), so the grade is now the
-     * founder's to make.
-     *
-     * Producer: `escalateFailingCriteria` (`evaluations/record.ts`), in the
-     * same branch that files the owed slots — so the slot in the needs-you
-     * tray and the notification can never disagree about whether an
-     * escalation happened.
+     * NO PRODUCER since 25 Dec 2026 (decision 472bad3b: a failed check stays
+     * with the agent; `PRODUCERLESS_NOTIFICATION_TYPES`). Kept so the rows
+     * already written still render. It said: an agent spent its allowed
+     * automatic attempts on a REQUIRED criterion and still could not pass it,
+     * so the grade was the founder's to make.
      *
      * Category `ai`, not `governance`: nothing is being APPROVED here. The
      * governance category is the proposal lane (approve/reject an AI's write);
@@ -2265,8 +2294,9 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     /**
      * A session closed with required criteria still unmet. Producer: the
      * built-in rule `builtin:ended-with-criteria-unmet-told` (its `notify`
-     * effect), on the session's move into closed or failed; its words are
-     * `session-criteria-unmet-notice.ts`.
+     * effect), on the session's move into closed or failed, and into stale
+     * when a check the AI failed twice is what is left (decision 472bad3b);
+     * its words are `session-criteria-unmet-notice.ts`.
      *
      * PRIOR ART SAYS THIS SHOULD NOT PUSH, and the founder overrode it
      * knowingly. A finished-but-flagged result is not, by the usual rule, an
@@ -2286,9 +2316,12 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     label: "Closed with criteria unmet",
     icon: "flag",
     priority: "normal",
-    titleTemplate: "Closed and flagged: {{sessionTitle}}",
+    // ICU: `status` picks the title's word, `stale` = it stopped, not closed.
+    messageSyntax: "icu",
+    titleTemplate:
+      "{status, select, stale {Stopped and flagged} other {Closed and flagged}}: {sessionTitle}",
     bodyTemplate:
-      "{{statusLabel}} with {{unmetSummary}} — open the session to decide what to do.",
+      "{statusLabel} with {unmetSummary} — open the session to decide what to do.",
     defaultChannels: ["in_app", "os"],
     ttl: 0,
     groupBy: "sessionId",
@@ -2338,6 +2371,10 @@ export function needsYouFoldBy(type: string | undefined): "groupKey" | null {
   if (!type) return null;
   return NOTIFICATION_REGISTRY_MAP.get(type)?.foldBy ?? null;
 }
+
+/** The types needs-you keeps after they are read (`staysUntilAnswered`). */
+export const staysUntilAnsweredTypes = (): string[] =>
+  NOTIFICATION_REGISTRY.filter((d) => d.staysUntilAnswered).map((d) => d.type);
 
 /**
  * The needs-you role of a notification type — its registry row's `needsYou`,

@@ -37,6 +37,8 @@ const CARD_DOORS = [
   "goals:convert",
   /** The row's own `target` (an object-nav address), opened as it is. */
   "target:open",
+  /** The row's own `link`: a page of the pod, for a row about no object. */
+  "link:open",
   /** Accept the `target` decision (the person's own status move). */
   "decision:accept",
   /** Pod admin's Pod health page. */

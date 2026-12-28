@@ -1,7 +1,10 @@
 /**
- * The ONE transition reactor that retires the proposals a move made moot
- * (wave 73ecd5cb D1). Its rule (`retireProposalsSatisfiedBy`) is proven on
- * PGlite in `@synap/database` (`retire-satisfied-proposals.moves.pglite.test.ts`);
+ * The ONE effect that retires the proposals a move made moot (wave 73ecd5cb
+ * D1), on the declared rules `builtin:moot-proposals-retire` (an entity's
+ * move) and `builtin:moot-slot-proposals-retire` (a slot's), driven here as
+ * the reactions job hands it a move: its plan, then its apply, with the move
+ * as the job reads it: the fan-out payload's flat transition, `data`. Its rule
+ * (`retireProposalsSatisfiedBy`) is proven on PGlite in `@synap/database` (`retire-satisfied-proposals.moves.pglite.test.ts`);
  * here: that EVERY actor class's move reaches it, in the payload shape the
  * one emitter fans out (`emitLifecycleTransition`: the transition flat in
  * `data`), and that a failure never fails the move.
@@ -14,12 +17,12 @@
  *    old "a person's move only" gate, which left an automation's `fixed`
  *    beside an agent's pending "move it to fixed");
  *  - the replay names its proposal, so the rule can spare it;
- *  - a goal's and a session's move reach it too (it decides what they retire);
+ *  - only the subject types that can retire anything reach it: a goal's or a
+ *    session's move matches neither rule, so it queues no job;
  *  - what it retired leaves the bell;
- *  - a failed retire is logged at error level and re-thrown, so the fan-out
- *    records it undelivered (the outbox retries it) while the move stands: the
- *    reactor runs after the move committed, inside `fanOutSideEffects`, which
- *    isolates a throwing reactor.
+ *  - a failed retire is logged at error level and re-thrown, so the reactions
+ *    job is retried while the move stands: the rule runs after the move
+ *    committed, in its own job.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -51,8 +54,39 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
   }),
 }));
 
-import { retireSatisfiedProposalsReactor as reactor } from "../retire-satisfied-reactor.js";
+import { retireMootReactionEffect } from "../../reactions/retire-moot-effect.js";
 import type { ReactorPayload } from "@synap/events";
+import {
+  BUILT_IN_REACTIONS,
+  factReactionMatches,
+  reactionMatches,
+} from "@synap/jobs/utils/reactions.js";
+import {
+  MOOT_PROPOSALS_REACTION_ID,
+  MOOT_SLOT_PROPOSALS_REACTION_ID,
+} from "@synap/jobs/utils/reactions/built-ins/proposals.js";
+
+const RULE = BUILT_IN_REACTIONS.find(
+  (r) => r.id === MOOT_PROPOSALS_REACTION_ID
+)!;
+
+/** The move as the reactions job hands it to the rule: plan, then apply. */
+async function deliver(payload: ReactorPayload): Promise<void> {
+  const t = payload.data as unknown as Parameters<
+    typeof retireMootReactionEffect.plan
+  >[0];
+  for (const w of await retireMootReactionEffect.plan(t, RULE)) {
+    await retireMootReactionEffect.apply(w, {
+      transition: t,
+      reaction: RULE,
+      cause: {
+        transitionId: t.transitionId,
+        chainId: t.transitionId,
+        depth: 1,
+      },
+    });
+  }
+}
 
 const ENTITY = "f40e7783-21fc-4e91-b4ba-ee29317c21c3";
 
@@ -98,8 +132,6 @@ function entityMove(over: Record<string, unknown> = {}): ReactorPayload {
   } as unknown as ReactorPayload;
 }
 
-const deps = { boss: {} } as never;
-
 beforeEach(() => {
   h.retire.mockReset().mockResolvedValue([]);
   h.actioned.mockReset();
@@ -107,11 +139,21 @@ beforeEach(() => {
   h.resolve.mockReset().mockResolvedValue({ ok: false });
 });
 
-describe("retire-satisfied-proposals reactor", () => {
-  it("matches every transition, nothing else", () => {
-    expect(reactor.match!(entityMove())).toBe(true);
+const SLOT_RULE = BUILT_IN_REACTIONS.find(
+  (r) => r.id === MOOT_SLOT_PROPOSALS_REACTION_ID
+)!;
+
+describe("the retire rules", () => {
+  it("match an entity's move and a slot's move, nothing else", () => {
+    const t = entityMove().data as never;
+    expect(reactionMatches(RULE, t)).toBe(true);
+    expect(reactionMatches(SLOT_RULE, t)).toBe(false);
+    const slot = { ...entityMove().data, subjectType: "slot" } as never;
+    expect(reactionMatches(RULE, slot)).toBe(false);
+    expect(reactionMatches(SLOT_RULE, slot)).toBe(true);
+    // Not a move (an entity update): a rule on moves never hears it.
     expect(
-      reactor.match!({ ...entityMove(), action: "update" } as ReactorPayload)
+      factReactionMatches(RULE, { type: "entity.updated.completed" })
     ).toBe(false);
   });
 
@@ -142,7 +184,7 @@ describe("retire-satisfied-proposals reactor", () => {
   for (const [label, over] of ACTORS) {
     it(`${label} hands the move to the one retire rule`, async () => {
       h.retire.mockResolvedValue(["p-stale"]);
-      await reactor.handler(entityMove(over), deps);
+      await deliver(entityMove(over));
       expect(h.retire).toHaveBeenCalledTimes(1);
       expect(h.retire.mock.calls[0]![0]).toEqual({
         kind: "status_move",
@@ -164,7 +206,7 @@ describe("retire-satisfied-proposals reactor", () => {
   it("hands the moved thing's lifecycle to the rule, so a forward request is spared", async () => {
     const lifecycle = { options: [{ key: "fixed", category: "done" }] };
     h.resolve.mockResolvedValue({ ok: true, target: { lifecycle } });
-    await reactor.handler(entityMove(), deps);
+    await deliver(entityMove());
     expect(h.resolve).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ entityId: ENTITY })
@@ -173,15 +215,14 @@ describe("retire-satisfied-proposals reactor", () => {
   });
 
   it("an approval replay names its proposal, and a role's move its facet", async () => {
-    await reactor.handler(
+    await deliver(
       entityMove({
         actorKind: "agent",
         agentUserId: "agent-1",
         proposalId: "p-approving",
         facetId: "facet-1",
         approvedBy: "u1",
-      }),
-      deps
+      })
     );
     expect(h.retire.mock.calls[0]![0]).toMatchObject({
       transition: { proposalId: "p-approving", facetId: "facet-1" },
@@ -197,49 +238,34 @@ describe("retire-satisfied-proposals reactor", () => {
       depth: 1,
       reactionId: "builtin:approved-output-reaches-status",
     };
-    await reactor.handler(entityMove({ cause }), deps);
+    await deliver(entityMove({ cause }));
     expect(h.retire.mock.calls[0]![0]).toMatchObject({
       transition: { transitionId: "t-1", cause },
     });
   });
 
-  it("a goal's and a session's move reach the rule too", async () => {
-    for (const subjectType of ["track", "focus_session"]) {
-      h.retire.mockClear();
-      await reactor.handler(
-        {
-          subjectType,
-          action: "transition",
-          subjectId: "x-1",
-          userId: "u1",
-          data: {
-            transitionId: "t-2",
-            subjectType,
-            subjectId: "x-1",
-            to: "closed",
-            category: "done",
-            actorKind: "system",
-            proposalId: null,
-          },
-        } as unknown as ReactorPayload,
-        deps
-      );
-      expect(h.retire.mock.calls[0]![0]).toMatchObject({
-        kind: "status_move",
-        transition: { subjectType, subjectId: "x-1", to: "closed" },
-      });
+  it("a goal's and a session's move match neither rule: they retire nothing", () => {
+    for (const subjectType of ["track", "focus_session", "playbook_run"]) {
+      const move = {
+        subjectType,
+        subjectId: "x-1",
+        to: "closed",
+        category: "done",
+      } as never;
+      expect(reactionMatches(RULE, move)).toBe(false);
+      expect(reactionMatches(SLOT_RULE, move)).toBe(false);
     }
   });
 
   it("nothing retired: the bell is left alone", async () => {
-    await reactor.handler(entityMove(), deps);
+    await deliver(entityMove());
     expect(h.actioned).not.toHaveBeenCalled();
   });
 
   it("a failed retire is logged at error level and re-thrown: the delivery is retried, the move stands", async () => {
     const boom = new Error("connection reset");
     h.retire.mockRejectedValue(boom);
-    await expect(reactor.handler(entityMove(), deps)).rejects.toBe(boom);
+    await expect(deliver(entityMove())).rejects.toBe(boom);
     expect(h.error).toHaveBeenCalledTimes(1);
     expect(h.error.mock.calls[0]![0]).toMatchObject({
       err: boom,

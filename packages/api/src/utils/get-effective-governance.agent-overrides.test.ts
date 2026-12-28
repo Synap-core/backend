@@ -88,7 +88,7 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
 }));
 
 vi.mock("@synap/jobs", () => ({ broadcastNotification: vi.fn() }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../notifications/NotificationService.js", () => ({
   NotificationService: class {},
 }));

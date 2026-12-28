@@ -99,7 +99,8 @@ export function linksOfSlots(slots: readonly ExpectedOutput[]): string[] {
   for (const slot of slots) {
     const ref = slot?.ref;
     if (!ref || !("url" in ref) || typeof ref.url !== "string") continue;
-    if (/^https?:\/\//i.test(ref.url)) out.add(ref.url.replace(/\/+$/, ""));
+    if (/^https?:\/\//i.test(ref.url))
+      out.add(ref.url.replace(/(?<!\/)\/+$/, ""));
   }
   return [...out];
 }

@@ -75,11 +75,49 @@ const EFFECT_TARGET: Record<
   start_playbook: null,
   // Makes a new item; it moves no status.
   create_next_occurrence: null,
+  // A date on the people it names; no status.
+  note_interaction: null,
+  // A line in the rooms that name it; no status.
+  tell_other_rooms: null,
   // R5c's acts: a question asked, an answer routed. Neither moves a status.
   ask: null,
+  // A question about a decision; the decision's own status is yours to move.
+  ask_decision: null,
   route_answer: null,
   // S4's act: the merged asks' own doors move them.
   settle_merged_asks: null,
+  // A bell settled and a room told; the moot proposals' own
+  // door retires them; an import run's own doors close or commit it.
+  settle_proposal: null,
+  retire_moot: null,
+  close_declined_import_run: null,
+  // A connection's standing rule; no status.
+  keep_connection_syncing: null,
+  // A message in the person's chat; no status.
+  welcome_import: null,
+  // A push, a lift, a telling, a re-check. None moves the
+  // subject through its status door.
+  push_needs_you: null,
+  lift_access_block: null,
+  tell_unblocked: null,
+  recheck_answer: null,
+  // What a session's end owes: none moves a status.
+  grade_ended_run: null,
+  write_closing_report: null,
+  recap_session: null,
+  // Work moves through its own door; the fact has no status.
+  follow_outside_fact: null,
+  wake_session_news: null,
+  run_goal_loop: null,
+  // A goal's checks counted again: a grade, no status.
+  count_goal: null,
+  // Files a proposal in a session; it moves no status.
+  bind_session: null,
+  // People told; no status.
+  tell_pod_admins: null,
+  tell_automation_broken: null,
+  // The room's cards; no status.
+  converge_asks: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */
@@ -87,13 +125,22 @@ export function ruleFiresOn(
   r: ReactionDeclaration,
   s: ReactionSubject
 ): boolean {
+  // Acts only when something waits on the subject; nothing here reads that,
+  // so it is not listed on every thing (as D2's rule, `ruleMoves`).
+  if (r.do.effect === "tell_unblocked") return false;
   // A durable fact (R4) fires on what its type is about
   // (`<subjectType>.<action>.completed`).
   if (isFactWhen(r.when)) {
-    return r.when.type.some((t) => t.split(".")[0] === SUBJECT_TYPE[s.type]);
+    const ofKinds = r.when.where?.profileSlug;
+    return (
+      r.when.type.some((t) => t.split(".")[0] === SUBJECT_TYPE[s.type]) &&
+      (!ofKinds || (!!s.profileSlug && ofKinds.includes(s.profileSlug)))
+    );
   }
   const w = r.when;
-  if (w.subjectType !== SUBJECT_TYPE[s.type]) return false;
+  if (w.subjectType !== "*" && w.subjectType !== SUBJECT_TYPE[s.type]) {
+    return false;
+  }
   if (w.carries && !s.propertyKeys?.includes(w.carries)) {
     return false;
   }
@@ -194,7 +241,10 @@ export async function readStatusReactions(
           asked.profileSlug ??
           (asked.profileId ? (slugOf.get(asked.profileId) ?? null) : null),
       };
-      const fires = views.filter((v) => ruleFiresOn(v.declaration, s));
+      // A quiet rule (one that hears every move) has nothing to say on a panel.
+      const fires = views.filter(
+        (v) => ruleFiresOn(v.declaration, s) && !v.declaration.quiet
+      );
       const moves = views.filter((v) => ruleMoves(v.declaration, s));
       if (fires.length === 0 && moves.length === 0) {
         out.set(s.id, []);

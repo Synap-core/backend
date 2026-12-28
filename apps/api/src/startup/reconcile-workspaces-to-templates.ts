@@ -74,6 +74,7 @@ import {
   templateRulesConverged,
   baseDefaultsVersion,
   isSuperseded,
+  dateOldNos,
   noteBaseDefaultsAtStart,
   leaveAsIsAtStart,
   installedForStart,
@@ -241,20 +242,22 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       );
       continue;
     }
+    const given = readTemplateState(ws.settings, {
+      packageSlug: ws.packageSlug,
+    });
     if (
       leaveAsIsAtStart({
         workspaceId: ws.id,
         slug: templateKey,
         resolved,
-        recordedVersion: readTemplateState(ws.settings, {
-          packageSlug: ws.packageSlug,
-        })?.version,
+        recordedVersion: given?.version,
+        state: given,
       })
     ) {
       leftAsIs++;
       logger.warn(
         { workspaceId: ws.id, templateKey },
-        "Space left as it is: the catalog did not give its template, and the built-in copy may be older"
+        "Space left as it is: what the catalog gave of its template may be older than what it has"
       );
       continue;
     }
@@ -556,6 +559,15 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       logger.warn(
         { err, workspaceId: ws.id },
         "Installed-pack reconcile failed (non-fatal)"
+      );
+    }
+    try {
+      await dateOldNos(ws);
+    } catch (err) {
+      // Its old answers still hold; the next start dates them.
+      logger.warn(
+        { err, workspaceId: ws.id },
+        "What a space said no to was not dated (non-fatal)"
       );
     }
   }

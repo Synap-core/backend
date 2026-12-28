@@ -37,16 +37,9 @@
  * host streams them from storage into the provider request.
  */
 
-import { randomBytes, randomUUID } from "crypto";
-import {
-  and,
-  db,
-  eq,
-  eventRepository,
-  inArray,
-  links,
-  tools,
-} from "@synap/database";
+import { randomBytes } from "crypto";
+import { and, db, eq, inArray, links, tools } from "@synap/database";
+import { recordLogOnly } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 
@@ -565,18 +558,14 @@ export async function resolvePodFilesAtRun(
   for (const f of sent) {
     // A URL is a bearer link and a handle names a storage key: neither is
     // ever written to the event.
-    await eventRepository.append({
-      id: randomUUID(),
-      version: "v1",
+    await recordLogOnly(db, {
       type: FILE_SENT_EVENT,
       subjectType: "entity",
       subjectId: f.id,
       userId: ctx.userId,
-      source: "api",
-      timestamp: new Date(),
-      ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
-      ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
-      ...(ctx.proposalId ? { proposalId: ctx.proposalId } : {}),
+      workspaceId: ctx.workspaceId,
+      sessionId: ctx.sessionId,
+      proposalId: ctx.proposalId,
       data: {
         fileId: f.id,
         documentId: f.documentId,

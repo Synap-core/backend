@@ -84,6 +84,7 @@ vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => {
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
+  eventOutbox,
   focusSessions,
   lifecycleTransitionOutbox,
   links,
@@ -157,6 +158,8 @@ beforeAll(async () => {
   // The outbox: a withdrawn grade slot owes its slot transition.
   for (const t of [
     focusSessions,
+    // A grade card born with the session owes its `slot_asked` fact.
+    eventOutbox,
     proposals,
     links,
     playbooks,

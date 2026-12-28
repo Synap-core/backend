@@ -2,7 +2,8 @@
 
 /**
  * Home's Requests card: Review's count (`signals.count`) as its one door. No
- * rows: Review lists and decides them. No link to another app either: pod
+ * rows but the updates waiting in the member's own spaces, each opening its
+ * page: Review lists and decides the rest. No link to another app either: pod
  * admin is where what needs you is handled (founder, 4 and 7 Dec 2026).
  *
  * The count has three facts and the card says each one apart: still loading
@@ -13,6 +14,7 @@
 import { Button } from "@heroui/react";
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { navHref } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -51,9 +53,12 @@ export function requestsCount(query: {
 export function RequestsCardView({
   state,
   onRetry,
+  children,
 }: {
   state: RequestsCount;
   onRetry: () => void;
+  /** The updates of their own spaces: the one thing said here and not counted only. */
+  children?: ReactNode;
 }) {
   const t = useT(CATALOGS);
   return (
@@ -83,7 +88,9 @@ export function RequestsCardView({
         <ResourceRowError message={t("requests.failed")} onRetry={onRetry} />
       ) : state.kind === "empty" ? (
         <ResourceRowEmpty message={t("requests.empty")} />
-      ) : null}
+      ) : (
+        children
+      )}
     </SectionCard>
   );
 }

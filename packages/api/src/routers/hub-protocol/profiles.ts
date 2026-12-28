@@ -236,7 +236,9 @@ export const hubProfilesRouter = router({
           .string()
           .min(1)
           .max(100)
-          .regex(/^[a-z0-9-]+$/),
+          // `_` only names a kind that already exists: `profiles.create`
+          // refuses a new one.
+          .regex(/^[a-z0-9_-]+$/),
         displayName: z.string().min(1).max(200),
         description: z.string().optional(),
         defaultValues: z.record(z.string(), z.unknown()).optional(),

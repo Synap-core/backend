@@ -63,6 +63,8 @@ export const en = {
     "No LinkedIn profile on file for this person. Add their LinkedIn URL to their record, then approve the message.",
   "proposals.cannotApplyYet.no_provider_id":
     "LinkedIn gave no id for the profile on file. Check the LinkedIn URL on this person’s record, then approve the message.",
+  "proposals.cannotApplyYet.no_account":
+    "No account is connected to send this from, so it was not sent. It is kept here to approve later. Accounts are connected in Sources.",
   "proposals.cannotApplyYet.daily_limit":
     "Your LinkedIn account reached today’s limit. It can go tomorrow.",
   "proposals.cannotApplyYet.needs_setup":
@@ -85,6 +87,10 @@ export const en = {
   // A document release an agent asks for (`document/release`): the version
   // becomes the document's next release once a person approves.
   "proposals.reading.release.heading": 'Release a version of "{name}"',
+  // An agent's ask to add or change a capability's credential.
+  "proposals.reading.credential.add": 'Add the connection "{name}"',
+  "proposals.reading.credential.replaceKey": 'Replace the key of "{name}"',
+  "proposals.reading.credential.change": 'Change the credential "{name}"',
   // MOVED SINCE (founder, 4 Dec 2026): the thing moved after the move was
   // asked. Forward along its steps, approving still moves it, from now;
   // otherwise the line says why it cannot and what the person can do.
@@ -169,6 +175,8 @@ export const en = {
   "proposals.always.reject.pod": "Never let your AIs {verb} {things}",
   "proposals.always.tool.approve": "Always let your AIs use “{name}”",
   "proposals.always.tool.reject": "Never let {agent} use “{name}”",
+  "proposals.always.coversStatus":
+    "This covers every status move it may make, finishing and reopening included.",
   "proposals.always.stillAsks": "Sending, publishing and deleting still ask.",
   "proposals.always.yourAIs": "Your AIs",
   "proposals.always.thisAI": "this AI",
@@ -236,6 +244,8 @@ export const fr: Catalog<typeof en> = {
     "Aucun profil LinkedIn enregistré pour cette personne. Ajoutez son URL LinkedIn à sa fiche, puis approuvez le message.",
   "proposals.cannotApplyYet.no_provider_id":
     "LinkedIn n’a donné aucun identifiant pour le profil enregistré. Vérifiez l’URL LinkedIn sur la fiche de cette personne, puis approuvez le message.",
+  "proposals.cannotApplyYet.no_account":
+    "Aucun compte n’est connecté pour envoyer ce message : il n’est pas parti. Il est gardé ici pour être approuvé plus tard. Les comptes se connectent dans Sources.",
   "proposals.cannotApplyYet.daily_limit":
     "Votre compte LinkedIn a atteint sa limite du jour. Le message pourra partir demain.",
   "proposals.cannotApplyYet.needs_setup":
@@ -250,6 +260,12 @@ export const fr: Catalog<typeof en> = {
   // "release" is "version validée" in French (founder decision).
   "proposals.reading.release.heading":
     "Valider une version de «\u00a0{name}\u00a0»",
+  "proposals.reading.credential.add":
+    "Ajouter la connexion «\u00a0{name}\u00a0»",
+  "proposals.reading.credential.replaceKey":
+    "Remplacer la clé de «\u00a0{name}\u00a0»",
+  "proposals.reading.credential.change":
+    "Modifier l’identifiant «\u00a0{name}\u00a0»",
   "proposals.reading.move.movedSince":
     "Déplacé depuis vers {now} · approuver le fait passer de {now} à {to}",
   "proposals.reading.move.stale.moved_back":
@@ -326,6 +342,8 @@ export const fr: Catalog<typeof en> = {
     "Toujours laisser vos IA utiliser «\u00a0{name}\u00a0»",
   "proposals.always.tool.reject":
     "Ne jamais laisser {agent} utiliser «\u00a0{name}\u00a0»",
+  "proposals.always.coversStatus":
+    "Cela couvre tout changement de statut qui lui est permis, y compris terminer et rouvrir.",
   "proposals.always.stillAsks":
     "Envoyer, publier et supprimer vous sont toujours demandés.",
   "proposals.always.yourAIs": "Vos IA",

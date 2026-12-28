@@ -55,7 +55,9 @@ import {
   rereadKindFrom,
   rereadState,
   setKindIntake,
+  setKindLandingSpace,
 } from "./sync-state-store.js";
+import { declaredRecordRowsWhere } from "./declared-record-kinds.js";
 
 const MIGRATION = readFileSync(
   join(
@@ -145,6 +147,108 @@ const CONFIG = {
     },
   },
 };
+
+describe("the space chosen for a declared kind (`intake.space`)", () => {
+  const SPACE = "11111111-1111-4111-8111-111111111111";
+  const key = (toolId: string, connectionId: string) => ({
+    toolId,
+    kind: "record.playlist",
+    connectionId,
+  });
+
+  it("is stored in the connection's own record, with no rules lost", async () => {
+    const toolId = await tool(CONFIG);
+    const conn = await connection();
+    await setKindIntake(key(toolId, conn), PROMOS as never);
+    await expect(setKindLandingSpace(key(toolId, conn), SPACE)).resolves.toBe(
+      true
+    );
+    const mine = await readConnectionSync(toolId, conn);
+    expect(mine.get("record.playlist")?.intake).toEqual({
+      ...PROMOS,
+      space: SPACE,
+    });
+    expect(await toolMetadata(toolId)).toEqual(CONFIG);
+  });
+
+  it("can be chosen before any rule exists, and cleared", async () => {
+    const toolId = await tool(CONFIG);
+    const conn = await connection();
+    await setKindLandingSpace(key(toolId, conn), SPACE);
+    expect(
+      (await readConnectionSync(toolId, conn)).get("record.playlist")?.intake
+    ).toEqual({ exclude: [], space: SPACE });
+    await setKindLandingSpace(key(toolId, conn), null);
+    expect(
+      (await readConnectionSync(toolId, conn)).get("record.playlist")?.intake
+    ).toEqual({ exclude: [] });
+  });
+
+  it("clearing it keeps the rules", async () => {
+    const toolId = await tool(CONFIG);
+    const conn = await connection();
+    await setKindIntake(key(toolId, conn), PROMOS as never);
+    await setKindLandingSpace(key(toolId, conn), SPACE);
+    await setKindLandingSpace(key(toolId, conn), null);
+    expect(
+      (await readConnectionSync(toolId, conn)).get("record.playlist")?.intake
+    ).toEqual(PROMOS);
+  });
+
+  it("editing the rules never drops it", async () => {
+    const toolId = await tool(CONFIG);
+    const conn = await connection();
+    await setKindLandingSpace(key(toolId, conn), SPACE);
+    await setKindIntake(key(toolId, conn), PROMOS as never);
+    expect(
+      (await readConnectionSync(toolId, conn)).get("record.playlist")?.intake
+    ).toEqual({ ...PROMOS, space: SPACE });
+  });
+
+  it("another connection of the same row keeps its own", async () => {
+    const toolId = await tool(CONFIG);
+    const a = await connection();
+    const b = await connection("owner-b");
+    await setKindLandingSpace(key(toolId, a), SPACE);
+    expect(
+      (await readConnectionSync(toolId, b)).get("record.playlist")
+    ).toBeUndefined();
+  });
+
+  it("says false when the tool row does not exist", async () => {
+    const conn = await connection();
+    await expect(
+      setKindLandingSpace(key(randomUUID(), conn), SPACE)
+    ).resolves.toBe(false);
+  });
+});
+
+describe("declaredRecordRowsWhere: the tool rows that run declared records", () => {
+  const rowsMatching = async () => {
+    const out = await (holder.db as ReturnType<typeof drizzle>)
+      .select({ id: tools.id })
+      .from(tools)
+      .where(declaredRecordRowsWhere);
+    return out.map((r) => r.id).sort();
+  };
+
+  it("only a row with sync on and a record. key; a malformed row never breaks the read", async () => {
+    const on = await tool({
+      sync: { enabled: true, kinds: { "record.playlist": {}, event: {} } },
+    });
+    await tool({ sync: { enabled: false, kinds: { "record.playlist": {} } } });
+    await tool({ sync: { enabled: true, kinds: { event: {}, contact: {} } } });
+    await tool({ sync: { enabled: true, kinds: "record.playlist" } });
+    await tool({ sync: { enabled: true, kinds: ["record.playlist"] } });
+    await tool({ sync: { enabled: true } });
+    await tool({ sync: "on" });
+    await tool({});
+    const second = await tool({
+      sync: { enabled: true, kinds: { "record.track": { mapping: {} } } },
+    });
+    expect(await rowsMatching()).toEqual([on, second].sort());
+  });
+});
 
 describe("setKindIntake", () => {
   it("stores this connection's rules in its record; the tool row is untouched", async () => {

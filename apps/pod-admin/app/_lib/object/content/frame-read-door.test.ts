@@ -608,4 +608,33 @@ describe("a page reopened draws what it read last time (kept reads, 22 Dec 2026)
     await first.read();
     expect(cache.getQueryCache().getAll()).toHaveLength(0);
   });
+
+  it("a live source is never kept: every read asks the pod, nothing stays in the cache", async () => {
+    const cache = new QueryClient();
+    const asked: unknown[] = [];
+    const client = {
+      surfaces: {
+        frameRead: {
+          query: async (input: unknown) => {
+            asked.push(input);
+            return { status: "ok", items: [], nextCursor: null };
+          },
+        },
+      },
+    } as unknown as BridgeClient;
+    for (let i = 0; i < 2; i++) {
+      await readThroughFrameDoor(
+        client,
+        { kind: "document", id: DOC },
+        "source.live",
+        { provider: "acme-music", kind: "record.playlist" },
+        { workspaceId: null },
+        cache,
+        undefined,
+        createKeptPageReads(cache)
+      );
+    }
+    expect(asked).toHaveLength(2);
+    expect(cache.getQueryCache().getAll()).toHaveLength(0);
+  });
 });

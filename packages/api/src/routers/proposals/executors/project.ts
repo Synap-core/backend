@@ -686,7 +686,7 @@ export function registerProjectExecutors(): void {
   // SECOND EFFECT: the direct path is THREE writes, not one —
   // `ProjectRepository.delete` (row + `project.delete.completed` spine event +
   // `triggerCpProjectSync`, which is what lets the CP tombstone the directory
-  // row), then `auditLog`, then `emitSideEffects` (the automation reactor bus).
+  // row), then `auditLog`, then the owed fact (the automation reactor bus).
   // Deleting the row here would have left the CP directory and every reactor
   // blind. So this replays through `projectsRouter.delete` — ONE door, all
   // three effects, and it cannot drift from the direct path.

@@ -176,14 +176,9 @@ export const proposals = pgTable(
      *   - `proposedByUserId` is the human PROPOSER (human-member path only).
      *   - `agentUserId` is the AGENT actor, never a human.
      *
-     * Why it exists: `userVisibleWhere`'s first branch is `isNull(workspaceId)`
-     * — owner-BLIND — so a NULL-workspace proposal is visible to every user of
-     * the pod. Measured 2026-09-06: 28/40 most recent proposals (70%) carry a
-     * NULL workspace. There was no column to floor on.
-     *
-     * NOT YET A FLOOR. Nothing reads it while the existing population is NULL;
-     * flooring a mostly-NULL column would HIDE rows. See the backfill note in
-     * migration 0248.
+     * Read by the one rule for a proposal in no space
+     * (`unplacedRequestVisibleWhere`), beside its other people: rows from
+     * before migration 0248 hold NULL here.
      */
     subjectUserId: text("subject_user_id"),
     threadId: uuid("thread_id").references(() => channels.id, {

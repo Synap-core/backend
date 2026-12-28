@@ -38,6 +38,7 @@ import {
   entities,
   ProfileResolutionService,
   insertPendingProposal,
+  registerProposalSessionBinder,
   findExistingPendingDuplicate,
   resolveOrCreateAgentProposalSession,
   deriveAgentProposalSessionGoal,
@@ -45,6 +46,7 @@ import {
   deriveProposalProjectId,
   getActingAgentUserId,
   getRequestGrant,
+  isApprovedAct,
   recordWriteSessionFiling,
   derivedReceiptProjectFor,
   getNamedSessionId,
@@ -156,6 +158,8 @@ import {
 } from "../services/focus-sessions/satisfy-expected-output.js";
 import {
   findClaimedSlotIndex,
+  findSlotIndex,
+  isRetiredSlot,
   slotKeyAt,
 } from "../services/focus-sessions/slot-keys.js";
 import { reviveSessionForWrite } from "../services/focus-sessions/revive-stale-session.js";
@@ -163,7 +167,7 @@ import { isDoNotContactSetWrite } from "../services/channels/do-not-contact-fiel
 import { stampWritingRunner } from "../services/focus-sessions/session-runners.js";
 import { assertRunNotFenced } from "../services/focus-sessions/run-fence.js";
 import { normalizeExpectedLabel } from "../services/focus-sessions/expected-label.js";
-import { logEvent } from "../lib/event-helpers.js";
+import { logRequested } from "../lib/event-helpers.js";
 import { AGENT_WRITE_EVENT_KIND } from "../lib/run-event-kinds.js";
 import { openLink, openPath } from "./deep-links.js";
 // TYPE-ONLY: the value import is deferred inside the cap refusal (that module
@@ -218,10 +222,20 @@ import {
   HELD_WRITES_PROPOSAL_TYPE,
 } from "./held-writes-pack.js";
 import { outsideAgentWriteModeAsks } from "../services/chat-turns/outside-agent-write-mode.js";
+import { bindProposalToStandingSession } from "../services/proposals/proposal-session-binder.js";
 export type { ChannelCapabilityGrant };
 export type { ChannelCapabilityDecision } from "@synap/governance-policy";
 
 const logger = createLogger({ module: "permission-check" });
+
+// Registered at api load as well as at boot: a pending proposal filed with no
+// session is bound to one (`insertPendingProposal`). The catch is for a test
+// that mocks `@synap/database` whole, where reading the export throws.
+try {
+  registerProposalSessionBinder(bindProposalToStandingSession);
+} catch (err) {
+  logger.warn({ err }, "the proposal session binder was not registered");
+}
 
 /** 4d's refusal for a human who is not a pod admin — says what to do instead. */
 const POD_ADMIN_SCHEMA_DENY_REASON =
@@ -461,7 +475,7 @@ interface SessionSlotClaim {
   key?: string;
 }
 
-function resolveSessionSlotClaimIndex(
+export function resolveSessionSlotClaimIndex(
   expectedOutputs: ExpectedOutput[],
   data: Record<string, unknown> | undefined,
   targetType: string | null | undefined,
@@ -477,8 +491,13 @@ function resolveSessionSlotClaimIndex(
     typeof data?.profileSlug === "string" ? data.profileSlug : undefined;
   const ofKind = (o: ExpectedOutput) =>
     slotMatchesChangeKind(o.kind, targetType, profileSlug);
-  /** The ownership floor, applied to EVERY rung below. */
-  const notTheHumans = (o: ExpectedOutput) => o.owner !== "human";
+  /**
+   * The ownership floor, applied to EVERY rung below, and the withdrawn floor:
+   * a slot the agent or the pod withdrew is a record, never claimed (approval
+   * would mark the record done and leave the live namesake pending).
+   */
+  const notTheHumans = (o: ExpectedOutput) =>
+    o.owner !== "human" && !isRetiredSlot(o);
 
   // RUNG 0 — the caller DECLARED the slot (`expectedLabel`, exact, trim +
   // casefold). The create doors carry it and record it on the artifact
@@ -513,12 +532,10 @@ function resolveSessionSlotClaimIndex(
         .toLowerCase()
     : "";
   if (candidate) {
-    const named = expectedOutputs.findIndex(
-      (o) =>
-        typeof o.label === "string" &&
-        o.label.trim().toLowerCase() === candidate &&
-        ofKind(o) &&
-        notTheHumans(o)
+    const named = findSlotIndex(
+      expectedOutputs,
+      { label: candidate },
+      (o) => ofKind(o) && notTheHumans(o)
     );
     if (named !== -1) return named;
   }
@@ -637,7 +654,7 @@ export async function resolveActingChannelId(
 export function requestedEventTypeFor(
   targetType: string,
   proposalType: string
-): string {
+): `${string}.requested` {
   const subject = targetType.endsWith("s")
     ? targetType.slice(0, -1)
     : targetType;
@@ -1292,7 +1309,11 @@ export interface PermissionCheckBaseOpts {
    * callers for scope/identity-bearing writes that must always be reviewed
    * (e.g. promoting an entity workspace→pod-wide, or changing its profile TYPE).
    * Honored only on the AI/agent governance paths — a trusted operator is the
-   * authority and is never forced to self-propose. RBAC/CBAC denials still take
+   * authority and is never forced to self-propose. (One exception lives
+   * OUTSIDE this gate: a run of an automation stamped
+   * `metadata.governance.forceProposeWrites` asks first even for its owner,
+   * judged by `decideAutomationWrite` and the capability gate; founder, 27 Dec
+   * 2026, session dacc0961. A person's direct writes stay never forced.) RBAC/CBAC denials still take
    * precedence over the forced proposal.
    */
   forcePropose?: boolean;
@@ -1962,7 +1983,21 @@ async function evaluatePermission(
         asAgent: !!agentUserId,
       });
 
-      if (!result.allowed) {
+      // A member whose role is not enough, replaying exactly what somebody who
+      // may decide it approved: that yes is the consent, so it is not asked
+      // for again. Every other rung still runs.
+      const approved =
+        !result.allowed &&
+        !agentUserId &&
+        !!result.role &&
+        isApprovedAct({
+          subjectType,
+          action,
+          targetId: data?.id,
+          workspaceId,
+        });
+
+      if (!result.allowed && !approved) {
         const isMembershipMiss = result.reason === WORKSPACE_MEMBERSHIP_MISS;
         if (isMembershipMiss && agentUserId) {
           return { denied: true, reason: AGENT_PERSON_NOT_MEMBER };
@@ -2388,6 +2423,10 @@ async function evaluatePermission(
     // A create the duplicate door found a possible twin of (B2c): an AI write
     // is filed anyway, as a proposal, and the reviewer decides. A person's own
     // create is never forced (B2e) — `isAiWrite` keeps the human path out.
+    // (The one exception to "never forced" is not here: a run of an automation
+    // stamped `forceProposeWrites` asks first even for its owner, decided in
+    // `decideAutomationWrite` and the capability gate; founder, 27 Dec 2026,
+    // session dacc0961. A person's direct writes stay never forced.)
     const isAgentPossibleDuplicate =
       isAiWrite && opts.possibleDuplicate === true;
 
@@ -5290,7 +5329,7 @@ async function createProposal(args: {
     async (tx) => {
       let reqEventId = requestedEventId;
       if (!reqEventId) {
-        reqEventId = await logEvent(
+        reqEventId = await logRequested(
           userId,
           requestedEventTypeFor(singularType, action),
           { targetId, ...(targetName ? { targetName } : {}), summary },

@@ -1,15 +1,23 @@
-import { createHmac, timingSafeEqual } from "crypto";
-import { Hono } from "hono";
+import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { Hono, type Context } from "hono";
+import { z } from "zod";
 import { createLogger } from "@synap-core/core";
 import { WEBHOOK_EVENT_HEADERS } from "@synap-core/types/automations";
+import { UNDECIDED_PROPOSAL_STATUSES } from "@synap-core/types/proposals/attention";
 import {
   db,
   eq,
   and,
+  inArray,
+  isNull,
   drizzleSql,
+  documents,
   entities,
+  inboundDeliveries,
+  proposals,
   channels,
   ChannelType,
+  messages,
   messagingAccounts,
   webhookSubscriptions,
   resolveVaultSecret,
@@ -17,8 +25,20 @@ import {
   resolveIdentity,
   ProfileResolutionService,
   recordInboundDelivery,
+  type RecordInboundDeliveryInput,
 } from "@synap/database";
-import { dispatchInboundDelivery } from "@synap/events";
+import {
+  dispatchInboundDelivery,
+  dispatchOwed,
+  inboundFailureText,
+  oweEvent,
+  registerInboundSourceHandler,
+  type StoredInboundDelivery,
+} from "@synap/events";
+import {
+  changedKeysOf,
+  changedPropertiesData,
+} from "../services/entities/entity-fact.js";
 import { moveStatus } from "../services/lifecycle/move-status.js";
 import { getBoss } from "@synap/jobs";
 import {
@@ -30,6 +50,11 @@ import {
   subscriptionKeyLive,
 } from "@synap/jobs/workers/webhook-worker.js";
 import { getMessagingConnector } from "../connectors/index.js";
+import type {
+  MessagingConnector,
+  WebhookEvent,
+} from "../connectors/MessagingConnector.js";
+import { resolvePodOwnerUserId } from "../services/capabilities/pod-owner.js";
 import { MessagingAccountService } from "../services/messaging-account-service.js";
 import {
   recordInboundMessage,
@@ -54,8 +79,18 @@ import {
   calBookingIdempotencyKey,
 } from "../services/calcom/booking-graph.js";
 import { mapMailgunInboundToMessage } from "../services/mailgun/map-inbound-to-message.js";
-import { collectMailgunAttachments } from "../services/mailgun/collect-mailgun-attachments.js";
+import {
+  collectMailgunAttachments,
+  type MailgunFilePart,
+} from "../services/mailgun/collect-mailgun-attachments.js";
 import { holdMailgunAttachments } from "../services/mailgun/hold-mailgun-attachments.js";
+import {
+  discardStagedMailgunAttachments,
+  readStagedMailgunAttachments,
+  stagedMailgunFile,
+  stageMailgunAttachments,
+  type StagedMailgunFile,
+} from "../services/mailgun/stage-mailgun-attachments.js";
 import { resolveToolByWebhookToken } from "../services/webhooks/resolve-tool-by-webhook-token.js";
 import {
   postizWebhookPayload,
@@ -184,11 +219,6 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
     return c.json({ error: "Payload too large" }, 413);
   }
 
-  const rawBody = await c.req.text();
-  if (rawBody.length > MAX_INBOUND_WEBHOOK_BODY) {
-    return c.json({ error: "Payload too large" }, 413);
-  }
-
   // Only an INBOUND source receives here (0362). An outbound row's secret is
   // known to the endpoint the pod DELIVERS to, so accepting it here let that
   // third party forge signed events into the space's automations (pre-launch
@@ -216,31 +246,40 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
       "Inbound webhook source's signing secret cannot be read (secret_unresolvable)"
     );
   }
-  const expected =
-    signingSecret != null
-      ? `sha256=${createHmac("sha256", signingSecret).update(rawBody).digest("hex")}`
-      : "";
+  // No source or no readable secret: the same 401 as a bad signature, and the
+  // body is not read.
+  if (!subscription || signingSecret == null) {
+    logger.warn(
+      { subscriptionId, known: subscription != null, keyLive: false },
+      "Rejected inbound webhook (unknown source, invalid signature or revoked key)"
+    );
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+
+  // The body is read only now: the source is known and can verify it (the
+  // app's streamed cap bounds the read).
+  const rawBody = await c.req.text();
+  if (rawBody.length > MAX_INBOUND_WEBHOOK_BODY) {
+    return c.json({ error: "Payload too large" }, 413);
+  }
+  const expected = `sha256=${createHmac("sha256", signingSecret).update(rawBody).digest("hex")}`;
   const sigBuf = Buffer.from(signature);
   const expBuf = Buffer.from(expected);
   const sigValid =
-    subscription != null &&
-    signingSecret != null &&
-    sigBuf.length === expBuf.length &&
-    timingSafeEqual(sigBuf, expBuf);
+    sigBuf.length === expBuf.length && timingSafeEqual(sigBuf, expBuf);
 
   // A source created by an API key lives only while that key does: the same
   // rule the outbound worker applies (S2, `subscriptionKeyLive`).
   const keyLive =
     sigValid &&
-    subscription != null &&
     subscriptionKeyLive(
       subscription.apiKeyId,
       await liveApiKeyIds([subscription.apiKeyId])
     );
 
-  if (!sigValid || !subscription || !keyLive) {
+  if (!sigValid || !keyLive) {
     logger.warn(
-      { subscriptionId, known: subscription != null, keyLive },
+      { subscriptionId, known: true, keyLive },
       "Rejected inbound webhook (unknown source, invalid signature or revoked key)"
     );
     return c.json({ error: "Unauthorized" }, 401);
@@ -279,7 +318,7 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
     });
   } catch (err) {
     logger.error(
-      { err, subscriptionId },
+      { error: inboundFailureText(err), subscriptionId },
       "Inbound webhook could not be stored — answered 500 so the sender retries"
     );
     return c.json({ error: "Delivery not stored" }, 500);
@@ -310,6 +349,64 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
   return c.json({ received: true }, 200);
 });
 
+/**
+ * The n8n inbox door is gone: n8n posts to a source like any service. Whoever
+ * still calls the old address is told where to go. Delete once no caller is left.
+ */
+webhooksInboundRouter.all("/n8n/inbox", (c) =>
+  c.json(
+    {
+      error:
+        "This address is closed: create an inbound webhook source and post to /api/webhooks/inbound/<source id>, signed with its secret.",
+    },
+    410
+  )
+);
+
+// ── A provider's delivery: stored, then acted on FROM the row ─────────────────
+//
+// Every provider route below verifies its sender first (an unverified one can
+// store nothing), then stores the delivery and answers 200: what the provider
+// is told is "we hold it". Its act is the handler registered for the door
+// (`registerInboundWebhookHandlers`), run from the row by the inline attempt
+// and by the sweeper's retries. A throw leaves the row owed; after
+// INBOUND_DELIVERY_MAX_ATTEMPTS it stays undelivered with its `last_error`.
+
+/**
+ * Store one verified delivery and act on it. 500 = not stored: resend.
+ * `onNotKept` runs when no row was made for it (a failure, or a duplicate).
+ */
+async function storeThenAct(
+  c: Context,
+  input: RecordInboundDeliveryInput,
+  onNotKept?: () => Promise<void>
+) {
+  let stored: { id: string; duplicate: boolean };
+  try {
+    stored = await recordInboundDelivery(db, input);
+  } catch (err) {
+    logger.error(
+      { error: inboundFailureText(err), source: input.source },
+      "Provider webhook could not be stored — answered 500 so it is sent again"
+    );
+    await onNotKept?.();
+    return c.json({ error: "Delivery not stored" }, 500);
+  }
+  if (stored.duplicate) {
+    await onNotKept?.();
+    return c.json({ received: true, deduped: true }, 200);
+  }
+  await dispatchInboundDelivery(stored.id);
+  return c.json({ received: true }, 200);
+}
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/** A stored delivery of a tool's webhook: the body exactly as it was sent. */
+const storedToolBody = z.object({ toolId: z.string(), body: z.string() });
+
 // ── Cal.com inbound webhook — bookings → CRM graph ────────────────────────────
 //
 // Cal.com POSTs booking events here. We verify the signature (header
@@ -336,7 +433,8 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
 // Config lives on the `cal_com` tool: metadata.calcom.webhook =
 //   { token, secretVaultRef, workspaceId?, ownerUserId?, seen: { "<uid>:<trigger>": iso } }
 // The `:token` path segment selects + authorizes the config (unknown → 404, no leak).
-// Missed webhooks (pod down) are self-healed by the Cal backfill poller.
+// `seen` is shared with the backfill poller (bookings it already filed); the
+// poller also heals the webhooks a pod that was down never received.
 interface CalcomWebhookConfig {
   token?: string;
   secretVaultRef?: string;
@@ -345,21 +443,33 @@ interface CalcomWebhookConfig {
   seen?: Record<string, string>;
 }
 
-// Best-effort maintenance update of the event a prior BOOKING_CREATED materialized,
-// matched by calBookingUid. Reschedule → new times/link; cancel → status flag.
-// Returns the number of event rows patched — 0 means the event doesn't exist yet
-// (its capture proposal is still pending approval) or the uid changed. The caller
-// uses that to avoid falsely marking an unapplied reschedule/cancel as "seen".
+/** The payload's envelope, as Cal.com signs it. */
+interface CalEnvelope {
+  triggerEvent?: string;
+  createdAt?: string;
+  payload?: CalBookingPayload;
+}
+
+const CAL_TRIGGERS = new Set([
+  "BOOKING_CREATED",
+  "BOOKING_RESCHEDULED",
+  "BOOKING_CANCELLED",
+]);
+
+// Update the event a prior BOOKING_CREATED materialized, matched by
+// calBookingUid. Reschedule → new times; cancel → status. Safe to run twice:
+// only values that differ are written, and each write owes its fact with it.
+// `matched` 0 = the event does not exist yet (its proposal is pending) or never
+// will here; `refused` = why the status door will never take the move.
 //
-// v1 LIMITATION (NEEDS-DOGFOOD against a real Cal.com reschedule): Cal may assign a
-// NEW uid on reschedule (reschedule = cancel-old + new-booking), in which case this
-// won't match the stored event. Verify the real payload before hardening; today a
-// reschedule pre-approval, or with a changed uid, is left for manual reconciliation.
+// LIMITATION (NEEDS-DOGFOOD against a real Cal.com reschedule): Cal may assign a
+// NEW uid on reschedule (reschedule = cancel-old + new-booking), in which case
+// this won't match the stored event and the delivery ends with a note.
 async function updateBookingEvent(
   uid: string,
   workspaceId: string | null,
   patch: Record<string, unknown>
-): Promise<number> {
+): Promise<{ matched: number; refused: string[] }> {
   const rows = await db.query.entities.findMany({
     where: and(
       eq(entities.type, "event"),
@@ -368,6 +478,7 @@ async function updateBookingEvent(
     ),
     columns: { id: true, profileId: true, userId: true },
   });
+  const refused: string[] = [];
   for (const r of rows) {
     // The event kind's LIFECYCLE key (a cancel) is a status move: it goes
     // through the one door (`moveStatus`, system actor — the booking system
@@ -391,29 +502,236 @@ async function updateBookingEvent(
           reason: "Cal.com booking update",
           workspaceId,
         });
-        if (moved.status === "refused" || moved.status === "conflict") {
-          logger.warn(
-            { entityId: r.id, to, moved },
-            "cal.com webhook: status move not applied"
-          );
+        if (moved.status === "conflict") {
+          throw new Error("the event's status moved meanwhile");
+        }
+        if (moved.status === "refused" || moved.status === "denied") {
+          refused.push(moved.reason);
         }
       }
     }
     if (Object.keys(rest).length === 0) continue;
-    await db
-      .update(entities)
-      .set({
-        properties: drizzleSql`COALESCE(${entities.properties}, '{}'::jsonb) || ${JSON.stringify(rest)}::jsonb`,
-        updatedAt: new Date(),
-      })
-      .where(eq(entities.id, r.id));
+    const owed = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({
+          type: entities.type,
+          workspaceId: entities.workspaceId,
+          properties: entities.properties,
+        })
+        .from(entities)
+        .where(eq(entities.id, r.id))
+        .for("update");
+      const before = (current?.properties ?? {}) as Record<string, unknown>;
+      const changed = changedKeysOf(before, rest);
+      if (!current || Object.keys(changed).length === 0) return null;
+      await tx
+        .update(entities)
+        .set({
+          properties: drizzleSql`COALESCE(${entities.properties}, '{}'::jsonb) || ${JSON.stringify(changed)}::jsonb`,
+          updatedAt: new Date(),
+        })
+        .where(eq(entities.id, r.id));
+      return oweEvent(tx, {
+        subjectType: "entity",
+        action: "update",
+        subjectId: r.id,
+        userId: r.userId,
+        workspaceId: current.workspaceId,
+        source: "system",
+        data: {
+          ...changedPropertiesData(before, changed),
+          profileSlug: current.type,
+        },
+        delivery: "full",
+      });
+    });
+    if (owed) await dispatchOwed(owed);
   }
-  return rows.length;
+  return { matched: rows.length, refused };
+}
+
+/** Did a later reschedule of this booking reach us? Then this one is history. */
+async function laterReschedule(
+  row: StoredInboundDelivery,
+  keyPrefix: string
+): Promise<boolean> {
+  const later = await db.query.inboundDeliveries.findFirst({
+    where: and(
+      eq(inboundDeliveries.source, "calcom"),
+      eq(inboundDeliveries.userId, row.userId),
+      drizzleSql`starts_with(${inboundDeliveries.deliveryId}, ${keyPrefix})`,
+      drizzleSql`${inboundDeliveries.receivedAt} > (SELECT d.received_at FROM inbound_deliveries d WHERE d.id = ${row.id})`
+    ),
+    columns: { id: true },
+  });
+  return later != null;
+}
+
+/** Tries before "no event" is an answer: Cal.com may deliver out of order. */
+const CAL_NO_EVENT_TRIES = 3;
+
+/**
+ * Will this booking's event still come? Its request waits for a decision, or
+ * its creation reached us and is not filed yet.
+ */
+async function bookingStillComes(
+  row: StoredInboundDelivery,
+  toolId: string,
+  uid: string
+): Promise<boolean> {
+  const request = await db.query.proposals.findFirst({
+    where: and(
+      inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
+      drizzleSql`${proposals.data} ->> 'idempotencyKey' = ${calBookingIdempotencyKey(toolId, uid)}`
+    ),
+    columns: { id: true },
+  });
+  if (request) return true;
+  const created = await db.query.inboundDeliveries.findFirst({
+    where: and(
+      eq(inboundDeliveries.source, "calcom"),
+      eq(inboundDeliveries.userId, row.userId),
+      drizzleSql`starts_with(${inboundDeliveries.deliveryId}, ${calDeliveryPrefix(toolId, uid, "BOOKING_CREATED")})`,
+      isNull(inboundDeliveries.dispatchedAt)
+    ),
+    columns: { id: true },
+  });
+  return created != null;
+}
+
+/** The raw body an earlier try of this delivery already staged, if any. */
+async function stagedCalBody(
+  row: StoredInboundDelivery,
+  uid: string
+): Promise<string | undefined> {
+  if ((row.attempts ?? 1) <= 1) return undefined;
+  const staged = await db.query.documents.findFirst({
+    where: and(
+      eq(documents.userId, row.userId),
+      isNull(documents.deletedAt),
+      drizzleSql`${documents.metadata} #>> '{intakeSource,door}' = 'calcom.webhook'`,
+      drizzleSql`${documents.metadata} #>> '{intakeSource,externalRef}' = ${uid}`
+    ),
+    columns: { id: true },
+  });
+  return staged?.id;
+}
+
+/** The act of one stored Cal.com delivery. */
+async function actOnCalBooking(
+  row: StoredInboundDelivery
+): Promise<string | void> {
+  const { toolId, body: rawBody } = storedToolBody.parse(row.payload);
+  const envelope = JSON.parse(rawBody) as CalEnvelope;
+  const trigger = envelope.triggerEvent ?? "";
+  const payload = envelope.payload ?? {};
+  const uid = payload.uid?.trim() ?? "";
+  const ownerUserId = row.userId;
+  const workspaceId = row.workspaceId;
+
+  if (trigger === "BOOKING_CREATED") {
+    // Capture acts, through the membership of the tool's person.
+    const captureAgentId = await getCaptureAgentUserId();
+    // The booking's attribution-event is timed at the booking's creation:
+    // the payload's own `createdAt` when it has one, else the envelope's
+    // (Cal.com stamps it when the booking fires), else now.
+    const { entities: graphEntities, relations } = await bookingGraphFor(
+      payload,
+      {
+        userId: ownerUserId,
+        workspaceId,
+        receivedAt: envelope.createdAt?.trim() || new Date().toISOString(),
+      }
+    );
+    // The RAW door: the verified body is staged as a capture source owned by
+    // the tool's HUMAN owner BEFORE anything is filed. A body we could not
+    // stage is not filed: the throw leaves the delivery owed.
+    const rawStaged = await stageCaptureSources({
+      database: db,
+      userId: ownerUserId,
+      workspaceId,
+      sessionId: null,
+      door: "calcom.webhook",
+      ...(uid ? { externalRef: uid } : {}),
+      source: { text: rawBody },
+      reuseSourceDocumentId: await stagedCalBody(row, uid),
+    });
+    if (rawStaged.sourceDocumentIds.length === 0) {
+      // Why is in the staging door's own log: its text may quote the body.
+      throw new Error("the raw booking could not be staged");
+    }
+    await submitCaptureGraph({
+      sourceDocumentIds: rawStaged.sourceDocumentIds,
+      userId: ownerUserId,
+      ...(captureAgentId ? { agentUserId: captureAgentId } : {}),
+      workspaceId,
+      entities: graphEntities,
+      relations,
+      summary: `Cal.com booking — ${payload.title ?? uid}`,
+      // Retain the ORIGINAL webhook body on the proposal: a rejected proposal
+      // is never deleted and `mapBookingToGraph` is lossy, while the delivery
+      // row is dropped after its retention.
+      rawSource: {
+        // Bound enforced by `submitCaptureGraph` (RAW_SOURCE_MAX_CHARS) —
+        // this literal was one of three different caller-side caps.
+        rawText: rawBody,
+        mimeType: "application/json",
+        label: `Cal.com ${trigger} — ${payload.title ?? uid}`,
+        // Namespaced by tool: submitCaptureGraph looks idempotency keys up by
+        // (userId, key) and userId here is the SHARED capture-agent, so a bare
+        // `<uid>:<trigger>` would be a pod-GLOBAL key across every cal.com
+        // tool. It also OVERRIDES the content hash, so a re-delivery with an
+        // edited payload returns the prior proposal rather than filing a new
+        // one — acceptable for a booking (uid+trigger identifies the event),
+        // but only once the key cannot collide across tools. The backfill
+        // files under the SAME key, so neither lane can land a booking (or
+        // its attribution-event) twice.
+        idempotencyKey: calBookingIdempotencyKey(toolId, uid, trigger),
+      },
+    });
+    // The backfill reads it: a booking filed here is not filed again there.
+    await markWebhookSeen(toolId, "calcom", `${uid}:${trigger}`);
+    return;
+  }
+
+  let patch: Record<string, unknown>;
+  if (trigger === "BOOKING_RESCHEDULED") {
+    if (await laterReschedule(row, calDeliveryPrefix(toolId, uid, trigger))) {
+      return "a later reschedule of this booking replaced it";
+    }
+    const startDate = (payload.startTime ?? payload.start)?.trim();
+    const endDate = (payload.endTime ?? payload.end)?.trim();
+    patch = {
+      ...(startDate ? { startDate } : {}),
+      ...(endDate ? { endDate } : {}),
+    };
+  } else {
+    patch = { status: "cancelled" };
+  }
+  const { matched, refused } = await updateBookingEvent(
+    uid,
+    workspaceId,
+    patch
+  );
+  if (matched === 0) {
+    // Thrown, so it is tried again: the booking may still await its approval.
+    if (
+      (row.attempts ?? 1) < CAL_NO_EVENT_TRIES ||
+      (await bookingStillComes(row, toolId, uid))
+    ) {
+      throw new Error("no event holds this booking yet");
+    }
+    return "this booking has no event here, and no request for one waits";
+  }
+  if (refused.length > 0) return `status not moved: ${refused.join("; ")}`;
+}
+
+function calDeliveryPrefix(toolId: string, uid: string, trigger: string) {
+  return `${toolId}:${uid}:${trigger}:`;
 }
 
 webhooksInboundRouter.post("/calcom/:token", async (c) => {
   const token = c.req.param("token");
-  const rawBody = await c.req.text();
 
   // Resolve the cal_com tool ROW WHOSE TOKEN MATCHES — a pod can have more than
   // one cal_com tool (one per workspace); an unscoped findFirst-by-name would
@@ -432,6 +750,10 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
   ) {
     return c.json({ error: "Not found" }, 404);
   }
+
+  // The body is read only now: the token matched (the app's streamed cap
+  // bounds the read).
+  const rawBody = await c.req.text();
 
   const ownerUserId = cfg.ownerUserId ?? calTool.createdBy;
   const workspaceId = cfg.workspaceId ?? calTool.workspaceId ?? null;
@@ -453,11 +775,7 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
     return c.json({ error: "Invalid signature" }, 401);
   }
 
-  let envelope: {
-    triggerEvent?: string;
-    createdAt?: string;
-    payload?: CalBookingPayload;
-  } | null;
+  let envelope: CalEnvelope | null;
   try {
     envelope = JSON.parse(rawBody);
   } catch {
@@ -471,141 +789,33 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
     return c.json({ received: true, ignored: true }, 200);
   }
 
-  // Idempotency: dedup on uid + trigger. Already handled → ack no-op.
-  const seenKey = `${uid}:${trigger}`;
-  if (cfg.seen && cfg.seen[seenKey]) {
+  if (!CAL_TRIGGERS.has(trigger)) {
+    return c.json({ received: true, ignored: true }, 200);
+  }
+
+  // The backfill (or an earlier delivery) already filed this booking.
+  if (trigger === "BOOKING_CREATED" && cfg.seen?.[`${uid}:${trigger}`]) {
     return c.json({ received: true, deduped: true }, 200);
   }
 
-  // Do the work best-effort. On failure we STILL 200 (Cal retries on non-2xx,
-  // which would storm) — the backfill poller is the safety net for a lost event.
-  // `markSeen` is only set once the work actually landed, so an unapplied
-  // reschedule/cancel (event not materialized yet) is NOT recorded as handled.
-  let markSeen = false;
-  // What became of a BOOKING_CREATED: applied at once, or filed for review.
-  let landed: "applied" | "proposed" | undefined;
-  try {
-    if (trigger === "BOOKING_CREATED") {
-      // Capture acts, through the membership of the tool's person.
-      const captureAgentId = await getCaptureAgentUserId();
-      // The booking's attribution-event is timed at the booking's creation:
-      // the payload's own `createdAt` when it has one, else the envelope's
-      // (Cal.com stamps it when the booking fires), else now.
-      const { entities: graphEntities, relations } = await bookingGraphFor(
-        payload,
-        {
-          userId: ownerUserId,
-          workspaceId,
-          receivedAt: envelope?.createdAt?.trim() || new Date().toISOString(),
-        }
-      );
-      // The RAW door: the verified body is staged as a capture source owned by
-      // the tool's HUMAN owner BEFORE anything is filed. `markSeen` stops Cal.com
-      // retrying, so a body we could not store must NOT be marked handled — the
-      // throw lands in the catch below (deferred, backfill retries).
-      const rawStaged = await stageCaptureSources({
-        database: db,
-        userId: ownerUserId,
-        workspaceId,
-        sessionId: null,
-        door: "calcom.webhook",
-        ...(uid ? { externalRef: uid } : {}),
-        source: { text: rawBody },
-      });
-      if (rawStaged.sourceDocumentIds.length === 0) {
-        throw new Error(
-          `cal.com webhook: raw body NOT stored (${rawStaged.errors.join("; ")})`
-        );
-      }
-      const filed = await submitCaptureGraph({
-        sourceDocumentIds: rawStaged.sourceDocumentIds,
-        userId: ownerUserId,
-        ...(captureAgentId ? { agentUserId: captureAgentId } : {}),
-        workspaceId,
-        entities: graphEntities,
-        relations,
-        summary: `Cal.com booking — ${payload.title ?? uid}`,
-        // Retain the ORIGINAL webhook body on the proposal.
-        //
-        // Unlike every bridge path (Discord/mail/LinkedIn/Fireflies), a Cal.com
-        // booking has no sensor-landing step — nothing writes a `messages` row
-        // first — so the proposal was the only record that this booking ever
-        // arrived. Rejected proposals are never deleted, so carrying rawSource
-        // here makes the raw body survive a rejection; without it, `markSeen`
-        // below tells Cal.com not to retry and the original payload is gone for
-        // good. `mapBookingToGraph` is lossy by design, so the derived graph is
-        // not a substitute for the body it came from.
-        rawSource: {
-          // Bound enforced by `submitCaptureGraph` (RAW_SOURCE_MAX_CHARS) —
-          // this literal was one of three different caller-side caps.
-          rawText: rawBody,
-          mimeType: "application/json",
-          label: `Cal.com ${trigger} — ${payload.title ?? uid}`,
-          // Namespaced by tool: submitCaptureGraph looks idempotency keys up by
-          // (userId, key) and userId here is the SHARED capture-agent, so a bare
-          // `<uid>:<trigger>` would be a pod-GLOBAL key across every cal.com
-          // tool. It also OVERRIDES the content hash, so a re-delivery with an
-          // edited payload returns the prior proposal rather than filing a new
-          // one — acceptable for a booking (uid+trigger identifies the event),
-          // but only once the key cannot collide across tools. The backfill
-          // files under the SAME key, so neither lane can land a booking (or
-          // its attribution-event) twice.
-          idempotencyKey: calBookingIdempotencyKey(calTool.id, uid, trigger),
-        },
-      });
-      landed = filed?.applied === true ? "applied" : "proposed";
-      markSeen = true;
-    } else if (trigger === "BOOKING_RESCHEDULED") {
-      const startDate = (payload.startTime ?? payload.start)?.trim();
-      const endDate = (payload.endTime ?? payload.end)?.trim();
-      const matched = await updateBookingEvent(uid, workspaceId, {
-        ...(startDate ? { startDate } : {}),
-        ...(endDate ? { endDate } : {}),
-      });
-      markSeen = matched > 0;
-      if (!matched)
-        logger.info(
-          { toolId: calTool.id, uid },
-          "cal.com webhook: reschedule not applied — event not yet materialized or uid changed (left unmarked, not reconciled in v1)"
-        );
-    } else if (trigger === "BOOKING_CANCELLED") {
-      const matched = await updateBookingEvent(uid, workspaceId, {
-        status: "cancelled",
-      });
-      markSeen = matched > 0;
-      if (!matched)
-        logger.info(
-          { toolId: calTool.id, uid },
-          "cal.com webhook: cancel not applied — event not yet materialized or uid changed (left unmarked)"
-        );
-    } else {
-      return c.json({ received: true, ignored: true }, 200);
-    }
-  } catch (err) {
-    logger.error(
-      { err, toolId: calTool.id, trigger, uid },
-      "cal.com webhook: handler failed (backfill will retry)"
-    );
-    return c.json({ received: true, deferred: true }, 200);
-  }
-
-  // Nothing landed (e.g. a pre-approval reschedule) → don't mark seen, just ack.
-  if (!markSeen) {
-    return c.json({ received: true, unapplied: true }, 200);
-  }
-
-  // Mark seen via the shared race-safe single-leaf writer (see markWebhookSeen).
-  await markWebhookSeen(calTool.id, "calcom", seenKey);
-
-  return c.json({ received: true, ...(landed ? { landed } : {}) }, 200);
+  // Cal.com sends no delivery id: the same body is the same delivery, and a
+  // second reschedule of one booking (another body) is another.
+  return storeThenAct(c, {
+    source: "calcom",
+    userId: ownerUserId,
+    workspaceId,
+    deliveryId: `${calDeliveryPrefix(calTool.id, uid, trigger)}${sha256(rawBody)}`,
+    event: trigger,
+    payload: { toolId: calTool.id, body: rawBody },
+  });
 });
 
 // ── Fireflies inbound webhook — meeting transcripts → channel/message ─────────
 //
 // Fireflies fires ONE event, `Transcription complete`, with a MINIMAL payload
 // { meetingId, eventType, clientReferenceId } — no transcript body. We verify,
-// dedup on meetingId, and ACK-THEN-PROCESS: enqueue a `fireflies-ingest` pg-boss
-// job that follows up with a GraphQL fetch (fireflies_get_transcript) and lands
+// dedup on meetingId, STORE the delivery, then enqueue FROM the row a
+// `fireflies-ingest` pg-boss job that follows up with a GraphQL fetch (fireflies_get_transcript) and lands
 // the transcript as a channel MESSAGE via recordInboundMessage. Returning fast is
 // deliberate — the fetch is off the request path (timeout/retry safety), and the
 // backfill poller recovers anything the webhook drops.
@@ -624,6 +834,12 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
 // The seen-map is written by the INGEST RUNNER only, AFTER the message lands (not
 // here) — so a fetch/ingest failure leaves the meeting unseen for the backfill
 // poller to retry. This route only READS `seen` to skip re-enqueueing.
+interface FirefliesEnvelope {
+  meetingId?: string;
+  eventType?: string;
+  clientReferenceId?: string;
+}
+
 interface FirefliesWebhookConfig {
   token?: string;
   secretVaultRef?: string;
@@ -642,10 +858,6 @@ webhooksInboundRouter.post("/fireflies/:token", async (c) => {
   ) {
     return c.json({ error: "Payload too large" }, 413);
   }
-  const rawBody = await c.req.text();
-  if (rawBody.length > MAX_INBOUND_WEBHOOK_BODY) {
-    return c.json({ error: "Payload too large" }, 413);
-  }
 
   // Resolve the fireflies tool ROW WHOSE TOKEN MATCHES — see resolveToolByWebhookToken
   // doc comment (unscoped findFirst-by-name 404s a legitimate webhook when the
@@ -661,6 +873,12 @@ webhooksInboundRouter.post("/fireflies/:token", async (c) => {
   const cfg = metadata.fireflies?.webhook;
   if (!ffTool || !cfg?.token || !tokensMatch(cfg.token, token)) {
     return c.json({ error: "Not found" }, 404);
+  }
+
+  // The body is read only now: the token matched.
+  const rawBody = await c.req.text();
+  if (rawBody.length > MAX_INBOUND_WEBHOOK_BODY) {
+    return c.json({ error: "Payload too large" }, 413);
   }
 
   const ownerUserId = cfg.ownerUserId ?? ffTool.createdBy;
@@ -690,11 +908,7 @@ webhooksInboundRouter.post("/fireflies/:token", async (c) => {
     }
   }
 
-  let envelope: {
-    meetingId?: string;
-    eventType?: string;
-    clientReferenceId?: string;
-  } | null;
+  let envelope: FirefliesEnvelope | null;
   try {
     envelope = JSON.parse(rawBody);
   } catch {
@@ -717,34 +931,41 @@ webhooksInboundRouter.post("/fireflies/:token", async (c) => {
     return c.json({ received: true, deduped: true }, 200);
   }
 
-  // Ack-then-process: enqueue the fetch-then-land job with pg-boss retry safety.
-  const jobData: FirefliesIngestJobData = {
-    meetingId,
-    clientReferenceId: envelope?.clientReferenceId ?? null,
-    toolId: ffTool.id,
+  return storeThenAct(c, {
+    source: "fireflies",
+    userId: ownerUserId,
     workspaceId,
-    ownerUserId,
-  };
-  try {
-    await getBoss().send(FIREFLIES_INGEST_QUEUE, jobData, {
-      retryLimit: 5,
-      retryDelay: 30,
-      retryBackoff: true,
-      expireInSeconds: 300,
-    });
-  } catch (err) {
-    // Not queued: say so (503) rather than 200 "queued" (pre-launch audit
-    // 2026-10-28, webhooks F6). The meeting is not marked seen, so a sender
-    // retry or the backfill poller lands it.
-    logger.error(
-      { err, toolId: ffTool.id, meetingId },
-      "fireflies webhook: enqueue failed (backfill will retry)"
-    );
-    return c.json({ error: "Not queued, retry later" }, 503);
-  }
-
-  return c.json({ received: true, queued: true }, 200);
+    // One transcript per meeting, however often it is announced.
+    deliveryId: `${ffTool.id}:${meetingId}`,
+    event: eventType,
+    payload: { toolId: ffTool.id, body: rawBody },
+  });
 });
+
+/**
+ * The act of one stored Fireflies delivery: queue the fetch-then-land job. A
+ * queue that is down leaves the row owed; a second job for one meeting lands
+ * nothing twice (the ingest is keyed on the meeting).
+ */
+async function actOnFirefliesTranscript(
+  row: StoredInboundDelivery
+): Promise<void> {
+  const { toolId, body } = storedToolBody.parse(row.payload);
+  const envelope = JSON.parse(body) as FirefliesEnvelope;
+  const jobData: FirefliesIngestJobData = {
+    meetingId: envelope.meetingId?.trim() ?? "",
+    clientReferenceId: envelope.clientReferenceId ?? null,
+    toolId,
+    workspaceId: row.workspaceId,
+    ownerUserId: row.userId,
+  };
+  await getBoss().send(FIREFLIES_INGEST_QUEUE, jobData, {
+    retryLimit: 5,
+    retryDelay: 30,
+    retryBackoff: true,
+    expireInSeconds: 300,
+  });
+}
 
 // ── Mailgun inbound webhook — client email → channel/message ────────────────
 //
@@ -909,38 +1130,101 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
     return c.json({ received: true, ignored: true }, 200);
   }
 
+  // The files first: a row may only name files that are kept. With the storage
+  // down or absent the email's text still counts: it is stored, and each file
+  // is said to have failed on its message.
+  let files: StagedMailgunFile[] = [];
+  let notKept: MailgunFilePart[] = [];
+  try {
+    files = await stageMailgunAttachments(attachments.files);
+  } catch (err) {
+    notKept = attachments.files;
+    logger.error(
+      { err, toolId: mgTool.id, files: notKept.length },
+      "mailgun webhook: the email's files could not be kept — stored without them"
+    );
+  }
+  // Postgres keeps no NUL in jsonb or text.
+  const clean = (text: string) => text.replaceAll("\u0000", "");
+  return storeThenAct(
+    c,
+    {
+      source: "mailgun",
+      userId: ownerUserId,
+      workspaceId,
+      // Hashed: the Message-Id is the writer's own text, of any length.
+      deliveryId: `${mgTool.id}:${sha256(mapped.messageId)}`,
+      event: "email.received",
+      payload: {
+        toolId: mgTool.id,
+        messageId: clean(mapped.messageId),
+        senderEmail: clean(mapped.senderEmail),
+        text: clean(mapped.text),
+        files: files.map((f) => ({
+          key: f.key,
+          name: clean(f.name),
+          type: clean(f.type),
+        })),
+        notKept: notKept.map((f) => ({
+          name: clean(f.name),
+          type: clean(f.type),
+        })),
+        overCap: attachments.overCap,
+      } satisfies StoredMailgunEmail,
+    },
+    () => discardStagedMailgunAttachments(files)
+  );
+});
+
+const storedMailgunEmail = z.object({
+  toolId: z.string(),
+  messageId: z.string(),
+  senderEmail: z.string(),
+  text: z.string(),
+  files: z.array(stagedMailgunFile),
+  /** Files the storage could not take: said on the message as failed. */
+  notKept: z.array(stagedMailgunFile.omit({ key: true })).optional(),
+  /** Files past the cap: refused, counted on the message. */
+  overCap: z.number(),
+});
+type StoredMailgunEmail = z.infer<typeof storedMailgunEmail>;
+
+/** The act of one stored email: the message, then its files, then the mark. */
+async function actOnMailgunEmail(row: StoredInboundDelivery): Promise<void> {
+  const email = storedMailgunEmail.parse(row.payload);
+
   // Resolve the sender to an existing client entity via the strong `email`
   // signal. Unresolved → fall back to the sender email as the channel key
   // (unlinked channel, same posture as the Fireflies unlinked-transcript path).
   let resolvedClientEntityId: string | null = null;
   try {
     const resolution = await resolveIdentity(db, {
-      userId: ownerUserId,
-      signals: [{ type: "email", value: mapped.senderEmail }],
+      userId: row.userId,
+      signals: [{ type: "email", value: email.senderEmail }],
     });
     if (resolution.match === "strong" && resolution.entity) {
       resolvedClientEntityId = resolution.entity.id;
     }
   } catch (err) {
     logger.warn(
-      { err, senderEmail: mapped.senderEmail },
+      { err, senderEmail: email.senderEmail },
       "mailgun webhook: identity resolution failed — falling back to sender-email channel"
     );
   }
-  const externalId = resolvedClientEntityId ?? mapped.senderEmail;
+  const externalId = resolvedClientEntityId ?? email.senderEmail;
 
   const result = await recordInboundMessage({
     provider: "mailgun",
     externalId,
-    userId: ownerUserId,
-    workspaceId,
+    userId: row.userId,
+    workspaceId: row.workspaceId,
     // `recordInboundMessage` has no separate subject field — the mapper folds
     // "Subject: <subject>" into the stored text (mirrors fireflies' header).
-    text: mapped.text,
-    participant: mapped.senderEmail,
-    title: mapped.senderEmail,
-    idempotencySeed: mapped.messageId,
-    messageId: mapped.messageId,
+    text: email.text,
+    participant: email.senderEmail,
+    title: email.senderEmail,
+    idempotencySeed: email.messageId,
+    messageId: email.messageId,
     // A strong match is the person: the channel binds to them (not only
     // keyed by their id), so it follows them like any channel with a person.
     ...(resolvedClientEntityId
@@ -949,33 +1233,44 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
     // Origin: the Mailgun connector TOOL row is a real registry id.
     origin: {
       producerType: "tool",
-      producerId: mgTool.id,
+      producerId: email.toolId,
       producerName: "Mailgun inbound",
     },
   });
 
-  // Mark seen via the shared race-safe single-leaf writer.
-  if (result.recorded) {
-    await markWebhookSeen(mgTool.id, "mailgun", mapped.messageId);
-    // The email's own files (no fetch): held through the one door, bound to
-    // this channel + message, AFTER the message is recorded and marked seen
-    // (a Mailgun retry then dedups instead of holding twice). A refused file
-    // is a visible `heldFailure` on the message.
-    if (attachments.files.length + attachments.overCap > 0) {
-      if (result.messageRowId) {
-        await holdMailgunAttachments({
-          channelId: result.channelId,
-          messageId: result.messageRowId,
-          userId: ownerUserId,
-          workspaceId,
-          collected: attachments,
-        });
-      }
+  // The email's own files (no fetch): held through the one door, bound to the
+  // message, whose metadata then says each file's fate. That fate is also what
+  // tells a retry that the files are done.
+  const notKept = email.notKept ?? [];
+  if (email.files.length + notKept.length + email.overCap > 0) {
+    const message = await db.query.messages.findFirst({
+      // The owner's own message only: the hash comes from the writer's text.
+      where: and(
+        eq(messages.hash, result.inboundHash),
+        eq(messages.userId, row.userId)
+      ),
+      columns: { id: true, channelId: true, metadata: true },
+    });
+    const metadata = message?.metadata as
+      Record<string, unknown> | null | undefined;
+    if (message && !metadata?.attachments) {
+      await holdMailgunAttachments({
+        channelId: message.channelId,
+        messageId: message.id,
+        userId: row.userId,
+        workspaceId: row.workspaceId,
+        collected: {
+          files: await readStagedMailgunAttachments(email.files),
+          overCap: email.overCap,
+        },
+        notKept,
+      });
     }
+    await discardStagedMailgunAttachments(email.files);
   }
-
-  return c.json({ received: true, deduped: !result.recorded }, 200);
-});
+  // Last: a mark set earlier would hide an email whose files are still owed.
+  await markWebhookSeen(email.toolId, "mailgun", email.messageId);
+}
 
 // ── Postiz inbound webhook — a published post → the Synap post is Published ──
 //
@@ -989,8 +1284,8 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
 //
 // Config lives on the `postiz` tool: metadata.postiz.webhook =
 //   { token, workspaceId?, ownerUserId? }
-// No `seen` map: the post's own state is the dedup (a re-delivery writes
-// nothing and the status move answers `unchanged`).
+// No `seen` map: a re-delivery is stored once, and the post's own state is the
+// dedup of a retry (it writes nothing and the status move answers `unchanged`).
 interface PostizWebhookConfig {
   token?: string;
   workspaceId?: string | null;
@@ -1031,13 +1326,333 @@ webhooksInboundRouter.post("/postiz/:token", async (c) => {
     return c.json({ error: "Unexpected payload" }, 400);
   }
 
-  const result = await recordPostizPublished({
-    payload: parsed.data,
-    ownerUserId: cfg.ownerUserId ?? pzTool.createdBy,
+  return storeThenAct(c, {
+    source: "postiz",
+    userId: cfg.ownerUserId ?? pzTool.createdBy,
     workspaceId: cfg.workspaceId ?? pzTool.workspaceId ?? null,
+    // Postiz sends no delivery id: the same body is the same delivery.
+    deliveryId: `${pzTool.id}:${sha256(rawBody)}`,
+    event: "post.published",
+    payload: { toolId: pzTool.id, body: rawBody },
   });
-  return c.json({ received: true, ...result }, 200);
 });
+
+/** The act of one stored Postiz delivery; a returned note = what was left out. */
+async function actOnPostizPublished(
+  row: StoredInboundDelivery
+): Promise<string | void> {
+  const { body } = storedToolBody.parse(row.payload);
+  const { unmatched, refused } = await recordPostizPublished({
+    payload: postizWebhookPayload.parse(JSON.parse(body)),
+    ownerUserId: row.userId,
+    workspaceId: row.workspaceId,
+  });
+  const notes = [
+    ...(unmatched > 0
+      ? [`${unmatched} published post(s) match no post in the pod`]
+      : []),
+    ...refused.map((reason) => `status not moved: ${reason}`),
+  ];
+  if (notes.length > 0) return notes.join("; ");
+}
+
+// ── Unipile inbound webhook — messages, receipts, accounts ───────────────────
+//
+// Unipile v2 signs every delivery (`unipile-signature`, HMAC of the raw body
+// under the endpoint's secret). It retries a non-2xx twice (2 s, then 12 s)
+// and then never again, so our own retries carry what it no longer sends.
+
+function unknownAccount(externalId: string): string {
+  return `no connected account ${externalId}: stored only`;
+}
+
+const CONNECTED_SINCE = "the account was connected again since: stored only";
+
+/**
+ * Was the account connected again after this delivery (a disconnection, or a
+ * reconnection asked for) was received? Then it is history. Unipile has the
+ * last word: any write to our row moves its `updated_at`, an import's lease
+ * too. A failed read throws, so the row stays owed.
+ */
+async function connectedSince(
+  row: StoredInboundDelivery,
+  account: { accountExternalId: string; provider: string },
+  connector: MessagingConnector
+): Promise<boolean> {
+  const changed = await db.query.messagingAccounts.findFirst({
+    where: and(
+      eq(messagingAccounts.externalId, account.accountExternalId),
+      eq(messagingAccounts.provider, account.provider),
+      eq(messagingAccounts.status, "connected"),
+      drizzleSql`${messagingAccounts.updatedAt} > (SELECT d.received_at FROM inbound_deliveries d WHERE d.id = ${row.id})`
+    ),
+    columns: { userId: true },
+  });
+  if (!changed) return false;
+  const live = await connector.getAccounts(changed.userId);
+  return live.some(
+    (a) =>
+      a.externalId === account.accountExternalId && a.status === "connected"
+  );
+}
+
+const storedMessagingBody = z.object({ body: z.string() });
+
+/** The act of one stored Unipile delivery; a returned note = stored only, why. */
+async function actOnMessagingDelivery(
+  row: StoredInboundDelivery
+): Promise<string | void> {
+  const { body } = storedMessagingBody.parse(row.payload);
+  const connector = await getMessagingConnector();
+  if (!connector) throw new Error("the messaging connector is not configured");
+  const event = await connector.parseWebhook(body);
+  if (!event) {
+    return row.event
+      ? `${row.event}: not an event the pod uses, or its content is unreadable`
+      : "unreadable payload: stored only";
+  }
+
+  if (event.type === "message.created") {
+    const account = await db.query.messagingAccounts.findFirst({
+      where: and(
+        eq(messagingAccounts.externalId, event.accountExternalId),
+        eq(messagingAccounts.provider, event.provider)
+      ),
+    });
+    if (!account) return unknownAccount(event.accountExternalId);
+
+    // The channel's workspace at birth: the account's own pin, else the
+    // owner's first workspace (legacy unpinned rows).
+    const workspaceId = await accountHomeWorkspace(account);
+    if (!workspaceId) {
+      return "the account's owner has no space for its messages: stored only";
+    }
+
+    const m = event.message;
+    const outbound = m.direction === "outbound";
+
+    // WHO the conversation is with. Inbound: the sender. Outbound (the
+    // owner wrote from their own app, or the provider's echo of a pod
+    // send): the sender is the owner, so the person is the chat's 1:1
+    // counterpart — asked from the provider only for a chat the pod has no
+    // channel for yet. Never our own name or id.
+    let participantExternalId = outbound ? undefined : m.senderProviderId;
+    let participantName = outbound ? undefined : m.senderName;
+    let publicIdentifier = outbound ? undefined : m.senderPublicIdentifier;
+    const known = await db.query.channels.findFirst({
+      where: and(
+        eq(channels.userId, account.userId),
+        eq(channels.channelType, ChannelType.EXTERNAL),
+        eq(channels.externalSource, event.provider),
+        eq(channels.externalId, event.threadId)
+      ),
+      columns: { id: true, contextObjectId: true, metadata: true },
+    });
+    // A GROUP chat is never one person's channel: no sender binds it.
+    let groupChat =
+      (known?.metadata as Record<string, unknown> | null | undefined)
+        ?.groupChat === true;
+    if (!known && connector.getChat) {
+      try {
+        const chat = await connector.getChat(
+          account.externalId,
+          event.threadId
+        );
+        if (chat && !chat.counterpart) {
+          groupChat = true;
+        } else if (outbound) {
+          participantExternalId = chat?.counterpart?.providerId;
+          participantName = chat?.counterpart?.name;
+          publicIdentifier = chat?.counterpart?.publicIdentifier ?? undefined;
+        }
+      } catch (err) {
+        // The message is still recorded; the channel stays unbound until
+        // a message names the person.
+        logger.warn(
+          { err, threadId: event.threadId },
+          "Messaging webhook: chat counterpart unreadable"
+        );
+      }
+    }
+
+    // The person, when the pod knows them: their provider id, their
+    // handle, or one profile lookup within the daily budget (cached on the
+    // channel, never repeated). An unknown sender stays unbound.
+    let contextEntityId: string | null = null;
+    let participantLookup: ParticipantLookupRecord | undefined;
+    if (groupChat) {
+      participantExternalId = undefined;
+      participantName = undefined;
+    }
+    if (participantExternalId && !known?.contextObjectId) {
+      const who = await resolveParticipant({
+        provider: event.provider,
+        userId: account.userId,
+        account: { id: account.id, externalId: account.externalId },
+        providerId: participantExternalId,
+        publicIdentifier,
+        chatId: event.threadId,
+        connector,
+      });
+      contextEntityId = who.entityId;
+      participantLookup = who.lookup;
+    }
+
+    // Resolve-or-create the EXTERNAL channel + dedup-record the message +
+    // fire `external_message.received` (or `.sent` for an outbound one).
+    // The seed is the provider message id, as the history import hashes
+    // it, so a message both paths see lands once; the echo of a message the
+    // pod sent collapses onto its row by external message id.
+    await recordInboundMessage({
+      provider: event.provider,
+      externalId: event.threadId,
+      userId: account.userId,
+      workspaceId,
+      text: m.body,
+      participant: participantName,
+      participantExternalId,
+      accountExternalId: account.externalId,
+      title:
+        participantName ??
+        `${event.provider} ${groupChat ? "group" : "conversation"}`,
+      idempotencySeed: m.externalMessageId
+        ? `${event.threadId}:${m.externalMessageId}`
+        : `${event.threadId}:${m.sentAt}:${m.body}`,
+      messageId: m.externalMessageId || undefined,
+      sentAt: m.sentAt,
+      direction: outbound ? "outbound" : "inbound",
+      ...(contextEntityId ? { contextEntityId } : {}),
+      ...(participantLookup ? { participantLookup } : {}),
+      ...(groupChat ? { groupChat: true } : {}),
+      // Origin: the Unipile messaging bridge has no tools/sources registry
+      // row, so the producer is the provider slug under the `source` kind
+      // (channel-origin convention).
+      origin: {
+        producerType: "source",
+        producerId: event.provider,
+        producerName: `${event.provider} (Unipile)`,
+      },
+    });
+  } else if (event.type === "message.status") {
+    // A receipt: the other side got or read a message we sent. Moves its
+    // delivery status forward only (sent → delivered → read).
+    const account = await db.query.messagingAccounts.findFirst({
+      where: and(
+        eq(messagingAccounts.externalId, event.accountExternalId),
+        eq(messagingAccounts.provider, event.provider)
+      ),
+      columns: { userId: true },
+    });
+    if (!account) return unknownAccount(event.accountExternalId);
+    await advanceDeliveryStatus({
+      provider: event.provider,
+      userId: account.userId,
+      threadId: event.threadId,
+      externalMessageId: event.externalMessageId,
+      status: event.status,
+    });
+  } else if (event.type === "account.created") {
+    // `account.add` / `account.reconnect` (state = the user who started the
+    // hosted auth): auto-sync the newly connected account into our DB
+    // A failed read throws (the row stays owed): it is not "no such account".
+    const liveAccounts = await connector.getAccounts(event.userId);
+    const account = liveAccounts.find(
+      (a) => a.externalId === event.accountExternalId
+    );
+    if (!account) return "Unipile does not list this account for its user";
+    await MessagingAccountService.upsert({
+      userId: event.userId,
+      provider: account.provider,
+      externalId: account.externalId,
+      displayName: account.displayName,
+      status: account.status,
+    });
+    logger.info(
+      {
+        userId: event.userId,
+        externalId: event.accountExternalId,
+        provider: account.provider,
+      },
+      "Account auto-synced after hosted auth connection"
+    );
+    // A new account: make sure its events reach the pod, and bring in its
+    // history with the people already here (silently). Both are safe to
+    // queue twice, so a queue that is down is retried from the row.
+    const boss = getBoss();
+    await boss.send(MESSAGING_WEBHOOK_ENSURE_QUEUE, {});
+    await boss.send(MESSAGING_HISTORY_IMPORT_QUEUE, {
+      accountExternalId: account.externalId,
+      userId: event.userId,
+    } satisfies MessagingHistoryImportJobData);
+  } else if (event.type === "relation.created") {
+    // `relation.new`: a connection request was accepted. The person (found
+    // by their LinkedIn member id or handle, never created) is connected.
+    await recordAcceptedRelation({
+      accountExternalId: event.accountExternalId,
+      provider: event.provider,
+      providerId: event.providerId,
+      publicIdentifier: event.publicIdentifier,
+      connector,
+    });
+  } else if (event.type === "account.reconnection_required") {
+    if (await connectedSince(row, event, connector)) return CONNECTED_SINCE;
+    await MessagingAccountService.updateStatus(
+      event.accountExternalId,
+      event.provider,
+      "reconnection_required",
+      event.accountExternalId
+    );
+    logger.info(
+      { externalId: event.accountExternalId },
+      "Account reconnection required"
+    );
+  } else if (event.type === "account.disconnected") {
+    if (await connectedSince(row, event, connector)) return CONNECTED_SINCE;
+    await MessagingAccountService.updateStatus(
+      event.accountExternalId,
+      event.provider,
+      "disconnected",
+      event.accountExternalId
+    );
+    logger.info(
+      { externalId: event.accountExternalId },
+      "Account disconnected"
+    );
+  }
+}
+
+/** The sender's own name for the event, or null when the body is unreadable. */
+function messagingEventType(rawBody: string): string | null {
+  try {
+    const type = (JSON.parse(rawBody) as { type?: unknown } | null)?.type;
+    return typeof type === "string" ? type : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whose delivery it is: the connected account's person, the person who just
+ * connected it, else the pod's owner (an account the pod does not know).
+ */
+async function messagingDeliveryOwner(
+  event: WebhookEvent | null
+): Promise<{ userId: string | null; workspaceId: string | null }> {
+  if (event) {
+    const account = await db.query.messagingAccounts.findFirst({
+      where: and(
+        eq(messagingAccounts.externalId, event.accountExternalId),
+        eq(messagingAccounts.provider, event.provider)
+      ),
+      columns: { userId: true, workspaceId: true },
+    });
+    if (account) return account;
+    if (event.type === "account.created") {
+      return { userId: event.userId, workspaceId: null };
+    }
+  }
+  return { userId: await resolvePodOwnerUserId(), workspaceId: null };
+}
 
 webhooksInboundRouter.post("/messaging", async (c) => {
   const rawBody = await c.req.text();
@@ -1051,253 +1666,50 @@ webhooksInboundRouter.post("/messaging", async (c) => {
     return c.json({ error: "Messaging connector not configured" }, 503);
   }
 
-  // Unipile v2 signs every delivery (`unipile-signature`, HMAC of the raw body
-  // under the endpoint's secret); parseWebhook verifies it and returns null for
-  // a request that is not a signed event it handles — acknowledged, ignored.
-  let parsed: Awaited<ReturnType<typeof connector.parseWebhook>>;
+  let verified: boolean;
   try {
-    parsed = await connector.parseWebhook(headers, rawBody);
+    verified = await connector.verifyWebhook(headers, rawBody);
   } catch (err) {
     // The signing secrets could not be read from Unipile: a 503 makes it
-    // retry (2 s, then 12 s) instead of the event being dropped.
+    // retry instead of the event being dropped.
     logger.warn({ err }, "Messaging webhook could not be verified");
     return c.json({ error: "Webhook could not be verified" }, 503);
   }
+  if (!verified) return c.json({ error: "Invalid signature" }, 401);
 
-  if (!parsed) return c.json({ ok: true });
-  // Bind to a const so non-null narrowing holds inside the closures below
-  // (e.g. liveAccounts.find(a => a.externalId === event.accountExternalId)).
-  const event = parsed;
-
+  let owner: Awaited<ReturnType<typeof messagingDeliveryOwner>>;
   try {
-    if (event.type === "message.created") {
-      const account = await db.query.messagingAccounts.findFirst({
-        where: and(
-          eq(messagingAccounts.externalId, event.accountExternalId),
-          eq(messagingAccounts.provider, event.provider)
-        ),
-      });
-      if (!account) return c.json({ ok: true });
-
-      // The channel's workspace at birth: the account's own pin, else the
-      // owner's first workspace (legacy unpinned rows).
-      const workspaceId = await accountHomeWorkspace(account);
-      if (!workspaceId) {
-        logger.warn(
-          { userId: account.userId },
-          "No workspace found for messaging account owner"
-        );
-        return c.json({ ok: true });
-      }
-
-      const m = event.message;
-      const outbound = m.direction === "outbound";
-
-      // WHO the conversation is with. Inbound: the sender. Outbound (the
-      // owner wrote from their own app, or the provider's echo of a pod
-      // send): the sender is the owner, so the person is the chat's 1:1
-      // counterpart — asked from the provider only for a chat the pod has no
-      // channel for yet. Never our own name or id.
-      let participantExternalId = outbound ? undefined : m.senderProviderId;
-      let participantName = outbound ? undefined : m.senderName;
-      let publicIdentifier = outbound ? undefined : m.senderPublicIdentifier;
-      const known = await db.query.channels.findFirst({
-        where: and(
-          eq(channels.userId, account.userId),
-          eq(channels.channelType, ChannelType.EXTERNAL),
-          eq(channels.externalSource, event.provider),
-          eq(channels.externalId, event.threadId)
-        ),
-        columns: { id: true, contextObjectId: true, metadata: true },
-      });
-      // A GROUP chat is never one person's channel: no sender binds it.
-      let groupChat =
-        (known?.metadata as Record<string, unknown> | null | undefined)
-          ?.groupChat === true;
-      if (!known && connector.getChat) {
-        try {
-          const chat = await connector.getChat(
-            account.externalId,
-            event.threadId
-          );
-          if (chat && !chat.counterpart) {
-            groupChat = true;
-          } else if (outbound) {
-            participantExternalId = chat?.counterpart?.providerId;
-            participantName = chat?.counterpart?.name;
-            publicIdentifier = chat?.counterpart?.publicIdentifier ?? undefined;
-          }
-        } catch (err) {
-          // The message is still recorded; the channel stays unbound until
-          // a message names the person.
-          logger.warn(
-            { err, threadId: event.threadId },
-            "Messaging webhook: chat counterpart unreadable"
-          );
-        }
-      }
-
-      // The person, when the pod knows them: their provider id, their
-      // handle, or one profile lookup within the daily budget (cached on the
-      // channel, never repeated). An unknown sender stays unbound.
-      let contextEntityId: string | null = null;
-      let participantLookup: ParticipantLookupRecord | undefined;
-      if (groupChat) {
-        participantExternalId = undefined;
-        participantName = undefined;
-      }
-      if (participantExternalId && !known?.contextObjectId) {
-        const who = await resolveParticipant({
-          provider: event.provider,
-          userId: account.userId,
-          account: { id: account.id, externalId: account.externalId },
-          providerId: participantExternalId,
-          publicIdentifier,
-          chatId: event.threadId,
-          connector,
-        });
-        contextEntityId = who.entityId;
-        participantLookup = who.lookup;
-      }
-
-      // Resolve-or-create the EXTERNAL channel + dedup-record the message +
-      // fire `external_message.received` (or `.sent` for an outbound one).
-      // The seed is the provider message id, as the history import hashes
-      // it, so a message both paths see lands once; the echo of a message the
-      // pod sent collapses onto its row by external message id.
-      await recordInboundMessage({
-        provider: event.provider,
-        externalId: event.threadId,
-        userId: account.userId,
-        workspaceId,
-        text: m.body,
-        participant: participantName,
-        participantExternalId,
-        accountExternalId: account.externalId,
-        title:
-          participantName ??
-          `${event.provider} ${groupChat ? "group" : "conversation"}`,
-        idempotencySeed: m.externalMessageId
-          ? `${event.threadId}:${m.externalMessageId}`
-          : `${event.threadId}:${m.sentAt}:${m.body}`,
-        messageId: m.externalMessageId || undefined,
-        sentAt: m.sentAt,
-        direction: outbound ? "outbound" : "inbound",
-        ...(contextEntityId ? { contextEntityId } : {}),
-        ...(participantLookup ? { participantLookup } : {}),
-        ...(groupChat ? { groupChat: true } : {}),
-        // Origin: the Unipile messaging bridge has no tools/sources registry
-        // row, so the producer is the provider slug under the `source` kind
-        // (channel-origin convention).
-        origin: {
-          producerType: "source",
-          producerId: event.provider,
-          producerName: `${event.provider} (Unipile)`,
-        },
-      });
-    } else if (event.type === "message.status") {
-      // A receipt: the other side got or read a message we sent. Moves its
-      // delivery status forward only (sent → delivered → read).
-      const account = await db.query.messagingAccounts.findFirst({
-        where: and(
-          eq(messagingAccounts.externalId, event.accountExternalId),
-          eq(messagingAccounts.provider, event.provider)
-        ),
-        columns: { userId: true },
-      });
-      if (!account) return c.json({ ok: true });
-      await advanceDeliveryStatus({
-        provider: event.provider,
-        userId: account.userId,
-        threadId: event.threadId,
-        externalMessageId: event.externalMessageId,
-        status: event.status,
-      });
-    } else if (event.type === "account.created") {
-      // `account.add` / `account.reconnect` (state = the user who started the
-      // hosted auth): auto-sync the newly connected account into our DB
-      const connector = await getMessagingConnector();
-      if (connector) {
-        // A failed read throws to the handler (500, Unipile retries): it is
-        // not "no such account".
-        const liveAccounts = await connector.getAccounts(event.userId);
-        const account = liveAccounts.find(
-          (a) => a.externalId === event.accountExternalId
-        );
-        if (account) {
-          await MessagingAccountService.upsert({
-            userId: event.userId,
-            provider: account.provider,
-            externalId: account.externalId,
-            displayName: account.displayName,
-            status: account.status,
-          });
-          logger.info(
-            {
-              userId: event.userId,
-              externalId: event.accountExternalId,
-              provider: account.provider,
-            },
-            "Account auto-synced after hosted auth connection"
-          );
-          // A new account: make sure its events reach the pod, and bring in
-          // its history with the people already here (silently). Non-fatal:
-          // the account is connected either way.
-          try {
-            const boss = getBoss();
-            await boss.send(MESSAGING_WEBHOOK_ENSURE_QUEUE, {});
-            await boss.send(MESSAGING_HISTORY_IMPORT_QUEUE, {
-              accountExternalId: account.externalId,
-              userId: event.userId,
-            } satisfies MessagingHistoryImportJobData);
-          } catch (err) {
-            logger.warn(
-              { err, externalId: event.accountExternalId },
-              "Account connected; webhook check / history import not queued"
-            );
-          }
-        }
-      }
-    } else if (event.type === "relation.created") {
-      // `relation.new`: a connection request was accepted. The person (found
-      // by their LinkedIn member id or handle, never created) is connected.
-      await recordAcceptedRelation({
-        accountExternalId: event.accountExternalId,
-        provider: event.provider,
-        providerId: event.providerId,
-        publicIdentifier: event.publicIdentifier,
-        connector,
-      });
-    } else if (event.type === "account.reconnection_required") {
-      await MessagingAccountService.updateStatus(
-        event.accountExternalId,
-        event.provider,
-        "reconnection_required",
-        event.accountExternalId
-      );
-      logger.info(
-        { externalId: event.accountExternalId },
-        "Account reconnection required"
-      );
-    } else if (event.type === "account.disconnected") {
-      await MessagingAccountService.updateStatus(
-        event.accountExternalId,
-        event.provider,
-        "disconnected",
-        event.accountExternalId
-      );
-      logger.info(
-        { externalId: event.accountExternalId },
-        "Account disconnected"
-      );
-    }
+    owner = await messagingDeliveryOwner(await connector.parseWebhook(rawBody));
   } catch (err) {
-    // An authenticated event that was NOT handled is a 500 so Unipile retries
-    // it (recordInboundMessage is idempotent on its seed); it used to answer
-    // 200 and the message was lost (pre-launch audit 2026-10-28, webhooks F6).
-    logger.error({ err, event }, "Webhook handler error");
-    return c.json({ error: "Not handled, retry later" }, 500);
+    logger.error(
+      { error: inboundFailureText(err) },
+      "Messaging webhook: its owner could not be read"
+    );
+    return c.json({ error: "Delivery not stored" }, 500);
   }
-
-  return c.json({ ok: true });
+  if (!owner.userId) {
+    return c.json({ error: "This pod has no owner yet" }, 503);
+  }
+  return storeThenAct(c, {
+    source: "unipile",
+    userId: owner.userId,
+    workspaceId: owner.workspaceId,
+    // The same body is the same delivery.
+    deliveryId: sha256(rawBody),
+    event: messagingEventType(rawBody),
+    // Postgres keeps no NUL in jsonb; an unreadable body may hold one.
+    payload: { body: rawBody.replaceAll("\u0000", "") },
+  });
 });
+
+/**
+ * Registered at boot in every process role, so the sweeper's process holds the
+ * acts of the provider deliveries this router stores.
+ */
+export function registerInboundWebhookHandlers(): void {
+  registerInboundSourceHandler("calcom", actOnCalBooking);
+  registerInboundSourceHandler("unipile", actOnMessagingDelivery);
+  registerInboundSourceHandler("fireflies", actOnFirefliesTranscript);
+  registerInboundSourceHandler("postiz", actOnPostizPublished);
+  registerInboundSourceHandler("mailgun", actOnMailgunEmail);
+}

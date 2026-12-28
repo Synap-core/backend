@@ -67,12 +67,9 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async (e: Record<string, unknown>) => {
-    h.emits.push(e);
-  }),
   // The durable event door (plan E2, FULL): the advance's `stage_changed`
   // is owed in its transaction and dispatched after it; the owed fact IS
-  // the event, recorded beside any other emit.
+  // the event.
   oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
     h.emits.push(fact);
     return {
@@ -315,6 +312,32 @@ describe("advanceSessionStage — process hooks", () => {
     ]);
     expect(r.subjectReached).toMatchObject({ value: "done-x" });
     expect(r.subjectStatus).toMatchObject({ status: "written" });
+  });
+
+  it("a person's refusal still counts when the way back is a step with a PASSING check", async () => {
+    const proc = h.proc as { stages: Array<Record<string, unknown>> };
+    proc.stages[1]!.gate = { kind: "check" };
+    const passing = {
+      kind: "check",
+      stageKey: "review",
+      passed: true,
+      failing: [],
+      paused: false,
+    };
+    h.gates.push(passing);
+    const back = {
+      session: SESSION,
+      toStage: "review",
+      userId: "owner-1",
+      stageWrite: "door" as const,
+    };
+    const word = { saidReopens: { from: "paid", to: "x", label: "Paid → X" } };
+    await advanceSessionStage({ ...back, personRefused: word });
+    expect(h.writes[0]).toMatchObject({ pass: true, personsWord: word });
+
+    h.gates.push(passing);
+    await advanceSessionStage(back);
+    expect(h.writes[1]).not.toHaveProperty("personsWord");
   });
 
   it("a FOLLOW into a PASSING check gate writes nothing either", async () => {

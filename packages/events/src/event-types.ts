@@ -2,10 +2,10 @@
  * Event Types — the FACT CATALOG: every event type the pod emits or logs.
  *
  * OperationalEventTypes defines every event string that:
- *   1. emitSideEffects() can produce (via the "automation-trigger-match" pg-boss queue)
+ *   1. an owed fact's delivery fans out (to webhooks, rules and the "automation-trigger-match" queue)
  *   2. Automation trigger configs can reference in their eventPattern field
  *   3. IS agents can query via GET /api/hub/events?types[]=...
- *   4. the doors only LOG (`auditLog`, `logEvent`, a repository append): those
+ *   4. the doors only LOG (`auditLog`, `recordLogOnly`, a repository append): those
  *      entries carry `reach: "log"` and live in `logged-event-types.ts`.
  *
  * Each entry says what it is about (`subject`), what it carries (`payload`, a
@@ -20,7 +20,7 @@
  * door for the type it writes and fails on one missing here.
  *
  * Pattern: {singular-domain}.{action}.{modifier}
- *   entity.create.completed   ← entity created (emitSideEffects: subjectType="entity", action="create")
+ *   entity.create.completed   ← entity created (`oweEvent`: subjectType "entity", action "create")
  *   capture.complete.completed ← quick capture pipeline finished
  *
  * Note: GeneratedEventTypes (in generator.ts) uses a different pattern
@@ -100,7 +100,8 @@ export interface EventDefinition {
    * `false` = a `fan-out` type that NEVER reaches the automation matcher:
    * every door emits it with no `workspaceId`, and `automation-trigger-match`
    * (`side-effects.ts`) takes only workspace-scoped events (plus
-   * `external_message` and a pod-wide `entity_facet.attach`). Reactions and
+   * `external_message` and a pod-wide `entity_facet.attach`), or it is an act
+   * outside the pod, which no trigger may name. Reactions and
    * webhooks still receive it; a trigger on it would never fire, so no
    * picker offers it. Absent = reaches the matcher. The tripwire
    * `emitted-types-catalogued` derives the set from the emit sites.
@@ -774,9 +775,8 @@ const EmittedEventTypes = {
   },
 
   // ── Feed items ───────────────────────────────────────────────────────────
-  // `reach: "log"`: its one producer (`entity-extract-worker.ts`) appends the
-  // row through a hookless `new EventRepository(...)` and never calls
-  // `emitSideEffects`, so no automation receives it (the rule sentence dropped
+  // `reach: "log"`: its one producer (`entity-extract-worker.ts`) owes it
+  // with the record, logged only, so no automation receives it (the rule sentence dropped
   // `feed_item` for the same reason, `types/automations/sentence.ts`). Served
   // to no picker until a producer fans it out; `feed.entity_extract` fires.
   FEED_NEW_ITEM: {
@@ -794,6 +794,38 @@ const EmittedEventTypes = {
   },
 
   // ── External messaging ───────────────────────────────────────────────────
+  // ACTS OUTSIDE THE POD (`recordExternalAction`, api connectors). Families: the
+  // first word is the provider, an open set. Webhooks hear them by listing the
+  // type; no trigger can name one (`validateEventPattern`), or a rule that sends
+  // could answer its own send.
+  EXTERNAL_MESSAGE_SEND_RECORDED: {
+    type: "*.send.completed",
+    label: "Message sent outside",
+    domain: "Messaging",
+    description:
+      "A message left the pod through a connected account: one type per provider, the row's subject type names it.",
+    subject: { type: "external_message", id: "the send's correlation id" },
+    payload: P.ExternalActPayload,
+    source: "connector:*",
+    class: "fact",
+    reach: "fan-out",
+    reachesMatcher: false,
+    waitable: false,
+  },
+  EXTERNAL_CALL_RECORDED: {
+    type: "*.action.completed",
+    label: "Outside call made",
+    domain: "Connectors",
+    description:
+      "A provider call reached an outside service: one type per way of calling (nango, vault, mcp).",
+    subject: { type: "connector", id: "the call's correlation id" },
+    payload: P.ExternalActPayload,
+    source: "connector:*",
+    class: "fact",
+    reach: "fan-out",
+    reachesMatcher: false,
+    waitable: false,
+  },
   EXTERNAL_MESSAGE_RECEIVED: {
     type: "external_message.received.completed",
     label: "External message received",
@@ -814,7 +846,7 @@ const EmittedEventTypes = {
     waitable: true,
   },
   // REMOVED 2026-09-08 — `external_channel.created.completed` had ZERO
-  // producers: no `emitSideEffects({ subjectType: "external_channel" })` exists
+  // producers: nothing owes `subjectType: "external_channel"`
   // anywhere in any repo (the channel auto-create in inbound-recorder.ts emits
   // `external_message.received.completed` only). This catalog is what the
   // trigger pickers render, so the entry offered users a trigger that could
@@ -862,22 +894,6 @@ const EmittedEventTypes = {
   },
 
   // ── Inbox items ──────────────────────────────────────────────────────────
-  INBOX_ITEM_RECEIVED: {
-    type: "inbox_item.received.completed",
-    label: "Inbox item received",
-    domain: "Inbox",
-    description: "A new item arrived from an external integration.",
-    filterKeys: ["provider", "type"],
-    subject: {
-      type: "inbox_item",
-      id: "the stored delivery (`inbound_deliveries.id`, also `inboundDeliveryId`), stable across retries",
-    },
-    payload: P.InboxItemReceivedPayload,
-    source: "connector:n8n",
-    class: "fact",
-    reach: "fan-out",
-    waitable: true,
-  },
   INBOX_ITEM_ANALYZED: {
     type: "inbox_item.analyzed.completed",
     label: "Inbox item analyzed",
@@ -896,7 +912,7 @@ const EmittedEventTypes = {
   // ── User / identity ──────────────────────────────────────────────────────
   // KEPT — this one DOES have a producer, contrary to a `packages/`-only grep:
   // it lives in `apps/api/src/webhooks/kratos.ts` (the Kratos `identity.updated`
-  // webhook calls `emitSideEffects({ subjectType: "user", action: "updated" })`).
+  // webhook owes `subjectType: "user", action: "updated"`).
   USER_UPDATED: {
     type: "user.updated.completed",
     label: "User updated",
@@ -931,7 +947,7 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
-  // A ROLE on an entity (Kind + Facets), through `emitFacetSideEffects`.
+  // A ROLE on an entity (Kind + Facets): `oweFacetFacts`, and the attach announcement.
   ENTITY_FACET_ATTACHED: {
     type: "entity_facet.attach.completed",
     label: "Role attached",
@@ -971,6 +987,21 @@ const EmittedEventTypes = {
 
   // ── Focus sessions (`services/focus-sessions/close-event.ts`,
   //    `lifecycle-events.ts`: one constant per verb) ─────────────────────────
+  // An undo owes it (`revert-creations.ts`). An ordinary edit writes the same
+  // type through `auditLog`: a log row nobody hears.
+  FOCUS_SESSION_UPDATED: {
+    type: "focus_session.update.completed",
+    label: "Session updated",
+    domain: "Focus sessions",
+    description:
+      "A session's fields changed (title, goal, outputs…). Only an undo of an edit is heard; an ordinary edit is logged.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SessionUpdatedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
   FOCUS_SESSION_CLOSED: {
     type: "focus_session.closed.completed",
     label: "Session closed",
@@ -1181,8 +1212,8 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
-  // Owed FULL in the hand-over's own write (`needs-you-raised.ts`); its
-  // reactor there is what calls the push producer.
+  // Owed FULL in the hand-over's own write (`needs-you-raised.ts`); the push
+  // is the rule `builtin:handed-to-you-is-pushed`.
   FOCUS_SESSION_NEEDS_YOU_RAISED: {
     type: "focus_session.needs_you_raised.completed",
     label: "Needs you",
@@ -1236,6 +1267,38 @@ const EmittedEventTypes = {
     class: "fact",
     reach: "fan-out",
     reachesMatcher: false,
+    waitable: true,
+  },
+
+  // Owed in the move to `error` (`turnAutomationOff`, jobs). The built-in rule
+  // `builtin:turned-off-automation-told` tells its space, or its owner.
+  AUTOMATION_TURNED_OFF: {
+    type: "automation.turned_off.completed",
+    label: "Automation turned off by the pod",
+    domain: "Automations",
+    description:
+      "The pod turned an automation off: it kept failing, or its schedule cannot be read.",
+    subject: { type: "automation", id: "the automation" },
+    payload: P.AutomationTurnedOffPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+
+  // Owed in the write that records the run as skipped (`automation-executor`).
+  // The built-in rule `builtin:run-without-its-subject-told` tells the owner.
+  AUTOMATION_RUN_SUBJECT_REFUSED: {
+    type: "automation_run.subject_refused.completed",
+    label: "Run not started for its record",
+    domain: "Automations",
+    description:
+      "An automation's run started nothing: the record it was about cannot be used in its space.",
+    subject: { type: "automation_run", id: "the automation's run" },
+    payload: P.AutomationRunSubjectRefusedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
     waitable: true,
   },
 
@@ -1496,6 +1559,82 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: false,
   },
+  // Emitted when an approved request is applied (`jobs/workers/
+  // materialize-commit.ts`): webhooks and rules hear them. The direct doors of
+  // these subjects only log theirs (`auditLog`), so a direct change is heard by
+  // nobody yet.
+  PROFILE_CREATED: {
+    type: "profile.create.completed",
+    label: "Kind created",
+    domain: "Profiles",
+    description: "A kind (entity profile) was defined.",
+    subject: { type: "profile", id: "the profile" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  PROFILE_UPDATED: {
+    type: "profile.update.completed",
+    label: "Kind updated",
+    domain: "Profiles",
+    description: "A kind (entity profile) was changed.",
+    subject: { type: "profile", id: "the profile" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  PROFILE_DELETED: {
+    type: "profile.delete.completed",
+    label: "Kind deleted",
+    domain: "Profiles",
+    description: "A kind (entity profile) was deleted.",
+    subject: { type: "profile", id: "the profile" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  CELL_CREATED: {
+    type: "cell.create.completed",
+    label: "Cell created",
+    domain: "Cells",
+    description: "A cell was placed on a page or a board.",
+    subject: { type: "cell", id: "the cell" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  RELATION_DEF_CREATED: {
+    type: "relation_def.create.completed",
+    label: "Relation type created",
+    domain: "Profiles",
+    description: "A relation type was defined.",
+    subject: { type: "relation_def", id: "the relation type" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  PROJECT_MEMBER_ADDED: {
+    type: "projectMember.create.completed",
+    label: "Project member added",
+    domain: "Members",
+    description: "A person was added to a project.",
+    subject: { type: "projectMember", id: "the membership" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
   VIEW_CREATED: {
     type: "view.create.completed",
     label: "View created",
@@ -1567,6 +1706,34 @@ const EmittedEventTypes = {
     description: "A custom access role was deleted.",
     subject: { type: "role", id: "the access role" },
     payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  // Emitted when an undo puts an automation or a playbook back as it was
+  // (`revert-creations.ts`): webhooks and rules hear it. Their direct doors only
+  // log a change, so a direct edit is heard by nobody yet.
+  AUTOMATION_UPDATED: {
+    type: "automation.update.completed",
+    label: "Automation put back",
+    domain: "Automations",
+    description:
+      "An undo restored an automation's settings, or archived one it had made.",
+    subject: { type: "automation", id: "the automation" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  PLAYBOOK_UPDATED: {
+    type: "playbook.update.completed",
+    label: "Playbook put back",
+    domain: "Playbooks",
+    description: "An undo restored a playbook as it was before a change.",
+    subject: { type: "playbook", id: "the playbook" },
+    payload: P.UnreadPayload,
     source: "pod",
     class: "fact",
     reach: "fan-out",
@@ -1792,6 +1959,41 @@ void catalogHalvesDisjoint;
 
 export type OperationalEventType =
   (typeof OperationalEventTypes)[keyof typeof OperationalEventTypes]["type"];
+
+/**
+ * The catalogued observation FAMILIES, as prefixes (`dev.`, `ci.`): every
+ * entry whose source is the observation door and whose type ends `.*`.
+ * Derived from the catalog, never listed.
+ */
+const OBSERVATION_FAMILIES: readonly string[] = Object.values(
+  OperationalEventTypes as Record<string, { type: string; source: string }>
+)
+  .filter((e) => e.source.startsWith("observation:") && e.type.endsWith(".*"))
+  .map((e) => e.type.slice(0, -1));
+
+/** Is this type one fact of a catalogued observation family (`dev.pr_merged`)? */
+export function isObservationFactType(type: string): boolean {
+  return OBSERVATION_FAMILIES.some(
+    (prefix) => type.length > prefix.length && type.startsWith(prefix)
+  );
+}
+
+const ENTRY_BY_TYPE: ReadonlyMap<string, EventDefinition> = new Map(
+  Object.values(OperationalEventTypes as Record<string, EventDefinition>).map(
+    (e) => [e.type, e]
+  )
+);
+
+/**
+ * The catalog entry of a type: its own, or its provider family's
+ * (`linkedin.send.completed` is `*.send.completed`). Undefined when neither.
+ */
+export function catalogEntryOf(type: string): EventDefinition | undefined {
+  return (
+    ENTRY_BY_TYPE.get(type) ??
+    ENTRY_BY_TYPE.get(`*${type.slice(type.indexOf("."))}`)
+  );
+}
 
 /**
  * The chat producer's types a webhook receives only by LISTING them. They

@@ -26,7 +26,11 @@ import { db, documents, eq, views } from "@synap/database";
 import { storage } from "@synap/storage";
 import { isStorageObjectNotFound } from "@synap/storage/interface";
 import { createLogger } from "@synap-core/core";
-import { boardRoomId, boardStoreMapName } from "@synap-core/types/whiteboard";
+import {
+  boardRoomId,
+  boardStoreMapName,
+  readStoredBoardBody,
+} from "@synap-core/types/whiteboard";
 import type { YjsRoomStateReply } from "@synap/events/realtime-schemas";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { bridgeRequestHeaders } from "../../utils/chat-realtime-broadcast.js";
@@ -130,6 +134,9 @@ function recordsFromYjsUpdate(update: Uint8Array, documentId: string): unknown {
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, update);
+    // Yjs keeps what it cannot place and says nothing: a part is missing.
+    if (doc.store.pendingStructs || doc.store.pendingDs)
+      throw new Error("the editor state is incomplete");
     return doc.getMap(boardStoreMapName(documentId)).toJSON();
   } finally {
     doc.destroy();
@@ -243,13 +250,8 @@ async function readStoredRecords(
         legacy: true,
       };
     }
-    const parsed = JSON.parse(body) as unknown;
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-      throw new Error("not an object");
-    const store = (parsed as { store?: unknown }).store ?? parsed;
-    if (typeof store !== "object" || store === null || Array.isArray(store))
-      throw new Error("store is not an object");
-    return { records: store, legacy: false };
+    const { records } = readStoredBoardBody(JSON.parse(body));
+    return { records, legacy: false };
   } catch (err) {
     logger.warn({ err, documentId }, "board stored file unreadable");
     throw new BoardSceneReadError(

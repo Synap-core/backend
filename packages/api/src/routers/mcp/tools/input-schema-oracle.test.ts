@@ -39,6 +39,9 @@ const BRIEF_READ =
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
+const DOCUMENT_HOME =
+  "an AI's document is stored in the space of its work; null keeps it for the person (decision 05edbb30), after the manifest was frozen";
+
 const NEEDS_YOU_PAGING =
   "synap_needs_you pages one fold (fold, offset, detail: lean; findings 40df8ee6, c918009d), after the manifest was frozen";
 
@@ -77,6 +80,9 @@ const DOCUMENT_DOORS_HONEST =
 
 const BOARD_TOOLS_HONEST =
   "the board tools say what they do (whiteboard report 42c47956, #4 #17): place takes image and document pieces and says x/y are the centre; update_view_content's version is the format (always 1) and a required baseContentVersion refuses a board changed since it was read, after the manifest was frozen";
+const EVERY_QUESTION_ASKS =
+  "a question with no slotLabel is its own ask (one ask path, D2): synap_post_message's kind and slotLabel say so, after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -95,6 +101,9 @@ const ALIAS_PARENT_FORMAT =
   "start_session advertises parentSessionId's uuid format (only advertised, `.meta`); the start handler refuses a non-uuid in words, as main's launch did";
 const ALIAS_INTENT_MAX =
   "start_session bounds suspendedIntent at 400 chars; main's run_playbook handler refused one over 400 too";
+
+const GOAL_IN_A_NEW_PROJECT =
+  "a goal starts in a project that does not exist yet (`newProject`): both are filed as one plan, reviewed once, so projectId is required only without it; after the manifest was frozen";
 
 const HAND_BACK =
   "an ask carries the hand-back (decision 79eb0b7b, D1): `did`, what the agent did, and `show`, 1-3 refs to look at, the first the picture; after the manifest was frozen";
@@ -116,6 +125,9 @@ const BAR_KIND =
 
 const HAND_ROLE =
   "the role travels with the hand-off (orchestration, founder 15 Dec 2026, backend#1987): a hand-off names the role the agent wears, after the manifest was frozen";
+
+const RULES_CHANGED =
+  "the change feed gains `rules_changed` (K2 W5, founder decision 25 Dec 2026), after the manifest was frozen";
 
 const RETIRE_REASON =
   "a withdrawal says why (finding dd9a711d): `reason` beside `retireOutput`, which now names it, after the manifest was frozen";
@@ -160,6 +172,11 @@ const BOARD_OF_A_PLACE =
   "synap_place_on_board names its board by `viewId` OR by `place` (the board of a pod, space, project or junction, made by the first placement; plan 'boards per place' S1), so `viewId` is optional, after the manifest was frozen";
 
 const ACCEPTED: Record<string, string> = {
+  "synap_start_track.properties.newProject": GOAL_IN_A_NEW_PROJECT,
+  "synap_start_track.properties.projectId.description": GOAL_IN_A_NEW_PROJECT,
+  "synap_start_track.required": GOAL_IN_A_NEW_PROJECT,
+  "synap_wait_for_answer.properties.events.description": RULES_CHANGED,
+  "synap_wait_for_answer.properties.events.items.enum": RULES_CHANGED,
   "synap_orient.properties.standingVersion": STANDING_VERSION,
   "synap_start_session.properties.standingVersion": STANDING_VERSION,
   "synap_capture.properties.fromAnswer": FROM_ANSWER,
@@ -170,6 +187,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,
+  "synap_post_message.properties.kind.description": EVERY_QUESTION_ASKS,
+  "synap_post_message.properties.slotLabel.description": EVERY_QUESTION_ASKS,
   "synap_update_session.properties.reason": RETIRE_REASON,
   "synap_update_session.properties.retireOutput.description": RETIRE_REASON,
   "synap_post_message.properties.intent.enum": REPLY_WAKES_ASKER,
@@ -207,6 +226,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_project.properties.phase.description": PROJECT_PARENT,
   "synap_update_project.properties.targetDate.description": PROJECT_PARENT,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
+  "synap_create_document.properties.workspaceId.type": DOCUMENT_HOME,
+  "synap_create_document.properties.workspaceId.description": DOCUMENT_HOME,
   "synap_get_timeline.properties.goalId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.sessionId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.pr.description": TIMELINE_RANGE,

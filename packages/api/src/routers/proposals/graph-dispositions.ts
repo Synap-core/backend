@@ -85,7 +85,9 @@ export function applyEntityEdits(
  */
 export function applyGraphDispositions(
   operations: CompositeProposalOperation[],
-  dispositions: GraphDispositionMap
+  dispositions: GraphDispositionMap,
+  /** Filled with each kept op's index in `operations`, in the returned order. */
+  keptIndexes?: number[]
 ): CompositeProposalOperation[] {
   // Pass A — collect the aliases of every REJECTED entity (for cascade matching).
   const rejectedAliases = new Set<string>();
@@ -119,6 +121,10 @@ export function applyGraphDispositions(
   // Pass B — rebuild the op list applying reject/edit + cascade.
   let relOrdinal = 0;
   const filtered: CompositeProposalOperation[] = [];
+  const keep = (index: number, op: CompositeProposalOperation): void => {
+    filtered.push(op);
+    keptIndexes?.push(index);
+  };
   operations.forEach((op, index) => {
     if (op.op === "create_entity") {
       const entityOp = op as CompositeCreateEntityOp;
@@ -143,7 +149,7 @@ export function applyGraphDispositions(
         const { projectRef: _dropped, ...rest } = next;
         next = rest;
       }
-      filtered.push(next);
+      keep(index, next);
       return;
     }
     if (op.op === "create_project") {
@@ -151,10 +157,10 @@ export function applyGraphDispositions(
       // Its subject (the folder note) was left out: the project has none.
       if (op.subjectRef && rejectedAliases.has(op.subjectRef)) {
         const { subjectRef: _dropped, ...rest } = op;
-        filtered.push(rest);
+        keep(index, rest);
         return;
       }
-      filtered.push(op);
+      keep(index, op);
       return;
     }
     if (op.op === "create_view") {
@@ -162,13 +168,13 @@ export function applyGraphDispositions(
       // A view pinned to a project that will not be made goes with it.
       if (op.projectRef && rejectedProjects.has(op.projectRef)) return;
       if (op.entityRefs?.some((r) => rejectedAliases.has(r))) {
-        filtered.push({
+        keep(index, {
           ...op,
           entityRefs: op.entityRefs.filter((r) => !rejectedAliases.has(r)),
         });
         return;
       }
-      filtered.push(op);
+      keep(index, op);
       return;
     }
     if (op.op === "update_entity") {
@@ -176,7 +182,7 @@ export function applyGraphDispositions(
       // filed unticked, finding 58fee15d; a re-import's changed file) that
       // the reviewer left out, or that was filed unticked: not written.
       if (dispositions[op.ref]?.status === "reject") return;
-      filtered.push(op);
+      keep(index, op);
       return;
     }
     if (op.op === "create_relation") {
@@ -191,10 +197,10 @@ export function applyGraphDispositions(
       ) {
         return;
       }
-      filtered.push(relOp);
+      keep(index, relOp);
       return;
     }
-    filtered.push(op);
+    keep(index, op);
   });
 
   // Invariant guard: no kept relation may still point at a rejected entity

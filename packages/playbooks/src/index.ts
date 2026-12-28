@@ -23,6 +23,7 @@ import type {
   AskOnLapse,
   AskResolvedBy,
   AskResolvesWhen,
+  SlotAnchor,
 } from "@synap-core/types/ask";
 
 // ── Executor — the agnostic "hands" ──────────────────────────────────────────
@@ -333,6 +334,8 @@ export const OUTPUT_RETIRED_REASONS = [
   // Dropped on purpose: a lapsed question whose default is `drop`, or a
   // commitment the person dropped from "Waiting long". §11.4 expiry.
   "dropped",
+  // Replaced by a newer question on the same matter.
+  "superseded",
 ] as const;
 
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
@@ -646,9 +649,20 @@ export interface ExpectedOutput {
    */
   ref?: OutputRef | null;
   /**
+   * WHERE on an object the question was asked: a comment's passage or an ask
+   * block's heading. SERVER-STAMPED (`services/focus-sessions/slot-anchor.ts`),
+   * never authored; the card links back to it (`askCardView().about`).
+   */
+  anchor?: SlotAnchor;
+  /**
+   * When the person handed it back ("Not mine", the unblock door). SERVER-
+   * STAMPED receipt: the room projector stamps the cards posted before it.
+   */
+  handedBackAt?: string;
+  /**
    * The `SessionCriterion.key` this slot STANDS FOR. Set only on a slot whose
    * `kind` is the criterion-slot kind (`CRITERION_SLOT_KIND`, `@synap-core/types`),
-   * written once at the escalation that files the slot
+   * written once by the door that files the slot
    * (api `services/focus-sessions/evaluations/record.ts`) and never by a client.
    *
    * It exists because the slot's own `label` is PROSE (`Check: <statement>`,
@@ -786,6 +800,12 @@ export interface ExpectedOutput {
    * note · 29 Sep") instead of inventing an agent.
    */
   askCause?: SlotAskCause;
+  /**
+   * How many times this owed ask was revised, plus one (decision 36d5d901,
+   * D6). Absent = 1. SERVER-STAMPED (`stampAskProvenance`) when a still-owed
+   * slot's ask changes; the room projector edits the card that is behind.
+   */
+  askVersion?: number;
   /**
    * The relation type written OUTPUT → SUBJECT when this slot is satisfied
    * (e.g. `made_for`, `derived_from`). DECLARED by the playbook author (or the
@@ -1069,7 +1089,13 @@ export interface SlotAskCause {
   at?: string;
 }
 export type SlotAskCauseKind =
-  "decision" | "gate" | "run" | "external_approval" | "param" | "criterion";
+  | "decision"
+  | "gate"
+  | "run"
+  | "external_approval"
+  | "param"
+  | "criterion"
+  | "playbook";
 
 export interface SlotAskOption {
   label: string;

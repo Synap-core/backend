@@ -91,6 +91,7 @@ import type { PlanStepOutcome } from "../proposals/index.js";
  * nouns (kinds), verbs (actions) and statuses alike.
  */
 import { GOAL_FIELD_LABELS } from "./goal-fields.js";
+import { TOOL_LABEL_ROWS, TOOL_VERB_ROWS } from "./tool-label-rows.js";
 export { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export * from "./object-kinds.js";
 export * from "./object-tones.js";
@@ -304,6 +305,8 @@ const ACTION_VERB_ROWS = {
   delete: { imperative: "Delete", past: "Deleted" },
   archive: { imperative: "Archive", past: "Archived" },
   restore: { imperative: "Restore", past: "Restored" },
+  // A removed built-in tool, made again by a pod admin.
+  put_back: { imperative: "Put back", past: "Put back" },
   run: { imperative: "Run", past: "Ran" },
   // A propose-mode rule's THEN: it files a proposal instead of acting. Without
   // the row the past mood humanized to "Propose" ("Rule X propose …").
@@ -1127,6 +1130,9 @@ const OBJECT_NOUN_ROWS = {
   // `tool` subject (integrations), so a permission row needs the word the
   // detail page uses (`TOOL_KIND_PLURALS`): "Skills".
   agent_skill: "Skill",
+  // The `perf` grant subject (`perf.read`): what the pod measured of its own
+  // load. The request page shows a permission by its noun alone.
+  perf: "Performance report",
   // A reference whose kind the author did not write (`[[<id>|Ana]]`, the
   // `object` marker kind of markdown-core): until the lookup names it, an
   // unlabelled one reads as this noun. It humanized to "Object" before; the
@@ -1192,6 +1198,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   installation: "Installations",
   preference: "Preferences",
   agent_skill: "Skills",
+  perf: "Performance reports",
   object: "Objects",
 };
 
@@ -1223,6 +1230,22 @@ export function resolveObjectNoun(
     translatedWord(`kind.${slug}.one`, catalogLocaleOf(locale)) ??
     englishNoun(slug).one
   );
+}
+
+/**
+ * A name with the word for what it is, set apart so the two never read as one
+ * name: "Goal: Train twice a week", « Objectif : … ». For a row where a space,
+ * a project and a goal can stand in the same place.
+ */
+export function nameWithKind(
+  kind: string,
+  name: string,
+  locale?: Locale
+): string {
+  return sentences(catalogLocaleOf(locale))("vocabulary.nameWithKind", {
+    ...nounParams(resolveNoun(kind, locale)),
+    name,
+  });
 }
 
 /**
@@ -3578,8 +3601,8 @@ export const PACKAGE_UPDATE_NEEDS_LABELS: Readonly<
   Record<PackageUpdateNeeds, string>
 > = {
   consent: "Needs your OK",
-  choice: "Needs your choice",
-  review: "Updates on its own",
+  choice: "Has choices for you",
+  review: "Waiting for your yes",
   nothing: "Yours, nothing to update",
 };
 
@@ -3824,6 +3847,8 @@ export const OUTPUT_RETIRED_REASON_LABELS: Readonly<Record<string, string>> = {
   answered_elsewhere: "Answered elsewhere",
   /** Dropped on purpose: a lapsed question whose default is to drop it, or dropped by the person. */
   dropped: "Dropped",
+  /** Replaced by a newer question on the same matter. */
+  superseded: "Replaced",
 };
 
 /** The human label for a retired reason; unknown values humanize, never leak. */
@@ -4719,6 +4744,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
     "releases-blocker-not-its-own": "Releasing someone else's wait",
+    "whole-rewrite": "Rewriting most of a document",
     "approved-skill-edit": "Changing a skill or rule you approved",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",
@@ -4740,6 +4766,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "lifecycle-terminal": "Closing it (done or lost)",
     "born-final": "Starting it in a final status",
     "lifecycle-reopen": "Reopening it by starting work",
+    "reopens-finished": "Reopening it (from done or lost)",
     "host-asks-first": "Its computer asks first",
   };
 
@@ -5180,6 +5207,8 @@ export const vocabularyEn = buildVocabularyEn({
   agentWakeRefusalFixes: AGENT_WAKE_REFUSAL_FIXES,
   agentRunsOn: AGENT_RUNS_ON_LABELS,
   importStatuses: IMPORT_STATUS_ROWS,
+  toolLabels: TOOL_LABEL_ROWS,
+  toolVerbs: TOOL_VERB_ROWS,
 });
 
 /** Every locale's vocabulary catalog, for `createT` and the parity test. */

@@ -107,7 +107,18 @@ export async function setSkillApproved(input: {
 
   const [updated] = await db
     .update(skills)
-    .set({ approved: input.approved, updatedAt: new Date() })
+    .set({
+      approved: input.approved,
+      updatedAt: new Date(),
+      // A guide a person turned off is one they left off: it does not ask.
+      ...(input.approved || existing.kind !== "instruction"
+        ? {}
+        : {
+            metadata: (await import("./guides-left-off.js")).leftOffBy(
+              input.userId
+            ),
+          }),
+    })
     .where(eq(skills.id, input.skillId))
     .returning();
   invalidateUrlReaderCache(); // a reader verb may have turned on or off

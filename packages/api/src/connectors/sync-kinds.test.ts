@@ -88,6 +88,28 @@ describe("deriveProviderSyncKinds", () => {
     ).toEqual([{ kind: "event", profileSlugs: ["event", "person"] }]);
   });
 
+  it("a record the template declares as data brings its kind, with no handler in code", () => {
+    const acme = (kinds: Record<string, { enabled?: boolean }>) => ({
+      tools: [
+        {
+          credentialRef: "nango://acme-music",
+          metadata: { sync: { enabled: true, kinds } },
+        },
+      ],
+    });
+    expect(
+      deriveProviderSyncKinds(
+        "acme-music",
+        acme({
+          "record.playlist": {},
+          "record.track": { enabled: false },
+          "record.Bad": {},
+        }),
+        []
+      )
+    ).toEqual([{ kind: "record.playlist", profileSlugs: ["playlist"] }]);
+  });
+
   it("sync off on the tool, or no tool for the provider → brings nothing", () => {
     expect(
       deriveProviderSyncKinds(

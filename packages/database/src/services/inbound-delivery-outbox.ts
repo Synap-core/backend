@@ -21,13 +21,17 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
 import {
   inboundDeliveries,
+  type InboundArrival,
   type InboundDeliveryRow,
 } from "../schema/inbound-deliveries.js";
 import {
   claimOutboxRow,
   defineOutboxStore,
   listDueOutboxRows,
+  putBackGivenUp,
+  readOutboxBacklog,
   settleOutboxRow,
+  type OutboxBacklog,
 } from "./outbox/engine.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -60,10 +64,21 @@ export const INBOUND_DELIVERY_OUTBOX = defineOutboxStore({
 
 /**
  * The doors that store into `inbound_deliveries` with no inbound source (0500):
- * `n8n` (the n8n inbox), `github-app` (the code-host events the Control Plane
- * forwards from the Synap GitHub App, `POST /api/code-host/events`).
+ * `github-app` (the code-host events the Control Plane
+ * forwards from the Synap GitHub App, `POST /api/code-host/events`), and the
+ * provider webhooks of `routers/webhooks-inbound.ts`: `calcom`,
+ * `unipile`, `fireflies`, `postiz`, `mailgun`;
+ * and `channel-gateway` (a linked chat app's messages, apps/api).
  */
-export const INBOUND_DELIVERY_SOURCES = ["n8n", "github-app"] as const;
+export const INBOUND_DELIVERY_SOURCES = [
+  "github-app",
+  "calcom",
+  "unipile",
+  "fireflies",
+  "postiz",
+  "mailgun",
+  "channel-gateway",
+] as const;
 export type InboundDeliverySource = (typeof INBOUND_DELIVERY_SOURCES)[number];
 
 /**
@@ -164,13 +179,22 @@ export async function claimInboundDelivery(
 export async function settleInboundDelivery(
   db: Db,
   id: string,
-  outcome: { delivered: string[]; complete: boolean; error?: string | null }
+  outcome: {
+    delivered: string[];
+    complete: boolean;
+    error?: string | null;
+    /** What a service's typed act made of it (0577); kept across a retry. */
+    arrival?: InboundArrival | null;
+  }
 ): Promise<void> {
   await settleOutboxRow(INBOUND_DELIVERY_OUTBOX, db, id, {
     complete: outcome.complete,
     // A complete settle may still say why nothing fired (no space).
     error: outcome.error,
-    progress: { delivered: outcome.delivered },
+    progress: {
+      delivered: outcome.delivered,
+      ...(outcome.arrival !== undefined ? { arrival: outcome.arrival } : {}),
+    },
   });
 }
 
@@ -180,6 +204,25 @@ export async function listDueInboundDeliveries(
   limit = 100
 ): Promise<string[]> {
   return listDueOutboxRows(INBOUND_DELIVERY_OUTBOX, db, limit);
+}
+
+/** The inbound door's backlog (pod health's delivery read). */
+export async function readInboundDeliveryBacklog(
+  db: Db,
+  cap: number
+): Promise<OutboxBacklog> {
+  return readOutboxBacklog(INBOUND_DELIVERY_OUTBOX, db, {
+    cap,
+    typeColumn: "event",
+  });
+}
+
+/** Put given-up rows back for the sweeper (`putBackGivenUp`). */
+export async function putBackGivenUpInboundDeliveries(
+  db: Db,
+  cap: number
+): Promise<number> {
+  return putBackGivenUp(INBOUND_DELIVERY_OUTBOX, db, cap);
 }
 
 /** Drop delivered rows past retention; an undelivered row is never dropped. */

@@ -374,6 +374,18 @@ describe("no playbook fits", () => {
     expect(host.textContent).toContain(en["goal.next.noneHuman"]);
   });
 
+  it("a check that is theirs to answer: Accept is the one button", async () => {
+    h.read = reads([]);
+    const own = vi.fn();
+    show({ judgedByPerson: true, onAcceptOwn: own });
+    expect(host.textContent).toContain(en["goal.next.noneOwn"]);
+    expect(button(en["goal.next.startPlain"])).toBeUndefined();
+    expect(filled()).toBe(1);
+    await press("Accept…");
+    expect(own).toHaveBeenCalledOnce();
+    expect(h.creates).toEqual([]);
+  });
+
   it("an outside decision is recorded, not started", () => {
     h.read = reads([]);
     show({ onAcceptWithSource: () => {} });
@@ -479,6 +491,7 @@ describe("the playbook works on a record this goal does not name", () => {
       profileSlug: "lead",
       workspaceId: "space-1",
       includePodWide: true,
+      forRunHere: true,
     });
     expect(rows()).toHaveLength(2);
     expect(button("Start")!.disabled).toBe(true);
@@ -662,16 +675,29 @@ describe("the playbook works on a record this goal does not name", () => {
     expect(h.runs).toEqual([expect.objectContaining({ subjectId: "p9" })]);
   });
 
-  it("one kept in another space is said in words, never a choice", async () => {
+  it("one a run here cannot use is said in words, never a choice; one kept elsewhere that it can is a choice", async () => {
+    // In the space's own list, one of another space wears a role here.
     h.records = [
-      { id: "far", title: "Far Away", workspaceId: "space-9" },
+      { id: "far", title: "Far Known", workspaceId: "space-9" },
       { id: "near", title: "Near", workspaceId: "space-1" },
+    ];
+    h.named = [
+      {
+        id: "locked",
+        title: "Far Away",
+        kind: "person",
+        fit: "other_space",
+      },
     ];
     show();
     await press("Start");
-    expect(rows().map((r) => r.textContent)).toHaveLength(1);
+    expect(rows().map((r) => r.textContent)).toHaveLength(2);
+    await type("Far Away");
     expect(host.textContent).toContain(
       "Kept in another space, so a run here can’t use it: Far Away."
+    );
+    expect(rows().some((r) => r.textContent?.startsWith("Far Away"))).toBe(
+      false
     );
   });
 

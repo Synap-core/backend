@@ -804,7 +804,7 @@ export const verifyCpJwtWithTrust = verifyTrustedIssuerJwt;
  * without trailing slashes, or null when unset (callers refuse the request).
  */
 export function podAudience(): string | null {
-  const value = process.env.PUBLIC_URL?.replace(/\/+$/, "");
+  const value = process.env.PUBLIC_URL?.replace(/(?<!\/)\/+$/, "");
   return value || null;
 }
 

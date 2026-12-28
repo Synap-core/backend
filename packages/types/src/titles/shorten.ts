@@ -37,7 +37,7 @@ const CLAUSE_BREAKS = [
 /** Words a phrase must not end on ("Fix the login and"). */
 const DANGLING =
   /\s+(?:a|an|the|and|or|but|of|to|for|with|in|on|at|by|from|into|vs|via|is|are|was|be|that|which|when|if|as|de|la|le|les|et|ou|du|des|un|une|pour|avec|dans)$/i;
-const TRAILING_PUNCT = /[\s,;:.…\-–—·(]+$/;
+const TRAILING_PUNCT = /(?<![\s,;:.…\-–—·(])[\s,;:.…\-–—·(]+$/;
 const TRAILING_ELLIPSIS = /(?:\s*(?:…|\.{3,}))+$/;
 const URL = /(?:\bhttps?:\/\/|\bwww\.)[^\s<>()]+/gi;
 /** Heading, quote, list, numbered-list and checkbox markers at a line start. */

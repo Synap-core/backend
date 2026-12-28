@@ -16,7 +16,11 @@ import { createLogger } from "@synap-core/core";
 import { randomBytes } from "node:crypto";
 import { db, eq, focusSessions, users } from "@synap/database";
 import { executeCapability } from "../capabilities/execute-capability.js";
-import { postChannelMessage } from "../messaging/post-message.js";
+import {
+  postChannelMessage,
+  postedMessageIdFor,
+  replacePodNotice,
+} from "../messaging/post-message.js";
 import type { SlotAsk } from "@synap/playbooks";
 import type { AgentBinding } from "./agent-binding.js";
 import type { FailureErrorClass } from "@synap-core/types/failures";
@@ -254,14 +258,40 @@ export async function loadSessionRoom(
   return row ? { userId: row.userId, channelId: row.channelId ?? null } : null;
 }
 
-/** Say something in a session's room as the pod (`postDispatchNotice`). */
+/**
+ * Say something in a session's room as the pod (`postDispatchNotice`).
+ *
+ * `replaces`: the key of an earlier notice this one is the later state of. When
+ * that line is in the room it is rewritten in place and nothing new is posted.
+ * `onlyReplace`: never post, and leave a line already rewritten.
+ */
 export async function postSessionNotice(
   sessionId: string | null | undefined,
   content: string,
-  idempotencyKey: string
+  idempotencyKey: string,
+  opts: { replaces?: string; onlyReplace?: boolean } = {}
 ): Promise<boolean> {
   const session = await loadSessionRoom(sessionId);
   if (!session) return false;
+  if (opts.replaces && session.channelId) {
+    try {
+      const done = await replacePodNotice({
+        messageId: postedMessageIdFor(session.channelId, opts.replaces),
+        channelId: session.channelId,
+        userId: session.userId,
+        content,
+        onlyUnedited: opts.onlyReplace,
+      });
+      if (done !== "missing") return true;
+    } catch (err) {
+      // The news still reaches the room, as a line of its own.
+      logger.error(
+        { err, channelId: session.channelId },
+        "agent dispatch: could not rewrite the earlier room notice"
+      );
+    }
+  }
+  if (opts.onlyReplace) return false;
   return postDispatchNotice({
     channelId: session.channelId,
     ownerId: session.userId,

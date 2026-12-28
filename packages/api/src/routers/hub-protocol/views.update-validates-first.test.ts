@@ -46,7 +46,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/storage", () => ({
   storage: { buildPath: vi.fn(), upload: vi.fn() },
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/permission-check.js")>()),
   checkPermissionOrPropose: h.gate,

@@ -55,6 +55,11 @@ export interface StoredClient {
   /** CIMD only: the permissions the document declares POD-WIDE (0379). */
   requestedPodWide?: string[];
   /**
+   * CIMD only: the writes the document declares at the POD PLACE too (0582,
+   * decision 097415a5). Empty on a copy cached before 0582.
+   */
+  requestedPodPlace?: string[];
+  /**
    * CIMD only: the entries that list their kinds, as declared (0437, F4);
    * `requestedPermissions` holds them expanded per kind. Empty on a copy
    * cached before 0437.
@@ -78,6 +83,8 @@ export interface CimdClientInput {
   requestedReasons: Record<string, string>;
   requestedTemplates: string[];
   requestedPodWide: string[];
+  /** The writes declared at the pod place too (0582); absent = none. */
+  requestedPodPlace?: string[];
   /** The entries that list their kinds (0437, F4); absent = none. */
   requestedKindGroups?: RequestedKindGroup[];
   clientUri: string | null;
@@ -131,6 +138,12 @@ export interface IssuedCodeInput {
 export interface AppGrantRequest {
   permission: string;
   workspaceId: string | null;
+  /**
+   * The wire's explicit place (access model B), when one was stored: "podPlace"
+   * marks a write at the POD PLACE (decision 097415a5, `workspaceId` null).
+   * Read through `parseRequestPlace`, never by hand.
+   */
+  scope?: "space" | "pod" | "podPlace";
 }
 
 export interface ClaimedCode {
@@ -205,6 +218,7 @@ export async function upsertCimdClient(
     requestedReasons: input.requestedReasons,
     requestedTemplates: input.requestedTemplates,
     requestedPodWide: input.requestedPodWide,
+    requestedPodPlace: input.requestedPodPlace ?? [],
     requestedKindGroups: input.requestedKindGroups ?? [],
     clientUri: input.clientUri,
     initiateLoginUri: input.initiateLoginUri,

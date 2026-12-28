@@ -128,7 +128,7 @@ export function readableMarkdown(
     if (breakPending) {
       if (piece.trim() === "") return;
       piece = piece.replace(/^\n+/, "");
-      if (out !== "") out = out.replace(/\n*$/, "\n\n");
+      if (out !== "") out = out.replace(/(?<!\n)\n*$/, "\n\n");
       breakPending = false;
     }
     out += piece;
@@ -143,7 +143,7 @@ export function readableMarkdown(
   emit(markdown.slice(cursor));
   // A row closing the document: end as the source ended.
   if (breakPending)
-    out = out.replace(/\n+$/, "") + (/\n$/.test(markdown) ? "\n" : "");
+    out = out.replace(/(?<!\n)\n+$/, "") + (/\n$/.test(markdown) ? "\n" : "");
   return stripInlineFormatting(out);
 }
 

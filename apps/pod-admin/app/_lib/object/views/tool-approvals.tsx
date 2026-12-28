@@ -54,7 +54,7 @@ export function EveryoneControl({
   if (read.state === "loading") return null;
   if (read.state === "failed") {
     return (
-      <p className="text-[12px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {t("tool.approvals.modeFailed")}
       </p>
     );
@@ -68,7 +68,7 @@ export function EveryoneControl({
       className="flex flex-col gap-1"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <span className="text-[12px] text-foreground/65">{label}</span>
+        <span className="type-meta text-foreground/65">{label}</span>
         {canSet ? (
           <Select
             size="sm"
@@ -91,16 +91,16 @@ export function EveryoneControl({
             ))}
           </Select>
         ) : (
-          <span className="text-[12px] text-foreground">
+          <span className="type-meta text-foreground">
             {current?.label ?? resolveActionRunModeLabel(everyone.mode)}
           </span>
         )}
       </div>
       {current && (
-        <span className="text-[11.5px] text-foreground/65">{current.line}</span>
+        <span className="type-meta text-foreground/65">{current.line}</span>
       )}
       {refusal && (
-        <p className="text-[12px] text-status-down" role="alert">
+        <p className="type-meta text-status-down" role="alert">
           {refusal}
         </p>
       )}
@@ -133,7 +133,7 @@ export function ExceptionList({
   if (rows.length === 0) return null;
   return (
     <div data-approval-exceptions="" className="flex flex-col gap-1">
-      <p className="text-[11.5px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {t("tool.approvals.exceptions", { count: rows.length })}
       </p>
       <div className="-mx-2 divide-y divide-foreground/[0.05]">

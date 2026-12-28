@@ -61,7 +61,10 @@ import {
 import { PLANNED_SESSION_STATUS } from "@synap-core/types/focus-sessions";
 import { SESSION_POST_META_KEY } from "@synap-core/types/agents";
 import { MessageAuthorType } from "../schema/messages.js";
-import { owedSlotPredicateIn } from "./owed-slot-predicate.js";
+import {
+  checkTheAgentKeepsClause,
+  owedSlotPredicateIn,
+} from "./owed-slot-predicate.js";
 import { awaitedGatePendingIn } from "./awaited-gate-wait.js";
 
 function literals(values: readonly string[]): SQL {
@@ -625,7 +628,10 @@ export function needsYouSlotClassSql(
   ).toISOString();
   const session = needsYouSessionClassSql(s, now, clocks);
   return drizzleSql`(CASE
-      WHEN NOT (${owedSlotPredicateIn(col(s, "expected_outputs"))}) THEN NULL
+      -- IS NOT TRUE, never NOT (...): an open slot with no \`owner\` (an agent's
+      -- own deliverable) makes the predicate NULL, and NOT NULL is NULL, so the
+      -- WHEN would fall through to 'needs_you' (the count read 5, the list 1).
+      WHEN (${owedSlotPredicateIn(col(s, "expected_outputs"))}) IS NOT TRUE THEN NULL
       WHEN ${plannedSessionSql(s)} THEN NULL
       -- Parked (A4 check 3, \`isParked\`): owed, in no list.
       WHEN coalesce(jsonb_typeof(slot->'parkedAt') = 'string'
@@ -667,6 +673,7 @@ export function foldedHiddenSql(outputs: SQL): SQL {
           AND o->'answer' IS NULL
           AND coalesce(o->>'retiredAt', '') = ''
           AND o->>'status' IS DISTINCT FROM 'done'
+          AND NOT ${drizzleSql.raw(checkTheAgentKeepsClause("o"))}
           AND o IS DISTINCT FROM slot
           AND (o->>'key' = slot->'foldedInto'->>'key'
             OR (o->'foldedInto'->>'key' = slot->'foldedInto'->>'key'

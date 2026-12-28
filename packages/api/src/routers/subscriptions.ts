@@ -621,7 +621,6 @@ async function buildFanout(source: EventRecord): Promise<Reaction[]> {
         .select({
           id: automationRuns.id,
           status: automationRuns.status,
-          outputSummary: automationRuns.outputSummary,
           startedAt: automationRuns.startedAt,
         })
         .from(automationRuns)
@@ -640,7 +639,6 @@ async function buildFanout(source: EventRecord): Promise<Reaction[]> {
         [] as Array<{
           id: string;
           status: string;
-          outputSummary: unknown;
           startedAt: Date | null;
         }>
       );
@@ -675,10 +673,6 @@ async function buildFanout(source: EventRecord): Promise<Reaction[]> {
       kind: "automation",
       label: "Automation run",
       status: mapRunStatus(run.status),
-      detail:
-        run.outputSummary && typeof run.outputSummary === "object"
-          ? JSON.stringify(run.outputSummary).slice(0, 120)
-          : undefined,
     });
   }
 

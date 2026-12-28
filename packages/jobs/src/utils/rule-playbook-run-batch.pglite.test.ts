@@ -35,10 +35,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("./realtime-broadcast.js", () => ({
   broadcastNotification: vi.fn(async () => undefined),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-}));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {

@@ -243,3 +243,28 @@ describe("events.window — a project reads what is filed in it", () => {
     expect(w.truncated).toBe("scope");
   });
 });
+
+describe("events.window — who acted", () => {
+  it("an event that names its agent is the agent's, even when it never claims is_agent (the echo and the owed facts)", async () => {
+    const AGENT = randomUUID();
+    const named = randomUUID();
+    const unnamed = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'agent')`, [
+      AGENT,
+      `${AGENT}@example.test`,
+    ]);
+    await q(
+      `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, workspace_id, agent_user_id)
+       values ($1, '2026-12-11T10:00:00Z', 'entity.update.completed', $3, 'entity', '{}'::jsonb, $4, $5, $6),
+              ($2, '2026-12-11T09:00:00Z', 'entity.update.completed', $3, 'entity', '{}'::jsonb, $4, $5, null)`,
+      [named, unnamed, R_FILED, A, WS, AGENT]
+    );
+    const w = await window(A, {
+      subjectIds: [R_FILED],
+      subjectTypes: ["entity"],
+    });
+    const actorOf = (id: string) => w.items.find((i) => i.id === id)?.actor;
+    expect(actorOf(named)).toEqual({ kind: "agent", id: AGENT });
+    expect(actorOf(unnamed)).toEqual({ kind: "person", id: A });
+  });
+});

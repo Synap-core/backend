@@ -44,12 +44,12 @@ import {
 } from "@synap-core/types/lifecycle";
 import { PROPOSAL_STATUS_DECLARATION } from "@synap-core/types/units";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
-import { sessionStatusesIn } from "@synap-core/types/focus-sessions";
-import { REPEAT_PROPERTY } from "@synap-core/types/repeat";
 import {
+  isObservationFactType,
   OperationalEventTypes,
   type EventDefinition,
 } from "@synap/events/event-types";
+import { BUILT_INS_BY_AREA } from "./reactions/built-ins/index.js";
 
 /**
  * How many moves deep a chain of reactions may go (Jira caps at 10; D7 keeps
@@ -62,7 +62,13 @@ export const MAX_REACTION_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH;
 export interface ReactionMoveWhen {
   /** A move (the default: absent means a move). */
   on?: "move";
-  subjectType: TransitionSubjectType;
+  /**
+   * What moved. `"*"`: any subject's move (a rule that reacts to whatever
+   * moved, its effect deciding from the rows whether there is anything to
+   * do). The other filters still apply on top of it. A built-in names the
+   * subject types it needs: a `"*"` queues a job for every move there is.
+   */
+  subjectType: TransitionSubjectType | "*";
   /** The move lands on one of these statuses. */
   to?: readonly string[];
   /** …or in one of these categories. */
@@ -110,8 +116,43 @@ export interface ReactionMoveWhen {
  */
 export interface ReactionFactWhen {
   on: "fact";
-  /** The catalog types it listens to (`proposal.created.completed`). */
+  /**
+   * The catalog types it listens to (`proposal.created.completed`). A family of
+   * outside facts (`dev.*`) hears every type under it.
+   */
   type: readonly string[];
+  /**
+   * Equality on the fact's TOP-LEVEL `data` keys: every key named must hold
+   * one of its listed strings (`{ toStage: ["post"] }`). A key the fact does
+   * not carry, or carries as anything but a string, does not match. Read by
+   * the reactor's queue gate and again by the job
+   * ({@link factReactionMatches}), so a fact that misses it queues nothing.
+   */
+  where?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * The rule runs this many seconds after the fact, not at once. The fact's
+   * ONE job waits, so every rule that hears it waits as long: only for a type
+   * no other built-in hears (the shape test checks it).
+   */
+  afterSeconds?: number;
+  /**
+   * Not a sync's bulk mirror (`origin: "sync"`, `SideEffectPayload.origin`): a
+   * first sync of 200 contacts is no news about any of them.
+   */
+  skipsSync?: true;
+  /**
+   * A condition the fact does not carry, read by the reactor BEFORE it queues
+   * the job: one indexed probe, for a type too frequent to queue a job each
+   * time (every edit). The effect reads it again, since another rule may have
+   * queued the job.
+   */
+  onlyIf?: "named_in_a_room";
+  /**
+   * Outside facts only: the ones their writer marked as something the pod acts
+   * on (`OwedEventPayload.podActs`). A family holds many more, which only the
+   * person's automations hear.
+   */
+  podActs?: true;
 }
 
 /** WHEN: a move (the default) or a durable fact (R4). */
@@ -143,6 +184,22 @@ export interface ReactionFact {
   /** When it happened (the events row's timestamp, when it was owed). */
   occurredAt: string;
   cause?: TransitionCause;
+  /** A sync's bulk mirror, or a merge's moved role (`SideEffectPayload.origin`). */
+  origin?: "sync" | "merge";
+  /**
+   * It came from a source the pod does not trust (a shared secret, no key and
+   * no agent). Read off its outbox row by the job, never off its data. No rule
+   * may act on it: {@link decideDispatch} proposes every write it plans
+   * (decision bc17d17f).
+   */
+  unverified?: true;
+  /** The pod itself acts on it (`OwedEventPayload.podActs`). */
+  podActs?: true;
+  /** An outside fact: the grant of the key that posted it, and its own key. */
+  outside?: {
+    grant: { scopes: unknown[]; clientId: string | null } | null;
+    factKey: string | null;
+  };
   data: Record<string, unknown>;
 }
 
@@ -167,9 +224,19 @@ const REACTABLE_FACT_TYPES: ReadonlySet<string> = new Set(
     .map((e) => e.type)
 );
 
-/** May a rule listen to this fact type (R4)? Pure. */
+/** May a rule listen to this fact type (R4)? An outside fact, by its family. Pure. */
 export function isReactableFactType(type: string): boolean {
-  return REACTABLE_FACT_TYPES.has(type);
+  return REACTABLE_FACT_TYPES.has(type) || isObservationFactType(type);
+}
+
+/** Does this listed type, or family (`dev.*`), name the fact's type? Pure. */
+function namesFactType(listed: string, type: string): boolean {
+  return (
+    listed === type ||
+    (listed.endsWith(".*") &&
+      isObservationFactType(type) &&
+      type.startsWith(listed.slice(0, -1)))
+  );
 }
 
 /** Is this trigger a durable fact? Pure. */
@@ -274,6 +341,17 @@ export type ReactionDo =
    * lets exactly one exist. It moves nothing itself.
    */
   | { effect: "create_next_occurrence" }
+  /**
+   * When you last spoke to the people it names moves forward (api
+   * `note-interaction-effect.ts`): a link an interaction is read from was
+   * made, or an outreach was sent or answered. An act: no status moves.
+   */
+  | { effect: "note_interaction" }
+  /**
+   * The other rooms that name the edited thing or document are told it changed,
+   * each once (api `tell-other-rooms-effect.ts`). An act: a line in each room.
+   */
+  | { effect: "tell_other_rooms" }
   // ── The questions (R5c): one registry keyed on the question KIND (api
   // `answer-router.ts`) asks and routes. Both are acts: each moves nothing
   // itself, the question kind's own doors do.
@@ -283,6 +361,11 @@ export type ReactionDo =
    * there is anything to ask now, and asks through its own ask door.
    */
   | { effect: "ask"; question: string }
+  /**
+   * A decision an agent proposed asks its person once, over its alternatives; a
+   * decided one stops asking (api `ask-decision-effect.ts`). An act.
+   */
+  | { effect: "ask_decision" }
   /**
    * The person answered a question (a `slot_answered` fact): the answer
    * goes to the code of its question KIND (`routeAnswer`), which acts on it
@@ -296,9 +379,131 @@ export type ReactionDo =
    * them becomes the card (api `focus-sessions/merged-asks.ts`). An act: the
    * asks' own doors move them.
    */
-  | { effect: "settle_merged_asks" };
+  | { effect: "settle_merged_asks" }
+  // ── Areas `proposals`, `imports`: what a decision settles and a move makes
+  // moot. Each is an act: what it moves goes through that thing's own door.
+  /**
+   * A decided proposal settles (api `settle-proposal-effect.ts`): its bell
+   * rows are actioned (THE bell-settle door) and, for an approval, a
+   * rejection or a withdrawal, the room it came from is told (one
+   * `proposal-reviewed-notify` job, its id derived from the move).
+   */
+  | { effect: "settle_proposal" }
+  /**
+   * The undecided proposals the move made moot are retired, with their
+   * reason (`retireProposalsSatisfiedBy`, through the proposal door), and
+   * leave the bell (api `retire-moot-effect.ts`). Its target is the
+   * thing that moved (an entity, or a session's slot); the proposals' own door
+   * moves them.
+   */
+  | { effect: "retire_moot" }
+  /**
+   * An import run closes when none of its proposals is left to decide, or
+   * reaches `commit` when one was applied (api
+   * `close-declined-import-run-effect.ts`): the run's own rules, through the
+   * close door and the run's stage door.
+   */
+  | { effect: "close_declined_import_run" }
+  /**
+   * An approved import of a connection whose owner chose to keep it syncing:
+   * its next syncs apply by themselves (api
+   * `keep-connection-syncing-effect.ts`). An act: it earns one standing rule.
+   */
+  | { effect: "keep_connection_syncing" }
+  /**
+   * The assistant sums up, in the person's own chat, what an import they
+   * reviewed brought in (api `welcome-import-effect.ts`). An act: one message,
+   * its id derived from the fact.
+   */
+  | { effect: "welcome_import" }
+  // ── Notices and access: a push, a lift, a telling, a re-check. All ACTS.
+  /** Push the hand-over an agent owed the person (`needs_you_raised` fact). */
+  | { effect: "push_needs_you" }
+  /** A decided access request lifts the blocks that named it (the blocks door). */
+  | { effect: "lift_access_block" }
+  /**
+   * The subject (a session closed, a thing delivered, a goal ended) no longer
+   * holds what waited on it: whoever has nothing else open is woken and told;
+   * whoever waited on a dropped goal is told to plan again (api
+   * `notifications/session-unblock-reactor.ts`).
+   */
+  | { effect: "tell_unblocked" }
+  /** Re-check the output or criterion a person's answer named. */
+  | { effect: "recheck_answer" }
+  // ── What a session's end owes. All acts (none moves a status),
+  // each safe on a second job.
+  /** Queue the ONE grading of an ended run the pod ran. */
+  | { effect: "grade_ended_run" }
+  /** Write the closing report into the session's document. */
+  | { effect: "write_closing_report" }
+  /** Queue the ONE recap of a session whose event is over (queue `session-recap`). */
+  | { effect: "recap_session" }
+  /**
+   * Something happened outside (a build ended, a change landed): the work it is
+   * about is met, withdrawn or checked again; a fact from a source the pod does
+   * not trust asks its person instead (api `record-observation.ts`). An act:
+   * what it moves goes through that thing's own door, inside the grant of the
+   * key that posted the fact.
+   */
+  | { effect: "follow_outside_fact" }
+  /** Bind the wake Waits a run's end or a close owes (`createWait`). */
+  | { effect: "wake_session_news" }
+  /**
+   * The goal that changed, or the one the ended session was filed into, looks
+   * again (propose, never start).
+   */
+  | { effect: "run_goal_loop" }
+  /**
+   * The goal of the approved proposal's session has its counted checks
+   * measured again shortly after (queue `goal-count`). An act: it writes a
+   * grade, only when the answer changed.
+   */
+  | { effect: "count_goal" }
+  /**
+   * A proposal filed with no session while its person had no Pod care yet
+   * (`data.sessionBindPending`): open that session and bind the row to it,
+   * after the filing committed. An act: no status moves. Plans nothing on a
+   * row that is not marked.
+   */
+  | { effect: "bind_session" }
+  /**
+   * A proposal that belongs to no space, still undecided: the pod's owner and
+   * admins are told, each once (api `notify-pod-wide-proposal.ts`). An act.
+   * Plans nothing on a proposal of a space, whose members are told as it is
+   * filed.
+   */
+  | { effect: "tell_pod_admins" }
+  /**
+   * The pod turned an automation off: its space's members (its owner, when it
+   * applies to all spaces) are told once per breakage (api
+   * `scan-broken-automations.ts`). An act.
+   */
+  | { effect: "tell_automation_broken" }
+  /**
+   * The session that moved (or whose slot moved, or that the fact is about):
+   * its room's question cards are converged on its asks (api
+   * `focus-sessions/room-projector.ts`). An act: it moves no status.
+   */
+  | { effect: "converge_asks" };
 
 export type ReactionEffectKey = ReactionDo["effect"];
+
+/**
+ * The part of the pod a rule belongs to: the Rules list groups (and pauses)
+ * by it, and the built-ins live in one file per area
+ * (`reactions/built-ins/<area>.ts`) so lanes adding rules to different
+ * areas never edit one list. Closed: a new area is a decision, added here.
+ */
+export const REACTION_AREAS = [
+  "sessions",
+  "proposals",
+  "goals",
+  "questions",
+  "things",
+  "imports",
+  "access",
+] as const;
+export type ReactionArea = (typeof REACTION_AREAS)[number];
 
 export interface ReactionDeclaration {
   /** Stable: the dedupe key, the log's subject and the cause's `reactionId`. */
@@ -318,16 +523,32 @@ export interface ReactionDeclaration {
    * parent). Honoured for its ACTS only (`PlannedWrite.kind: "act"`): an act
    * moves no status, so it cannot extend a chain of moves; a move it plans is
    * still skipped `not_chained`, and the depth cap applies to both.
+   *
+   * `"moves"`: its MOVES are heard too (a rule that retires what another
+   * rule's move made moot must move the proposal it retires). Only with a
+   * `hearsWhy` saying why the move cannot loop (the lint test checks it);
+   * the depth cap still applies, and the move it makes does not chain on
+   * unless the rule declares `chains`.
    */
-  hearsUnchained?: true;
+  hearsUnchained?: true | "moves";
+  /** Why this rule's moves may follow a move another rule made (`hearsUnchained: "moves"`). */
+  hearsWhy?: string;
   /**
    * `false`: NOT under the chain-depth cap ({@link MAX_REACTION_DEPTH}). Only
    * for the system finishing a structure something DECLARED (a playbook's
    * lanes), never for a rule reacting: the cap stops rules from looping, and
    * such a rule's loop must be bounded by the structure itself. The same
-   * exemption as the stage-child settle (#2004, `moves: false`).
+   * exemption as the stage-child settle (#2004, `moves: false`). Also for
+   * an ACT that replaced a reactor which heard every close whatever its
+   * depth: it moves no status, so it cannot extend a chain.
    */
   underChainGuard?: false;
+  /**
+   * `true`: plumbing with nothing to tell a person about one subject (the retire
+   * rules). It still runs and is still listed in the rules; a subject's status
+   * panel leaves it out.
+   */
+  quiet?: true;
   /**
    * D3: a move into done or lost is PROPOSED unless this says `apply`. The
    * reason it is safe to apply goes in `terminalWhy`.
@@ -336,6 +557,14 @@ export interface ReactionDeclaration {
   terminalWhy?: string;
   /** Where it was declared. */
   source: "built_in" | "declared";
+  /**
+   * The area it belongs to ({@link REACTION_AREAS}). Every built-in names it
+   * (its file's type requires it, {@link BuiltInReaction}), and so does every
+   * compiled source (a relation's roll-up: `things`); the lint test over the
+   * built-ins checks it. Optional on the general shape only so a hand-built
+   * declaration (a test's) still type-checks.
+   */
+  area?: ReactionArea;
   /** Built-in rules are on unless their owner paused them. */
   enabled: boolean;
   /**
@@ -362,232 +591,23 @@ export interface ReactionDeclaration {
   };
 }
 
-/**
- * A session that ENDED while its work stood: every done or lost status but
- * `cancelled` (cancelling ends the obligation, so it is never news).
- */
-const ENDED_NOT_CANCELLED = sessionStatusesIn(["done", "lost"]).filter(
-  (s) => s !== "cancelled"
-);
-
-const SETTLE_MERGED_ALWAYS_ON =
-  "Sessions that ask for the same thing share one card: paused, the others would wait on an answer that never reaches them.";
+/** A built-in rule: it names its area, and its file is that area's. */
+export type BuiltInReaction<A extends ReactionArea = ReactionArea> =
+  ReactionDeclaration & { area: A; source: "built_in" };
 
 /**
  * The pod's built-in rules: defaults 3 (an outcome is met wherever it was
  * filed) and 4 (a run that stops early goes to Needs you), and the reactors
  * converted into rules (R5). A thing's roll-up (default 1) is declared on a
  * relation; a lane's roll-up into its parent session is built in (R5b).
+ * Declared one file per area (`reactions/built-ins/<area>.ts`), joined here
+ * in the fixed order (`order`, then `id`).
  */
-export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
-  {
-    id: "builtin:outcome-met-where-filed",
-    title: "An outcome is met wherever it was filed",
-    when: { subjectType: "proposal", to: ["approved", "auto_approved"] },
-    via: { link: "outcome_ref" },
-    do: { effect: "meet_outcomes" },
-    order: 10,
-    // An outcome it meets may complete a stage's work: that slot's move must
-    // reach the stage's status (`builtin:approved-output-reaches-status`,
-    // decision D2; review 6bf3101d M2b). Its moves are slots only, so the
-    // only rule they fire is that one.
-    chains: true,
-    terminal: "apply",
-    terminalWhy:
-      "The approval is already the person's decision: meeting the outcome it delivers asks nothing new.",
-    source: "built_in",
-    enabled: true,
-  },
-  {
-    id: "builtin:stopped-run-needs-you",
-    title: "A run that stops early goes to Needs you",
-    when: { subjectType: "playbook_run", to: ["waiting_on_you"] },
-    via: { link: "run_session" },
-    do: { effect: "pause_session" },
-    order: 20,
-    source: "built_in",
-    enabled: true,
-  },
-  {
-    // R5c: was the `run-blocked-ask` reactor on the run's move. The run
-    // reaper moves a run nobody claimed to `blocked`; the question kind
-    // re-reads the run (still blocked, no card of its automation open) and
-    // asks through the one run ask door, keyed so a redelivery asks once.
-    id: "builtin:blocked-run-asks-you",
-    title: "A run nobody started asks you who should run it",
-    when: { subjectType: "playbook_run", to: ["blocked"] },
-    via: { link: "subject" },
-    do: { effect: "ask", question: "run_blocked" },
-    order: 25,
-    // The reactor it replaces heard every move to blocked: an act, it
-    // moves no status.
-    hearsUnchained: true,
-    source: "built_in",
-    enabled: true,
-    alwaysOn: {
-      why: "It is how a run nobody started reaches you: paused, such a run would sit blocked with no one asked about it.",
-    },
-  },
-  {
-    // Decision D2, approval signal 1: a stage's `onApproved` is reached when
-    // its declared outputs are all delivered — whichever door delivered the
-    // last one (an approval, an attestation, an answer, evidence, a merge, a
-    // child run, default 3 meeting it by its ref).
-    id: "builtin:approved-output-reaches-status",
-    title: "A stage's approved work moves its thing to the stage's result",
-    when: { subjectType: "slot", category: ["done"] },
-    via: { link: "slot_stage" },
-    do: { effect: "reach_stage_status" },
-    order: 30,
-    source: "built_in",
-    enabled: true,
-  },
-  {
-    // W6 (decision D5 a): a step advances by itself once every required
-    // outcome of the stage the session stands on is met. A grade is not a
-    // move: the grade doors fire this same rule as a fact
-    // (`advance-if-stage-met.ts`). Never into a stage a person gates, never
-    // out of one waiting for a named approval. After the reach above, so a
-    // stage's approved status lands before the next stage's.
-    id: "builtin:stage-met-advances",
-    title: "A step whose work is all met moves on to the next step",
-    when: { subjectType: "slot", category: ["done"] },
-    via: { link: "slot_stage" },
-    do: { effect: "advance_stage" },
-    order: 40,
-    // The subject move the advance makes may fire the rules on that thing
-    // (a roll-up), as a person's advance does; MAX_REACTION_DEPTH bounds it.
-    chains: true,
-    source: "built_in",
-    enabled: true,
-  },
-  {
-    // R5d: was the `session-criteria-unmet-notify` reactor on the close
-    // door's event. The notice re-derives the verdict from the session's
-    // rows (api `session-criteria-unmet-notice.ts`) and says nothing when
-    // every required criterion is met; `cancelled` is not in WHEN on
-    // purpose (cancelling ends the obligation).
-    id: "builtin:ended-with-criteria-unmet-told",
-    title: "A session that ends with required criteria unmet tells you",
-    when: { subjectType: "focus_session", to: ENDED_NOT_CANCELLED },
-    via: { link: "subject" },
-    do: { effect: "notify", notification: "session.closed.criteria_unmet" },
-    order: 50,
-    source: "built_in",
-    enabled: true,
-  },
-  {
-    // Recurring items, the close half: was the `repeat-next` reactor on the
-    // status door's event. The effect reads the thing again (it must still
-    // carry a `repeat` and stand closed) and the door makes at most one next
-    // item, so a redelivered move answers `exists`. The past-due half stays
-    // the hourly sweep (`workers/repeat-next.ts`).
-    id: "builtin:closed-repeat-makes-next",
-    title: "A repeating item that is closed makes its next one",
-    when: {
-      subjectType: "entity",
-      category: ["done", "lost"],
-      ownLifecycle: true,
-      notFromCategory: ["done", "lost"],
-      // The effect re-reads it (`create-next-occurrence-effect.ts`).
-      carries: REPEAT_PROPERTY,
-    },
-    via: { link: "subject" },
-    do: { effect: "create_next_occurrence" },
-    order: 60,
-    // The reactor it replaces heard every close, whoever made it: a stage's
-    // approved work or a roll-up closing a repeating thing must still make
-    // its next one. Safe: the effect is an act and moves no status.
-    hearsUnchained: true,
-    source: "built_in",
-    enabled: true,
-  },
-  {
-    // R5b: was the `lane-rollup` reactor on the close door's event. A lane
-    // closed done meets the ONE parent output it was spawned for; the
-    // effect re-reads both sessions (the lane's `closedAs` from its row,
-    // the parent's slot still open), and the done door is a compare-and-set.
-    id: "builtin:lane-delivers-to-parent",
-    title: "A lane that delivers its output meets its parent's",
-    when: { subjectType: "focus_session", to: sessionStatusesIn(["done"]) },
-    via: { link: "spawned_for" },
-    do: { effect: "roll_up" },
-    order: 70,
-    // NOT under the chain-depth cap (lead decision on #2025, the same as the
-    // stage-child settle on #2004). The cap stops a RULE's reactions from
-    // looping; this roll-up is the system finishing a structure the playbook
-    // declared (its lanes, each spawned for one parent output). Under the
-    // cap, a lane whose close came deep in a causal chain would never meet
-    // its parent's output: the parent stuck, which the `lane-rollup` reactor
-    // it replaces never did. Bounded without it: each roll-up goes one step
-    // up the finite spawned-for tree, and a lane closes done once. (The
-    // parent's own next moves stay under the cap: what its met output fires
-    // past it is skipped `chain_depth`, said in the log.)
-    underChainGuard: false,
-    // The met output may complete the parent's step: its move must reach
-    // the step rules (`builtin:approved-output-reaches-status`,
-    // `builtin:stage-met-advances`), as the reactor's uncaused move did.
-    chains: true,
-    terminal: "apply",
-    terminalWhy:
-      "The parent named this output for this lane when it started it: the lane's delivery is the evidence, as a step's child run's is.",
-    source: "built_in",
-    enabled: true,
-  },
-  {
-    // R5c: was four reactors on the answer's event, each matching a slot
-    // kind or a label (`run-blocked-answer`, `agent-choice-redispatch`,
-    // `agent-template-answer`, `pod-care-answer`). One router: the answered
-    // slot's question KIND picks the code that asked it.
-    id: "builtin:answer-reaches-its-question",
-    title: "Your answer reaches what asked the question",
-    when: {
-      on: "fact",
-      type: [OperationalEventTypes.FOCUS_SESSION_SLOT_ANSWERED.type],
-    },
-    via: { link: "subject" },
-    do: { effect: "route_answer" },
-    order: 80,
-    // The reactors it replaces heard every answer, whoever relayed it: an
-    // act, it moves no status itself.
-    hearsUnchained: true,
-    source: "built_in",
-    enabled: true,
-    alwaysOn: {
-      why: "It is how your answers reach what asked them: paused, every answer would be recorded and nothing would act on it.",
-    },
-  },
-  {
-    // S4: several sessions asked for one thing and share its card. Every way
-    // an ask stops being the person's: answered, done, retired, handed back.
-    id: "builtin:ended-ask-settles-merged",
-    title: "Doing something once settles it for every session that asked",
-    when: {
-      subjectType: "slot",
-      to: ["answered", "done", "retired", "pending"],
-    },
-    via: { link: "subject" },
-    do: { effect: "settle_merged_asks" },
-    order: 90,
-    hearsUnchained: true,
-    source: "built_in",
-    enabled: true,
-    alwaysOn: { why: SETTLE_MERGED_ALWAYS_ON },
-  },
-  {
-    // …and the session holding the card ended with the ask still owed.
-    id: "builtin:ended-session-frees-merged",
-    title: "A session that ends hands its shared card to the next that asked",
-    when: { subjectType: "focus_session", category: ["done", "lost"] },
-    via: { link: "subject" },
-    do: { effect: "settle_merged_asks" },
-    order: 91,
-    hearsUnchained: true,
-    source: "built_in",
-    enabled: true,
-    alwaysOn: { why: SETTLE_MERGED_ALWAYS_ON },
-  },
-];
+export const BUILT_IN_REACTIONS: readonly BuiltInReaction[] = (
+  Object.values(BUILT_INS_BY_AREA) as ReadonlyArray<readonly BuiltInReaction[]>
+)
+  .flat()
+  .sort(byReactionOrder);
 
 /** Pod rule: a run nobody started asks its person who should run it. */
 export const BLOCKED_RUN_ASK_REACTION_ID = "builtin:blocked-run-asks-you";
@@ -601,7 +621,7 @@ export const ANSWER_ROUTER_REACTION_ID = "builtin:answer-reaches-its-question";
 /** Pod rule: a repeating item that is closed makes its next one. */
 export const REPEAT_NEXT_REACTION_ID = "builtin:closed-repeat-makes-next";
 
-/** Pod rule: an ended session with required criteria unmet tells its owner. */
+/** Pod rule: a session ended (or stopped) on unmet criteria tells its owner. */
 export const CRITERIA_UNMET_REACTION_ID =
   "builtin:ended-with-criteria-unmet-told";
 
@@ -624,7 +644,8 @@ export const OUTCOME_MET_REACTION_ID = "builtin:outcome-met-where-filed";
  */
 export interface ReactionSource {
   id: string;
-  subjectTypes: readonly TransitionSubjectType[];
+  /** `"*"`: some declaration listens to any subject's move. */
+  subjectTypes: readonly (TransitionSubjectType | "*")[];
   /** The fact types its declarations listen to (R4), so the reactor queues a job only for those. */
   factTypes?: readonly string[];
   list(): Promise<readonly ReactionDeclaration[]>;
@@ -655,18 +676,44 @@ export function resetReactionRegistryForTests(): void {
 }
 
 /** The subject types the DECLARED rules (registered sources) listen to. */
-export function declaredSubjectTypes(): ReadonlySet<TransitionSubjectType> {
+export function declaredSubjectTypes(): ReadonlySet<
+  TransitionSubjectType | "*"
+> {
   return new Set(sources.flatMap((s) => s.subjectTypes));
 }
 
-/** The fact types some rule listens to: the built-ins' and every source's (R4). */
-export function listenedFactTypes(): ReadonlySet<string> {
-  return new Set([
-    ...BUILT_IN_REACTIONS.flatMap((r) =>
-      isFactWhen(r.when) ? r.when.type : []
-    ),
-    ...sources.flatMap((s) => s.factTypes ?? []),
-  ]);
+/** Does some DECLARED rule listen to this subject's moves (`"*"`: any)? */
+export function someDeclaredRuleHears(subjectType: string): boolean {
+  const types: ReadonlySet<string> = declaredSubjectTypes();
+  return types.has(subjectType) || types.has("*");
+}
+
+/** The WHENs of the built-in rules that hear this fact, `where` included. Pure. */
+export function builtInFactWhens(
+  f: Parameters<typeof factReactionMatches>[1]
+): ReactionFactWhen[] {
+  return BUILT_IN_REACTIONS.filter((r) => factReactionMatches(r, f)).flatMap(
+    (r) => (isFactWhen(r.when) ? [r.when] : [])
+  );
+}
+
+/**
+ * Does some rule listen to this fact (R4)? THE reactor's queue gate: a
+ * built-in rule is matched whole (its WHEN is static, `where` included), a
+ * source's declared rules by their fact types.
+ */
+export function someRuleHearsFact(
+  f: Parameters<typeof factReactionMatches>[1]
+): boolean {
+  return (
+    isReactableFactType(f.type) &&
+    (builtInFactWhens(f).length > 0 || someDeclaredRuleHearsFact(f.type))
+  );
+}
+
+/** Does some DECLARED rule listen to this fact type? */
+export function someDeclaredRuleHearsFact(type: string): boolean {
+  return sources.some((s) => s.factTypes?.includes(type));
 }
 
 /**
@@ -722,7 +769,7 @@ export function reactionMatches(
 ): boolean {
   if (isFactWhen(r.when)) return false;
   const w = r.when;
-  if (w.subjectType !== t.subjectType) return false;
+  if (w.subjectType !== "*" && w.subjectType !== t.subjectType) return false;
   const kinds = w.profileSlug;
   if (kinds && kinds.length > 0) {
     // A kind's own lifecycle only: a role's move (its facet) is not the kind's.
@@ -746,17 +793,62 @@ export function reactionMatches(
 /** Does this rule listen to this durable fact (R4)? Pure. */
 export function factReactionMatches(
   r: Pick<ReactionDeclaration, "when">,
-  f: Pick<ReactionFact, "type">
+  f: Pick<ReactionFact, "type" | "origin" | "podActs"> & {
+    data?: ReactionFact["data"];
+  }
 ): boolean {
-  return isFactWhen(r.when) && r.when.type.includes(f.type);
+  if (!isFactWhen(r.when)) return false;
+  if (!r.when.type.some((t) => namesFactType(t, f.type))) return false;
+  if (r.when.skipsSync && f.origin === "sync") return false;
+  if (r.when.podActs && f.podActs !== true) return false;
+  return Object.entries(r.when.where ?? {}).every(([key, values]) => {
+    const v = f.data?.[key];
+    return typeof v === "string" && values.includes(v);
+  });
 }
 
 // ── The plan and the guards (pure) ────────────────────────────────────────
 
+/**
+ * What an ACT may target: anything a status door moves, and the rows an act
+ * reaches through their own doors without moving a status (an access
+ * request's block lifted, a document or an automation told, a link read, an import summed up). A MOVE targets only the former.
+ */
+export type ReactionActTargetType =
+  | TransitionSubjectType
+  | "access_request"
+  | "document"
+  | "automation"
+  | "automation_run"
+  | "relation"
+  /** A reviewed import: it has no row of its own. */
+  | "hydration"
+  /** Something reported from outside: the act moves the work it is about. */
+  | "observation";
+
 /** One write a reaction's effect would make, read BEFORE anything is written. */
-export interface PlannedWrite {
+export type PlannedWrite = PlannedMove | PlannedAct;
+
+/** A write that moves a status: its target owes the transition. */
+export interface PlannedMove extends PlannedWriteBase {
   /** What it moves: the subject of the transition the write will owe. */
   target: { subjectType: TransitionSubjectType; subjectId: string };
+  kind?: "move";
+}
+
+/** A write that sends something and moves no status (see `kind`). */
+export interface PlannedAct extends PlannedWriteBase {
+  /** What it acts on. */
+  target: { subjectType: ReactionActTargetType; subjectId: string };
+  kind: "act";
+}
+
+/** Is this write a move (its target a subject a status door moves)? Pure. */
+export function isPlannedMove(w: PlannedWrite): w is PlannedMove {
+  return w.kind !== "act";
+}
+
+interface PlannedWriteBase {
   to: string;
   toCategory: LifecycleCategory;
   /** The status the plan read: the compare-and-set's `from`. */
@@ -806,7 +898,10 @@ export type ReactionSkipCode =
 export interface DecidedWrite {
   reaction: ReactionDeclaration;
   write: PlannedWrite;
-  /** `propose`: a move into done or lost from a rule that did not opt out. */
+  /**
+   * `propose`: a move into done or lost from a rule that did not opt out, or
+   * ANY write a fact from an unverified source asks for.
+   */
   mode: "apply" | "propose";
   cause: TransitionCause;
 }
@@ -835,13 +930,20 @@ export type ReactionLogCode = ReactionSkipCode | "applied" | "proposed";
 export function reactionReason(
   code: ReactionSkipCode | "proposed",
   name: string | null,
-  extra: { others?: readonly string[] } = {}
+  extra: {
+    others?: readonly string[];
+    /** What fired the rule came from a source the pod does not trust. */
+    unverified?: boolean;
+  } = {}
 ): string {
   const it = name ? `\u201c${name}\u201d` : "it";
   const kept = `Left ${it} as it was`;
   const others = (extra.others ?? []).map((t) => `\u201c${t}\u201d`);
   switch (code) {
     case "proposed":
+      if (extra.unverified) {
+        return `Asked you about ${it} first: what reported it is not verified.`;
+      }
       return `Asked you before closing ${it}: closing it is your call.`;
     case "paused":
       return `${kept}: this automation is paused.`;
@@ -856,6 +958,9 @@ export function reactionReason(
     case "moved_meanwhile":
       return `${kept}: it changed since, and that change wins.`;
     case "needs_proposal":
+      if (extra.unverified) {
+        return `${kept}: what reported it is not verified, and this automation cannot ask you about it yet.`;
+      }
       return `${kept}: closing it needs your approval, and this automation cannot ask for it yet.`;
     case "effect_unavailable":
       return "Did not run this time: this automation is not available right now.";
@@ -955,7 +1060,9 @@ export interface SkippedRun<C> {
  * The gates, in order, are one list:
  *   reactions   paused → not chained → chain depth (unless `underChainGuard:
  *               false`) → conflict / same write
- *               → done or lost is proposed (D3);
+ *               → done or lost is proposed (D3), and so is every write of a
+ *               fact from an unverified source, whatever the rule or its
+ *               effect says (decision bc17d17f);
  *   automations chain depth → self-cycle → trigger match.
  * The chain depth is the same gate for both ({@link chainAllowsNextLink}),
  * read off the same cause record. What is NOT here are facts about the run
@@ -973,7 +1080,7 @@ export function decideDispatch<
 >(input: {
   cause: TransitionCause | null;
   reactions?: {
-    source: Pick<AnyTransitionPayload, "transitionId" | "cause">;
+    source: FiredBy;
     planned: ReadonlyArray<{
       reaction: ReactionDeclaration;
       writes: readonly PlannedWrite[];
@@ -1022,6 +1129,10 @@ export function decideDispatch<
   };
 }
 
+/** What fired the rules, as the guards read it. */
+type FiredBy = Pick<AnyTransitionPayload, "transitionId" | "cause"> &
+  Pick<ReactionFact, "unverified">;
+
 const targetKey = (w: PlannedWrite) =>
   `${w.target.subjectType}:${w.target.subjectId}`;
 
@@ -1058,7 +1169,7 @@ export function decideReactionWrites(
  * move being rewritten. The move's `transitionId` still names the link.
  */
 function decideReactions(input: {
-  source: Pick<AnyTransitionPayload, "transitionId" | "cause">;
+  source: FiredBy;
   cause: TransitionCause | null;
   planned: ReadonlyArray<{
     reaction: ReactionDeclaration;
@@ -1104,10 +1215,14 @@ function decideReactions(input: {
     let heard = writes;
     if (ruleCause && !(input.causedBy?.chains === true)) {
       const detail = `caused by ${input.causedBy?.id ?? ruleCause.reactionId ?? "unknown"}, which does not chain`;
-      // An opted-in rule's acts still go on (see `hearsUnchained`).
-      heard = reaction.hearsUnchained
-        ? writes.filter((w) => w.kind === "act")
-        : [];
+      // An opted-in rule's acts still go on, and its moves too when it
+      // says `"moves"` (see `hearsUnchained`).
+      heard =
+        reaction.hearsUnchained === "moves"
+          ? writes
+          : reaction.hearsUnchained
+            ? writes.filter((w) => w.kind === "act")
+            : [];
       for (const write of writes) {
         if (heard.includes(write)) continue;
         skipped.push({
@@ -1179,10 +1294,14 @@ function decideReactions(input: {
       first!.write.kind !== "act" &&
       (first!.write.toCategory === "done" ||
         first!.write.toCategory === "lost");
+    // The ONE place a write is allowed to act: an unverified source's never is.
     decided.push({
       ...first!,
       mode:
-        terminal && first!.reaction.terminal !== "apply" ? "propose" : "apply",
+        input.source.unverified ||
+        (terminal && first!.reaction.terminal !== "apply")
+          ? "propose"
+          : "apply",
     });
   }
   return { decided, skipped };

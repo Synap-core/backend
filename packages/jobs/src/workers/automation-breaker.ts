@@ -6,26 +6,18 @@
  * day) on the founder's pod and nobody found out for days. Every failure was
  * recorded correctly; nothing ever concluded anything from the record.
  *
- * WHAT IT WRITES: `automations.status = 'error'` + a human `errorMessage`.
- * Deliberately `error`, NOT `paused`:
- *   • `paused` means "a human deliberately turned it off" — writing it here
- *     would file a system verdict under a human's name, and `paused` has no
- *     notifier, so the user would still never be told.
- *   • `error` is the state the SHIPPED alerting half already reads:
- *     `scanBrokenAutomations` (@synap/api) fans an `automation.broken`
- *     notification out to the workspace members, deduped on a 24h cooldown,
- *     with a "view" action. That consumer had ZERO producers until this file —
- *     nothing in the pod ever wrote `status='error'` — which is exactly why 541
- *     failures were invisible.
+ * WHAT IT WRITES: `automations.status = 'error'` + a human `errorMessage`,
+ * through {@link turnAutomationOff}. Deliberately `error`, NOT `paused`:
+ *   • `paused` means "a human deliberately turned it off": writing it here
+ *     would file a system verdict under a human's name.
  *   • Both statuses stop it firing (`automation-trigger-matcher` and
- *     `automation-cron-scheduler` both require `status='active'`), and `error`
+ *     `automation-schedule-waits` both require `status='active'`), and `error`
  *     is in the user-facing create/update enum, so re-enabling is the ordinary
  *     "set it back to Active" edit — no admin door needed.
  *
  * A silent disable is its own defect (Zapier's prior art: auto-disable AND mail
- * the owner). The disable is written here; the telling is the existing
- * `automation.broken` notification, so this stays one mechanism, not a second
- * private channel.
+ * the owner): the move owes `automation.turned_off`, and a built-in rule sends
+ * the `automation.broken` notification.
  */
 import {
   db,
@@ -38,11 +30,59 @@ import {
   drizzleSql,
   setAutomationStatus,
 } from "@synap/database";
+import { oweEvent } from "@synap/events";
 import { GOAL_WORKER_FAILURE_LIMIT } from "@synap-core/types/workers/health";
-import type { AnyColumn } from "drizzle-orm";
+import type { AnyColumn, SQL } from "drizzle-orm";
 import type { AutomationRunStatusValue } from "@synap-core/types/units";
 import { logger } from "./automation-executor-logger.js";
+import { commitOwedWrite } from "../utils/owed-write.js";
 import { runFilingOfFlow } from "../utils/run-filing.js";
+
+/**
+ * THE POD TURNS AN AUTOMATION OFF: the only move to `error` (tripwire
+ * `automation-status-one-writer`). It owes `automation.turned_off` in the
+ * move's transaction, which tells its people
+ * (`builtin:turned-off-automation-told`). A compare-and-set from `active`: a
+ * person's pause, archive or fix wins, and false says so. Throws when the
+ * write fails.
+ */
+export async function turnAutomationOff(input: {
+  automationId: string;
+  /** Why, as its author reads it. */
+  errorMessage: string;
+  /** What must still hold for the move. */
+  where?: SQL;
+}): Promise<boolean> {
+  return commitOwedWrite(async (tx) => {
+    const moved = await setAutomationStatus(tx, {
+      id: input.automationId,
+      from: "active",
+      to: "error",
+      set: { errorMessage: input.errorMessage },
+      where: input.where,
+    });
+    if (moved.length === 0) return { result: false, owed: [] };
+    const [row] = await tx
+      .select({
+        createdBy: automations.createdBy,
+        workspaceId: automations.workspaceId,
+      })
+      .from(automations)
+      .where(eq(automations.id, input.automationId))
+      .limit(1);
+    const owed = await oweEvent(tx, {
+      subjectType: "automation",
+      action: "turned_off",
+      subjectId: input.automationId,
+      userId: row!.createdBy,
+      workspaceId: row!.workspaceId,
+      data: { errorMessage: input.errorMessage },
+      source: "system",
+      delivery: "full",
+    });
+    return { result: true, owed: [owed] };
+  });
+}
 
 /**
  * How many failures with ZERO successes before the automation turns itself off.
@@ -68,9 +108,6 @@ import { runFilingOfFlow } from "../utils/run-filing.js";
  * run ledger instead (a bounded per-failure scan, no new column).
  */
 export const NEVER_WORKED_FAILURE_LIMIT = 10;
-
-/** Keep the stored sentence readable in a notification body / a table cell. */
-const REASON_MAX = 400;
 
 /**
  * The sentence the run reaper (`automation-run-reaper.ts`) writes on a run it
@@ -129,25 +166,19 @@ export function shouldTripNeverWorkedBreaker(c: BreakerCounters): boolean {
 
 /**
  * THE breaker sentence — in the runs ledger AND as the notification body. One
- * shape for both causes: what happened, the last failure, what to do. The
+ * shape for both causes: what happened, where the cause is, what to do. The
  * object is a RULE and the verb is Resume, the words the Rules page uses.
+ *
+ * Never the last run's error text: that is run content, which follows its
+ * reader's rights on the run, and this sentence is the whole space's.
  */
-function turnedOffMessage(lead: string, reason: string | null): string {
-  const cause = reason?.trim()
-    ? ` Last failure: ${reason.trim().slice(0, REASON_MAX)}`
-    : "";
-  return `Turned off automatically after ${lead}.${cause} Fix it, then resume the rule.`;
+function turnedOffMessage(lead: string): string {
+  return `Turned off automatically after ${lead}. Open its last run to see why, fix it, then resume the rule.`;
 }
 
 /** The sentence the user reads when a rule that never worked is turned off. */
-export function breakerErrorMessage(
-  failureCount: number,
-  reason: string | null
-): string {
-  return turnedOffMessage(
-    `${failureCount} failed runs and no successes`,
-    reason
-  );
+export function breakerErrorMessage(failureCount: number): string {
+  return turnedOffMessage(`${failureCount} failed runs and no successes`);
 }
 
 /**
@@ -165,7 +196,6 @@ export async function tripNeverWorkedBreaker(input: {
   status: string;
   successCount: number;
   failureCount: number;
-  reason: string | null;
 }): Promise<boolean> {
   if (!shouldTripNeverWorkedBreaker(input)) return false;
 
@@ -185,15 +215,12 @@ export async function tripNeverWorkedBreaker(input: {
 
     // A concurrent human edit (pause, archive, or a fix that produced a
     // success) wins over this write.
-    const flipped = await setAutomationStatus(db, {
-      id: input.automationId,
-      from: "active",
-      to: "error",
-      set: { errorMessage: breakerErrorMessage(failureCount, input.reason) },
+    const turnedOff = await turnAutomationOff({
+      automationId: input.automationId,
+      errorMessage: breakerErrorMessage(failureCount),
       where: drizzleSql`COALESCE(${automations.successCount}, 0) = 0`,
     });
-
-    if (flipped.length === 0) return false;
+    if (!turnedOff) return false;
 
     logger.error(
       {
@@ -255,10 +282,9 @@ export function shouldTripBrokeAfterWorking(input: {
 }
 
 /** The sentence the user reads when a rule that used to work is turned off. */
-export function brokeAfterWorkingMessage(reason: string | null): string {
+export function brokeAfterWorkingMessage(): string {
   return turnedOffMessage(
-    `${CONSECUTIVE_FAILURE_LIMIT} failed runs in a row (it had worked before)`,
-    reason
+    `${CONSECUTIVE_FAILURE_LIMIT} failed runs in a row (it had worked before)`
   );
 }
 
@@ -273,7 +299,6 @@ export async function tripBrokeAfterWorkingBreaker(input: {
   automationId: string;
   status: string;
   successCount: number;
-  reason: string | null;
 }): Promise<boolean> {
   if (input.status !== "active" || input.successCount === 0) return false;
   try {
@@ -299,13 +324,11 @@ export async function tripBrokeAfterWorkingBreaker(input: {
       return false;
     }
     // A concurrent human edit (pause, archive) wins over this write.
-    const flipped = await setAutomationStatus(db, {
-      id: input.automationId,
-      from: "active",
-      to: "error",
-      set: { errorMessage: brokeAfterWorkingMessage(input.reason) },
+    const turnedOff = await turnAutomationOff({
+      automationId: input.automationId,
+      errorMessage: brokeAfterWorkingMessage(),
     });
-    if (flipped.length === 0) return false;
+    if (!turnedOff) return false;
     logger.error(
       {
         automationId: input.automationId,
@@ -349,10 +372,9 @@ export function shouldTripGoalWorker(input: {
 }
 
 /** The sentence the user reads when a goal's worker is turned off. */
-export function goalWorkerOffMessage(reason: string | null): string {
+export function goalWorkerOffMessage(): string {
   return turnedOffMessage(
-    `${GOAL_WORKER_FAILURE_LIMIT} failed runs in a row (it runs for a goal)`,
-    reason
+    `${GOAL_WORKER_FAILURE_LIMIT} failed runs in a row (it runs for a goal)`
   );
 }
 
@@ -365,7 +387,6 @@ export function goalWorkerOffMessage(reason: string | null): string {
 export async function tripGoalWorkerBreaker(input: {
   automationId: string;
   status: string;
-  reason: string | null;
 }): Promise<boolean> {
   if (input.status !== "active") return false;
   try {
@@ -397,13 +418,11 @@ export async function tripGoalWorkerBreaker(input: {
     ) {
       return false;
     }
-    const flipped = await setAutomationStatus(db, {
-      id: input.automationId,
-      from: "active",
-      to: "error",
-      set: { errorMessage: goalWorkerOffMessage(input.reason) },
+    const turnedOff = await turnAutomationOff({
+      automationId: input.automationId,
+      errorMessage: goalWorkerOffMessage(),
     });
-    if (flipped.length === 0) return false;
+    if (!turnedOff) return false;
     logger.error(
       { automationId: input.automationId, limit: GOAL_WORKER_FAILURE_LIMIT },
       "Automation turned off by the goal worker breaker (consecutive failures)"
@@ -509,8 +528,6 @@ export async function settleAutomationRunCounters(input: {
   /** A re-settle: the verdict the run was already counted under. */
   previousStatus?: AutomationRunStatusValue;
   stopReason?: string | null;
-  /** The failure sentence: the breakers' "Last failure". */
-  reason: string | null;
 }): Promise<void> {
   const to = runCounterClass(input.status);
   const from = input.previousStatus
@@ -564,20 +581,17 @@ export async function settleAutomationRunCounters(input: {
       status: stats.status,
       successCount: stats.successCount ?? 0,
       failureCount: stats.failureCount ?? 0,
-      reason: input.reason,
     });
     // …and its other half: a rule that HAS worked and now fails every time.
     await tripBrokeAfterWorkingBreaker({
       automationId: input.automationId,
       status: stats.status,
       successCount: stats.successCount ?? 0,
-      reason: input.reason,
     });
     // A goal's worker stops sooner: 3 failures in a row (decision 7).
     await tripGoalWorkerBreaker({
       automationId: input.automationId,
       status: stats.status,
-      reason: input.reason,
     });
   } catch (err) {
     logger.error(

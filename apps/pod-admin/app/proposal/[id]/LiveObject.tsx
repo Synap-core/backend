@@ -59,7 +59,7 @@ export type LiveObjectRef =
 function Hidden({ kind }: { kind: string }) {
   const t = proposalPageT();
   return (
-    <p data-live-object="hidden" className="text-[12.5px] text-foreground/65">
+    <p data-live-object="hidden" className="type-meta text-foreground/65">
       {t("live.hidden", nounParams(resolveNoun(kind)))}
     </p>
   );
@@ -202,7 +202,7 @@ export function ChangeFold({ children }: { children: ReactNode }) {
   const t = proposalPageT();
   return (
     <details data-what-changed="" className="group min-w-0">
-      <summary className="min-h-9 cursor-pointer select-none py-1.5 text-[13px] font-medium text-foreground/75">
+      <summary className="min-h-9 cursor-pointer select-none py-1.5 type-caption font-medium text-foreground/75">
         {t("live.changed")}
       </summary>
       <div className="pt-2">

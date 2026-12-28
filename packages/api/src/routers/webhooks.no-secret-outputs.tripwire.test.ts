@@ -102,7 +102,15 @@ beforeAll(async () => {
       schema.inboundDeliveries,
       schema.secrets,
       schema.automations,
+      // The person's role in the space is read through these.
+      schema.workspaceMembers,
+      schema.users,
+      schema.apiKeys,
     ])
+  );
+  await h.client!.query(
+    `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+    [WS, OWNER]
   );
 });
 
@@ -203,6 +211,9 @@ const PROCEDURES: Record<
   adminRotateInboundSourceSecret: {
     input: { id: IN, workspaceId: WS },
     once: true,
+  },
+  adminSetInboundSourceService: {
+    input: { id: IN, workspaceId: WS, service: "github" },
   },
   deliveriesForSubscription: { input: { subscriptionId: IN } },
   deliveries: { input: { subscriptionId: OUT } },

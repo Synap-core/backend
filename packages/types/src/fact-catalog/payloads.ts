@@ -120,7 +120,7 @@ export const EntityRestoredPayload = z.looseObject({
   winnerId: id.optional(),
 });
 
-/** A role attached, updated or detached (`emitFacetSideEffects`). */
+/** A role attached, updated or detached (`oweFacetFacts`). */
 export const EntityFacetPayload = z.looseObject({
   entityId: id.optional(),
   facetId: id.optional(),
@@ -297,28 +297,44 @@ export const SlotAttestedPayload = z.looseObject({
 });
 
 /**
- * `focus_session.update.completed`: a session's fields edited, LOGGED by its
- * two doors through `auditLog`: the person's own edit
+ * `focus_session.update.completed`: a session's fields edited. An undo of an
+ * edit OWES it (`changedKeys`, `reason`, `proposalId`); the two doors of an
+ * ordinary edit only log it, through `auditLog`: the person's own edit
  * (`recordSessionEdited`, `session-edited-event.ts`) and an agent's
  * own-session bookkeeping receipt (`recordSessionBookkeepingReceipt`,
  * `utils/session-bookkeeping-receipt.ts`, with the verdict that let it
  * through). Field NAMES only, never values: the row holds them.
  */
 export const SessionUpdatedPayload = z.looseObject({
-  fields: z.array(z.string()),
+  fields: z.array(z.string()).optional(),
   autoApproved: z.looseObject({}).optional(),
+  changedKeys: z.array(z.string()).optional(),
+  reason: z.string().optional(),
+  proposalId: id.optional(),
+});
+
+/** An act outside the pod: a message sent, a provider called (`recordExternalAction`). */
+export const ExternalActPayload = z.looseObject({
+  /** What it targeted: a thread, a provider and path, a tool. */
+  target: z.string(),
+  status: z.enum(["sent", "failed"]),
+  userId: z.string(),
+  workspaceId: id.optional(),
 });
 
 /** `focus_session.slot_asked`: an ask posed on a slot (`slotAskedEventData`). */
 export const SlotAskedPayload = z.looseObject({
   sessionId: id,
   expectedLabel: z.string(),
+  slotKey: z.string().optional(),
   kind: z.string().nullable().optional(),
   blockedReason: z.string().nullable(),
   why: z.string().nullable(),
   ask: z.unknown(),
   askFingerprint: z.string().nullable(),
   askedByAgentUserId: id.nullable(),
+  /** The key the agent asked through (an agent can hold several). */
+  askedByApiKeyId: id.optional(),
   decisionId: id.optional(),
   /** New words on a question already open: not a new question (day cap). */
   repose: z.literal(true).optional(),
@@ -441,6 +457,17 @@ export const AccessRequestDecidedPayload = z.looseObject({
   decidedByUserId: id,
 });
 
+/** `automation.turned_off`: the pod moved it to `error`; why, as its author reads it. */
+export const AutomationTurnedOffPayload = z.looseObject({
+  errorMessage: z.string(),
+});
+
+/** `automation_run.subject_refused`: a run was skipped, its thing cannot be used in its space. */
+export const AutomationRunSubjectRefusedPayload = z.looseObject({
+  automationId: id,
+  reason: z.string(),
+});
+
 export const RelayCorrectedPayload = z.looseObject({
   sessionId: id,
   expectedLabel: z.string().nullable().optional(),
@@ -486,6 +513,33 @@ export const TrackMoveRecordedPayload = z.object({
   mainGoalId: id.nullable(),
 });
 
+/**
+ * A skill opened to every space, or put back (`skill.reach.recorded`): what
+ * moved to the whole pod and the space each came from. Its one reader is
+ * `services/capabilities/skill-opened-record.ts`.
+ */
+const movedRow = z.object({ id, home: id.nullable() });
+export const SkillReachRecordedPayload = z.object({
+  did: z.enum(["opened", "undone"]),
+  skill: movedRow.extend({ scope: z.string().nullable() }),
+  /** The spaces that had the skill before. */
+  spaces: z.array(id),
+  containers: z.array(movedRow),
+  tools: z.array(movedRow),
+  servers: z.array(movedRow),
+  keys: z.array(movedRow),
+  /** Everything the capability held then, moved or not. */
+  parts: z.array(id),
+  siblings: z.array(
+    z.object({
+      id,
+      home: id,
+      scope: z.string().nullable(),
+      shared: z.boolean(),
+    })
+  ),
+});
+
 export const TrackUpdatedPayload = z.looseObject({
   trackId: id,
   projectId: id.nullable(),
@@ -494,6 +548,8 @@ export const TrackUpdatedPayload = z.looseObject({
   verdict: z.unknown().optional(),
   /** `on` when the goal loop was switched on. */
   loop: z.string().optional(),
+  /** What a count changed for its owner (`goal-measured.ts`, `markAndTell`). */
+  recounted: z.enum(["open", "reached", "turned"]).optional(),
 });
 
 // ── Proposals ───────────────────────────────────────────────────────────────
@@ -773,20 +829,6 @@ export const AppLifecyclePayload = z.looseObject({
   /** What raised the request (an access ask). */
   via: z.string().optional(),
   rederivedKeys: z.unknown().optional(),
-});
-
-export const InboxItemReceivedPayload = z.object({
-  provider: z.string(),
-  account: z.string().optional(),
-  externalId: z.string(),
-  type: z.string(),
-  title: z.string().optional(),
-  preview: z.string().optional(),
-  timestamp: z.string().optional(),
-  deepLink: z.string().optional(),
-  rawData: z.unknown().optional(),
-  /** The stored delivery this item was built from (`inbound_deliveries.id`). */
-  inboundDeliveryId: id.optional(),
 });
 
 export const InboxItemAnalyzedPayload = z.object({

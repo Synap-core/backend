@@ -1,8 +1,8 @@
 /**
  * `POST /capabilities/:id/credentials` (Hub REST) adds a key through the SAME
  * service door as tRPC `capabilities.credentials.add` (`addCredentialWithKeyUse`),
- * so the stale-key re-point runs here too, governed as the key's agent, and the
- * answer carries `keyUse`.
+ * so the stale-key re-point runs here too and the answer carries `keyUse`. An
+ * agent's call is proposed first (`capability-connections.update-gate.test`).
  *
  * THE DEFECT: this door called `addCredential` bare: a tool whose fixed key was
  * gone kept the dead ref, and the caller was never told.
@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   addCredentialWithKeyUse: vi.fn(),
   toolUpdate: vi.fn(),
   ctxOf: vi.fn(),
+  checkPermissionOrPropose: vi.fn(),
 }));
 
 vi.mock("../../../services/capabilities/capability-connections.js", () => ({
@@ -28,7 +29,7 @@ vi.mock("../../../services/capabilities/capability-connections.js", () => ({
   updateCredential: vi.fn(),
 }));
 vi.mock("../../../utils/permission-check.js", () => ({
-  checkPermissionOrPropose: vi.fn(),
+  checkPermissionOrPropose: h.checkPermissionOrPropose,
   // The door words its proposed answer through this; the held-writes wording
   // is permission-check's own test.
   proposedMessageFor: (_type: unknown, message: string) => message,
@@ -86,6 +87,7 @@ beforeEach(() => {
     userId: a[0],
     agentUserId: a[5] ?? null,
   }));
+  h.checkPermissionOrPropose.mockResolvedValue({});
   h.toolUpdate.mockResolvedValue({ status: "updated", proposalId: null });
   // The real service: add, then hand each stale tool to the door it was given.
   h.addCredentialWithKeyUse.mockImplementation(
@@ -105,10 +107,8 @@ beforeEach(() => {
 });
 
 describe("Hub REST credentials.add runs the stale-key re-point", () => {
-  it("adds through the shared door, answers keyUse, and re-points as the key's agent", async () => {
-    const res = await post(
-      appAs({ agentUserId: "agent-1", keyType: "hub_inbound" })
-    );
+  it("adds through the shared door, answers keyUse, and re-points", async () => {
+    const res = await post(appAs({}));
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       id: KEY_ID,
@@ -123,12 +123,7 @@ describe("Hub REST credentials.add runs the stale-key re-point", () => {
       id: TOOL,
       credentialRef: `vault://${KEY_ID}`,
     });
-    // Governed as the key's agent: its tool write files a proposal.
-    expect(h.ctxOf.mock.calls[0]![5]).toBe("agent-1");
-  });
-
-  it("a person's own session has no acting agent (control)", async () => {
-    await post(appAs({}));
+    // A person's own session has no acting agent.
     expect(h.ctxOf.mock.calls[0]![5]).toBeUndefined();
   });
 });

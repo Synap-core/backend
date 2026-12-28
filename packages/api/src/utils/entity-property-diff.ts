@@ -13,6 +13,11 @@
 
 export interface EntityPropertyDiff {
   entityId: string;
+  /**
+   * The keys are a ROLE's (this `entity_facets` row, worn by `entityId`), not
+   * the record's own. Such a diff carries properties only.
+   */
+  facetId?: string;
   /** Prior value of every changed key that EXISTED before the merge. */
   before: Record<string, unknown>;
   /** Value the merge wrote, for every changed key. */
@@ -64,6 +69,11 @@ export const ENTITY_DIFF_FIELDS: readonly EntityDiffField[] = [
 export function entityFieldApiName(field: EntityDiffField): string {
   return field === "preview" ? "description" : field;
 }
+
+/** What a diff is about: a record and each role it wears are kept apart. */
+export const diffTargetKey = (
+  diff: Pick<EntityPropertyDiff, "entityId" | "facetId">
+): string => (diff.facetId ? `facet:${diff.facetId}` : diff.entityId);
 
 /** The slice of an entity row an update diff is computed from. */
 export interface EntityUndoSnapshot {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createT } from "@synap-core/types/i18n";
+import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 import type {
   PackageUpdateField,
   PackageUpdatePlan,
@@ -25,8 +26,10 @@ import {
   editsOf,
   resultOf,
   stateCounts,
-  catalogDefinitionRefusalOf,
+  applyRefusalOf,
   typedRefusalWhyOf,
+  ownerInput,
+  ticksAfterReload,
   updateFailureOf,
   updateGroupOf,
   updatesNeedingNothing,
@@ -87,7 +90,18 @@ describe("updateGroupOf — the pod's needs, never re-derived", () => {
   it("groups by what the pod says the update needs", () => {
     expect(updateGroupOf(summary({ needs: "consent" }))).toBe("consent");
     expect(updateGroupOf(summary({ needs: "choice" }))).toBe("choice");
+    // One field changed or a whole space: both wait for a yes.
     expect(updateGroupOf(summary({ needs: "review" }))).toBe("review");
+    expect(
+      updateGroupOf(summary({ needs: "review", comparedBy: "package" }))
+    ).toBe("review");
+    // A private space no admin is in is not theirs to say yes to.
+    for (const waitsFor of ["owner", "nobody"] as const)
+      expect(
+        updateGroupOf(
+          summary({ needs: "consent", comparedBy: "package", waitsFor })
+        )
+      ).toBe("elsewhere");
     expect(
       updateGroupOf(
         summary({ needs: "nothing", counts: { ...ZERO, yours: 2 } })
@@ -307,6 +321,53 @@ describe("the decision — what applying writes", () => {
     expect(d.keeping).toBe(2);
   });
 
+  it("a field the catalog alone changed is taken unless its box is unticked; one refused before, only once ticked", () => {
+    const rows = [
+      {
+        rowKind: "skill" as const,
+        rowId: "r",
+        name: "S",
+        fields: [
+          {
+            key: "a",
+            label: "A",
+            state: "updates" as const,
+            base: 1,
+            desired: 2,
+            live: 1,
+          },
+          {
+            key: "b",
+            label: "B",
+            state: "yours" as const,
+            base: 2,
+            desired: 2,
+            live: 1,
+            saidNo: true as const,
+          },
+          {
+            key: "c",
+            label: "C",
+            state: "yours" as const,
+            base: 1,
+            desired: 1,
+            live: 9,
+          },
+        ],
+      },
+    ];
+    const p = plan([], { rows });
+    const said = (chosen: Record<string, "mine" | "catalog">) => {
+      const d = decisionOf(p, chosen, {}, new Set());
+      return [d.changing, d.primary, applyInput(p, chosen, {}).choices];
+    };
+    expect(said({})).toEqual([1, "update", {}]);
+    expect(said({ "r:a": "mine" })).toEqual([0, "keep", { "r:a": "mine" }]);
+    expect(said({ "r:a": "mine", "r:b": "catalog", "r:c": "catalog" })).toEqual(
+      [2, "update", { "r:a": "mine", "r:b": "catalog" }]
+    );
+  });
+
   it("runs the records changes the person ticked, and says what it skips", () => {
     const records = plan([mine], {
       dataChanges: {
@@ -453,7 +514,7 @@ describe("the changes to what a space holds", () => {
     label: id,
     suggested,
   });
-  const space = (choices?: ReturnType<typeof choice>[]) => ({
+  const space = (choices?: PackageUpdateItemChoice[]) => ({
     workspaceId: "w",
     name: "Brand",
     changes: [],
@@ -471,6 +532,53 @@ describe("the changes to what a space holds", () => {
     expect(applyInput(p, {}, {}).acceptItems).toEqual([]);
   });
 
+  it("what somebody said no to before never opens ticked, and is sent once ticked", () => {
+    const p = plan([], {
+      spaces: [space([{ ...choice("a", true), saidNo: true as const }])],
+    });
+    expect([...initialAccepted(p)]).toEqual([]);
+    expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);
+  });
+
+  it("says which boxes were on the page, over all its spaces; a folded one once its fold was opened", () => {
+    const p = plan([], {
+      spaces: [
+        space([choice("a", true), choice("b", false)]),
+        space([{ ...choice("c", false), saidNo: true as const }]),
+      ],
+    });
+    const shown = (ticked: string[], unfolded: string[] = []) =>
+      applyInput(p, {}, {}, new Set(ticked), new Set(unfolded)).shownItems;
+    expect(shown([])).toEqual(["a", "b"]);
+    expect(shown(["a"], ["c"])).toEqual(["a", "b", "c"]);
+    expect(shown(["c"])).toEqual(["a", "b", "c"]);
+    // The owner's own door is sent the same two lists.
+    expect(
+      ownerInput("w", applyInput(p, {}, {}, new Set(["a"])))
+    ).toMatchObject({ acceptItems: ["a"], shownItems: ["a", "b"] });
+  });
+
+  it("read again, the page keeps the ticks, and a new box opens as on a fresh page", () => {
+    const before = plan([], {
+      spaces: [space([choice("a", true), choice("b", false)])],
+    });
+    const now = plan([], {
+      spaces: [
+        space([
+          choice("a", true),
+          choice("b", false),
+          choice("new", true),
+          choice("asks", false),
+        ]),
+      ],
+    });
+    // They had unticked "a" and ticked "b".
+    expect([...ticksAfterReload(new Set(["b"]), before, now)]).toEqual([
+      "b",
+      "new",
+    ]);
+  });
+
   it("a space with nothing to tick, or a private one, does not drop the other's ticks", () => {
     const p = plan([], { spaces: [space([choice("a", true)]), space([])] });
     expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);
@@ -482,9 +590,37 @@ describe("the changes to what a space holds", () => {
     expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);
   });
 
-  it("sends no list when a space's boxes could not be read: nothing was chosen", () => {
+  it("a space whose boxes could not be read keeps the ticks of the others", () => {
     const p = plan([], { spaces: [space([choice("a", true)]), space()] });
-    expect("acceptItems" in applyInput(p, {}, {}, new Set(["a"]))).toBe(false);
+    expect(applyInput(p, {}, {}, new Set(["a"]))).toMatchObject({
+      acceptItems: ["a"],
+      shownItems: ["a"],
+    });
+  });
+
+  it("sends no list when no space's boxes could be read: nothing was chosen", () => {
+    const p = plan([], { spaces: [space(), space()] });
+    const input = applyInput(p, {}, {}, new Set(["a"]));
+    expect("acceptItems" in input || "shownItems" in input).toBe(false);
+  });
+
+  it("a tick somebody else refused since goes; one ticked in the fold stays", () => {
+    const no = (id: string) => ({
+      ...choice(id, false),
+      saidNo: true as const,
+    });
+    const before = plan([], {
+      spaces: [space([choice("a", false), choice("b", false), no("old")])],
+    });
+    const now = plan([], {
+      spaces: [space([no("a"), choice("b", false), no("old")])],
+    });
+    const ticks = ticksAfterReload(new Set(["a", "b", "old"]), before, now);
+    expect([...ticks]).toEqual(["b", "old"]);
+    expect(applyInput(now, {}, {}, ticks)).toMatchObject({
+      acceptItems: ["b", "old"],
+      shownItems: ["b", "old"],
+    });
   });
 });
 
@@ -507,26 +643,44 @@ describe("updateFailureOf — a failed read is never 'no updates'", () => {
   });
 });
 
-describe("catalogDefinitionRefusalOf — the pod's reason, not 'didn't apply'", () => {
-  const SENTENCE =
-    'The catalog\'s definition of "content-os" does not fit this pod (playbooks.0.stages.0.goal: Too big).';
-  it("reads the pod's sentence for an invalid catalog definition", () => {
-    expect(
-      catalogDefinitionRefusalOf({
-        message: SENTENCE,
-        data: { code: "BAD_REQUEST", reasonCode: "INVALID_CATALOG_DEFINITION" },
-      })
-    ).toBe(SENTENCE);
+describe("applyRefusalOf — what a refused apply shows", () => {
+  const typed = (reasonCode: string, code: string, message: string) => ({
+    message,
+    data: { code, reasonCode },
   });
-  it("is null for any other failure (the page keeps its own words)", () => {
+
+  it("a page behind the pod is read again, in the pod's words", () => {
+    const why =
+      "Reload the page: there are choices for you. Nothing was written.";
     expect(
-      catalogDefinitionRefusalOf({
-        message: "x",
-        data: { code: "BAD_REQUEST" },
-      })
-    ).toBeNull();
-    expect(catalogDefinitionRefusalOf(new Error("network"))).toBeNull();
-    expect(catalogDefinitionRefusalOf(null)).toBeNull();
+      applyRefusalOf(typed("PAGE_OUT_OF_DATE", "PRECONDITION_FAILED", why))
+    ).toEqual({ kind: "stale", why });
+  });
+
+  it("a catalog that moved is read again too, with the page's own words", () => {
+    expect(
+      applyRefusalOf({ message: "x", data: { code: "CONFLICT" } })
+    ).toEqual({ kind: "stale", why: null });
+  });
+
+  it("any other typed refusal says why, a conflict included: reading again would not help", () => {
+    for (const [reason, code] of [
+      ["CANNOT_OPEN", "CONFLICT"],
+      ["INVALID_CATALOG_DEFINITION", "BAD_REQUEST"],
+    ] as const)
+      expect(applyRefusalOf(typed(reason, code, "Because."))).toEqual({
+        kind: "failed",
+        why: "Because.",
+      });
+  });
+
+  it("an untyped failure keeps its log line to itself", () => {
+    for (const err of [
+      new Error("network"),
+      null,
+      { message: "log", data: { code: "PRECONDITION_FAILED" } },
+    ])
+      expect(applyRefusalOf(err)).toEqual({ kind: "failed", why: null });
   });
 });
 

@@ -58,6 +58,7 @@ vi.mock("../../../../packages/database/src/client-pg.js", () =>
   h.clientPgModule()
 );
 vi.mock("@synap/api", async () => ({
+  dateOldNos: async () => 0,
   // The REAL helper: what it strips is what this test is about.
   overlayDefinitionForIdentifiedBase: (
     await vi.importActual<

@@ -44,7 +44,7 @@ import { SurfaceRowMenu, useSurfaceRowActions } from "./surfaces-row-actions";
 
 // Focus: the one recipe (an outline in `--synap-focus-ring`, HeroUI `focus`).
 const DOOR =
-  "inline-flex min-w-0 items-center gap-1.5 rounded-sm text-[13px] [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+  "inline-flex min-w-0 items-center gap-1.5 rounded-sm type-caption [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
 export function SurfacesSection({ anchor }: { anchor: SurfaceAnchor }) {
   const t = openT();
@@ -106,7 +106,7 @@ export function SurfacesSection({ anchor }: { anchor: SurfaceAnchor }) {
                   {name}
                 </a>
               )}
-              <span className="shrink-0 text-[12px] text-default-500">
+              <span className="shrink-0 type-meta text-default-500">
                 {row.label}
               </span>
               <span className="ml-auto shrink-0">

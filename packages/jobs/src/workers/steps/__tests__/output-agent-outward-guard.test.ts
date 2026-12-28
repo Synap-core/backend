@@ -58,7 +58,7 @@ vi.mock("@synap/database", (importOriginal) =>
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: resolveDecisionMock,
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("@synap/shared-utils", () => ({
   validateExternalUrl: vi.fn(() => ({ valid: true })),
   safePublicFetch: safePublicFetchMock,

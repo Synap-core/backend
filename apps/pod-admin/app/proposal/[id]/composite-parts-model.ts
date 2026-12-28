@@ -596,9 +596,25 @@ const DRAWERS = {
     }),
   projects: ({ graph }) =>
     (graph.projects ?? []).map((p) =>
-      record("projects", p.ref, "project", p.name, [
-        ...field("description", text(p.description)),
-      ])
+      // A project the pod holds is reused: said as a change to it (the
+      // records filed there), never as a project to create.
+      p.existingProjectId
+        ? record(
+            "projects",
+            p.ref,
+            "project",
+            p.name,
+            field("target", {
+              kind: "ref",
+              objectKind: "project",
+              id: p.existingProjectId,
+              name: p.name,
+            }),
+            "update"
+          )
+        : record("projects", p.ref, "project", p.name, [
+            ...field("description", text(p.description)),
+          ])
     ),
   tracks: ({ graph }) =>
     (graph.tracks ?? []).map((t) =>
@@ -631,6 +647,7 @@ const DRAWERS = {
   documents: ({ graph, opByRef }) =>
     (graph.documents ?? []).map((d) =>
       record("documents", d.ref, "document", d.title, [
+        ...(d.storedIn ? field("storedIn", text(d.storedIn)) : []),
         ...field("content", text(str(opByRef.get(d.ref)?.content))),
       ])
     ),

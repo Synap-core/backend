@@ -206,6 +206,7 @@ function suiteChecks(repo, suiteId) {
     name: c.name,
     status: c.status,
     conclusion: c.conclusion,
+    app: c.app,
   }));
 }
 

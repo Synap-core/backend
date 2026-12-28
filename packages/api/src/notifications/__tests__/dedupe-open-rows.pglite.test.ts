@@ -23,7 +23,6 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     close: () => Promise<void>;
   },
-  emitted: [] as Array<Record<string, unknown>>,
   pushes: [] as Array<Record<string, unknown>>,
   sockets: [] as Array<Record<string, unknown>>,
 }));
@@ -52,9 +51,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    emitSideEffects: async (e: Record<string, unknown>) => {
-      h.emitted.push(e);
-    },
     // The notification's fact is owed in its transaction (E-β2): stubbed here.
     oweEvent: async () => ({
       id: crypto.randomUUID(),
@@ -91,7 +87,7 @@ vi.mock("../../utils/split-brain-service.js", async (importOriginal) => {
   return { ...actual, isPodReadOnly: async () => false };
 });
 vi.mock("../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../services/proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,

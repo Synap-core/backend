@@ -117,7 +117,7 @@ export function PodPurposeForm({
         />
       )}
       {read.data.purpose === null && read.data.suggested && !touched && (
-        <p className="text-[12px] text-foreground/65">{t("suggested")}</p>
+        <p className="type-meta text-foreground/65">{t("suggested")}</p>
       )}
       {canManage ? (
         <div>
@@ -140,7 +140,7 @@ export function PodPurposeForm({
           </Button>
         </div>
       ) : (
-        <p className="text-[12px] text-foreground/65">{t("adminOnly")}</p>
+        <p className="type-meta text-foreground/65">{t("adminOnly")}</p>
       )}
     </div>
   );

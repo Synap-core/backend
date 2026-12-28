@@ -17,13 +17,12 @@
  *
  * Every read has its own loading, failed (with Retry) and empty answer: a
  * failed read is never drawn as empty. The doors behind the page are the
- * owner's, so another member's connection says so instead of drawing a page
- * that fails section by section.
+ * owner's: with no sync row of theirs, the connection page's `noSync` draws.
  */
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   Button,
   Dropdown,
@@ -33,7 +32,7 @@ import {
   Input,
   addToast,
 } from "@heroui/react";
-import { MoreHorizontal, Plug } from "lucide-react";
+import { MoreHorizontal } from "lucide-react";
 import {
   resolveObjectNoun,
   resolveObjectNounPlural,
@@ -43,7 +42,8 @@ import { DAY_MS } from "@synap-core/types/time";
 import type { TFunction } from "@synap-core/types/i18n";
 import type { SourceRemedy } from "@synap-core/types/failures";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import {
   formatDate,
   formatRelative,
@@ -53,6 +53,14 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { FormModal } from "../../components/form-modal";
+import {
+  ConnectionMenu,
+  ReconnectButton,
+} from "../../../_lib/connections/connection-menu";
+import {
+  controlsOf,
+  type ConnectionAction,
+} from "../../../_lib/connections/connection-model";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { FactsGrid } from "../../../_lib/object/facts-grid";
 import { objectPage } from "../../../_lib/object/content/markdown-model";
@@ -65,13 +73,14 @@ import {
 import { SectionCard } from "../../components/section-card";
 import { SegmentedChoice } from "../../components/segmented-choice";
 import { FilterChip, ListCard, ListToolbar } from "../../components/list-page";
-import { StopNote } from "../../components/stop-note";
 import { REACH_CATALOGS } from "./reach-copy";
 import { ReachDetail } from "./reach-view";
 import { SOURCE_CATALOGS } from "./source-copy";
 import {
+  replacingHref,
   connectionRows,
   lastRunSkippedLine,
+  landedNoun,
   landsIn,
   localDate,
   outcomeTone,
@@ -119,10 +128,23 @@ type Side =
   { type: "rest" } | { type: "rules" } | { type: "trail"; row: FeedRowInput };
 
 export function SourcePage({
-  connectionId,
+  connectionIds,
+  disconnectId,
+  noSync,
+  actions,
   serviceCrumb = null,
+  extras,
 }: {
-  connectionId: string;
+  /** Every registry id of this connection (`connectors.connection`). */
+  connectionIds: readonly string[];
+  /** What a disconnect names; null = the caller cannot disconnect it. */
+  disconnectId: string | null;
+  /** Drawn when none of them has a sync row. */
+  noSync: ReactNode;
+  /** The moves the server offers this caller (`connectors.connection`). */
+  actions: readonly ConnectionAction[];
+  /** The connection page's shared sections (last used, what uses it). */
+  extras?: ReactNode;
   /** The service step of the breadcrumb; null = it names no service. */
   serviceCrumb?: Crumb | null;
 }) {
@@ -133,7 +155,7 @@ export function SourcePage({
   });
   useReauthOnUnauthorized(status.error);
   const crumbs = (title: string) => [
-    { label: navLabel("sources"), href: navHref("sources") },
+    { label: navWord("sources"), href: navHref("sources") },
     ...(serviceCrumb ? [serviceCrumb] : []),
     { label: title },
   ];
@@ -141,7 +163,7 @@ export function SourcePage({
   if (status.isLoading) {
     return (
       <PageShell width="wide">
-        <PageSkeleton rows={4} label={navLabel("sources")} />
+        <PageSkeleton rows={4} label={navWord("sources")} />
       </PageShell>
     );
   }
@@ -163,93 +185,42 @@ export function SourcePage({
       </PageShell>
     );
   }
-  const rows = connectionRows(status.data, connectionId);
-  if (rows.length === 0) {
-    return (
-      <PageShell width="wide">
-        <ObjectPage
-          header={{
-            kind: "source",
-            title: t("notYours.title"),
-            breadcrumb: crumbs(t("notYours.title")),
-          }}
-        >
-          <StopNote
-            icon={Plug}
-            title={t("notYours.title")}
-            body={t("notYours.body")}
-          />
-          <Link
-            href={navHref("sources")}
-            className="self-start text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
-          >
-            {t("notYours.back")}
-          </Link>
-          <RemoveOrphan connectionId={connectionId} />
-        </ObjectPage>
-      </PageShell>
-    );
-  }
-  return <SourceBody connectionId={connectionId} rows={rows} crumbs={crumbs} />;
-}
-
-/**
- * A connection whose tool was removed brings nothing in, so it has no rows and
- * no page of its own: its owner (a pod admin reads it) can still remove it
- * from here.
- */
-function RemoveOrphan({ connectionId }: { connectionId: string }) {
-  const t = useT(SOURCE_CATALOGS);
-  const router = useRouter();
-  const facts = useConnectionFacts().factsOf(connectionId);
-  const [open, setOpen] = useState(false);
-  if (!facts?.orphan || !facts.ownedByCaller) return null;
+  const rows = connectionRows(status.data, connectionIds);
+  if (rows.length === 0) return <>{noSync}</>;
   return (
-    <>
-      <Button
-        size="sm"
-        variant="flat"
-        color="danger"
-        radius="md"
-        className="self-start"
-        onPress={() => setOpen(true)}
-      >
-        {t("disconnect.orphanItem")}
-      </Button>
-      <DisconnectModal
-        brokerConnectionId={facts.connectionId}
-        name={facts.sourceName}
-        orphan
-        isOpen={open}
-        onClose={() => setOpen(false)}
-        onDone={() => router.push(navHref("sources"))}
-      />
-    </>
+    <SourceBody
+      disconnectId={disconnectId}
+      rows={rows}
+      actions={actions}
+      crumbs={crumbs}
+      extras={extras}
+    />
   );
 }
 
 function SourceBody({
-  connectionId,
+  disconnectId,
   rows,
+  actions,
   crumbs,
+  extras,
 }: {
-  connectionId: string;
+  extras?: ReactNode;
+  actions: readonly ConnectionAction[];
+  disconnectId: string | null;
   rows: SyncRowInput[];
   crumbs: (title: string) => { label: string; href?: string }[];
 }) {
   const t = useT(SOURCE_CATALOGS);
   const tReach = useT(REACH_CATALOGS);
   const tList = useT(SOURCE_LIST_CATALOGS);
-  const intake = trpc.connectors.intakeRules.useQuery(
-    { connectionId },
-    { staleTime: 30_000, retry: false }
-  );
   const facts = useConnectionFacts();
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     staleTime: 60_000,
     retry: false,
   });
   const syncNow = trpc.connectors.syncNow.useMutation();
+  const setPaused = trpc.connectors.setPaused.useMutation();
   const utils = trpc.useUtils();
   const router = useRouter();
   const [disconnecting, setDisconnecting] = useState(false);
@@ -257,6 +228,12 @@ function SourceBody({
   const kinds = useMemo(() => [...new Set(rows.map((r) => r.kind))], [rows]);
   const [picked, setPicked] = useState<string | null>(null);
   const kind = picked && kinds.includes(picked) ? picked : kinds[0]!;
+  // The registry id that syncs the picked kind: what its doors take.
+  const connectionId = rows.find((r) => r.kind === kind)!.connectionId!;
+  const intake = trpc.connectors.intakeRules.useQuery(
+    { connectionId },
+    { staleTime: 30_000, retry: false }
+  );
   const [side, setSide] = useState<Side>({ type: "rest" });
 
   const intakeKinds: KindIntakeInput[] = intake.data?.kinds ?? [];
@@ -289,6 +266,13 @@ function SourceBody({
       ? ((spaces.data ?? []).find((s) => s.id === id)?.name ??
         resolveObjectNoun("workspace"))
       : t("space.pod");
+  const controls = controlsOf(actions);
+  // Reconnect goes where the failure says; a failure with no connect door
+  // draws no Reconnect (its sentence says where).
+  const reconnectHref =
+    state.failure?.action.kind === "reconnect" && state.failure.action.href
+      ? replacingHref(state.failure.action.href, disconnectId)
+      : null;
   const skipReason = (reason: string) =>
     skipWhy(reason, labels, t("trial.byMapping"));
 
@@ -305,6 +289,23 @@ function SourceBody({
           void utils.connectors.sources.invalidate();
         },
         onError: () => addToast({ title: t("sync.failed"), color: "danger" }),
+      }
+    );
+
+  const togglePause = (paused: boolean) =>
+    setPaused.mutate(
+      { connectionId, paused },
+      {
+        onSuccess: () => {
+          void utils.connectors.syncStatus.invalidate();
+          void utils.connectors.sources.invalidate();
+          void utils.connectors.connection.invalidate();
+        },
+        onError: () =>
+          addToast({
+            title: t(paused ? "pause.failed" : "resume.failed"),
+            color: "danger",
+          }),
       }
     );
 
@@ -335,7 +336,7 @@ function SourceBody({
       <div className="flex flex-col gap-5">
         {isAdmin && (
           <section className="flex flex-col gap-1.5">
-            <h3 className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
+            <h3 className="type-label font-medium uppercase tracking-[0.04em] text-foreground/65">
               {tReach("reach.fact")}
             </h3>
             {facts.query.isLoading ? (
@@ -348,7 +349,7 @@ function SourceBody({
             ) : connection ? (
               <ReachDetail row={connection} />
             ) : (
-              <span className="text-[12.5px] text-foreground/65">
+              <span className="type-meta text-foreground/65">
                 {tReach("reach.notRead")}
               </span>
             )}
@@ -391,7 +392,9 @@ function SourceBody({
             // The list's word for the same connection (one state vocabulary).
             label: tList(`state.${cardStateOfPhase(state.phase)}`),
           },
-          primaryAction: (
+          primaryAction: reconnectHref ? (
+            <ReconnectButton controls={controls} href={reconnectHref} />
+          ) : (
             <PrimaryMove
               state={state}
               service={name}
@@ -408,63 +411,41 @@ function SourceBody({
             />
           ),
           overflow: (
-            <Dropdown placement="bottom-end">
-              <DropdownTrigger>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="light"
-                  radius="md"
-                  aria-label={t("more.label")}
-                  title={t("more.label")}
-                >
-                  <MoreHorizontal className="h-4 w-4" aria-hidden />
-                </Button>
-              </DropdownTrigger>
-              <DropdownMenu aria-label={t("more.label")}>
-                {[
-                  <DropdownItem key="sync" onPress={runSync}>
-                    {t("more.syncNow")}
-                  </DropdownItem>,
-                  ...(connection?.capabilityId
-                    ? [
-                        <DropdownItem
-                          key="tool"
-                          href={
-                            objectPage("capability", connection.capabilityId) ??
-                            undefined
-                          }
-                        >
-                          {t("more.openTool")}
-                        </DropdownItem>,
-                      ]
-                    : []),
-                  ...(connection?.ownedByCaller
-                    ? [
-                        <DropdownItem
-                          key="disconnect"
-                          className="text-danger"
-                          color="danger"
-                          onPress={() => setDisconnecting(true)}
-                        >
-                          {t("disconnect.item")}
-                        </DropdownItem>,
-                      ]
-                    : []),
-                ]}
-              </DropdownMenu>
-            </Dropdown>
+            <ConnectionMenu
+              controls={controls}
+              handlers={{
+                refresh: runSync,
+                pause: () => togglePause(true),
+                resume: () => togglePause(false),
+                disconnect: disconnectId
+                  ? () => setDisconnecting(true)
+                  : undefined,
+              }}
+              extra={
+                connection?.capabilityId
+                  ? [
+                      {
+                        key: "tool",
+                        label: t("more.openTool"),
+                        href:
+                          objectPage("capability", connection.capabilityId) ??
+                          "",
+                      },
+                    ].filter((e) => e.href !== "")
+                  : []
+              }
+            />
           ),
           breadcrumb: crumbs(name),
         }}
         rail={rail}
         railLabel={name}
       >
-        {connection?.ownedByCaller && (
+        {disconnectId && (
           <DisconnectModal
-            brokerConnectionId={connection.connectionId}
+            brokerConnectionId={disconnectId}
             name={name}
-            orphan={connection.orphan}
+            orphan={connection?.orphan ?? false}
             isOpen={disconnecting}
             onClose={() => setDisconnecting(false)}
             onDone={() => router.push(navHref("sources"))}
@@ -512,6 +493,7 @@ function SourceBody({
             spaceName={spaceName}
           />
         )}
+        {extras}
       </ObjectPage>
     </PageShell>
   );
@@ -568,6 +550,8 @@ export function failureSentence(
       return t("failure.reconnect", { service });
     case "permission":
       return t("failure.permission");
+    case "choose_space":
+      return t("failure.choose_space");
     case "temporary":
       return t("failure.temporary");
     case "our_bug":
@@ -588,6 +572,8 @@ export function remedyShort(
       return t("remedy.provider_setup", { service });
     case "permission":
       return t("remedy.permission");
+    case "choose_space":
+      return t("remedy.choose_space");
     case "rate_limit":
       return t("remedy.rate_limit", { service });
     case "temporary":
@@ -601,11 +587,11 @@ export function remedyShort(
 function FailureDetails({ detail }: { detail: string }) {
   const t = useT(SOURCE_CATALOGS);
   return (
-    <details className="text-[12.5px]">
+    <details className="type-meta">
       <summary className="min-h-11 cursor-pointer select-none py-2.5 font-medium text-foreground/70">
         {t("failure.details")}
       </summary>
-      <pre className="whitespace-pre-wrap break-words rounded-md bg-foreground/[0.04] p-2 font-mono text-[11.5px] text-foreground/80">
+      <pre className="whitespace-pre-wrap break-words rounded-md bg-foreground/[0.04] p-2 font-mono type-meta text-foreground/80">
         {detail}
       </pre>
     </details>
@@ -697,11 +683,8 @@ function RemedyAction({
   const a = failure.action;
   switch (a.kind) {
     case "reconnect":
-      return a.href ? (
-        <Button as={Link} size="sm" radius="md" color="primary" href={a.href}>
-          {t("action.reconnect")}
-        </Button>
-      ) : null;
+      // Drawn by the header from the server's `actions` (`ReconnectButton`).
+      return null;
     case "provider_setup":
       return isAdmin && a.href ? (
         <Button
@@ -833,7 +816,7 @@ function IntakeSection({
         )
       }
     >
-      <dl className="grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-4 gap-y-3 text-[12.5px]">
+      <dl className="grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-4 gap-y-3 type-meta">
         <dt className="text-foreground/65">{t("in.skips")}</dt>
         <dd className="min-w-0">
           {intake.isLoading ? (
@@ -868,7 +851,7 @@ function IntakeSection({
                 <span
                   key={r.key}
                   title={r.description}
-                  className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[12px] text-foreground/85"
+                  className="rounded-full bg-foreground/[0.06] px-2 py-0.5 type-meta text-foreground/85"
                 >
                   {r.label}
                 </span>
@@ -919,7 +902,7 @@ function IntakeSection({
       {/* What the person decided, and what a run did not bring: said once,
           each with its one door. */}
       {row.lastImport?.decision === "declined" && (
-        <p className="mt-3 text-[12.5px] text-foreground/65">
+        <p className="mt-3 type-meta text-foreground/65">
           {t("in.lastImportDeclined")}{" "}
           <Link
             href={navHref("review", { focus: row.lastImport.proposalId })}
@@ -930,7 +913,7 @@ function IntakeSection({
         </p>
       )}
       {invitation && mayReread && (
-        <p className="mt-3 flex flex-wrap items-center gap-x-2 text-[12.5px] text-foreground/65">
+        <p className="mt-3 flex flex-wrap items-center gap-x-2 type-meta text-foreground/65">
           <span>
             {invitation.reason === "truncated"
               ? t("in.truncated", {
@@ -938,17 +921,24 @@ function IntakeSection({
                   kinds,
                   windowDays: invitation.windowDays,
                 })
-              : t("in.rateLimited", { service: toolName })}
+              : invitation.reason === "continues"
+                ? t("in.continues", {
+                    itemLimit: invitation.itemLimit,
+                    kinds,
+                  })
+                : t("in.rateLimited", { service: toolName })}
           </span>
-          <Button
-            size="sm"
-            variant="light"
-            radius="md"
-            className="-my-1"
-            onPress={() => setRereading(true)}
-          >
-            {t("reread.open")}
-          </Button>
+          {invitation.reason !== "continues" && (
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              className="-my-1"
+              onPress={() => setRereading(true)}
+            >
+              {t("reread.open")}
+            </Button>
+          )}
         </p>
       )}
       {rereading && (
@@ -1014,7 +1004,7 @@ function RereadModal({
         );
       }}
     >
-      <p className="text-[12.5px] text-foreground/70">
+      <p className="type-meta text-foreground/70">
         {t("reread.body", { kinds })}
       </p>
       <Input
@@ -1136,7 +1126,7 @@ function FeedSection({
               }
             />
             {(lastSkipped !== null || unchanged > 0) && (
-              <p className="mb-2 text-[12px] text-foreground/65">
+              <p className="mb-2 type-meta text-foreground/65">
                 {[
                   ...(unchanged > 0
                     ? [t("feed.unchanged", { n: unchanged })]
@@ -1221,7 +1211,7 @@ function FeedRowLine({
   return (
     <span>
       {t("feed.landedIn", {
-        noun: resolveObjectNoun(row.landed.profileSlug ?? row.landed.type),
+        noun: landedNoun(row.landed),
         space: spaceName(row.landed.workspaceId),
       })}
       {repeats

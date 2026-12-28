@@ -13,11 +13,15 @@
  *     the first is still open (at most 2 open per series), and one once it is
  *     closed.
  *
+ *   - the item's fact is owed in its insert's transaction: one per item made,
+ *     none when it rolls back. NEGATIVE CONTROL: owe on `db` after the
+ *     transaction and "takes the next item back" fails.
+ *
  * ENGINE: PGlite, ONE instance; `entities` is created from its drizzle
  * definition (enums as text, constraints dropped), then 0523 is applied. The
  * create door is a stub that inserts the row: materializeEntity's own
  * invariants are not what is tested here. PGlite has one connection, so the
- * race is made by a barrier in the stub: both callers are past every read
+ * race is made by a barrier in the last read: both callers are past every read
  * before either inserts, which is the interleaving a real race can take.
  */
 
@@ -31,8 +35,11 @@ import { drizzle } from "drizzle-orm/pglite";
 import { SQL, sql } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { entities } from "../../schema/entities.js";
+import { eventOutbox } from "../../schema/event-outbox.js";
+import { insertEventOutbox } from "../event-outbox.js";
 import {
   createNextOccurrence,
+  registerNextItemFactDoor,
   type RepeatCreateInput,
   type RepeatNextDeps,
 } from "./create-next-occurrence.js";
@@ -81,14 +88,49 @@ let db: ReturnType<typeof drizzle>;
 beforeAll(async () => {
   pg = new PGlite();
   await pg.exec(ddlFor(entities as unknown as PgTable));
+  await pg.exec(ddlFor(eventOutbox as unknown as PgTable));
   await pg.exec(readFileSync(MIGRATION, "utf8"));
   await pg.exec(readFileSync(SERIES_MIGRATION, "utf8"));
   db = drizzle(pg, { schema: { entities } });
 }, 120_000);
 
+/** @synap/events' door, less its catalog check: one outbox row in `tx`. */
+let refuseOwe = false;
 beforeEach(async () => {
-  await pg.exec(`delete from entities;`);
+  refuseOwe = false;
+  registerNextItemFactDoor({
+    owe: async (tx, f) => {
+      if (refuseOwe) throw new Error("outbox refused");
+      return insertEventOutbox(tx as never, [
+        {
+          id: f.echo.id,
+          type: "entity.create.completed",
+          subjectKey: `entity:${f.entityId}`,
+          payload: {
+            subjectType: "entity",
+            subjectId: f.entityId,
+            action: "create",
+            data: { profileSlug: f.profileSlug },
+            delivery: "full",
+          },
+          userId: f.userId,
+          workspaceId: f.workspaceId,
+          cause: null,
+          dedupeKey: null,
+          createdAt: f.echo.at,
+        },
+      ]);
+    },
+  });
+  await pg.exec(`delete from entities; delete from event_outbox;`);
 });
+
+const owedFacts = async () =>
+  (
+    await pg.query<{ id: string; subject_key: string }>(
+      `select id, subject_key from event_outbox`
+    )
+  ).rows;
 
 async function seed(opts: {
   due: string;
@@ -119,7 +161,7 @@ async function seed(opts: {
   return id;
 }
 
-/** Deps whose create waits until `racers` callers have reached it. */
+/** Deps whose last read waits until `racers` callers have reached it. */
 function deps(racers = 1): RepeatNextDeps {
   let waiting = 0;
   let release: () => void = () => {};
@@ -128,15 +170,17 @@ function deps(racers = 1): RepeatNextDeps {
     db,
     kindFields: async () => ({ due: "dueDate", lifecycleSlug: "status" }),
     timeZoneOf: async () => "Europe/Paris",
-    projectsOf: async () => [],
-    async create(input: RepeatCreateInput, tx?: unknown) {
+    // The last read before the write: the barrier sits here, not in `create`,
+    // which runs in a transaction and PGlite holds one at a time.
+    async projectsOf() {
       waiting += 1;
       if (waiting >= racers) release();
       await gate;
+      return [];
+    },
+    async create(input: RepeatCreateInput, tx: unknown) {
       const id = randomUUID();
-      // Through the caller's transaction when it holds one (the past-due
-      // series lock): PGlite has one connection, so a write outside it waits.
-      await ((tx ?? db) as typeof db).execute(
+      await (tx as typeof db).execute(
         sql`insert into entities (id, user_id, type, title, properties, system_data, status_category)
             values (${id}, ${input.userId}, ${input.profileSlug}, ${input.title},
                     ${JSON.stringify(input.properties)}::jsonb,
@@ -243,6 +287,37 @@ describe("createNextOccurrence — exactly one next item", () => {
       status: "skipped",
       reason: "not_closed",
     });
+  });
+});
+
+describe("createNextOccurrence owes its item's fact in the same transaction", () => {
+  it.each([
+    ["closed", "2026-12-18", "done"],
+    ["past_due", "2026-12-01", "open"],
+  ] as const)(
+    "%s: one fact for the item made, none on a redelivery",
+    async (reason, due, statusCategory) => {
+      const id = await seed({ due, statusCategory });
+      const make = () =>
+        createNextOccurrence({ entityId: id, reason, now: NOW }, deps());
+      const made = await make();
+      await make();
+      expect(made).toMatchObject({ status: "created" });
+      const { nextId, factId } = made as { nextId: string; factId: string };
+      expect(await owedFacts()).toEqual([
+        { id: factId, subject_key: `entity:${nextId}` },
+      ]);
+    }
+  );
+
+  it("a fact that cannot be owed takes the next item back", async () => {
+    refuseOwe = true;
+    const id = await seed({ due: "2026-12-18", statusCategory: "done" });
+    await expect(
+      createNextOccurrence({ entityId: id, reason: "closed", now: NOW }, deps())
+    ).rejects.toThrow("outbox refused");
+    expect(await nextItems(id)).toHaveLength(0);
+    expect(await owedFacts()).toEqual([]);
   });
 });
 

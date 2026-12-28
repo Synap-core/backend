@@ -77,6 +77,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { personThemeFrameCss } from "../../../../lib/theme-frame";
+import { useThemeFrameCss } from "../../../../lib/use-theme-frame-css";
 import { useFrameNarrow } from "./use-frame-narrow";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
@@ -1235,6 +1236,7 @@ export function ModuleFrame({
   const theme = frameTheme(resolvedTheme);
   const themeRef = useRef(theme);
   themeRef.current = theme;
+  const themeCss = useThemeFrameCss();
   // A change of language remounts the console's pages (`ConsoleLocaleProvider`),
   // so the frame is rebuilt and reads the new one at its next init.
   const locale = useConsoleLocale();
@@ -1526,12 +1528,12 @@ export function ModuleFrame({
   // might not have running).
   useFrameHotkeyDoor(frameRef, live, run);
 
-  // The reader switched theme: the running frame repaints itself (on its
+  // The mode or the theme changed: the running frame repaints itself (on its
   // reply port, never on its window: `postToFrame`).
   useEffect(() => {
     const frame = frameRef.current?.contentWindow;
-    if (frame) postToFrame(frame, { type: "synap:theme", theme });
-  }, [theme]);
+    if (frame) postToFrame(frame, { type: "synap:theme", theme, themeCss });
+  }, [theme, themeCss, status]);
 
   // The reader's Retry: a fresh start, with its own one restart.
   const again = area.retrying(() => {

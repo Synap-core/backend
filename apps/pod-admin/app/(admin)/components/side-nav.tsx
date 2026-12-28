@@ -283,7 +283,7 @@ export function SideNav() {
                 aria-hidden
                 className="mx-2 my-2 h-px bg-foreground/[0.06] lg:hidden lg:nav-collapsed:block"
               />
-              <p className="hidden px-2.5 pb-1.5 pt-3.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-foreground/65 lg:block lg:nav-collapsed:hidden">
+              <p className="hidden px-2.5 pb-1.5 pt-3.5 type-label font-semibold uppercase tracking-[0.08em] text-foreground/65 lg:block lg:nav-collapsed:hidden">
                 {words.group(group.id)}
               </p>
             </>
@@ -341,7 +341,7 @@ export function SideNav() {
           aria-label={collapsed ? t("nav.expand.aria") : t("nav.collapse.aria")}
           aria-pressed={collapsed}
           className={[
-            "hidden h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[12.5px] text-foreground/65 lg:flex",
+            "hidden h-8 w-full items-center gap-2.5 rounded-lg px-2.5 type-meta text-foreground/65 lg:flex",
             "transition-colors hover:bg-content2/50 hover:text-foreground",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
             "nav-collapsed:justify-center nav-collapsed:px-0",
@@ -397,7 +397,7 @@ function NavToggle({
         aria-pressed={on}
         title={hint}
         className={[
-          "flex h-8 w-full items-center gap-2.5 rounded-lg text-[12.5px] transition-colors",
+          "flex h-8 w-full items-center gap-2.5 rounded-lg type-meta transition-colors",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
           "justify-center px-0 lg:justify-start lg:px-2.5",
           "lg:nav-collapsed:justify-center lg:nav-collapsed:px-0",
@@ -501,7 +501,7 @@ export function SidebarSection({
             href={view.href}
             aria-current={current ? "page" : undefined}
             className={[
-              "relative flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-[13px] tracking-tight transition-colors",
+              "relative flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 type-caption tracking-tight transition-colors",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
               align,
               current
@@ -560,7 +560,7 @@ export function SidebarSection({
                 href={page.href}
                 aria-current={activePage === page.id ? "page" : undefined}
                 className={[
-                  "flex h-7 items-center rounded-lg px-2 text-[12.5px] tracking-tight transition-colors",
+                  "flex h-7 items-center rounded-lg px-2 type-meta tracking-tight transition-colors",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                   activePage === page.id
                     ? "bg-foreground/[0.07] font-semibold text-foreground"
@@ -587,7 +587,7 @@ function BadgePill({
   return (
     <span
       className={[
-        "h-[18px] min-w-5 items-center justify-center rounded-lg px-1.5 text-[11px] font-semibold tabular-nums",
+        "h-[18px] min-w-5 items-center justify-center rounded-lg px-1.5 type-label font-semibold tabular-nums",
         BADGE_PILL[badge.tone],
         className,
       ].join(" ")}
@@ -642,11 +642,11 @@ export function NavDrawer({
     >
       <DrawerContent>
         <DrawerHeader className="flex flex-col gap-0.5 pb-2 pl-4 pr-14 pt-4">
-          <span className="text-[13.5px] font-semibold text-foreground">
+          <span className="type-caption font-semibold text-foreground">
             {t("brand")}
           </span>
           {podHost && (
-            <span className="truncate font-mono text-[11px] text-foreground/65">
+            <span className="truncate font-mono type-label text-foreground/65">
               {podHost}
             </span>
           )}
@@ -658,7 +658,7 @@ export function NavDrawer({
               onClose();
               onOpenSearch();
             }}
-            className="mb-2 flex h-11 w-full items-center gap-3 rounded-lg bg-content2/40 px-3 text-left text-[13px] text-foreground/65 ring-1 ring-inset ring-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="mb-2 flex h-11 w-full items-center gap-3 rounded-lg bg-content2/40 px-3 text-left type-caption text-foreground/65 ring-1 ring-inset ring-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             <Search className="h-4 w-4 shrink-0" aria-hidden />
             <span className="flex-1">{t("search.short")}</span>
@@ -670,7 +670,7 @@ export function NavDrawer({
             {groups.map((group) => (
               <div key={group.id}>
                 {group.label && (
-                  <p className="px-3 pb-1 pt-3 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-foreground/65">
+                  <p className="px-3 pb-1 pt-3 type-label font-semibold uppercase tracking-[0.08em] text-foreground/65">
                     {words.group(group.id)}
                   </p>
                 )}
@@ -714,15 +714,15 @@ export function NavDrawer({
               size="sm"
               showFallback
               fallback={
-                <span className="text-[11px] font-medium">{initial}</span>
+                <span className="type-label font-medium">{initial}</span>
               }
               className="h-8 w-8 shrink-0"
             />
             <div className="flex min-w-0 flex-col">
-              <span className="truncate text-[13px] font-medium text-foreground">
+              <span className="truncate type-caption font-medium text-foreground">
                 {who}
               </span>
-              <span className="text-[11.5px] text-foreground/65">
+              <span className="type-meta text-foreground/65">
                 {operations
                   ? t("role.owner")
                   : role === "admin"
@@ -757,7 +757,7 @@ function DrawerToggle({
       onClick={onToggle}
       aria-pressed={on}
       className={[
-        "mt-2 flex h-11 items-center gap-3 rounded-lg px-3 text-left text-[14px] transition-colors",
+        "mt-2 flex h-11 items-center gap-3 rounded-lg px-3 text-left type-row-title transition-colors",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         on
           ? "bg-foreground/[0.07] font-semibold text-foreground"
@@ -771,9 +771,7 @@ function DrawerToggle({
       />
       <span className="flex flex-1 flex-col">
         {label}
-        <span className="text-[11.5px] font-normal text-foreground/65">
-          {hint}
-        </span>
+        <span className="type-meta font-normal text-foreground/65">{hint}</span>
       </span>
     </button>
   );
@@ -821,7 +819,7 @@ export function DrawerSection({
           onClick={onNavigate}
           aria-current={current ? "page" : undefined}
           className={[
-            "flex h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 text-[14px] transition-colors",
+            "flex h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 type-row-title transition-colors",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
             current
               ? "bg-foreground/[0.07] font-semibold text-foreground"
@@ -868,7 +866,7 @@ export function DrawerSection({
                 onClick={onNavigate}
                 aria-current={activePage === page.id ? "page" : undefined}
                 className={[
-                  "flex h-11 items-center rounded-lg px-3 text-[14px] transition-colors",
+                  "flex h-11 items-center rounded-lg px-3 type-row-title transition-colors",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                   activePage === page.id
                     ? "bg-foreground/[0.07] font-semibold text-foreground"

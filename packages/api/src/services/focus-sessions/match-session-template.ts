@@ -30,6 +30,7 @@
 import { db, playbooks, eq, and, desc } from "@synap/database";
 import { scopedDb } from "../../access/scoped-db.js";
 import { AccessContext } from "../../access/context.js";
+import { unfitForRecord } from "../playbooks/record-state.js";
 import { rankRouteCandidates } from "../routing/suggest-routes.js";
 import {
   templateKindFields,
@@ -94,6 +95,11 @@ export interface MatchSessionTemplateInput {
    * it is not offered. `synap_find` leaves this off and still lists them.
    */
   excludeGoalTemplates?: boolean;
+  /**
+   * The record the session is about: a playbook made for what it is, but not
+   * for the state it is in, is not offered, whatever the words say.
+   */
+  subjectEntityId?: string | null;
 }
 
 export async function matchSessionTemplate(
@@ -113,6 +119,14 @@ export async function matchSessionTemplate(
     .where(and(visibility, eq(playbooks.status, "active")))
     .orderBy(desc(playbooks.updatedAt));
 
+  const unfit = input.subjectEntityId
+    ? await unfitForRecord({
+        userId: input.userId,
+        entityId: input.subjectEntityId,
+        offered: rows,
+      })
+    : new Set<string>();
+
   // No entity at session start: only the session's own WORDS are evidence.
   // (The kind / any-kind signals rank capture suggestions for an entity; here
   // they would match every playbook and prove nothing.)
@@ -121,6 +135,7 @@ export async function matchSessionTemplate(
     intentText,
     candidates: rows
       .filter((p) => !(input.excludeGoalTemplates && p.scope === "project"))
+      .filter((p) => !unfit.has(p.id))
       .map((p) => ({
         kind: "playbook" as const,
         id: p.id,

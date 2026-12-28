@@ -129,7 +129,7 @@ export async function dispatchExternalOnce(
             ? // The sentence ends here with its own full stop: a reason that
               // already ends with one read "run it again.." (fff9cebc).
               redactForStorage(result.reason, PROVIDER_REASON_MAX).replace(
-                /[.\s]+$/,
+                /(?<![.\s])[.\s]+$/,
                 ""
               )
             : "the external action was not dispatched"

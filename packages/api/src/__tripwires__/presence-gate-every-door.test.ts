@@ -58,6 +58,16 @@ const FILES = walk(SRC).map((f) => ({
   src: readFileSync(f, "utf8"),
 }));
 
+/** A file without its comment lines; code after a closing mark stays. */
+const codeOf = (src: string): string =>
+  src
+    .split("\n")
+    .filter(
+      (line) =>
+        !/^\s*(?:\/\/|\/\*|\*(?:\s|\/|$))/.test(line) || /\*\/\s*\S/.test(line)
+    )
+    .join("\n");
+
 const APPROVES =
   /(?:to|status):\s*ProposalStatus\.APPROVED\b|settleProposal\([^)]*"approved"/;
 const GATE = /\bassertPresenceForApproval\(/;
@@ -395,10 +405,18 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "installations.maintain":
       "checks (a verify job) or removes a tool on the person's own computer: a check changes nothing, a removal only takes power away (founder, 6 Dec 2026)",
     "packageUpdates.applyUpdate": "FOUNDER: updates an installed package",
+    "packageUpdates.answerPart":
+      "the other half of packageUpdates.applyForSpace, a pod admin's: what packageUpdates.applyUpdate writes, for the lines they were shown",
+    "packageUpdates.applyForSpace":
+      "the twin of packageUpdates.applyUpdate for a space's owner: writes in that space alone",
     "forms.create": "FOUNDER: a form whose public link posts into the pod",
     "forms.update": "FOUNDER: a form whose public link posts into the pod",
     "shares.share":
       "FOUNDER: shares the person's own content; revocable; no key or rule over the pod",
+    "shares.sharePage":
+      "one frozen page to one named person, as shares.share: they get no seat; revocable",
+    "shares.updatePage":
+      "another version to somebody the page is already shared with; revocable",
     "shares.rotateLink": "replaces a share link (the old one stops)",
     "shares.publish": "FOUNDER: publishes the person's own content; revocable",
     "shares.configureSite": "FOUNDER: a public site of the person's content",
@@ -423,6 +441,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "FOUNDER: an inbound source posts INTO the pod with its own secret",
     "integrations.adminRotateInboundSourceSecret":
       "replaces an inbound source's secret (the old one stops)",
+    "integrations.adminSetInboundSourceService":
+      "FOUNDER: marks an inbound source as a service's (its events are typed); no secret, key or grant changes",
     "routers/workspaces.ts installFromCatalog":
       "FOUNDER: installs a workspace template the person chose",
     "routers/workspaces.ts ensureTemplate":
@@ -789,6 +809,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
 
   /** Server-side callers of a sensitive router that need no `presenceChecked`, and why. */
   const SENSITIVE_ROUTER_CALLERS: Record<string, string> = {
+    "routers/hub-protocol/rest/capabilities.ts":
+      "capabilitiesRouter.containers list, get and delete only (reads, and taking away; none is a SENSITIVE_ACTIONS path; putBackBuiltIn, the router's one, is never called on the server: next test)",
     "routers/hub-protocol/rest/vault.ts":
       "secretsVaultRouter.deleteSecret only (takes power away)",
     "services/pod-hygiene/actions/widen-auto-approve.ts":
@@ -796,7 +818,7 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "routers/proposals.ts":
       "secretsVaultRouter.create only, in proposals.repair's setup arm (a person storing a key they hold; create is no SENSITIVE_ACTIONS path, and the arm refuses an agent or a key and asks a fresh sign-in itself, assertFreshAuthentication)",
     "services/surfaces/frame-read-ops.ts":
-      "intelligenceRouter.listCommands only (the frame read `intelligence.commands`, frame contract 39: a read of the viewer's commands on their own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
+      "intelligenceRouter.listCommands only (the frame read `intelligence.commands`, frame contract 39: a read of the viewer's commands on their own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here); capabilitiesRouter.registry.sections only (the frame read `capabilities.list`, a read on the viewer's own floor)",
     "services/surfaces/frame-room-reads.ts":
       "intelligenceRouter.listCommands only (the frame read `chat.slashables`, frame contract 50: the commands of the room's `/` menu, a read on the viewer's own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
     "routers/hub-protocol/rest/commands.ts":
@@ -831,6 +853,21 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       'Pass presenceChecked: "applyProposalApproval" (only from an executor applyProposalApproval dispatched), or list the caller in SENSITIVE_ROUTER_CALLERS with the reason'
     ).toEqual([]);
   });
+});
+
+it("a removed built-in tool is put back by a person's own request alone", () => {
+  // Its callers above are listed by file: this keeps the one sensitive act of
+  // that router out of all of them, and of a start, a sync or an update. Any
+  // use of the name counts, a call or not; a comment that names it does not.
+  const uses = (name: string) =>
+    FILES.filter((f) => new RegExp(`\\b${name}\\b`).test(codeOf(f.src)))
+      .map((f) => f.path)
+      .sort();
+  expect(uses("putBackBuiltIn")).toEqual(["routers/capabilities.ts"]);
+  expect(uses("putBackBuiltInTool")).toEqual([
+    "routers/capabilities.ts",
+    "services/capabilities/ensure-synap-core.ts",
+  ]);
 });
 
 describe("the grace window is decided in the gate and nowhere else (18 Nov 2026)", () => {

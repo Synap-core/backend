@@ -51,10 +51,10 @@ export function SecretsSection() {
             <FileLock2 className="h-4 w-4 text-foreground/85" strokeWidth={2} />
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <p className="text-[13.5px] font-medium text-foreground">
+            <p className="type-caption font-medium text-foreground">
               Managed via env files
             </p>
-            <p className="text-[12px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               Pod-level secrets (database password, MinIO credentials, OAuth
               client secrets, internal hub keys) are managed at deploy time
               through environment variables. They are deliberately not exposed

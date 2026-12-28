@@ -15,6 +15,7 @@ import {
   resolveSpaceBriefFieldLabel,
 } from "@synap-core/types/vocabulary";
 import { stableStringify } from "../../utils/stable-stringify.js";
+import { keptPreview } from "../../services/template-apply/other-space-words.js";
 import { spaceUpdatePreviewRows } from "../../services/package-updates/space-update-preview-rows.js";
 import {
   describeDeclaredRead,
@@ -75,6 +76,8 @@ const PLUMBING_KEYS = new Set([
   "authorshipMode",
   "materialized",
   "sessionSource",
+  "sessionBoundBy",
+  "sessionBindPending",
   "agentUserId",
   "expectedLabel",
   "expectedKey",
@@ -202,7 +205,7 @@ export function buildProposalChanges(
   // (`services/package-updates/space-update-preview.ts`): those rows, not
   // the whole package's definition bag the generic fallback would emit.
   if (data.operation === "template_update" && data.updatePreview) {
-    const rows = spaceUpdatePreviewRows(data.updatePreview);
+    const rows = spaceUpdatePreviewRows(keptPreview(data.updatePreview));
     if (rows) return rows;
   }
 

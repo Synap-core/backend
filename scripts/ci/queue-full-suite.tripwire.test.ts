@@ -429,7 +429,7 @@ describe("the merge queue runs every test step a push to main runs", () => {
           expect.arrayContaining(allSuiteTests)
         );
         expect(e.d.selection.shards).toBeLessThanOrEqual(QUEUE_MAX_SHARDS);
-      } else expect(shardMatrix(e.d)).toEqual([1, 2, 3, 4]);
+      } else expect(shardMatrix(e.d)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     }
   );
 

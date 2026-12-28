@@ -51,12 +51,16 @@ import { findInFlightRunSession } from "@synap/jobs/utils/run-in-flight.js";
  */
 export function missingRunArgs(input: {
   declaredParamCount: number;
-  hasSubjectProfile: boolean;
+  /** The stored column: it also holds a schedule, which names no subject. */
+  subjectProfile: unknown;
   carriedParams: Record<string, unknown> | undefined;
   carriedSubjectId: string | undefined;
 }): { needsParams: boolean; needsSubject: boolean; refuse: boolean } {
   const needsParams = input.declaredParamCount > 0 && !input.carriedParams;
-  const needsSubject = input.hasSubjectProfile && !input.carriedSubjectId;
+  const needsSubject =
+    typeof (
+      input.subjectProfile as { profileSlug?: unknown } | null | undefined
+    )?.profileSlug === "string" && !input.carriedSubjectId;
   return { needsParams, needsSubject, refuse: needsParams || needsSubject };
 }
 
@@ -768,7 +772,7 @@ export function registerPlaybookExecutors(): void {
         typeof inner.subjectId === "string" ? inner.subjectId : undefined;
       const { needsParams, needsSubject, refuse } = missingRunArgs({
         declaredParamCount: declaredParams.length,
-        hasSubjectProfile: playbook.subjectProfile != null,
+        subjectProfile: playbook.subjectProfile,
         carriedParams,
         carriedSubjectId,
       });

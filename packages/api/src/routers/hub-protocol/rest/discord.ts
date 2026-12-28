@@ -66,6 +66,7 @@ import {
 
 import { resolveIntelligenceService } from "../../../utils/intelligence-routing.js";
 import { resolveExistingExternalUser } from "../../../services/external-user-mapping.js";
+import { OUTSIDE_USER_UNAVAILABLE } from "../../../utils/auth-error.js";
 import { loadTeamRosterForCapture } from "../../../services/team-roster-context.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
@@ -524,12 +525,13 @@ export function registerDiscordRoutes(app: HubHono): void {
           needsConnect = true;
         }
       } catch (err) {
-        // Never fail the turn on a lookup error — fall back to the operator
-        // identity (same fail-open contract as the auth-middleware sub-token path).
+        // Whether this person is linked is not known: the turn is not run (the
+        // same answer as the auth middleware's sub-token path).
         logger.warn(
           { err, discordUserId: body.discordUserId },
-          "Discord agent turn: identity resolve failed — acting as operator"
+          "Discord agent turn: identity resolve failed — turn refused"
         );
+        return c.json(OUTSIDE_USER_UNAVAILABLE, 503);
       }
     }
 

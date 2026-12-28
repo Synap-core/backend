@@ -16,14 +16,18 @@ import {
 import { readableError } from "../../../lib/format";
 
 export interface InviteSubject {
-  type: "workspace" | "pod" | "project";
+  type: "workspace" | "pod" | "project" | "page";
   inviterName: string;
   role: string;
   workspaceName?: string;
+  /** A pod invite: the spaces accepting gets them into, by name. */
+  spaceNames?: string[] | null;
   /** A record shared by email (`project`): its title, when it has one. */
   resourceTitle?: string | null;
   /** A record shared by email: where it opens once accepted. */
   resource?: SharedRecord | null;
+  /** One page shared by name (`page`): the share it opens. */
+  shareId?: string;
 }
 
 /** The record a person invite names (`previewInvite` of type `project`). */
@@ -38,6 +42,26 @@ export interface SharedRecord {
  */
 export function sharedRecordHref(record: SharedRecord): string {
   return `/open/${record.type}/${encodeURIComponent(record.id)}`;
+}
+
+/**
+ * Where accepting takes a person who was sent something to READ: the record,
+ * or the page shared with them by name. Null for an invite to join.
+ */
+export function readerLanding(
+  subject: Pick<InviteSubject, "type" | "resource" | "shareId">
+): string | null {
+  if (subject.type === "page" && subject.shareId) {
+    return `/shared/${encodeURIComponent(subject.shareId)}`;
+  }
+  return subject.type === "project" && subject.resource
+    ? sharedRecordHref(subject.resource)
+    : null;
+}
+
+/** Something sent to read, never a place to join. */
+function isToRead(subject: Pick<InviteSubject, "type">): boolean {
+  return subject.type === "project" || subject.type === "page";
 }
 
 /** The record in running text: its title in quotes, else "something". */
@@ -72,7 +96,7 @@ export { isOwnershipInvite as isOwnershipSubject } from "@synap-core/types/conso
 
 /** "Join "Studio"" / "Join this pod": what the person is being asked to join. */
 export function inviteTitle(subject: InviteSubject): string {
-  if (subject.type === "project") {
+  if (isToRead(subject)) {
     return subject.resourceTitle
       ? `Open ${subject.resourceTitle}`
       : "Open what was shared with you";
@@ -84,7 +108,7 @@ export function inviteTitle(subject: InviteSubject): string {
 
 /** "Alice invited you to the space Studio as editor." */
 export function inviteLine(subject: InviteSubject): string {
-  if (subject.type === "project") {
+  if (isToRead(subject)) {
     return `${subject.inviterName} shared ${sharedRecordName(subject)} with you. You can read it; you can’t change it.`;
   }
   const space = nounInSentence(resolveObjectNoun("workspace"));
@@ -95,12 +119,25 @@ export function inviteLine(subject: InviteSubject): string {
   return `${subject.inviterName} invited you to ${what} as ${roleInSentence(subject.role)}.`;
 }
 
+/**
+ * A pod invite: the spaces the person gets into, or that there is none yet.
+ * Null for any other invite, and when the pod did not say.
+ */
+export function inviteSpacesLine(
+  subject: Pick<InviteSubject, "type" | "spaceNames">
+): string | null {
+  if (subject.type !== "pod" || !subject.spaceNames) return null;
+  return subject.spaceNames.length > 0
+    ? `You get into: ${subject.spaceNames.join(", ")}.`
+    : "You join the pod first; its people then invite you to their spaces.";
+}
+
 /** The Done headline: what was joined, and where. */
 export function joinedHeadline(
   subject: Pick<InviteSubject, "type" | "workspaceName" | "resourceTitle">,
   podHost: string | undefined
 ): string {
-  if (subject.type === "project") {
+  if (isToRead(subject)) {
     return `You can now read ${sharedRecordName(subject)}`;
   }
   const where = podHost ?? "this pod";
@@ -111,7 +148,7 @@ export function joinedHeadline(
 
 /** The confirm step's one button: accepting is a click (a POST), never the page load. */
 export function acceptLabel(subject: Pick<InviteSubject, "type">): string {
-  return subject.type === "project" ? "Accept and open" : "Accept and join";
+  return isToRead(subject) ? "Accept and open" : "Accept and join";
 }
 
 const RETRY_GENERIC =

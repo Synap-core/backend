@@ -282,6 +282,22 @@ describe("pickBlockActionInput: the action's own rule", () => {
     });
   });
 
+  it("keeps the ask's version as a positive integer, refuses anything else", () => {
+    const answer = (askVersion: unknown) =>
+      pickBlockActionInput("answer-ask", {
+        slot: "s",
+        text: "x",
+        askVersion,
+      });
+    expect(answer(2)).toMatchObject({ ok: true, input: { askVersion: 2 } });
+    for (const bad of [0, 1.5, "2", null]) {
+      expect(answer(bad)).toEqual({
+        ok: false,
+        error: "askVersion must be a positive integer.",
+      });
+    }
+  });
+
   it("an answer's words may be longer than a title", () => {
     const text = "y".repeat(1500);
     expect(pickBlockActionInput("answer-ask", { slot: "s", text })).toEqual({

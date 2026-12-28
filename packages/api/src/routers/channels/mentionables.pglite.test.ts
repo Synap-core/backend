@@ -289,6 +289,38 @@ describe("chat.listMentionables: the composer's @ and #, on the viewer's floor",
     });
   });
 
+  it("@ never shows an address as a name: a person without one is found by it and reads Member", async () => {
+    const ZED = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type) values ($1, 'zed@x.test', null, 'human')`,
+      [ZED]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [WS, ZED]
+    );
+    const read = async () =>
+      (await caller(ME).listMentionables({ channelId: ROOM, query: "zed@" }))
+        .mentionables;
+    try {
+      // From the space, then from the room's own roster.
+      expect(await read()).toEqual([
+        { id: ZED, name: "Member", kind: "human" },
+      ]);
+      await q(
+        `insert into channel_members (channel_id, member_id, member_kind, role) values ($1, $2, 'human', 'member')`,
+        [ROOM, ZED]
+      );
+      expect(await read()).toEqual([
+        { id: ZED, name: "Member", kind: "human" },
+      ]);
+    } finally {
+      await q(`delete from channel_members where member_id = $1`, [ZED]);
+      await q(`delete from workspace_members where user_id = $1`, [ZED]);
+      await q(`delete from users where id = $1`, [ZED]);
+    }
+  });
+
   it("@ in a room with an agent on its roster: only the roster's agents", async () => {
     const { mentionables } = await caller(ME).listMentionables({
       channelId: TEAM,

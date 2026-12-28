@@ -80,6 +80,38 @@ test("queue: writes the host's request contract and answers queued", () => {
   assert.deepEqual(fs.readdirSync(path.dirname(d.request)), ["update.json"]);
 });
 
+// Catches: the control plane's automatic mark dropped on the way to the host
+// (a lab's open preview would then never hold an automatic update), or a
+// person's order marked automatic (Update now would wait behind a preview).
+test("queue: only an order marked automatic carries automatic to the host", () => {
+  const auto = dirs();
+  queueUpdateRequest({
+    ...auto,
+    commandId: "cmd-a",
+    payload: { ...ORDER, automatic: true },
+  });
+  assert.equal(
+    JSON.parse(fs.readFileSync(auto.request, "utf8")).automatic,
+    true
+  );
+  const person = dirs();
+  queueUpdateRequest({ ...person, commandId: "cmd-p", payload: ORDER });
+  assert.equal(
+    "automatic" in JSON.parse(fs.readFileSync(person.request, "utf8")),
+    false
+  );
+  const truthy = dirs();
+  queueUpdateRequest({
+    ...truthy,
+    commandId: "cmd-t",
+    payload: { ...ORDER, automatic: "true" },
+  });
+  assert.equal(
+    "automatic" in JSON.parse(fs.readFileSync(truthy.request, "utf8")),
+    false
+  );
+});
+
 test("the agent and the host refuse the same release ids", () => {
   const synap = fs.readFileSync(
     path.join(__dirname, "..", "..", "synap"),

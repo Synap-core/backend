@@ -30,8 +30,8 @@ import {
   type ProactiveAiPreferences,
   getDefaultProactiveAiPreferences,
 } from "@synap/database/schema";
-import { eventRepository } from "@synap/database";
-import { dispatchOwed } from "@synap/events";
+import { isInsideAutomationRun } from "@synap/database";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { oweNudgePosted } from "../utils/nudge-fact.js";
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../notifications/NotificationService.js";
@@ -49,9 +49,6 @@ import {
   type CircuitBreaker,
   circuitBreakerRegistry,
 } from "@synap/shared-utils";
-
-// Note: emitSideEffects import removed to avoid circular dependency
-// Side effects are emitted directly via eventRepository
 
 // Note: Removed @synap/jobs import to avoid circular dependency
 // Retry queue and dead letter queue functionality moved to separate worker
@@ -108,8 +105,17 @@ export interface FeedDeliveryOptions {
     deduplicate?: boolean;
     /** Proactive type for deduplication key */
     proactiveType?: ProactiveMessageType;
-    /** Fire proactive.post.completed event */
+    /**
+     * Owe `proactive.post` with the message, so a rule can run on it. Never for
+     * a post an automation's own run makes: it would start that rule again.
+     */
     emitEvents?: boolean;
+    /**
+     * The session the post was made in. An automation's run posts from its own:
+     * the matcher reads the chain stamped on it and skips the rules already in
+     * the chain, so a rule on `proactive.post` never answers itself.
+     */
+    sessionId?: string | null;
     /** Create a notification alongside the feed message */
     createNotification?: boolean;
     /** Notification type (if createNotification is true) */
@@ -423,7 +429,7 @@ async function checkProactiveTypeSentToday(
  * - Preference checking (enabled, mutedUntil)
  * - Deduplication (one per proactiveType per day)
  * - Socket.IO broadcast
- * - Event emission
+ * - Its facts, owed with the message
  */
 async function deliverToProactiveFeed(options: FeedDeliveryOptions): Promise<{
   success: boolean;
@@ -441,6 +447,7 @@ async function deliverToProactiveFeed(options: FeedDeliveryOptions): Promise<{
     createNotification = false,
     notificationType = "ai.proactive.insight",
     oweNudge = false,
+    sessionId = null,
   } = deliveryOptions;
 
   // Set once the message (and its fact) COMMITTED: whatever throws after it
@@ -495,9 +502,9 @@ async function deliverToProactiveFeed(options: FeedDeliveryOptions): Promise<{
       title: content.title,
     };
 
-    // The message and (when asked) its `ai.nudge.posted` commit together: a
-    // fact that cannot be owed rolls the message back.
-    const owedNudge = await db.transaction(async (tx) => {
+    // The message and its facts commit together: a fact that cannot be owed
+    // rolls the message back.
+    const { owedNudge, owedPost } = await db.transaction(async (tx) => {
       await tx.insert(messages).values({
         id: messageId,
         channelId: channel.id,
@@ -510,8 +517,8 @@ async function deliverToProactiveFeed(options: FeedDeliveryOptions): Promise<{
         hash: messageHash,
         metadata: messageMetadata as (typeof messages.$inferInsert)["metadata"],
       });
-      return oweNudge
-        ? oweNudgePosted(tx, {
+      const nudge = oweNudge
+        ? await oweNudgePosted(tx, {
             messageId,
             channelId: channel.id,
             userId,
@@ -520,9 +527,31 @@ async function deliverToProactiveFeed(options: FeedDeliveryOptions): Promise<{
             content: content.body,
           })
         : null;
+      const post =
+        emitEvents && !isInsideAutomationRun()
+          ? await oweEvent(tx, {
+              subjectType: "proactive",
+              action: "post",
+              subjectId: messageId,
+              userId,
+              workspaceId,
+              sessionId,
+              source: "system",
+              data: {
+                proactiveType,
+                workspaceId,
+                channelId: channel.id,
+                messageId,
+              },
+              delivery: "full",
+            })
+          : null;
+      return { owedNudge: nudge, owedPost: post };
     });
     committed = { messageId, factOwed: owedNudge !== null };
-    if (owedNudge) await dispatchOwed(owedNudge);
+    await dispatchOwed(
+      [owedNudge, owedPost].filter((o): o is OwedEvent => o !== null)
+    );
 
     // ── 6. Emit real-time event ────────────────────────────────────────────
     emitChatEvent({
@@ -552,32 +581,7 @@ async function deliverToProactiveFeed(options: FeedDeliveryOptions): Promise<{
       "Proactive message delivered via DeliveryService"
     );
 
-    // ── 7. Emit events ─────────────────────────────────────────────────────
-    if (emitEvents) {
-      const proactiveEventData = {
-        proactiveType,
-        workspaceId,
-        channelId: channel.id,
-        messageId,
-      };
-
-      // Fire and forget event log append
-      eventRepository
-        .append({
-          id: messageId,
-          version: "v1",
-          type: "proactive.post.completed",
-          subjectType: "proactive",
-          subjectId: messageId,
-          data: proactiveEventData,
-          userId,
-          source: "system",
-          timestamp: new Date(),
-        })
-        .catch(() => {});
-    }
-
-    // ── 8. Create notification if requested ────────────────────────────────
+    // ── 7. Create notification if requested ────────────────────────────────
     if (createNotification) {
       await NotificationService.create({
         type: notificationType,
@@ -757,9 +761,6 @@ async function deliverToFeedInternal(
     })
     .returning();
 
-  // Note: Side effects should be emitted by the caller to avoid circular dependency
-  // The caller can use emitSideEffects from @synap/events if needed
-
   return message.id;
 }
 
@@ -841,9 +842,6 @@ async function deliverToChatInternal(
       } as any, // Allow extended metadata fields
     })
     .returning();
-
-  // Note: Side effects should be emitted by the caller to avoid circular dependency
-  // The caller can use emitSideEffects from @synap/events if needed
 
   return message.id;
 }

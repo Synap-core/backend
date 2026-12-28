@@ -23,7 +23,7 @@ vi.mock("./utils/event-stream-relay.js", () => ({
   publishEventToStream: publish,
 }));
 vi.mock("./routers/entities/helpers.js", () => ({
-  registerFacetAttachEmitter: () => undefined,
+  registerRoleAttachFacts: () => undefined,
 }));
 
 const event = { id: "e1", eventType: "entity.create.completed" };

@@ -56,6 +56,7 @@ import {
   isItemPackProposal,
   needsIdentityChoice,
   proposalRequesterParts,
+  readPlaceDoubles,
   type ProposalPrincipalView,
   resolveProposalAction,
   type DuplicateItemChoice,
@@ -102,6 +103,7 @@ import {
   recordTextLayer,
   updatedSessionId,
   type ObjectLayerOp,
+  MARKET_INSTALL_PROPOSAL_TYPE,
 } from "@synap-core/types/proposals/readings";
 import { htmlReplaceCandidate } from "./document-update-model";
 import { documentChanges } from "../../_lib/object/content/document-changes-model";
@@ -160,6 +162,7 @@ import {
   type DecisionMode,
 } from "../../_lib/request/decision-bar";
 import { DisclosedMark } from "../../_lib/request/disclosed-mark";
+import { CannotDecide, cannotDecide } from "../../_lib/request/cannot-decide";
 import { DecideOnRequestPage } from "../../_lib/object/proposed/decide-on-request-page";
 import { ChangeLine } from "../../_lib/object/proposed/change-line";
 import {
@@ -227,6 +230,8 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { EmptyChange } from "./EmptyChange";
+import { namedRemoval, RemovalView } from "./RemovalView";
+import { installRequestRecord } from "./install-request-model";
 import { requestEndsLine } from "@synap-core/types/ask";
 import {
   fateEndsAt,
@@ -439,12 +444,12 @@ function RequesterNote({ text }: { text: string }) {
     text.split("\n").length > NOTE_CLAMP_LINES;
   return (
     <figure data-review-note="" className="flex flex-col gap-1">
-      <figcaption className="text-[12.5px] font-medium text-foreground/70">
+      <figcaption className="type-meta font-medium text-foreground/70">
         {/* The head names who wrote it, once. */}
         {t("review.note")}
       </figcaption>
       <blockquote
-        className={`whitespace-pre-line border-l-2 border-foreground/10 pl-3 text-[12.5px] leading-relaxed text-foreground/80 ${
+        className={`whitespace-pre-line border-l-2 border-foreground/10 pl-3 type-meta leading-relaxed text-foreground/80 ${
           long && !open ? "line-clamp-3" : ""
         }`}
       >
@@ -454,7 +459,7 @@ function RequesterNote({ text }: { text: string }) {
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="self-start pl-3 text-[12px] text-foreground/70 underline decoration-foreground/20 underline-offset-2 hover:text-foreground"
+          className="self-start pl-3 type-meta text-foreground/70 underline decoration-foreground/20 underline-offset-2 hover:text-foreground"
         >
           {open ? "Show less" : "Show more"}
         </button>
@@ -560,7 +565,7 @@ function Outcome({
         {o.icon}
       </span>
       <div className="flex flex-col">
-        <span className="text-[15px] font-medium text-foreground">
+        <span className="type-body font-medium text-foreground">
           {resolveStatusLabel(status)}
         </span>
         {/* An ended request says who and why ONCE (its end line), then what
@@ -569,7 +574,7 @@ function Outcome({
         {ended && left.length > 0 ? (
           <LeftInPlace items={left} />
         ) : (
-          <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] leading-relaxed text-foreground/70">
+          <span className="flex flex-wrap items-baseline gap-x-2 type-caption leading-relaxed text-foreground/70">
             {t(o.messageKey)}
             {open && (
               <span data-outcome-open={open.id}>
@@ -604,7 +609,7 @@ function EndLine({ ended }: { ended: ProposalEndLine }) {
   return (
     <span
       data-end-reason={ended.reason}
-      className="mt-1 flex min-w-0 flex-col gap-1 text-[13px] text-foreground/80"
+      className="mt-1 flex min-w-0 flex-col gap-1 type-caption text-foreground/80"
     >
       <span>{ended.text}</span>
       {ended.withdrawReason && (
@@ -658,7 +663,7 @@ function LeftInPlace({ items }: { items: readonly ProposalItemLeft[] }) {
   return (
     <span
       data-items-left={items.length}
-      className="mt-1 flex min-w-0 flex-col gap-1 text-[13px] leading-relaxed text-foreground/70"
+      className="mt-1 flex min-w-0 flex-col gap-1 type-caption leading-relaxed text-foreground/70"
     >
       <span>{t("outcome.partlyLeft", { n: items.length })}</span>
       {doors.length > 0 && (
@@ -686,7 +691,7 @@ function ApplyingNow({ run }: { run: ApprovalRun }) {
   return (
     <div aria-live="polite" className="flex flex-col gap-1.5">
       <span
-        className={`text-[14px] font-medium ${
+        className={`type-row-title font-medium ${
           copy.tone === "danger" ? "text-danger" : "text-foreground"
         }`}
       >
@@ -760,6 +765,7 @@ function BarOf({
 export function ProposalReviewBody({
   proposal: p,
   sourceExits,
+  workspaceName,
   onDecided,
   barClassName = "",
   afterDecision,
@@ -815,7 +821,7 @@ export function ProposalReviewBody({
    */
   story?: { story: RequestStory | null; read: StoryRead };
   sourceExits: ProposalSourceExit[];
-  /** Kept for the hosts' call; the head names no space (founder, 17 Nov 2026). */
+  /** Said by a deletion's and an install's card; the head names no space (founder, 17 Nov 2026). */
   workspaceName: string | null;
   onDecided: () => void;
   barClassName?: string;
@@ -1068,6 +1074,15 @@ export function ProposalReviewBody({
   const records: ProposedRecord[] = singleObject
     ? drafted
         .map((r) => withoutSelfRefs(r, p.targetId ?? null))
+        .map((r) =>
+          p.proposalType === MARKET_INSTALL_PROPOSAL_TYPE
+            ? installRequestRecord(r, {
+                data: payload,
+                workspaceId: p.workspaceId ? String(p.workspaceId) : null,
+                spaceName: workspaceName,
+              })
+            : r
+        )
         // An upload alone is still something to see.
         .map((r) =>
           sessionUpdate || stagesAfter
@@ -1160,15 +1175,20 @@ export function ProposalReviewBody({
     { agentName, locale }
   );
   const verbsInFailedCard = failureOwnsVerbs(failureHandling);
+  /* Not this reader's to decide (the pod's verdict): one sentence where the
+     verbs would be, and no choice, edit or hand-over that only a decision
+     sends. */
+  const notTheirs = cannotDecide(p);
   /* On the object's page, a request that still needs a choice only its own
      page offers is decided there (F5): a door, never the verbs. */
   const decidesHere =
-    place === "request" ||
-    decidesOnObject({
-      mode: mode.kind,
-      toolRun: toolRun !== null,
-      stoppedOnTwins: stoppedOnTwins(run),
-    });
+    !notTheirs &&
+    (place === "request" ||
+      decidesOnObject({
+        mode: mode.kind,
+        toolRun: toolRun !== null,
+        stoppedOnTwins: stoppedOnTwins(run),
+      }));
   /* A vault import waiting on its own page is reviewed in the order of the
      act (decision 99b638b1): its projects, then its views, then its records,
      one step at a time, ONE filled button each ("Next", then the bar's
@@ -1543,6 +1563,11 @@ export function ProposalReviewBody({
     records,
   });
 
+  /* A waiting deletion whose diff has no row: said from what the pod
+     measured of it, so it is not decided blind (nor left with no bar). */
+  const removal =
+    actionable && records.length === 0 ? namedRemoval(p.review) : null;
+
   /* What is asked: the change view, drawn first while it is to decide, and
      folded once it is decided (or under the live object it landed on). */
   const hasChange =
@@ -1557,6 +1582,7 @@ export function ProposalReviewBody({
     !!releaseAsk ||
     !!personality ||
     !!goalMove ||
+    !!removal ||
     records.length > 0;
   const changeView = (
     <>
@@ -1586,18 +1612,18 @@ export function ProposalReviewBody({
         <Section label={pt("review.asksFor")}>
           {/* The ONE access sentence: what approving lets it do, as its
           page will say it once approved (access model B). */}
-          <p className="text-[13px] text-foreground/90">{appConnect.access}</p>
+          <p className="type-caption text-foreground/90">{appConnect.access}</p>
           <ul className="flex flex-col gap-1">
             {appConnect.lines.map((line) => (
               <li
                 key={line.workspaceId}
-                className="text-[13px] text-foreground/80"
+                className="type-caption text-foreground/80"
               >
                 {line.text}
               </li>
             ))}
           </ul>
-          <p className="text-[12.5px] text-foreground/75">
+          <p className="type-meta text-foreground/75">
             {pt("review.keyAfterApprove")}
           </p>
         </Section>
@@ -1799,6 +1825,10 @@ export function ProposalReviewBody({
             ))}
           </div>
         )
+      ) : removal ? (
+        <ProposedFrame state={frame} layer={{ op: "delete" }}>
+          <RemovalView removal={removal} spaceName={workspaceName} />
+        </ProposedFrame>
       ) : null}
       {stagesAfter && p.targetId && (
         <ProposedStages
@@ -1854,15 +1884,17 @@ export function ProposalReviewBody({
 
   /* What it needs from you (B5): the hand-over, before the verbs that wait
      on it. A failed approval hands over in its own card. */
-  const setupHandOver = status === "pending" && setupBlock !== null && (
-    <SetupHandOver
-      proposalId={p.id}
-      expectedRevision={renderedRevision(p) ?? 0}
-      // The pod wrote the revision; the proposal is read again and its
-      // Approve no longer waits.
-      onHandedOver={() => undefined}
-    />
-  );
+  const setupHandOver = status === "pending" &&
+    setupBlock !== null &&
+    !notTheirs && (
+      <SetupHandOver
+        proposalId={p.id}
+        expectedRevision={renderedRevision(p) ?? 0}
+        // The pod wrote the revision; the proposal is read again and its
+        // Approve no longer waits.
+        onHandedOver={() => undefined}
+      />
+    );
 
   /* Never the verbs over a change nothing draws (review 0d30741a must-fix
      1, 8a3cf0d7 must-fix 1): on EVERY layout, a waiting request whose
@@ -1910,6 +1942,8 @@ export function ProposalReviewBody({
             <ApplyingNow run={run} />
             {afterDecision}
           </>
+        ) : notTheirs && actionable ? (
+          <CannotDecide request={p} />
         ) : verbsInFailedCard ? null : actionable ? (
           <>
             {/* A failed READ of progress is said, never read as
@@ -1985,13 +2019,39 @@ export function ProposalReviewBody({
      object it landed on, live, with the change folded under it), then what
      it turns on, the parts' edges and any record twin still owing a
      choice. The request page and the object page draw the same one. */
+  /* A new project that is the twin of a space, or a space with a project's
+     name: said above the change, while it can still be decided, and only to
+     a person who can see that space (the pod answers per reader). */
+  const doubles = actionable ? readPlaceDoubles(p) : [];
   const nowChange = (
     <>
+      {doubles.map((d) => (
+        <p
+          key={`${d.newName ?? ""}:${d.id}`}
+          role="note"
+          data-place-double={d.why}
+          className="flex items-start gap-2 type-caption text-foreground"
+        >
+          <ShieldAlert
+            className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+            aria-hidden
+          />
+          <span>
+            {doubles.length > 1 && d.newName ? `“${d.newName}”: ` : null}
+            {pt(
+              d.why === "doubles_space"
+                ? "review.doublesSpace"
+                : "review.doublesProject",
+              { name: d.name }
+            )}
+          </span>
+        </p>
+      ))}
       <LiveOrChange live={live} hasChange={hasChange}>
         {changeView}
       </LiveOrChange>
       {turnsOn && turnsOn.unreadSkills > 0 && (
-        <p className="text-[13px] text-foreground/80">
+        <p className="type-caption text-foreground/80">
           {pt("review.turnsOnUnread", { n: turnsOn.unreadSkills })}
         </p>
       )}
@@ -2088,6 +2148,7 @@ export function ProposalReviewBody({
         {/* Never the verbs over a change nothing draws (`blindChange`): it is
           decided on the request's own page (`EmptyChange`'s door). A board
           change is drawn by the board, or by its own body. */}
+        {blindChange && notTheirs && <CannotDecide request={p} />}
         {footer}
       </div>
     );
@@ -2157,8 +2218,9 @@ export function ProposalReviewBody({
           !flat &&
           !verbsInFailedCard &&
           !vaultBefore &&
+          !notTheirs &&
           !blindChange ? (
-            <p data-story-after="approve" className="text-[13.5px]">
+            <p data-story-after="approve" className="type-caption">
               {rt("story.approveDoes", { change: heading })}
             </p>
           ) : undefined
@@ -2261,6 +2323,20 @@ export function ProposalReviewBody({
             ) : (
               nowChange
             )}
+            {/* No bar stands over a change nothing draws, so the reason has
+                no bar to stand in: said here. */}
+            {blindChange && notTheirs && <CannotDecide request={p} />}
+            {/* Reject alone: nobody approves what the page cannot draw. */}
+            {blindChange && !notTheirs && (
+              <BarOf
+                releaseDocumentId={null}
+                proposal={p}
+                mode={{ kind: "plain" }}
+                undo={undo}
+                onDecided={onDecided}
+                rejectOnly
+              />
+            )}
 
             {/* Why: ONE mark (its sentence on press), then the requester's own
               words, as theirs. Worded for every status: an approved proposal
@@ -2287,6 +2363,7 @@ export function ProposalReviewBody({
                 data={p.data}
                 graph={reviewGraph}
                 handling={failureHandling}
+                notTheirs={notTheirs}
               />
             )}
           </>
