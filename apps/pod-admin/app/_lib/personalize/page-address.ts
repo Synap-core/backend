@@ -5,9 +5,10 @@
  *
  *   ?make=page.update.width_wide
  *
- * It says what is on screen and nothing more: opening one makes nothing. It
- * is read strictly (`parseRecipe`); an address that is not a recipe opens the
- * document.
+ * Only keys the recipe declares are written or read, never words: no title, no
+ * name, no address of anyone. It says what is on screen and nothing more:
+ * opening one makes, saves and publishes nothing. It is read strictly
+ * (`parseRecipe`); what is not a recipe opens on the defaults.
  */
 
 import {
@@ -31,11 +32,13 @@ export function recipeAddress(recipe: PageRecipe): string {
   ].join(".");
 }
 
+/** The recipe an address opens the full page on; null when it names none. */
 export function recipeFromAddress(
   raw: string | null | undefined
 ): PageRecipe | null {
-  const [type, template, ...rest] = (raw ?? "").split(".");
-  if (!isPageType(type)) return null;
+  if (!raw) return null;
+  const [type, template, ...rest] = raw.split(".");
+  if (!isPageType(type)) return defaultRecipe("page");
   const booleans = new Set(
     settingsOf(type)
       .filter((f) => f.type === "boolean")
@@ -55,7 +58,7 @@ export function recipeFromAddress(
     })
   );
   const read = parseRecipe({ type, template, settings });
-  return read.ok ? read.recipe : null;
+  return read.ok ? read.recipe : defaultRecipe(type);
 }
 
 /** `href` with the full page on `recipe`, or without it; the rest is kept. */

@@ -319,6 +319,8 @@ vi.mock("@heroui/react", async (importOriginal) => {
         type={p.type === "submit" ? "submit" : "button"}
         data-color={(p.color as string) ?? "default"}
         aria-label={p["aria-label"] as string}
+        className={p.className as string}
+        aria-expanded={p["aria-expanded"] as boolean}
         disabled={(p.isDisabled as boolean) || undefined}
         onClick={() => void p.onPress?.()}
       >
@@ -1253,6 +1255,22 @@ describe("the full page", () => {
     expect(full()).toBeTruthy();
   };
 
+  /** On a wide window, or a narrow one; a place in the list is a door, not a control. */
+  const counted = (hiddenAt: "lg" | "max-lg") =>
+    controls().filter(
+      (c) =>
+        c.getAttribute("role") !== "option" &&
+        !c.closest(`[class~="${hiddenAt}:hidden"]`)
+    );
+  const wide = () => counted("lg");
+  const narrow = () => counted("max-lg");
+  const places = () => [
+    ...panel().querySelectorAll<HTMLElement>("[role=option]"),
+  ];
+  const place = () =>
+    places().find((o) => o.getAttribute("aria-selected") === "true")
+      ?.textContent;
+
   it.each([
     ["Page", 14],
     ["Slides", 14],
@@ -1264,7 +1282,7 @@ describe("the full page", () => {
       await click(named(name, panel()));
       // Instead of the panel, never over it.
       expect(host.querySelectorAll("[role=dialog]")).toHaveLength(1);
-      expect(controls()).toHaveLength(count);
+      expect(wide()).toHaveLength(count);
       expect(filled()).toEqual(["Share…"]);
       expect(preview()).toContain("Launch plan");
       expect(
@@ -1349,11 +1367,105 @@ describe("the full page", () => {
     expect(panel().textContent).toContain("Make a page");
   });
 
-  it("an address that is no recipe opens the document, not the full page", () => {
-    window.history.replaceState(null, "", `/open/document/${DOC}?make=poster`);
+  it("an address that cannot be read opens on the defaults, and is put right", () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/open/document/${DOC}?make=slides.recap.theme_plaid`
+    );
     mountDoor();
-    expect(named("Page")).toBeTruthy();
-    expect(host.querySelector("[role=dialog]")).toBeNull();
+    expect(
+      panel().querySelector("[role=radio][aria-checked=true]")?.textContent
+    ).toBe("Pitch");
+    expect(window.location.search).toBe("?make=slides.pitch");
+    expect(h.sent).toEqual([]);
+  });
+
+  it("a narrow window: the preview, and the settings behind one button", async () => {
+    await openFull();
+    // Back, the three types, Settings, More, Share.
+    expect(narrow()).toHaveLength(7);
+    expect(named("Settings")?.getAttribute("aria-expanded")).toBe("false");
+    await click(named("Settings"));
+    expect(named("Settings")?.getAttribute("aria-expanded")).toBe("true");
+    expect(narrow()).toHaveLength(15);
+    await click(named("Settings"));
+    // The name is typed there, so it is shown for that.
+    await click(named("Save as my template"));
+    expect(
+      narrow().some((c) => c.getAttribute("aria-label") === "Template name")
+    ).toBe(true);
+    expect(narrow()).toHaveLength(15);
+  });
+
+  /** A frame in the preview's box, as the mocked one is none. */
+  const fakeFrame = () => {
+    const frame = document.createElement("iframe");
+    panel().querySelector("[data-made-page-preview]")!.append(frame);
+    const asked: unknown[] = [];
+    frame.contentWindow!.postMessage = ((m: unknown) =>
+      void asked.push(m)) as typeof window.postMessage;
+    const says = (id: string, origin = "null") =>
+      act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source: frame.contentWindow,
+            origin,
+            data: { type: "synap:preview:at", id },
+          })
+        );
+      });
+    return { frame, asked, says };
+  };
+
+  it("lists the slides: a press shows one, and the list follows the page", async () => {
+    h.body = "Lead.\n\n## Goals\n\nShip it.\n\n## Numbers\n\nTwo.\n";
+    await openFull();
+    await click(named("Slides", panel()));
+    expect(places().map((o) => o.textContent)).toEqual([
+      "1Launch plan",
+      "2Goals",
+      "3Numbers",
+    ]);
+    expect(place()).toBe("1Launch plan");
+    const { frame, asked, says } = fakeFrame();
+    await says("slide-1");
+    await click(places()[2]);
+    expect(asked).toEqual([{ type: "synap:preview:show", id: "slide-3" }]);
+    expect(place()).toBe("3Numbers");
+    await says("slide-2");
+    expect(place()).toBe("2Goals");
+    // Only its own frame, and only a place of this page.
+    await says("slide-3", "https://evil.example");
+    await says("slide-99");
+    expect(place()).toBe("2Goals");
+    frame.remove();
+    // Drawn again with a new setting, it goes back to where the reader was.
+    const next = fakeFrame();
+    await next.says("slide-1");
+    expect(next.asked).toEqual([{ type: "synap:preview:show", id: "slide-2" }]);
+    expect(place()).toBe("2Goals");
+    next.frame.remove();
+  });
+
+  it("lists a page's sections, one tab stop, the arrows move", async () => {
+    h.body = "Lead.\n\n## Goals\n\nShip it.\n\n## Numbers\n\nTwo.\n";
+    await openFull();
+    expect(places().map((o) => o.textContent)).toEqual([
+      "Launch plan",
+      "Goals",
+      "Numbers",
+    ]);
+    expect(places().map((o) => o.tabIndex)).toEqual([0, -1, -1]);
+    const { frame, asked } = fakeFrame();
+    await act(async () => {
+      places()[0]!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+      );
+    });
+    expect(asked).toEqual([{ type: "synap:preview:show", id: "section-2" }]);
+    expect(document.activeElement).toBe(places()[1]);
+    frame.remove();
   });
 
   it("Esc leads back to the panel", async () => {
@@ -1382,7 +1494,7 @@ describe("the full page", () => {
     await openFull();
     await click(named("Save as my template"));
     expect(filled()).toEqual(["Save"]);
-    expect(controls()).toHaveLength(15);
+    expect(wide()).toHaveLength(15);
     await click(named("Cancel", panel()));
     expect(filled()).toEqual(["Share…"]);
   });

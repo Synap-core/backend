@@ -36,16 +36,20 @@ describe("a recipe in the address", () => {
   });
 
   it.each([
-    null,
-    "",
-    "page",
-    "poster.report",
-    "page.pitch",
-    "page.report.width_huge",
-    "page.report.colour_red",
-    "page.report.contents_yes",
-  ])("%s is no recipe", (raw) => {
-    expect(recipeFromAddress(raw)).toBeNull();
+    ["poster.report", "page"],
+    ["page", "page"],
+    ["page.pitch", "page"],
+    ["page.update.width_huge", "page"],
+    ["slides.recap.colour_red", "slides"],
+    ["pdf.memo.byline_yes", "pdf"],
+    ["slides.<script>", "slides"],
+  ] as const)("%s cannot be read: the defaults of %s", (raw, type) => {
+    expect(recipeFromAddress(raw)).toEqual(defaultRecipe(type));
+  });
+
+  it("no address at all opens no full page", () => {
+    expect(recipeFromAddress(null)).toBeNull();
+    expect(recipeFromAddress("")).toBeNull();
   });
 
   it("keeps the rest of the address, with it and without it", () => {

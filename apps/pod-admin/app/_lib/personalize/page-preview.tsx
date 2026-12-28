@@ -85,7 +85,16 @@ export function Preview({
       }
     >
       <MadePagePreview
-        large={large}
+        large={
+          large
+            ? {
+                listLabel: t(
+                  recipe.type === "slides" ? "full.slides" : "full.sections"
+                ),
+                unnamed: (n) => t("full.slide", { n }),
+              }
+            : undefined
+        }
         documentId={documentId}
         workspaceId={workspaceId}
         title={title}

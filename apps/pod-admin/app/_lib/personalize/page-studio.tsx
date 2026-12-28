@@ -10,11 +10,12 @@
  * steps that make, save and share: there is one of each.
  *
  * At most 15 controls, ONE filled (counted in `personalize.dom.test.tsx`).
- * On a narrow window the settings come first, then the preview, and the whole
- * scrolls; the bar with "Share…" stays.
+ * The list of slides or sections beside the preview is navigation, one door a
+ * row. On a narrow window there is no list, the preview comes first and the
+ * settings open under it, behind one button.
  */
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button, Modal, ModalContent } from "@heroui/react";
 import { ArrowLeft } from "lucide-react";
 import { useT } from "../../../lib/i18n/locale-provider";
@@ -76,6 +77,9 @@ function Studio({
   const recipe = currentRecipe(state);
   const mine = useMyTemplates();
   const [naming, setNaming] = useState(false);
+  // A narrow window only: a wide one always shows them.
+  const [setting, setSetting] = useState(false);
+  const settingsId = useId();
   return (
     <div className="flex h-dvh min-h-0 w-full flex-col">
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-foreground/[0.06] px-3 py-2 sm:px-4">
@@ -95,8 +99,21 @@ function Studio({
         >
           {title}
         </h1>
-        <div className="max-sm:order-last max-sm:w-full">
+        <div className="flex items-center justify-between gap-2 max-sm:order-last max-sm:w-full">
           <TypeTabs type={state.type} onMove={onMove} />
+          {!naming && (
+            <Button
+              size="sm"
+              variant="flat"
+              radius="md"
+              className="shrink-0 lg:hidden"
+              aria-expanded={setting}
+              aria-controls={settingsId}
+              onPress={() => setSetting(!setting)}
+            >
+              {t("full.settings")}
+            </Button>
+          )}
         </div>
         {/* Naming a template is its own small step: the rest waits. */}
         {!naming && (
@@ -124,10 +141,22 @@ function Studio({
           </>
         )}
       </header>
-      <div className="flex min-h-0 flex-1 flex-col max-lg:overflow-y-auto lg:flex-row-reverse">
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section
+          aria-label={t("full.preview")}
+          className="flex min-h-0 min-w-0 flex-1 flex-col p-4 max-sm:p-2"
+        >
+          <Preview
+            documentId={documentId}
+            workspaceId={workspaceId}
+            recipe={recipe}
+            large
+          />
+        </section>
+        <section
+          id={settingsId}
           aria-label={t("full.settings")}
-          className="flex shrink-0 flex-col gap-4 p-4 lg:w-96 lg:overflow-y-auto lg:border-l lg:border-foreground/[0.06]"
+          className={`flex shrink-0 flex-col gap-4 overflow-y-auto border-foreground/[0.06] p-4 max-lg:max-h-[50dvh] max-lg:border-t lg:w-96 lg:border-l ${setting || naming ? "" : "max-lg:hidden"}`}
         >
           {naming && (
             <NameTemplate
@@ -139,17 +168,6 @@ function Studio({
           <TemplateGallery recipe={recipe} onMove={onMove} />
           <SettingsFields recipe={recipe} onMove={onMove} />
           {recipe.type === "pdf" && <PdfFile documentId={documentId} />}
-        </section>
-        <section
-          aria-label={t("full.preview")}
-          className="flex min-w-0 flex-col p-4 max-lg:h-[70dvh] max-lg:shrink-0 lg:min-h-0 lg:flex-1"
-        >
-          <Preview
-            documentId={documentId}
-            workspaceId={workspaceId}
-            recipe={recipe}
-            large
-          />
         </section>
       </div>
     </div>

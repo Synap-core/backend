@@ -14,8 +14,9 @@
  * door to `@synap-core/markdown-core` (`__tripwires__/content-renderer`).
  */
 
-import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { useMemo } from "react";
 import {
+  pageOutline,
   renderPage,
   type PageLanguage,
   type PageRecipe,
@@ -24,6 +25,7 @@ import {
 } from "@synap-core/markdown-core/made-page";
 import { FillRegionContext } from "./fill-height";
 import { HtmlFrame } from "./html-frame";
+import { PreviewWithPlaces, withPlaces } from "./page-places";
 
 export {
   PAGE_TYPES,
@@ -50,42 +52,6 @@ const SCALE: Record<PageType, number> = { page: 0.42, slides: 0.3, pdf: 0.42 };
 /** A preview's links lead nowhere, small or large. */
 const NO_LINKS = "<style>a{pointer-events:none}</style>";
 
-/**
- * A click in the large preview gives its frame the focus, and a frame keeps
- * every key: Esc would no longer leave the full page. So a click's focus comes
- * back to the box around it. Tab still goes in, to scroll with the keyboard.
- */
-function useClickKeepsFocusOut(
-  box: RefObject<HTMLElement | null>,
-  on: boolean
-) {
-  useEffect(() => {
-    if (!on) return;
-    let tabbed = false;
-    const onKey = (e: KeyboardEvent) => {
-      tabbed = e.key === "Tab";
-    };
-    const onPointer = () => {
-      tabbed = false;
-    };
-    const onBlur = () => {
-      const at = document.activeElement;
-      if (tabbed || at?.tagName !== "IFRAME" || !box.current?.contains(at))
-        return;
-      // After the browser is done moving it.
-      setTimeout(() => box.current?.focus({ preventScroll: true }), 0);
-    };
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("pointermove", onPointer, true);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("pointermove", onPointer, true);
-      window.removeEventListener("blur", onBlur);
-    };
-  }, [box, on]);
-}
-
 export function MadePagePreview({
   documentId,
   workspaceId,
@@ -95,7 +61,7 @@ export function MadePagePreview({
   recipe,
   lang,
   label,
-  large = false,
+  large,
 }: {
   /** The source document: its project's brand is the page's. */
   documentId: string;
@@ -108,22 +74,30 @@ export function MadePagePreview({
   lang: PageLanguage;
   /** What the picture shows, in words. */
   label: string;
-  /** The full page's: its real size, filling its box and scrolling in it. */
-  large?: boolean;
+  /**
+   * The full page's: its real size, scrolling in its box, beside the list of
+   * its slides or sections. The words the list needs.
+   */
+  large?: { listLabel: string; unnamed: (n: number) => string };
 }) {
-  const html = useMemo(
-    () => renderPage({ title, markdown, recipe, variables, lang }),
-    [title, markdown, recipe, variables, lang]
-  );
-  const box = useRef<HTMLDivElement>(null);
-  useClickKeepsFocusOut(box, large);
+  const isLarge = Boolean(large);
+  const { html, places } = useMemo(() => {
+    const input = { title, markdown, recipe, variables, lang };
+    const page = renderPage(input);
+    if (!isLarge) return { html: page, places: [] };
+    const list = pageOutline(input);
+    return {
+      html: withPlaces(page.replace("</head>", `${NO_LINKS}</head>`), list),
+      places: list,
+    };
+  }, [title, markdown, recipe, variables, lang, isLarge]);
   const frame = (
     <FillRegionContext.Provider value>
       <HtmlFrame
         // Another page is another frame: a frame handed new HTML may add an
         // entry to the browser's history, and Back would step through settings.
         key={html}
-        html={large ? html.replace("</head>", `${NO_LINKS}</head>`) : html}
+        html={html}
         workspaceId={workspaceId}
         title={label}
         anchor={{ kind: "document", id: documentId }}
@@ -133,14 +107,9 @@ export function MadePagePreview({
   );
   if (large) {
     return (
-      <div
-        ref={box}
-        tabIndex={-1}
-        data-made-page-preview={recipe.type}
-        className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl outline-none ring-1 ring-inset ring-foreground/10"
-      >
+      <PreviewWithPlaces type={recipe.type} places={places} {...large}>
         {frame}
-      </div>
+      </PreviewWithPlaces>
     );
   }
   const scale = SCALE[recipe.type];
