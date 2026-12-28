@@ -33,12 +33,23 @@ const QUESTION_HEADING =
   /\b(open questions?|questions?( for (you|the team|review))?|decisions?( needed| to (make|take))?|to decide|your call|needs? your (input|decision|answer)|for you to (decide|answer)|(things? |what )?i need from you|questions? ouvertes?|d[ée]cisions?( [àa] prendre)?)\b/i;
 
 /**
- * A line that points to questions held somewhere else: "see the questions on
- * the session page", "answer the asks in the room", "les questions sont sur la
- * session". Read on any line: the phrase is specific enough on its own.
+ * A line that points to questions held somewhere else: a pointing verb before
+ * them ("see the questions on the session page", "answer the asks in the
+ * room"), or the line says they live there ("the questions are on the
+ * session", "les questions sont sur la session"). A question word that merely
+ * sits near "the room" is not one: "an AI asks him to decide, he answers in
+ * the room" describes a room, it sends no one anywhere (founder's own design
+ * section tripped the first, looser form, 28 Dec 2026).
  */
-const DEFERRED_QUESTIONS =
-  /\b(questions?|asks?|decisions?)\b[^.\n]{0,40}\b(on|in)\s+(the|its|this|my|our)\s+(session|room)\b|\bquestions?\b[^.\n]{0,40}\b(sur|dans)\s+(la|sa)\s+session\b/i;
+const DEFERRED_QUESTIONS = new RegExp(
+  [
+    String.raw`\b(see|find|answer|check|look at|go to|open|read)\b[^.\n]{0,20}\b(questions?|asks?|decisions?)\b[^.\n]{0,25}\b(on|in)\s+(the|its|this|my|our)\s+(session|room)\b`,
+    String.raw`\b(questions?|asks?|decisions?)\s+(are|is|live|lives|sit|sits|wait|waits)\s+(on|in)\s+(the|its|this|my|our)\s+(session|room)\b`,
+    String.raw`\b(voir|voyez|r[ée]pondez|regardez)\b[^.\n]{0,20}\bquestions?\b[^.\n]{0,25}\b(sur|dans)\s+(la|sa)\s+session\b`,
+    String.raw`\bquestions?\s+(sont|est)\s+(sur|dans)\s+(la|sa)\s+session\b`,
+  ].join("|"),
+  "i"
+);
 
 /** Any directive that is an ask, in either form (definition or reference). */
 const ASK_DIRECTIVE = /^[ \t]*:{3,}synap-ask\b/m;

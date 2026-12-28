@@ -1736,6 +1736,9 @@ create, attach, edit and feed one (declared reads, context, brand): skill `surfa
 
 ### Update a document's content (a patch, reviewed)
 
+A new version of a document is this edit, never a new "v2" document (how versions
+work: `document-embeds.md`, "Editing a document").
+
 Change the part you mean, not the whole body. Read it first —
 `GET /api/hub/documents/{id}?userId={userId}` → `content`, `revision`,
 `sections` (id + owner) — then:
@@ -2147,6 +2150,13 @@ itself a JSON string). The sentence about the number sits in the prose after the
 embed, and the project is named with an inline marker.
 
 ### Editing a document (`update_document`)
+
+**A new version is an edit, never a new document.** `synap_update_document` makes a
+draft revision, the person validating it makes release N, and
+`synap_list_document_versions` lists both. `synap_create_document` refuses a title
+that is a version of a document the person has ("Plan v2", "… revised", "… final")
+and names that document: edit it. If yours really is another document, create it
+again with `whyNew`, one line saying why.
 
 Never rewrite a whole document to change part of it. Read it, then patch it:
 

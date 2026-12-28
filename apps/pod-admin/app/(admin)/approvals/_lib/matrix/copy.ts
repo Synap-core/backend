@@ -33,8 +33,13 @@ export const en = {
   "grid.aria": "Agents and work",
   "grid.agent": "Agent",
   "grid.locked": "Locked",
-  partial:
-    "Part of the pod is left out: {agents} agents and {columns} columns past the limit of {maxAgents} agents × {maxColumns} columns.",
+  // What a `partial` read left out, each line only when it left some out. A
+  // column is a space's process or its Other work (`readColumns`, space by
+  // space in name order, after the platform limits).
+  "partial.agents":
+    "{n, plural, one {# agent is left out} other {# agents are left out}}: the grid shows the first {max}.",
+  "partial.columns":
+    "{n, plural, one {# column of work is left out} other {# columns of work are left out}}: the grid shows the first {max}, space by space in name order. A column is one process in a space, or that space’s Other work.",
   showAllTypes: "Show all {n} agent types",
   "legend.aria": "Marks",
   "legend.platform": "Platform limit",
@@ -82,8 +87,10 @@ export const fr: Catalog<typeof en> = {
   "grid.aria": "Agents et travail",
   "grid.agent": "Agent",
   "grid.locked": "Verrouillé",
-  partial:
-    "Une partie du pod est laissée de côté : {agents} agents et {columns} colonnes au-delà de la limite de {maxAgents} agents × {maxColumns} colonnes.",
+  "partial.agents":
+    "{n, plural, one {# agent est laissé de côté} other {# agents sont laissés de côté}}\u00a0: la grille affiche les {max} premiers.",
+  "partial.columns":
+    "{n, plural, one {# colonne de travail est laissée de côté} other {# colonnes de travail sont laissées de côté}}\u00a0: la grille affiche les {max} premières, espace par espace, par ordre de nom. Une colonne est un processus d’un espace, ou son « Autre travail ».",
   showAllTypes: "Voir les {n} types d’agents",
   "legend.aria": "Repères",
   "legend.platform": "Limite de la plateforme",

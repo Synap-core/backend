@@ -58,16 +58,22 @@ export function CloudPasskeyStep({
 
   useEffect(() => {
     let live = true;
-    void recoveryApi.status().then((status) => {
-      if (!live) return;
-      const next = cloudPasskeyOffer({
-        status,
-        passkeySupported: isPasskeySupported(),
-        skipped: readCloudPasskeySkip(browserStorage(), identityId),
+    void recoveryApi
+      .status()
+      .then((status) => {
+        if (!live) return;
+        const next = cloudPasskeyOffer({
+          status,
+          passkeySupported: isPasskeySupported(),
+          skipped: readCloudPasskeySkip(browserStorage(), identityId),
+        });
+        if (next === "offer") setOffered(true);
+        else goReturn();
+      })
+      .catch(() => {
+        // The offer is optional: a failed read never holds the person here.
+        if (live) goReturn();
       });
-      if (next === "offer") setOffered(true);
-      else goReturn();
-    });
     return () => {
       live = false;
     };
