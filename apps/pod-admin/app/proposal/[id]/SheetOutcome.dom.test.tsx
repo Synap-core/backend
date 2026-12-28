@@ -94,9 +94,10 @@ describe("SheetOutcome", () => {
     read.data = { trusted: false };
     const host = mount(true);
     expect(post).not.toHaveBeenCalled();
-    expect(close).not.toHaveBeenCalled();
-    // It tried to close itself; the window stayed open, so it says so.
+    // Order: it tries to close itself at once, with no "close" line yet...
     expect(close).toHaveBeenCalledOnce();
+    expect(host.textContent).not.toContain("You can close this window.");
+    // ...and only when the window is still open after the grace, it says so.
     act(() => vi.advanceTimersByTime(400));
     expect(host.textContent).toContain("You can close this window.");
   });
