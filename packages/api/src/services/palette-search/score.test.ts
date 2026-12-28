@@ -10,6 +10,7 @@
  *    drops the rows that only say pricing"), a phrase's words are.
  */
 import { describe, expect, it } from "vitest";
+import { PALETTE_NAME_MATCH_FLOOR } from "@synap-core/types/cell-bridge";
 import { parseSearchQuery } from "@synap-core/types/vocabulary";
 import { lexicalScore, passesFloor, rowScore, wantedWords } from "./score.js";
 
@@ -109,5 +110,20 @@ describe("the wanted words", () => {
         rowScore({ terms: ["plan"], title: "Plan: roadmap", signal: 1 })
       )
     ).toBe(true);
+  });
+
+  it("the name-match floor sits between a snippet-only match and a title match", () => {
+    // Best a row can do through its snippet alone (perfect match, full signal)
+    // is 0.8 * 0.6 + 0.2 = 0.68; a full title match with no signal is 0.8.
+    const snippetOnly = rowScore({
+      terms: ["acme"],
+      title: "Weekly rollout",
+      snippet: "acme",
+      signal: 1,
+    });
+    const titleOnly = rowScore({ terms: ["acme"], title: "Acme", signal: 0 });
+    expect(snippetOnly).toBe(0.68);
+    expect(snippetOnly).toBeLessThan(PALETTE_NAME_MATCH_FLOOR);
+    expect(titleOnly).toBeGreaterThanOrEqual(PALETTE_NAME_MATCH_FLOOR);
   });
 });
