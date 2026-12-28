@@ -2611,7 +2611,15 @@ export function signalFromAccessWiden(
   // The ONE card for a missing permission (plan aad5dabc S1) says what was
   // blocked: 'For "<work>", API key "K" needs to run tools'.
   const needs = accessWidenTitle(row);
-  return needs ? { ...signal, title: needs } : signal;
+  if (!needs) return signal;
+  const asks = [...new Set(row.permissions)];
+  return {
+    ...signal,
+    title: needs,
+    ...(asks.length <= ACCESS_WIDEN_TITLE_PERMISSIONS
+      ? { access: { ...signal.access!, asks } }
+      : {}),
+  };
 }
 
 /** How many permissions the card names before "and N more". */

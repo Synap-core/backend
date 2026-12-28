@@ -3164,6 +3164,12 @@ export type LensScope = {
  */
 export interface NeedsYouAccessRequest {
 	/**
+	 * A request to widen a key only: the permissions it asks, when the card's
+	 * title names every one of them. A row's Allow sends exactly these; absent,
+	 * the card opens the request's page instead.
+	 */
+	asks?: readonly string[];
+	/**
 	 * What would be granted: issuer trust, an application's browser origin, or
 	 * an API key one of the person's computers asked them for (`api_key`, read
 	 * for its person, not only for admins; decision 68d37853, answer 25).
@@ -31043,6 +31049,11 @@ export interface RefusedLatelyRow {
 	readonly door: string;
 	/** The key's open request, the row's Allow and its door; null = none open. */
 	readonly requestId: string | null;
+	/**
+	 * What that request asks: it can be more than this refusal (a later ask
+	 * merges in), so a row allows only when it shows all of it.
+	 */
+	readonly requestPermissions: readonly string[] | null;
 }
 export interface RoleReapplyResult {
 	/** Agents written now. */
@@ -47274,7 +47285,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "recovery_code";
 					} | undefined;
 					raiseComputer?: boolean | undefined;
-					shown?: {
+					shown: {
 						areas?: {
 							activity?: "change" | "full" | "none" | "see" | undefined;
 							agents?: "change" | "full" | "none" | "see" | undefined;
@@ -47286,7 +47297,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						} | undefined;
 						computer: string[];
 						permissions: string[];
-					} | undefined;
+					};
 				};
 				meta: object;
 				output: AllowAccessRequestResult;

@@ -11,6 +11,9 @@
  * costs 0.1 to 0.6 s. Identical calls in flight now share one computation,
  * and a COMPLETE answer is kept {@link ATTENTION_KEEP_MS} per key.
  *
+ * A flight that never settles is not joined for ever: a read arriving when it
+ * is older than {@link ATTENTION_JOIN_MAX_MS} starts a new one.
+ *
  * Two rules hold the sharing safe:
  *  - the key is the whole reader ({@link attentionReadKey}): two callers share
  *    an answer only when everything the read depends on is equal, so one
@@ -43,6 +46,12 @@ export const ATTENTION_KEEP_MS = 5_000;
  * oldest-used answer goes first.
  */
 export const ATTENTION_KEPT_MAX = 64;
+
+/**
+ * How long a running read may be joined: the MCP request guard's timeout, as
+ * `SESSION_READ_JOIN_MAX_MS` (this module imports nothing).
+ */
+export const ATTENTION_JOIN_MAX_MS = 30_000;
 
 /** The cache key of one read, or null for a read that is never shared. */
 export type AttentionKey = { key: string; userId: string } | null;
@@ -160,7 +169,12 @@ export function createAttentionShare(
   >();
   const running = new Map<
     string,
-    { userId: string; answer: Promise<unknown>; dropped: boolean }
+    {
+      userId: string;
+      answer: Promise<unknown>;
+      dropped: boolean;
+      startedAt: number;
+    }
   >();
 
   function keep(key: string, userId: string, value: unknown): void {
@@ -191,11 +205,18 @@ export function createAttentionShare(
         }
       }
       const flying = running.get(key.key);
-      if (flying) return flying.answer as Promise<T>;
+      if (flying) {
+        if (now() - flying.startedAt <= ATTENTION_JOIN_MAX_MS) {
+          return flying.answer as Promise<T>;
+        }
+        // Replaced below. Should it settle after all, it is not kept.
+        flying.dropped = true;
+      }
       const flight = {
         userId: key.userId,
         answer: undefined as unknown as Promise<T>,
         dropped: false,
+        startedAt: now(),
       };
       const settled = () => {
         if (running.get(key.key) === flight) running.delete(key.key);
