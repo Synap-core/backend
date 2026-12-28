@@ -57,11 +57,12 @@ let registered = false;
 
 /** Whether a NEW invitation's email went, for the approver; else nothing. */
 function invitationOf(
+  on: "page" | "project",
   person: PagePersonInvite | PersonInvite | undefined
 ): Pick<ProposalExecutorResult, "invitation"> {
   if (person?.status !== "invited") return {};
   const { emailSent, emailError, emailIssue } = person;
-  return { invitation: { emailSent, emailError, emailIssue } };
+  return { invitation: { on, emailSent, emailError, emailIssue } };
 }
 
 export function registerShareExecutors(): void {
@@ -330,7 +331,7 @@ export function registerShareExecutors(): void {
         return {
           success: true,
           primaryId: shared.shareId,
-          ...invitationOf(shared.person),
+          ...invitationOf("page", shared.person),
           effect:
             shared.rowsWritten > 0
               ? {
@@ -440,7 +441,7 @@ export function registerShareExecutors(): void {
       return {
         success: true,
         primaryId: result.shareId ?? result.resourceId,
-        ...invitationOf(result.invite),
+        ...invitationOf("project", result.invite),
         effect:
           result.rowsWritten > 0
             ? {

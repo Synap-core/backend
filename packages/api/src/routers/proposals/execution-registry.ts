@@ -278,6 +278,8 @@ export interface ProposalExecutorResult {
    * theirs to know. Omitted when no invitation was made.
    */
   invitation?: {
+    /** What it invites to: how to get a link instead differs. */
+    on: "page" | "project";
     emailSent: boolean;
     emailError: string | null;
     emailIssue: InviteEmailIssue | null;

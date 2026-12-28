@@ -584,7 +584,7 @@ describe("who may invite, and what an agent gets", () => {
     expect(out).toMatchObject({
       success: true,
       effect: { applied: "verified" },
-      invitation: { emailSent: true, emailError: null },
+      invitation: { on: "project", emailSent: true, emailError: null },
     });
     expect(JSON.stringify(out)).not.toMatch(/[0-9a-f]{64}/);
     const made = await q(

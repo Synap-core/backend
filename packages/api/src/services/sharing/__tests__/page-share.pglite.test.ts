@@ -1194,7 +1194,7 @@ describe("an agent", () => {
       effect: { applied: "verified" },
     });
     expect(out).toMatchObject({
-      invitation: { emailSent: true, emailError: null },
+      invitation: { on: "page", emailSent: true, emailError: null },
     });
     expect(JSON.stringify(out)).not.toMatch(/[0-9a-f]{64}/);
     expect(await count(`resource_shares where grantee_email=$1`, [email])).toBe(
