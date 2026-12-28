@@ -525,6 +525,7 @@ async function applyOnce(
     layerOne = await applyLayerOne({
       definition,
       userId,
+      agentUserId: actor.agentUserId,
       // The idempotency key (and the per-key lock that keeps two creates of
       // one template apart) defaults to the slug — what Hub and MCP send — so
       // no door applies a template unlocked.

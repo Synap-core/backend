@@ -125,9 +125,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (f) => {
       h.emitted.push(f as unknown as Emitted);
     }),
-    emitSideEffects: async (p: Emitted) => {
-      h.emitted.push(p);
-    },
   };
 });
 vi.mock("@synap/jobs", async (importOriginal) => ({
@@ -148,7 +145,7 @@ vi.mock("../../utils/domain-event-bridge.js", () => ({
   emitHubRealtimeEvent: () => undefined,
 }));
 vi.mock("../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
+  logRequested: async () => "evt",
 }));
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";

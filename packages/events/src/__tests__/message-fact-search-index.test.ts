@@ -111,7 +111,6 @@ describe("a message owed through the message fact door is indexed for search", (
       workspaceId: "ws-1",
       data: { role: "assistant" },
     });
-    expect(owed.door).toBe("outbox");
     await dispatchMessageEvent(owed);
 
     // The fact's ONE events row, as before.
@@ -125,9 +124,8 @@ describe("a message owed through the message fact door is indexed for search", (
       documentId: MESSAGE,
     });
     // Keyed on the fact: a redelivery enqueues nothing new.
-    const factId = owed.door === "outbox" ? owed.owed.id : "";
     expect(options).toMatchObject({
-      id: factJobId(factId, "search-index", "search-index", 0),
+      id: factJobId(owed.id, "search-index", "search-index", 0),
     });
     expect(h.settled[0]).toMatchObject({
       complete: true,
@@ -151,9 +149,9 @@ describe("a message owed through the message fact door is indexed for search", (
 
   it("a logged fact that is not a message enqueues nothing", async () => {
     const owed = await oweEvent({} as never, {
-      subjectType: "focus_session",
+      subjectType: "workspaceMember",
       subjectId: USER,
-      action: "update",
+      action: "add",
       userId: USER,
       data: {},
       delivery: "log",

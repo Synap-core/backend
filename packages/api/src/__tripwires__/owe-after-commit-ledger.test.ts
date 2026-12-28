@@ -11,12 +11,10 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  *
  * `oweEvent(tx, …)` in the write's own transaction is the door: the fact and
  * the write commit together or not at all. Owing AFTER the commit
- * (`oweAndDispatch`, or `oweEvent(db, …)` on the pool) loses the fact when the
- * process dies between the two. It is allowed ONLY as named interim debt,
- * in this exact ledger: `tracks-service.ts`, whose goal writes do not yet
- * hand their transaction out (follow-up: thread the executor through
- * `startTrack`, `applyTrackStatus`, `applyTrackStageAdvance` and
- * `applyTrackDirection`, then delete the entry and `oweAndDispatch`).
+ * (`oweEvent(db, …)` on the pool, or a helper named `oweAndDispatch`) loses
+ * the fact when the process dies between the two. The debt is PAID: the last
+ * file that owed after its commit (`tracks-service.ts`) reads 0 below, no
+ * file may owe that way, and the ledger stays to keep it so.
  *
  * EXACT and SHRINK-ONLY, both enforced: a new post-commit owe fails (owe it
  * in the transaction instead); a removed one fails too, until the ledger
@@ -72,6 +70,12 @@ const POST_COMMIT_OWE_HISTORY: ReadonlyArray<{
     on: "2026-12-14",
     file: "packages/api/src/services/tracks/tracks-service.ts",
     count: 4,
+  },
+  // Each goal write owes in its own transaction.
+  {
+    on: "2026-12-27",
+    file: "packages/api/src/services/tracks/tracks-service.ts",
+    count: 0,
   },
 ];
 
@@ -292,7 +296,7 @@ function readBaseLedger():
   }
 }
 
-/** The definition of the post-commit door itself (not a call site). */
+/** The owe door itself (its own delegation is not a call site). */
 const DEFINITION = "packages/events/src/owed-events.ts";
 
 /**
@@ -423,13 +427,12 @@ describe("a fact is owed in its write's transaction, never after commit", () => 
   const found = postCommitOwes();
 
   it("the scan reaches the sources (non-vacuous)", () => {
-    // The definition is skipped as a call site, but it must exist where the
-    // ledger says, and the scan must have read the ledger's own files.
+    // The door's own file is skipped as a call site, so it must be the door,
+    // and it must offer no post-commit form.
     expect(existsSync(join(REPO, DEFINITION))).toBe(true);
-    expect(
-      readFileSync(join(REPO, DEFINITION), "utf8"),
-      "oweAndDispatch is defined in owed-events.ts"
-    ).toMatch(/export async function oweAndDispatch\(/);
+    const door = readFileSync(join(REPO, DEFINITION), "utf8");
+    expect(door).toMatch(/export async function oweEvent\(/);
+    expect(door).not.toMatch(/\boweAndDispatch\b/);
     for (const [file, allowed] of Object.entries(POST_COMMIT_OWE_LEDGER)) {
       if (allowed > 0) expect(existsSync(join(REPO, file)), file).toBe(true);
     }

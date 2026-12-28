@@ -130,7 +130,8 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
+  // Not about events: what a door owes is stubbed.
+  ...(await import("../../../__tests__/owed-facts.js")).stubOwedFacts(),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));

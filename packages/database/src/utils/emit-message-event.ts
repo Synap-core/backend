@@ -21,10 +21,8 @@
  * outbox door and the catalog): @synap/events registers the door at module
  * load (`registerMessageFactDoor`, events `owed-events.ts`), so any process
  * that imports @synap/events owes its message facts. With NO door registered
- * (a script that never imports @synap/events) nothing is lost: the owe only
- * holds the fact, and `dispatchMessageEvent` appends it straight to `events`
- * after commit, as before the outbox (not atomic with the message, a failure
- * logged and swallowed).
+ * the owe throws and the message rolls back: only a process that loads
+ * @synap/events may write one.
  *
  * THE ROW, governance-safe on purpose: subject = the real channel
  * (`subjectType: "channel"`); `data` carries small fact fields only (never
@@ -38,12 +36,11 @@
  * string-COINCIDE with `MESSAGE_ALIAS_PATTERNS`, which bind the PHYSICAL
  * types `external_message.received.completed` /
  * `channel_message.created.completed`, never these rows). The outbox row
- * carries no `correlationId` (the direct append's was the message id): the
+ * carries no `correlationId`: the
  * message id stays readable as `data.messageId`.
  */
 
-import { createSynapEvent, createLogger } from "@synap-core/core";
-import { eventRepository } from "../repositories/event-repository.js";
+import { createLogger } from "@synap-core/core";
 import type { db } from "../client-pg.js";
 
 const logger = createLogger({ module: "message-event" });
@@ -122,34 +119,19 @@ export interface MessageFactDoor {
 }
 
 /** What owing a message fact gave: hand it to `dispatchMessageEvent` after commit. */
-export type OwedMessageEvent =
-  | { readonly door: "outbox"; readonly owed: OwedMessageFact }
-  | { readonly door: "direct"; readonly fact: MessageFact };
+export type OwedMessageEvent = OwedMessageFact;
 
 /**
  * The id of an owed message fact (what a chain of writes made from the
- * message names: a synced mail's correspondents). `null` when none was owed,
- * or on the direct fallback, whose row gets its id only when appended.
+ * message names: a synced mail's correspondents). `null` when none was owed.
  */
 export function owedMessageFactId(
   owed: OwedMessageEvent | null | undefined
 ): string | null {
-  return owed?.door === "outbox" ? owed.owed.id : null;
+  return owed?.id ?? null;
 }
 
 let door: MessageFactDoor | null = null;
-
-/** The direct-append fallback is said once per process, never per message. */
-let warnedDirectFallback = false;
-
-function warnDirectFallbackOnce(type: MessageFactType): void {
-  if (warnedDirectFallback) return;
-  warnedDirectFallback = true;
-  logger.warn(
-    { type },
-    "no message fact door registered (@synap/events never loaded): message facts are appended after commit, not owed with their message"
-  );
-}
 
 /** Wired at module load by @synap/events (`owed-events.ts`). Last registration wins. */
 export function registerMessageFactDoor(next: MessageFactDoor | null): void {
@@ -175,63 +157,33 @@ function messageFact(args: EmitMessageEventArgs): MessageFact {
 /**
  * Owe one `message.received` / `message.sent` fact, in the message insert's
  * transaction. Call ONLY when that insert landed a NEW row. Throws when the
- * owe fails (the transaction, and the message with it, rolls back).
+ * owe fails or no door is registered (the transaction, and the message with
+ * it, rolls back).
  */
 export async function oweMessageEvent(
   tx: MessageFactTx,
   args: EmitMessageEventArgs
 ): Promise<OwedMessageEvent> {
-  const fact = messageFact(args);
   if (!door) {
-    warnDirectFallbackOnce(fact.type);
-    return { door: "direct", fact };
+    throw new Error(
+      `${args.type} cannot be recorded: no message fact door is registered. Load @synap/events in this process (it calls registerMessageFactDoor with MESSAGE_FACT_DOOR).`
+    );
   }
-  return { door: "outbox", owed: await door.owe(tx, fact) };
+  return door.owe(tx, messageFact(args));
 }
 
 /**
  * Deliver an owed message fact: call right after its transaction commits
- * (`null`: nothing was owed). Never throws: an outbox row that fails stays
- * owed for the sweeper; a direct append that fails is logged.
+ * (`null`: nothing was owed). Never throws: a row that fails stays owed for
+ * the sweeper.
  */
 export async function dispatchMessageEvent(
   owed: OwedMessageEvent | null | undefined
 ): Promise<void> {
   if (!owed) return;
   try {
-    if (owed.door === "outbox") {
-      // Only the door that owed it delivers it.
-      if (door) await door.dispatch(owed.owed);
-      return;
-    }
-    await appendMessageFact(owed.fact);
+    await door?.dispatch(owed);
   } catch (err) {
-    logger.warn(
-      {
-        err,
-        type: owed.door === "direct" ? owed.fact.type : undefined,
-      },
-      "message event delivery failed (non-fatal)"
-    );
+    logger.warn({ err }, "message event delivery failed (non-fatal)");
   }
-}
-
-/** No door registered: the direct append, after commit. */
-async function appendMessageFact(fact: MessageFact): Promise<void> {
-  const event = createSynapEvent({
-    type: fact.type,
-    userId: fact.userId,
-    subjectId: fact.channelId,
-    subjectType: "channel",
-    data: fact.data,
-    source: "api",
-    // Ties this fact to everything else tagged by the message it is about.
-    correlationId: fact.data.messageId as string,
-  });
-  await eventRepository.append({
-    ...event,
-    workspaceId: fact.workspaceId ?? undefined,
-    timestamp: fact.at ?? event.timestamp,
-    // Deliberately NOT set: isAgent, agentUserId, proposalId — see header.
-  });
 }

@@ -3,8 +3,8 @@
  * every key the cron-firing doors actually READ.
  *
  * WHY THIS EXISTS. `toBackendTrigger` wrote the compiled cron expression under
- * `triggerConfig.cron` — but `handleAutomationCronScheduler` /
- * `healUnscheduledCronAutomations` (`jobs/src/workers/automation-cron-scheduler.ts`)
+ * `triggerConfig.cron` — but the slot's firing
+ * (`jobs/src/workers/automation-schedule-waits.ts`)
  * and `insertAutomationAfterGovernance` / the `automations.activate` mutation
  * (`api/src/routers/automations.ts`, through the cron clock `nextCronRunAtFor`,
  * `shared-utils/src/cron.ts`) all read `triggerConfig.expression`. A cron
@@ -42,7 +42,7 @@ const BACKEND = resolve(HERE, "../../../.."); // …/synap-backend
 const SENTENCE_SRC_PATH = resolve(TYPES_SRC, "sentence.ts");
 const SCHEDULER_SRC_PATH = resolve(
   BACKEND,
-  "packages/jobs/src/workers/automation-cron-scheduler.ts"
+  "packages/jobs/src/workers/automation-schedule-waits.ts"
 );
 const ROUTER_SRC_PATH = resolve(
   BACKEND,
@@ -134,7 +134,7 @@ describe("TRIPWIRE: cron `triggerConfig` writer satisfies every cron-firing read
     const missing = [...SCHEDULER_READ_KEYS].filter((k) => !WRITER_KEYS.has(k));
     expect(
       missing,
-      `automation-cron-scheduler.ts reads triggerConfig.${JSON.stringify(missing)} ` +
+      `automation-schedule-waits.ts reads triggerConfig.${JSON.stringify(missing)} ` +
         `but toBackendTrigger's cron branch never writes ${JSON.stringify(missing)} — ` +
         `a cron automation compiled by the sentence grammar would get nextRunAt: ` +
         `null and never fire.`

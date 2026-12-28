@@ -93,7 +93,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 vi.mock("@synap/events", () => ({
-  emitSideEffects: async () => undefined,
   // The durable event door (plan E2): faked, the advance owes into it.
   oweEvent: async () => ({
     id: "owed-1",

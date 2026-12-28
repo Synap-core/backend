@@ -1265,17 +1265,19 @@ export function registerPackagesRoutes(app: HubHono): void {
           : {}),
       };
     }
-    auditLog({
-      subjectType: "workspace",
-      subjectId: workspaceId,
-      action: applied.compose ? "update" : "create",
-      phase: "completed",
-      userId,
-      data: {
-        templateSlug: body._meta?.slug,
-        ...(applied.compose ? { composed: true } : {}),
-      },
-    });
+    // A space built just now is announced by the apply itself, log row included.
+    if (applied.outcome !== "created")
+      auditLog({
+        subjectType: "workspace",
+        subjectId: workspaceId,
+        action: applied.compose ? "update" : "create",
+        phase: "completed",
+        userId,
+        data: {
+          templateSlug: body._meta?.slug,
+          ...(applied.compose ? { composed: true } : {}),
+        },
+      });
 
     // Layer 2, as reported by the ONE apply: a failure is recorded on the
     // space (`failed`, layer 2) and answered — never a 500 once layer 1 exists.

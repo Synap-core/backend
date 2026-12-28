@@ -27,7 +27,7 @@
  * titled as though that were the firing side entire. It was not: a rule can
  * also compile to a CRON automation (`services/rules/compile.ts` accepts
  * `triggerType: "cron"` once `triggerConfig.expression` is present), and
- * `automation-cron-scheduler.ts` fired those with no expiry check at all. The
+ * the door that fires a schedule had no expiry check at all. The
  * test stayed green the whole time — it certified the CATEGORY ("expiry is
  * enforced") while measuring one member of it, which is the same self-
  * certifying shape `backend-rules.md` calls a durable lie.
@@ -101,7 +101,7 @@ const callsExpiry = (src: string) =>
  */
 const KNOWN_NON_AUTONOMOUS: Record<string, string> = {
   "automation-executor.ts":
-    "Executes ONE automation a door already chose. Every CHOOSING door is guarded instead: the matcher and the cron scheduler here, and the manual `automations.trigger` router for the agent-initiated case (pinned by the THIRD-DOOR test below). Re-checking in the executor would double-guard those and would also veto a HUMAN's deliberate run of their own lapsed rule, which is the owner's call to make, not the executor's.",
+    "Executes ONE automation a door already chose. Every CHOOSING door is guarded instead: the matcher and a schedule's Wait here, and the manual `automations.trigger` router for the agent-initiated case (pinned by the THIRD-DOOR test below). Re-checking in the executor would double-guard those and would also veto a HUMAN's deliberate run of their own lapsed rule, which is the owner's call to make, not the executor's.",
   "automation-run-reaper.ts":
     "Reaps stale RUN rows. It never starts a run, so there is nothing for expiry to prevent.",
 };
@@ -135,7 +135,7 @@ describe("rule expiry reaches EVERY autonomous firing door", () => {
       if (!callsExpiry(src)) unguarded.push(file);
     }
 
-    // Both firing doors known today: the event matcher and the cron scheduler.
+    // Both firing doors known today: the event matcher and a schedule's Wait.
     expect(
       dispatchers,
       "The dispatcher scan found fewer doors than exist. The markers or the " +

@@ -56,7 +56,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   return {
     ...actual,
     ...stubOwedFacts(),
-    emitSideEffects: vi.fn(async () => undefined),
   };
 });
 

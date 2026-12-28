@@ -105,11 +105,15 @@ function sayings(
 /**
  * Files the ONE proposal of an unverified fact when something would have
  * acted on it; returns what the sweep would have reported (`proposed` per open
- * slot, or the outcome that needs no proposal).
+ * slot, or the outcome that needs no proposal), and the proposal when one stands
+ * (`created`: this call filed it).
  */
 export async function proposeAssertedFact(
   input: ProposeAssertedInput
-): Promise<MergeSweepOutcome[]> {
+): Promise<{
+  outcomes: MergeSweepOutcome[];
+  proposal: { id: string; created: boolean } | null;
+}> {
   const { userId, kind, event, fact } = input;
   const outcomes: MergeSweepOutcome[] = [];
   const slots: Array<Omit<MergeSweepOutcome, "result">> = [];
@@ -152,7 +156,7 @@ export async function proposeAssertedFact(
   });
   const wouldAct =
     slots.length > 0 || holdTarget !== null || automationNames.length > 0;
-  if (!wouldAct) return outcomes;
+  if (!wouldAct) return { outcomes, proposal: null };
 
   const said = sayings(kind, event, fact.data);
   const { says, quoted } = said;
@@ -161,7 +165,7 @@ export async function proposeAssertedFact(
       ? `${said.settles}, and lets ${automationNames.map((n) => `"${n}"`).join(", ")} move the records it names`
       : said.settles;
   const subjectRef = text(fact.data.subjectRef) ?? fact.eventId;
-  const { proposalId } = await proposeAcceptFact({
+  const { proposalId, created } = await proposeAcceptFact({
     userId,
     eventId: fact.eventId,
     factKey: fact.factKey,
@@ -184,5 +188,5 @@ export async function proposeAssertedFact(
   for (const base of slots) {
     outcomes.push({ ...base, result: "proposed", proposalId });
   }
-  return outcomes;
+  return { outcomes, proposal: { id: proposalId, created } };
 }

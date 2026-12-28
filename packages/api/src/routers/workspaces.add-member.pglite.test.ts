@@ -64,7 +64,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   // A door owes its fact for real (`event_outbox`); the after-commit
   // delivery is not run.
   dispatchOwed: async () => 0,
@@ -78,10 +77,6 @@ vi.mock("../utils/chat-realtime-broadcast.js", async (importOriginal) => ({
 vi.mock("../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: vi.fn(async () => null),
-}));
-vi.mock("../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async () => undefined),
 }));
 vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

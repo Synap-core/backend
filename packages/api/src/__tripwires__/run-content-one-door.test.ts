@@ -225,8 +225,9 @@ describe("every kind says what it can touch", () => {
   it("every event that can start a run, once", () => {
     const families = new Set(
       Object.values(OperationalEventTypes)
-        // Only what goes through the fan-out can start an automation.
-        .filter((e) => e.reach === "fan-out")
+        // Only what goes through the fan-out can start an automation, and not
+        // all of it (an act outside the pod: no trigger may name it).
+        .filter((e) => e.reach === "fan-out" && !e.type.startsWith("*."))
         .map((e) => e.type.split(".")[0]!)
     );
     expect(families.size).toBeGreaterThan(20);

@@ -68,7 +68,6 @@ vi.mock("../../utils/split-brain-service.js", async (orig) => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...(await import("../../__tests__/owed-facts.js")).stubOwedFacts(),
-  emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../routers/hub-protocol/rest/_shared.js", async (orig) => ({

@@ -120,7 +120,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../../utils/audit-log.js", () => ({ auditLog: async () => null }));

@@ -63,12 +63,12 @@
  */
 
 import { createLogger } from "@synap-core/core";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import {
   and,
   db,
   drizzleSql,
   eq,
-  events,
   proposals,
   ProposalStatus,
 } from "@synap/database";
@@ -84,7 +84,6 @@ import {
   type FailureHandlingWhy,
 } from "@synap-core/types/proposals/failure-handling";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
-import { randomUUID } from "node:crypto";
 import {
   wakeSessionHolder,
   type WakeSessionHolderResult,
@@ -325,44 +324,42 @@ async function handBack(
       : {}),
   });
   const stamped = drizzleSql`jsonb_set(${proposals.data}, '{failure,handling}', ${JSON.stringify(handling)}::jsonb, true)`;
-  const written = await db
-    .update(proposals)
-    .set({
-      data:
-        !kept && approval
-          ? drizzleSql`jsonb_set(${stamped}, '{autoApply}', ${JSON.stringify(approval)}::jsonb, true)`
-          : stamped,
-    })
-    .where(
-      and(
-        eq(proposals.id, row.id),
-        eq(proposals.status, ProposalStatus.APPROVAL_FAILED),
-        drizzleSql`(${proposals.data} -> 'failure' ->> 'errorId') IS NOT DISTINCT FROM ${errorId}`
-      )
-    )
-    .returning({ id: proposals.id });
-  if (written.length === 0) return { status: "superseded" };
-
-  // The trail: what the pod did, on the spine and the session's timeline.
+  // The trail: what the pod did, on the spine and the session's timeline. It
+  // is owed with the stamp: the two commit together. Nobody it is about (no
+  // owner, no reviewer): the stamp alone.
   const owner =
     (await resolveProposalHumanOwner(row).catch(() => null)) ??
     row.reviewedBy ??
     null;
-  if (owner) {
-    // Best-effort, like every audit append: a lost trail never undoes the
-    // hand-back the stamp already records.
-    await db
-      .insert(events)
-      .values({
-        id: randomUUID(),
-        timestamp: now,
+  const { written, owed } = await db.transaction(async (tx) => {
+    const rows = await tx
+      .update(proposals)
+      .set({
+        data:
+          !kept && approval
+            ? drizzleSql`jsonb_set(${stamped}, '{autoApply}', ${JSON.stringify(approval)}::jsonb, true)`
+            : stamped,
+      })
+      .where(
+        and(
+          eq(proposals.id, row.id),
+          eq(proposals.status, ProposalStatus.APPROVAL_FAILED),
+          drizzleSql`(${proposals.data} -> 'failure' ->> 'errorId') IS NOT DISTINCT FROM ${errorId}`
+        )
+      )
+      .returning({ id: proposals.id });
+    let fact: OwedEvent | null = null;
+    if (rows.length > 0 && owner) {
+      fact = await oweEvent(tx, {
         type: FAILURE_HANDLED_EVENT_TYPE,
-        subjectId: row.id,
         subjectType: "proposal",
+        action: "failure_handled",
+        subjectId: row.id,
         userId: owner,
         source: "system",
         workspaceId: row.workspaceId ?? null,
         sessionId: row.sessionId ?? null,
+        at: now,
         data: {
           owner: handling.owner,
           why: handling.why,
@@ -374,15 +371,13 @@ async function handBack(
             : {}),
           ...(wake ? { wake: wake.status } : {}),
         },
-        metadata: {},
-      })
-      .catch((err: unknown) =>
-        logger.warn(
-          { err, proposalId: row.id },
-          "failure handling: event not recorded"
-        )
-      );
-  }
+        delivery: "log",
+      });
+    }
+    return { written: rows, owed: fact };
+  });
+  if (written.length === 0) return { status: "superseded" };
+  if (owed) await dispatchOwed(owed);
   return {
     status: "stamped",
     handling,

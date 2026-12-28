@@ -46,12 +46,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   const pg = await h.init();
   return { ...actual, db: pg, getDb: async () => pg };
 });
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
-});
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
+  logRequested: async () => "evt",
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";

@@ -212,11 +212,19 @@ import { writeRelationAsDependency } from "../services/links/dependency-links.js
 import { nameCapturedSubject } from "../services/captures/captured-subject.js";
 import { computeCaptureGraphIdempotencyKey } from "../utils/pending-capture-dedup.js";
 import { markServiceCredentialError } from "../utils/credential-auto-repair.js";
-import { emitSideEffects } from "@synap/events";
+import {
+  dispatchOwed,
+  oweEvent,
+  oweEvents,
+  type OwedEvent,
+  type OwedFact,
+} from "@synap/events";
+import { oweWithNoWrite } from "../utils/nudge-fact.js";
+import { commitEntityWrite, echoAs } from "../services/entities/entity-fact.js";
+import { setBodyOwingFact } from "../services/entity-body/create-document-fact.js";
 import {
   eventRepository,
   linkEntityToProject,
-  EntityBodyService,
   getRequestGrant,
   assertNoUnfiledAskDefinition,
 } from "@synap/database";
@@ -294,9 +302,9 @@ function readCapturedLink(
  *     the returned `documentId`;
  *   - short content → returned as `inlineContent` for the caller to place into
  *     `properties.content`.
- * The service owns the Document + Storage half only; the Typesense side-effect
- * (which `materializeContentDocument` used to fire internally) stays a caller
- * concern and is fired here. A materialization failure folds back to inline
+ * The document's `document.create` fact (search indexing, webhooks) is owed in
+ * its own transaction (`setBodyOwingFact`). A materialization failure folds
+ * back to inline
  * inside the service, so capture is never blocked. The prior path stamped the
  * document with default `human` provenance — preserved here.
  */
@@ -305,8 +313,7 @@ export async function resolveCapturedBody(params: {
   title?: string;
   userId: string;
   workspaceId?: string | null;
-  db: unknown;
-  eventRepo: typeof eventRepository;
+  db: Pick<typeof db, "transaction">;
   /**
    * The agent whose capture this is (`ctx.agentUserId`). The body keeps its
    * `human` stamp (above), so the body door cannot see the agent: its words
@@ -314,10 +321,10 @@ export async function resolveCapturedBody(params: {
    */
   agentUserId: string | null | undefined;
 }): Promise<{ documentId?: string; inlineContent?: string }> {
-  const { content, title, userId, workspaceId, db, eventRepo } = params;
+  const { content, title, userId, workspaceId } = params;
   if (!content) return {};
   assertNoUnfiledAskDefinition([content], params.agentUserId, "write", "body");
-  const body = await new EntityBodyService(db, eventRepo).setBody({
+  const body = await setBodyOwingFact(params.db, {
     // Storage-path key only (mirrors the old random-uuid path — the entity does
     // not exist yet at this pre-create point).
     entityId: randomUUID(),
@@ -327,21 +334,6 @@ export async function resolveCapturedBody(params: {
     provenance: { createdByKind: "human", createdByUserId: userId },
     text: content,
   });
-  if (body.documentId) {
-    const documentId = body.documentId;
-    emitSideEffects({
-      subjectType: "document",
-      action: "create",
-      subjectId: documentId,
-      userId,
-      workspaceId: workspaceId ?? undefined,
-    }).catch((err) =>
-      logger.warn(
-        { err, documentId },
-        "Document Typesense indexing failed (document still persisted)"
-      )
-    );
-  }
   return { documentId: body.documentId, inlineContent: body.inlineContent };
 }
 
@@ -1072,10 +1064,6 @@ const captureBaseRouter = router({
       // project-linking, session `produced` links, property→relation sync,
       // identity-signal registration, and emit chain every other creator gets.
       const database = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
 
       // Long-form thought body → real versioned document (storage + v1 +
       // Typesense), linked via documentId. Short content is kept inline as
@@ -1087,7 +1075,6 @@ const captureBaseRouter = router({
         userId,
         workspaceId,
         db: database,
-        eventRepo,
         agentUserId: ctx.agentUserId,
       });
       if (inlineContent !== undefined) {
@@ -3578,9 +3565,10 @@ const captureBaseRouter = router({
       // realtime/materialization/sync hooks.
       const eventRepo = eventRepository;
       const relationRepo = new RelationRepository(database, eventRepo);
-      const entitiesCaller = entitiesRouter.createCaller(
-        ctx as unknown as Context
-      );
+      const entitiesCaller = entitiesRouter.createCaller({
+        ...ctx,
+        factSource: "capture",
+      } as unknown as Context);
 
       // Capture is the post-approval DIRECT write (the user already reviewed the
       // AI's structure output), so it materializes through the SHARED composite
@@ -4381,6 +4369,7 @@ const captureBaseRouter = router({
         ? entitiesRouter.createCaller({
             ...ctx,
             governanceProposalId: captureReceiptId,
+            factSource: "capture",
           } as unknown as Context)
         : entitiesCaller;
 
@@ -4399,7 +4388,6 @@ const captureBaseRouter = router({
             userId,
             workspaceId,
             db: database,
-            eventRepo,
             agentUserId: ctx.agentUserId,
           });
           const properties: Record<string, unknown> = {
@@ -5204,6 +5192,30 @@ const captureBaseRouter = router({
         }
       }
 
+      // `capture.complete`: what this capture landed, one fact. It commits with
+      // the receipt's record of it (below); its log row and the capture share an id.
+      const captureEventId = randomUUID();
+      const completeFact: Omit<
+        OwedFact,
+        "subjectType" | "action" | "delivery"
+      > | null =
+        created.length > 0
+          ? {
+              id: captureEventId,
+              subjectId: captureEventId,
+              userId,
+              workspaceId: workspaceId ?? null,
+              data: {
+                workspaceId: workspaceId ?? undefined,
+                entityIds: created.map((c) => c.entityId),
+                profileSlugs: [...new Set(created.map((c) => c.profileSlug))],
+                entityCount: created.filter((c) => !c.linked).length,
+                linkedCount: created.filter((c) => c.linked).length,
+              },
+            }
+          : null;
+      const complete: { owed: OwedEvent | null } = { owed: null };
+
       // Record the COMPLETE set of what this capture wrote on its receipt —
       // entities, relations, facets, merge overwrites. Stamped here, after the
       // capture's last write (the kept raw file above): stamping earlier would
@@ -5217,6 +5229,16 @@ const captureBaseRouter = router({
               propertyDiffs: identityMergeDiffs,
             }),
             baseData: captureReceipt.data,
+            alsoInTransaction: completeFact
+              ? async (tx) => {
+                  complete.owed = await oweEvent(tx, {
+                    ...completeFact,
+                    subjectType: "capture",
+                    action: "complete",
+                    delivery: "full",
+                  });
+                }
+              : undefined,
             // The kept raw FILE is a source too — it can be one the plan-key
             // match did not name (linked by hash). UNION: `dataPatch` replaces.
             ...(sourceFile &&
@@ -5233,6 +5255,7 @@ const captureBaseRouter = router({
               : {}),
           });
         } catch (err) {
+          complete.owed = null;
           logger.warn(
             { err, userId, proposalId: captureReceipt.id },
             "capture.execute: receipt materialized record not stamped — this capture cannot be fully undone (capture preserved)"
@@ -5271,57 +5294,26 @@ const captureBaseRouter = router({
         }
       }
 
-      // Emit capture.complete event — enables automation triggers + event log audit trail
-      if (created.length > 0) {
-        const captureEventId = randomUUID();
-        const entityIds = created.map((c) => c.entityId);
-        const profileSlugs = [...new Set(created.map((c) => c.profileSlug))];
-        const eventData = {
-          workspaceId: workspaceId ?? undefined,
-          entityIds,
-          profileSlugs,
-          entityCount: created.filter((c) => !c.linked).length,
-          linkedCount: created.filter((c) => c.linked).length,
-        };
-
-        // Per-entity side-effects: search indexing, embeddings, webhooks.
-        // source='capture' in data so event consumers can distinguish provenance.
-        for (const c of created) {
-          if (!c.linked) {
-            emitSideEffects({
-              subjectType: "entity",
-              action: "create",
-              subjectId: c.entityId,
-              userId,
-              workspaceId: workspaceId ?? undefined,
-              data: { source: "capture", profileSlug: c.profileSlug },
-            }).catch(() => {});
-          }
+      if (complete.owed) {
+        await dispatchOwed(complete.owed);
+      } else if (completeFact) {
+        // No receipt to commit it with (its insert or its stamp failed, logged
+        // above): the capture landed all the same, and its rules must hear it.
+        try {
+          await oweWithNoWrite((tx) =>
+            oweEvent(tx, {
+              ...completeFact,
+              subjectType: "capture",
+              action: "complete",
+              delivery: "full",
+            })
+          );
+        } catch (err) {
+          logger.error(
+            { err, userId },
+            "capture.complete could not be owed: rules on this capture did not hear it"
+          );
         }
-
-        // pg-boss side-effects → automation-trigger-matcher receives capture.complete.completed
-        emitSideEffects({
-          subjectType: "capture",
-          action: "complete",
-          subjectId: captureEventId,
-          userId,
-          workspaceId: workspaceId ?? undefined,
-          data: eventData,
-        }).catch(() => {}); // fire-and-forget
-
-        // Event log → audit trail + sync replication
-        eventRepository
-          .append({
-            id: captureEventId,
-            version: "v1",
-            type: "capture.complete.completed",
-            subjectType: "capture",
-            data: eventData,
-            userId,
-            source: "api",
-            timestamp: new Date(),
-          })
-          .catch(() => {}); // non-blocking
       }
 
       await recordFiledReceipt(
@@ -5491,7 +5483,6 @@ const captureBaseRouter = router({
       const eventRepo = eventRepository;
       const profileService = new ProfileResolutionService(database);
       const propDefRepo = new PropertyDefRepository(database);
-      const upsertService = new EntityUpsertService(database, eventRepo);
       const relationRepo = new RelationRepository(database, eventRepo);
       // ONE batch: every role this apply attaches announces it, so a
       // propose-mode activator ("Qualify a lead") files ONE proposal for the
@@ -5621,19 +5612,50 @@ const captureBaseRouter = router({
         try {
           // workspaceId may be null — pod-wide profiles resolve entityScope
           // inside EntityRepository and may still persist with workspace_id=null.
-          const result = await upsertService.upsert({
-            profileSlug: entity.profileSlug,
-            title: entity.title,
-            properties,
-            source,
-            externalId,
-            signals,
-            workspaceId,
-            userId,
-            provenance,
-            projectId: ctx.projectId,
-            batchId,
-          });
+          // A created record and its fact commit together; the upsert's own
+          // echo is the fact's one `events` row (`echoAs`).
+          const fact = { id: randomUUID(), at: new Date() };
+          const landed = await commitEntityWrite(
+            database,
+            async (tx, events) => {
+              const upserted = await new EntityUpsertService(
+                tx as unknown as typeof database,
+                echoAs(events, "entity.create.completed", fact)
+              ).upsert({
+                profileSlug: entity.profileSlug,
+                title: entity.title,
+                properties,
+                source,
+                externalId,
+                signals,
+                workspaceId,
+                userId,
+                provenance,
+                projectId: ctx.projectId,
+                batchId,
+              });
+              const owed =
+                upserted.action === "created"
+                  ? await oweEvent(tx, {
+                      ...fact,
+                      subjectType: "entity",
+                      action: "create",
+                      subjectId: upserted.entity.id,
+                      userId,
+                      workspaceId: workspaceId ?? null,
+                      data: {
+                        source: "import",
+                        profileSlug: entity.profileSlug,
+                      },
+                      delivery: "full",
+                    })
+                  : null;
+              return { upserted, owed };
+            }
+          );
+          await landed.afterCommit();
+          if (landed.result.owed) await dispatchOwed(landed.result.owed);
+          const result = landed.result.upserted;
           tempToReal[entity.tempId] = result.entity.id;
           created.push({
             tempId: entity.tempId,
@@ -5725,63 +5747,10 @@ const captureBaseRouter = router({
         "Capture executeWithSchema completed"
       );
 
-      // Emit capture.complete event (same contract as capture.execute)
       if (created.length > 0) {
-        const captureEventId = randomUUID();
-        const entityIds = created.map((c) => c.entityId);
-        const profileSlugs = [...new Set(created.map((c) => c.profileSlug))];
-        const eventData = {
-          workspaceId: workspaceId ?? undefined,
-          entityIds,
-          profileSlugs,
-          entityCount: created.filter((c) => c.action !== "linked").length,
-          linkedCount: created.filter((c) => c.action === "linked").length,
-        };
-
-        // Per-entity side-effects: search indexing, embeddings, webhooks.
-        for (const c of created) {
-          if (c.action === "created") {
-            emitSideEffects({
-              subjectType: "entity",
-              action: "create",
-              subjectId: c.entityId,
-              userId,
-              workspaceId: workspaceId ?? undefined,
-              data: { source: "import", profileSlug: c.profileSlug },
-            }).catch(() => {});
-          }
-        }
-
-        emitSideEffects({
-          subjectType: "capture",
-          action: "complete",
-          subjectId: captureEventId,
-          userId,
-          workspaceId: workspaceId ?? undefined,
-          data: eventData,
-        }).catch(() => {}); // fire-and-forget
-
-        eventRepository
-          .append({
-            id: captureEventId,
-            version: "v1",
-            type: "capture.complete.completed",
-            subjectType: "capture",
-            data: eventData,
-            userId,
-            source: "api",
-            timestamp: new Date(),
-          })
-          .catch(() => {}); // non-blocking
-
-        // Hydration welcome — Gap 3 of onboarding: Orchestrator posts a short
-        // proactive summary in the user's personal channel after they finish
-        // the import review. Handled async by the hydration-summary-post worker
-        // (delayed ~6s so /home renders first). Fire-and-forget.
-        //
-        // Aggregate per-profile + per-source counts and new-property counts
-        // from the input + created arrays so the worker can render a
-        // specific, human-tuned message without hitting the DB.
+        // The counts the import's summary is written from: `hydration.imported`
+        // (owed below) carries them, and the built-in rule that hears it posts
+        // the summary in the person's chat (`welcome-import-effect.ts`).
         const entitiesByProfile: Record<string, number> = {};
         for (const c of created) {
           entitiesByProfile[c.profileSlug] =
@@ -5794,22 +5763,57 @@ const captureBaseRouter = router({
           sourcesSummary[src] = (sourcesSummary[src] ?? 0) + 1;
         }
 
-        emitSideEffects({
-          subjectType: "hydration",
-          action: "imported",
-          subjectId: randomUUID(),
-          userId,
-          workspaceId: workspaceId ?? undefined,
-          data: {
-            entitiesByProfile,
-            sourcesSummary,
-            propertiesCreated,
-            totalCreated: created.filter((c) => c.action === "created").length,
-            totalMatched: created.filter(
-              (c) => c.action === "matched" || c.action === "linked"
-            ).length,
-          },
-        }).catch(() => {}); // fire-and-forget
+        // The end of the run, in two facts: the capture's (the same contract as
+        // `capture.execute`), then the import's. Each record committed with its
+        // own fact above, so these share no write.
+        const captureEventId = randomUUID();
+        try {
+          await oweWithNoWrite((tx) =>
+            oweEvents(tx, [
+              {
+                id: captureEventId,
+                subjectType: "capture",
+                action: "complete",
+                subjectId: captureEventId,
+                userId,
+                workspaceId: workspaceId ?? null,
+                data: {
+                  workspaceId: workspaceId ?? undefined,
+                  entityIds: created.map((c) => c.entityId),
+                  profileSlugs: [...new Set(created.map((c) => c.profileSlug))],
+                  entityCount: created.filter((c) => c.action !== "linked")
+                    .length,
+                  linkedCount: created.filter((c) => c.action === "linked")
+                    .length,
+                },
+                delivery: "full",
+              },
+              {
+                subjectType: "hydration",
+                action: "imported",
+                subjectId: randomUUID(),
+                userId,
+                workspaceId: workspaceId ?? null,
+                data: {
+                  entitiesByProfile,
+                  sourcesSummary,
+                  propertiesCreated,
+                  totalCreated: created.filter((c) => c.action === "created")
+                    .length,
+                  totalMatched: created.filter(
+                    (c) => c.action === "matched" || c.action === "linked"
+                  ).length,
+                },
+                delivery: "full",
+              },
+            ])
+          );
+        } catch (err) {
+          logger.error(
+            { err, userId },
+            "capture.complete and hydration.imported could not be owed: rules and the welcome message did not hear this import"
+          );
+        }
       }
 
       return {

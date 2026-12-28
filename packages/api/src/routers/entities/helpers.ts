@@ -2,7 +2,7 @@
  * Entities Router — shared helpers (Wave 3 router-decomposition).
  *
  * LEAF module: visibility predicates, the entity/facet response codecs, the
- * facet side-effect emitter, and the profile-count aggregator shared by
+ * facts of a role change, and the profile-count aggregator shared by
  * `entities/read.ts`, `entities/create.ts`, `entities/facets.ts`,
  * `entities/mutate.ts`, and the `entities.ts` barrel (for `get`). Never
  * imports the router itself.
@@ -26,7 +26,7 @@ import {
   type FacetVisibilityScope,
   facetVisibilityConditions,
   drizzleSql,
-  registerFacetAttachedEmitter,
+  registerFacetFactDoor,
   inArray,
   not,
   listableEntityWhere,
@@ -35,8 +35,13 @@ import {
 import { entities, profiles, entityFacets } from "@synap/database/schema";
 import { type Entity } from "@synap-core/types";
 import { entityToWire } from "../hub-protocol/rest/_codecs/entity.js";
-import { emitSideEffects, type SideEffectPayload } from "@synap/events";
-import { resolveFanOutOrigin } from "../../utils/domain-mutation.js";
+import {
+  dispatchOwed,
+  oweEvent,
+  type OwedEvent,
+  type OweExecutor,
+  type SideEffectPayload,
+} from "@synap/events";
 import {
   accessScopeWhere,
   BELONGS_TO_PROJECT,
@@ -425,24 +430,8 @@ export async function resolveFacetProfileSlug(
   return row?.slug ?? undefined;
 }
 
-/**
- * Emit the side-effect chain for a facet write. Facet writes fire NOTHING by
- * default — the search-index/embedding reactors key on `subjectType === "entity"`
- * and the automation matcher requires a truthy workspaceId — so a bare facet
- * INSERT leaves Typesense, vectors, and automations stale. Two emits close that:
- *
- *   1. The facet event itself (`subjectType: "entity_facet"`) — drives webhook
- *      delivery and the automation-trigger matcher (when a workspace lens exists),
- *      so automations can trigger on facet attach/update/detach.
- *   2. A parent-entity `update` refresh (`subjectType: "entity"`, subjectId =
- *      parent entityId) — REUSES the existing entity reactors (search-index +
- *      entity-embedding + cross-thread-notify + automation-trigger-match) so the
- *      parent's Typesense doc + vector + entity-scoped automations reflect the
- *      facet. This is the smaller, clearer change than teaching the shared
- *      search/embedding reactors about a new 'entity_facet' subject type — it
- *      produces the SAME jobs an `entities.update` would (reactors #1 and #2).
- */
-export function emitFacetSideEffects(opts: {
+/** What a role change says, beside the rows it wrote. */
+export interface FacetChange {
   action: "attach" | "update" | "detach";
   entityId: string;
   facetId: string;
@@ -450,6 +439,7 @@ export function emitFacetSideEffects(opts: {
   status?: string | null;
   changedKeys?: string[];
   userId: string;
+  agentUserId?: string | null;
   workspaceId: string | null;
   sessionId?: string | null;
   /** Parent entity title — threaded through so proposal/notification cards read human-friendly text. */
@@ -457,118 +447,137 @@ export function emitFacetSideEffects(opts: {
   contextEntityTitle?: string | null;
   /** Automation chain tracking — mirrors entity mutations so the cycle guard sees the true chainDepth. */
   automationContext?: SideEffectPayload["automationContext"];
-  /** Explicit sync origin (see `SideEffectPayload.origin`). */
+  /** Resolved by the caller (`resolveFanOutOrigin`), before its transaction. */
   origin?: SideEffectPayload["origin"];
-  /** The proposal that authorized this facet write — origin is derived from it the same way `recordDomainMutation` does. */
-  proposalId?: string | null;
   /** The bulk run (import / capture apply) this attach belongs to — `data.batchId`. */
   batchId?: string | null;
   /**
    * The facet itself is pod-wide (a shared role, no workspace) and
-   * `workspaceId` is only the lens it was written from. Rides the facet event
+   * `workspaceId` is only the lens it was written from. Rides the facet fact
    * only (`SideEffectPayload.podWideSubject`): the matcher then also matches
    * it in every space the actor can reach, not only that lens.
    */
   podWideSubject?: boolean;
-}): void {
-  const commonWs = opts.workspaceId;
-  // Origin is resolved INSIDE the fire-and-forget chain, like recordDomainMutation.
-  void resolveFanOutOrigin({
-    subjectType: "entity_facet",
-    origin: opts.origin,
-    proposalId: opts.proposalId,
-  }).then((origin) => {
-    // The chain leaves this door as THE cause record (reactions plan R2); the
-    // input keeps its older names.
-    const cause = chainCauseOf({ automationContext: opts.automationContext });
-    const chain = cause ? { cause } : {};
-    emitSideEffects({
-      subjectType: "entity_facet",
-      action: opts.action,
-      subjectId: opts.facetId,
-      userId: opts.userId,
-      workspaceId: commonWs,
-      sessionId: opts.sessionId ?? null,
-      ...chain,
-      data: {
-        entityId: opts.entityId,
-        facetId: opts.facetId,
-        ...(opts.profileSlug ? { profileSlug: opts.profileSlug } : {}),
-        ...(opts.status !== undefined && opts.status !== null
-          ? { status: opts.status }
-          : {}),
-        ...(opts.changedKeys && opts.changedKeys.length > 0
-          ? { changedKeys: opts.changedKeys }
-          : {}),
-        ...(opts.batchId ? { batchId: opts.batchId } : {}),
-        ...(opts.entityTitle ? { entityTitle: opts.entityTitle } : {}),
-        ...(opts.contextEntityTitle
-          ? { contextEntityTitle: opts.contextEntityTitle }
-          : {}),
-      },
-      ...(origin ? { origin } : {}),
-      ...(opts.podWideSubject ? { podWideSubject: true } : {}),
-    });
-    // Parent-entity refresh — reuse the entity reactors (search + vector +
-    // automations) so the parent reflects the facet change.
-    emitSideEffects({
-      subjectType: "entity",
-      action: "update",
-      subjectId: opts.entityId,
-      userId: opts.userId,
-      workspaceId: commonWs,
-      sessionId: opts.sessionId ?? null,
-      ...chain,
-      data: {
-        facetChange: true,
-        facetAction: opts.action,
-        facetId: opts.facetId,
-        ...(opts.profileSlug ? { profileSlug: opts.profileSlug } : {}),
-        ...(opts.entityTitle ? { entityTitle: opts.entityTitle } : {}),
-      },
-      ...(origin ? { origin } : {}),
-    });
-  });
+  /** The id and time to owe the facet's fact under; default fresh ones. */
+  fact?: { id: string; at: Date };
+}
+
+function facetFactData(c: FacetChange): Record<string, unknown> {
+  return {
+    entityId: c.entityId,
+    facetId: c.facetId,
+    ...(c.profileSlug ? { profileSlug: c.profileSlug } : {}),
+    ...(c.status !== undefined && c.status !== null
+      ? { status: c.status }
+      : {}),
+    ...(c.changedKeys && c.changedKeys.length > 0
+      ? { changedKeys: c.changedKeys }
+      : {}),
+    ...(c.batchId ? { batchId: c.batchId } : {}),
+    ...(c.entityTitle ? { entityTitle: c.entityTitle } : {}),
+    ...(c.contextEntityTitle
+      ? { contextEntityTitle: c.contextEntityTitle }
+      : {}),
+  };
+}
+
+function parentRefreshData(c: FacetChange): Record<string, unknown> {
+  return {
+    facetChange: true,
+    facetAction: c.action,
+    facetId: c.facetId,
+    ...(c.entityTitle ? { entityTitle: c.entityTitle } : {}),
+  };
 }
 
 /**
- * THE attach announcement, wired into the facet door at boot
- * (`registerFacetAttachedEmitter`, @synap/database): every NEW facet row —
- * whichever path attached it (this router, capture/sync upsert, the role
- * adapter of a create, merge, the team bridge, the materializer) — fans out
- * as `entity_facet.attach` + the parent refresh, exactly once. A role's
+ * Owe what a role change says, in the transaction that made it:
+ *
+ *   1. the facet's own fact (`entity_facet.<action>`): webhooks, and the rules
+ *      on a role;
+ *   2. a REFRESH of its entity (`entity.update`, no log row): the reactors are
+ *      the ones an `entities.update` reaches, so the entity's search document
+ *      and vector, and the rules on that entity, reflect the role.
+ *
+ * Returns both, the facet's first; deliver them after the commit.
+ */
+export async function oweFacetFacts(
+  tx: OweExecutor,
+  c: FacetChange
+): Promise<[facet: OwedEvent, refresh: OwedEvent]> {
+  // The chain leaves this door as THE cause record (reactions plan R2); the
+  // input keeps its older names.
+  const cause = chainCauseOf({ automationContext: c.automationContext });
+  const base = {
+    userId: c.userId,
+    agentUserId: c.agentUserId ?? null,
+    sessionId: c.sessionId ?? null,
+    ...(cause ? { cause } : {}),
+    ...(c.origin ? { origin: c.origin } : {}),
+  };
+  const facet = await oweEvent(tx, {
+    ...base,
+    ...c.fact,
+    subjectType: "entity_facet",
+    action:
+      c.action === "attach"
+        ? "attach"
+        : c.action === "update"
+          ? "update"
+          : "detach",
+    subjectId: c.facetId,
+    workspaceId: c.workspaceId,
+    data: facetFactData(c),
+    podWideSubject: c.podWideSubject,
+    delivery: "full",
+  });
+  const refresh = await oweEvent(tx, {
+    ...base,
+    subjectType: "entity",
+    action: "update",
+    subjectId: c.entityId,
+    workspaceId: c.workspaceId,
+    data: { ...parentRefreshData(c), profileSlug: c.profileSlug },
+    refresh: true,
+    delivery: "full",
+  });
+  return [facet, refresh];
+}
+
+/**
+ * The role fact door (`registerFacetFactDoor`, @synap/database), wired at boot:
+ * every NEW facet row, whichever path attached it, owes its `entity_facet.attach`
+ * and the refresh of its entity in its insert's transaction, once. A role's
  * `created` activator fires on it (R1).
  */
-export function registerFacetAttachEmitter(): void {
-  // Synchronous on purpose: the door can announce from INSIDE its caller's
-  // transaction (the team-person bridge at boot), and an awaited read of the
-  // global `db` there runs on another pool connection — which a single-session
-  // database (PGlite / pglite-socket, the desktop pod) never serves while the
-  // transaction is open, so boot wedged forever. The slug rides the event.
-  registerFacetAttachedEmitter(({ facet, profileSlug, userId, context }) => {
-    emitFacetSideEffects({
-      action: "attach",
-      entityId: facet.entityId,
-      facetId: facet.id,
-      profileSlug,
-      status: facet.status,
-      userId,
-      workspaceId: facet.workspaceId ?? context?.fallbackWorkspaceId ?? null,
-      // A pod-wide role (`client`, `lead` with no workspace) attached from a
-      // space: the fallback above is only the lens it came from. Flagged, the
-      // matcher also fires the rules of every other space the actor reaches —
-      // an Operations « Onboard a client » activator on a client attached from
-      // the CRM. A space-bound facet keeps its own space only.
-      podWideSubject: facet.workspaceId == null,
-      sessionId: context?.sessionId ?? null,
-      entityTitle: context?.entityTitle ?? null,
-      contextEntityTitle: context?.contextEntityTitle ?? null,
-      automationContext:
-        context?.automationContext as SideEffectPayload["automationContext"],
-      origin: context?.origin,
-      proposalId: context?.proposalId ?? null,
-      batchId: context?.batchId ?? null,
-    });
+export function registerRoleAttachFacts(): void {
+  registerFacetFactDoor({
+    owe: (tx, { facet, profileSlug, userId, context }) =>
+      oweFacetFacts(tx, {
+        action: "attach",
+        entityId: facet.entityId,
+        facetId: facet.id,
+        profileSlug,
+        status: facet.status,
+        userId: context?.by?.userId ?? userId,
+        agentUserId: context?.by ? context.by.agentUserId : facet.agentUserId,
+        workspaceId: facet.workspaceId ?? context?.fallbackWorkspaceId ?? null,
+        // A pod-wide role (`client`, `lead` with no workspace) attached from a
+        // space: the fallback above is only the lens it came from. Flagged, the
+        // matcher also fires the rules of every other space the actor reaches:
+        // an Operations « Onboard a client » activator on a client attached from
+        // the CRM. A space-bound facet keeps its own space only.
+        podWideSubject: facet.workspaceId == null,
+        sessionId: context?.sessionId ?? null,
+        entityTitle: context?.entityTitle ?? null,
+        contextEntityTitle: context?.contextEntityTitle ?? null,
+        automationContext:
+          context?.automationContext as SideEffectPayload["automationContext"],
+        origin: context?.origin,
+        batchId: context?.batchId ?? null,
+        fact: context?.fact,
+      }),
+    dispatch: (owed) => dispatchOwed(owed as OwedEvent[]),
   });
 }
 

@@ -319,6 +319,13 @@ export const EVENT_TOUCHES: Readonly<
 export const UNDECLARED_EVENTS: ReadonlySet<string> = new Set([
   "access_request",
   "apiKey",
+  "automation",
+  "playbook",
+  // The pod's own setup: a kind, a relation type, a cell, who is in a project.
+  "profile",
+  "relation_def",
+  "cell",
+  "projectMember",
   // Facts a development or CI tool reports: a subject the pod does not hold.
   "ci",
   "dev",

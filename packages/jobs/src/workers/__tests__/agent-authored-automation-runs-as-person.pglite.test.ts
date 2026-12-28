@@ -72,10 +72,6 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
       : { decision: "not-agent" };
   },
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: () => undefined,
-}));
 vi.mock("../../utils/realtime-broadcast.js", () => ({
   broadcastNotification: async () => undefined,
 }));

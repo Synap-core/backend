@@ -52,10 +52,18 @@
  * carried: a stored body document (its bytes live in object storage; the
  * inline `content` property is carried), comments, files, roles, history.
  *
+ * THE NEXT ITEM'S FACT (`entity.create`) is owed in the transaction that
+ * inserts it, whoever calls: the item and its event commit together or not at
+ * all, and a call that makes nothing owes nothing. The owe is INJECTED, as the
+ * proposal and Wait facts' are (`registerNextItemFactDoor`): this package
+ * cannot import @synap/events. The caller delivers it (`factId`); if it does
+ * not, the outbox does.
+ *
  * Framework-free (@synap/database only) so the jobs worker calls it directly.
  * Dependencies are injected so a test can run the door on PGlite.
  */
 
+import { randomUUID } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import {
@@ -73,6 +81,9 @@ import {
 import { isPastDueIn } from "@synap-core/types/time";
 import { entities } from "../../schema/entities.js";
 import { isUniqueViolation } from "../../utils/pg-errors.js";
+import { holdNoticesUntilCommit } from "../../utils/request-write-context.js";
+import type { EchoReceipt } from "../../repositories/base-repository.js";
+import type { MessageFactTx } from "../../utils/emit-message-event.js";
 
 const logger = createLogger({ module: "create-next-occurrence" });
 
@@ -101,6 +112,30 @@ export interface RepeatCreateInput {
   projectIds: string[];
 }
 
+/** The fact of a next item just inserted. */
+export interface NextItemFact {
+  /** The id and time its log row is appended under. */
+  echo: EchoReceipt;
+  entityId: string;
+  userId: string;
+  workspaceId: string | null;
+  profileSlug: string;
+  propertyKeys: string[];
+}
+
+/** The outbox door, injected by @synap/events (`NEXT_ITEM_FACT_DOOR`). */
+export interface NextItemFactDoor {
+  /** Owe the fact in `tx`. Throws on failure: the next item rolls back with it. */
+  owe(tx: MessageFactTx, fact: NextItemFact): Promise<unknown>;
+}
+
+let factDoor: NextItemFactDoor | null = null;
+
+/** Wired at module load by @synap/events (`owed-events.ts`). Last one wins. */
+export function registerNextItemFactDoor(next: NextItemFactDoor | null): void {
+  factDoor = next;
+}
+
 export interface RepeatNextDeps {
   db: AnyDb;
   /** The kind's dated fields and lifecycle property. */
@@ -112,9 +147,15 @@ export interface RepeatNextDeps {
   timeZoneOf(userId: string): Promise<string>;
   /** The projects the item is filed into (carried to the next item). */
   projectsOf(entityId: string): Promise<string[]>;
-  /** Create the row (`materializeEntity` + project links in production). */
-  /** With `tx`: write inside that transaction (the past-due series lock). */
-  create(input: RepeatCreateInput, tx?: AnyDb): Promise<{ id: string }>;
+  /**
+   * Create the row (`materializeEntity` + project links in production), inside
+   * `tx`, its log row appended under `echo`.
+   */
+  create(
+    input: RepeatCreateInput,
+    tx: AnyDb,
+    echo: EchoReceipt
+  ): Promise<{ id: string }>;
 }
 
 export interface CreateNextOccurrenceInput {
@@ -133,13 +174,8 @@ export type CreateNextOccurrenceResult =
       status: "created";
       nextId: string;
       due: string;
-      /** For the caller's side-effect emit (the database cannot reach it). */
-      created: {
-        userId: string;
-        workspaceId: string | null;
-        profileSlug: string;
-        propertyKeys: string[];
-      };
+      /** The fact owed with it: the caller delivers it (`dispatchOwed`). */
+      factId: string;
     }
   | { status: "exists"; nextId: string | null }
   | {
@@ -328,17 +364,47 @@ export async function createNextOccurrence(
       userId: item.userId,
       projectIds,
     };
-    // A close needs no lock (it cannot grow the open count); a past-due next
-    // item is counted and inserted under the series lock, in one transaction.
-    const outcome =
-      input.reason === "past_due"
-        ? await db.transaction(async (tx: AnyDb) => {
-            await lockSeries(tx, nextStamp.seriesId);
-            const open = await countOpenInSeries(tx, nextStamp.seriesId);
-            if (open >= REPEAT_MAX_OPEN_PER_SERIES) return { full: open };
-            return { created: await deps.create(createInput, tx) };
-          })
-        : { created: await deps.create(createInput) };
+    const echo = {
+      id: randomUUID(),
+      at: new Date(),
+      workspaceId: item.workspaceId,
+    };
+    const write = async (
+      tx: AnyDb
+    ): Promise<{ full: number } | { created: { id: string } }> => {
+      // A close needs no lock (it cannot grow the open count); a past-due
+      // next item is counted and inserted under the series lock.
+      if (input.reason === "past_due") {
+        await lockSeries(tx, nextStamp.seriesId);
+        const open = await countOpenInSeries(tx, nextStamp.seriesId);
+        if (open >= REPEAT_MAX_OPEN_PER_SERIES) return { full: open };
+      }
+      const created = await deps.create(createInput, tx, echo);
+      if (!factDoor) {
+        logger.warn(
+          { nextId: created.id },
+          "no next-item fact door registered (@synap/events never loaded): this item owes no entity.create"
+        );
+      }
+      await factDoor?.owe(tx, {
+        echo,
+        entityId: created.id,
+        userId: item.userId,
+        workspaceId: item.workspaceId,
+        profileSlug: item.type,
+        propertyKeys: Object.keys(carried),
+      });
+      return { created };
+    };
+    const { result: outcome, release } = await holdNoticesUntilCommit<
+      Awaited<ReturnType<typeof write>>
+    >(() => db.transaction(write));
+    await release().catch((err: unknown) =>
+      logger.warn(
+        { err, entityId: item.id },
+        "a next item's held notice failed after its commit"
+      )
+    );
     if ("full" in outcome) {
       return {
         status: "skipped",
@@ -346,17 +412,11 @@ export async function createNextOccurrence(
         detail: `${outcome.full} open`,
       };
     }
-    const created = outcome.created;
     return {
       status: "created",
-      nextId: created.id,
+      nextId: outcome.created.id,
       due: next.due,
-      created: {
-        userId: item.userId,
-        workspaceId: item.workspaceId,
-        profileSlug: item.type,
-        propertyKeys: Object.keys(carried),
-      },
+      factId: echo.id,
     };
   } catch (err) {
     if (isUniqueViolation(err)) {

@@ -664,6 +664,7 @@ export const signalsRouter = router({
                       deduplicate: false, // Allow multiple signals
                       proactiveType: "insight",
                       emitEvents: true,
+                      sessionId: ctx.sessionId ?? null,
                       createNotification: input.capture.createNotification,
                       notificationType: "signal",
                     },
