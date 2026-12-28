@@ -648,7 +648,7 @@ export async function executePlaybookRun(
 
     // The slot this appointment is FOR. The cron scheduler stamps the due moment
     // onto the trigger payload as `scheduledAt`
-    // (automation-cron-scheduler.ts: `triggerPayload.scheduledAt`); read THAT
+    // (automation-schedule-waits.ts: `triggerPayload.scheduledAt`); read THAT
     // rather than the clock, so a worker that picked the job up late still
     // records the scheduled moment. Any other trigger origin (manual test-run,
     // an event) has no such stamp and falls back to now, which is the honest

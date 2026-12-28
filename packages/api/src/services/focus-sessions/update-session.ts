@@ -26,6 +26,7 @@ import { createLogger } from "@synap-core/core";
 import { dispatchOwed, type OwedEvent } from "@synap/events";
 import { oweOwnAskWithdrawn } from "./own-ask-withdrawn.js";
 import {
+  armEventEndWait,
   db,
   focusSessions,
   eq,
@@ -4624,6 +4625,11 @@ const applySessionUpdate = async (
       workspaceId: updated.workspaceId ?? null,
       entityIds: params.targets,
     });
+  }
+
+  // Bound to another event: its end is awaited (`event-end-waits.ts`).
+  if (params.subjectEntityId) {
+    await armEventEndWait(db, params.subjectEntityId, new Date());
   }
 
   // A card this write made stale (a relay waiting on an ask that changed, the

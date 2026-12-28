@@ -50,11 +50,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
-});
-
 vi.mock("../../notifications/expo-push.js", () => ({
   sendExpoPush: async (input: Record<string, unknown>) => {
     h.pushes.push(input);
@@ -76,7 +71,7 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => {
   };
 });
 vi.mock("../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,
@@ -258,9 +253,9 @@ describe("a parked event raises one card per type per UTC day", () => {
     expect(all[0]!.title).toBe("Updates not delivered: Session closed");
     expect(all[0]!.body).toBe(
       'Some "Session closed" updates could not be delivered after 12 tries (1 today). ' +
-        "Nothing is lost: they are kept and can be sent again. " +
-        "Last error: queue unavailable. " +
-        "Ask your admin or Synap support, quoting this card."
+        "Nothing is lost: they are kept. Send them again from Pod health " +
+        'in pod admin, with "Try again". ' +
+        "Last error: queue unavailable."
     );
     // No machinery on the card: no type id, no subject key.
     expect(all[0]!.body).not.toContain(TYPE);
@@ -344,8 +339,7 @@ describe("a parked event raises one card per type per UTC day", () => {
     await raise(now);
     const [card] = await cards();
     expect(card!.body).not.toContain("END");
-    const shown =
-      /Last error: (.*)\. Ask your admin/.exec(card!.body)?.[1] ?? "";
+    const shown = /Last error: (.*)\.$/.exec(card!.body)?.[1] ?? "";
     expect(shown.endsWith("…")).toBe(true);
     expect(shown.length).toBeLessThanOrEqual(200);
     expect(shown.length).toBeGreaterThan(150);

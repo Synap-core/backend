@@ -68,7 +68,6 @@ vi.mock("../../../utils/audit-log.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../../notifications/notify-proposal-created-ordered.js", () => ({

@@ -37,7 +37,10 @@ import {
   claimOutboxRow,
   defineOutboxStore,
   listDueOutboxRows,
+  putBackGivenUp,
+  readOutboxBacklog,
   settleOutboxRow,
+  type OutboxBacklog,
 } from "./outbox/engine.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -83,6 +86,8 @@ export interface EventOutboxInsert {
   cause: TransitionCause | null;
   dedupeKey: string | null;
   createdAt: Date;
+  /** Held: no dispatcher takes the row before this ({@link releaseOwedEvent}). */
+  claimedUntil?: Date;
 }
 
 /** What owing one fact gave: its id, and whether a producer key already held one. */
@@ -232,6 +237,24 @@ export async function foldEventOutboxSignal(
     );
   }
   return { ...held, duplicate: true };
+}
+
+/**
+ * End the hold a row was owed with, so its door can dispatch it. `attempts`
+ * is 0 only while it was never claimed: a hold that ran out and was taken by
+ * a dispatcher is that dispatcher's lease, and is left alone.
+ */
+export async function releaseOwedEvent(db: Db, id: string): Promise<void> {
+  await db
+    .update(eventOutbox)
+    .set({ claimedUntil: null })
+    .where(
+      and(
+        eq(eventOutbox.id, id),
+        isNull(eventOutbox.emittedAt),
+        eq(eventOutbox.attempts, 0)
+      )
+    );
 }
 
 /** Take the row for one dispatch, or `null` (done, parked, held, or not its turn). */
@@ -449,6 +472,22 @@ export async function pruneOwedEvents(db: Db): Promise<number> {
     )
     .returning({ id: eventOutbox.id });
   return rows.length;
+}
+
+/** The event outbox's backlog (pod health's delivery read). */
+export async function readEventOutboxBacklog(
+  db: Db,
+  cap: number
+): Promise<OutboxBacklog> {
+  return readOutboxBacklog(EVENT_OUTBOX, db, { cap, typeColumn: "type" });
+}
+
+/** Put given-up rows back for the sweeper (`putBackGivenUp`). */
+export async function putBackParkedEvents(
+  db: Db,
+  cap: number
+): Promise<number> {
+  return putBackGivenUp(EVENT_OUTBOX, db, cap);
 }
 
 /** How many rows are parked, and the oldest one's time (the health metric). */

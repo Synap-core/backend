@@ -125,6 +125,81 @@ beforeAll(async () => {
   );
 }, 120_000);
 
+// Whatever door applies it (tRPC, Hub, MCP, an approval): they all build here.
+// Negative control: drop `oweBirth` in `createWorkspaceFromDefinition`, and none
+// is found.
+it("a space built from a template owes one workspace.create, with its key", async () => {
+  const { workspaceId } = await applyLayerOne({
+    definition: {
+      ...DEFINITION,
+      workspaceName: "Announced studio",
+      profiles: [{ ...DEFINITION.profiles[0]!, slug: "shoot_announced" }],
+      views: [],
+      bentoViewBlocks: [],
+      layoutConfig: undefined,
+    } as never,
+    userId: OWNER,
+    agentUserId: "agent-1",
+    proposalId: "studio-announced",
+    packageSlug: "studio-announced",
+    createdBy: "user",
+  });
+  const { rows } = await h.client!.query<{
+    type: string;
+    user_id: string;
+    workspace_id: string;
+    payload: { data: Record<string, unknown>; agentUserId: string };
+  }>(
+    `select type, user_id, workspace_id, payload from event_outbox where subject_key = $1 and type = 'workspace.create.completed'`,
+    [`workspace:${workspaceId}`]
+  );
+  expect(rows).toEqual([
+    expect.objectContaining({ user_id: OWNER, workspace_id: workspaceId }),
+  ]);
+  expect(rows[0]!.payload).toMatchObject({
+    agentUserId: "agent-1",
+    data: {
+      id: workspaceId,
+      packageSlug: "studio-announced",
+      createdBy: "user",
+    },
+  });
+  const key = await h.client!.query<{ provisioning_proposal_id: string }>(
+    `select provisioning_proposal_id from workspaces where id = $1`,
+    [workspaceId]
+  );
+  expect(key.rows[0]!.provisioning_proposal_id).toBe("studio-announced");
+});
+
+it("a fact that cannot be owed leaves no space", async () => {
+  await h.client!.exec(`alter table event_outbox rename to event_outbox_away`);
+  try {
+    await expect(
+      applyLayerOne({
+        definition: {
+          ...DEFINITION,
+          workspaceName: "Unannounced studio",
+          profiles: [],
+          views: [],
+          bentoViewBlocks: [],
+          layoutConfig: undefined,
+        } as never,
+        userId: OWNER,
+        packageSlug: "studio-unannounced",
+        createdBy: "user",
+      })
+    ).rejects.toThrow();
+  } finally {
+    await h.client!.exec(
+      `alter table event_outbox_away rename to event_outbox`
+    );
+  }
+  const { rows } = await h.client!.query(
+    `select id from workspaces where name = 'Unannounced studio'`
+  );
+  expect(rows).toEqual([]);
+});
+
 it("a birth records every item, by the names an update reads them under", async () => {
   const { workspaceId } = await applyLayerOne({
     definition: DEFINITION as never,

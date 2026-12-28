@@ -3,7 +3,7 @@
  * door, `notifyProposalCreatedOrdered`.
  *
  * WHY: `notifyPodWideProposal` is reached by TWO arms — the writer, and the
- * `pod-wide-proposal-notify` reactor off the proposal's owed
+ * `builtin:pod-wide-proposal-told` rule off the proposal's owed
  * `proposal.created` fact. Its idempotency guard is durable and order-independent, but not
  * simultaneity-proof: two arms started un-awaited both run the guard's SELECT
  * before either INSERT commits, and the human is told twice (observed live,
@@ -57,7 +57,7 @@ const calls = (needle: string): string[] =>
  * it CANNOT be a racing writer:
  *   - its own declaration;
  *   - the ordered door, which is the sequencing point itself;
- *   - the event-driven reactor, which emits nothing and so cannot race its own
+ *   - the rule's effect, which emits nothing and so cannot race its own
  *     emit — it exists precisely for writers in `@synap/jobs` that cannot
  *     import this package at all.
  * Anything else is a writer, and a writer must go through the door.
@@ -65,7 +65,7 @@ const calls = (needle: string): string[] =>
 const ALLOWED_DIRECT = [
   "notifications/notify-pod-wide-proposal.ts",
   "notifications/notify-proposal-created-ordered.ts",
-  "notifications/pod-wide-proposal-reactor.ts",
+  "services/reactions/tell-pod-admins-effect.ts",
 ];
 
 describe("tripwire: pod-wide proposal notification is ordered in ONE place", () => {
@@ -88,7 +88,7 @@ describe("tripwire: pod-wide proposal notification is ordered in ONE place", () 
     expect(
       offenders,
       `These files fan out a pod-wide proposal directly and will race the ` +
-        `proposal.created reactor. Call notifyProposalCreatedOrdered instead ` +
+        `proposal.created rule. Call notifyProposalCreatedOrdered instead ` +
         `(notifications/notify-proposal-created-ordered.ts).`
     ).toEqual([]);
   });

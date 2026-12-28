@@ -1,5 +1,9 @@
 /**
- * Cal.com backfill poller — the safety net for the webhook.
+ * Cal.com backfill poller: the webhook's safety net for NEW bookings only.
+ *
+ * It does NOT recover a missed reschedule or cancel: it reads upcoming
+ * bookings and skips every uid it knows, so a moved booking keeps its old time
+ * here, and a cancelled one is not in the list at all.
  *
  * Runs on a schedule (jobs `cal-backfill-cron` → `registerCalBackfillRunner` IoC
  * slot). Lists upcoming Cal.com bookings via the `cal_list_bookings` capability

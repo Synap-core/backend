@@ -26,12 +26,14 @@ const WS_FOREIGN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 // The door OWES the fact (plan c9b5b7ac D5a): the REAL owe and delivery
 // (@synap/events) run on an in-memory outbox, so `appended` is the `events`
 // row each delivery writes.
-const { appended, triggerSends } = vi.hoisted(() => ({
+const { appended, owed, triggerSends } = vi.hoisted(() => ({
   appended: [] as any[],
+  /** Every fact owed: what a rule's job reads the fact from. */
+  owed: [] as any[],
   /**
    * The UNIFIED TRIGGER HOP. An observation's delivery reaches only the
-   * reactors that opt in (`registerObservationReactors`): the trigger hop and
-   * the pod's own sweep enqueue through pg-boss (the global fake below), and
+   * reactors that opt in (`registerObservationReactors`, the rules engine): the trigger
+   * hop and the pod's own rule enqueue through pg-boss (the global fake below), and
    * the trigger is gated by its budget, so nothing here observed a send until
    * these were captured. The provenance field below is asserted on the real
    * send.
@@ -51,9 +53,17 @@ const { appended, triggerSends } = vi.hoisted(() => ({
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { memoryOutbox } = await import("../../__tests__/memory-outbox.js");
+  const outbox = memoryOutbox((e) => appended.push(e));
   return {
     ...actual,
-    ...memoryOutbox((e) => appended.push(e)),
+    ...outbox,
+    insertEventOutbox: async (
+      tx: unknown,
+      rows: Parameters<typeof outbox.insertEventOutbox>[1]
+    ) => {
+      owed.push(...rows);
+      return outbox.insertEventOutbox(tx, rows);
+    },
     // The fact keys live beside the event store (0372), so they are stubbed
     // with it: every call owns its fact. One fact, one event is
     // record-observation-from-automation.test.ts's to prove; here each test
@@ -128,7 +138,16 @@ const { observationsRouter, OBSERVATION_NAMESPACES } =
   await import("./observations.js");
 const { registerObservationReactors } =
   await import("../../services/observations/record-observation.js");
+const { registerReactionsReactor } =
+  await import("@synap/jobs/workers/reactions.js");
 registerObservationReactors();
+registerReactionsReactor();
+
+/** The fact the last rule's job names, off its owed row; undefined = no job. */
+const followedFact = () => {
+  const job = triggerSends.filter(([q]) => q === "reactions").at(-1);
+  return owed.find((r) => r.id === job?.[1].eventId);
+};
 
 const appendInput = () =>
   (observationsRouter as any)._def.procedures.append._def.inputs[0];
@@ -551,17 +570,14 @@ describe("observations.append — the dev-loop contract (plan v5 T2)", () => {
         data: merged,
       },
     ]);
-    const job = triggerSends.find(([q]) => q === "dev-loop-observation");
-    expect(job, "the merge sweeper job was not enqueued").toBeDefined();
-    expect(job![1]).toMatchObject({
-      eventType: "dev.pr_merged",
+    expect(followedFact(), "the rule's job was not enqueued").toMatchObject({
+      id: appended[0].id,
+      type: "dev.pr_merged",
       userId: "user-1",
-      producerAgentUserId: "agent-1",
-      eventId: appended[0].id,
-    });
-    expect(job![1].data).toMatchObject({
-      repo: "Synap-core/backend",
-      number: 255,
+      payload: {
+        agentUserId: "agent-1",
+        data: { repo: "Synap-core/backend", number: 255 },
+      },
     });
     // …and the automations still fire on it (the unified hop is unchanged).
     expect(triggerSends.some(([q]) => q === "automation-trigger-match")).toBe(
@@ -578,9 +594,7 @@ describe("observations.append — the dev-loop contract (plan v5 T2)", () => {
         data: merged,
       },
     ]);
-    expect(triggerSends.some(([q]) => q === "dev-loop-observation")).toBe(
-      false
-    );
+    expect(triggerSends.some(([q]) => q === "reactions")).toBe(false);
     expect(triggerSends.some(([q]) => q === "automation-trigger-match")).toBe(
       true
     );
@@ -595,11 +609,10 @@ describe("observations.append — the dev-loop contract (plan v5 T2)", () => {
         data: merged,
       },
     ]);
-    const job = triggerSends.find(([q]) => q === "dev-loop-observation");
-    expect(job?.[1]).toMatchObject({ eventType: "dev.pr_closed" });
+    expect(followedFact()).toMatchObject({ type: "dev.pr_closed" });
   });
 
-  it("the sweep job CARRIES the posting key's grant (F1: the sweep re-enters it)", async () => {
+  it("the owed fact CARRIES the posting key's grant (F1: the sweep re-enters it)", async () => {
     const { runWithGrant } = await import("@synap/database");
     triggerSends.length = 0;
     const scope = { permissions: ["event.create"] };
@@ -612,12 +625,13 @@ describe("observations.append — the dev-loop contract (plan v5 T2)", () => {
         },
       ])
     );
-    const job = triggerSends.find(([q]) => q === "dev-loop-observation");
-    expect(job, "the sweep was not enqueued").toBeDefined();
-    expect(job![1].grant).toEqual({ scopes: [scope], clientId: "app-1" });
+    expect(followedFact()?.payload.grant).toEqual({
+      scopes: [scope],
+      clientId: "app-1",
+    });
   });
 
-  it("a key with no grant enqueues grant: null (a legacy key, unchanged)", async () => {
+  it("a key with no grant owes the fact with none (a legacy key, unchanged)", async () => {
     triggerSends.length = 0;
     await callAppend([
       {
@@ -626,8 +640,8 @@ describe("observations.append — the dev-loop contract (plan v5 T2)", () => {
         data: merged,
       },
     ]);
-    const job = triggerSends.find(([q]) => q === "dev-loop-observation");
-    expect(job![1].grant).toBeNull();
+    expect(followedFact()).toBeDefined();
+    expect(followedFact()!.payload.grant).toBeUndefined();
   });
 
   it("the sweep is NOT bound by the trigger budget: a spent budget still moves the session", async () => {
@@ -647,7 +661,7 @@ describe("observations.append — the dev-loop contract (plan v5 T2)", () => {
     expect(triggerSends.some(([q]) => q === "automation-trigger-match")).toBe(
       false
     );
-    expect(triggerSends.some(([q]) => q === "dev-loop-observation")).toBe(true);
+    expect(triggerSends.some(([q]) => q === "reactions")).toBe(true);
   });
 });
 
@@ -879,9 +893,7 @@ describe("observations.append — dev.repo_snapshot (the Work › Ship fact)", (
     expect(triggerSends.some(([q]) => q === "automation-trigger-match")).toBe(
       true
     );
-    expect(triggerSends.some(([q]) => q === "dev-loop-observation")).toBe(
-      false
-    );
+    expect(triggerSends.some(([q]) => q === "reactions")).toBe(false);
   });
 });
 

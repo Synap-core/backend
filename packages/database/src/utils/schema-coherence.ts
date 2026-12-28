@@ -2668,8 +2668,8 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "claimed_until",
     addedBy: "0372_inbound_deliveries_and_observation_keys.sql",
   },
-  // The door of a row with no inbound source (0500, the n8n inbox). Absence
-  // means every n8n item fails to store, and its door answers 500.
+  // The door of a row with no inbound source (0500). Absence means every
+  // delivery of a provider's own door fails to store, and it answers 500.
   {
     table: "inbound_deliveries",
     column: "source",

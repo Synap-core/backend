@@ -82,9 +82,7 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
   dispatchOwed: async () => 0,
-  oweAndDispatch: async () => null,
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
@@ -682,7 +680,6 @@ describe("every update door names, refuses and says the same", () => {
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);

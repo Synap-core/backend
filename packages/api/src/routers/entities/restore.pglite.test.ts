@@ -45,7 +45,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   return {
     ...actual,
     ...captureOwedFacts(actual, (f) => holder.facts.push(f)),
-    emitSideEffects: vi.fn(async () => undefined),
     getBoss: () => ({ send: async () => null }),
     dispatchOwed: async () => 0,
   };
@@ -56,7 +55,7 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
 }));
 vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logEvent: vi.fn(async () => undefined),
+  logRequested: vi.fn(async () => undefined),
 }));
 vi.mock("../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

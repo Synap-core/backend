@@ -136,7 +136,7 @@ export async function revokeActiveHubInboundKeysForUser(
  * Create a hub_inbound key via ApiKeyRepository with shared prefix/plaintext rules.
  */
 export async function mintHubInboundKey(
-  apiKeyRepo: ApiKeyRepository,
+  apiKeyRepo: Pick<ApiKeyRepository, "create">,
   input: Omit<CreateApiKeyInput, "key" | "keyPrefix"> & {
     keyPrefix?: string;
     plainKey?: string;

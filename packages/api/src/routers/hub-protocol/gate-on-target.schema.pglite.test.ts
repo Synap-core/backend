@@ -59,7 +59,8 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
+  // Not about events: what a door owes is stubbed.
+  ...(await import("../../__tests__/owed-facts.js")).stubOwedFacts(),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../utils/chat-realtime-broadcast.js", () => ({

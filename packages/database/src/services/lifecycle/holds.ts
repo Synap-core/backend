@@ -361,6 +361,52 @@ export async function listSubjectMoves(
 }
 
 /**
+ * Did a PERSON set `value` on this thing after `since`? A reaction asks it
+ * before it overwrites what its plan read: a status, off the transition log,
+ * or the stage a session stands at, off its stage ledger (a stage move owes no
+ * transition). A person's word is their own move, or an approval that applied
+ * one; a move a rule made in their name (it carries a `cause`) is not. Times
+ * are compared to the millisecond, as `since` is stored: a move written with
+ * the fact itself is not after it.
+ */
+export async function personSetSince(
+  db: Db | Tx,
+  input: {
+    subjectType: TransitionSubjectType;
+    subjectId: string;
+    value: string;
+    since: string;
+  }
+): Promise<boolean> {
+  const { subjectType, subjectId, value, since } = input;
+  const ledger =
+    subjectType === "focus_session"
+      ? sql` UNION ALL
+        SELECT 1 FROM ${focusSessions} s, jsonb_array_elements(s.stage_history) e
+         WHERE s.id = ${subjectId}::uuid
+           AND e->>'stageKey' = ${value}
+           AND e->>'actor' = e->>'userId'
+           AND e->'bySystem' IS NULL
+           AND (e->>'enteredAt')::timestamptz > ${since}::timestamptz`
+      : sql``;
+  const res = await db.execute(sql`
+    SELECT 1 FROM ${lifecycleTransitionOutbox} o
+     WHERE ${SUBJECT_ID("o")} = ${subjectId}
+       AND ${SUBJECT_TYPE("o")} = ${subjectType}
+       AND date_trunc('milliseconds', o.created_at) > ${since}::timestamptz
+       AND o.transition->>'to' = ${value}
+       AND (o.transition->>'approvedBy' IS NOT NULL
+            OR (o.transition->>'actorKind' = 'human'
+                AND o.transition->>'cause' IS NULL))
+    ${ledger}
+     LIMIT 1`);
+  const rows = Array.isArray(res)
+    ? res
+    : ((res as { rows?: unknown[] }).rows ?? []);
+  return rows.length > 0;
+}
+
+/**
  * The owners' zones of the dated holds whose date needs one (a whole day, a
  * time with no offset): one read per owner, never per hold.
  */

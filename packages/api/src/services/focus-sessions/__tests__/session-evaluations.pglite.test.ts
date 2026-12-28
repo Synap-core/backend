@@ -10,7 +10,7 @@
  * `completeFocusSession`, the owed-slot doors (`updateExpectedOutputsLocked`,
  * `attestExpectedOutput`). Stubbed, and why: `checkPermissionOrPropose` (grants),
  * `executeCapability` + the IS judge (no sandbox / no IS in unit tests), the
- * close event's `emitSideEffects` / `logEvent` (captured, to assert the payload),
+ * close event's owed fact / `logRequested` (captured, to assert the payload),
  * `expireSessionEphemerals` (own proposal sweep, not under test).
  */
 
@@ -82,9 +82,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (f) => {
       h.emitted.push(f);
     }),
-    emitSideEffects: async (e: Record<string, unknown>) => {
-      h.emitted.push(e);
-    },
   };
 });
 // The tRPC mutation middleware's split-brain check reads a table this harness
@@ -116,7 +113,7 @@ vi.mock("../participants.js", async (importOriginal) => {
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,

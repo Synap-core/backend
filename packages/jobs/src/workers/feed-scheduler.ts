@@ -2,8 +2,10 @@
  * Feed Scheduler Worker
  *
  * Cron job that runs every minute.
- * Schedules feed fetch execution jobs from active source subscriptions
- * whose lastFetchedAt exceeds the poll cadence.
+ * Schedules feed fetch execution jobs from active source subscriptions that
+ * are due: the next slot of their own cron (`scheduleCron`, read in
+ * `timezone`, UTC when absent) after their last turn has passed, or 15 minutes
+ * have when they name no cron that can be read.
  *
  * Source: source_subscriptions joined to source_configs (pluggable source
  * system, Phase 1 + 2).
@@ -24,7 +26,9 @@ import { createLogger } from "@synap-core/core";
 const logger = createLogger({ module: "feed-scheduler" });
 import { getBoss } from "@synap/events";
 import { randomUUID } from "crypto";
+import { nextCronRunAtFor } from "@synap/shared-utils";
 import { FEED_SOURCE_EXECUTE_QUEUE } from "./feed-source-executor.js";
+import { readProgress } from "../utils/feed-progress.js";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -36,6 +40,36 @@ const DEFAULT_POLL_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes
 
 /** Job priority */
 const PRIORITY = 5;
+
+// ── When ─────────────────────────────────────────────────────────────────────
+
+/**
+ * When a subscription's next fetch is due, or null for "now": it had no turn
+ * yet. A failed fetch was a turn too, though it moved no `lastFetchedAt`.
+ */
+export function nextFetchAt(sub: {
+  lastFetchedAt: Date | null;
+  params: unknown;
+  config: unknown;
+}): Date | null {
+  const failedAt = readProgress(sub.params).fetchFailures?.at;
+  const last = Math.max(
+    sub.lastFetchedAt?.getTime() ?? 0,
+    failedAt ? Date.parse(failedAt) : 0
+  );
+  if (!last) return null;
+  const from = new Date(last);
+  // The subscription's own schedule, else its source's.
+  const schedule = [sub.params, sub.config]
+    .map((s) => (s ?? {}) as Record<string, unknown>)
+    .find((s) => s.scheduleCron);
+  return (
+    nextCronRunAtFor(
+      { expression: schedule?.scheduleCron, timezone: schedule?.timezone },
+      from
+    ) ?? new Date(last + DEFAULT_POLL_INTERVAL_MS)
+  );
+}
 
 // ── Main Handler ─────────────────────────────────────────────────────────────
 
@@ -53,9 +87,18 @@ export async function handleFeedScheduler(): Promise<void> {
       .select({
         subscriptionId: sourceSubscriptions.id,
         lastFetchedAt: sourceSubscriptions.lastFetchedAt,
-        providerType: sourceConfigs.providerType,
-        subScheduleCron: drizzleSql<string>`${sourceSubscriptions.params}->>'scheduleCron'`,
-        cfgScheduleCron: drizzleSql<string>`${sourceConfigs.config}->>'scheduleCron'`,
+        // Only what the schedule reads: `params` also holds thousands of URLs.
+        params: drizzleSql`jsonb_build_object(
+          'scheduleCron', ${sourceSubscriptions.params}->'scheduleCron',
+          'timezone', ${sourceSubscriptions.params}->'timezone',
+          'fetchFailures', ${sourceSubscriptions.params}->'fetchFailures')`.mapWith(
+          sourceSubscriptions.params
+        ),
+        config: drizzleSql`jsonb_build_object(
+          'scheduleCron', ${sourceConfigs.config}->'scheduleCron',
+          'timezone', ${sourceConfigs.config}->'timezone')`.mapWith(
+          sourceConfigs.config
+        ),
       })
       .from(sourceSubscriptions)
       .innerJoin(
@@ -73,40 +116,8 @@ export async function handleFeedScheduler(): Promise<void> {
 
     for (const row of rows) {
       try {
-        const scheduleCron =
-          (row.subScheduleCron as string) ||
-          (row.cfgScheduleCron as string) ||
-          null;
-        if (scheduleCron) {
-          try {
-            const sendOptions: { priority: number } & Record<string, unknown> =
-              { priority: PRIORITY, schedule: scheduleCron };
-            await boss.send(
-              FEED_SOURCE_EXECUTE_QUEUE,
-              {
-                subscriptionId: row.subscriptionId,
-                runId: randomUUID(),
-              },
-              sendOptions
-            );
-
-            scheduledCount++;
-            continue;
-          } catch (err) {
-            logger.debug(
-              {
-                err: err instanceof Error ? err.message : "unknown",
-                subscriptionId: row.subscriptionId,
-                scheduleCron,
-              },
-              "Failed to schedule with custom cadence, falling back"
-            );
-          }
-        }
-        const lastFetchedMs = row.lastFetchedAt
-          ? new Date(row.lastFetchedAt as number | string | Date).getTime()
-          : 0;
-        if (now - lastFetchedMs < DEFAULT_POLL_INTERVAL_MS) {
+        const dueAt = nextFetchAt(row);
+        if (dueAt && dueAt.getTime() > now) {
           skippedCount++;
           continue;
         }

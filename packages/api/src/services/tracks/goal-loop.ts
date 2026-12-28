@@ -12,8 +12,8 @@
  * WHEN it runs — only from seams that already exist, never a scheduler of its
  * own:
  *   · a run filed into the goal closes (`focus_session.closed`) and the goal
- *     changes status or has its loop switched on (`track.update`) — the
- *     reactor `goal-loop-reactor.ts`;
+ *     changes status or has its loop switched on (`track.update`): two
+ *     built-in rules, one effect (`reactions/goal-loop-effect.ts`);
  *   · the hourly focus-session reaper tick (@synap/jobs, through the
  *     `registerGoalLoopSweeper` slot) — {@link sweepGoalLoops}, for the goals
  *     whose budget or a pending proposal held them, and for a criterion the

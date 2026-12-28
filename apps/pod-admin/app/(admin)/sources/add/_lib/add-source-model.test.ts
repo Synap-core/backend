@@ -898,6 +898,12 @@ describe("the first sync, as the done step says it", () => {
     });
   });
 
+  it("a first check that failed for now says why, though it stays active", () => {
+    expect(
+      firstSyncView(read([sub({ errorMessage: "Fetch: 503" })]), now)
+    ).toEqual({ state: "failed", detail: "Fetch: 503" });
+  });
+
   it("a failure outranks an earlier success; paused says no check will run", () => {
     expect(
       firstSyncView(

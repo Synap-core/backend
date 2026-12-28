@@ -28,7 +28,7 @@
  * call is what is under test; pg-boss + IS resolution are its own suite), the
  * owed and transition dispatch, event fan-out and realtime transports (no
  * transport here: each Wait is evaluated by calling the evaluator, as its job
- * does), the domain-mutation recorder and the channel visibility predicate
+ * does), the channel visibility predicate
  * (their own suites).
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
@@ -106,18 +106,13 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   // The owed delivery: not run (its suite: events owed-events.test.ts).
   dispatchOwed: async () => 0,
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
-}));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: async () => null,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

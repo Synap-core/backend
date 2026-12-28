@@ -279,7 +279,14 @@ function RulesInner() {
 
           <ReachGapLine
             unread={overview.data?.unreadAgents}
-            capped={overview.data?.capped}
+            capped={
+              overview.data?.capped
+                ? {
+                    read: overview.data.agents.length,
+                    total: overview.data.agentsTotal,
+                  }
+                : null
+            }
           />
           {/* The rows still draw; only their automation doors are unknown. */}
           {lineage.isError && !overview.isLoading && (

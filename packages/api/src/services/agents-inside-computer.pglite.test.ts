@@ -54,10 +54,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 vi.mock("../utils/audit-log.js", () => ({ auditLog: async () => null }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   checkPermissionOrPropose: async () => ({ granted: true }),

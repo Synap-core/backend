@@ -15,7 +15,12 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/approvals",
 }));
 
-import { APPROVAL_HREFS, ApprovalLine, approvalMenu } from "./approval-line";
+import {
+  APPROVAL_HREFS,
+  ApprovalGroupLine,
+  ApprovalLine,
+  approvalMenu,
+} from "./approval-line";
 import {
   ORIGIN_KEYS,
   type ApprovalRowLike,
@@ -207,5 +212,36 @@ describe("an exception in its mode's group (Exceptions)", () => {
     ]);
     // No confirm on the page: no Take back offered.
     expect(approvalMenu(ROWS.person, APPROVAL_HREFS, false)).toEqual([]);
+  });
+});
+
+describe("rows saying the same line, folded (Exceptions)", () => {
+  const posture = ROWS.posture;
+  const draw = (open: boolean) =>
+    renderToStaticMarkup(
+      <ApprovalGroupLine
+        row={posture}
+        count={264}
+        where="Everywhere"
+        open={open}
+        onToggle={() => {}}
+      >
+        <p>a folded row</p>
+      </ApprovalGroupLine>
+    );
+
+  it("reads like its rows: who · where · from, titled by how many actions", () => {
+    const html = draw(false);
+    expect(html).toContain("264 actions");
+    expect(html).toContain("Claude");
+    expect(html).toContain("Everywhere");
+    expect(html).toContain("The agent’s posture");
+  });
+
+  it("opens in place onto its rows, and says whether it is open", () => {
+    expect(draw(false)).toContain('aria-expanded="false"');
+    expect(draw(false)).not.toContain("a folded row");
+    expect(draw(true)).toContain('aria-expanded="true"');
+    expect(draw(true)).toContain("a folded row");
   });
 });

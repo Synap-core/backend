@@ -23,6 +23,8 @@
  *
  * IDEMPOTENT by state: a re-delivery finds the same values and the status
  * already Published — nothing is written and `moveStatus` answers `unchanged`.
+ * The facts owe their `entity.update` in the transaction that writes them, so
+ * a try that ended half way is finished by the next one, each fact once.
  */
 import { z } from "zod";
 import {
@@ -34,12 +36,14 @@ import {
   entities,
   profileSlugScopeCondition,
 } from "@synap/database";
-import { createLogger } from "@synap-core/core";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
+import {
+  changedKeysOf,
+  changedPropertiesData,
+} from "../entities/entity-fact.js";
 import { moveStatus } from "../lifecycle/move-status.js";
-
-const logger = createLogger({ module: "postiz-published" });
 
 /** The Content OS contract (content-os.yaml `post`). */
 export const POSTIZ_POST_ID_PROPERTY = "postiz-post-id";
@@ -68,6 +72,8 @@ export interface PostizPublishedResult {
   updated: number;
   /** Payload posts no Synap post (visible to the owner) carries. */
   unmatched: number;
+  /** Why the status door will never take a move (another try changes nothing). */
+  refused: string[];
 }
 
 export async function recordPostizPublished(args: {
@@ -79,6 +85,7 @@ export async function recordPostizPublished(args: {
 }): Promise<PostizPublishedResult> {
   let updated = 0;
   let unmatched = 0;
+  const refused: string[] = [];
   const isPost = await profileSlugScopeCondition(
     db,
     POST_KIND,
@@ -90,7 +97,6 @@ export async function recordPostizPublished(args: {
       .select({
         id: entities.id,
         workspaceId: entities.workspaceId,
-        properties: entities.properties,
       })
       .from(entities)
       .where(
@@ -117,23 +123,38 @@ export async function recordPostizPublished(args: {
       ...(item.publishDate ? { "published-at": item.publishDate } : {}),
     };
     for (const post of posts) {
-      const current = (post.properties ?? {}) as Record<string, unknown>;
-      const patch = Object.fromEntries(
-        Object.entries(facts).filter(
-          ([k, v]) => (current[k] ?? null) !== (v ?? null)
-        )
-      );
-      let changed = false;
-      if (Object.keys(patch).length > 0) {
-        await db
+      const owed = await db.transaction(async (tx) => {
+        const [current] = await tx
+          .select({ type: entities.type, properties: entities.properties })
+          .from(entities)
+          .where(eq(entities.id, post.id))
+          .for("update");
+        const before = (current?.properties ?? {}) as Record<string, unknown>;
+        const patch = changedKeysOf(before, facts);
+        if (!current || Object.keys(patch).length === 0) return null;
+        await tx
           .update(entities)
           .set({
             properties: drizzleSql`COALESCE(${entities.properties}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`,
             updatedAt: new Date(),
           })
           .where(eq(entities.id, post.id));
-        changed = true;
-      }
+        return oweEvent(tx, {
+          subjectType: "entity",
+          action: "update",
+          subjectId: post.id,
+          userId: args.ownerUserId,
+          workspaceId: post.workspaceId,
+          source: "system",
+          data: {
+            ...changedPropertiesData(before, patch),
+            profileSlug: current.type,
+          },
+          delivery: "full",
+        });
+      });
+      if (owed) await dispatchOwed(owed);
+      let changed = owed !== null;
       const moved = await moveStatus({
         entityId: post.id,
         to: PUBLISHED_STATUS,
@@ -142,14 +163,13 @@ export async function recordPostizPublished(args: {
         workspaceId: post.workspaceId,
       });
       if (moved.status === "moved") changed = true;
-      else if (moved.status !== "unchanged") {
-        logger.warn(
-          { entityId: post.id, moved },
-          "postiz webhook: status move to Published not applied"
-        );
+      else if (moved.status === "conflict") {
+        throw new Error("the post's status moved meanwhile");
+      } else if (moved.status === "refused" || moved.status === "denied") {
+        refused.push(moved.reason);
       }
       if (changed) updated += 1;
     }
   }
-  return { updated, unmatched };
+  return { updated, unmatched, refused };
 }

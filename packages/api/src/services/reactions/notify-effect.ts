@@ -134,9 +134,11 @@ export const notifyEffect: TargetedEffect<"notify"> = {
       type: String(write.detail.notification),
       userId: write.ownerUserId,
       workspaceId: (write.detail.workspaceId as string | null) ?? null,
+      rethrowFailure: true,
     });
-    // The door never throws: no id is its refusal (an unknown type, a mute,
-    // a duplicate inside the type's window), said by its own log.
+    // No id is the door's refusal (an unknown type, a mute, a duplicate
+    // inside the type's window), said by its own log. A row it could not
+    // write throws, and the job is retried.
     return id
       ? { status: "applied", transitionIds: [] }
       : { status: "unchanged" };

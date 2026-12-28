@@ -21,7 +21,7 @@
  * the first time:
  *
  *   automation posts → agent wakes → agent's Hub writes emit governed events →
- *   `emitSideEffects` → automation-trigger-match → another automation posts → …
+ *   the fan-out → automation-trigger-match → another automation posts → …
  *
  * That is CrewAI's delegation ping-pong, and this repo has a recorded incident of
  * 41M tokens burned while the cost alarm read $0.00. Hence the budget below.
@@ -83,7 +83,7 @@ export function getAgentWaker(): AgentWaker | null {
  *   - `if (currentDepth >= MAX_AUTOMATION_CHAIN_DEPTH) return;` (the cap, 3)
  *   - the self-cycle guard — `chainAutomationIds` already containing the
  *     automation id skips the match.
- * Both read `automationContext`, which `emitSideEffects` forwards verbatim.
+ * Both read `automationContext`, which the fan-out forwards verbatim.
  *
  * THE HOLE: an agent's Hub writes carry a focus session but NO
  * `automationContext`, so the chain would restart at depth 0 across the agent

@@ -696,6 +696,7 @@ export const readSourceConfigs: SourceReader = async (scope) => {
     .select({
       id: sourceSubscriptions.sourceConfigId,
       at: drizzleSql<Date | null>`max(${sourceSubscriptions.lastFetchedAt})`,
+      stopped: drizzleSql<boolean>`bool_or(${sourceSubscriptions.status} = 'error')`,
     })
     .from(sourceSubscriptions)
     .where(
@@ -706,12 +707,14 @@ export const readSourceConfigs: SourceReader = async (scope) => {
     )
     .groupBy(sourceSubscriptions.sourceConfigId);
   const lastFetched = new Map(fetched.map((f) => [f.id, f.at]));
+  // A failed fetch that will not mend itself (`feed-source-executor.ts`).
+  const stopped = new Set(fetched.filter((f) => f.stopped).map((f) => f.id));
   return rows.map((r): SourceRow => {
     // A healthy feed poller is not yet a catalog provider: it needs moving
     // (Sources draft D4, re-home it), unless something louder is true.
     const state: SourceState = !r.enabled
       ? "paused"
-      : r.lastTestStatus === "error"
+      : r.lastTestStatus === "error" || stopped.has(r.id)
         ? "failing"
         : "needs_moving";
     return {

@@ -39,6 +39,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     getDb: async () => ({
+      // The status door runs in a transaction.
+      transaction: async function (
+        fn: (tx: unknown) => Promise<unknown>
+      ): Promise<unknown> {
+        return fn(this);
+      },
       query: { automations: { findFirst: async () => h.automation } },
       update: () => ({
         set: (v: Record<string, unknown>) => ({

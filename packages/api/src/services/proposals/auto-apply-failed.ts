@@ -63,13 +63,12 @@ import {
   desc,
   drizzleSql,
   eq,
-  events,
   or,
   proposals,
   ProposalStatus,
 } from "@synap/database";
 import { config, createLogger } from "@synap-core/core";
-import { getBoss } from "@synap/events";
+import { getBoss, recordLogOnly } from "@synap/events";
 import {
   CONNECTION_FIXED_FAILURE_CLASSES,
   FAILURE_RETRY_ATTEMPTS,
@@ -82,7 +81,6 @@ import {
   type ProposalApproveOutcome,
   type ProposalAutoApplyPayload,
 } from "@synap/jobs/workers/proposal-approve-worker.js";
-import { randomUUID } from "node:crypto";
 import type { Context } from "../../context.js";
 import { sameService } from "../focus-sessions/provide-connect.js";
 import {
@@ -424,24 +422,21 @@ async function recordRun(
 ): Promise<void> {
   const owner =
     (await resolveProposalHumanOwner(row).catch(() => null)) ?? approverId;
-  await db
-    .insert(events)
-    .values({
-      id: randomUUID(),
-      timestamp: new Date(),
-      type: AUTO_APPLY_EVENT_TYPE,
-      subjectId: row.id,
-      subjectType: "proposal",
-      userId: owner,
-      source: "system",
-      workspaceId: row.workspaceId,
-      sessionId: row.sessionId,
-      data,
-      metadata: {},
-    })
-    .catch((err: unknown) =>
-      logger.warn({ err, proposalId: row.id }, "auto-apply: event not recorded")
-    );
+  await recordLogOnly(db, {
+    type: AUTO_APPLY_EVENT_TYPE,
+    subjectId: row.id,
+    subjectType: "proposal",
+    userId: owner,
+    source: "system",
+    workspaceId: row.workspaceId,
+    sessionId: row.sessionId,
+    data,
+  }).catch((err: unknown) =>
+    logger.error(
+      { err, type: AUTO_APPLY_EVENT_TYPE, proposalId: row.id },
+      "auto-apply: event not recorded"
+    )
+  );
 }
 
 /**
