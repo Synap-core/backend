@@ -207,14 +207,14 @@ export function KeyAppObject({
             >
               {asked && (
                 <div className="rounded-lg bg-status-stale/10 px-3 py-2 ring-1 ring-inset ring-status-stale/30">
-                  <p className="text-[12.5px] font-medium text-foreground">
+                  <p className="type-meta font-medium text-foreground">
                     Asks for
                   </p>
                   <ul className="mt-1 flex flex-col gap-0.5">
                     {asked.lines.map((l) => (
                       <li
                         key={l.workspaceId ?? "anywhere"}
-                        className="text-[12.5px] text-foreground/80"
+                        className="type-meta text-foreground/80"
                       >
                         {l.text}
                       </li>

@@ -158,7 +158,7 @@ export function TwoFactorCard({
           <div className="flex flex-col gap-3">
             {inUse ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-[13px] text-foreground/80">
+                <p className="type-caption text-foreground/80">
                   {t("totp.added", {
                     label: inUse.label,
                     when: formatRelative(String(inUse.createdAt)),
@@ -177,7 +177,7 @@ export function TwoFactorCard({
               </div>
             ) : setup && qr ? (
               <div className="flex flex-col gap-3">
-                <p className="text-[13px] text-foreground/80">
+                <p className="type-caption text-foreground/80">
                   {t("totp.scan")}
                 </p>
                 {/* Drawn from the encoded modules: no markup is injected. */}
@@ -204,10 +204,10 @@ export function TwoFactorCard({
                   )}
                 </svg>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[12px] text-foreground/55">
+                  <span className="type-meta text-foreground/55">
                     {t("totp.key")}
                   </span>
-                  <code className="break-all font-mono text-[12.5px]">
+                  <code className="break-all font-mono type-meta">
                     {setup.secret}
                   </code>
                   <CopyButton text={setup.secret} label={t("totp.copyKey")} />
@@ -261,7 +261,7 @@ export function TwoFactorCard({
             )}
             {refused && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <p role="alert" className="text-[12.5px] text-status-down">
+                <p role="alert" className="type-meta text-status-down">
                   {t("totp.failed")}{" "}
                   <span className="text-foreground/65">{refused.message}</span>
                 </p>

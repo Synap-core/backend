@@ -22,7 +22,6 @@ const {
   mockGov,
   mockVerifyPermission,
   mockBroadcast,
-  mockEmitSideEffects,
   mockNotifyFromProposal,
   mockCreateEventBackedProposal,
 } = vi.hoisted(() => ({
@@ -35,7 +34,6 @@ const {
   mockGov: vi.fn(),
   mockVerifyPermission: vi.fn(),
   mockBroadcast: vi.fn().mockResolvedValue(undefined),
-  mockEmitSideEffects: vi.fn(),
   mockNotifyFromProposal: vi.fn().mockResolvedValue(undefined),
   mockCreateEventBackedProposal: vi.fn(),
 }));
@@ -126,7 +124,7 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
 }));
 
 vi.mock("@synap/jobs", () => ({ broadcastNotification: mockBroadcast }));
-vi.mock("@synap/events", () => ({ emitSideEffects: mockEmitSideEffects }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../notifications/NotificationService.js", () => ({
   NotificationService: { fromProposal: mockNotifyFromProposal },
 }));
@@ -137,7 +135,7 @@ vi.mock("./event-backed-proposal.js", () => ({
   createEventBackedProposal: mockCreateEventBackedProposal,
 }));
 vi.mock("../lib/event-helpers.js", () => ({
-  logEvent: vi.fn().mockResolvedValue("event-1"),
+  logRequested: vi.fn().mockResolvedValue("event-1"),
 }));
 
 import { previewPermissionDecision as previewPermissionDecisionStrict } from "./permission-check.js";

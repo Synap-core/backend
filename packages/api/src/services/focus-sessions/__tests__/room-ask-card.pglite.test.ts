@@ -101,10 +101,6 @@ vi.mock("../../../notifications/NotificationService.js", async (orig) => {
     },
   };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("../needs-you-raised.js", () => ({
   oweSessionNeedsYou: async (
     _tx: unknown,
@@ -152,6 +148,14 @@ const { roomProjectorInline } =
   await import("../../../__tests__/room-projector-inline.js");
 const { oweSlotsAsked, newQuestionIds } =
   await import("../slot-asked-event.js");
+
+const { handleReactions } = await import("@synap/jobs/workers/reactions.js");
+const { registerReactionEffect } =
+  await import("@synap/jobs/utils/reaction-effects.js");
+const { convergeAsksReactionEffect } =
+  await import("../../reactions/converge-asks-effect.js");
+const { whileWritesFail } =
+  await import("../../../__tests__/while-writes-fail.js");
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -815,6 +819,48 @@ describe("the room projector", () => {
     });
     expect(await rowsOf(channelId)).toHaveLength(0);
     await expectOneCard(channelId);
+  });
+
+  /** A question just asked, its move owed and its room still empty. */
+  async function askedMove() {
+    registerReactionEffect(convergeAsksReactionEffect);
+    const { sessionId, channelId } = await seed(agentSlot());
+    await blockExpectedOutput({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: LABEL,
+      blockedReason: "decision",
+      ask: ASK,
+      agentUserId: BOT,
+    });
+    const { rows } = await q<{ id: string }>(
+      `select transition_id as id from lifecycle_transition_outbox
+        where transition->>'subjectType' = 'slot'
+          and transition->>'sessionId' = $1 and transition->>'to' = 'owed'`,
+      [sessionId]
+    );
+    expect(rows).toHaveLength(1);
+    expect(await rowsOf(channelId)).toHaveLength(0);
+    return { transitionId: rows[0]!.id, channelId };
+  }
+
+  it("one move's reactions job delivered twice posts one card", async () => {
+    const { transitionId, channelId } = await askedMove();
+    expect((await handleReactions({ transitionId })).applied).toBe(1);
+    const posted = await rowsOf(channelId);
+    expect(posted).toHaveLength(1);
+    expect((await handleReactions({ transitionId })).applied).toBe(0);
+    expect(await rowsOf(channelId)).toEqual(posted);
+  });
+
+  it("a post that failed fails the job, and its retry posts one card", async () => {
+    const { transitionId, channelId } = await askedMove();
+    await whileWritesFail(h.client, "messages", () =>
+      expect(handleReactions({ transitionId })).rejects.toThrow()
+    );
+    expect(await rowsOf(channelId)).toHaveLength(0);
+    expect((await handleReactions({ transitionId })).applied).toBe(1);
+    expect(await rowsOf(channelId)).toHaveLength(1);
   });
 
   it("concurrent redeliveries post one card", async () => {

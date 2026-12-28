@@ -147,13 +147,15 @@ import {
   deliveryMismatch,
   dispatchDueOwedEvents,
   dispatchOwed,
-  isObservationFactType,
   oweEvent,
   oweEvents,
   owedEventType,
   uncataloguedFactRefusal,
 } from "../owed-events.js";
-import { OperationalEventTypes } from "../event-types.js";
+import {
+  isObservationFactType,
+  OperationalEventTypes,
+} from "../event-types.js";
 import { OBSERVATION_NAMESPACES } from "@synap-core/types/events";
 import { oweMessageEvent } from "@synap/database";
 
@@ -297,6 +299,60 @@ describe("oweEvent", () => {
     expect(uncataloguedFactRefusal("nobody.knows.completed")).toMatch(
       /^"nobody\.knows\.completed" is not in the fact catalog/
     );
+  });
+});
+
+describe("a pod-wide subject announced from a space", () => {
+  // Negative control: drop `podWideSubject` from the stored payload or from
+  // `owedSideEffect`, and the shared role fires in the lens's space only.
+  it("is stored with the fact and rides its fan-out; absent otherwise", async () => {
+    const fact = {
+      subjectType: "entity_facet",
+      action: "attach",
+      subjectId: SESSION,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      data: { profileSlug: "client" },
+      delivery: "full" as const,
+    };
+    await oweEvents({} as never, [{ ...fact, podWideSubject: true }, fact]);
+    const [shared, bound] = h.inserted;
+    expect(shared.payload.podWideSubject).toBe(true);
+    expect("podWideSubject" in bound.payload).toBe(false);
+
+    for (const [id, row] of [
+      ["shared", shared],
+      ["bound", bound],
+    ] as const)
+      h.rows.set(id, stored({ ...row, id }));
+    await dispatchOwed(["shared", "bound"]);
+    expect(h.fanned.map((f) => f.payload.podWideSubject)).toEqual([
+      true,
+      undefined,
+    ]);
+  });
+});
+
+describe("a refresh", () => {
+  // Negative control: drop `refresh` from `logged`, and every role change logs
+  // an `entity.update` nobody made.
+  it("reaches the reactors and appends no log row", async () => {
+    await oweEvent({} as never, {
+      subjectType: "entity",
+      action: "update",
+      subjectId: SESSION,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      data: { facetChange: true },
+      refresh: true,
+      delivery: "full",
+    });
+    h.rows.set("refresh-1", stored({ ...h.inserted[0], id: "refresh-1" }));
+    expect(await dispatchOwed("refresh-1")).toBe(1);
+    expect(h.appended).toEqual([]);
+    expect(h.fanned).toHaveLength(1);
+    expect(h.fanned[0]!.skip).toEqual([]);
+    expect(h.settled[0]).toMatchObject({ complete: true, eventId: null });
   });
 });
 
@@ -544,7 +600,7 @@ describe("THE ACTING CONTEXT is the row's (inline and sweep act the same)", () =
 
 // ── W-b: the catalog decides the delivery; LOG and SIGNAL ────────────────────
 describe("the catalog decides the delivery (W-b)", () => {
-  const LOGGED = "focus_session.update.completed"; // reach "log"
+  const LOGGED = "workspaceMember.add.completed"; // reach "log"
   const SIGNAL = "connection_sync.progress.completed"; // a projection signal
   const FACT = "focus_session.closed.completed"; // fan-out
 
@@ -565,8 +621,8 @@ describe("the catalog decides the delivery (W-b)", () => {
   it("refuses a mismatched owe before anything is written", async () => {
     await expect(
       oweEvent({} as never, {
-        subjectType: "focus_session",
-        action: "update",
+        subjectType: "workspaceMember",
+        action: "add",
         subjectId: SESSION,
         userId: "person-1",
         data: {},
@@ -582,8 +638,8 @@ describe("LOG delivery: the ONE events row, no reactor (a message fact's indexin
     h.rows.set(
       "fact-1",
       stored({
-        type: "focus_session.update.completed",
-        payload: { action: "update", delivery: "log" },
+        type: "workspaceMember.add.completed",
+        payload: { action: "add", delivery: "log" },
       })
     );
     await dispatchOwed("fact-1");
@@ -740,7 +796,7 @@ describe("an explicit type (message.sent: its subject is the channel)", () => {
   });
 
   it("the message writers' door (registered at load) owes message facts here, delivery log", async () => {
-    const owed = await oweMessageEvent({} as never, {
+    await oweMessageEvent({} as never, {
       type: "message.received",
       userId: "person-1",
       channelId: CHANNEL,
@@ -750,7 +806,6 @@ describe("an explicit type (message.sent: its subject is the channel)", () => {
       data: { authorType: "external" },
       timestamp: AT,
     });
-    expect(owed.door).toBe("outbox");
     expect(h.inserted).toHaveLength(1);
     expect(h.inserted[0]).toMatchObject({
       type: "message.received",

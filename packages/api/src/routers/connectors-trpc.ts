@@ -61,6 +61,7 @@ import {
   capabilities,
   links,
   liveLinkWhere,
+  playbooks as playbooksTable,
   secrets,
   tools,
   workspaces,
@@ -145,6 +146,14 @@ import {
 import { isPersonSession } from "../services/capabilities/market-source-visibility.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
+import {
+  listSetupOffers,
+  SetupOffersInputSchema,
+} from "../services/capabilities/setup-offers.js";
+import {
+  applySetupOffers,
+  ApplySetupOffersInputSchema,
+} from "../services/capabilities/apply-setup-offers.js";
 import { ASK_INVALID_PREFIX } from "@synap-core/types/ask";
 import {
   resolveServiceName,
@@ -1626,6 +1635,109 @@ export const connectorsRouter = router({
           : {}),
       })
     ),
+
+  /**
+   * "Set up for you" after a tool is connected: the automations and playbooks
+   * that USE it (by `{ toolId }` or `{ provider }`). `inPod` = the caller's own
+   * that are not on (draft, paused, off) plus `alreadyOn`; `catalog` = packages
+   * not on the pod whose definition requires the tool's capability. Each level
+   * is `{ ok: false, reason }` when its read failed, never an empty list;
+   * `catalog.unmatchable` counts catalog rows that carry no definition.
+   * NOT_FOUND for a tool the caller cannot see.
+   */
+  setupOffers: protectedProcedure
+    .input(SetupOffersInputSchema)
+    .query(async ({ ctx, input }) => {
+      const result = await listSetupOffers(ctx, input);
+      if (result === "not_found")
+        throw new TRPCError({ code: "NOT_FOUND", message: "Tool not found" });
+      return result;
+    }),
+
+  /**
+   * Switch on the setup offers the person kept (`setupOffers` names them), each
+   * through its own existing door: `automations.activate`, `playbooks.update`
+   * (status active), `marketplace.install`. Every offer is re-matched against
+   * the offers the read returns now. Per offer: `applied`, `proposed` (a door
+   * filed a proposal: that is success, `proposalId` names it) or `failed`
+   * (`reason`). One failing never stops the others. NOT_FOUND for a tool the
+   * caller cannot see. What an applied offer does once on is judged per verb
+   * at run time (see `apply-setup-offers.ts`); `readOnly` echoes the read's claim.
+   */
+  applySetupOffers: protectedProcedure
+    .input(ApplySetupOffersInputSchema)
+    .mutation(async ({ ctx, input }) => {
+      const [
+        { automationsRouter },
+        { playbooksRouter },
+        { marketplaceRouter },
+      ] = await Promise.all([
+        import("./automations.js"),
+        import("./playbooks.js"),
+        import("./marketplace.js"),
+      ]);
+      const result = await applySetupOffers(ctx, input, {
+        activateAutomation: async (id, mode) => {
+          const caller = automationsRouter.createCaller(ctx);
+          if (mode) {
+            // The stamp first, so no run happens unasked. Not "updated" (an
+            // agent's edit proposes): that outcome is the answer, nothing is
+            // switched on.
+            const stamped = (await caller.update({
+              id,
+              metadata: {
+                governance: { forceProposeWrites: mode === "ask_first" },
+              },
+            })) as { status: string; proposalId?: string };
+            if (stamped.status !== "updated") return stamped;
+          }
+          return (await caller.activate({ id })) as {
+            status: string;
+            proposalId?: string;
+          };
+        },
+        activatePlaybook: async (id, mode) => {
+          let metadata: Record<string, unknown> | undefined;
+          if (mode) {
+            const [row] = await db
+              .select({ metadata: playbooksTable.metadata })
+              .from(playbooksTable)
+              .where(eq(playbooksTable.id, id))
+              .limit(1);
+            const governance =
+              (row?.metadata as { governance?: Record<string, unknown> } | null)
+                ?.governance ?? {};
+            metadata = {
+              governance: {
+                ...governance,
+                forceProposeWrites: mode === "ask_first",
+              },
+            };
+          }
+          const out = (await playbooksRouter.createCaller(ctx).update({
+            id,
+            status: "active",
+            ...(metadata ? { metadata } : {}),
+          })) as { status?: string; proposalId?: string };
+          return {
+            status: out.status ?? "applied",
+            proposalId: out.proposalId,
+          };
+        },
+        installPackage: ({ kind, slug, workspaceId }) =>
+          marketplaceRouter.createCaller(ctx).install({
+            kind: kind as never,
+            slug,
+            ...(workspaceId ? { workspaceId } : {}),
+          }) as Promise<{
+            status: string;
+            proposalId?: string;
+          }>,
+      });
+      if (result === "not_found")
+        throw new TRPCError({ code: "NOT_FOUND", message: "Tool not found" });
+      return result;
+    }),
 
   /**
    * "Keep syncing automatically" for one of the caller's connections

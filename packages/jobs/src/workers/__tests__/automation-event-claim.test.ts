@@ -22,6 +22,7 @@ function makeThenable(result: unknown) {
   const chain = () => p;
   p.from = chain;
   p.where = chain;
+  p.for = chain;
   p.set = (v: unknown) => {
     updateSets(v);
     return p;
@@ -82,6 +83,12 @@ vi.mock("@synap/database", (importOriginal) =>
     personsOfOwners: async () => new Map(),
     podWideAutomationAnswersTo: () => ({}),
     db: {
+      // The run door opens the run, its claim and its job in one transaction.
+      transaction: async function (
+        fn: (tx: unknown) => Promise<unknown>
+      ): Promise<unknown> {
+        return fn(this);
+      },
       query: {
         focusSessions: { findFirst: () => Promise.resolve(null) },
         links: { findMany: () => Promise.resolve([]) },
@@ -280,6 +287,8 @@ describe("matcher daily cap (triggerConfig.maxRunsPerDay)", () => {
         workspaceId: "ws-1",
       },
     ],
+    // The rule's row, held while it counts.
+    [],
     // The rolling-day count of runs that RAN (the cap read).
     [{ n }] as never,
   ];

@@ -59,6 +59,7 @@ import {
   type ProvidersRead,
 } from "./provider-connect-model";
 import { connectT } from "./copy";
+import { markCodeHostPressed } from "./code-host-return";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 export interface ProviderConnect {
@@ -340,7 +341,12 @@ export function useProviderConnect(
       codeHostStart.mutate(
         { returnTo },
         {
-          onSuccess: (res) => window.location.assign(res.authorizeUrl),
+          onSuccess: (res) => {
+            // The page that pressed this is gone when the person comes back:
+            // the mark tells the connect step it is the return.
+            markCodeHostPressed();
+            window.location.assign(res.authorizeUrl);
+          },
           onError: (err) => {
             dispatch({ type: "start_failed" });
             if (redirectToLoginIfUnauthorized(err)) return;
@@ -526,10 +532,10 @@ export function connectMark(
   }
 }
 
-const LINE = "text-[13px] text-foreground";
-const WHY = "text-[12.5px] leading-relaxed text-foreground/65";
+const LINE = "type-caption text-foreground";
+const WHY = "type-meta leading-relaxed text-foreground/65";
 const DOOR =
-  "inline-flex items-center gap-1 text-[12.5px] font-medium text-primary underline-offset-2 hover:underline";
+  "inline-flex items-center gap-1 type-meta font-medium text-primary underline-offset-2 hover:underline";
 
 /**
  * The account section: its mark, one line on where it stands, and the move
@@ -565,7 +571,7 @@ export function ProviderConnectSection({
       {(withHeading || mark) && (
         <div className="flex flex-wrap items-center gap-2">
           {withHeading && (
-            <h2 className="text-[13px] font-medium text-foreground">
+            <h2 className="type-caption font-medium text-foreground">
               {t("title")}
             </h2>
           )}
@@ -579,7 +585,7 @@ export function ProviderConnectSection({
         viewerIsPodAdmin={viewerIsPodAdmin}
       />
       {connect.startError && view.kind !== "waiting" && (
-        <p className="text-[12px] text-status-down" role="alert">
+        <p className="type-meta text-status-down" role="alert">
           {connect.startError}
         </p>
       )}
@@ -598,7 +604,7 @@ export function ProviderConnectSection({
           </p>
         )}
       {connect.disconnect.error && (
-        <p className="text-[12px] text-status-down" role="alert">
+        <p className="type-meta text-status-down" role="alert">
           {connect.disconnect.error}
         </p>
       )}

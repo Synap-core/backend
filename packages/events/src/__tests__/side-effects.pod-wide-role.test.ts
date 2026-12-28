@@ -30,7 +30,7 @@ vi.mock("@synap-core/core", () => ({
   config: { server: { vectorSearchEnabled: true } },
 }));
 
-const { emitSideEffects } = await import("../side-effects.js");
+const { fanOutSideEffects } = await import("../side-effects.js");
 
 const matcherJobs = () =>
   send.mock.calls
@@ -41,7 +41,7 @@ beforeEach(() => send.mockClear());
 
 describe("automation matcher reactor — pod-wide role attach", () => {
   it("hands a pod-wide lead attach to the matcher, profileSlug in data", async () => {
-    await emitSideEffects({
+    await fanOutSideEffects({
       subjectType: "entity_facet",
       action: "attach",
       subjectId: "facet-1",
@@ -63,7 +63,7 @@ describe("automation matcher reactor — pod-wide role attach", () => {
   // matcher also reaches the other spaces' rules. A space-bound facet's
   // event carries no flag.
   it("forwards podWideSubject for a shared role attached from a space, and only then", async () => {
-    await emitSideEffects({
+    await fanOutSideEffects({
       subjectType: "entity_facet",
       action: "attach",
       subjectId: "facet-1",
@@ -72,7 +72,7 @@ describe("automation matcher reactor — pod-wide role attach", () => {
       podWideSubject: true,
       data: { entityId: "entity-1", facetId: "facet-1", profileSlug: "client" },
     });
-    await emitSideEffects({
+    await fanOutSideEffects({
       subjectType: "entity_facet",
       action: "attach",
       subjectId: "facet-2",
@@ -97,7 +97,7 @@ describe("automation matcher reactor — pod-wide role attach", () => {
       ["entity_facet", "update"],
       ["entity_facet", "detach"],
     ] as const) {
-      await emitSideEffects({
+      await fanOutSideEffects({
         subjectType,
         action,
         subjectId: "x",

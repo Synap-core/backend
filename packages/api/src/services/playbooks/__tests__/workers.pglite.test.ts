@@ -144,6 +144,7 @@ vi.mock("../../tracks/tracks-service.js", () => ({
 
 import { SQL } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   playbooks,
   skills,
@@ -237,6 +238,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // A cron automation's slot Wait follows its status.
+  await h.client!.exec(pgliteWaitsDdl());
   await q(`insert into users (id, email) values ($1, 'u@example.test')`, [
     USER,
   ]);
@@ -1583,6 +1586,13 @@ describe("a retired schedule becomes an activator, on a write and never at a pod
       schedule: { cron: "*/15 * * * *", enabled: true },
       driver: "paused",
     });
+    const waiting = async (automationId: string) =>
+      (
+        await q<{ n: number }>(
+          `select count(*)::int as n from waits where subject_id = $1 and state = 'waiting'`,
+          [automationId]
+        )
+      ).rows[0]!.n;
     try {
       await convergeActivatorsAtBoot();
       expect((await row(pb.id)).schedule).toEqual({
@@ -1601,6 +1611,7 @@ describe("a retired schedule becomes an activator, on a write and never at a pod
       await q(`update playbooks set status = 'active' where id = $1`, [pb.id]);
       await pass(pb.id);
       expect((await driver(pb.id, pb.automationId)).status).toBe("active");
+      expect(await waiting(pb.automationId)).toBe(1);
 
       // One a person paused is never resumed by the pass.
       await pass(person.id);

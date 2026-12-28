@@ -155,7 +155,7 @@ export function DefaultViewSection({ profile }: { profile: ProfileLike }) {
             <div className="w-full shrink-0 sm:w-56">
               <LookThumb row={row!} />
             </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-2 text-[13px]">
+            <div className="flex min-w-0 flex-1 flex-col gap-2 type-caption">
               {badge && (
                 <StatusPill
                   kind={badge.kind}

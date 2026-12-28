@@ -85,7 +85,7 @@ export interface SentenceBeyond {
  * A subject may appear here only if a REAL emit can reach the automation
  * matcher with it. That is THREE conditions, and only the first is obvious:
  *
- *   1. A producer exists — an `emitSideEffects()` / `recordDomainMutation()`
+ *   1. A producer exists — an `oweEvent()`
  *      call site carrying that `subjectType`. (`BaseRepository.emitCompleted`
  *      does NOT count: it appends to the fact bus for realtime/SSE/sync and
  *      never enqueues `automation-trigger-match`.)
@@ -115,21 +115,18 @@ export interface SentenceBeyond {
  *   that it removed the entry for exactly this reason. A match in a catalog is
  *   not a call site. `sharing` — ZERO producers since its router was deleted.
  *   `user` — a producer exists but passes no workspace (condition 2).
+ *   `inbox_item` — its one producer (`webhooks/intelligence.ts`, `analyzed`)
+ *   passes no workspace either.
  *   `entity_facet` — not a picker subject. Its pattern IS authorable now
  *   (`DOMAIN_SUBJECT_TYPES`), reached only as an entity trigger on a ROLE
  *   (`profileKind: "role"` + `created` → `entity_facet.attach.completed`), so
  *   the picker's one "kind or role" choice covers it.
- *   `projectMember` — reachable, but only through ONE narrow path, and the
- *   emit is GENERIC. `jobs/workers/materializer.ts:313` is the producer: a
- *   post-write `emitSideEffects({ subjectType, … })` over the variable it read
- *   off an approved proposal, which carries a workspace. `:236` is only the
- *   `case "projectMember":` that lets execution reach it — it emits nothing
- *   itself, and citing it as the producer (as an earlier version of this
- *   comment did) hides the fact that a NAME-based grep finds no `projectMember`
- *   emit anywhere. So the honest statement is: it fires for an agent grant that
+ *   `projectMember` — reachable, but only through ONE narrow path, the
+ *   approved request's (`jobs/workers/materialize-commit.ts`, which owes it
+ *   with the proposal's workspace). So the honest statement is: it fires for an agent grant that
  *   went through a proposal, and never for a direct human grant, because
  *   `routers/relations.ts:866` uses `auditLog` alone. A rule here would miss
- *   most real grants. Give that door a `recordDomainMutation` and the subject
+ *   most real grants. Give that door an owed fact and the subject
  *   becomes eligible.
  *   `tag`, `message`, `agent`, `agentRun`, `chatThread`, `workspaceMember`,
  *   `inboxItem` (camel), `feed_item` — no producer at all, on either root.
@@ -175,7 +172,6 @@ export const TRIGGER_SUBJECT_CATEGORIES = [
   "external_message",
   "external_webhook",
   "messaging_account",
-  "inbox_item",
 ] as const;
 
 export type TriggerSubjectCategory =
@@ -402,7 +398,7 @@ export function buildEventPattern(trigger: SentenceTrigger): string {
   const entityAction = VERB_TO_EVENT_ACTION[actionVerb] ?? actionVerb;
 
   // A ROLE "created" = the role ATTACHED. The facet doors emit
-  // `entity_facet.attach` (`emitFacetSideEffects`) with the parent in
+  // `entity_facet.attach` (`oweFacetFacts`) with the parent in
   // `data.entityId` and the role in `data.profileSlug`, so the kind filter
   // below (`profileSlug`) reads the role there unchanged.
   if (isRoleAttachTrigger(trigger)) return ROLE_ATTACH_EVENT_PATTERN;
@@ -418,20 +414,19 @@ export function buildEventPattern(trigger: SentenceTrigger): string {
   // not wrong; the pattern was. Narrowing a choice the author made, invisibly,
   // is the same class as the dropped WHERE operator above.
   //
-  // RESIDUAL, stated rather than hidden: for the four non-`entity` entries the
+  // RESIDUAL, stated rather than hidden: for the three non-`entity` entries the
   // chosen verb is still IGNORED — `notification` + "updated" compiles to
   // `notification.created.completed`, because that is the only notification
   // event with a producer and `notification.update.completed` would be inert.
   // The honest fix is at the PICKER (offer no verb for a subject whose pattern
   // does not vary with one), not here: mapping the verb through would trade a
   // narrowed rule for a dead one. Until a picker does that, an absent verb is
-  // the only fully-truthful choice for these four.
+  // the only fully-truthful choice for these three.
   const PATTERN_MAP: Record<string, string> = {
     entity: `entity.${entityAction}.completed`,
     external_message: "external_message.received.completed",
     capture: "capture.complete.completed",
     notification: "notification.created.completed",
-    inbox_item: "inbox_item.received.completed",
   };
 
   return (
@@ -591,7 +586,7 @@ export function toBackendTrigger(
       triggerType: "cron",
       triggerConfig: {
         // `expression` is the EXECUTOR-TRUE key — AUTHORITATIVE. The cron
-        // scheduler (`jobs/src/workers/automation-cron-scheduler.ts`) and the
+        // scheduler (`jobs/src/workers/automation-schedule-waits.ts`) and the
         // create/update door's `nextRunAt` computation
         // (`routers/automations.ts`) both read `triggerConfig.expression`; a
         // flow compiled with only `.cron` gets `nextRunAt: null` and NEVER

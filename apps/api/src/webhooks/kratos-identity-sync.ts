@@ -2,7 +2,7 @@
  * Kratos `identity.updated` sync: POST /api/webhooks/kratos/.
  *
  * Kratos posts the updated identity; the pod copies it into its `users` row
- * (`syncUserFromKratos`), then fans the change out.
+ * (`syncUserFromKratos`), which owes `user.updated` with it.
  *
  * A failure answers 500 (decision E7 of the durable-events plan 0cd0e3bc,
  * founder-validated in 04c6d6df: never answer 2xx from a catch). This route
@@ -13,8 +13,7 @@
  * today a 500 only reports; it does not cause a retry. The sign-in and
  * settings gates that may block a person are separate routes
  * (`kratos-registration-gate.ts`, `kratos-cloud-trust.ts`); this one only
- * copies data. The sync is an upsert: a redelivery writes the same row again,
- * so answering 500 for a fan-out that could not be queued is safe too.
+ * copies data. The sync is an upsert: a redelivery writes the same row again.
  */
 import { timingSafeEqual } from "crypto";
 import { Hono } from "hono";
@@ -25,13 +24,11 @@ const logger = createLogger({ module: "kratos-webhook" });
 export interface KratosIdentitySyncDeps {
   /** The webhook secret; read on every request (undefined = not configured). */
   secret: () => string | undefined;
-  /** Copy the Kratos identity into the pod's users row. Throws on failure. */
-  syncUser: (identityId: string) => Promise<void>;
   /**
-   * Fan the change out (`user.updated`). Never throws; reports what it could
-   * not do (`queueDown`: nothing was attempted).
+   * Copy the Kratos identity into the pod's users row and owe its
+   * `user.updated`, together. Throws when either fails.
    */
-  emitUpdated: (identityId: string) => Promise<{ queueDown: boolean }>;
+  syncUser: (identityId: string) => Promise<void>;
 }
 
 function safeCompare(a: string, b: string): boolean {
@@ -92,17 +89,6 @@ export function createKratosIdentitySyncRouter(
         "identity.updated not synced — answered 500 so Kratos retries"
       );
       return c.json({ error: "Identity not synced" }, 500);
-    }
-
-    // The sync is an upsert, so a 500 here is safe to repeat: the row is
-    // written again and the fan-out gets another attempt.
-    const fanOut = await deps.emitUpdated(identityId);
-    if (fanOut.queueDown) {
-      logger.error(
-        { identityId },
-        "identity.updated synced but its fan-out has no queue — answered 500"
-      );
-      return c.json({ error: "Identity change not fanned out" }, 500);
     }
 
     logger.info(

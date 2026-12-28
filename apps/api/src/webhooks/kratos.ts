@@ -19,11 +19,11 @@ import {
   ensureUserRow,
   findInviteByToken,
   isKnownInviteType,
+  readPageInviteSubject,
   normalizeIssuerUrl,
   syncUserFromKratos,
 } from "@synap/api";
 import { createLogger } from "@synap-core/core";
-import { fanOutSideEffects } from "@synap/events";
 import { eq, getDb, TrustedIssuerService } from "@synap/database";
 import { users } from "@synap/database/schema";
 import {
@@ -61,16 +61,7 @@ kratosWebhookRouter.route(
   "/",
   createKratosIdentitySyncRouter({
     secret: () => process.env.KRATOS_WEBHOOK_SECRET,
-    syncUser: async (identityId) => {
-      await syncUserFromKratos(identityId);
-    },
-    emitUpdated: (identityId) =>
-      fanOutSideEffects({
-        subjectType: "user",
-        action: "updated",
-        subjectId: identityId,
-        userId: identityId,
-      }),
+    syncUser: syncUserFromKratos,
   })
 );
 
@@ -113,7 +104,10 @@ kratosWebhookRouter.route(
     async findInvite(token) {
       const invite = await findInviteByToken(token);
       // A type this version does not know opens no registration.
-      return invite && isKnownInviteType(invite.type)
+      // Nor does a page whose share is over: there is nothing left to join.
+      return invite &&
+        isKnownInviteType(invite.type) &&
+        (invite.type !== "page" || (await readPageInviteSubject(invite)))
         ? { email: invite.email, expiresAt: invite.expiresAt }
         : null;
     },
@@ -122,8 +116,13 @@ kratosWebhookRouter.route(
       if (!invite || invite.expiresAt < new Date()) return "gone";
       // The same two steps as the console's "Create account and join"
       // (`/setup/accept-invite`): the pod user row, then the one accept door.
-      await ensureUserRow(kratosIdentityId, email, name);
+      // A page's accept needs no user row and may find its share ended: it goes
+      // first, so a failed one leaves no row behind (the caller removes the
+      // identity).
+      const isPage = invite.type === "page";
+      if (!isPage) await ensureUserRow(kratosIdentityId, email, name);
       await acceptInviteFor(invite, { id: kratosIdentityId, email });
+      if (isPage) await ensureUserRow(kratosIdentityId, email, name);
       return "accepted";
     },
   })

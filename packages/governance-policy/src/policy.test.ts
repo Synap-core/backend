@@ -32,7 +32,7 @@ import {
  * `requiredPermissionFor` (directly, or via `checkPermissionOrPropose` /
  * `checkAutomationWriteOrPropose`) across packages/api/src and
  * packages/jobs/src in production code, as of this wave. Excludes verbs that
- * only ever appear as `auditLog({ action: ... })` / `emitSideEffects({
+ * only ever appear as `auditLog({ action: ... })` / `oweEvent(tx, {
  * action: ... })` payload fields (e.g. "received", "stage_changed",
  * "grant_ai_access") — those never reach `requiredPermissionFor` and are not
  * RBAC-gated by this function. ("recap" DOES reach the gate — run-session-recap.ts

@@ -214,11 +214,11 @@ function ProcessesInner() {
         skeletonRows={4}
         footer={
           loading || list.isError ? undefined : outside === null ? (
-            <p className="px-1 pt-3 text-[12px] text-foreground/65">
+            <p className="px-1 pt-3 type-meta text-foreground/65">
               {t("list.outsideFailed")}
             </p>
           ) : outsideActive > 0 ? (
-            <p className="flex flex-wrap items-center gap-2 px-1 pt-3 text-[12px] text-foreground/65">
+            <p className="flex flex-wrap items-center gap-2 px-1 pt-3 type-meta text-foreground/65">
               {t("list.outside", { n: outsideActive })}
               <Link
                 href={navHref("automations", { process: "outside" })}

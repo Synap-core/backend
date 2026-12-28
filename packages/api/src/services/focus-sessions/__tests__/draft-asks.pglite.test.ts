@@ -84,9 +84,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       h.effects.push(f);
       h.events.push({ type: f.type, data: f.data });
     }),
-    emitSideEffects: async (p: Record<string, unknown>) => {
-      h.effects.push(p);
-    },
   };
 });
 vi.mock("../../../notifications/expo-push.js", () => ({
@@ -103,7 +100,7 @@ vi.mock("../../../utils/channel-visibility.js", async () => {
   return { channelVisibilityWhere: () => sql`true` };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async (
+  logRequested: async (
     _userId: string,
     type: string,
     data: Record<string, unknown>

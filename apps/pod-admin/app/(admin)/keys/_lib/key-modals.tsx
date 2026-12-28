@@ -60,7 +60,7 @@ export function RevealKeyModal({
           </span>
         </ModalHeader>
         <ModalBody className="gap-3 pb-2">
-          <p className="text-[12.5px] text-foreground/85">
+          <p className="type-meta text-foreground/85">
             Save <span className="font-medium">{keyName}</span> now — this is
             the only time it will be shown.
           </p>
@@ -72,7 +72,7 @@ export function RevealKeyModal({
           >
             {plaintext}
           </Snippet>
-          <p className="text-[11.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             Treat this like a password. Anyone with the key can act on this pod
             within its scopes.
           </p>

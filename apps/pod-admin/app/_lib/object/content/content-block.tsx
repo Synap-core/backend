@@ -59,7 +59,7 @@ export function ContentBody({
     case "text":
       return (
         <p
-          className={`${contentMeasureClass(measure)} whitespace-pre-wrap break-words text-[14px] leading-relaxed text-foreground/90`}
+          className={`${contentMeasureClass(measure)} whitespace-pre-wrap break-words type-row-title leading-relaxed text-foreground/90`}
         >
           {prepared.text}
         </p>
@@ -67,7 +67,7 @@ export function ContentBody({
     case "code":
     case "source":
       return (
-        <pre className="max-h-[32rem] overflow-auto rounded-lg bg-foreground/[0.05] px-3 py-2.5 font-mono text-[12.5px] leading-relaxed text-foreground/90">
+        <pre className="max-h-[32rem] overflow-auto rounded-lg bg-foreground/[0.05] px-3 py-2.5 font-mono type-meta leading-relaxed text-foreground/90">
           <code>{prepared.text}</code>
         </pre>
       );
@@ -78,7 +78,7 @@ export function ContentBody({
 function TruncatedNote({ shownPercent }: { shownPercent: number }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-foreground/[0.06] pt-2">
-      <p className="text-[12.5px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         Showing about {shownPercent}% of this.
       </p>
     </div>
@@ -283,7 +283,7 @@ export function DocumentContentSection({
 
 function ContentNote({ content }: { content: DocumentContent }) {
   const note = (text: string) => (
-    <p className="text-[12.5px] text-foreground/65">{text}</p>
+    <p className="type-meta text-foreground/65">{text}</p>
   );
   switch (content.kind) {
     case "hidden":
@@ -298,7 +298,7 @@ function ContentNote({ content }: { content: DocumentContent }) {
       return note("The content couldn’t be loaded. Try again.");
     case "link":
       return content.href ? (
-        <p className="text-[13px] text-foreground/85">
+        <p className="type-caption text-foreground/85">
           Points to{" "}
           <a
             href={content.href}

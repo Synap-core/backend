@@ -136,7 +136,7 @@ export function KratosFields({
     <form className="flex flex-col gap-4" onSubmit={submit}>
       {error ? (
         <div
-          className="flex items-start gap-2 rounded-medium bg-danger/10 p-3 text-[13px] text-danger ring-1 ring-inset ring-danger/30"
+          className="flex items-start gap-2 rounded-medium bg-danger/10 p-3 type-caption text-danger ring-1 ring-inset ring-danger/30"
           role="alert"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />

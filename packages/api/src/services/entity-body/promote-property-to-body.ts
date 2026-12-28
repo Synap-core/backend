@@ -52,7 +52,9 @@ import {
   type UndoPromoteToBodyRefusal,
 } from "@synap-core/types/documents";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { auditLog } from "../../utils/audit-log.js";
+import { commitEntityWrite } from "../entities/entity-fact.js";
 import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
 
 const logger = createLogger({ module: "promote-property-to-body" });
@@ -97,6 +99,7 @@ async function lockWritableEntity(tx: Tx, userId: string, entityId: string) {
       userId: entities.userId,
       workspaceId: entities.workspaceId,
       profileId: entities.profileId,
+      type: entities.type,
       title: entities.title,
       documentId: entities.documentId,
       properties: entities.properties,
@@ -152,84 +155,83 @@ export async function promotePropertyToBody(input: {
     );
   }
 
-  const outcome = await db.transaction(async (tx) => {
-    const entity = await lockWritableEntity(tx, userId, entityId);
-    if (
-      !(await isBodyProperty(
-        entity.profileId,
-        entity.workspaceId,
-        propertySlug
-      ))
-    ) {
-      return refuse(
-        "not_body_property",
-        "Only the field that holds this object's main text can become its document."
-      );
+  const { result: outcome, afterCommit } = await commitEntityWrite(
+    db,
+    async (tx, events) => {
+      const entity = await lockWritableEntity(tx, userId, entityId);
+      if (
+        !(await isBodyProperty(
+          entity.profileId,
+          entity.workspaceId,
+          propertySlug
+        ))
+      ) {
+        return refuse(
+          "not_body_property",
+          "Only the field that holds this object's main text can become its document."
+        );
+      }
+      if (entity.documentId) {
+        return refuse(
+          "body_exists",
+          "This object already has a document. Nothing was moved."
+        );
+      }
+      const properties = (entity.properties ?? {}) as Record<string, unknown>;
+      const value = properties[propertySlug];
+      if (typeof value !== "string" || !value.trim()) {
+        return refuse("empty_value", "There is no text to move.");
+      }
+
+      // The ONE create door (fresh key + row + v1 checkpoint), in THIS tx.
+      const doc = await createDocumentWithContent(tx, events, {
+        ownerUserId: userId,
+        workspaceId: entity.workspaceId,
+        title: entity.title || "Untitled",
+        type: "markdown",
+        content: value,
+        mimeType: "text/markdown",
+        provenance: { createdByKind: "human" },
+      });
+      const stamp: PromotedFromStamp = {
+        entityId,
+        propertySlug,
+        revision: doc.contentRevision,
+      };
+      await tx
+        .update(documents)
+        .set({
+          metadata: {
+            ...((doc.metadata ?? {}) as Record<string, unknown>),
+            promotedFrom: stamp,
+          },
+        })
+        .where(eq(documents.id, doc.id));
+
+      const { [propertySlug]: _moved, ...rest } = properties;
+      await tx
+        .update(entities)
+        .set({ documentId: doc.id, properties: rest, updatedAt: new Date() })
+        .where(eq(entities.id, entityId));
+
+      return {
+        status: "promoted" as const,
+        entityId,
+        propertySlug,
+        documentId: doc.id,
+        revision: doc.contentRevision,
+        workspaceId: entity.workspaceId,
+        owed: await oweEntityUpdate(tx, userId, entity, [
+          propertySlug,
+          "documentId",
+        ]),
+      };
     }
-    if (entity.documentId) {
-      return refuse(
-        "body_exists",
-        "This object already has a document. Nothing was moved."
-      );
-    }
-    const properties = (entity.properties ?? {}) as Record<string, unknown>;
-    const value = properties[propertySlug];
-    if (typeof value !== "string" || !value.trim()) {
-      return refuse("empty_value", "There is no text to move.");
-    }
+  );
 
-    // The ONE create door (fresh key + row + v1 checkpoint), in THIS tx.
-    const doc = await createDocumentWithContent(tx, eventRepository, {
-      ownerUserId: userId,
-      workspaceId: entity.workspaceId,
-      title: entity.title || "Untitled",
-      type: "markdown",
-      content: value,
-      mimeType: "text/markdown",
-      provenance: { createdByKind: "human" },
-    });
-    const stamp: PromotedFromStamp = {
-      entityId,
-      propertySlug,
-      revision: doc.contentRevision,
-    };
-    await tx
-      .update(documents)
-      .set({
-        metadata: {
-          ...((doc.metadata ?? {}) as Record<string, unknown>),
-          promotedFrom: stamp,
-        },
-      })
-      .where(eq(documents.id, doc.id));
-
-    const { [propertySlug]: _moved, ...rest } = properties;
-    await tx
-      .update(entities)
-      .set({ documentId: doc.id, properties: rest, updatedAt: new Date() })
-      .where(eq(entities.id, entityId));
-
-    return {
-      status: "promoted" as const,
-      entityId,
-      propertySlug,
-      documentId: doc.id,
-      revision: doc.contentRevision,
-      workspaceId: entity.workspaceId,
-      profileId: entity.profileId,
-      properties: rest,
-    };
-  });
-
+  await afterCommit();
   if (outcome.status !== "promoted") return outcome;
-  await afterEntityWrite({
-    userId,
-    entityId,
-    workspaceId: outcome.workspaceId,
-    profileId: outcome.profileId,
-    properties: outcome.properties,
-    changedKeys: [propertySlug, "documentId"],
-  });
+  await deliverEntityUpdate(userId, entityId, outcome);
   return {
     status: "promoted",
     entityId,
@@ -246,7 +248,7 @@ export async function undoPromotePropertyToBody(input: {
 }): Promise<UndoPromotePropertyToBodyResult> {
   const { userId, entityId, documentId } = input;
 
-  const outcome = await db.transaction(async (tx) => {
+  const { result: outcome } = await commitEntityWrite(db, async (tx) => {
     const entity = await lockWritableEntity(tx, userId, entityId);
     const [doc] = await tx
       .select({
@@ -298,8 +300,10 @@ export async function undoPromotePropertyToBody(input: {
       status: "restored" as const,
       propertySlug: stamp.propertySlug,
       workspaceId: entity.workspaceId,
-      profileId: entity.profileId,
-      properties: restored,
+      owed: await oweEntityUpdate(tx, userId, entity, [
+        stamp.propertySlug,
+        "documentId",
+      ]),
     };
   });
 
@@ -315,14 +319,7 @@ export async function undoPromotePropertyToBody(input: {
         "[undoPromotePropertyToBody] the unlinked document was not deleted"
       )
     );
-  await afterEntityWrite({
-    userId,
-    entityId,
-    workspaceId: outcome.workspaceId,
-    profileId: outcome.profileId,
-    properties: outcome.properties,
-    changedKeys: [outcome.propertySlug, "documentId"],
-  });
+  await deliverEntityUpdate(userId, entityId, outcome);
   return {
     status: "restored",
     entityId,
@@ -331,24 +328,43 @@ export async function undoPromotePropertyToBody(input: {
   };
 }
 
-/** The timeline + fan-out record, after the commit. */
-async function afterEntityWrite(opts: {
-  userId: string;
-  entityId: string;
-  workspaceId: string | null;
-  profileId: string | null;
-  properties: Record<string, unknown>;
-  changedKeys: string[];
-}): Promise<void> {
-  // The property index follows the write by itself: the database keeps it
-  // on every entity write (migration 0479).
-  await recordDomainMutation({
+/**
+ * The entity's `entity.update.completed`, owed in the move's transaction. The
+ * property index follows the write by itself (migration 0479).
+ */
+function oweEntityUpdate(
+  tx: Tx,
+  userId: string,
+  entity: { id: string; type: string | null; workspaceId: string | null },
+  changedKeys: string[]
+): Promise<OwedEvent> {
+  return oweEvent(tx, {
     subjectType: "entity",
     action: "update",
-    subjectId: opts.entityId,
-    userId: opts.userId,
-    workspaceId: opts.workspaceId,
-    data: { changedKeys: opts.changedKeys },
-    logData: {},
+    subjectId: entity.id,
+    userId,
+    workspaceId: entity.workspaceId,
+    data: { changedKeys, profileSlug: entity.type ?? undefined },
+    delivery: "full",
   });
+}
+
+/** After the commit: the log row under the owed id, then the delivery. */
+async function deliverEntityUpdate(
+  userId: string,
+  entityId: string,
+  write: { workspaceId: string | null; owed: OwedEvent }
+): Promise<void> {
+  await auditLog({
+    subjectType: "entity",
+    action: "update",
+    phase: "completed",
+    subjectId: entityId,
+    userId,
+    workspaceId: write.workspaceId,
+    data: {},
+    id: write.owed.id,
+    timestamp: write.owed.at,
+  });
+  await dispatchOwed(write.owed);
 }

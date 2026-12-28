@@ -33,12 +33,12 @@ const BACKEND = join(__dirname, "..", "..", "..", "..");
 const LISTENER = "packages/api/src/utils/session-changed-listener.ts";
 /**
  * The fact catalog NAMES the type `focus_session.update.completed` (and its
- * `FOCUS_SESSION_UPDATED` key) because the doors still LOG it (`auditLog`): a
- * catalogued name is not an emit and not a push, it is the vocabulary the
- * outbox door will check types against (`emitted-types-catalogued`). The
- * file is `reach: "log"` only; nothing in it can produce the wire event.
+ * `FOCUS_SESSION_UPDATED` key): an ordinary edit is logged under it, an undone
+ * one is owed. A catalogued name is not an emit and not a push, it is the
+ * vocabulary the outbox door checks types against (`emitted-types-catalogued`).
+ * Nothing in the file can produce the wire event.
  */
-const CATALOG_OF_LOGGED_TYPES = "packages/events/src/logged-event-types.ts";
+const FACT_CATALOG = "packages/events/src/event-types.ts";
 
 const WIRE_LITERAL = /["'`]focus_session:updated["'`]/;
 const BRIDGE_EVENT_LITERAL =
@@ -93,8 +93,8 @@ function scan() {
         if (BRIDGE_EVENT_LITERAL.test(line)) hits.push(at);
         return;
       }
-      // The catalog of logged-only types may name the type, never the wire.
-      if (rel === CATALOG_OF_LOGGED_TYPES) {
+      // The catalog may name the type, never the wire.
+      if (rel === FACT_CATALOG) {
         if (WIRE_LITERAL.test(line)) hits.push(at);
         return;
       }

@@ -80,7 +80,7 @@ vi.mock("../../utils/split-brain-service.js", () => ({
 vi.mock("../../utils/audit-log.js", () => ({
   auditLog: vi.fn(async () => ({ id: "audit-1" })),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => undefined }));
+vi.mock("@synap/events", () => ({}));
 
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
@@ -163,7 +163,6 @@ async function approve(gate: Record<string, unknown>) {
     deps: {
       reportProposalOutcome: () => undefined,
       emitProposalReviewed: () => undefined,
-      emitSideEffects: () => undefined,
       notify: async () => undefined,
     },
   } as never);

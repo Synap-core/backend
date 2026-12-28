@@ -11,7 +11,7 @@
  * the doors write exists.
  *
  * Stubbed, and why:
- *  - `emitSideEffects` — realtime/notification fan-out with its own suites
+ *  - the delivery of an owed fact — a fan-out with its own suites
  *    (importOriginal + spread, never a total mock).
  *  - `isPodReadOnly` — the split-brain guard every mutation passes; it reads the
  *    sync-generation table, which is not modelled here. Pinned to "writable".
@@ -49,7 +49,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   // The filed proposal owes its fact for real (`event_outbox`); the
   // after-commit delivery is not run.
   dispatchOwed: async () => 0,

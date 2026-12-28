@@ -144,6 +144,9 @@ export const EVENT_STREAM_BY_SUBJECT: Readonly<Record<string, EventStream>> = {
   messaging_account: "system",
   external_webhook: "system",
   accessLogs: "system",
+  issuer: "system",
+  intelligence_service: "system",
+  intake: "system",
 
   // ── legacy plural twins: the permission-check `auditLog` doors write
   //    them (logged-event-types.ts "SINGULAR/PLURAL TWINS"); same stream as

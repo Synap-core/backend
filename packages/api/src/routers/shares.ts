@@ -50,6 +50,17 @@
  *   - revokePublication  kill a record's public url for good: revoked
  *                  + frozen by the 0276 trigger; publishing again mints a NEW
  *                  url. Direct for everyone, agents included.
+ *   - sharePage    share ONE VERSION of a made page with ONE PERSON by email
+ *                  (`services/sharing/page-share.ts`): a frozen copy only
+ *                  they open, once signed in. Owner of the page or an admin
+ *                  of its space: direct (the invite link's token ONCE).
+ *                  Agent: always a proposal.
+ *   - updatePage   send them another version (same gate as sharePage).
+ *   - unsharePage  stop, permanently. Direct for everyone.
+ *   - openPage     the read, for the person it was shared with and nobody
+ *                  else; every miss is one NOT_FOUND. Never an id.
+ *   - listPageShares  who a page is shared with by name, and its newest
+ *                  version (the one to send). Signed-in owner/admin only.
  *   - configureSite / publishSite / rotateSiteToken / unpublishSite /
  *     revokeSite / siteStatus   a published PROJECT is a site
  *                  (`services/sharing/site-service.ts`): configure = owner
@@ -105,6 +116,13 @@ import {
   SITE_PUBLISH_MAX_CHARTS,
   unpublishChartsFromSite,
 } from "../services/sharing/site-charts.js";
+import {
+  listPageShares,
+  openSharedPage,
+  sharePageWithPerson,
+  unsharePage,
+  updatePageShare,
+} from "../services/sharing/page-share.js";
 import {
   publishResource,
   revokePublication,
@@ -252,6 +270,63 @@ export const sharesRouter = router({
     .input(z.object({ resourceType: Kind, resourceId: Uuid }))
     .mutation(({ input, ctx }) =>
       revokePublication(shareActorFromCtx(ctx), input)
+    ),
+
+  sharePage: credentialProcedure
+    .input(
+      z.object({
+        documentId: Uuid,
+        // The version previewed (`listPageShares.latestVersion.id`).
+        versionId: Uuid,
+        email: z.string().trim().email().max(320),
+        // Absent = no expiry (it clears one set before).
+        expiresAt: z.coerce.date().nullable().optional(),
+        reasoning: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(({ input, ctx }) =>
+      sharePageWithPerson(
+        { ...shareActorFromCtx(ctx), reasoning: input.reasoning },
+        {
+          documentId: input.documentId,
+          versionId: input.versionId,
+          email: input.email,
+          expiresAt: input.expiresAt ?? null,
+        }
+      )
+    ),
+
+  updatePage: credentialProcedure
+    .input(
+      z.object({
+        shareId: Uuid,
+        versionId: Uuid,
+        reasoning: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(({ input, ctx }) =>
+      updatePageShare(
+        { ...shareActorFromCtx(ctx), reasoning: input.reasoning },
+        { shareId: input.shareId, versionId: input.versionId }
+      )
+    ),
+
+  unsharePage: protectedProcedure
+    .input(z.object({ shareId: Uuid }))
+    .mutation(({ input, ctx }) =>
+      unsharePage(shareActorFromCtx(ctx), input.shareId)
+    ),
+
+  openPage: protectedProcedure
+    .input(z.object({ shareId: Uuid }))
+    .query(({ input, ctx }) =>
+      openSharedPage(shareActorFromCtx(ctx), input.shareId)
+    ),
+
+  listPageShares: protectedProcedure
+    .input(z.object({ documentId: Uuid }))
+    .query(({ input, ctx }) =>
+      listPageShares(shareActorFromCtx(ctx), input.documentId)
     ),
 
   // The config is validated (strictly) by the service, which owns its schema.

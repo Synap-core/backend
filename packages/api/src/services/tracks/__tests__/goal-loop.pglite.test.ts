@@ -3,13 +3,13 @@
  * runs read (`loadGoalRuns` → `deriveGoalCriteria`), the REAL session start
  * door (`createFocusSession`, whose gate payload is what the person reviews),
  * the REAL goal write door (`setTrackDirection`, `startTrack`), the REAL
- * event reactor and the REAL sweep. Rows are read back from PGlite.
+ * rule effect and the REAL sweep. Rows are read back from PGlite.
  *
  * Stubbed, only at infrastructure seams: `checkPermissionOrPropose` — a
  * stand-in that PROPOSES for an agent or a forced proposal (inserting the
  * pending row the real door would, so the loop's own counts read it) and
  * GRANTS a person; the notification write (it inserts the row, so the once-
- * per-stop check reads it); `emitSideEffects`; realtime; the session channel.
+ * per-stop check reads it); the fan-out; realtime; the session channel.
  *
  * Each case names the WRONG rule it rules out.
  */
@@ -123,15 +123,12 @@ vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
 vi.mock("@synap/events", () => ({
-  // The goal's facts are OWED and delivered (durable-events E2, FULL):
-  // `oweAndDispatch` is the door they reach, recorded as the emit was.
-  oweAndDispatch: async (p: Record<string, unknown>) => {
+  // The goal's facts are owed in its transaction, recorded as the emit was.
+  oweEvent: async (_tx: unknown, p: Record<string, unknown>) => {
     h.emits.push(p);
-    return null;
+    return { id: "owed" };
   },
-  emitSideEffects: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-  },
+  dispatchOwed: async () => 0,
   registerReactor: () => {},
 }));
 vi.mock("../../focus-sessions/ensure-session-channel.js", async (orig) => ({
@@ -170,6 +167,11 @@ import { runGoalLoop, sweepGoalLoops } from "../goal-loop.js";
 import { asRunCriterion } from "../goal-run-criteria.js";
 import { goalLoopReactionEffect } from "../../reactions/goal-loop-effect.js";
 import { runSessionRule } from "../../../__tests__/session-rule.js";
+import { listEnabledWorkers } from "../../playbooks/workers.js";
+import {
+  BUILT_IN_REACTIONS,
+  factReactionMatches,
+} from "@synap/jobs/utils/reactions.js";
 import { setTrackDirection, startTrack } from "../tracks-service.js";
 
 const OWNER = "user-owner";
@@ -834,6 +836,49 @@ describe("the seams that run it", () => {
     expect((loopCalls()[0]!.data as { trackId: string }).trackId).toBe(id);
     // The same fact again: the pending proposal holds it (one outcome).
     await runSessionRule(goalLoopReactionEffect, closed, OWNER);
+    expect(loopCalls()).toHaveLength(1);
+  });
+
+  /** The goal's own change, as the outbox delivers it. */
+  const changed = (goalId: string) => ({
+    type: "track.update.completed",
+    subjectType: "track",
+    subjectId: goalId,
+    sessionId: null,
+    data: { trackId: goalId, loop: "on" },
+  });
+
+  it("a changed goal proposes its next run through its rule, once however often it is delivered", async () => {
+    const id = await goal({});
+    // Rules out: the effect working while no rule sends it a goal's change.
+    expect(
+      BUILT_IN_REACTIONS.filter(
+        (r) =>
+          r.do.effect === "run_goal_loop" && factReactionMatches(r, changed(id))
+      ).map((r) => r.id)
+    ).toEqual(["builtin:changed-goal-looks-for-next"]);
+
+    expect(
+      await runSessionRule(goalLoopReactionEffect, id, OWNER, changed(id))
+    ).toMatchObject([{ status: "applied" }]);
+    expect(loopCalls()).toHaveLength(1);
+    expect((loopCalls()[0]!.data as { trackId: string }).trackId).toBe(id);
+    expect(
+      await runSessionRule(goalLoopReactionEffect, id, OWNER, changed(id))
+    ).toEqual([{ status: "unchanged" }]);
+    expect(loopCalls()).toHaveLength(1);
+  });
+
+  it("a loop that fails throws, so the job is retried; the retry proposes", async () => {
+    const id = await goal({});
+    vi.mocked(listEnabledWorkers).mockRejectedValueOnce(
+      new Error("connection terminated")
+    );
+    await expect(
+      runSessionRule(goalLoopReactionEffect, id, OWNER, changed(id))
+    ).rejects.toThrow(/connection terminated/);
+    expect(loopCalls()).toHaveLength(0);
+    await runSessionRule(goalLoopReactionEffect, id, OWNER, changed(id));
     expect(loopCalls()).toHaveLength(1);
   });
 

@@ -1295,6 +1295,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "published_collection",
     addedBy: "0336_site_collections.sql",
   },
+  // A page shared with one person (0588). The guest probe of every signed-in
+  // write reads `grantee_user_id`, so without it every write 500s.
+  {
+    table: "resource_shares",
+    column: "grantee_user_id",
+    addedBy: "0588_person_page_shares.sql",
+  },
+  {
+    table: "resource_shares",
+    column: "grantee_email",
+    addedBy: "0588_person_page_shares.sql",
+  },
 
   // A session's OWN phases (0270). Every session read selects `stages`, so a
   // missing column 500s every session door exactly as `criteria` would.
@@ -2656,8 +2668,8 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "claimed_until",
     addedBy: "0372_inbound_deliveries_and_observation_keys.sql",
   },
-  // The door of a row with no inbound source (0500, the n8n inbox). Absence
-  // means every n8n item fails to store, and its door answers 500.
+  // The door of a row with no inbound source (0500). Absence means every
+  // delivery of a provider's own door fails to store, and it answers 500.
   {
     table: "inbound_deliveries",
     column: "source",

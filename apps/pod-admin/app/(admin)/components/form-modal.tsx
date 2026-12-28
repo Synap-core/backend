@@ -57,12 +57,12 @@ export function FormModal({
           }}
         >
           <ModalHeader className="pb-2">
-            <h2 className="text-[15px] font-medium text-foreground">{title}</h2>
+            <h2 className="type-body font-medium text-foreground">{title}</h2>
           </ModalHeader>
           <ModalBody className="gap-3 pb-2">
             {children}
             {error && (
-              <p role="alert" className="text-[12.5px] text-status-down">
+              <p role="alert" className="type-meta text-status-down">
                 {error}
               </p>
             )}

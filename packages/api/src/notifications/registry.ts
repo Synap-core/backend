@@ -562,7 +562,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * A goal this goal waited on (`blocked_by`) ENDED, and that is news:
      * closed and NOTHING else holds it now (the last-open-blocker rule), or
      * dropped (it did not deliver: the goal waits until its owner re-plans).
-     * Producer: the `session-unblock-notify` reactor
+     * Producer: `builtin:ended-goal-tells-waiting`
      * (`notifications/session-unblock-reactor.ts`, code-core F6 — one rule
      * for "a blocker ended"), off the status door's `track.update` status
      * move; re-derived from the rows. `sourceId` is the WAITING goal — where
@@ -1946,7 +1946,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * (Asana's rule, and the reason the reactor re-derives `openBlockerIds`
      * instead of reacting to the close alone). A blocker is a session that
      * closed or a GOAL that closed (code-core F6). Producer: the
-     * `session-unblock-notify` reactor (`session-unblock-reactor.ts`).
+     * unblock rules (`session-unblock-reactor.ts`).
      */
     type: "session.unblocked",
     category: "system",
@@ -2012,7 +2012,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * A GOAL this session waited on (`blocked_by`) was DROPPED: it did not
      * deliver, so the session waits until its owner re-plans. A goal that
      * closed is `session.unblocked` instead, once nothing else holds the
-     * session (code-core F6). Producer: the `session-unblock-notify` reactor
+     * session (code-core F6). Producer: `builtin:ended-goal-tells-waiting`
      * (`notifications/session-unblock-reactor.ts`). `sourceId` is the
      * waiting session.
      */

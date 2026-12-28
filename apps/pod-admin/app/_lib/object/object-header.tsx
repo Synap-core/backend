@@ -45,7 +45,7 @@ export function Breadcrumbs({ crumbs }: { crumbs: ObjectCrumb[] }) {
     <nav aria-label="Breadcrumb" className="md:hidden">
       <Link
         href={parent.href}
-        className="inline-flex max-w-full items-center gap-1 rounded-sm text-[12px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="inline-flex max-w-full items-center gap-1 rounded-sm type-meta text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         <ChevronLeft aria-hidden className="h-3.5 w-3.5 shrink-0" />
         <span className="truncate">{parent.label}</span>
@@ -141,16 +141,16 @@ export function ObjectHeader({
           )}
           <div className="flex min-w-0 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <h1 className="min-w-0 break-words text-balance font-heading text-[22px] font-medium leading-tight tracking-tight text-foreground">
+              <h1 className="min-w-0 break-words text-balance font-heading type-title font-medium leading-tight tracking-tight text-foreground">
                 {title}
               </h1>
               {status && <StatusPill {...status} />}
-              <div className="flex items-center gap-1.5 text-[12.5px] text-foreground/65">
+              <div className="flex items-center gap-1.5 type-meta text-foreground/65">
                 {nounLine}
               </div>
             </div>
             {summary && (
-              <p className="max-w-2xl text-[13px] leading-relaxed text-foreground/65">
+              <p className="max-w-2xl type-caption leading-relaxed text-foreground/65">
                 {summary}
               </p>
             )}

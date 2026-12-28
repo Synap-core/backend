@@ -363,8 +363,7 @@ export async function loadRunsUsedParts(
 /**
  * Slack under the earliest `created_at` for the close-event time bound.
  * `focus_sessions.created_at` is stamped by the DATABASE clock (`defaultNow()`)
- * and the close event's `events.timestamp` by the API's (`logEvent`:
- * `new Date()`), so the two can skew; a day absorbs any sane skew and costs at
+ * and the close event's `events.timestamp` by the API's (`new Date()`), so the two can skew; a day absorbs any sane skew and costs at
  * most one more weekly chunk.
  */
 const CLOSE_EVENT_BOUND_SLACK_MS = 24 * 60 * 60 * 1000;
@@ -378,8 +377,8 @@ const CLOSE_EVENT_BOUND_SLACK_MS = 24 * 60 * 60 * 1000;
  * exclude the chunks older than the sessions.
  *
  * WHY THE BOUND IS SAFE: a session's close event cannot precede its creation.
- * The one close door (`complete-session.ts`) writes it through `logEvent`
- * with `timestamp: new Date()` at close time, never backdated, and nothing
+ * The one close door (`complete-session.ts`) owes it with the close, its
+ * `timestamp` the time of the owe, never backdated, and nothing
  * rewrites `focus_sessions.created_at` after insert. A peer's sync replay
  * carries both the session's `createdAt` and the event's `timestamp` from the
  * origin pod, so they stay ordered. Not covered: a replayed session row

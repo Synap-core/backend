@@ -25,7 +25,6 @@ const WORKSPACE = "ws-1";
 
 const mocks = vi.hoisted(() => ({
   gate: vi.fn(),
-  emitSideEffects: vi.fn(),
   /** Every `db.update(focus_sessions).set()` payload the STEP itself writes. */
   sets: [] as Array<Record<string, unknown>>,
   sessionRow: undefined as Record<string, unknown> | undefined,
@@ -49,11 +48,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     }),
   };
   return { ...actual, db };
-});
-
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@synap/events")>();
-  return { ...actual, emitSideEffects: mocks.emitSideEffects };
 });
 
 vi.mock("../../utils/automation-governance.js", async (importOriginal) => {
@@ -108,7 +102,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.sets.length = 0;
   mocks.gate.mockResolvedValue({ allowed: true });
-  mocks.emitSideEffects.mockResolvedValue(undefined);
   mocks.sessionRow = {
     id: SESSION,
     userId: OWNER,

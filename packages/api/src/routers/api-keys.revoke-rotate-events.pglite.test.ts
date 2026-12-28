@@ -21,6 +21,8 @@ const h = vi.hoisted(() => ({
   audits: [] as Array<Record<string, unknown>>,
   effects: [] as Array<Record<string, unknown>>,
   gates: [] as Array<Record<string, unknown>>,
+  /** The type whose owe fails now. */
+  failType: null as string | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -61,8 +63,9 @@ vi.mock("@synap/events", async (importOriginal) => {
   const { captureOwedFacts } = await import("../__tests__/owed-facts.js");
   return {
     ...actual,
-    ...captureOwedFacts(actual, (f) => h.effects.push(f)),
-    emitSideEffects: async () => undefined,
+    ...captureOwedFacts(actual, (f) => h.effects.push(f), {
+      failType: () => h.failType,
+    }),
     dispatchOwed: async () => 0,
   };
 });
@@ -129,6 +132,7 @@ beforeEach(() => {
   h.audits = [];
   h.effects = [];
   h.gates = [];
+  h.failType = null;
 });
 
 describe("API key lifecycle events say what happened", () => {
@@ -141,6 +145,21 @@ describe("API key lifecycle events say what happened", () => {
     expect(h.gates.map((g) => `${g.subjectType}.${g.action}`)).toEqual([
       "apiKey.delete",
     ]);
+  });
+
+  it("an integration key whose fact cannot be owed is not created", async () => {
+    const count = async () =>
+      (
+        await h.client!.query<{ n: number }>(
+          `select count(*)::int as n from api_keys where hub_id like 'integration:%'`
+        )
+      ).rows[0]!.n;
+    const before = await count();
+    h.failType = "apiKey.create.completed";
+    await expect(
+      caller().connectIntegration({ integration: "custom" } as never)
+    ).rejects.toThrow("owe failed (test)");
+    expect(await count()).toBe(before);
   });
 
   it("rotate is recorded as apiKey.rotate (the gate keeps apiKey.update)", async () => {

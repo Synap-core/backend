@@ -440,7 +440,7 @@ function ApprovalsInner() {
                 >
                   <h3 className="flex items-center gap-2 px-2 pb-1">
                     <VerdictMark mode={mode} />
-                    <span className="text-[12.5px] tabular-nums text-foreground/50">
+                    <span className="type-meta tabular-nums text-foreground/50">
                       {of}
                     </span>
                   </h3>

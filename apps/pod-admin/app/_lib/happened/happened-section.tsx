@@ -208,7 +208,7 @@ function RangeAtRest({
         <div className="flex justify-center pt-2">
           <Link
             href={showAllHref}
-            className="rounded-sm text-[12.5px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="rounded-sm type-meta text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             {t("showAll")}
           </Link>

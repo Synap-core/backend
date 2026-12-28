@@ -8,8 +8,9 @@
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { createLogger } from "@synap-core/core";
-import { getEventRepository } from "@synap/database";
-import { createSynapEvent } from "@synap-core/core";
+import { db } from "@synap/database";
+import { recordLogOnly, type LogOnlyEventType } from "@synap/events";
+import type { InsightActionLine } from "./hub-transform.js";
 
 const logger = createLogger({ module: "hub-utils" });
 
@@ -161,11 +162,10 @@ export async function logHubAccess(
   metadata?: Record<string, unknown>
 ): Promise<void> {
   try {
-    const eventRepo = getEventRepository();
-
-    // Create audit event
-    const auditEvent = createSynapEvent({
-      type: "accessLogs.create", // Audit event
+    await recordLogOnly(db, {
+      type: "accessLogs.create",
+      subjectType: "accessLogs",
+      subjectId: requestId,
       data: {
         action,
         requestId,
@@ -176,14 +176,29 @@ export async function logHubAccess(
       correlationId: requestId,
     });
 
-    await eventRepo.append(auditEvent);
-
     logger.debug({ userId, requestId, action }, "Hub access logged");
   } catch (error) {
     // Don't fail the request if audit logging fails
     logger.error(
-      { err: error, userId, requestId, action },
+      { err: error, type: "accessLogs.create", userId, requestId, action },
       "Failed to log Hub access"
     );
   }
+}
+
+/**
+ * Write what a hub insight asks for: one request line per action. A hub never
+ * writes a fact, so an action naming a type the pod itself announces (or one
+ * nobody catalogued) is refused by the door, and the caller reports it.
+ */
+export async function recordInsightAction(
+  action: InsightActionLine
+): Promise<string> {
+  const { id } = await recordLogOnly(db, {
+    ...action,
+    type: action.type as LogOnlyEventType,
+    subjectType: action.type.split(".")[0]!,
+    source: "automation",
+  });
+  return id;
 }

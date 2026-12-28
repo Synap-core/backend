@@ -10,6 +10,12 @@
  * all (a definition or a reference), fenced code never counts, and one line per
  * call however many questions there are. The teaching lives in the pod skill
  * `reports/rich-documents` and in the `synap_create_document` description.
+ *
+ * A document that sends its reader ELSEWHERE for its questions ("See the
+ * questions on the session page.") gets the sharper line: the person reads
+ * the document, so its questions belong in it, as a reference to the
+ * session's own question (founder, 27 Dec 2026, on a proposal that ended
+ * that way).
  */
 
 import type { DocumentPatchOp } from "./patch-ops.js";
@@ -18,9 +24,21 @@ import type { DocumentPatchOp } from "./patch-ops.js";
 export const ASK_NUDGE =
   'This reads like a question for the person: an ask block lets them answer on the card (synap_load_skill("reports/rich-documents")).';
 
+/** The line for a document that points elsewhere for its questions. */
+export const ASK_DEFERRAL_NUDGE =
+  'This sends the reader elsewhere for its questions: put each one here as an ask block, a reference to the session\'s own question (`:::synap-ask{sessionId="…" slot="…"}`), so the person answers in the document (synap_load_skill("reports/rich-documents")).';
+
 /** A heading that says "this part is for the person to decide or answer". */
 const QUESTION_HEADING =
-  /\b(open questions?|questions?( for (you|the team|review))?|decisions?( needed| to (make|take))?|to decide|your call|needs? your (input|decision|answer)|for you to (decide|answer)|questions? ouvertes?|d[ée]cisions?( [àa] prendre)?)\b/i;
+  /\b(open questions?|questions?( for (you|the team|review))?|decisions?( needed| to (make|take))?|to decide|your call|needs? your (input|decision|answer)|for you to (decide|answer)|(things? |what )?i need from you|questions? ouvertes?|d[ée]cisions?( [àa] prendre)?)\b/i;
+
+/**
+ * A line that points to questions held somewhere else: "see the questions on
+ * the session page", "answer the asks in the room", "les questions sont sur la
+ * session". Read on any line: the phrase is specific enough on its own.
+ */
+const DEFERRED_QUESTIONS =
+  /\b(questions?|asks?|decisions?)\b[^.\n]{0,40}\b(on|in)\s+(the|its|this|my|our)\s+(session|room)\b|\bquestions?\b[^.\n]{0,40}\b(sur|dans)\s+(la|sa)\s+session\b/i;
 
 /** Any directive that is an ask, in either form (definition or reference). */
 const ASK_DIRECTIVE = /^[ \t]*:{3,}synap-ask\b/m;
@@ -57,6 +75,28 @@ export function findProseQuestion(markdown: string): string | null {
   return null;
 }
 
+/** The first line that sends the reader elsewhere for its questions, or null. */
+export function findDeferredQuestions(markdown: string): string | null {
+  let fence: string | null = null;
+  for (const raw of markdown.split("\n")) {
+    const line = raw.trim();
+    const fenceOpen = /^(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (line.length >= fence.length && line === fence[0]!.repeat(line.length))
+        fence = null;
+      continue;
+    }
+    if (fenceOpen) {
+      fence = fenceOpen[1]!;
+      continue;
+    }
+    if (/^:{3,}/.test(line) || /^#{1,6}\s/.test(line)) continue;
+    const text = line.replace(/[*_`]/g, "").trim();
+    if (DEFERRED_QUESTIONS.test(text)) return text;
+  }
+  return null;
+}
+
 /**
  * The nudge for a write, or null. `written` is the markdown the write adds
  * (the create's content, or the patch's op texts); `whole` is the document as
@@ -68,6 +108,8 @@ export function askNudgeFor(
 ): string | null {
   if (ASK_DIRECTIVE.test(whole) || written.some((t) => ASK_DIRECTIVE.test(t)))
     return null;
+  if (written.some((t) => findDeferredQuestions(t) !== null))
+    return ASK_DEFERRAL_NUDGE;
   return written.some((t) => findProseQuestion(t) !== null) ? ASK_NUDGE : null;
 }
 

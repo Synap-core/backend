@@ -6,26 +6,18 @@
  * day) on the founder's pod and nobody found out for days. Every failure was
  * recorded correctly; nothing ever concluded anything from the record.
  *
- * WHAT IT WRITES: `automations.status = 'error'` + a human `errorMessage`.
- * Deliberately `error`, NOT `paused`:
- *   • `paused` means "a human deliberately turned it off" — writing it here
- *     would file a system verdict under a human's name, and `paused` has no
- *     notifier, so the user would still never be told.
- *   • `error` is the state the SHIPPED alerting half already reads:
- *     `scanBrokenAutomations` (@synap/api) fans an `automation.broken`
- *     notification out to the workspace members, deduped on a 24h cooldown,
- *     with a "view" action. That consumer had ZERO producers until this file —
- *     nothing in the pod ever wrote `status='error'` — which is exactly why 541
- *     failures were invisible.
+ * WHAT IT WRITES: `automations.status = 'error'` + a human `errorMessage`,
+ * through {@link turnAutomationOff}. Deliberately `error`, NOT `paused`:
+ *   • `paused` means "a human deliberately turned it off": writing it here
+ *     would file a system verdict under a human's name.
  *   • Both statuses stop it firing (`automation-trigger-matcher` and
- *     `automation-cron-scheduler` both require `status='active'`), and `error`
+ *     `automation-schedule-waits` both require `status='active'`), and `error`
  *     is in the user-facing create/update enum, so re-enabling is the ordinary
  *     "set it back to Active" edit — no admin door needed.
  *
  * A silent disable is its own defect (Zapier's prior art: auto-disable AND mail
- * the owner). The disable is written here; the telling is the existing
- * `automation.broken` notification, so this stays one mechanism, not a second
- * private channel.
+ * the owner): the move owes `automation.turned_off`, and a built-in rule sends
+ * the `automation.broken` notification.
  */
 import {
   db,
@@ -38,11 +30,59 @@ import {
   drizzleSql,
   setAutomationStatus,
 } from "@synap/database";
+import { oweEvent } from "@synap/events";
 import { GOAL_WORKER_FAILURE_LIMIT } from "@synap-core/types/workers/health";
-import type { AnyColumn } from "drizzle-orm";
+import type { AnyColumn, SQL } from "drizzle-orm";
 import type { AutomationRunStatusValue } from "@synap-core/types/units";
 import { logger } from "./automation-executor-logger.js";
+import { commitOwedWrite } from "../utils/owed-write.js";
 import { runFilingOfFlow } from "../utils/run-filing.js";
+
+/**
+ * THE POD TURNS AN AUTOMATION OFF: the only move to `error` (tripwire
+ * `automation-status-one-writer`). It owes `automation.turned_off` in the
+ * move's transaction, which tells its people
+ * (`builtin:turned-off-automation-told`). A compare-and-set from `active`: a
+ * person's pause, archive or fix wins, and false says so. Throws when the
+ * write fails.
+ */
+export async function turnAutomationOff(input: {
+  automationId: string;
+  /** Why, as its author reads it. */
+  errorMessage: string;
+  /** What must still hold for the move. */
+  where?: SQL;
+}): Promise<boolean> {
+  return commitOwedWrite(async (tx) => {
+    const moved = await setAutomationStatus(tx, {
+      id: input.automationId,
+      from: "active",
+      to: "error",
+      set: { errorMessage: input.errorMessage },
+      where: input.where,
+    });
+    if (moved.length === 0) return { result: false, owed: [] };
+    const [row] = await tx
+      .select({
+        createdBy: automations.createdBy,
+        workspaceId: automations.workspaceId,
+      })
+      .from(automations)
+      .where(eq(automations.id, input.automationId))
+      .limit(1);
+    const owed = await oweEvent(tx, {
+      subjectType: "automation",
+      action: "turned_off",
+      subjectId: input.automationId,
+      userId: row!.createdBy,
+      workspaceId: row!.workspaceId,
+      data: { errorMessage: input.errorMessage },
+      source: "system",
+      delivery: "full",
+    });
+    return { result: true, owed: [owed] };
+  });
+}
 
 /**
  * How many failures with ZERO successes before the automation turns itself off.
@@ -175,15 +215,12 @@ export async function tripNeverWorkedBreaker(input: {
 
     // A concurrent human edit (pause, archive, or a fix that produced a
     // success) wins over this write.
-    const flipped = await setAutomationStatus(db, {
-      id: input.automationId,
-      from: "active",
-      to: "error",
-      set: { errorMessage: breakerErrorMessage(failureCount) },
+    const turnedOff = await turnAutomationOff({
+      automationId: input.automationId,
+      errorMessage: breakerErrorMessage(failureCount),
       where: drizzleSql`COALESCE(${automations.successCount}, 0) = 0`,
     });
-
-    if (flipped.length === 0) return false;
+    if (!turnedOff) return false;
 
     logger.error(
       {
@@ -287,13 +324,11 @@ export async function tripBrokeAfterWorkingBreaker(input: {
       return false;
     }
     // A concurrent human edit (pause, archive) wins over this write.
-    const flipped = await setAutomationStatus(db, {
-      id: input.automationId,
-      from: "active",
-      to: "error",
-      set: { errorMessage: brokeAfterWorkingMessage() },
+    const turnedOff = await turnAutomationOff({
+      automationId: input.automationId,
+      errorMessage: brokeAfterWorkingMessage(),
     });
-    if (flipped.length === 0) return false;
+    if (!turnedOff) return false;
     logger.error(
       {
         automationId: input.automationId,
@@ -383,13 +418,11 @@ export async function tripGoalWorkerBreaker(input: {
     ) {
       return false;
     }
-    const flipped = await setAutomationStatus(db, {
-      id: input.automationId,
-      from: "active",
-      to: "error",
-      set: { errorMessage: goalWorkerOffMessage() },
+    const turnedOff = await turnAutomationOff({
+      automationId: input.automationId,
+      errorMessage: goalWorkerOffMessage(),
     });
-    if (flipped.length === 0) return false;
+    if (!turnedOff) return false;
     logger.error(
       { automationId: input.automationId, limit: GOAL_WORKER_FAILURE_LIMIT },
       "Automation turned off by the goal worker breaker (consecutive failures)"

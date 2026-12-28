@@ -36,7 +36,8 @@ const BACKEND_ROOT = join(import.meta.dirname, "../../../..");
 /** Functions whose argument object's `source` lands in `events.source`. */
 const DOORS = new Set([
   "auditLog",
-  "recordDomainMutation",
+  "recordLogOnly",
+  "oweEvent",
   "createEventBackedProposal",
   "createAutoApprovedProposal",
   "createUnifiedEvent",
@@ -259,7 +260,7 @@ describe("tripwire: every event source a door is handed is in the event-source v
       sites.some(
         (s) =>
           s.file.endsWith("connectors/external-dispatch.ts") &&
-          s.door === "recordDomainMutation" &&
+          s.door === "oweEvent" &&
           s.viaConstant
       )
     ).toBe(true);

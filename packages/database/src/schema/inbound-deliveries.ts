@@ -3,7 +3,7 @@
  *
  * One row per authenticated delivery to the generic inbound door
  * (`POST /api/webhooks/inbound/:subscriptionId`), or to a door with no
- * inbound source (`source`, 0500: the n8n inbox), written BEFORE the door
+ * inbound source (`source`, 0500), written BEFORE the door
  * answers 200. The automation event is fanned out FROM the row
  * (`dispatchInboundDelivery`, @synap/events); a fan-out that does not reach
  * the queue leaves the row owed with a backoff and the sweeper delivers it.
@@ -59,7 +59,7 @@ export const inboundDeliveries = pgTable(
       () => webhookSubscriptions.id,
       { onDelete: "cascade" }
     ),
-    /** The door, when there is no inbound source: `n8n` (0500). */
+    /** The door, when there is no inbound source (`INBOUND_DELIVERY_SOURCES`, 0500). */
     source: text("source"),
     /** The subscription's owner: the event's actor, and the read floor. */
     userId: text("user_id").notNull(),

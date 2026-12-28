@@ -39,7 +39,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
-  emitSideEffects: vi.fn(async () => undefined),
 }));
 vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

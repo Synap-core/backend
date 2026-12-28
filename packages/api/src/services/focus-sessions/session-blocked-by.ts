@@ -637,14 +637,6 @@ export async function getSessionEdges(
   return out;
 }
 
-/** Single-session form — for `get` and for one-off callers. */
-export async function getSessionEdgesFor(
-  sessionId: string
-): Promise<SessionEdges> {
-  const map = await getSessionEdges([sessionId]);
-  return map.get(sessionId) ?? EMPTY_EDGES;
-}
-
 /**
  * Attach both edge directions to a page of session rows — the projection the
  * `list` door uses, mirroring `attachParentSessionIds`.

@@ -79,7 +79,7 @@ import { humanizeBytes } from "../../../../lib/format";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 const CHIP =
-  "inline-flex max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10";
+  "inline-flex max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 type-meta text-foreground/80 ring-1 ring-inset ring-foreground/10";
 const DOOR =
   "underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
@@ -188,7 +188,7 @@ function Note({
   children: ReactNode;
 }) {
   return (
-    <p className="flex items-start gap-1.5 text-[12.5px] text-foreground/65">
+    <p className="flex items-start gap-1.5 type-meta text-foreground/65">
       <Icon aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
       <span>{children}</span>
     </p>
@@ -308,10 +308,7 @@ function EntityCardBody({
       title={title}
       fallback={identity}
       drawnFooter={
-        <Link
-          href={href}
-          className={`text-[12.5px] text-foreground/75 ${DOOR}`}
-        >
+        <Link href={href} className={`type-meta text-foreground/75 ${DOOR}`}>
           {title}
         </Link>
       }
@@ -432,7 +429,7 @@ function CellFrameBody({
       if (read.tooLarge) {
         return (
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="text-[12.5px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               This {noun} is {humanizeBytes(read.bytes)}. The console runs pages
               up to {humanizeBytes(CELL_FRAME_MAX_BYTES)}.
             </span>
@@ -597,7 +594,7 @@ function Head({
       const Tag = inline ? "span" : "p";
       return (
         <Tag
-          className={`${inline ? "inline-flex" : "flex"} items-start gap-1.5 rounded-md bg-danger/10 px-2 py-1 text-[12.5px] text-foreground ring-1 ring-inset ring-danger/30`}
+          className={`${inline ? "inline-flex" : "flex"} items-start gap-1.5 rounded-md bg-danger/10 px-2 py-1 type-meta text-foreground ring-1 ring-inset ring-danger/30`}
         >
           <AlertTriangle
             aria-hidden="true"
