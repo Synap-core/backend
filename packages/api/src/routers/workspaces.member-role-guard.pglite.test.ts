@@ -12,6 +12,10 @@
  *     (`assertMayGiveOwnerSeat`).
  *   - `removeFromPod`: the same outrank rule per space (`mayActOnMember`), so
  *     a space admin no longer removes a co-owner of their space.
+ *   - the space's NAMED owner (`workspaces.owner_id`): the name follows the
+ *     owner's seat at a removal or a demotion, so it never lets a removed
+ *     person back in (their devices end), and a removal that could hand it to
+ *     no one is refused.
  *   - pod invites (M3): listing, revoking, regenerating and `listAllInvites`
  *     ask what `createInvite` asks, a POD owner or admin (`isPodAdmin`), not
  *     "owns some space".
@@ -76,6 +80,12 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { hasActivePodAccess, readPodUserAccess } from "@synap/database";
+import {
+  PERSON_DEVICE_TOKEN_PREFIX,
+  hashPersonDeviceToken,
+  resolvePersonDeviceSession,
+} from "@synap/database/person-devices";
 import { workspacesRouter } from "./workspaces.js";
 
 const POD_ADMIN_WS = randomUUID();
@@ -363,6 +373,137 @@ describe("removeFromPod: the same outrank rule per space", () => {
       code: "FORBIDDEN",
     });
     expect(await roleOf(ws, o2)).toBe("owner");
+  });
+});
+
+describe("a space's named owner (`owner_id`) who is taken out of it", () => {
+  /** A space naming `named` its owner, with these seats. */
+  async function spaceNaming(
+    named: string,
+    seats: Array<[string, string]>,
+    archived = false
+  ): Promise<string> {
+    const ws = await space(seats);
+    await q(
+      `update workspaces set owner_id = $2, archived_at = ${archived ? "now()" : "null"} where id = $1`,
+      [ws, named]
+    );
+    return ws;
+  }
+  async function someone(): Promise<string> {
+    const id = randomUUID();
+    await person(id);
+    return id;
+  }
+  const holdsAccess = async (id: string) =>
+    hasActivePodAccess(await readPodUserAccess(id, h.db as never));
+  const namedOwnerOf = async (ws: string) =>
+    (
+      await q<{ owner_id: string }>(
+        `select owner_id from workspaces where id = $1`,
+        [ws]
+      )
+    )[0]!.owner_id;
+  /** A signed-in device, its access token, and what the pod answers to it. */
+  async function device(userId: string) {
+    const id = randomUUID();
+    const raw = `${PERSON_DEVICE_TOKEN_PREFIX}${randomUUID()}`;
+    await q(
+      `insert into person_devices (id, user_id, client_id, expires_at) values ($1, $2, 'synap-desktop', now() + interval '180 days')`,
+      [id, userId]
+    );
+    await q(
+      `insert into person_device_tokens (token_hash, device_id, expires_at) values ($1, $2, now() + interval '1 hour')`,
+      [hashPersonDeviceToken(raw), id]
+    );
+    return {
+      works: async () => (await resolvePersonDeviceSession(h.db, raw)) !== null,
+      ended: async () =>
+        (
+          await q<{ revoked_at: string | null }>(
+            `select revoked_at from person_devices where id = $1`,
+            [id]
+          )
+        )[0]!.revoked_at !== null,
+    };
+  }
+
+  it("two owners, the named one is removed from the pod: devices ended, no way back in, the space names the owner who stays", async () => {
+    const [named, stays] = [await someone(), await someone()];
+    const ws = await spaceNaming(named, [
+      [named, "owner"],
+      [stays, "owner"],
+    ]);
+    // Spaces that name them without a seat: one live, one archived.
+    const unseated = await spaceNaming(named, [[stays, "owner"]]);
+    const archived = await spaceNaming(named, [[stays, "owner"]], true);
+    const d = await device(named);
+    expect(await d.works()).toBe(true);
+
+    await as(stays).removeFromPod({ userId: named });
+
+    expect(await d.ended()).toBe(true);
+    expect(await d.works()).toBe(false);
+    for (const id of [ws, unseated, archived])
+      expect(await namedOwnerOf(id)).toBe(stays);
+    expect(await holdsAccess(named)).toBe(false);
+    expect(await holdsAccess(stays)).toBe(true);
+    // Restoring the archived space brings nobody back.
+    await q(`update workspaces set archived_at = null where id = $1`, [
+      archived,
+    ]);
+    expect(await holdsAccess(named)).toBe(false);
+  });
+
+  it("removed from that one space only: the name goes with the seat, and so does the access it gave", async () => {
+    const [named, stays] = [await someone(), await someone()];
+    const ws = await spaceNaming(named, [
+      [named, "owner"],
+      [stays, "owner"],
+    ]);
+    const d = await device(named);
+    await as(stays).removeMember({ workspaceId: ws, userId: named });
+    expect(await namedOwnerOf(ws)).toBe(stays);
+    expect(await holdsAccess(named)).toBe(false);
+    expect(await d.works()).toBe(false);
+  });
+
+  it("demoted by a co-owner: they keep their seat, and are no longer the named owner", async () => {
+    const [named, stays] = [await someone(), await someone()];
+    const ws = await spaceNaming(named, [
+      [named, "owner"],
+      [stays, "owner"],
+    ]);
+    await as(stays).updateMemberRole({
+      workspaceId: ws,
+      userId: named,
+      role: "viewer",
+    });
+    expect(await namedOwnerOf(ws)).toBe(stays);
+    expect(await holdsAccess(named)).toBe(true);
+  });
+
+  it("no other owner to take the space: the removal is refused and nothing changes, whatever seat they hold", async () => {
+    for (const seat of ["owner", "editor"]) {
+      const [named, admin] = [await someone(), await someone()];
+      const ws = await spaceNaming(named, [
+        [named, seat],
+        // Ranks at least as high as the target, and is no owner.
+        [admin, "admin"],
+      ]);
+      const refusal =
+        seat === "owner" ? { code: "FORBIDDEN" } : { code: "BAD_REQUEST" };
+      const d = await device(named);
+      await expect(
+        as(admin).removeFromPod({ userId: named })
+      ).rejects.toMatchObject(refusal);
+      await expect(
+        as(admin).removeMember({ workspaceId: ws, userId: named })
+      ).rejects.toMatchObject(refusal);
+      expect(await namedOwnerOf(ws)).toBe(named);
+      expect(await holdsAccess(named)).toBe(true);
+      expect(await d.works()).toBe(true);
+    }
   });
 });
 

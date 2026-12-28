@@ -89,13 +89,11 @@ export interface SentenceBeyond {
  *      call site carrying that `subjectType`. (`BaseRepository.emitCompleted`
  *      does NOT count: it appends to the fact bus for realtime/SSE/sync and
  *      never enqueues `automation-trigger-match`.)
- *   2. That producer passes a WORKSPACE. `side-effects.ts`'s
- *      `automation-trigger-match` reactor matches on
- *      `Boolean(payload.workspaceId) || subjectType === "external_message"`, so
- *      a workspace-less emit reaches search-indexing and webhooks and NEVER the
- *      matcher. This is what keeps `user` off the list: it has a live producer
- *      that passes no workspace, so a rule on it would install `active` and
- *      never fire. (`sharing` was withheld for the same reason until its only
+ *   2. That producer passes a WORKSPACE. An event with none starts only
+ *      automations that cover all spaces (the matcher's
+ *      `noSpaceEventReachesEverySpace`). This is what keeps `user` off the
+ *      list: it has a live producer that passes no workspace, so a rule kept in
+ *      a space would install `active` and never fire. (`sharing` was withheld for the same reason until its only
  *      producer, the dead `sharing` tRPC router, was deleted; it now has none.)
  *   3. `validateEventPattern` accepts the compiled pattern. The rule compiler
  *      (`services/rules/compile.ts:201`) runs it, so a subject outside
