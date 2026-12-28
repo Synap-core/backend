@@ -29,13 +29,13 @@ import {
   documents,
   drizzleSql,
   eq,
-  eventRepository,
   isNull,
 } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { isPageLook, type PageLook } from "@synap-core/types/documents";
 import { assertHtmlPage } from "../document-patch/html-page-check.js";
 import { auditLog } from "../../utils/audit-log.js";
+import { createDocumentOwingFact } from "../entity-body/create-document-fact.js";
 import { renderPage } from "./markdown-to-page.js";
 
 /** What a made page remembers of its source (`documents.metadata.madeFrom`). */
@@ -125,14 +125,24 @@ export async function makePageFromDocument(input: {
     .limit(1);
 
   if (!existing) {
-    const page = await createHtmlPage(db, eventRepository, {
-      ownerUserId: userId,
-      workspaceId: source.workspaceId,
-      title: source.title,
-      content,
-      metadata: { madeFrom },
-      provenance: { createdByKind: "human" },
-    });
+    const page = await createDocumentOwingFact(
+      db,
+      {
+        userId,
+        workspaceId: source.workspaceId,
+        sessionId: input.sessionId ?? null,
+      },
+      (tx, events) =>
+        createHtmlPage(tx, events, {
+          ownerUserId: userId,
+          workspaceId: source.workspaceId,
+          title: source.title,
+          content,
+          metadata: { madeFrom },
+          provenance: { createdByKind: "human" },
+        }),
+      (doc) => doc.id
+    );
     return { pageId: page.id, outcome: "created" };
   }
 

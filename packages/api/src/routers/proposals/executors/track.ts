@@ -343,6 +343,7 @@ export function registerTrackExecutors(): void {
         // the pinned params — a mistyped answer refuses the approval.
         await applyTrackParams(
           track,
+          project,
           data.params as Record<string, unknown>,
           userId
         );
@@ -357,6 +358,7 @@ export function registerTrackExecutors(): void {
         const stage = parseAddTrackStage(data.addStage);
         await applyTrackStageAdd(
           track,
+          project,
           { ...stage, key: stage.key ?? "" },
           { userId, addedBy: proposal.agentUserId ?? userId }
         );
