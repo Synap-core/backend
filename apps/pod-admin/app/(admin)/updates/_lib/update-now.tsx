@@ -16,7 +16,7 @@ import type { UpdateNowState } from "./updates-model";
 
 type T = TFunction<typeof en>;
 
-function updateNowLine(
+export function updateNowLine(
   t: T,
   s: UpdateNowState,
   cpLinked: boolean

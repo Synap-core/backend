@@ -68,7 +68,6 @@ import {
   UPDATE_NOW_ACTION,
   updateNowState,
   type HostActionsView,
-  type UpdateNowState,
   type PodUpdatesView,
   type UpdateChannel,
   type UpdateSettings,
