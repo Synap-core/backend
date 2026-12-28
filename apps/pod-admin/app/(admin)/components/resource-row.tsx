@@ -67,6 +67,12 @@ interface ResourceRowProps {
    * under the text, so a phone row never squeezes the headline to a sliver.
    */
   wrap?: boolean;
+  /**
+   * With `wrap`, for a slot that can be wide (a run of chips): it sits on the
+   * primary line's row while it fits, at every width, else drops under the
+   * text and wraps within itself.
+   */
+  actionsFlow?: boolean;
 }
 
 export function ResourceRow({
@@ -81,6 +87,7 @@ export function ResourceRow({
   expanded,
   actions,
   wrap = false,
+  actionsFlow = false,
 }: ResourceRowProps) {
   const interactive = !!onSelect;
   // The primary button is described by the row's subline and its mark, so
@@ -115,7 +122,9 @@ export function ResourceRow({
           />
         ) : null)}
 
-      <div className="min-w-0 flex-1 flex flex-col">
+      <div
+        className={`min-w-0 flex-1 flex flex-col ${actionsFlow ? "basis-32" : ""}`}
+      >
         {interactive ? (
           <button
             type="button"
@@ -171,7 +180,11 @@ export function ResourceRow({
       {actions && (
         <div
           className={
-            wrap ? "shrink-0 basis-full pl-7 sm:basis-auto sm:pl-0" : "shrink-0"
+            actionsFlow
+              ? "min-w-0 max-w-full pl-7"
+              : wrap
+                ? "shrink-0 basis-full pl-7 sm:basis-auto sm:pl-0"
+                : "shrink-0"
           }
           // Stop click propagation so the actions menu doesn't trigger
           // the row's onSelect.

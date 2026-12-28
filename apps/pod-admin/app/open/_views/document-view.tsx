@@ -105,7 +105,7 @@ import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { PageDoor, PageMenu } from "../../_lib/personalize/page-door";
 import { SourceChangedNote } from "../../_lib/personalize/source-changed-note";
 import { TimeDoor } from "../../_lib/object/time/time-panel";
-import { ReleaseBadge } from "../../_lib/object/time/release-badge";
+import { DocumentVersionLine } from "../../_lib/object/time/version-circles";
 import { useCanRelease } from "../../_lib/object/time/use-document-versions";
 import { useVersionAddress } from "../../_lib/object/time/use-version-address";
 import { isPastAddress } from "../../_lib/object/time/version-address";
@@ -366,7 +366,6 @@ export function DocumentView({
               ) : (
                 <ShareMenu documentId={id} madePage={madePage} />
               ))}
-            <ReleaseBadge documentId={id} />
             <TimeDoor documentId={id} />
           </>
         ),
@@ -393,6 +392,11 @@ export function DocumentView({
         ],
       }}
     >
+      {/* Its versions, one line under the title, on a past version too (the
+          way to the next one). The full history is the Time door's. */}
+      <div className="pb-2">
+        <DocumentVersionLine documentId={id} />
+      </div>
       {past ? (
         <VersionReading
           documentId={id}

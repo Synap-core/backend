@@ -202,7 +202,7 @@ vi.mock("../../../lib/trpc", async () => ({
           refetch() {},
         }),
       },
-      // The header's release mark (versions plan b24e4f1a): none read here.
+      // The version line under the title: still loading here, none drawn.
       versions: {
         list: {
           useQuery: () => ({ data: undefined, isError: false, refetch() {} }),
