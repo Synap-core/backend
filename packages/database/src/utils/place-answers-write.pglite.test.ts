@@ -1,6 +1,6 @@
 /**
  * Who changes an answer of a pod or a space, what a lock allows, and what is
- * kept of every change: the real writer, on the tables migration 0590 makes and
+ * kept of every change: the real writer, on the tables migration 0594 makes and
  * the real role reads.
  *
  * NOT COVERED: two people changing one answer at the same moment (PGlite is one
@@ -25,10 +25,10 @@ import {
 import { answerOf } from "./place-answers.js";
 import { runWithActingAgent } from "./request-write-context.js";
 
-const M0590 = readFileSync(
+const M0594 = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
-    "../../migrations/0590_place_answers.sql"
+    "../../migrations/0594_place_answers.sql"
   ),
   "utf8"
 );
@@ -50,7 +50,7 @@ beforeAll(async () => {
     schema.apiKeys,
   ])
     await client.exec(pgliteTableDdl(table as unknown as PgTable));
-  await client.exec(M0590);
+  await client.exec(M0594);
   for (const [id, type] of [
     ["pod-owner", "human"],
     ["pod-admin", "human"],

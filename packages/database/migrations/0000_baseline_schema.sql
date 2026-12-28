@@ -7787,8 +7787,8 @@ BEGIN
   END IF;
 END $$;
 
--- 0590: place_answers — the answers a pod or a space gives, and every change of
--- one. Mirrors 0590_place_answers.sql.
+-- 0594: place_answers — the answers a pod or a space gives, and every change of
+-- one. Mirrors 0594_place_answers.sql.
 CREATE TABLE IF NOT EXISTS "place_answers" (
   "id"           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   "place"        text NOT NULL,

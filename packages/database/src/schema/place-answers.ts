@@ -1,5 +1,5 @@
 /**
- * The answers a pod or a space gives (0590), and every change of one. The ONE
+ * The answers a pod or a space gives (0594), and every change of one. The ONE
  * home of settings that decide what people and AIs may do: the questions, their
  * defaults and which answer holds are `@synap-core/types/place-answers`.
  *
