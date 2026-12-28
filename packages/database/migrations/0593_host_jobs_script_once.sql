@@ -1,4 +1,4 @@
--- 0592 — A host job that runs ONE short script once on a computer with a key
+-- 0593 — A host job that runs ONE short script once on a computer with a key
 -- the person pastes, which the asking agent never reads (`script_once`).
 --
 -- The agent files the script; the person sees it in clear, the computer it

@@ -17,8 +17,11 @@
  * The approval is a person's, signed in (`scriptOnce.approve`): never a key,
  * never a governance rule, so no auto-approval rule can stand in for it.
  *
- * HONEST LIMIT: an agent working with the same account on the same computer
- * can read back what the script wrote. Only a separate account closes that.
+ * HONEST LIMIT (`SCRIPT_ONCE_HONEST_LIMIT`): the pod never shows the agent the
+ * key, but an agent on the same computer and account is not walled off from it
+ * (it can use the computer's own key to collect the job's key, read the
+ * script's environment, read what it wrote). Only a separate account closes
+ * that; nothing here claims otherwise.
  */
 
 import { randomUUID } from "node:crypto";
@@ -46,6 +49,7 @@ import {
 import {
   SCRIPT_ONCE_APPROVAL_MINUTES,
   SCRIPT_ONCE_DEFAULT_TIMEOUT_SECONDS,
+  SCRIPT_ONCE_HONEST_LIMIT,
   SCRIPT_ONCE_RUNNER_SEEN_SECONDS,
   SCRIPT_ONCE_SECRET_CATEGORY,
   SCRIPT_ONCE_SECRET_MAX_CHARS,
@@ -226,7 +230,6 @@ export async function fileScriptOnce(args: {
     purpose: body.purpose,
     whereToFind: body.whereToFind ?? null,
     touches: body.touches ?? [],
-    returnOutput: body.returnOutput ?? false,
     machineUserId: computer.id,
     machineName: computer.name,
     seat: computer.seat,
@@ -289,7 +292,6 @@ export interface ScriptOnceCard {
   envName: string;
   timeoutSeconds: number;
   touches: string[];
-  returnOutput: boolean;
   computer: { id: string; name: string | null };
   /** Send back as `binding` on approve: the approval is for exactly this. */
   binding: string;
@@ -297,6 +299,10 @@ export interface ScriptOnceCard {
   sessionId: string | null;
   askedAt: string;
   expiresAt: string;
+  /** What the card says about the limit, in plain words. */
+  honestLimit: string;
+  /** `touches` is the agent's own claim: nothing checks it against the script. */
+  touchesNote: string;
 }
 
 export async function listScriptOnceAwaiting(
@@ -330,7 +336,6 @@ export async function listScriptOnceAwaiting(
       envName: spec.envName,
       timeoutSeconds: spec.timeoutSeconds,
       touches: spec.touches,
-      returnOutput: spec.returnOutput,
       computer: { id: row.machineUserId, name: spec.machineName },
       binding: scriptOnceBinding(
         { ...spec, scriptSha256: sha256Hex(spec.script) },
@@ -345,6 +350,9 @@ export async function listScriptOnceAwaiting(
       expiresAt: new Date(
         row.queuedAt.getTime() + SCRIPT_ONCE_APPROVAL_MINUTES * 60_000
       ).toISOString(),
+      honestLimit: SCRIPT_ONCE_HONEST_LIMIT,
+      touchesNote:
+        "The agent's own claim of what the script touches. Nothing checks it: read the script.",
     });
   }
   return cards;
@@ -365,6 +373,14 @@ export async function approveScriptOnce(args: {
   const value = args.value.trim();
   if (!value || value.length > SCRIPT_ONCE_SECRET_MAX_CHARS)
     throw refused("BAD_REQUEST", "bad_key", "Paste the key in the field: it is empty or too long.");
+  // A NUL cannot travel in an environment variable (the process would see the
+  // key cut at it): refused now, never approved and then failing at the computer.
+  if (value.includes("\u0000"))
+    throw refused(
+      "BAD_REQUEST",
+      "bad_key",
+      "The key holds a NUL character, which an environment variable cannot carry. Paste it again."
+    );
   if (!isServerVaultAvailable())
     throw refused(
       "PRECONDITION_FAILED",
@@ -423,45 +439,54 @@ export async function approveScriptOnce(args: {
     column: "secrets.encrypted_data",
     rowId: secretId,
   });
-  const approved = await db.transaction(async (tx) => {
-    await tx.insert(secrets).values({
-      id: secretId,
-      userId: args.personId,
-      name: `Key for one script (${job.id.slice(0, 8)})`,
-      type: "api_key",
-      category: SCRIPT_ONCE_SECRET_CATEGORY,
-      description: "Made for one script run; erased when it ends. No agent can read it.",
-      encryptedData: blob.encryptedData,
-      iv: blob.iv,
-      authTag: blob.authTag,
-      encryptionVersion: 1,
-      encryptionMode: "server",
-    });
-    const [row] = await tx
-      .update(hostJobs)
-      .set({
-        approvedAt: new Date(),
-        approvedBy: args.personId,
-        approvedBinding: binding,
-        secretId,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(hostJobs.id, job.id),
-          eq(hostJobs.status, "queued"),
-          isNull(hostJobs.approvedAt)
+  // The row that moves the job and the row that holds its key are one unit:
+  // when the job was answered meanwhile (refused, expired, approved by another
+  // tab) the update matches nothing, the transaction ends by a sentinel and the
+  // key row goes with it. The caller gets the intended conflict, never a 500.
+  const ANSWERED = Symbol("answered meanwhile");
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(secrets).values({
+        id: secretId,
+        userId: args.personId,
+        name: `Key for one script (${job.id.slice(0, 8)})`,
+        type: "api_key",
+        category: SCRIPT_ONCE_SECRET_CATEGORY,
+        description: "Made for one script run; erased when it ends. No agent can read it.",
+        encryptedData: blob.encryptedData,
+        iv: blob.iv,
+        authTag: blob.authTag,
+        encryptionVersion: 1,
+        encryptionMode: "server",
+      });
+      const [row] = await tx
+        .update(hostJobs)
+        .set({
+          approvedAt: new Date(),
+          approvedBy: args.personId,
+          approvedBinding: binding,
+          secretId,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(hostJobs.id, job.id),
+            eq(hostJobs.status, "queued"),
+            isNull(hostJobs.approvedAt)
+          )
         )
-      )
-      .returning({ id: hostJobs.id });
-    if (!row) {
-      // Answered meanwhile: the transaction ends, the key row with it.
-      tx.rollback();
-    }
-    return row;
-  });
-  if (!approved)
-    throw refused("CONFLICT", "not_found", "This request was answered meanwhile.");
+        .returning({ id: hostJobs.id });
+      if (!row) throw { [ANSWERED]: true };
+    });
+  } catch (err) {
+    if (typeof err === "object" && err !== null && ANSWERED in err)
+      throw refused(
+        "CONFLICT",
+        "not_found",
+        "This request was answered meanwhile. Nothing was approved."
+      );
+    throw err;
+  }
   signalHostJobQueued(job.machineUserId);
   void auditLog({
     subjectType: "user",
@@ -621,7 +646,6 @@ export async function scriptOnceStatus(args: {
   // An agent reads only its own filing.
   if (!row || (args.agentUserId && row.agentUserId !== args.agentUserId))
     return null;
-  const spec = row.spec as unknown as ScriptOnceJobSpec;
   const out = (row.evidence?.output ?? null) as ScriptOnceJobOutput | null;
   const state = scriptOnceStateOf(row);
   return {
@@ -633,14 +657,6 @@ export async function scriptOnceStatus(args: {
       state === "failed" || state === "expired" || state === "refused"
         ? (row.error ?? null)
         : null,
-    ...(spec.returnOutput && out && (out.stdout !== undefined || out.stderr !== undefined)
-      ? {
-          output: {
-            ...(out.stdout !== undefined ? { stdout: out.stdout } : {}),
-            ...(out.stderr !== undefined ? { stderr: out.stderr } : {}),
-          },
-        }
-      : {}),
   };
 }
 

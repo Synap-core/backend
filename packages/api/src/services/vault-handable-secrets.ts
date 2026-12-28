@@ -13,7 +13,7 @@
  * Not the `vault.request` floor (`proposals/vault-request-secrets.ts`), which
  * keeps connection pointers: the approve executor may grant one.
  */
-import { db, and, asc, eq, isNull } from "@synap/database";
+import { db, and, asc, eq, isNull, notAScriptOnceKey } from "@synap/database";
 import { secrets } from "@synap/database/schema";
 
 export interface OwnHandableSecret {
@@ -28,7 +28,9 @@ function ownHandableWhere(userId: string) {
     eq(secrets.userId, userId),
     isNull(secrets.deletedAt),
     isNull(secrets.capabilityId),
-    eq(secrets.encryptionMode, "server")
+    eq(secrets.encryptionMode, "server"),
+    // Never a key made for one script run: nothing hands it over.
+    notAScriptOnceKey()
   );
 }
 

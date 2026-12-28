@@ -20,8 +20,7 @@
  *   - an unapproved request, and an approved one no computer took, end and
  *     the key is erased; a refused one too;
  *   - a computer that is off, another person's, or unknown: nothing filed;
- *   - output that holds the key (as is, base64, URL, JSON, hex) is masked, and
- *     by default no output is kept at all; a "done" with a non-zero exit is a
+ *   - no output is ever kept or returned (v1), whatever a runner sends; a "done" with a non-zero exit is a
  *     failure; the log a runner sends is dropped.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -374,8 +373,10 @@ describe("approval: bound to what the person was shown", () => {
       envName: "CF_API_TOKEN",
       computer: { id: DEVBOX, name: "devbox" },
       touches: ["/etc/cloudflared/config.yml"],
-      returnOutput: false,
     });
+    expect(card.honestLimit).toMatch(/same computer with the same account/);
+    expect(card.honestLimit).not.toMatch(/never read|cannot read/i);
+    expect(card.touchesNote).toMatch(/agent's own claim/);
     expect(JSON.stringify(card)).not.toContain(KEY);
     await refuseScriptOnce({ personId: PERSON, jobId: id });
   });
@@ -580,11 +581,10 @@ describe("the approval is bound to the script", () => {
     expect((await jobRow(id)).secret_id).toBeNull();
   });
 
-  it("a variable, limit, output flag or interpreter changed in place voids it as well", async () => {
+  it("a variable, limit or interpreter changed in place voids it as well", async () => {
     for (const patch of [
       `jsonb_set(spec, '{envName}', '"OTHER_NAME"')`,
       `jsonb_set(spec, '{timeoutSeconds}', '900')`,
-      `jsonb_set(spec, '{returnOutput}', 'true')`,
       `jsonb_set(spec, '{interpreter}', '"bash"')`,
     ]) {
       const id = await file();
@@ -626,13 +626,12 @@ describe("the approval is bound to the script", () => {
     expect(await secretRows(secretId)).toHaveLength(0);
   });
 
-  it("the binding covers exactly script, interpreter, computer, variable, limit and output flag", () => {
+  it("the binding covers exactly script, interpreter, computer, variable and limit", () => {
     const base = {
       scriptSha256: sha256Hex("a"),
       interpreter: "sh",
       envName: "X",
       timeoutSeconds: 10,
-      returnOutput: false,
     } as const;
     const b = scriptOnceBinding(base, "m1");
     expect(scriptOnceBinding(base, "m1")).toBe(b);
@@ -642,7 +641,6 @@ describe("the approval is bound to the script", () => {
       scriptOnceBinding(base, "m2"),
       scriptOnceBinding({ ...base, envName: "Y" }, "m1"),
       scriptOnceBinding({ ...base, timeoutSeconds: 11 }, "m1"),
-      scriptOnceBinding({ ...base, returnOutput: true }, "m1"),
     ])
       expect(other).not.toBe(b);
   });
@@ -775,7 +773,7 @@ describe("what comes back", () => {
     };
   }
 
-  it("by default only the exit code, the duration and the state: no output, no log, no step detail", async () => {
+  it("only the exit code, the duration and the state: no output (even if a runner sends it), no log, no step detail", async () => {
     const { status, row } = await run(
       {},
       {
@@ -801,45 +799,6 @@ describe("what comes back", () => {
     expect(
       (row.evidence as { output: Record<string, unknown> }).output.stdout
     ).toBeUndefined();
-  });
-
-  it("output asked for is kept with the key masked in every form", async () => {
-    const forms = scriptOnceSecretForms(KEY);
-    const b64 = Buffer.from(KEY).toString("base64");
-    const b64url = Buffer.from(KEY).toString("base64url");
-    const inLonger = Buffer.from(`xx:${KEY}:yy`).toString("base64");
-    const dirty = [
-      `raw ${KEY}`,
-      `b64 ${b64}`,
-      `b64url ${b64url}`,
-      `url ${encodeURIComponent(KEY)}`,
-      `json ${JSON.stringify({ k: KEY })}`,
-      `hex ${Buffer.from(KEY).toString("hex")}`,
-      `inside ${inLonger}`,
-    ].join("\n");
-    expect(forms.length).toBeGreaterThan(6);
-    const { status, row } = await run(
-      { returnOutput: true },
-      {
-        output: {
-          exitCode: 0,
-          durationMs: 7,
-          stdout: dirty,
-          stderr: `e ${KEY}`,
-        },
-      }
-    );
-    const out = status!.output!;
-    for (const secretForm of [
-      KEY,
-      b64,
-      b64url,
-      encodeURIComponent(KEY),
-      Buffer.from(KEY).toString("hex"),
-    ])
-      expect(`${out.stdout}${out.stderr}`).not.toContain(secretForm);
-    expect(out.stdout).toContain("[hidden]");
-    expect(JSON.stringify(row)).not.toContain(KEY);
   });
 
   it("a 'done' with a non-zero exit code is a failure", async () => {
@@ -904,5 +863,188 @@ describe("what comes back", () => {
       secretId,
     ]);
     await refuseScriptOnce({ personId: PERSON, jobId: id });
+  });
+});
+
+// ── The security review's findings (fail on the code before it) ─────────────
+
+const ago = (interval: string) => `now() - interval '${interval}'`;
+const finishedOk = (id: string, leaseId: string) =>
+  finishHostJob({
+    jobId: id,
+    leaseId,
+    runner: devbox,
+    verdict: "done",
+    durationMs: 1,
+    output: { exitCode: 0, durationMs: 1 },
+  });
+
+describe("expiry reaches every state that is not over (finding 1)", () => {
+  it("an approved job whose lease lapsed is not leased again days later: it ends, expired, key erased", async () => {
+    const id = await file();
+    await approve(id);
+    const job = await leaseHostJob(devbox, { jobKinds: KINDS });
+    expect(job?.id).toBe(id);
+    // The runner vanished before it started; days pass.
+    await q(
+      `UPDATE host_jobs SET lease_expires_at = ${ago("1 minute")}, approved_at = ${ago("3 days")} WHERE id = $1`,
+      [id]
+    );
+    expect(await leaseHostJob(devbox, { jobKinds: KINDS })).toBeNull();
+    const row = await jobRow(id);
+    expect(row.status).toBe("failed");
+    expect(row.secret_id).toBeNull();
+    expect(await secretRows()).toHaveLength(0);
+    expect(
+      await scriptOnceStatus({ jobId: id, personId: PERSON, agentUserId: AGENT })
+    ).toMatchObject({ state: "expired" });
+  });
+
+  it("a leased job past its window is ended by the sweep alone, with no computer asking", async () => {
+    const id = await file();
+    await approve(id);
+    await leaseHostJob(devbox, { jobKinds: KINDS });
+    await q(`UPDATE host_jobs SET approved_at = ${ago("45 minutes")} WHERE id = $1`, [id]);
+    await sweepScriptOnce();
+    expect((await jobRow(id)).status).toBe("failed");
+    expect((await jobRow(id)).secret_id).toBeNull();
+  });
+
+  it("a stalled run is settled and its key erased by the sweep, not only when one of the person's computers leases", async () => {
+    const id = await file();
+    await approve(id);
+    const job = await start(id);
+    await collect(id, job.leaseId);
+    await q(
+      `UPDATE host_jobs SET lease_expires_at = ${ago("1 hour")} WHERE id = $1`,
+      [id]
+    );
+    await sweepScriptOnce();
+    const row = await jobRow(id);
+    expect(row.status).toBe("failed");
+    expect(row.secret_id).toBeNull();
+    expect(await secretRows()).toHaveLength(0);
+  });
+
+  it("a run that keeps its heartbeat still ends past every limit (approval + window + longest limit)", async () => {
+    const id = await file();
+    await approve(id);
+    const job = await start(id);
+    await q(`UPDATE host_jobs SET approved_at = ${ago("3 hours")} WHERE id = $1`, [id]);
+    await sweepScriptOnce();
+    expect((await jobRow(id)).status).toBe("failed");
+    expect((await jobRow(id)).secret_id).toBeNull();
+    void job;
+  });
+
+  it("the key is refused late: a job running past its start window gets 409 EXPIRED and loses its key", async () => {
+    const id = await file();
+    await approve(id);
+    const job = await start(id);
+    await q(`UPDATE host_jobs SET approved_at = ${ago("45 minutes")} WHERE id = $1`, [id]);
+    const res = await collect(id, job.leaseId);
+    expect(res.status).toBe(409);
+    const text = await res.text();
+    expect(text).toContain("EXPIRED");
+    expect(text).not.toContain(KEY);
+    expect((await jobRow(id)).status).toBe("failed");
+    expect((await jobRow(id)).secret_id).toBeNull();
+  });
+
+  it("a job inside its window is untouched by the sweep", async () => {
+    const id = await file();
+    await approve(id);
+    const job = await start(id);
+    await sweepScriptOnce();
+    expect((await jobRow(id)).status).toBe("running");
+    expect((await collect(id, job.leaseId)).status).toBe(200);
+    await finishedOk(id, job.leaseId);
+  });
+});
+
+describe("the key of a script run is not served by the vault side doors (finding 2)", () => {
+  it("not listed to an agent, not handable, cannot take or lose its category through the vault", async () => {
+    const id = await file();
+    await approve(id);
+    const secretId = (await jobRow(id)).secret_id as string;
+    const { listOwnHandableSecrets, isOwnHandableSecret } = await import(
+      "./vault-handable-secrets.js"
+    );
+    expect((await listOwnHandableSecrets(PERSON)).map((s) => s.id)).not.toContain(secretId);
+    expect(await isOwnHandableSecret(PERSON, secretId)).toBe(false);
+    await refuseScriptOnce({ personId: PERSON, jobId: id });
+  });
+});
+
+describe("the approval is refused cleanly (finding 12)", () => {
+  it("a key with a NUL byte is refused at approval, nothing stored", async () => {
+    const id = await file();
+    const card = (await listScriptOnceAwaiting(PERSON)).find((c) => c.id === id)!;
+    await expect(
+      approveScriptOnce({ personId: PERSON, jobId: id, binding: card.binding, value: "abc\u0000def" })
+    ).rejects.toMatchObject({ cause: { reasonCode: "bad_key" } });
+    expect((await jobRow(id)).approved_at).toBeNull();
+    expect(await secretRows()).toHaveLength(0);
+    await refuseScriptOnce({ personId: PERSON, jobId: id });
+  });
+
+  it("two approvals at once: one wins, the other gets the intended conflict, never a 500, and only one key row exists", async () => {
+    const id = await file();
+    const card = (await listScriptOnceAwaiting(PERSON)).find((c) => c.id === id)!;
+    const attempt = () =>
+      approveScriptOnce({ personId: PERSON, jobId: id, binding: card.binding, value: KEY });
+    const results = await Promise.allSettled([attempt(), attempt()]);
+    const ok = results.filter((r) => r.status === "fulfilled");
+    const bad = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    expect(ok).toHaveLength(1);
+    expect(bad).toHaveLength(1);
+    expect(bad[0]!.reason).toMatchObject({
+      name: "TRPCError",
+      cause: { reasonCode: "not_found" },
+    });
+    expect(["CONFLICT", "NOT_FOUND"]).toContain(bad[0]!.reason.code);
+    expect(await secretRows()).toHaveLength(1);
+    await refuseScriptOnce({ personId: PERSON, jobId: id }).catch(() => undefined);
+    await sweepScriptOnce();
+  });
+});
+
+describe("no output, and only what a person can read (findings 6 and 11)", () => {
+  it("returnOutput is refused: v1 returns the outcome only", async () => {
+    const res = await post(agentApp(), "/script-once", request({ returnOutput: true }));
+    expect(res.status).toBe(400);
+  });
+
+  it("a script with a bidi, zero-width or control character is refused; newline and tab are fine", async () => {
+    for (const script of ["echo hi \u202E; id", "echo \u200Bhi", "echo hi\u0000", "echo hi\r"]) {
+      const res = await post(agentApp(), "/script-once", request({ script }));
+      expect(res.status).toBe(400);
+    }
+    const ok = await post(agentApp(), "/script-once", request({ script: "echo a\n\techo b\n" }));
+    expect(ok.status).toBe(200);
+    const filed = (await ok.json()) as { id: string };
+    await refuseScriptOnce({ personId: PERSON, jobId: filed.id });
+  });
+
+  it("the status the agent reads has no output field, even when a runner sent output", async () => {
+    const id = await file();
+    await approve(id);
+    const job = await start(id);
+    expect((await collect(id, job.leaseId)).status).toBe(200);
+    await finishHostJob({
+      jobId: id,
+      leaseId: job.leaseId,
+      runner: devbox,
+      verdict: "done",
+      durationMs: 4,
+      output: { exitCode: 0, durationMs: 4, stdout: `x ${KEY}`, stderr: KEY },
+    } as never);
+    const status = await scriptOnceStatus({
+      jobId: id,
+      personId: PERSON,
+      agentUserId: AGENT,
+    });
+    expect(status).not.toHaveProperty("output");
+    expect(JSON.stringify(status)).not.toContain(KEY);
   });
 });

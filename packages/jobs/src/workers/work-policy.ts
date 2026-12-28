@@ -62,6 +62,7 @@ export const SCHEDULED_ONLY_QUEUES: ReadonlySet<string> = new Set([
   "cal-backfill-cron",
   "chat-turn-reaper",
   "compute-lease-sweeper",
+  "script-once-sweeper",
   "context-card-refresh",
   "cp-catalog-sync",
   "cp-entitlement-sync",

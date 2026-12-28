@@ -10,20 +10,23 @@
  *      signed in, never a key, never an auto-approval rule).
  *   3. The computer's runner leases the job (spec: no key), then collects the
  *      key ONCE (`POST /host-jobs/:id/script-secret`, while the job runs, on
- *      the computer the job names) and hands it to the script through its
- *      stdin and as the one variable of the child process only.
+ *      the computer the job names) and hands it to the script as the one
+ *      variable of the child process only (never an argument, never stdin).
  *   4. The runner finishes with an exit code and a duration. The key is erased
  *      on every end: finished, failed, refused, expired.
  *
  * What the approval covers is {@link scriptOnceBindingInput}: the script's
- * sha256, the interpreter, the exact computer, the variable's name, the time
- * limit and whether output comes back. The pod re-checks it at the lease and
- * at the key's collection; the runner re-checks the script's fingerprint.
+ * sha256, the interpreter, the exact computer, the variable's name and the
+ * time limit. The pod re-checks it at the lease and at the key's collection;
+ * the runner re-checks the script's fingerprint. Only the outcome comes back
+ * to the agent: a state, an exit code and a duration (no output, v1).
  *
- * HONEST LIMIT (written in the interface and the docs): an agent working with
- * the same account on the same computer can read back what the script wrote
- * (files, shell history, logs the script made). Only a separate account on
- * the computer makes the guarantee complete.
+ * HONEST LIMIT ({@link SCRIPT_ONCE_HONEST_LIMIT}, shown on the card and in the
+ * docs): the pod never shows the agent the key, but an agent that works on the
+ * same computer with the same account is not walled off from it: it can use
+ * the computer's own key from the CLI profile to lease the job and collect the
+ * key, read the script's environment while it runs, and read what the script
+ * wrote. Only a separate account on the computer closes that.
  *
  * Pure (zod only): no database, no Node API. Hashing is the caller's
  * (`createHash("sha256")`), so this file stays usable in a browser.
@@ -48,11 +51,28 @@ export const SCRIPT_ONCE_DEFAULT_TIMEOUT_SECONDS = 120;
 /** The key's longest size, in characters. */
 export const SCRIPT_ONCE_SECRET_MAX_CHARS = 8 * 1024;
 /**
- * A request nobody approved ends after this long, and so does an approved job
- * no computer collected: the key is then erased.
+ * A request nobody approved ends after this long. An approved job must be
+ * leased AND have its key collected within {@link SCRIPT_ONCE_QUEUED_MINUTES}
+ * of the approval (`approved_at`), whatever state it is in; later, no lease and
+ * no key are given and the job ends with its key erased.
  */
 export const SCRIPT_ONCE_APPROVAL_MINUTES = 30;
 export const SCRIPT_ONCE_QUEUED_MINUTES = 30;
+/**
+ * A job that is running ends at the latest this long after its approval
+ * (the start window, the longest time limit, and a margin), whatever its
+ * heartbeat says.
+ */
+export const SCRIPT_ONCE_MAX_AGE_MINUTES =
+  SCRIPT_ONCE_QUEUED_MINUTES + SCRIPT_ONCE_MAX_TIMEOUT_SECONDS / 60 + 5;
+
+/**
+ * What the card says about the limit, in plain words. The agent never reads the
+ * key through the pod, but on the same computer and account it is not walled
+ * off from it.
+ */
+export const SCRIPT_ONCE_HONEST_LIMIT =
+  "The pod never shows this key to the agent. But if the agent works on this same computer with the same account as the script, nothing walls it off: it could run Synap with this computer's own key, ask for this job and collect the key itself, read the script's environment while it runs, or read the files and shell history the script leaves. Only a separate account on the computer (or another computer) closes that. Approve only a script you read, for a key you can revoke.";
 /**
  * The computer's runner must have been heard from this recently. The pod
  * writes a runner's last-seen time at most every 5 minutes, so the window is
@@ -61,8 +81,6 @@ export const SCRIPT_ONCE_QUEUED_MINUTES = 30;
 export const SCRIPT_ONCE_RUNNER_SEEN_SECONDS = 10 * 60;
 /** The category of the dedicated vault row a job's key lives in. */
 export const SCRIPT_ONCE_SECRET_CATEGORY = "script-once";
-/** Output (only when asked for), in UTF-8 bytes. */
-export const SCRIPT_ONCE_OUTPUT_CAP = 16 * 1024;
 
 /** A variable name the child process receives the key under. */
 export const SCRIPT_ONCE_ENV_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
@@ -83,6 +101,16 @@ export const SCRIPT_ONCE_ENV_DENIED = [
   "DYLD_LIBRARY_PATH",
 ] as const;
 
+/**
+ * Characters a reader cannot see or that reorder what they read: C0 controls
+ * except newline and tab, DEL, C1 controls, zero-width and joiner characters,
+ * bidirectional controls, the line/paragraph separators, BOM and the other
+ * invisible format characters. Refused in a script, so what the person reads
+ * is what runs.
+ */
+export const SCRIPT_ONCE_HIDDEN_CHARS =
+  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\uFFF9-\uFFFB]|\uD834[\uDD73-\uDD7A]|\uDB40[\uDC00-\uDFFF]/;
+
 const EnvName = z
   .string()
   .regex(SCRIPT_ONCE_ENV_NAME, "Use UPPER_CASE letters, digits and underscores.")
@@ -101,6 +129,10 @@ export const ScriptOnceRequestBodySchema = z
       .min(1)
       .refine((s) => new TextEncoder().encode(s).length <= SCRIPT_ONCE_MAX_BYTES, {
         message: `The script is over ${SCRIPT_ONCE_MAX_BYTES} bytes: keep it short enough to read.`,
+      })
+      .refine((s) => !SCRIPT_ONCE_HIDDEN_CHARS.test(s), {
+        message:
+          "The script holds a control, zero-width or direction-changing character that a person cannot see. Only newlines and tabs are allowed as such.",
       }),
     envName: EnvName,
     timeoutSeconds: z
@@ -113,10 +145,12 @@ export const ScriptOnceRequestBodySchema = z
     purpose: z.string().trim().min(1).max(300),
     /** Where the person finds the key. */
     whereToFind: z.string().trim().max(300).optional(),
-    /** Files and addresses the script touches, shown on the card. */
+    /**
+     * Files and addresses the script touches, shown on the card as the AGENT'S
+     * OWN CLAIM: nothing checks it against the script. The person reads the
+     * script, not this list.
+     */
     touches: z.array(z.string().trim().min(1).max(200)).max(20).default([]),
-    /** Send the script's output back (masked). Default: exit code only. */
-    returnOutput: z.boolean().default(false),
     /** The room the card and the answer appear in. */
     sessionId: z.string().uuid().optional(),
   })
@@ -138,7 +172,6 @@ export interface ScriptOnceJobSpec {
   purpose: string;
   whereToFind: string | null;
   touches: string[];
-  returnOutput: boolean;
   /** The computer the approval names (the runner checks it is this one). */
   machineUserId: string;
   /** The computer's name when asked, shown on the card. */
@@ -157,16 +190,14 @@ export function scriptOnceBindingInput(p: {
   machineUserId: string;
   envName: string;
   timeoutSeconds: number;
-  returnOutput: boolean;
 }): string {
   return JSON.stringify([
-    "script_once/v1",
+    "script_once/v2",
     p.scriptSha256,
     p.interpreter,
     p.machineUserId,
     p.envName,
     p.timeoutSeconds,
-    p.returnOutput,
   ]);
 }
 
@@ -206,9 +237,6 @@ export interface ScriptOnceJobOutput {
   durationMs: number;
   signal?: string | null;
   timedOut?: boolean;
-  /** Only when the job asked for output; masked. */
-  stdout?: string;
-  stderr?: string;
 }
 
 /** Where a request stands, as the agent reads it (`GET /script-once/:id`). */
@@ -223,15 +251,13 @@ export const SCRIPT_ONCE_STATES = [
 ] as const;
 export type ScriptOnceState = (typeof SCRIPT_ONCE_STATES)[number];
 
-/** What the agent may know: a state, a code, a duration. Never the key. */
+/** What the agent may know: a state, a code, a duration. Never the key, never output. */
 export interface ScriptOnceStatusAnswer {
   id: string;
   state: ScriptOnceState;
   exitCode: number | null;
   durationMs: number | null;
   reason: string | null;
-  /** Present only when the request asked for output, and masked. */
-  output?: { stdout?: string; stderr?: string };
 }
 
 // ── Masking ────────────────────────────────────────────────────────────────

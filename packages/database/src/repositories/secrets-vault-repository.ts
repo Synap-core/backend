@@ -11,7 +11,8 @@
  * backward compatibility but no longer written.
  */
 
-import { eq, and, isNull, ilike, desc, sql, inArray } from "drizzle-orm";
+import { eq, and, isNull, ilike, desc, sql, inArray, or, ne } from "drizzle-orm";
+import { SCRIPT_ONCE_SECRET_CATEGORY } from "@synap-core/types/host-jobs";
 import {
   secrets,
   secretTags,
@@ -26,6 +27,24 @@ import {
 } from "../schema/index.js";
 import { BaseRepository } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
+
+/**
+ * A row made for ONE script run (`script_once`) is not part of the person's
+ * vault: no list shows it, no write can give a row that category or take it
+ * away. Only `approveScriptOnce` inserts one (straight into `secrets`) and only
+ * the job's own erasure deletes it.
+ */
+export const notAScriptOnceKey = () =>
+  or(isNull(secrets.category), ne(secrets.category, SCRIPT_ONCE_SECRET_CATEGORY))!;
+
+export class ScriptOnceCategoryError extends Error {
+  constructor() {
+    super(
+      "The category of a key made for one script run cannot be given or changed."
+    );
+    this.name = "ScriptOnceCategoryError";
+  }
+}
 
 // ============================================================================
 // Input Types
@@ -180,6 +199,8 @@ export class SecretsVaultRepository extends BaseRepository<
    * Create a new secret
    */
   async create(data: CreateSecretInput, userId: string): Promise<Secret> {
+    if (data.category === SCRIPT_ONCE_SECRET_CATEGORY)
+      throw new ScriptOnceCategoryError();
     const [secret] = await this.db
       .insert(secrets)
       .values({
@@ -335,6 +356,18 @@ export class SecretsVaultRepository extends BaseRepository<
     data: UpdateSecretInput,
     userId: string
   ): Promise<Secret> {
+    // The category of a script-once key is immutable both ways: nothing
+    // becomes one, and one never becomes anything else (it would join the
+    // person's vault, grants and lists).
+    if (data.category === SCRIPT_ONCE_SECRET_CATEGORY)
+      throw new ScriptOnceCategoryError();
+    const [current] = await this.db
+      .select({ category: secrets.category })
+      .from(secrets)
+      .where(and(eq(secrets.id, id), eq(secrets.userId, userId)))
+      .limit(1);
+    if (current?.category === SCRIPT_ONCE_SECRET_CATEGORY)
+      throw new ScriptOnceCategoryError();
     // Build update object (only include defined fields)
     const updateData: Record<string, unknown> = {
       updatedAt: new Date(),
@@ -484,7 +517,7 @@ export class SecretsVaultRepository extends BaseRepository<
    * List secrets for a user with filters
    */
   async list(userId: string, options: ListSecretsOptions = {}) {
-    const conditions = [eq(secrets.userId, userId)];
+    const conditions = [eq(secrets.userId, userId), notAScriptOnceKey()];
 
     if (!options.includeDeleted) {
       conditions.push(isNull(secrets.deletedAt));
@@ -550,6 +583,7 @@ export class SecretsVaultRepository extends BaseRepository<
         where: and(
           eq(secrets.userId, userId),
           isNull(secrets.deletedAt),
+          notAScriptOnceKey(),
           sql`${secrets.url} ~* ${pattern}`
         ),
         with: {
@@ -574,6 +608,7 @@ export class SecretsVaultRepository extends BaseRepository<
         and(
           eq(secrets.userId, userId),
           isNull(secrets.deletedAt),
+          notAScriptOnceKey(),
           sql`${secrets.category} IS NOT NULL`
         )
       );

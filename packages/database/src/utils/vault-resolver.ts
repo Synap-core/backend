@@ -16,6 +16,7 @@
 
 import { randomUUID } from "node:crypto";
 import { eq, and, sql as drizzleSql } from "drizzle-orm";
+import { SCRIPT_ONCE_SECRET_CATEGORY } from "@synap-core/types/host-jobs";
 import { getDb } from "../client-pg.js";
 import { secrets, vaultGrants } from "../schema/index.js";
 import type { GrantableType } from "../schema/secrets-vault.js";
@@ -358,6 +359,7 @@ export async function resolveVaultSecret(
       authTag: true,
       encryptionMode: true,
       deletedAt: true,
+      category: true,
     },
   });
 
@@ -368,6 +370,19 @@ export async function resolveVaultSecret(
 
   if (secret.deletedAt) {
     logger.warn({ secretId }, "Vault secret has been deleted");
+    return null;
+  }
+
+  // The key made for ONE script run (`script_once`) is read by one door only,
+  // the computer's collection (`readScriptOnceSecret`, which decrypts its own
+  // row). Whoever asks here (a webhook, a skill, a hub REST redeem, a tool
+  // dispatch), with a grant or without, is refused: no path of the vault
+  // resolver hands that key to anything else.
+  if (secret.category === SCRIPT_ONCE_SECRET_CATEGORY) {
+    logger.warn(
+      { secretId },
+      "Refused: this vault row is a key made for one script run"
+    );
     return null;
   }
 

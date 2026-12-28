@@ -127,6 +127,10 @@ import {
   COMPUTE_LEASE_SWEEPER_QUEUE,
   COMPUTE_LEASE_SWEEPER_CRON,
 } from "./workers/compute-lease-sweeper.js";
+import {
+  SCRIPT_ONCE_SWEEPER_QUEUE,
+  SCRIPT_ONCE_SWEEPER_CRON,
+} from "./workers/script-once-sweeper.js";
 import { FEDERATION_RECEIPT_CLEANUP_QUEUE } from "./workers/federation-receipt-cleanup.js";
 import {
   API_USAGE_RETENTION_CRON,
@@ -750,6 +754,18 @@ export async function registerCronSchedules(): Promise<void> {
     { singletonKey: "compute-lease-sweeper", singletonSeconds: 300 }
   );
   logger.info("Registered cron: compute-lease-sweeper (every 5min)");
+
+  // Script-once sweeper (every minute) — ends every script run once that is
+  // out of time and erases its key, so a key never outlives its window when no
+  // computer leases and nobody reads a card.
+  await scheduleSafe(
+    boss,
+    SCRIPT_ONCE_SWEEPER_QUEUE,
+    SCRIPT_ONCE_SWEEPER_CRON,
+    {},
+    { singletonKey: "script-once-sweeper", singletonSeconds: 60 }
+  );
+  logger.info("Registered cron: script-once-sweeper (every minute)");
 
   // Memory decay (daily at 03:30 UTC — applies Ebbinghaus decay to knowledge_facts)
   await scheduleSafe(boss, "memory-decay", "30 3 * * *", {});

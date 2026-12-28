@@ -21,11 +21,10 @@ const base = {
 };
 
 describe("the request an agent may file", () => {
-  it("takes a script, a computer and a variable's name, and defaults to no output", () => {
+  it("takes a script, a computer and a variable's name", () => {
     const r = ScriptOnceRequestBodySchema.parse(base);
     expect(r).toMatchObject({
       timeoutSeconds: 120,
-      returnOutput: false,
       touches: [],
     });
   });
@@ -35,6 +34,36 @@ describe("the request an agent may file", () => {
       expect(
         ScriptOnceRequestBodySchema.safeParse({ ...base, [extra]: "x" }).success
       ).toBe(false);
+  });
+
+  it("has no place for output either: returnOutput is refused (v1 returns the outcome only)", () => {
+    expect(
+      ScriptOnceRequestBodySchema.safeParse({ ...base, returnOutput: true })
+        .success
+    ).toBe(false);
+  });
+
+  it("refuses a script a person cannot read as it runs: bidi, zero-width, control characters; keeps newline and tab", () => {
+    for (const bad of [
+      "echo hi \u202E; rm",
+      "echo \u200Bhi",
+      "echo \u2066hi",
+      "echo \u00ADhi",
+      "echo hi\u0000",
+      "echo hi\r",
+      "echo hi\u001B[2J",
+      "\uFEFFecho hi",
+      "echo \u{E0041}",
+    ])
+      expect(
+        ScriptOnceRequestBodySchema.safeParse({ ...base, script: bad }).success
+      ).toBe(false);
+    expect(
+      ScriptOnceRequestBodySchema.safeParse({
+        ...base,
+        script: "if true; then\n\techo é 日本\nfi\n",
+      }).success
+    ).toBe(true);
   });
 
   it("refuses names that steer the program, bad shapes, long scripts and unknown programs", () => {
@@ -67,7 +96,6 @@ describe("what the approval is bound to", () => {
     machineUserId: "m1",
     envName: "X",
     timeoutSeconds: 10,
-    returnOutput: false,
   };
   it("changes with every part it names", () => {
     const b = scriptOnceBindingInput(p);
@@ -77,7 +105,6 @@ describe("what the approval is bound to", () => {
       { ...p, machineUserId: "m2" },
       { ...p, envName: "Y" },
       { ...p, timeoutSeconds: 11 },
-      { ...p, returnOutput: true },
     ])
       expect(scriptOnceBindingInput(other)).not.toBe(b);
   });

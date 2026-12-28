@@ -3,21 +3,20 @@
  *
  *   POST /script-once        a script, an interpreter, the computer, a variable's name
  *                            → { id, state: "awaiting_approval" }
- *   GET  /script-once/:id    → { id, state, exitCode, durationMs, reason, output? }
+ *   GET  /script-once/:id    → { id, state, exitCode, durationMs, reason }
  *
  * The agent never sends a key and is never answered one: the person pastes
  * it into a masked field on the room's card and approves
  * (`trpc.scriptOnce.approve`, a person signed in); only the computer's own
  * runner collects it (`POST /host-jobs/:id/script-secret`). What this door
- * returns is a state, an exit code and a duration; output only when the
- * request asked for it, with the key and its encoded forms masked.
+ * returns is a state, an exit code and a duration: never output (v1).
  *
  * It files a REQUEST, not an effect: nothing runs, no key exists, and the
  * job is never leasable until a person approves, whatever governance rules
  * the person has (the approval is not a proposal, so no auto-approve rule
- * can stand in for it). The honest limit is on the card and in the docs: an
- * agent working with the same account on the same computer can read back
- * what the script wrote.
+ * can stand in for it). The honest limit is on the card and in the docs
+ * (`SCRIPT_ONCE_HONEST_LIMIT`): the pod never shows the agent the key, but an
+ * agent on the same computer and account is not walled off from it.
  */
 
 import type { Context } from "hono";

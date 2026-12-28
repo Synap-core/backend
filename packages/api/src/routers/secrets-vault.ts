@@ -38,6 +38,7 @@ import {
   getWorkspaceMembership,
   SECRET_TYPES,
   SecretsVaultRepository,
+  ScriptOnceCategoryError,
   EventRepository,
   encryptServerSide,
   decryptServerSide,
@@ -614,6 +615,11 @@ export const secretsVaultRouter = router({
         input.value
       );
 
+      if (input.category === SCRIPT_ONCE_SECRET_CATEGORY)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: new ScriptOnceCategoryError().message,
+        });
       const secret = await repo.create(
         {
           id: secretId,
@@ -682,11 +688,18 @@ export const secretsVaultRouter = router({
             })()
           : {};
 
-      const secret = await repo.update(
-        id,
-        { ...rest, ...encryptedFields },
-        ctx.userId
-      );
+      let secret;
+      try {
+        secret = await repo.update(
+          id,
+          { ...rest, ...encryptedFields },
+          ctx.userId
+        );
+      } catch (err) {
+        if (err instanceof ScriptOnceCategoryError)
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        throw err;
+      }
 
       return {
         id: secret.id,

@@ -21,7 +21,7 @@ import {
 } from "@synap/database/schema";
 import {
   SCRIPT_ONCE_APPROVAL_MINUTES,
-  SCRIPT_ONCE_OUTPUT_CAP,
+  SCRIPT_ONCE_MAX_AGE_MINUTES,
   SCRIPT_ONCE_QUEUED_MINUTES,
   SCRIPT_ONCE_SECRET_CATEGORY,
   maskScriptOnceSecret,
@@ -44,7 +44,6 @@ export function scriptOnceBinding(
     | "interpreter"
     | "envName"
     | "timeoutSeconds"
-    | "returnOutput"
   >,
   machineUserId: string
 ): string {
@@ -97,25 +96,51 @@ export const SCRIPT_ONCE_REFUSED_ERROR = "The person refused it. Nothing ran.";
 const TERMINAL = ["done", "failed", "stopped"] as const;
 
 /**
+ * SQL: this job's approval is still inside its start window
+ * ({@link SCRIPT_ONCE_QUEUED_MINUTES} after `approved_at`). A lease and the
+ * key's collection both require it, so a lapsed lease can never bring a script
+ * back to life days after the approval.
+ */
+export const approvalWindowOpen = () =>
+  and(
+    isNotNull(hostJobs.approvedAt),
+    sql`${hostJobs.approvedAt} > now() - (${SCRIPT_ONCE_QUEUED_MINUTES} * interval '1 minute')`
+  )!;
+
+/** How long a running job may go without a heartbeat before it is settled. */
+export const SCRIPT_ONCE_STALL_SECONDS = 120;
+
+const endedEvidence = (verdict: "failed" | "infra", why?: string): HostJobEvidence => ({
+  verdict,
+  durationMs: null,
+  ...(why ? { infraReason: why } : {}),
+  steps: [],
+  log: { head: "", tail: "", totalBytes: null, truncated: false },
+});
+
+/**
  * The safety net behind the lazy paths (finish, refuse, collection erase the
- * key themselves): end every request nobody approved, and every approved job
- * no computer collected, within its window; then erase the key of EVERY
- * ended job. It runs on any computer's lease and on a timer, so a computer
- * that stays off never leaves a key behind.
+ * key themselves), and the timer's whole job: end EVERY non-terminal script
+ * that is out of time, then erase the key of every ended job.
+ *
+ *   - not approved within {@link SCRIPT_ONCE_APPROVAL_MINUTES} of being filed;
+ *   - approved but still `queued` or `leased` (a lapsed lease included)
+ *     {@link SCRIPT_ONCE_QUEUED_MINUTES} after the approval;
+ *   - `running` with no heartbeat for a while, or older than
+ *     {@link SCRIPT_ONCE_MAX_AGE_MINUTES} from its approval whatever its
+ *     heartbeat says.
+ *
+ * It runs on every computer's lease, on every read of a card or a status, and
+ * on the `script-once-sweeper` cron (@synap/jobs, every minute), so a computer
+ * that stays off, or a pod where nobody looks, never leaves a key behind.
  */
 export async function sweepScriptOnce(): Promise<{ ended: number; erased: number }> {
-  const evidence: HostJobEvidence = {
-    verdict: "failed",
-    durationMs: null,
-    steps: [],
-    log: { head: "", tail: "", totalBytes: null, truncated: false },
-  };
   const ended = await db
     .update(hostJobs)
     .set({
       status: "failed",
       error: SCRIPT_ONCE_EXPIRED_ERROR,
-      evidence,
+      evidence: endedEvidence("failed"),
       finishedAt: sql`now()`,
       updatedAt: sql`now()`,
       leaseId: null,
@@ -123,9 +148,9 @@ export async function sweepScriptOnce(): Promise<{ ended: number; erased: number
     .where(
       and(
         eq(hostJobs.kind, "script_once"),
-        eq(hostJobs.status, "queued"),
         or(
           and(
+            eq(hostJobs.status, "queued"),
             isNull(hostJobs.approvedAt),
             lt(
               hostJobs.queuedAt,
@@ -133,6 +158,7 @@ export async function sweepScriptOnce(): Promise<{ ended: number; erased: number
             )
           ),
           and(
+            inArray(hostJobs.status, ["queued", "leased"]),
             isNotNull(hostJobs.approvedAt),
             lt(
               hostJobs.approvedAt,
@@ -143,20 +169,49 @@ export async function sweepScriptOnce(): Promise<{ ended: number; erased: number
       )
     )
     .returning({ id: hostJobs.id });
+  // A run whose computer went silent, or that outlived every limit: settled
+  // here, from any process, not only when one of the person's computers leases.
+  const stalled = await db
+    .update(hostJobs)
+    .set({
+      status: "failed",
+      error: "The computer stopped answering while the script ran.",
+      evidence: endedEvidence("infra", "heartbeat lost"),
+      finishedAt: sql`now()`,
+      updatedAt: sql`now()`,
+      leaseId: null,
+    })
+    .where(
+      and(
+        eq(hostJobs.kind, "script_once"),
+        eq(hostJobs.status, "running"),
+        or(
+          lt(
+            hostJobs.leaseExpiresAt,
+            sql.raw(`now() - interval '${SCRIPT_ONCE_STALL_SECONDS} seconds'`)
+          ),
+          lt(
+            hostJobs.approvedAt,
+            sql.raw(`now() - interval '${SCRIPT_ONCE_MAX_AGE_MINUTES} minutes'`)
+          )
+        )
+      )
+    )
+    .returning({ id: hostJobs.id });
   const erased = await eraseScriptOnceSecrets(
     inArray(hostJobs.status, [...TERMINAL])
   );
-  if (ended.length > 0 || erased > 0)
-    logger.info({ ended: ended.length, erased }, "script-once sweep");
-  return { ended: ended.length, erased };
+  const total = ended.length + stalled.length;
+  if (total > 0 || erased > 0)
+    logger.info({ ended: ended.length, stalled: stalled.length, erased }, "script-once sweep");
+  return { ended: total, erased };
 }
 
 /**
- * What a finish keeps of a `script_once`: by default the verdict, the
- * duration and the exit code, nothing the script printed. Output is kept only
- * when the job asked for it, capped, and with the key and its encoded forms
- * masked (`maskScriptOnceSecret`). Every string the runner sent that is kept
- * is masked, never trusted.
+ * What a finish keeps of a `script_once`: the exit code, the duration and
+ * whether it timed out, nothing the script printed (v1 returns no output: the
+ * runner sends none and anything it sends is dropped). The runner's free text
+ * (a step's name, an infra reason) is masked and cut, never trusted.
  */
 export function sanitizeScriptOnceFinish<
   T extends {
@@ -166,7 +221,6 @@ export function sanitizeScriptOnceFinish<
     infraReason?: string;
   },
 >(
-  spec: Pick<ScriptOnceJobSpec, "returnOutput">,
   input: T,
   secretValue: string | null
 ): {
@@ -178,31 +232,17 @@ export function sanitizeScriptOnceFinish<
   const mask = (s: string): string =>
     secretValue ? maskScriptOnceSecret(s, secretValue) : s;
   const raw = (input.output ?? {}) as Partial<ScriptOnceJobOutput>;
-  const cap = (s: unknown): string | undefined => {
-    if (typeof s !== "string") return undefined;
-    const masked = mask(s);
-    const bytes = Buffer.from(masked, "utf8");
-    return bytes.length > SCRIPT_ONCE_OUTPUT_CAP
-      ? bytes.subarray(0, SCRIPT_ONCE_OUTPUT_CAP).toString("utf8")
-      : masked;
-  };
   const output: ScriptOnceJobOutput = {
     exitCode: typeof raw.exitCode === "number" ? raw.exitCode : null,
     durationMs: typeof raw.durationMs === "number" ? raw.durationMs : 0,
     ...(typeof raw.signal === "string" ? { signal: raw.signal.slice(0, 32) } : {}),
     ...(raw.timedOut === true ? { timedOut: true } : {}),
   };
-  if (spec.returnOutput) {
-    const stdout = cap(raw.stdout);
-    const stderr = cap(raw.stderr);
-    if (stdout !== undefined) output.stdout = stdout;
-    if (stderr !== undefined) output.stderr = stderr;
-  }
   return {
     log: undefined,
     output,
     // A step keeps its name and verdict; its detail is free text.
-    steps: (input.steps ?? []).map((s) => ({ name: s.name.slice(0, 80), ok: s.ok })),
+    steps: (input.steps ?? []).map((s) => ({ name: mask(s.name).slice(0, 80), ok: s.ok })),
     ...(input.infraReason ? { infraReason: mask(input.infraReason).slice(0, 300) } : {}),
   };
 }

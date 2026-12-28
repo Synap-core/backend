@@ -221,6 +221,28 @@ describe("sensitive actions (slice 3, founder decision 1)", () => {
   });
 });
 
+describe("a secret in an action's input never enters its digest", () => {
+  it("scriptOnce.approve: the key changes nothing in the digest (it is stored unsalted as the challenge's subject), the job and the card's binding do", async () => {
+    const input = { jobId: "j1", binding: "b".repeat(64), secret: "hunter2" };
+    const d = await presenceActionDigest("scriptOnce.approve", input);
+    expect(
+      await presenceActionDigest("scriptOnce.approve", { ...input, secret: "another-key" })
+    ).toBe(d);
+    expect(
+      await presenceActionDigest("scriptOnce.approve", { ...input, jobId: "j2" })
+    ).not.toBe(d);
+    expect(
+      await presenceActionDigest("scriptOnce.approve", { ...input, binding: "c".repeat(64) })
+    ).not.toBe(d);
+    // Any other path keeps hashing every field.
+    expect(
+      await presenceActionDigest("apiKeys.create", { ...input })
+    ).not.toBe(
+      await presenceActionDigest("apiKeys.create", { ...input, secret: "x" })
+    );
+  });
+});
+
 describe("what asks for your passkey (W5): the pod's choice", () => {
   const deletion = { targetType: "entity", proposalType: "delete" };
   const connect = { targetType: "agent", proposalType: "connect" };

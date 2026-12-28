@@ -254,6 +254,10 @@ import {
   handleComputeLeaseSweep,
   COMPUTE_LEASE_SWEEPER_QUEUE,
 } from "./compute-lease-sweeper.js";
+import {
+  handleScriptOnceSweep,
+  SCRIPT_ONCE_SWEEPER_QUEUE,
+} from "./script-once-sweeper.js";
 import { handleSessionRecap, SESSION_RECAP_QUEUE } from "./session-recap.js";
 import {
   handleNeedsYouProjection,
@@ -496,6 +500,8 @@ const ALL_QUEUES = [
   EXTERNAL_AGENT_POLL_QUEUE,
   // Compute leases: release each machine at its time to live (every 5 min).
   COMPUTE_LEASE_SWEEPER_QUEUE,
+  // Script keys: end scripts out of time and erase their keys (every minute).
+  SCRIPT_ONCE_SWEEPER_QUEUE,
   SESSION_RECAP_QUEUE,
   // Needs-you projection (on-demand, by its reactor; runner slot, IoC).
   NEEDS_YOU_PROJECTION_QUEUE,
@@ -1350,6 +1356,14 @@ export async function registerAllWorkers(): Promise<void> {
     handleComputeLeaseSweep(job)
   );
   logger.info("Registered worker: compute-lease-sweeper");
+
+  // Script-once sweeper (cron: every minute) — invokes the api-side sweeper
+  // in-process (IoC slot): ends every script run once that is out of time and
+  // erases the key of every ended one.
+  await boss.work(SCRIPT_ONCE_SWEEPER_QUEUE, async ([job]: any[]) =>
+    handleScriptOnceSweep(job)
+  );
+  logger.info("Registered worker: script-once-sweeper");
 
   // Session recap (on-demand) — enqueued by a built-in rule when a
   // focus session advances to the `post` stage. Delegates to the api-side runner

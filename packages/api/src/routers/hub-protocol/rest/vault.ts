@@ -29,6 +29,7 @@ import {
   VaultGrantError,
   assertGrantScoped,
   getRequestGrant,
+  notAScriptOnceKey,
 } from "@synap/database";
 import { isFencedGrant } from "../../../access/grant-door-fence.js";
 import {
@@ -777,7 +778,9 @@ export function registerVaultRoutes(app: HubHono): void {
           acting.workspaceId
             ? eq(secrets.workspaceId, acting.workspaceId)
             : isNull(secrets.workspaceId),
-          isNull(secrets.deletedAt)
+          isNull(secrets.deletedAt),
+          // A key made for one script run is not a vault secret to the agent.
+          notAScriptOnceKey()
         ),
         columns: {
           id: true,

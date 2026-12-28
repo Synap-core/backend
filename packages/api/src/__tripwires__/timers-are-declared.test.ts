@@ -98,6 +98,10 @@ const SCHEDULES: Record<string, Declared> = {
     kind: "sweeper",
     why: "destroys rented machines past their time to live",
   },
+  SCRIPT_ONCE_SWEEPER_QUEUE: {
+    kind: "sweeper",
+    why: "erases the key of a script run once when no computer leases and nobody reads: expiry records no fact",
+  },
   '"doc-autosave"': {
     kind: "sweeper",
     why: "snapshots documents on a cadence",

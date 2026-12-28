@@ -222,6 +222,11 @@ const SCRIPT_SECRET_REFUSAL = {
     error:
       "What the person approved no longer matches this job. The key was erased; finish the job as failed.",
   },
+  EXPIRED: {
+    status: 409,
+    error:
+      "The approval is too old: the key is handed out only within 30 minutes of it. The job ended and its key was erased.",
+  },
   NO_KEY: {
     status: 409,
     error: "This job has no key to hand out (it was erased or never approved).",

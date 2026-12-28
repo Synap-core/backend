@@ -82,6 +82,7 @@ import {
   type LeasedHostJob,
   type LeasedJob,
   type ScriptOnceJobSpec,
+  SCRIPT_ONCE_QUEUED_MINUTES,
 } from "@synap-core/types/host-jobs";
 import {
   CLI_UPDATE_TAKES_MS,
@@ -95,7 +96,9 @@ import { askToTryAgainIfStopped } from "../installations/self-heal-notice.js";
 import { LIFECYCLE_JOB_KINDS } from "../installations/self-heal.js";
 import {
   approvalStillHolds,
+  approvalWindowOpen,
   eraseScriptOnceSecrets,
+  SCRIPT_ONCE_EXPIRED_ERROR,
   sanitizeScriptOnceFinish,
   sweepScriptOnce,
 } from "./script-once-core.js";
@@ -480,8 +483,10 @@ export async function releaseOrphanedInstallation(
 
 const leasable = () =>
   and(
-    // A `script_once` nobody approved is never leasable (0592).
-    or(ne(hostJobs.kind, "script_once"), isNotNull(hostJobs.approvedAt)),
+    // A `script_once` nobody approved is never leasable (0593), and neither is
+    // one whose approval is older than its start window: a lease that lapsed
+    // is not renewed days later (`approvalWindowOpen`).
+    or(ne(hostJobs.kind, "script_once"), approvalWindowOpen()),
     or(
       eq(hostJobs.status, "queued"),
       and(
@@ -1365,8 +1370,7 @@ export interface FinishHostJobInput {
 
 /**
  * A `script_once` finish is rewritten before anything is stored: exit code,
- * duration and verdict only, plus the output when the job asked for it, masked
- * (`sanitizeScriptOnceFinish`). A "done" with a non-zero (or no) exit code is
+ * duration and verdict only, never output (`sanitizeScriptOnceFinish`). A "done" with a non-zero (or no) exit code is
  * a failure. Any other kind passes through untouched.
  */
 async function scriptOnceFinishInput(
@@ -1378,13 +1382,12 @@ async function scriptOnceFinishInput(
     .where(holdsLease(input.jobId, input.leaseId, input.runner))
     .limit(1);
   if (!held || held.kind !== "script_once") return input;
-  const spec = held.spec as unknown as ScriptOnceJobSpec;
   let secretValue: string | null = null;
-  if (spec.returnOutput && held.secretId) {
+  if (held.secretId) {
     const { readScriptOnceSecret } = await import("../script-once.js");
     secretValue = await readScriptOnceSecret(held);
   }
-  const clean = sanitizeScriptOnceFinish(spec, input, secretValue);
+  const clean = sanitizeScriptOnceFinish(input, secretValue);
   const ok = input.verdict === "done" && clean.output.exitCode === 0;
   const verdict =
     input.verdict === "done" && !ok ? ("failed" as const) : input.verdict;
@@ -1675,6 +1678,7 @@ export type ScriptOnceSecretRefusal =
         | "NOT_STARTED"
         | "ALREADY_COLLECTED"
         | "APPROVAL_CHANGED"
+        | "EXPIRED"
         | "NO_KEY";
     };
 
@@ -1698,7 +1702,9 @@ export async function claimScriptOnceSecret(input: {
         holdsLease(input.jobId, input.leaseId, input.runner),
         eq(hostJobs.kind, "script_once"),
         eq(hostJobs.status, "running"),
-        isNotNull(hostJobs.approvedAt),
+        // Late collection is refused too: the key is handed out only inside
+        // the start window of the approval.
+        approvalWindowOpen(),
         isNotNull(hostJobs.secretId),
         isNull(hostJobs.secretCollectedAt)
       )
@@ -1729,6 +1735,23 @@ export async function claimScriptOnceSecret(input: {
     return { ok: false, code: "NOT_A_SCRIPT_ONCE" };
   if (held.job.secretCollectedAt) return { ok: false, code: "ALREADY_COLLECTED" };
   if (held.job.status !== "running") return { ok: false, code: "NOT_STARTED" };
+  if (!held.job.approvedAt || held.job.approvedAt.getTime() < Date.now() - SCRIPT_ONCE_QUEUED_MINUTES * 60_000) {
+    // Too late: the approval's window has passed. Nothing is handed over and
+    // the job ends with its key erased.
+    await db
+      .update(hostJobs)
+      .set({
+        status: "failed",
+        error: SCRIPT_ONCE_EXPIRED_ERROR,
+        evidence: infraEvidence("approval_expired"),
+        finishedAt: sql`now()`,
+        updatedAt: sql`now()`,
+        leaseId: null,
+      })
+      .where(eq(hostJobs.id, held.job.id));
+    await eraseScriptOnceSecrets(eq(hostJobs.id, held.job.id));
+    return { ok: false, code: "EXPIRED" };
+  }
   return { ok: false, code: "NO_KEY" };
 }
 
