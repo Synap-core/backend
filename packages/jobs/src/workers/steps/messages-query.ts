@@ -2,6 +2,7 @@
  * `messages_query` source step — reads a client's stored chat messages, with
  * the `all-channels` fan-out and `includeDocuments` linked-document gather.
  */
+import { inRunSpace } from "../../utils/run-space.js";
 import {
   db,
   eq,
@@ -61,7 +62,7 @@ function projectMessage(m: MessagesQueryRow) {
  */
 async function gatherLinkedDocuments(
   subjectEntityId: string,
-  workspaceId: string
+  workspaceId: string | null
 ): Promise<
   Array<{
     documentId: string;
@@ -82,7 +83,7 @@ async function gatherLinkedDocuments(
     .from(links)
     .where(
       and(
-        or(eq(links.workspaceId, workspaceId), isNull(links.workspaceId)),
+        inRunSpace(links.workspaceId, workspaceId),
         or(
           and(eq(links.fromType, "entity"), eq(links.fromId, subjectEntityId)),
           and(eq(links.toType, "entity"), eq(links.toId, subjectEntityId))
@@ -110,7 +111,7 @@ async function gatherLinkedDocuments(
   const entityRows = await db.query.entities.findMany({
     where: and(
       inArray(entities.id, [...entityIds]),
-      or(eq(entities.workspaceId, workspaceId), isNull(entities.workspaceId)),
+      inRunSpace(entities.workspaceId, workspaceId),
       isNull(entities.deletedAt)
     ),
     columns: { id: true, title: true, documentId: true },
@@ -133,7 +134,7 @@ async function gatherLinkedDocuments(
   const docRows = await db.query.documents.findMany({
     where: and(
       inArray(documents.id, documentIds),
-      or(eq(documents.workspaceId, workspaceId), isNull(documents.workspaceId)),
+      inRunSpace(documents.workspaceId, workspaceId),
       isNull(documents.deletedAt)
     ),
     columns: { id: true, title: true },
@@ -199,7 +200,7 @@ export async function executeMessagesQueryStep(
     includeDocuments?: boolean;
   },
   context: StepContext,
-  workspaceId: string
+  workspaceId: string | null
 ): Promise<Record<string, unknown>> {
   const limit = Math.min(Math.max(Number(data.limit ?? 40), 1), 200);
 
@@ -237,7 +238,7 @@ export async function executeMessagesQueryStep(
           : undefined,
         typeFilter,
         // SAME FLOOR as the single-channel path.
-        or(eq(channels.workspaceId, workspaceId), isNull(channels.workspaceId))
+        inRunSpace(channels.workspaceId, workspaceId)
       ),
       columns: {
         id: true,
@@ -326,7 +327,7 @@ export async function executeMessagesQueryStep(
     const ch = await db.query.channels.findFirst({
       where: and(
         eq(channels.id, channelId),
-        or(eq(channels.workspaceId, workspaceId), isNull(channels.workspaceId))
+        inRunSpace(channels.workspaceId, workspaceId)
       ),
       columns: { id: true },
     });
@@ -346,7 +347,7 @@ export async function executeMessagesQueryStep(
         eq(channels.contextObjectType, "entity"),
         eq(channels.contextObjectId, subjectEntityId),
         eq(channels.channelType, ChannelType.EXTERNAL),
-        or(eq(channels.workspaceId, workspaceId), isNull(channels.workspaceId))
+        inRunSpace(channels.workspaceId, workspaceId)
       ),
       columns: { id: true },
       orderBy: [desc(channels.updatedAt)],

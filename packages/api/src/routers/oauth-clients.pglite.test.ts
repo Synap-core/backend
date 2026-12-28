@@ -10,12 +10,14 @@
  *     consented to is left out unless asked for; a member is refused;
  *   - adminRevoke: every live key of THAT client stops (another client's
  *     key does not), an unexchanged code is burned, the client row stays;
- *     an agent key linked to an admin is refused;
+ *     an agent key linked to an admin is refused; a pod app's refresh tokens
+ *     and a signed-in device end with it (redeemed for real after), another
+ *     client's do not;
  *   - the instance id round-trips (`parseOauthKeyInstanceId`).
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -48,6 +50,7 @@ import * as schema from "@synap/database/schema";
 import { oauthClientsRouter } from "./oauth-clients.js";
 import { redirectHosts } from "../services/oauth-client-inventory.js";
 import { oauthKeyInstanceId, parseOauthKeyInstanceId } from "./oauth/config.js";
+import { redeemRefreshToken } from "./oauth/refresh.js";
 
 const ADMIN = "human-admin";
 const MEMBER = "human-member";
@@ -229,5 +232,63 @@ describe("oauthClients.adminRevoke", () => {
     expect(
       (await caller(ADMIN).adminRevoke({ clientId: CLAUDE })).revokedKeys
     ).toBe(0);
+  });
+
+  it("a pod app's client: its next refresh is refused and its devices are signed out; another app's still work", async () => {
+    const APP = "https://studio.example.com/client.json";
+    const KEPT = "https://notes.example.com/client.json";
+    const seeded: Record<string, { refresh: string; device: string }> = {};
+    for (const clientId of [APP, KEPT]) {
+      await q(
+        `insert into oauth_clients (client_id, client_kind, client_name, redirect_uris, scopes)
+         values ($1, 'cimd', 'App', '{https://x.example.com/cb}', '{}')`,
+        [clientId]
+      );
+      const appId = randomUUID();
+      await q(
+        `insert into apps (id, owner_user_id, public_id, name, mode, oauth_client_id)
+         values ($1, $2, $3, $4, 'oauth', $4)`,
+        [appId, MEMBER, `app_${appId}`, clientId]
+      );
+      await mintFor(clientId, MEMBER);
+      const refresh = `rt-${randomUUID()}`;
+      await q(
+        `insert into oauth_refresh_tokens (id, token_hash, family_id, client_id, user_id, app_id, expires_at)
+         values (gen_random_uuid(), $1, gen_random_uuid(), $2, $3, $4, now() + interval '30 days')`,
+        [
+          createHash("sha256").update(refresh).digest("hex"),
+          clientId,
+          MEMBER,
+          appId,
+        ]
+      );
+      const device = randomUUID();
+      await q(
+        `insert into person_devices (id, user_id, client_id, expires_at) values ($1, $2, $3, now() + interval '90 days')`,
+        [device, MEMBER, clientId]
+      );
+      seeded[clientId] = { refresh, device };
+    }
+
+    expect(
+      (await caller(ADMIN).adminRevoke({ clientId: APP })).revokedKeys
+    ).toBe(1);
+
+    const deviceEnded = async (id: string) =>
+      (
+        await q<{ revoked_at: Date | null }>(
+          `select revoked_at from person_devices where id = $1`,
+          [id]
+        )
+      )[0]!.revoked_at !== null;
+    await expect(
+      redeemRefreshToken(seeded[APP]!.refresh, APP)
+    ).rejects.toMatchObject({ code: "invalid_grant" });
+    expect(await deviceEnded(seeded[APP]!.device)).toBe(true);
+
+    await expect(
+      redeemRefreshToken(seeded[KEPT]!.refresh, KEPT)
+    ).resolves.toMatchObject({ clientId: KEPT, userId: MEMBER });
+    expect(await deviceEnded(seeded[KEPT]!.device)).toBe(false);
   });
 });

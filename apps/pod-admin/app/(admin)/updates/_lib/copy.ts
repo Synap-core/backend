@@ -95,6 +95,21 @@ export const en = {
     "The server didn’t start it {when}: its update policy isn’t valid.",
   "now.refused.other": "The server didn’t start it {when}.",
   "now.failed": "The server couldn’t start it {when}. Try again.",
+  "now.confirm.title": "Update this pod now?",
+  "now.confirm.body":
+    "The pod restarts to install the latest {channel} release. It is away for a few minutes and comes back by itself; if the new release fails its checks, it returns to the current one.",
+  "now.confirm.cancel": "Cancel",
+  "now.help.waiting.any": "It starts by itself; nothing to do.",
+  "now.help.pinned.managed":
+    "Your adviser holds updates on this pod: ask them to lift the hold.",
+  "now.help.pinned.host":
+    "Whoever runs this server holds updates on this pod: ask them to lift the hold.",
+  "now.help.channel.managed":
+    "Your adviser chooses where this pod’s updates come from: ask them.",
+  "now.help.channel.host":
+    "Whoever runs this server chooses where this pod’s updates come from: ask them.",
+  "now.help.check.managed": "Your adviser can check it: ask them.",
+  "now.help.check.host": "Whoever runs this server can check it: ask them.",
 
   "lab.status.upToDate": "Up to date",
   "lab.status.updating": "Updating",
@@ -258,6 +273,22 @@ export const fr: Catalog<typeof en> = {
     "Le serveur ne l’a pas lancée {when} : sa politique de mise à jour n’est pas valide.",
   "now.refused.other": "Le serveur ne l’a pas lancée {when}.",
   "now.failed": "Le serveur n’a pas pu la lancer {when}. Réessayez.",
+  "now.confirm.title": "Mettre ce pod à jour maintenant ?",
+  "now.confirm.body":
+    "Le pod redémarre pour installer la dernière version du canal {channel}. Il est indisponible quelques minutes puis revient de lui-même ; si la nouvelle version échoue à ses vérifications, il revient à l’actuelle.",
+  "now.confirm.cancel": "Annuler",
+  "now.help.waiting.any": "Elle démarre d’elle-même ; rien à faire.",
+  "now.help.pinned.managed":
+    "Votre conseiller gère les mises à jour de ce pod : demandez-lui de lever le blocage.",
+  "now.help.pinned.host":
+    "La personne qui gère ce serveur bloque les mises à jour de ce pod : demandez-lui de lever le blocage.",
+  "now.help.channel.managed":
+    "Votre conseiller choisit d’où viennent les mises à jour de ce pod : demandez-lui.",
+  "now.help.channel.host":
+    "La personne qui gère ce serveur choisit d’où viennent les mises à jour de ce pod : demandez-lui.",
+  "now.help.check.managed": "Votre conseiller peut vérifier : demandez-lui.",
+  "now.help.check.host":
+    "La personne qui gère ce serveur peut vérifier : demandez-lui.",
 
   "lab.status.upToDate": "À jour",
   "lab.status.updating": "Mise à jour en cours",

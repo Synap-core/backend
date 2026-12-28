@@ -164,6 +164,10 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
     sites: 2,
     why: "system-created pod-admin workspace: literal settings / {...stored, systemSlug, surfaceClass}",
   },
+  "packages/database/src/utils/space-owner.ts": {
+    sites: 1,
+    why: "no settings (owner_id column only: the name follows the owner's seat)",
+  },
   "packages/database/src/utils/ensure-general-space.ts": {
     sites: 1,
     why: "a fresh pod's system-created general space: literal settings {workspaceVisibility}",

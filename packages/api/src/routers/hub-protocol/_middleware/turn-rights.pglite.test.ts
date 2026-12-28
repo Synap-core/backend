@@ -83,8 +83,8 @@ import { hubRouteClass } from "../../../access/grant-door-fence.js";
 import { hubAuthMiddleware } from "./auth.js";
 
 const IS_ORIGIN = "https://intelligence.synap.test";
-/** One check: person, audience, three access reads, agent, its grants. */
-const QUERIES_PER_CHECK = 7;
+/** One check: person, audience, four access reads, agent, its grants. */
+const QUERIES_PER_CHECK = 8;
 
 const ALICE = randomUUID();
 const ALICE_AI = randomUUID();

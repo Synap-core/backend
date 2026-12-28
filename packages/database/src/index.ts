@@ -124,6 +124,7 @@ export {
 export * from "./utils/facet-visibility.js";
 export * from "./utils/home-space-visibility.js";
 export * from "./utils/pod-membership.js";
+export { handOverNamedSpaces } from "./utils/space-owner.js";
 export * from "./utils/pod-role.js";
 export * from "./utils/invite-acceptance.js";
 export * from "./utils/user-visible-where.js";

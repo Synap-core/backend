@@ -133,7 +133,10 @@ describe("(1) additive guarantee — a bare id string is untouched", () => {
     expect(mocks.entityUpdate).toHaveBeenCalledWith(
       ENTITY,
       expect.objectContaining({ properties: { status: "done" } }),
-      OWNER
+      OWNER,
+      // A run in a space passes no write decision of its own.
+      undefined,
+      undefined
     );
     expect(result).toMatchObject({ status: "updated", entityId: ENTITY });
   });
@@ -187,7 +190,9 @@ describe("(2) a bound reference resolves to its target", () => {
     expect(mocks.entityUpdate).toHaveBeenCalledWith(
       ENTITY,
       expect.anything(),
-      OWNER
+      OWNER,
+      undefined,
+      undefined
     );
     expect(result).toMatchObject({ status: "updated", entityId: ENTITY });
   });

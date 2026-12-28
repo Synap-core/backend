@@ -37,7 +37,7 @@ import { CopyButton } from "../../copy-button";
 import { exportT, type ExportCopyKey } from "../export/copy";
 import {
   allowPublicDocumentCopies,
-  isPublicCopyText,
+  offersPublicCopy,
   publicSectionView,
   type PublicCopyAction,
   type PublicCopyFailure,
@@ -315,7 +315,8 @@ function usePublicCopyDocument(documentId: string): {
  */
 export function usePublicCopy(
   documentId: string,
-  say: (words: string) => void
+  say: (words: string) => void,
+  { madePage = false }: { madePage?: boolean } = {}
 ): PublicCopy {
   const t = exportT();
   const utils = trpc.useUtils();
@@ -325,9 +326,7 @@ export function usePublicCopy(
   // Asked only for a document the section can offer: one it may share, of
   // a type the public page draws.
   const askable =
-    document.state === "read" &&
-    document.canShare &&
-    isPublicCopyText(document.type);
+    document.state === "read" && offersPublicCopy(document, madePage);
   const input = { resourceType: "document" as const, resourceId: documentId };
   const statusQuery = trpc.shares.publicCopy.useQuery(input, {
     enabled: opened && askable,
@@ -336,8 +335,15 @@ export function usePublicCopy(
   const publish = trpc.shares.publish.useMutation();
   const revoke = trpc.shares.revokePublication.useMutation();
   const setPolicy = trpc.shares.setPolicy.useMutation();
-  const [heldLink, setHeldLink] = useState<string | null>(null);
-  const [noAddress, setNoAddress] = useState(false);
+  // What a publish handed out, for the document it published: the Page
+  // panel's second state moves from one made page to another.
+  const [handed, setHanded] = useState<{
+    documentId: string;
+    link: string | null;
+  } | null>(null);
+  const mine = handed?.documentId === documentId ? handed : null;
+  const heldLink = mine?.link ?? null;
+  const noAddress = mine !== null && mine.link === null;
   const [confirmingStop, setConfirmingStop] = useState(false);
   const [pending, setPending] = useState<PublicCopyAction | null>(null);
   const [failure, setFailure] = useState<PublicCopyFailure | null>(null);
@@ -355,6 +361,7 @@ export function usePublicCopy(
 
   const view = publicSectionView({
     document,
+    madePage,
     status,
     heldLink,
     noAddress,
@@ -419,8 +426,7 @@ export function usePublicCopy(
         // The link comes back only when this publish made it (the first
         // publish, or one after an agent's approved publish).
         if (out.token) {
-          setHeldLink(out.pageUrl ?? null);
-          setNoAddress(!out.pageUrl);
+          setHanded({ documentId, link: out.pageUrl ?? null });
         }
         say(
           t(
@@ -438,8 +444,7 @@ export function usePublicCopy(
     onStop: () =>
       void run("stop", async () => {
         await revoke.mutateAsync(input);
-        setHeldLink(null);
-        setNoAddress(false);
+        setHanded(null);
         setConfirmingStop(false);
         say(t("share.public.done.stopped"));
       }),

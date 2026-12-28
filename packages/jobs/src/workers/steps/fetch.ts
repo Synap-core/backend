@@ -19,7 +19,7 @@ type FetchNodeData = {
 };
 
 type FetchStepOpts = {
-  workspaceId: string;
+  workspaceId: string | null;
   /** The causal-chain producer (see the webhook node's guard in output.ts). */
   producerAgentUserId?: string | null;
   /** The run's governed agent (`RunChainContext.actorAgentUserId`). */
