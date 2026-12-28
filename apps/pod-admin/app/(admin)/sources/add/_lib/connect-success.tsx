@@ -43,6 +43,7 @@ import { ResourceRowError } from "../../../components/resource-row";
 import { useProviderConnect } from "../../../../_lib/connect/provider-connect";
 import { isCodeHostProvider } from "../../../../_lib/connect/provider-connect-model";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
+import { KEY_USE_CATALOGS, type KeyUseLine } from "./key-use";
 import { capRows, flowHref } from "./add-source-model";
 import {
   accountLineOf,
@@ -226,9 +227,11 @@ function isNotFound(error: unknown): boolean {
  * ON; the step's primary button becomes "Turn on N" while any is on and
  * unanswered. The hook is the step's, because the primary button is.
  */
-function useSetupOffers(service: string, enabled: boolean) {
+type OffersTarget = { provider: string } | { toolId: string };
+
+function useSetupOffers(target: OffersTarget, enabled: boolean) {
   const read = trpc.connectors.setupOffers.useQuery(
-    { provider: service },
+    target,
     { enabled, retry: false, staleTime: 0 }
   );
   const apply = trpc.connectors.applySetupOffers.useMutation();
@@ -258,7 +261,7 @@ function useSetupOffers(service: string, enabled: boolean) {
       setAll(true);
       try {
         const out = await apply.mutateAsync({
-          provider: service,
+          ...target,
           offers: applyOffersOf(rows, auto),
         });
         setResults((prev) => ({
@@ -273,7 +276,7 @@ function useSetupOffers(service: string, enabled: boolean) {
         setFailedRequest(rows);
       }
     },
-    [apply, auto, service]
+    [apply, auto, target]
   );
 
   const rows = view?.rows ?? [];
@@ -634,14 +637,21 @@ function AccountLine({ service }: { service: string }) {
   );
 }
 
-export function ConnectSuccess({
-  service,
-  name,
-  add,
-  href,
-  head,
-  comesIn,
-}: {
+/**
+ * A package that connects with a key: the proof is that the key was saved
+ * (`capabilities.credentials.add` answered). No test call runs on save, so
+ * none is claimed.
+ */
+export interface KeyProof {
+  /** The package's name: the account line (never the key). */
+  name: string;
+  /** The package's tool id: what its setup offers are read by. */
+  toolId: string;
+  /** What saving did to the tools that use the service, when it did. */
+  keyUse: KeyUseLine | null;
+}
+
+type SuccessProps = {
   service: string;
   name: string;
   add?: boolean;
@@ -651,18 +661,69 @@ export function ConnectSuccess({
   head: (title: string) => ReactNode;
   /** What comes in (the service's declared intakes), when it declares any. */
   comesIn?: ReactNode;
-}) {
-  const t = useT(ADD_SOURCE_CATALOGS);
-  const router = useRouter();
-  const connect = useProviderConnect(service);
+};
+
+/** The one success step. An OAuth service proves itself by its provider row; a key package by its saved key (`proof`). */
+export function ConnectSuccess(props: SuccessProps & { proof?: KeyProof }) {
+  const { proof, ...rest } = props;
+  return proof ? (
+    <SuccessFrame
+      {...rest}
+      view={{ state: "success" }}
+      connect={null}
+      proof={proof}
+    />
+  ) : (
+    <ProviderSuccess {...rest} />
+  );
+}
+
+function ProviderSuccess(props: SuccessProps) {
+  const connect = useProviderConnect(props.service);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     const id = setTimeout(() => setSlow(true), ARRIVING_SLOW_MS);
     return () => clearTimeout(id);
   }, []);
   const view: SuccessView = successViewOf(connect?.view ?? null, slow);
-  const offers = useSetupOffers(service, view.state === "success");
-  const codeHost = isCodeHostProvider(service);
+  return <SuccessFrame {...props} view={view} connect={connect} />;
+}
+
+function KeyUseNote({ line, service }: { line: KeyUseLine; service: string }) {
+  const tk = useT(KEY_USE_CATALOGS);
+  return (
+    <p
+      role="status"
+      data-key-use={line}
+      className="type-caption text-foreground/80"
+    >
+      {tk(`keyUse.${line}`, { service })}
+    </p>
+  );
+}
+
+function SuccessFrame({
+  service,
+  name,
+  add,
+  href,
+  head,
+  comesIn,
+  view,
+  connect,
+  proof,
+}: SuccessProps & {
+  view: SuccessView;
+  connect: ReturnType<typeof useProviderConnect> | null;
+  proof?: KeyProof;
+}) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const router = useRouter();
+  const offers = useSetupOffers(
+    proof ? { toolId: proof.toolId } : { provider: service },
+    view.state === "success"
+  );
+  const codeHost = !proof && isCodeHostProvider(service);
   const title =
     view.state === "arriving"
       ? t("success.checking", { service: name })
@@ -679,7 +740,16 @@ export function ConnectSuccess({
           {head(title)}
           {view.state === "success" && (
             <>
-              <AccountLine service={service} />
+              {proof ? (
+                <p
+                  className="type-caption text-foreground/75"
+                  data-account-line=""
+                >
+                  {proof.name}
+                </p>
+              ) : (
+                <AccountLine service={service} />
+              )}
               {codeHost && <GithubLine />}
             </>
           )}
@@ -718,7 +788,20 @@ export function ConnectSuccess({
       {view.state === "success" && (
         <>
           {comesIn}
-          <SwitchedOn service={service} />
+          {proof && (
+            <>
+              <p
+                className="type-caption text-foreground/75"
+                data-nothing-to-wait=""
+              >
+                {t("success.key.nothingToWait")}
+              </p>
+              {proof.keyUse && (
+                <KeyUseNote line={proof.keyUse} service={name} />
+              )}
+            </>
+          )}
+          <SwitchedOn service={proof ? proof.name : service} />
           <SetupOffersSection offers={offers} />
           <div className="flex items-center gap-2">
             <Button
