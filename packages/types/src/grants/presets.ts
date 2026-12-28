@@ -172,6 +172,15 @@ export const AI_MARKET_VERBS: readonly string[] = [
 ];
 
 /**
+ * Searching the web, asked for by name like the marketplace verbs (founder, 28
+ * Dec 2026: a default for every AI, so it looks instead of answering from
+ * memory). It writes nothing. The search runs the person's own provider under
+ * that provider's own gate; with none installed it answers what to add.
+ * Opening a page the AI names (`web.read`) is not in it.
+ */
+export const AI_WEB_VERBS: readonly string[] = ["web.search"];
+
+/**
  * The gate verbs (not read/create/update/delete) an AI holds by default:
  * "change anything" (founder Option A), minus every destructive, approving,
  * access-widening or administrative verb, which AI_PRESET_EXCLUSIONS names.
@@ -200,6 +209,7 @@ export const AI_GATE_VERBS: readonly string[] = [
   // Propose how to organise the person's Library (always a proposal).
   "library.organize",
   ...AI_MARKET_VERBS,
+  ...AI_WEB_VERBS,
   // Ask to import a messaging account's history (founder, 2026-11-03): a
   // proposal by default, run only once the person approves it.
   "messaging.import_history",
@@ -384,6 +394,8 @@ export const AI_PRESET_WIDENINGS: readonly (readonly string[])[] = [
   // 22 Dec 2026 (decision 689e87e9): personality.create, personality.update,
   // which always ask (HUMAN_GATE_EVENT_KEYS).
   AI_ALWAYS_ASKS_22_DEC,
+  // 28 Dec 2026 (decision f566dc16): search the web. Frozen.
+  ["web.search"],
 ];
 
 const AI_READ_PROPOSE_PERMISSIONS: readonly string[] =
@@ -421,6 +433,7 @@ const AI_READ_SUGGEST_PERMISSIONS: readonly string[] =
       actions.map((a) => `${s}.${a}`)
     ),
     ...AI_MARKET_VERBS,
+    ...AI_WEB_VERBS,
     ...Object.keys(AI_PRESET_ALWAYS_ASKS),
   ]);
 

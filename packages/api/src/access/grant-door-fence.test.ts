@@ -776,7 +776,10 @@ describe("the intent actions doors admit a key that runs an intent", () => {
       "market.search",
       "perf.report",
       "pod_health.read_section",
+      "web.search",
     ]);
+    expect(fencedRawVerbPermission("web.search")).toBe("web.search");
+    expect(fencedRawVerbPermission("web.read")).toBeNull();
     expect(fencedRawVerbPermission("perf.report")).toBe("perf.read");
     expect(fencedRawVerbPermission("market.search")).toBe("market.search");
     expect(fencedRawVerbPermission("market.install")).toBe("market.install");
