@@ -32,33 +32,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db, getDb: async () => db };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
 import { executeMessagesQueryStep } from "@synap/jobs/workers/steps/messages-query.js";
 import { executeOutputStep } from "@synap/jobs/workers/automation-executor.js";
 // Registers the floors the step reads records and documents through.
 import "../utils/object-room-floors.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : c.name === "is_active"
-          ? " default true"
-          : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 
 const ANA = randomUUID(); // pod owner, owner of TEAM
 const BEN = randomUUID(); // pod member, editor of TEAM
@@ -111,12 +89,7 @@ const read = async (
 const said = (out: Out) => out.messages.map((m) => m.content).sort();
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
 
   for (const [id, role] of [
     [ANA, "owner"],
