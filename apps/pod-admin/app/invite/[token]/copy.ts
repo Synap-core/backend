@@ -10,6 +10,8 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
+  "join.passkeyCancelled":
+    "No passkey was created, so you haven’t joined yet. Press the button again. If no prompt appeared, open this page in Safari or Chrome: an app’s built-in browser can’t create passkeys.",
   "done.open": "Open in the Synap mobile app",
   "done.home": "Manage your account on the web",
   "done.signIn": "Sign in on the web",
@@ -33,6 +35,8 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "join.passkeyCancelled":
+    "Aucune clé d’accès n’a été créée, vous n’avez donc pas encore rejoint. Appuyez de nouveau sur le bouton. Si aucune fenêtre ne s’est ouverte, ouvrez cette page dans Safari ou Chrome : le navigateur intégré d’une app ne peut pas créer de clé d’accès.",
   "done.open": "Ouvrir dans l’application mobile Synap",
   "done.home": "Gérer votre compte sur le web",
   "done.signIn": "Se connecter sur le web",

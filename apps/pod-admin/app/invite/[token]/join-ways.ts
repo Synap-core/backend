@@ -37,8 +37,8 @@ export type JoinOutcome =
   | { kind: "joined"; signedIn: boolean }
   /** Synap Cloud: send the browser here; it comes back to `returnTo`. */
   | { kind: "redirect"; to: string }
-  /** The person closed the passkey prompt: nothing to report. */
-  | { kind: "cancelled" }
+  /** The prompt ended with no passkey: said calmly, never silent. */
+  | { kind: "cancelled"; detail: string | null }
   /** This browser is already signed in: the page re-reads who. */
   | { kind: "signed-in" }
   /**
@@ -142,7 +142,8 @@ export async function joinWithPasskey(
       displayName: input.name || input.email,
     });
   } catch (err) {
-    if (err instanceof PasskeyCancelled) return { kind: "cancelled" };
+    if (err instanceof PasskeyCancelled)
+      return { kind: "cancelled", detail: err.detail };
     if (err instanceof PasskeyCreateFailed) {
       return { kind: "refused", message: presenceT()(`create.${err.reason}`) };
     }
