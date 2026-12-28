@@ -259,7 +259,7 @@ answer? It can only keyword-match — it has no structure. So:
 | "We decided to use LangGraph over OpenClaude's native…" | **entity `decision`** — has title, rationale, project           |
 | "Key insight: tasks need better retry logic"            | **entity `note` with tag "insight"** + link to project          |
 | "John is now head of engineering at Acme"               | **update `contact` entity** — that's a property change          |
-| "Launch date moved to May 15"                           | **update `project` entity** — change the startDate              |
+| "Launch date moved to May 15"                           | **`update_project`** — set its `targetDate` (not an entity)     |
 | "Action item from meeting: ship MVP by Friday"          | **entity `task`** linked to the `event` (meeting)               |
 | "Agreed with Sarah: we'll split backend & frontend"     | **entity `decision`** linked to Sarah + the project             |
 

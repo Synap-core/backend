@@ -284,7 +284,8 @@ editors are told (`document:content-replaced`) and reload rather than overwrite 
 
 A targeted edit (`upsert_section`, `replace_text` on a passage, `replace_block`,
 `append`) answers `applied`, with Undo, when the person's rules allow, else
-`proposed`: the person reviews a before/after per section. A whole rewrite is
-always `proposed`. The answer also carries `diagnostics` for the result — advisory, never a
+`proposed`: the person reviews a before/after per section. A whole rewrite
+(`replace_all`, or ops changing more than half of the text) is always `proposed`.
+To keep a report current, give it sections and edit only what changed. It also carries `diagnostics` for the result — advisory, never a
 refusal; fix what they name (the `fix` says which tool finds the right key or
 id). `synap_update_entity.content` is the same door with one `replace_all`.
