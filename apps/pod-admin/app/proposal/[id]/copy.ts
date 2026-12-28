@@ -395,16 +395,42 @@ export const en = {
   "import.approveCount": "Approve {ticked} of {total}",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
-  "confirmSheet.sentBack": "Your answer was sent back. This window closes.",
   "confirmSheet.close": "You can close this window.",
+  "confirmSheet.sending": "Sending your answer to the app…",
+  "confirmSheet.approved": "Approved. Your answer was sent back to the app.",
+  "confirmSheet.rejected": "Rejected. Your answer was sent back to the app.",
+  "confirmSheet.alreadyApproved": "Already approved. The app was told.",
+  "confirmSheet.alreadyRejected": "Already rejected. The app was told.",
+  "confirmSheet.alreadyDecided": "Already decided. The app was told.",
+  "confirmSheet.alreadyBy": "Already decided by {name}. The app was told.",
+  "confirmSheet.failed": "We couldn’t send your answer to the app.",
+  "confirmSheet.approvalFailed":
+    "The approval didn’t go through. Try again with the button above.",
+  "confirmSheet.retry": "Try again",
   "confirmSheet.changed": "This request changed; review it again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
-  "confirmSheet.sentBack":
-    "Votre réponse a été renvoyée. Cette fenêtre se ferme.",
   "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",
+  "confirmSheet.sending": "Envoi de votre réponse à l’application…",
+  "confirmSheet.approved":
+    "Approuvé. Votre réponse a été renvoyée à l’application.",
+  "confirmSheet.rejected":
+    "Refusé. Votre réponse a été renvoyée à l’application.",
+  "confirmSheet.alreadyApproved":
+    "Déjà approuvé. L’application en a été informée.",
+  "confirmSheet.alreadyRejected":
+    "Déjà refusé. L’application en a été informée.",
+  "confirmSheet.alreadyDecided":
+    "Déjà traité. L’application en a été informée.",
+  "confirmSheet.alreadyBy":
+    "Déjà traité par {name}. L’application en a été informée.",
+  "confirmSheet.failed":
+    "Nous n’avons pas pu envoyer votre réponse à l’application.",
+  "confirmSheet.approvalFailed":
+    "L’approbation n’a pas abouti. Réessayez avec le bouton ci-dessus.",
+  "confirmSheet.retry": "Réessayer",
   "deferredWrites.count":
     "{n, plural, one {# écriture} many {# d’écritures} other {# écritures}}",
   "deferredWrites.showAll":

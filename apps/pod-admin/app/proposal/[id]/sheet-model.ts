@@ -30,6 +30,8 @@ export interface SheetMessage {
   status: string;
   /** The app's `state`, when its link carried one. */
   state?: string;
+  /** Set when the request was ALREADY decided before this window opened. */
+  already?: true;
 }
 
 export interface SheetParams {
@@ -145,12 +147,16 @@ export function handoffFor(input: {
   target: SheetTargetRead;
   returnTo: string | null;
   state?: string | null;
+  /** The request was decided before this window opened: any decided status is told. */
+  already?: boolean;
 }): SheetHandoff {
   const state = input.state ?? null;
   const { target } = input;
   if (!target || !target.trusted) return NO_HANDOFF;
-  if (!(REPORTED_STATUSES as readonly string[]).includes(input.status))
-    return NO_HANDOFF;
+  const reported = input.already
+    ? !isUndecided(input.status)
+    : (REPORTED_STATUSES as readonly string[]).includes(input.status);
+  if (!reported) return NO_HANDOFF;
   const origins = registeredOrigins(target.redirectUris);
   const back = acceptedReturnTo(input.returnTo, target.redirectUris);
   return {
@@ -162,6 +168,7 @@ export function handoffFor(input: {
               id: input.id,
               status: input.status,
               ...(state ? { state } : {}),
+              ...(input.already ? { already: true as const } : {}),
             },
             origins,
           }
@@ -170,15 +177,27 @@ export function handoffFor(input: {
   };
 }
 
+/** Still open to a decision (pending, or an approval that failed). */
+function isUndecided(status: string): boolean {
+  return status === "pending" || status === "approval_failed";
+}
+
 /**
- * The sheet's state: `deciding` until the person's own decision landed here
- * and the app's trust is read; then `decided`, with what it hands back.
- * `waiting` is a decision made while the trust read is still out.
+ * The sheet's state:
+ *  - `deciding`: the person has not decided yet (the bar is the screen);
+ *  - `waiting`: they decided here and the answer is still being sent (the
+ *    request not yet re-read, or the app's trust still being read);
+ *  - `failed`: the trust read failed (`retry` re-asks it), or the approval
+ *    itself failed (the decision bar offers its own retry);
+ *  - `decided`: decided here, with what goes back to the app;
+ *  - `already`: it was decided before this window opened, with what goes back.
  */
 export type SheetState =
   | { phase: "deciding" }
   | { phase: "waiting" }
-  | { phase: "decided"; handoff: SheetHandoff };
+  | { phase: "failed"; reason: "send" | "approval" }
+  | { phase: "decided"; handoff: SheetHandoff }
+  | { phase: "already"; handoff: SheetHandoff; status: string };
 
 export function sheetState(input: {
   id: string;
@@ -188,14 +207,35 @@ export function sheetState(input: {
   /** No client_id on the link: nothing to ask, nothing to send. */
   hasClient: boolean;
   target: SheetTargetRead;
+  /** The trust read failed: nothing is sent until it is asked again. */
+  targetFailed?: boolean;
   returnTo: string | null;
   state?: string | null;
 }): SheetState {
   const terminal = (REPORTED_STATUSES as readonly string[]).includes(
     input.status
   );
-  if (!input.decidedHere || !terminal) return { phase: "deciding" };
+  const decidedBefore =
+    !input.decidedHere || (!terminal && !isUndecided(input.status));
+  if (input.decidedHere && input.status === "approval_failed")
+    return { phase: "failed", reason: "approval" };
+  if (!input.decidedHere && isUndecided(input.status))
+    return { phase: "deciding" };
+  if (decidedBefore) {
+    // Decided before this window opened, or by something else meanwhile.
+    if (!input.hasClient)
+      return { phase: "already", handoff: NO_HANDOFF, status: input.status };
+    if (input.targetFailed) return { phase: "failed", reason: "send" };
+    if (input.target === undefined) return { phase: "waiting" };
+    return {
+      phase: "already",
+      handoff: handoffFor({ ...input, already: true }),
+      status: input.status,
+    };
+  }
+  if (!terminal) return { phase: "waiting" };
   if (!input.hasClient) return { phase: "decided", handoff: NO_HANDOFF };
+  if (input.targetFailed) return { phase: "failed", reason: "send" };
   if (input.target === undefined) return { phase: "waiting" };
   return { phase: "decided", handoff: handoffFor(input) };
 }

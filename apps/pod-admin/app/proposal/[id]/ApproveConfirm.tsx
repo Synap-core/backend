@@ -51,7 +51,7 @@ export function ApproveConfirm({
     <div data-approve-confirm="" className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
         <Button
-          color="success"
+          color="warning"
           className="min-h-11 px-3 sm:px-4"
           startContent={
             <TriangleAlert aria-hidden size={16} className="hidden sm:block" />
