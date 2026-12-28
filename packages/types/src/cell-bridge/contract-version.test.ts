@@ -168,6 +168,7 @@ import {
  * 62 adds a live source (`source.live`, `source.image`) and from 62 also the
  * reads a person alone makes and the target "connect a source" (`liveSource`).
  * 63 adds the open questions for the viewer (`sessions.openAsks`).
+ * 65 adds one image of a markdown document (`documents.image`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -239,6 +240,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   62: "2b2d9fdd9135fa3d8846f85134963e5003657cfe025031356b2773423aef3a74",
   // 63: printed by this test on the devbox at 3fe6a665 (the Mac runs no tests).
   63: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
+  65: "f330667b586fe3e2dcd2f0b54c12fca5d3074217c80f32a05cb47d269cb4463c",
 };
 
 describe("the frame contract's version", () => {
@@ -661,5 +663,16 @@ describe("the frame contract at 63", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(63);
     expect(CELL_BRIDGE_READ_OPS["sessions.openAsks"]).toEqual(["limit"]);
     expect(isCellBridgeSynapOnlyReadOp("sessions.openAsks")).toBe(true);
+  });
+});
+
+describe("the frame contract at 65", () => {
+  it("is at least 65 from a document's images on (documents.image)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(65);
+    expect(CELL_BRIDGE_READ_OPS["documents.image"]).toEqual([
+      "src",
+      "documentId",
+      "load",
+    ]);
   });
 });

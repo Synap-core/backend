@@ -444,6 +444,12 @@ export const CELL_BRIDGE_READ_OPS = {
   // (`CELL_BRIDGE_PERSON_ONLY_READ_OPS`); nothing of it is kept.
   "source.live": ["provider", "kind", "parentId", "cursor"],
   "source.image": ["provider", "kind", "parentId", "id"],
+  // One image of a markdown document (frame contract 65; `document-image.ts`)
+  // by the address its text holds (`src`): the bytes of one the pod stores, on
+  // the viewer's own rights; another site's is named and only fetched, by the
+  // pod, when the person asks (`load`) and the stored document
+  // (`documentId`) holds that address.
+  "documents.image": ["src", "documentId", "load"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /**
@@ -455,6 +461,9 @@ export const PAGE_READ_PARAMS_MAX_CHARS = 4_000;
 
 /** The longest `cursor` a `source.live` carries: a service writes its own. */
 export const SOURCE_LIVE_CURSOR_MAX_CHARS = 2_000;
+
+/** The longest `src` a `documents.image` carries (a signed link is about 600). */
+export const DOCUMENT_IMAGE_SRC_MAX_CHARS = 4_000;
 
 /** `cellInstances.get`' answer: what draws one placed cell, nothing of who made it. */
 export interface CellInstanceAnswer {
@@ -554,6 +563,9 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // Frame contract 63: the questions waiting on the person are their work,
     // listed only by Synap's own cells (each drawn by the ask card).
     "sessions.openAsks",
+    // Frame contract 65: any stored image the viewer reads, and a fetch of
+    // another site's: never a third-party pack's or a generated cell's.
+    "documents.image",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -901,6 +913,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // The viewer's own service, live (frame contract 62): no pod record.
   "source.live": "unaffected",
   "source.image": "unaffected",
+  // One image by its address (frame contract 65), like `files.image`.
+  "documents.image": "unaffected",
 };
 
 /** The most records one `resources.recentOpened` answers, and its default. */
@@ -3041,7 +3055,8 @@ export interface CellBridgeBatchAnswer {
  * The frame's params narrowed to the op's own list: unknown names, the lens
  * (`workspaceId`, `projectId`), and every non-primitive value are dropped.
  * Strings are capped at 200 characters (an id, a slug, a cursor; a
- * `source.live` cursor at `SOURCE_LIVE_CURSOR_MAX_CHARS`). A list
+ * `source.live` cursor at `SOURCE_LIVE_CURSOR_MAX_CHARS`, a
+ * `documents.image` address at `DOCUMENT_IMAGE_SRC_MAX_CHARS`). A list
  * param (`CELL_BRIDGE_LIST_PARAMS`) is forwarded as one comma-separated
  * string of its keys (`cellBridgeListKeys`).
  */
@@ -3070,7 +3085,9 @@ export function pickBridgeParams(
           ? PAGE_READ_PARAMS_MAX_CHARS
           : op === "source.live" && name === "cursor"
             ? SOURCE_LIVE_CURSOR_MAX_CHARS
-            : 200;
+            : op === "documents.image" && name === "src"
+              ? DOCUMENT_IMAGE_SRC_MAX_CHARS
+              : 200;
       if (value.length > 0 && value.length <= max) out[name] = value;
     } else if (typeof value === "number") {
       if (Number.isFinite(value)) out[name] = value;

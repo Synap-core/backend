@@ -308,6 +308,7 @@ export {
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
   isCellBridgePersonOnlyReadOp,
   SOURCE_LIVE_CURSOR_MAX_CHARS,
+  DOCUMENT_IMAGE_SRC_MAX_CHARS,
   RECENT_OPENED_MAX,
   RECENT_OPENED_DEFAULT,
   RECENT_OPENED_KINDS,
@@ -987,3 +988,11 @@ export {
   type PageStartMemory,
   type PageStartNote,
 } from "./page-starts.js";
+export {
+  DOCUMENT_IMAGE_FAILURES,
+  documentImageT,
+  isDocumentImageRetryable,
+  isInlineDocumentImage,
+  type DocumentImageAnswer,
+  type DocumentImageFailure,
+} from "./document-image.js";

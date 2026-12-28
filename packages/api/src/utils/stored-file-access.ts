@@ -117,6 +117,31 @@ export async function loadSignableDocument(
 }
 
 /**
+ * The document stored under `storageKey` when `userId` may read its blob, else
+ * `undefined`. A key proves nothing: each row that holds it is judged by
+ * {@link loadSignableDocument} (an uploaded file's key is held by one row).
+ */
+export async function loadSignableDocumentByKey(
+  userId: string,
+  storageKey: string
+): Promise<SignableDocument | undefined> {
+  const rows = await db.query.documents.findMany({
+    where: and(
+      eq(documents.storageKey, storageKey),
+      isNull(documents.deletedAt)
+    ),
+    columns: { id: true },
+    orderBy: asc(documents.id),
+    limit: 10,
+  });
+  for (const { id } of rows) {
+    const readable = await loadSignableDocument(userId, id);
+    if (readable) return readable;
+  }
+  return undefined;
+}
+
+/**
  * The file entity `userId` may read that holds this document as its own file
  * (`entities.document_id`, owned by the document's owner) — the id the Hub
  * file door `GET /api/hub/files/:entityId/url` signs (`signFileEntityUrl`

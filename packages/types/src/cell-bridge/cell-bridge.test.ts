@@ -569,6 +569,8 @@ describe("the read allowlist", () => {
         // Frame contract 62: a live source.
         "source.live",
         "source.image",
+        // Frame contract 65: one image of a markdown document.
+        "documents.image",
       ].sort()
     );
   });

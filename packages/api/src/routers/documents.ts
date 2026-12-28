@@ -60,6 +60,8 @@ import { madePagesOf } from "../services/make-page/made-pages.js";
 import { parseRecipe } from "@synap-core/markdown-core/made-page";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
+import { DOCUMENT_IMAGE_SRC_MAX_CHARS } from "@synap-core/types/cell-bridge";
+import { readDocumentImage } from "../services/surfaces/document-image.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { documentExportProcedures } from "./document-export.js";
 import { documentVersionsRouter } from "./document-versions.js";
@@ -600,6 +602,21 @@ export const documentsRouter = router({
           : false,
       };
     }),
+
+  /**
+   * One image of a markdown document, by the address its text holds
+   * (`readDocumentImage`): a stored one on the caller's own rights, another
+   * site's named, and fetched by the pod only when a person asks (`load`).
+   */
+  image: protectedProcedure
+    .input(
+      z.object({
+        src: z.string().min(1).max(DOCUMENT_IMAGE_SRC_MAX_CHARS),
+        documentId: z.string().uuid().optional(),
+        load: z.boolean().optional(),
+      })
+    )
+    .query(({ ctx, input }) => readDocumentImage(ctx, input)),
 
   /**
    * Get document by ID

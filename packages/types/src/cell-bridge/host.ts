@@ -151,8 +151,9 @@ const DOCUMENT_ANSWER_MAX_CHARS = CELL_FRAME_MAX_BYTES * 2 + 64 * 1024;
 /**
  * A read whose answer is bounded by its own ceilings, not by the 1 M cap:
  * `graph.skeleton` (every thing of the lens, columnar, at most
- * `GRAPH_SKELETON_MAX_NODES`; `graph-skeleton.ts`) and `files.image` (one
- * image's bytes, at most `FILE_IMAGE_FRAME_MAX_BYTES`; `room-doors.ts`).
+ * `GRAPH_SKELETON_MAX_NODES`; `graph-skeleton.ts`), `files.image` and
+ * `documents.image` (one image's bytes, at most `FILE_IMAGE_FRAME_MAX_BYTES`;
+ * `room-doors.ts`).
  * `documents.get` carries one whole document: an html page may weigh
  * `CELL_FRAME_MAX_BYTES`, and JSON writes a quote, a backslash or a line
  * break as two characters, so a page made of them takes twice its size.
@@ -162,6 +163,7 @@ export const CELL_BRIDGE_ANSWER_MAX_CHARS_BY_OP: Readonly<
 > = {
   "graph.skeleton": GRAPH_SKELETON_ANSWER_MAX_CHARS,
   "files.image": FILE_IMAGE_FRAME_ANSWER_MAX_CHARS,
+  "documents.image": FILE_IMAGE_FRAME_ANSWER_MAX_CHARS,
   "documents.get": DOCUMENT_ANSWER_MAX_CHARS,
 };
 

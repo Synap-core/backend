@@ -258,31 +258,24 @@ export function MediaFrame({
 }
 
 /**
- * A `MediaRef` signed for the person reading and drawn. `viaEntityId` names
- * the record the media is drawn FOR, so the pod checks that one record holds
- * it (`?entityId=` on the document door).
+ * One `ImageDraw`, with the full-size viewer an image opens in: what every
+ * caller of the door mounts. `MediaView` feeds it a signing; a document's
+ * image (`content/document-image.tsx`) the bytes the pod read for it.
  */
-export function MediaView({
-  media,
+export function MediaDraw({
+  draw,
   alt,
   size,
-  viaEntityId,
+  onRetry,
+  onMediaError,
 }: {
-  media: MediaRef;
+  draw: ImageDraw;
   alt: string;
   size: MediaSize;
-  viaEntityId?: string | null;
+  onRetry?: () => void;
+  onMediaError?: (src: string) => void;
 }) {
-  const stored = media.via === "stored" ? media : null;
-  const sign = useStoredMedia(stored, { viaEntityId });
-  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  const draw = withLoadFailure(
-    imageDraw(media, stored ? sign : null, {
-      podConfigured: sign.podConfigured,
-    }),
-    brokenSrc
-  );
   // Only the full-size viewer needs a name here; the frame defaults its own by
   // what it draws (an image, a video or a recording).
   const name = alt.trim() || "Image";
@@ -293,12 +286,9 @@ export function MediaView({
         draw={draw}
         alt={alt}
         size={size}
-        onRetry={() => {
-          setBrokenSrc(null);
-          sign.refetch();
-        }}
+        onRetry={onRetry}
         onOpen={() => setOpen(true)}
-        onMediaError={setBrokenSrc}
+        onMediaError={onMediaError}
       />
       {draw.state === "image" && (
         <Modal
@@ -312,6 +302,8 @@ export function MediaView({
               <span className="truncate">{name}</span>
               <a
                 href={draw.src}
+                // A browser opens no `data:` address: it is saved instead.
+                download={draw.src.startsWith("data:") ? name : undefined}
                 className={`inline-flex shrink-0 items-center gap-1.5 type-meta font-normal text-foreground/75 ${DOOR}`}
               >
                 <Download aria-hidden="true" className="h-3.5 w-3.5" />
@@ -330,6 +322,45 @@ export function MediaView({
         </Modal>
       )}
     </>
+  );
+}
+
+/**
+ * A `MediaRef` signed for the person reading and drawn. `viaEntityId` names
+ * the record the media is drawn FOR, so the pod checks that one record holds
+ * it (`?entityId=` on the document door).
+ */
+export function MediaView({
+  media,
+  alt,
+  size,
+  viaEntityId,
+}: {
+  media: MediaRef;
+  alt: string;
+  size: MediaSize;
+  viaEntityId?: string | null;
+}) {
+  const stored = media.via === "stored" ? media : null;
+  const sign = useStoredMedia(stored, { viaEntityId });
+  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
+  const draw = withLoadFailure(
+    imageDraw(media, stored ? sign : null, {
+      podConfigured: sign.podConfigured,
+    }),
+    brokenSrc
+  );
+  return (
+    <MediaDraw
+      draw={draw}
+      alt={alt}
+      size={size}
+      onRetry={() => {
+        setBrokenSrc(null);
+        sign.refetch();
+      }}
+      onMediaError={setBrokenSrc}
+    />
   );
 }
 
