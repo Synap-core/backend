@@ -10,6 +10,7 @@ import {
 } from "@synap-core/types/work-release";
 import {
   AI_MARKET_VERBS,
+  AI_WEB_VERBS,
   AI_READ_PROPOSE_ROLE_ID,
   aiDefaultCapabilities,
   GRANT_PRESETS,
@@ -95,7 +96,9 @@ const DOC_ONLY = key({ permissions: ["document.read"] });
 const AI_WITHOUT_MARKET = key({
   permissions: GRANT_PRESETS.find(
     (r) => r.id === AI_READ_PROPOSE_ROLE_ID
-  )!.grant.permissions.filter((p) => !AI_MARKET_VERBS.includes(p)),
+  )!.grant.permissions.filter(
+    (p) => !AI_MARKET_VERBS.includes(p) && !AI_WEB_VERBS.includes(p)
+  ),
 });
 /** A uuid: every id a declared door names is one. */
 const U = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";
@@ -776,7 +779,10 @@ describe("the intent actions doors admit a key that runs an intent", () => {
       "market.search",
       "perf.report",
       "pod_health.read_section",
+      "web.search",
     ]);
+    expect(fencedRawVerbPermission("web.search")).toBe("web.search");
+    expect(fencedRawVerbPermission("web.read")).toBeNull();
     expect(fencedRawVerbPermission("perf.report")).toBe("perf.read");
     expect(fencedRawVerbPermission("market.search")).toBe("market.search");
     expect(fencedRawVerbPermission("market.install")).toBe("market.install");
