@@ -370,11 +370,11 @@ describe("rule 5 counts what a note says, not who it names (finding fd7e758c)", 
 
 describe("title variants of one record are one record (finding 6dfcf36d)", () => {
   it("folds accents, case, punctuation and a plural, never two different names", () => {
-    expect(variantTitleKey("Fond d'investissement étatique")).toBe(
-      variantTitleKey("Fonds d’investissement Etatique")
+    expect(variantTitleKey("Fond d'entraide fédéré")).toBe(
+      variantTitleKey("Fonds d’entraide Federe")
     );
-    expect(variantTitleKey("Fonds d'investissement étatiques")).toBe(
-      variantTitleKey("fond d entraide communal")
+    expect(variantTitleKey("Fonds d'entraide fédérés")).toBe(
+      variantTitleKey("fond d entraide federe")
     );
     expect(variantTitleKey("Max Weber")).not.toBe(
       variantTitleKey("Max Webern")
@@ -386,17 +386,17 @@ describe("title variants of one record are one record (finding 6dfcf36d)", () =>
     const out = await deepStructureImportItems(
       [
         item(
-          "Etat investisseur",
+          "Club solidaire",
           // Two sections, so no idea (none quotes a passage) is folded by the
           // one-per-section rule before the merge.
-          `Un fonds d'investissement étatique financerait les communs.\n## Suite\n${"Autre ligne de la note. ".repeat(30)}`
+          `Un fonds d'entraide fédéré financerait les réparations.\n## Suite\n${"Autre ligne de la note. ".repeat(30)}`
         ),
       ],
       clientAnswering({
         entities: [
-          "Fond d'investissement étatique",
-          "Fonds d'investissement Etatique",
-          "Fonds d’investissement étatiques",
+          "Fond d'entraide fédéré",
+          "Fonds d'entraide Federe",
+          "Fonds d’entraide fédérés",
         ].map((title, n) => ({
           tempId: `f${n}`,
           profileSlug: "idea",
@@ -412,9 +412,7 @@ describe("title variants of one record are one record (finding 6dfcf36d)", () =>
     const made = (out.operations as unknown as Op[]).filter(
       (o) => o.op === "create_entity" && o.ref !== "src0"
     );
-    expect(made.map((o) => o.title)).toEqual([
-      "Fond d'investissement étatique",
-    ]);
+    expect(made.map((o) => o.title)).toEqual(["Fond d'entraide fédéré"]);
     expect(out.stats.duplicatesMerged).toBe(2);
   });
 });

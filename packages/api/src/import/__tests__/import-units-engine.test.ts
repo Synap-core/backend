@@ -350,6 +350,7 @@ describe("units engine: a unit left out", () => {
         reason: "skipped",
         skipReason: "a remark with no idea of its own",
         unit: 2,
+        text: "The design work stays small for now.",
       },
     ]);
     expect(res.stats.units).toMatchObject({ units: 2, skipped: 1 });

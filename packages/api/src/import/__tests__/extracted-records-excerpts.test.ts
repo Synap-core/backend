@@ -285,7 +285,7 @@ describe("through deepStructureImportItems", () => {
         properties?: Record<string, unknown>;
       }>
     ).filter((o) => o.op === "create_entity" && o.ref !== "src0");
-    const decision = made.find((o) => o.title?.startsWith("Store SFTs"));
+    const decision = made.find((o) => o.title?.startsWith("Fit tubeless"));
     expect(decision?.content).toContain("Cons: fewer workshops.");
     expect(decision?.properties).not.toHaveProperty("decisionStatus");
     expect(out.stats.inventedFieldsDropped).toBe(1);

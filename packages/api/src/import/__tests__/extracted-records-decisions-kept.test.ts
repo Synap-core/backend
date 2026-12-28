@@ -86,7 +86,7 @@ const COMPARISON = [
   "",
   "+ CONS",
   "",
-  "- Not having the pros of tokens",
+  "- Not having the pros of vouchers",
   "",
   FILLER,
 ].join("\n");
@@ -172,8 +172,8 @@ describe("rule 9: a comparison of options is an open question", () => {
   it("makes a topic line over pros and cons a question", () => {
     const v = review(
       COMPARISON,
-      "Making tokens:",
-      "Use tokens for storage, with a table between people and files"
+      "Making vouchers:",
+      "Use vouchers for storage, with a table between people and files"
     );
     expect(v.slug).toBe("question");
   });
@@ -181,8 +181,8 @@ describe("rule 9: a comparison of options is an open question", () => {
   it("is knowledge when the pod has no question kind", () => {
     const v = review(
       COMPARISON,
-      "Making tokens:",
-      "Use tokens for storage, with a table between people and files",
+      "Making vouchers:",
+      "Use vouchers for storage, with a table between people and files",
       new Set(["note", "knowledge", "decision"])
     );
     expect(v.slug).toBe("knowledge");
@@ -190,8 +190,8 @@ describe("rule 9: a comparison of options is an open question", () => {
 
   it("reads the pros label in the passage or on the note's next line", () => {
     const src = sourceText(COMPARISON);
-    expect(weighsOptions("Making tokens:", src)).toBe(true);
-    expect(weighsOptions("Making tokens:\n\n+ PROS", src)).toBe(true);
+    expect(weighsOptions("Making vouchers:", src)).toBe(true);
+    expect(weighsOptions("Making vouchers:\n\n+ PROS", src)).toBe(true);
     expect(weighsOptions("The box decides who can open it", src)).toBe(false);
   });
 });

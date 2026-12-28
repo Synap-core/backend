@@ -91,9 +91,9 @@ describe("a record drawn out of a note meets the contract", () => {
 
   it("a note copying a section is not made; its links land on the source note, never on itself", async () => {
     const res = await deepStructureImportItems(
-      [item({ title: "Physique", body, sourceFile: "Physique.md" })],
+      [item({ title: "Cuisine", body, sourceFile: "Cuisine.md" })],
       clientBy({
-        Physique: {
+        Cuisine: {
           entities: [
             {
               tempId: "copy",
@@ -106,7 +106,7 @@ describe("a record drawn out of a note meets the contract", () => {
             {
               tempId: "who",
               profileSlug: "person",
-              title: "Murray Gell-Mann",
+              title: "Nadia Ferro",
               confidence: 1,
             },
           ],
@@ -123,10 +123,7 @@ describe("a record drawn out of a note meets the contract", () => {
       deps
     );
     const made = creates(res.operations);
-    expect(made.map((o) => o.title).sort()).toEqual([
-      "Murray Gell-Mann",
-      "Physique",
-    ]);
+    expect(made.map((o) => o.title).sort()).toEqual(["Nadia Ferro", "Cuisine"]);
     expect(res.stats.extractedDropped["section-copy"]).toBe(1);
     const rels = res.operations.filter(
       (o) => o.op === "create_relation"

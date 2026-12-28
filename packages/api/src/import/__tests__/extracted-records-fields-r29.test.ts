@@ -79,9 +79,9 @@ describe("a decision keeps the reason its note states beside it", () => {
     reviewExtractedRecord(
       {
         slug: "decision",
-        title: "Seal files where the address is made",
+        title: "Fit the lock where the shed is built",
         excerpt: passage,
-        properties: { summary: "Seal the file at the address.", ...extra },
+        properties: { summary: "Fit the lock at the shed.", ...extra },
       },
       sourceText(note),
       SLUGS,
