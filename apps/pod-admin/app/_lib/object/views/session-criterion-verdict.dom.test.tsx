@@ -33,6 +33,10 @@ vi.mock("../../receipt/decision-receipt-toast", () => ({
   showReceipt: (r: { title: string; tone: string }) => h.receipts.push(r),
 }));
 vi.mock("../../../../lib/trpc", () => {
+  const utils: unknown = new Proxy(() => undefined, {
+    get: () => utils,
+    apply: () => Promise.resolve(),
+  });
   const mutation = (onSend?: (input: unknown) => void) => ({
     useMutation: (opts?: {
       onSuccess?: (res: unknown, input: unknown) => void;
@@ -46,7 +50,7 @@ vi.mock("../../../../lib/trpc", () => {
   });
   return {
     trpc: {
-      useUtils: () => new Proxy(() => undefined, { get: () => () => undefined }),
+      useUtils: () => utils,
       signals: {
         list: {
           useQuery: () => ({

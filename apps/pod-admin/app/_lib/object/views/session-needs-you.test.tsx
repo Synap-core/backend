@@ -946,9 +946,12 @@ describe("A criterion's grade — once, in the rail", () => {
     expect(count(html, /data-owed-act="grade"/)).toBe(1);
     expect(seenText).toContain("Grade this check yourself:");
     noOtherApp(seenText);
-    const fail = buttons.find((b) => b.children === "Fail")?.onPress;
-    expect(fail).toBeTypeOf("function");
-    fail!();
+    // Fail asks first: one press sends nothing (the pod's grade is final).
+    buttons.find((b) => b.children === "Fail")!.onPress!();
+    expect(calls.some(([name]) => name === "focusSessions.grade")).toBe(false);
+    const pass = buttons.find((b) => b.children === "Pass")?.onPress;
+    expect(pass).toBeTypeOf("function");
+    pass!();
     // The owner's verdict, never the answer door (which would mark the slot
     // done while the verdict never moved).
     expect(calls).toContainEqual([
@@ -956,7 +959,7 @@ describe("A criterion's grade — once, in the rail", () => {
       {
         sessionId: SESSION_ID,
         criterionKey: "activate-draft-rule",
-        verdict: "fail",
+        verdict: "pass",
       },
     ]);
     expect(calls.some(([name]) => name === "focusSessions.answerOutput")).toBe(
