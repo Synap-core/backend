@@ -91,6 +91,7 @@ import {
   isSectionOnlyPatch,
   renderDocumentPatch,
   isWholeRewrite,
+  changesPageCode,
   resolvePatchFields,
   resolvePatchTitle,
   type AiSectionBefore,
@@ -1048,6 +1049,13 @@ export async function applyDocumentPatch(
         isWholeRewrite(baseContent, rendered.markdown, {
           html: doc.type === "html",
         })));
+  // An agent's patch that changes a page's scripts or event handlers is always
+  // reviewed (decision 4857f3a2), whichever op made the change and whatever the
+  // rules say. Markdown has no page code.
+  const changesCode = (): boolean =>
+    Boolean(agentUserId) &&
+    doc.type === "html" &&
+    changesPageCode(baseContent, rendered.markdown);
   // Everything the gate reads except the subject, the action and the data:
   // shared by the dry-run check below and the real gate call.
   const gateBase = () => ({
@@ -1056,9 +1064,11 @@ export async function applyDocumentPatch(
     workspaceId: workspaceId ?? undefined,
     // An agent rewriting the whole body is always reviewed, whatever a rule
     // says: by `replace_all`, or by ops that change most of it.
-    ...(rewritesWholeBody()
-      ? { forcePropose: true, forcedForMemberReason: "WHOLE_REWRITE" }
-      : {}),
+    ...(changesCode()
+      ? { forcePropose: true, forcedForMemberReason: "PAGE_CODE_CHANGE" }
+      : rewritesWholeBody()
+        ? { forcePropose: true, forcedForMemberReason: "WHOLE_REWRITE" }
+        : {}),
     // A model's draft the pod files for the person: always reviewed.
     ...(!agentUserId && systemAuthor && input.forReview
       ? {

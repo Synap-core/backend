@@ -4747,6 +4747,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
     "releases-blocker-not-its-own": "Releasing someone else's wait",
     "whole-rewrite": "Rewriting most of a document",
+    "page-code": "Changing a page's code",
     "approved-skill-edit": "Changing a skill or rule you approved",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",

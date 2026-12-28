@@ -13,6 +13,7 @@ import {
   removedEmbeds,
   isSectionOnlyPatch,
   isWholeRewrite,
+  changesPageCode,
   renderDocumentPatch,
   resolvePatchFields,
   resolvePatchTitle,
@@ -733,6 +734,83 @@ describe("isWholeRewrite: what the measure counts", () => {
       isWholeRewrite(
         base,
         report((n) => (n < 11 ? "b" : "a"))
+      )
+    ).toBe(true);
+  });
+});
+
+describe("changesPageCode: scripts and handlers, not text", () => {
+  const page = (inner: string, head = "") =>
+    `<!doctype html><html><head>${head}</head><body>${inner}</body></html>`;
+  const withScript = page("<p>Hello</p>", "<script>run(1)</script>");
+
+  it("a changed script, an added or removed script, a changed src: true", () => {
+    expect(
+      changesPageCode(
+        withScript,
+        page("<p>Hello</p>", "<script>run(2)</script>")
+      )
+    ).toBe(true);
+    expect(changesPageCode(page("<p>Hello</p>"), withScript)).toBe(true);
+    expect(changesPageCode(withScript, page("<p>Hello</p>"))).toBe(true);
+    expect(
+      changesPageCode(
+        page("", '<script src="/a.js"></script>'),
+        page("", '<script src="/b.js"></script>')
+      )
+    ).toBe(true);
+  });
+
+  it("the same scripts with other text, style or markup: false", () => {
+    expect(
+      changesPageCode(
+        withScript,
+        page(
+          "<h1>New title</h1><p>Other words</p>",
+          "<style>p{color:red}</style><script>run(1)</script>"
+        )
+      )
+    ).toBe(false);
+  });
+
+  it("an added, changed or removed on* handler: true", () => {
+    expect(
+      changesPageCode(
+        page("<button>Go</button>"),
+        page('<button onclick="steal()">Go</button>')
+      )
+    ).toBe(true);
+    expect(
+      changesPageCode(
+        page('<button onclick="a()">Go</button>'),
+        page('<button onclick="b()">Go</button>')
+      )
+    ).toBe(true);
+    expect(
+      changesPageCode(
+        page('<button onclick="a()">Go</button>'),
+        page('<button onclick="a()">Run</button>')
+      )
+    ).toBe(false);
+  });
+
+  it("a javascript: link: true; a script commented out is not code", () => {
+    expect(
+      changesPageCode(
+        page('<a href="/x">x</a>'),
+        page('<a href="javascript:alert(1)">x</a>')
+      )
+    ).toBe(true);
+    expect(
+      changesPageCode(
+        page("<p>a</p>"),
+        page("<p>a</p><!-- <script>x()</script> -->")
+      )
+    ).toBe(false);
+    expect(
+      changesPageCode(
+        page("<!-- <script>x()</script> -->"),
+        page("<script>x()</script>")
       )
     ).toBe(true);
   });
