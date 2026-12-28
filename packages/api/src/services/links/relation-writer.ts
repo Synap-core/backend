@@ -840,7 +840,7 @@ export async function createRelationOwing(
   const database = await getDb();
   const fact = { id: randomUUID(), at: new Date() };
   const keys = edgeKeys(data);
-  const origin = await originOf(actor);
+  const factOrigin = await originOf(actor);
   const committed = await commitEntityWrite(database, async (tx, events) => {
     const row = await new RelationRepository(
       tx,
@@ -856,7 +856,7 @@ export async function createRelationOwing(
       agentUserId: actor.agentUserId ?? null,
       workspaceId: data.workspaceId ?? null,
       sessionId: actor.sessionId ?? null,
-      ...(origin ? { origin } : {}),
+      ...(factOrigin ? { origin: factOrigin } : {}),
       data: keys,
       delivery: "full",
     });
@@ -885,7 +885,7 @@ export async function deleteRelationOwing(
   const database = await getDb();
   const fact = { id: randomUUID(), at: new Date() };
   const keys = edgeKeys(edge);
-  const origin = await originOf(actor);
+  const factOrigin = await originOf(actor);
   const committed = await commitEntityWrite(database, async (tx, events) => {
     await new RelationRepository(
       tx,
@@ -901,7 +901,7 @@ export async function deleteRelationOwing(
       agentUserId: actor.agentUserId ?? null,
       workspaceId: edge.workspaceId ?? null,
       sessionId: actor.sessionId ?? null,
-      ...(origin ? { origin } : {}),
+      ...(factOrigin ? { origin: factOrigin } : {}),
       data: keys,
       delivery: "full",
     });
