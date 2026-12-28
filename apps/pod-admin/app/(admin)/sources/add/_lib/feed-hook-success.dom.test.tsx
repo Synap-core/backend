@@ -189,7 +189,10 @@ describe("a followed feed", () => {
   it("a failed first read stays a success, the row says so and opens the source", () => {
     h.reads = {
       ...FEED,
-      ...sub({ status: "error", errorMessage: "The feed address no longer exists." }),
+      ...sub({
+        status: "error",
+        errorMessage: "The feed address no longer exists.",
+      }),
     };
     open("step=synced&service=cfg-1");
     expect(host.querySelector("[data-success=success]")).not.toBeNull();
