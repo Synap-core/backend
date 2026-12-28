@@ -69,7 +69,7 @@ vi.mock("./kind-home", () => ({
   stageWord: (s: { label: string }) => s.label,
 }));
 
-import { KindWorkTab } from "./kind-work";
+import { KindWorkTab, StageInspector } from "./kind-work";
 import type { KindCtx } from "./kind-context";
 
 const ctxOf = (n: number): KindCtx =>
@@ -128,5 +128,36 @@ describe("the Work tab's read states", () => {
   });
   it("says nothing starts only when every process was read", () => {
     expect(draw([ok])).toContain("Nothing starts here on its own.");
+  });
+});
+
+describe("the stage panel's read states", () => {
+  const inspect = (ctx: KindCtx, reads: Read[]) => {
+    h.reads = reads;
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <StageInspector
+          ctx={ctx}
+          stageKey="open"
+          onClose={() => {}}
+          onAdding={() => {}}
+        />
+      )
+    );
+    return host.textContent ?? "";
+  };
+  it("a process list that failed to load never reads as 'nothing starts'", () => {
+    const failed = {
+      ...ctxOf(0),
+      processes: null,
+      processesRead: "failed",
+    } as unknown as KindCtx;
+    expect(inspect(failed, [])).not.toContain("Nothing starts here");
+  });
+  it("says nothing starts once the list and every process were read", () => {
+    expect(inspect(ctxOf(1), [ok])).toContain("Nothing starts here");
   });
 });

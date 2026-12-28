@@ -238,9 +238,11 @@ function KindSavedView({
     : null;
   const [proposed, setProposed] = useState(false);
   const create = trpc.views.create.useMutation({
-    onSuccess: (res) => {
+    // Awaited: the save stays pending until the list holds the new view, so
+    // the invitation never flashes back between the two.
+    onSuccess: async (res) => {
       if (res.status === "proposed") setProposed(true);
-      void utils.views.list.invalidate();
+      await utils.views.list.invalidate();
     },
   });
   const save = () =>
@@ -277,7 +279,7 @@ function KindSavedView({
     return (
       <div className="flex flex-col items-center gap-3 px-3 py-8 text-center">
         <p className="type-meta text-foreground/65">{t("records.unsaved")}</p>
-        <Button size="sm" variant="flat" radius="md" onPress={save}>
+        <Button size="sm" color="primary" radius="md" onPress={save}>
           {t("records.save")}
         </Button>
       </div>
